@@ -484,7 +484,9 @@ class CrepaRegularizer:
         feature_spatial_shape = None
         if self.irepa_enabled:
             feature_reference_shape = (
-                latents.shape[-2:] if self.uses_internal_teacher_features else (self.encoder_image_size,) * 2
+                latents.shape[-2:]
+                if self.uses_internal_teacher_features
+                else self._encoder_frame_size(video_pixels.shape[-2:])
             )
             feature_spatial_shape = self._infer_spatial_shape(frame_features.shape[2], feature_reference_shape)
         projected, frame_features = self._maybe_align_tokens(
@@ -902,14 +904,18 @@ class CrepaRegularizer:
             raise ValueError(f"Expected decoded video to be 5D, got {decoded.shape}")
         return decoded.permute(0, 2, 1, 3, 4).contiguous()
 
+    def _encoder_frame_size(self, frame_shape):
+        frame_size = getattr(self.model_foundation, "crepa_encoder_frame_size", None)
+        if frame_size is not None and not getattr(self.encoder, "preprocesses_frames", False):
+            return frame_size(frame_shape, self.encoder_image_size, self.encoder.patch_size)
+        return (self.encoder_image_size,) * 2
+
     def _encode_frames(self, video: torch.Tensor) -> torch.Tensor:
         # video: (B, T, C, H, W) in [0,1]
         b, t, c, h, w = video.shape
         frames = video.reshape(b * t, c, h, w)
         if not getattr(self.encoder, "preprocesses_frames", False):
-            frames = F.interpolate(
-                frames, size=(self.encoder_image_size, self.encoder_image_size), mode="bilinear", align_corners=False
-            )
+            frames = F.interpolate(frames, size=self._encoder_frame_size((h, w)), mode="bilinear", align_corners=False)
             enc_dtype = next(self.encoder.parameters()).dtype
             frames = frames.to(dtype=enc_dtype)
             mean = torch.tensor([0.485, 0.456, 0.406], device=self.device, dtype=enc_dtype).view(1, 3, 1, 1)
