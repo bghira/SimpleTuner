@@ -18,6 +18,7 @@ from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
 from simpletuner.helpers.models.hdit_plus.text import encode_stream
 from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
 from simpletuner.helpers.training.optimizer_param import optimizer_parameters
+from simpletuner.helpers.training.validation import ValidationPreviewer, _PreviewMetadata
 
 
 def reference_neighborhood(q, k, v, *, spatial_shape, window_size):
@@ -189,6 +190,39 @@ class HDiTPlusTests(unittest.TestCase):
             actual = model(rgb, sigma, embeddings, mask, second_embeddings, torch.zeros_like(second_mask))
             expected = model(rgb, sigma, embeddings, mask)
         torch.testing.assert_close(actual, expected)
+
+    @patch("simpletuner.helpers.training.validation.StateTracker")
+    def test_preview_streams_guided_clean_rgb_without_changing_sampling(self, tracker):
+        model = self.make_model()
+        pipeline = HDiTPlusPipeline(model, FlowMatchEulerDiscreteScheduler())
+        pipeline.set_progress_bar_config(disable=True)
+        foundation = HDiTPlus.__new__(HDiTPlus)
+        config = SimpleNamespace(validation_preview=True, validation_preview_steps=3)
+        preview = ValidationPreviewer(foundation, None, config)
+        metadata = _PreviewMetadata("test", "test prompt", (32, 24), "checkpoint", 4)
+        kwargs = dict(
+            height=24,
+            width=32,
+            prompt_embeds=torch.ones(1, 1, 1152),
+            guidance_scale=2.0,
+            num_inference_steps=4,
+            output_type="latent",
+        )
+
+        def predict(image, sigma, siglip, *args):
+            return torch.full_like(image, 0.25 if siglip is not None else 0.0)
+
+        with patch.object(model, "forward", side_effect=predict):
+            baseline = pipeline(**kwargs, generator=torch.Generator().manual_seed(42)).images
+            with preview.attach(pipeline, kwargs, metadata):
+                actual = pipeline(**kwargs, generator=torch.Generator().manual_seed(42)).images
+        torch.testing.assert_close(actual, baseline, rtol=0, atol=0)
+        calls = tracker.get_webhook_handler.return_value.send_raw.call_args_list
+        self.assertEqual([call.kwargs["structured_data"]["data"]["step"] for call in calls], [1, 3])
+        for call in calls:
+            image = call.kwargs["images"][0]
+            self.assertEqual(image.size, (32, 24))
+            self.assertEqual(image.getextrema(), ((191, 191),) * 3)
 
     def test_checkpoint_round_trip_and_rgb_sampling(self):
         model = self.make_model()

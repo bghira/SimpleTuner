@@ -1097,7 +1097,7 @@ Muitas configuracoes sao definidas no [dataloader config](DATALOADER.md), mas es
 
 - **O que**: Envia imagens intermediárias de validação aos webhooks configurados com o tipo `raw` durante a amostragem.
 - **Padrao**: False
-- **Por que**: Os estágios I e II do DeepFloyd IF enviam a imagem em processo de remoção de ruído. O ampliador opcional do estágio III fica de fora.
+- **Por que**: HDiT+ envia sua estimativa RGB limpa com orientação. Os estágios I e II do DeepFloyd IF enviam a imagem em processo de remoção de ruído. O ampliador opcional do estágio III fica de fora.
 - **Notas**:
   - Modelos no espaço latente como Cosmos2, Flux, SDXL e SD3 usam seu Tiny AutoEncoder registrado.
   - Requer configuracao de webhook para receber previews

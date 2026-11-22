@@ -1123,7 +1123,7 @@ A lot of settings are instead set through the [dataloader config](DATALOADER.md)
 
 - **What**: Stream intermediate validation images to configured raw webhooks during sampling.
 - **Default**: False
-- **Why**: DeepFloyd IF stages I and II send the current denoising image. The optional stage III upscaler is excluded.
+- **Why**: HDiT+ sends its guided clean RGB estimate. DeepFloyd IF stages I and II send the current denoising image. The optional stage III upscaler is excluded.
 - **Notes**:
   - Latent models such as Cosmos2, Flux, SDXL, and SD3 use their registered Tiny AutoEncoder.
   - Requires webhook configuration to receive preview images

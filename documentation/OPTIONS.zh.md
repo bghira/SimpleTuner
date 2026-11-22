@@ -1102,7 +1102,7 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 - **内容**：在采样过程中向已配置的 `raw` Webhook 发送中间验证图像。
 - **默认**：False
-- **原因**：DeepFloyd IF 的阶段 I 和 II 发送当前的去噪中间图像。可选的阶段 III 超分辨率模型不发送预览。
+- **原因**：HDiT+ 发送经过引导的干净 RGB 估计图像。DeepFloyd IF 的阶段 I 和 II 发送当前的去噪中间图像。可选的阶段 III 超分辨率模型不发送预览。
 - **说明**：
   - Cosmos2、Flux、SDXL 和 SD3 等潜空间模型使用已注册的 Tiny AutoEncoder。
   - 需要 webhook 配置以接收预览图像

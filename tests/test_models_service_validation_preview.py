@@ -20,7 +20,7 @@ class TestModelsServiceValidationPreview(unittest.TestCase):
         self.assertTrue(capabilities.get("supports_validation_preview"))
 
     def test_pixel_models_and_cosmos_support_validation_preview(self):
-        for family in ("deepfloyd", "cosmos"):
+        for family in ("deepfloyd", "hdit_plus", "cosmos"):
             with self.subTest(family=family):
                 details = self.service.get_model_details(family)
                 self.assertTrue(details["capabilities"]["supports_validation_preview"])

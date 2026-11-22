@@ -29,6 +29,7 @@ class HDiTPlus(ImageModelFoundation):
     MODEL_SUBFOLDER = "transformer"
     PIPELINE_CLASSES = {PipelineTypes.TEXT2IMG: HDiTPlusPipeline}
     AUTOENCODER_CLASS = None
+    PIXEL_PREVIEW_INPUTS = {HDiTPlusPipeline: "pred_original_sample"}
     LATENT_CHANNEL_COUNT = 3
     VAE_SCALE_FACTOR = 1
     SUPPORTS_LORA = False

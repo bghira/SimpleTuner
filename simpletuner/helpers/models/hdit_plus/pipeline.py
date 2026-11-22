@@ -9,6 +9,7 @@ from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, UMT5_LENGTH
 
 
 class HDiTPlusPipeline(DiffusionPipeline):
+    _callback_tensor_inputs = ["latents", "pred_original_sample"]
     _optional_components = ["text_encoder", "tokenizer", "text_encoder_2", "tokenizer_2"]
 
     def __init__(self, transformer, scheduler, text_encoder=None, tokenizer=None, text_encoder_2=None, tokenizer_2=None):
@@ -59,6 +60,8 @@ class HDiTPlusPipeline(DiffusionPipeline):
         generator=None,
         output_type="pil",
         return_dict=True,
+        callback_on_step_end=None,
+        callback_on_step_end_tensor_inputs=("latents",),
         prompt_embeds=None,
         prompt_attention_mask=None,
         prompt_embeds_2=None,
@@ -68,6 +71,9 @@ class HDiTPlusPipeline(DiffusionPipeline):
         negative_prompt_embeds_2=None,
         negative_prompt_attention_mask_2=None,
     ):
+        if any(key not in self._callback_tensor_inputs for key in callback_on_step_end_tensor_inputs):
+            raise ValueError(f"HDiT+ step callbacks support {self._callback_tensor_inputs}.")
+        preview_clean = callback_on_step_end is not None and "pred_original_sample" in callback_on_step_end_tensor_inputs
         positive = (prompt_embeds, prompt_attention_mask, prompt_embeds_2, prompt_attention_mask_2)
         negative = (
             negative_prompt_embeds,
@@ -98,14 +104,23 @@ class HDiTPlusPipeline(DiffusionPipeline):
         dtype = self.transformer.dtype
         image = randn_tensor((batch_size, 3, height, width), generator=generator, device=device, dtype=dtype)
         self.scheduler.set_timesteps(num_inference_steps, device=device)
-        for timestep in self.progress_bar(self.scheduler.timesteps):
+        for step, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
             sigma = (timestep.float() / self.scheduler.config.num_train_timesteps).expand(batch_size)
             clean = self.transformer(image, sigma, *positive)
             velocity = self.transformer.velocity(image, clean, sigma)
             if guidance_scale > 1:
-                uncond = self.transformer.velocity(image, self.transformer(image, sigma, *negative), sigma)
+                uncond_clean = self.transformer(image, sigma, *negative)
+                uncond = self.transformer.velocity(image, uncond_clean, sigma)
                 velocity = uncond + guidance_scale * (velocity - uncond)
+                if preview_clean:
+                    clean = torch.lerp(uncond_clean.float(), clean.float(), guidance_scale)
             image = self.scheduler.step(velocity, timestep, image, return_dict=False)[0].to(dtype)
+
+            if callback_on_step_end is not None:
+                tensors = {"latents": image, "pred_original_sample": clean}
+                inputs = {key: tensors[key] for key in callback_on_step_end_tensor_inputs}
+                outputs = callback_on_step_end(self, step, timestep, inputs)
+                image = outputs.get("latents", image)
 
         if output_type == "latent":
             images = image

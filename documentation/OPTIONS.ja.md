@@ -1100,7 +1100,7 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
 
 - **内容**: サンプリング中の中間検証画像を、設定した `raw` Webhook に送信します。
 - **既定**: False
-- **理由**: DeepFloyd IF のステージ I と II はノイズ除去途中の画像を送信します。任意のステージ III のアップスケーラは対象外です。
+- **理由**: HDiT+ はガイダンス適用後のクリーンな RGB 推定画像を送信します。DeepFloyd IF のステージ I と II はノイズ除去途中の画像を送信します。任意のステージ III のアップスケーラは対象外です。
 - **注記**:
   - Cosmos2、Flux、SDXL、SD3 などの潜在空間モデルは、登録済みの Tiny AutoEncoder を使用します。
   - プレビュー画像を受け取る Webhook 設定が必要
