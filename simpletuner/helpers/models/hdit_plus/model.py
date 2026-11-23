@@ -37,7 +37,7 @@ class HDiTPlus(ImageModelFoundation):
     USES_DYNAMIC_SHIFT = False
     REGIONAL_COMPILE_REPEATED_BLOCKS = True
     DEFAULT_MODEL_FLAVOUR = "64px-all-blocks"
-    HUGGINGFACE_PATHS = {"64px-all-blocks": None, "64px": None, "64px-proxy": None}
+    HUGGINGFACE_PATHS = {"128px-419m": None, "256px": None, "64px-all-blocks": None, "64px": None, "64px-proxy": None}
     TEXT_ENCODER_CONFIGURATION = {
         "text_encoder": {
             "name": "SigLIP 2 So400m Long",
@@ -59,7 +59,8 @@ class HDiTPlus(ImageModelFoundation):
 
     def __init__(self, config, accelerator):
         config.aspect_bucket_alignment = 8
-        config.caption_dropout_probability = 0.0
+        if config.model_flavour != "256px":
+            config.caption_dropout_probability = 0.0
         super().__init__(config, accelerator)
         self.has_vae = False
         self.vae_scale_factor = self.VAE_SCALE_FACTOR
@@ -70,7 +71,6 @@ class HDiTPlus(ImageModelFoundation):
             "hdit_plus",
             [
                 make_override_rule("aspect_bucket_alignment", 8, "HDiT+ uses 4px patches and one 2×2 merge."),
-                make_override_rule("caption_dropout_probability", 0.0, "HDiT+ samples encoder dropout after text encoding."),
                 make_default_rule("dynamo_use_regional_compilation", True, "Compile repeated HDiT+ blocks."),
             ],
         )
@@ -92,9 +92,12 @@ class HDiTPlus(ImageModelFoundation):
         if self.config.pretrained_model_name_or_path or self.config.pretrained_transformer_model_name_or_path:
             return super().load_model(move_to_device=move_to_device)
         width_multiplier = 1 if self.config.model_flavour == "64px-proxy" else 2
-        self.model = self.MODEL_CLASS(
-            width_multiplier=width_multiplier, text_attention_interval=None if self._penultimate_text else 4
-        )
+        layout = {"width_multiplier": width_multiplier}
+        if self.config.model_flavour == "256px":
+            layout = dict(width_multiplier=3, local_depth=3, coarse_depth=12, window_size=7)
+        elif self.config.model_flavour == "128px-419m":
+            layout = dict(width_multiplier=6, coarse_depth=9)
+        self.model = self.MODEL_CLASS(**layout, text_attention_interval=None if self._penultimate_text else 4)
         if move_to_device:
             self.model.to(device=self.accelerator.device, dtype=self.config.weight_dtype)
         self.apply_gradient_checkpointing_settings()
@@ -147,7 +150,7 @@ class HDiTPlus(ImageModelFoundation):
                 path, subfolder=None if str(subfolder).lower() == "none" else subfolder, revision=self.config.revision
             )
             return config["text_attention_interval"] is None
-        return self.config.model_flavour == "64px-all-blocks"
+        return self.config.model_flavour in ("64px-all-blocks", "128px-419m", "256px")
 
     def text_embed_cache_namespace(self):
         return "hdit-plus-penultimate" if self._penultimate_text else super().text_embed_cache_namespace()
@@ -189,8 +192,13 @@ class HDiTPlus(ImageModelFoundation):
         siglip, siglip_mask, umt5, umt5_mask = (text[key] for key in TEXT_FIELDS)
         if self.get_trained_component(unwrap_model=False).training and not state.get("is_eval", False):
             draw = torch.rand(siglip.shape[0], 1, device=self.accelerator.device)
-            siglip_mask = siglip_mask.to(draw.device) & (draw < 0.8)
-            umt5_mask = umt5_mask.to(draw.device) & ((draw < 0.7) | ((draw >= 0.8) & (draw < 0.9)))
+            if self.config.model_flavour == "256px":
+                # Whole-caption dropout already supplied empty masks during collation.
+                keep_siglip, keep_umt5 = draw < 0.9, (draw < 0.8) | (draw >= 0.9)
+            else:
+                keep_siglip, keep_umt5 = draw < 0.8, (draw < 0.7) | ((draw >= 0.8) & (draw < 0.9))
+            siglip_mask = siglip_mask.to(draw.device) & keep_siglip
+            umt5_mask = umt5_mask.to(draw.device) & keep_umt5
         batch["hdit_conditioning"] = siglip, siglip_mask, umt5, umt5_mask
         return batch
 

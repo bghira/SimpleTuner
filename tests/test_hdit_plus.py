@@ -177,6 +177,47 @@ class HDiTPlusTests(unittest.TestCase):
         optimizer.step()
         self.assertEqual(optimizer.state[projected]["shift"].dtype, torch.bfloat16)
 
+    def test_128px_expanded_flavour_builds_419m_conditioned_denoiser(self):
+        foundation = HDiTPlus.__new__(HDiTPlus)
+        foundation.config = SimpleNamespace(
+            model_flavour="128px-419m", pretrained_model_name_or_path=None, pretrained_transformer_model_name_or_path=None
+        )
+        with (
+            torch.device("meta"),
+            patch.object(foundation, "apply_gradient_checkpointing_settings"),
+            patch.object(foundation, "post_model_load_setup"),
+        ):
+            foundation.load_model(move_to_device=False)
+        model = foundation.model
+        self.assertEqual(sum(parameter.numel() for parameter in model.parameters()), 419_234_177)
+        self.assertEqual((model.local_width, model.width), (384, 1536))
+        self.assertTrue(all(block.text_attention is not None for block in [*model.encoder, *model.coarse, *model.decoder]))
+
+    def test_256px_caption_and_stream_dropout(self):
+        config = SimpleNamespace(
+            model_flavour="256px",
+            caption_dropout_probability=0.1,
+            flow_schedule_shift=1.0,
+            pretrained_model_name_or_path=None,
+            pretrained_vae_model_name_or_path=None,
+            vae_path=None,
+            controlnet=False,
+        )
+        foundation = HDiTPlus(config, Accelerator(cpu=True))
+        self.assertEqual(config.caption_dropout_probability, 0.1)
+        self.assertTrue(foundation._penultimate_text)
+        foundation.model = self.make_model()
+        first, first_mask, second, second_mask = self.conditioning(4)
+        first_mask[0] = False
+        second_mask[0] = False
+        text = dict(zip(TEXT_FIELDS, (first, first_mask, second, second_mask), strict=True))
+        draws = torch.tensor([[0.5], [0.5], [0.85], [0.95]])
+        with patch("simpletuner.helpers.models.hdit_plus.model.torch.rand", return_value=draws):
+            batch = foundation.prepare_batch_conditions({"text_encoder_output": text}, {})
+        _, first_mask, _, second_mask = batch["hdit_conditioning"]
+        self.assertEqual(first_mask.any(-1).tolist(), [False, True, True, False])
+        self.assertEqual(second_mask.any(-1).tolist(), [False, True, False, True])
+
     def test_masked_stream_and_absent_stream_agree(self):
         model = self.make_model().eval()
         rgb = torch.randn(2, 3, 24, 32)
@@ -189,7 +230,10 @@ class HDiTPlusTests(unittest.TestCase):
             model.rgb_out.weight.normal_(std=0.01)
             actual = model(rgb, sigma, embeddings, mask, second_embeddings, torch.zeros_like(second_mask))
             expected = model(rgb, sigma, embeddings, mask)
+            blank = model(rgb, sigma, embeddings, torch.zeros_like(mask), second_embeddings, torch.zeros_like(second_mask))
+            unconditional = model(rgb, sigma)
         torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(blank, unconditional)
 
     @patch("simpletuner.helpers.training.validation.StateTracker")
     def test_preview_streams_guided_clean_rgb_without_changing_sampling(self, tracker):
