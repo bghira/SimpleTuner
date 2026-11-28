@@ -65,6 +65,12 @@ class PromptLibraryRoutesTestCase(_WebUIBaseTestCase, unittest.TestCase):
         response = self.client.put("/api/prompt-libraries/invalid name.json", json=payload)
         self.assertEqual(response.status_code, 400)
 
+    def test_save_prompt_library_with_reference_image(self) -> None:
+        url = "/api/prompt-libraries/user_prompt_library-edits.json"
+        entries = {"restyle": {"prompt": "Paint this in watercolor", "image_path": "images/source.png"}}
+        self.assertEqual(self.client.put(url, json={"entries": entries}).status_code, 200)
+        self.assertEqual(self.client.get(url).json()["entries"], entries)
+
     def test_save_prompt_library_with_adapter_strength(self) -> None:
         payload = {"entries": {"slider": {"prompt": "hello", "adapter_strength": 0.25}}}
         response = self.client.put("/api/prompt-libraries/user_prompt_library-slider.json", json=payload)

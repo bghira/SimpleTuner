@@ -23,6 +23,7 @@ class PromptLibraryEntryModel(BaseModel):
     adapter_strength: Optional[float] = None
     bbox_entities: Optional[List[Dict[str, Any]]] = None
     bbox_keyframes: Optional[List[Dict[str, Any]]] = None
+    image_path: Optional[str] = None
 
 
 class PromptLibraryPayload(BaseModel):

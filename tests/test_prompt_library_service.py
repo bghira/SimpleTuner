@@ -22,6 +22,13 @@ class PromptLibraryServiceTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmpdir.cleanup()
 
+    def test_image_entry_round_trips_with_plain_prompts(self):
+        entries = {"edit": {"prompt": "turn it blue", "image_path": "images/toy.png"}, "plain": "a toy"}
+        parsed = self.service.parse_entries(entries)
+        self.assertEqual(self.service.serialise_entries(parsed), entries)
+        with self.assertRaises(PromptLibraryError):
+            self.service.parse_entries({"edit": {"prompt": "edit", "image_path": []}})
+
     def test_save_and_list_libraries(self) -> None:
         entries = {"hello": "Hello prompt", "bye": "Goodbye prompt"}
         result = self.service.save_library("user_prompt_library-test.json", entries)

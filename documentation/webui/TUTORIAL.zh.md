@@ -231,6 +231,12 @@ configs/
 
 如果您希望训练器定期生成图像，您可以在向导的这一步配置单个验证提示。向导完成后，可以在 `验证与输出` 标签页中配置多个提示库。
 
+对于支持参考图像的模型，用户提示库可以同时包含文本提示和图像编辑指令。在编辑条目中用 `image_path` 指定工作节点上的文件。相对路径以提示库所在目录为起点。
+
+```json
+{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+```
+
 想要将验证外包给您自己的脚本或服务？在向导完成后，在验证标签页中将**验证方法**切换为 `external-script` 并提供 `--validation_external_script`。您可以使用占位符将训练上下文传递到脚本中，如 `{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}`，以及任何 `validation_*` 配置值（例如 `validation_num_inference_steps`、`validation_guidance`、`validation_noise_scheduler`）。启用 `--validation_external_background` 以即发即忘而不阻塞训练。
 
 需要在检查点写入磁盘时立即触发钩子？使用 `--post_checkpoint_script` 在每次保存后立即触发脚本（在上传开始之前）。它接受相同的占位符，`{remote_checkpoint_path}` 留空。

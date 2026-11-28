@@ -45,6 +45,7 @@ class PromptLibraryEntry:
     bbox_entities: Optional[List[Dict[str, Any]]] = None
     bbox_keyframes: Optional[List[Dict[str, Any]]] = None
     lyrics: Optional[str] = None
+    image_path: Optional[str] = None
 
     @classmethod
     def from_payload(cls, payload: Union[str, Dict[str, Any]]) -> "PromptLibraryEntry":
@@ -62,6 +63,9 @@ class PromptLibraryEntry:
             raise PromptLibraryError("adapter_strength must be numeric when provided.")
         bbox_entities = cls._parse_bbox_entities(payload.get("bbox_entities"))
         bbox_keyframes = cls._parse_bbox_keyframes(payload.get("bbox_keyframes"))
+        image_path = payload.get("image_path")
+        if image_path is not None and (not isinstance(image_path, str) or not image_path.strip()):
+            raise PromptLibraryError("image_path must be a nonempty string when provided.")
         lyrics_value = payload.get("lyrics", None)
         if lyrics_value is not None and not isinstance(lyrics_value, str):
             raise PromptLibraryError("lyrics must be a string when provided.")
@@ -71,6 +75,7 @@ class PromptLibraryEntry:
             bbox_entities=bbox_entities,
             bbox_keyframes=bbox_keyframes,
             lyrics=lyrics_value,
+            image_path=image_path,
         )
 
     @staticmethod
@@ -134,6 +139,8 @@ class PromptLibraryEntry:
             data["bbox_keyframes"] = self.bbox_keyframes
         if self.lyrics is not None:
             data["lyrics"] = self.lyrics
+        if self.image_path is not None:
+            data["image_path"] = self.image_path
         return data
 
 
@@ -205,6 +212,7 @@ class PromptLibraryService:
                 entry.adapter_strength is None
                 and entry.bbox_entities is None
                 and entry.bbox_keyframes is None
+                and entry.image_path is None
                 and entry.lyrics is None
             ):
                 serialised[key] = entry.prompt

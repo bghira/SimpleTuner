@@ -288,6 +288,7 @@
         const row = document.createElement('div');
         row.className = 'row g-2 align-items-start prompt-library-row';
 
+        row._imagePath = entry.image_path || null;
         row._bboxEntities = entry.bbox_entities || null;
         row._bboxKeyframes = entry.bbox_keyframes || null;
 
@@ -438,6 +439,7 @@
             entries.push({
                 shortname,
                 prompt: promptValue,
+                image_path: row._imagePath,
                 bbox_entities: state.bboxEnabled ? (row._bboxEntities || null) : null,
                 bbox_keyframes: (state.bboxEnabled && state.isVideoModel) ? (row._bboxKeyframes || null) : null,
             });
@@ -552,6 +554,7 @@
                         createRow({
                             shortname,
                             prompt: value.prompt || '',
+                            image_path: value.image_path,
                             bbox_entities: value.bbox_entities || null,
                             bbox_keyframes: value.bbox_keyframes || null,
                         });
@@ -624,8 +627,9 @@
             entries: entries.reduce((acc, entry) => {
                 const hasBbox = entry.bbox_entities && entry.bbox_entities.length > 0;
                 const hasKeyframes = entry.bbox_keyframes && entry.bbox_keyframes.length > 0;
-                if (hasBbox || hasKeyframes) {
+                if (hasBbox || hasKeyframes || entry.image_path) {
                     const obj = { prompt: entry.prompt };
+                    if (entry.image_path) obj.image_path = entry.image_path;
                     if (hasBbox) obj.bbox_entities = entry.bbox_entities;
                     if (hasKeyframes) obj.bbox_keyframes = entry.bbox_keyframes;
                     acc[entry.shortname] = obj;
