@@ -58,7 +58,7 @@ def cleanup_training_processes():
         from simpletuner.simpletuner_sdk import process_keeper
 
         # Get all active processes
-        processes = process_keeper.list_processes()
+        processes = process_keeper.list_processes(include_detached=False)
         if processes:
             logger.info(f"Terminating {len(processes)} active training process(es)...")
             for job_id in processes.keys():
@@ -242,8 +242,13 @@ async def _autostart_training(env: str) -> None:
         FileNotFoundError: If configuration file is not found
         RuntimeError: If configuration validation fails
     """
+    from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
     from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
     from simpletuner.simpletuner_sdk.server.services.training_service import start_training_job, validate_training_config
+
+    if await get_job_repository().list_active_training_jobs(env):
+        logger.info("Skipping auto-start because %s already has an active job", env)
+        return
 
     config_path, backend = _resolve_config_path(env)
     config_data = _load_config_from_path(config_path, backend)
@@ -255,7 +260,7 @@ async def _autostart_training(env: str) -> None:
         error_list = ", ".join(validation_result.errors)
         raise RuntimeError(f"Configuration validation failed: {error_list}")
 
-    job_id = start_training_job(complete_config)
+    job_id = start_training_job(complete_config, env_name=env)
     logger.info("Auto-started training job: %s", job_id)
 
 
@@ -358,6 +363,8 @@ async def lifespan(app: FastAPI):
 
         # Check for orphaned jobs from a previous server run
         reconcile_stats = await allocator.reconcile_on_startup()
+        if reconcile_stats.get("reattached"):
+            logger.info("Reattached %d local training process(es)", reconcile_stats["reattached"])
         if reconcile_stats["orphaned"] > 0 or reconcile_stats["no_pid"] > 0:
             logger.warning(
                 "Reconciled orphaned local jobs: %d dead, %d adopted, %d no-pid",

@@ -21,6 +21,53 @@ from ..models.worker import WorkerType
 logger = logging.getLogger(__name__)
 
 
+class WorkerShutdownError(RuntimeError):
+    """The requested worker jobs could not all be cancelled."""
+
+
+async def cancel_worker_jobs_for_shutdown() -> None:
+    """Cancel active worker jobs while their control streams are still open."""
+    from ..routes.workers import is_worker_connected, push_group_commands
+    from .cloud.storage.job_repository import get_job_repository
+    from .kubeflow_job_service import get_kubeflow_job_service
+
+    repo = get_job_repository()
+    jobs = await repo.list_active_training_jobs()
+    kubeflow = get_kubeflow_job_service()
+    if kubeflow is None and any(job.provider == "kubeflow" for job in jobs):
+        raise WorkerShutdownError("Kubeflow is unavailable. Leave worker jobs running or try again.")
+
+    cancellations = []
+    for job in jobs:
+        if job.provider != "worker":
+            continue
+        metadata = job.metadata or {}
+        workers = metadata.get("worker_ids") or [metadata.get("worker_id")]
+        remaining = set(workers) - set(metadata.get("completed_workers") or [])
+        if not remaining or not all(worker_id and is_worker_connected(worker_id) for worker_id in remaining):
+            raise WorkerShutdownError("A worker running a job is disconnected. Leave worker jobs running or try again.")
+        cancellations.append((job, remaining))
+
+    for job, workers in cancellations:
+        if not push_group_commands({worker_id: {"type": "job_cancel", "job_id": job.job_id} for worker_id in workers}):
+            raise WorkerShutdownError(
+                "A worker disconnected before the stop request was sent. Try again once it reconnects."
+            )
+        updated = await repo.update(
+            job.job_id,
+            {"status": "cancelled", "completed_at": datetime.now(timezone.utc).isoformat()},
+            expected_status=job.status,
+        )
+        if not updated:
+            current = await repo.get(job.job_id)
+            if current and not current.is_terminal:
+                raise WorkerShutdownError("A worker job changed status. Try again.")
+
+    for job in jobs:
+        if job.provider == "kubeflow":
+            await kubeflow.cancel(job.job_id)
+
+
 class WorkerManager:
     """Manages worker lifecycle, health checks, and job dispatch."""
 

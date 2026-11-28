@@ -7,6 +7,7 @@ import signal
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel
 
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
@@ -19,6 +20,11 @@ logger = logging.getLogger("SimpleTunerSystemRoutes")
 
 _SHUTDOWN_IN_PROGRESS = False
 _SHUTDOWN_DELAY_SECONDS = 0.75
+
+
+class ShutdownOptions(BaseModel):
+    stop_worker_jobs: bool = False
+    stop_local_jobs: bool = True
 
 
 def _coerce_pid(value: Optional[str]) -> Optional[int]:
@@ -48,10 +54,12 @@ async def _terminate_training_processes() -> int:
         return 0
 
     terminated = 0
-    for job_id in list(processes.keys()):
+    for job_id, process in processes.items():
+        if not process["alive"]:
+            continue
         try:
-            await asyncio.to_thread(process_keeper.terminate_process, job_id)
-            terminated += 1
+            if await asyncio.to_thread(process_keeper.terminate_process, job_id):
+                terminated += 1
         except Exception as exc:  # pragma: no cover - terminating should not crash shutdown
             logger.warning("Failed to terminate training job %s: %s", job_id, exc)
     return terminated
@@ -116,15 +124,13 @@ def _signal_process_exit() -> None:
     os._exit(0)
 
 
-async def _initiate_shutdown_sequence(delay_seconds: float = _SHUTDOWN_DELAY_SECONDS) -> None:
+async def _initiate_shutdown_sequence(options: ShutdownOptions, delay_seconds: float = _SHUTDOWN_DELAY_SECONDS) -> None:
     """Background task that handles graceful shutdown."""
     logger.info("Shutdown requested via API; beginning graceful termination.")
-    try:
+    if options.stop_local_jobs:
         terminated = await _terminate_training_processes()
         if terminated:
             logger.info("Requested termination for %s training process(es) before shutdown.", terminated)
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("Error while terminating training jobs during shutdown: %s", exc)
 
     await asyncio.sleep(max(delay_seconds, 0.1))
     _signal_process_exit()
@@ -182,16 +188,43 @@ async def clear_deepspeed_offload(
 
 
 @router.post("/shutdown")
-async def shutdown_simpletuner(background_tasks: BackgroundTasks, _user: User = Depends(get_current_user)) -> Dict[str, Any]:
+async def shutdown_simpletuner(
+    background_tasks: BackgroundTasks, options: ShutdownOptions | None = None, user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
     """Schedule a graceful shutdown of the SimpleTuner process."""
     global _SHUTDOWN_IN_PROGRESS
     if _SHUTDOWN_IN_PROGRESS:
         return {"status": "shutting_down", "message": "Shutdown already in progress."}
 
+    options = options or ShutdownOptions()
+    if options.stop_worker_jobs and not user.has_permission("job.cancel.all"):
+        raise HTTPException(
+            status_code=403, detail="Stopping worker jobs at shutdown requires permission to cancel all jobs."
+        )
+
+    from simpletuner.simpletuner_sdk import process_keeper
+    from simpletuner.simpletuner_sdk.server.services.local_gpu_allocator import detached_training_state_file
+    from simpletuner.simpletuner_sdk.server.services.worker_manager import (
+        WorkerShutdownError,
+        cancel_worker_jobs_for_shutdown,
+    )
+
     _SHUTDOWN_IN_PROGRESS = True
-    background_tasks.add_task(_initiate_shutdown_sequence)
+    try:
+        if options.stop_worker_jobs:
+            await cancel_worker_jobs_for_shutdown()
+        if not options.stop_local_jobs:
+            await asyncio.to_thread(process_keeper.detach_training_processes, detached_training_state_file())
+    except WorkerShutdownError as exc:
+        _SHUTDOWN_IN_PROGRESS = False
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        _SHUTDOWN_IN_PROGRESS = False
+        logger.exception("Unable to prepare jobs for shutdown")
+        raise HTTPException(status_code=503, detail="Could not prepare the selected jobs for shutdown.") from exc
+    background_tasks.add_task(_initiate_shutdown_sequence, options)
 
     return {
         "status": "shutting_down",
-        "message": "SimpleTuner is shutting down. Active training processes will be stopped.",
+        "message": "SimpleTuner is shutting down.",
     }

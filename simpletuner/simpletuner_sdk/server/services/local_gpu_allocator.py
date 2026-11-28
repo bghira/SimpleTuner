@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from .hardware_service import detect_gpu_inventory
@@ -42,6 +44,12 @@ def get_gpu_allocator() -> "LocalGPUAllocator":
     return _allocator_instance
 
 
+def detached_training_state_file() -> Path:
+    from .cloud.storage.base import get_default_config_dir
+
+    return get_default_config_dir() / "detached-training.json"
+
+
 class LocalGPUAllocator:
     """Manages GPU allocation state for local training jobs.
 
@@ -57,7 +65,8 @@ class LocalGPUAllocator:
         """Reconcile LOCAL jobs with actual process status.
 
         Called on startup to check running LOCAL jobs and handle orphaned ones:
-        - Jobs with live PIDs are marked as "adopted" (process alive, IPC broken)
+        - Intentionally detached jobs are reattached using their saved IPC paths and process identity
+        - Older jobs with only a live PID remain stoppable through Job Queue
         - Jobs with dead PIDs are marked as failed
         - Jobs without PIDs (legacy) are marked as failed
 
@@ -66,9 +75,9 @@ class LocalGPUAllocator:
                 When omitted, all running local jobs are reconciled.
 
         Returns:
-            Dictionary with stats: {"orphaned": N, "adopted": N, "no_pid": N}
+            Counts of reattached, adopted, failed and untracked jobs.
         """
-        stats = {"orphaned": 0, "adopted": 0, "no_pid": 0}
+        stats = {"orphaned": 0, "adopted": 0, "no_pid": 0, "reattached": 0}
 
         if self._reconciled:
             return stats
@@ -89,8 +98,24 @@ class LocalGPUAllocator:
             )
 
         boot_time = self._get_boot_time_utc()
+        try:
+            detached = json.loads(detached_training_state_file().read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            detached = {}
+        except (OSError, ValueError):
+            logger.exception("Could not read local trainer recovery state")
+            detached = {}
+        if not isinstance(detached, dict):
+            logger.error("Invalid local trainer recovery state")
+            detached = {}
 
         for job in jobs_to_check:
+            pid = (job.metadata or {}).get("pid")
+            record = detached.get(job.job_id)
+            if pid and isinstance(record, dict) and record.get("pid") == pid:
+                if await self._recover_detached_job(job, record, stats):
+                    continue
+
             started_at = self._parse_job_time(getattr(job, "started_at", None)) or self._parse_job_time(
                 getattr(job, "created_at", None)
             )
@@ -106,8 +131,6 @@ class LocalGPUAllocator:
                     job.job_id,
                 )
                 continue
-
-            pid = job.metadata.get("pid") if job.metadata else None
 
             if pid:
                 if self._is_process_alive(pid):
@@ -149,6 +172,44 @@ class LocalGPUAllocator:
 
         self._reconciled = True
         return stats
+
+    async def _recover_detached_job(self, job: UnifiedJob, record: dict, stats: dict[str, int]) -> bool:
+        from simpletuner.simpletuner_sdk import process_keeper
+        from simpletuner.simpletuner_sdk.api_state import APIState
+
+        from .training_service import run_trainer_job
+
+        target = run_trainer_job
+        if job.provider == "captionflow" or job.metadata.get("handler") == "captionflow":
+            from .captionflow_job_service import run_captionflow_job
+
+            target = run_captionflow_job
+
+        job_repo = self._get_job_repo()
+        try:
+            result = process_keeper.reattach_training_process(job.job_id, record, target)
+        except Exception:
+            logger.exception("Could not reattach local job %s", job.job_id)
+            return False
+
+        if isinstance(result, process_keeper.TrainerProcess):
+            await job_repo.update(job.job_id, {"metadata": {"orphaned": None, "pid": result.process.pid}})
+            if target is run_trainer_job and APIState.get_state("current_job_id") is None:
+                APIState.set_state("training_config", job.metadata.get("runtime_config") or {})
+                APIState.set_state("current_job_id", job.job_id)
+                APIState.set_state("training_status", "running")
+            result.start_monitoring()
+            stats["reattached"] += 1
+        else:
+            if result == "completed":
+                await job_repo.mark_completed(job.job_id)
+            elif result == "cancelled":
+                await job_repo.mark_cancelled(job.job_id)
+            else:
+                await job_repo.mark_failed(job.job_id, "Detached training process exited without completing")
+                stats["orphaned"] += 1
+            await self.release(job.job_id)
+        return True
 
     def _get_boot_time_utc(self) -> Optional[datetime]:
         """Best-effort system boot time in UTC."""
