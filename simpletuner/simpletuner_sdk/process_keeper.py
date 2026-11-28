@@ -66,6 +66,7 @@ class TrainerProcess:
         self.event_file: Optional[str] = None
         self.func_file: Optional[str] = None
         self.log_file: Optional[str] = None
+        self._output_offset = 0
 
     def _build_callable_payload(self, target_func) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -295,6 +296,7 @@ logger.setLevel(log_level)
 # IPC paths
 command_file = r"{self.command_file}"
 event_file = r"{self.event_file}"
+detach_file = os.path.join(os.path.dirname(event_file), "keep_running")
 func_file = r"{self.func_file}"
 
 # State
@@ -482,6 +484,8 @@ def _monitor_parent():
         try:
             current_ppid = os.getppid()
             if current_ppid != _parent_pid:
+                if os.path.exists(detach_file):
+                    return
                 logger.info("Parent process disappeared; aborting trainer subprocess")
                 should_abort = True
                 send_event("state", {{"status": "aborting", "reason": "parent_exit"}})
@@ -598,7 +602,6 @@ logger.info("Subprocess exiting")
 
         # Start the subprocess
         popen_kwargs = {
-            "stdout": subprocess.PIPE,
             "stderr": subprocess.STDOUT,
             "text": True,
             "env": env,
@@ -611,7 +614,8 @@ logger.info("Subprocess exiting")
             popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
 
         # Use -u flag for unbuffered output so tqdm updates appear in real-time
-        self.process = subprocess.Popen([sys.executable, "-u", "-c", runner_code], **popen_kwargs)
+        with open(self.log_file, "ab") as output:
+            self.process = subprocess.Popen([sys.executable, "-u", "-c", runner_code], stdout=output, **popen_kwargs)
 
         self.status = "running"
 
@@ -619,10 +623,8 @@ logger.info("Subprocess exiting")
         self.event_thread = threading.Thread(target=self._event_listener, daemon=True)
         self.event_thread.start()
 
-        # Stream stdout to avoid blocking pipes and preserve logs
-        if self.process.stdout is not None:
-            self.output_thread = threading.Thread(target=self._stream_output, daemon=True)
-            self.output_thread.start()
+        self.output_thread = threading.Thread(target=self._stream_output, daemon=True)
+        self.output_thread.start()
 
     def _event_listener(self):
         """Listen for events from the subprocess."""
@@ -747,7 +749,7 @@ logger.info("Subprocess exiting")
         if not lines:
             return None
 
-        tail_lines = [line.rstrip("\n") for line in lines[-200:]]
+        tail_lines = [strip_ansi(line.rstrip("\n")) for line in lines[-200:]]
         meaningful_lines = [line.strip() for line in tail_lines if line.strip()]
 
         signal_message = self._format_signal_exit_message(exit_code)
@@ -821,19 +823,20 @@ logger.info("Subprocess exiting")
 
         return payload
 
+    def _follow_output(self):
+        with open(self.log_file, encoding="utf-8", errors="replace") as output:
+            while not self.stop_event.is_set():
+                line = output.readline()
+                if line:
+                    yield line
+                elif not self.is_alive():
+                    yield from output
+                    return
+                else:
+                    self.stop_event.wait(0.1)
+
     def _stream_output(self):
-        """Continuously read subprocess stdout to prevent pipe backpressure."""
-        if not self.process or self.process.stdout is None:
-            return
-
-        log_handle = None
-        if self.log_file:
-            try:
-                log_handle = open(self.log_file, "a", encoding="utf-8")
-            except Exception as exc:
-                logger.debug(f"Unable to open log file for {self.job_id}: {exc}")
-                log_handle = None
-
+        """Mirror the trainer's log file to the console while the server is running."""
         # Track last progress bar line to enable dynamic updates
         last_progress_line = None
         import re
@@ -841,20 +844,7 @@ logger.info("Subprocess exiting")
         progress_pattern = re.compile(r".*\d+%\|[▏▎▍▌▋▊▉█\s]+\|.*\d+/\d+.*")
 
         try:
-            for line in iter(self.process.stdout.readline, ""):
-                if line == "":
-                    break
-                if log_handle is not None:
-                    try:
-                        log_handle.write(strip_ansi(line))
-                        log_handle.flush()
-                    except Exception as log_exc:
-                        logger.debug(f"Failed to persist stdout for {self.job_id}: {log_exc}")
-                        try:
-                            log_handle.close()
-                        except Exception:
-                            pass
-                        log_handle = None
+            for line in self._follow_output():
                 try:
                     # Check if this is a progress bar line
                     is_progress = progress_pattern.match(line.strip())
@@ -887,11 +877,6 @@ logger.info("Subprocess exiting")
                     sys.stdout.flush()
                 except Exception:
                     # stdout may be unavailable; ignore errors during cleanup
-                    pass
-            if log_handle is not None:
-                try:
-                    log_handle.close()
-                except Exception:
                     pass
 
     def _handle_event(self, event: Dict[str, Any]):
@@ -988,14 +973,6 @@ logger.info("Subprocess exiting")
 
             # Only try to send abort if process is still running
             if self.process.poll() is None:
-                try:
-                    self.send_command("abort")
-                    # Give the subprocess a moment to read the abort command
-                    # before sending SIGTERM. The command checker polls every 100ms.
-                    time.sleep(0.2)
-                except Exception:
-                    pass  # Process might not be responsive
-
                 self._force_kill_process_tree(timeout)
 
             # Clean up resources
@@ -1317,6 +1294,13 @@ logger.info("Subprocess exiting")
                     logger.debug(f"Failed to send signal {sig} to {child_pid}: {exc}")
 
         try:
+            try:
+                self.send_command("abort")
+                # The command checker polls every 100ms.
+                time.sleep(0.2)
+            except Exception:
+                pass  # The subprocess may have already exited.
+
             # First try to terminate so cleanup handlers can run.
             if os.name != "nt" and hasattr(os, "killpg"):
                 try:
@@ -1425,30 +1409,16 @@ logger.info("Subprocess exiting")
 
     def get_output(self, timeout=0.1):
         """Get any available output from the process (for debugging)."""
-        if not self.process:
-            return None, None
-
-        # Don't try to read from completed processes to avoid hanging
-        if self.process.poll() is not None:
+        if not self.is_alive() or not self.log_file:
             return None, None
 
         try:
-            # Non-blocking read of available output
-            import select
-
-            if hasattr(select, "select"):
-                # Unix-like systems
-                if self.process.stdout:
-                    readable, _, _ = select.select([self.process.stdout], [], [], timeout)
-                    if readable:
-                        # Use limited read to avoid blocking
-                        data = self.process.stdout.read(1024)
-                        return data, None
-                return None, None
-            else:
-                # Windows - avoid communicate on live process
-                return None, None
-        except:
+            with open(self.log_file, encoding="utf-8", errors="replace") as output:
+                output.seek(self._output_offset)
+                data = output.read(1024)
+                self._output_offset = output.tell()
+                return data or None, None
+        except OSError:
             return None, None
 
 
@@ -1609,7 +1579,24 @@ def append_external_event(job_id: str, event: Dict[str, Any]) -> None:
         events.append(event)
 
 
-def list_processes(target=None) -> Dict[str, Dict[str, Any]]:
+def detach_training_processes() -> None:
+    """Allow the currently running local subprocesses to outlive their server."""
+    with lock:
+        marked = []
+        try:
+            for entry in process_registry.values():
+                process = entry.get("process")
+                if process and process.is_alive():
+                    marker = Path(process.ipc_dir) / "keep_running"
+                    marker.touch(exist_ok=False)
+                    marked.append(marker)
+        except OSError:
+            for marker in marked:
+                marker.unlink(missing_ok=True)
+            raise
+
+
+def list_processes(target=None, *, include_detached: bool = True) -> Dict[str, Dict[str, Any]]:
     """List all registered processes and their status."""
     with lock:
         result = {}
@@ -1617,6 +1604,8 @@ def list_processes(target=None) -> Dict[str, Dict[str, Any]]:
             if target is not None and entry.get("target") is not target:
                 continue
             process = entry.get("process")
+            if not include_detached and process and process.ipc_dir and (Path(process.ipc_dir) / "keep_running").exists():
+                continue
             result[job_id] = {
                 "status": process.status if process else "unknown",
                 "start_time": entry.get("start_time"),

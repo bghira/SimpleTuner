@@ -15,6 +15,7 @@ import types
 import unittest
 from contextlib import suppress
 from functools import partial
+from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 try:
@@ -22,6 +23,7 @@ try:
 except ModuleNotFoundError:
     import test_setup
 
+from simpletuner.simpletuner_sdk import process_keeper
 from simpletuner.simpletuner_sdk.process_keeper import (
     TrainerProcess,
     cleanup_dead_processes,
@@ -179,32 +181,15 @@ def embed_cache_failure_with_child(config):
     if pid_file is None and hasattr(config, "get"):
         pid_file = config.get("pid_file")
 
-    detached_code = """
+    child_code = """
 import os, time
 pid_file = os.environ.get("PID_FILE")
-
-def publish_pid(pid):
-    if pid_file:
-        temp_path = pid_file + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as handle:
-            handle.write(f"{pid},{os.getpgid(pid)}")
-        os.replace(temp_path, pid_file)
-
-if hasattr(os, "setsid"):
-    try:
-        os.setsid()
-    except Exception:
-        pass
-if hasattr(os, "fork"):
-    pid = os.fork()
-    if pid == 0:
-        time.sleep(2)
-    else:
-        publish_pid(pid)
-        os._exit(0)
-else:
-    publish_pid(os.getpid())
-    time.sleep(2)
+if pid_file:
+    temp_path = pid_file + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
+    os.replace(temp_path, pid_file)
+time.sleep(10)
 """
 
     env = os.environ.copy()
@@ -213,7 +198,9 @@ else:
     popen_kwargs = {"env": env}
     if hasattr(os, "setsid"):
         popen_kwargs["preexec_fn"] = os.setsid
-    subprocess.Popen([sys.executable, "-c", detached_code], **popen_kwargs)
+    subprocess.Popen([sys.executable, "-c", child_code], **popen_kwargs)
+    # Keep the failed trainer alive during cleanup so its child can still be found.
+    threading.Thread(target=time.sleep, args=(3,), daemon=False).start()
     raise RuntimeError("simulated text embed cache missing element")
 
 
@@ -238,6 +225,59 @@ class TestProcessLifecycle(ProcessKeeperTestCase):
             status = get_process_status(job_id)
 
         self.assertEqual(status, "completed")
+
+    def test_explicitly_detached_job_writes_output_after_its_parent_exits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    """
+import os
+import sys
+import time
+from pathlib import Path
+
+from simpletuner.simpletuner_sdk.process_keeper import detach_training_processes, submit_job
+
+def train(config):
+    ready = Path(config.output_dir) / "ready"
+    ready.touch()
+    for _ in range(250):
+        if config.should_abort():
+            return
+        if os.getppid() != config.parent_pid:
+            time.sleep(1.2)
+            if not config.should_abort():
+                print("Output after shutdown", flush=True)
+            return
+        time.sleep(0.02)
+
+root = Path(sys.argv[1])
+process = submit_job("detach-test", train, {"output_dir": str(root), "parent_pid": os.getpid()})
+deadline = time.monotonic() + 5
+while not (root / "ready").exists():
+    if time.monotonic() >= deadline:
+        raise RuntimeError("trainer did not start")
+    time.sleep(0.02)
+detach_training_processes()
+(root / "log-path").write_text(process.log_file)
+os._exit(0)
+""",
+                    directory,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(parent.returncode, 0, parent.stderr)
+            log = Path((Path(directory) / "log-path").read_text())
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if "Output after shutdown" in log.read_text():
+                    break
+                time.sleep(0.05)
+            self.assertIn("Output after shutdown", log.read_text())
 
     def test_custom_command_reaches_worker(self):
         job_id = "test_custom_command"
@@ -706,6 +746,7 @@ class TestProcessTermination(ProcessKeeperTestCase):
 
 class TestFailureCleanupRegression(ProcessKeeperTestCase):
 
+    @unittest.skipUnless(os.path.isdir("/proc") or process_keeper.psutil, "Requires a process tree API")
     def test_failure_does_not_leave_child_process_alive(self):
         """A failed training task should not leave spawned children running."""
         job_id = "test_failure_child_cleanup"
@@ -718,7 +759,7 @@ class TestFailureCleanupRegression(ProcessKeeperTestCase):
 
             with (
                 patch("simpletuner.simpletuner_sdk.process_keeper.sys.stdout", new=MagicMock()),
-                patch("simpletuner.simpletuner_sdk.process_keeper.psutil", None),
+                patch.object(process_keeper, "psutil", None if os.path.isdir("/proc") else process_keeper.psutil),
             ):
                 submit_job(job_id, embed_cache_failure_with_child, config)
 
@@ -743,8 +784,7 @@ class TestFailureCleanupRegression(ProcessKeeperTestCase):
                     self.skipTest("Child process did not write pid file in time (platform may not support fork)")
 
                 with open(pid_file, "r", encoding="utf-8") as handle:
-                    pid_str = handle.read().strip()
-                child_pid, _child_pgid = (int(part) for part in pid_str.split(",", maxsplit=1))
+                    child_pid = int(handle.read())
 
                 terminate_process(job_id)
                 time.sleep(0.1)

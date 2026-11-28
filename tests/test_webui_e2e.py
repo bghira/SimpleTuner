@@ -207,6 +207,62 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
         self.assertEqual(logs, final_log)
 
 
+class ShutdownOptionsTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_shutdown_submits_independent_job_options(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web")
+            wait = WebDriverWait(driver, 15)
+            driver.execute_script(
+                """
+                window.shutdownRequests = [];
+                const fetch = window.fetch;
+                window.fetch = (url, options) => {
+                    if (url !== '/api/system/shutdown') return fetch(url, options);
+                    window.shutdownRequests.push(JSON.parse(options.body));
+                    return Promise.resolve(new Response('{}', {status: 503}));
+                };
+                """
+            )
+            trigger = (By.ID, "shutdownBtn")
+            modal = (By.ID, "shutdownConfirmModal")
+            confirm = (By.ID, "confirmShutdownBtn")
+            worker = (By.ID, "shutdownStopWorkerJobs")
+            local = (By.ID, "shutdownStopLocalJobs")
+
+            for index, override in enumerate((False, True), 1):
+                button = wait.until(EC.element_to_be_clickable(trigger))
+                self.dismiss_onboarding(driver)
+                wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+                button.click()
+                opened = wait.until(EC.visibility_of_element_located(modal))
+                self.assertFalse(opened.find_element(*worker).is_selected())
+                self.assertTrue(opened.find_element(*local).is_selected())
+                if override:
+                    opened.find_element(*worker).click()
+                    opened.find_element(*local).click()
+                wait.until(EC.element_to_be_clickable(confirm)).click()
+                wait.until(lambda d: d.execute_script("return window.shutdownRequests.length") == index)
+                wait.until(EC.element_to_be_clickable(confirm))
+                if not override:
+                    opened.find_element(By.CSS_SELECTOR, ".modal-footer [data-bs-dismiss='modal']").click()
+                    wait.until(EC.invisibility_of_element_located(modal))
+
+            self.assertEqual(
+                driver.execute_script("return window.shutdownRequests"),
+                [
+                    {"stop_worker_jobs": False, "stop_local_jobs": True},
+                    {"stop_worker_jobs": True, "stop_local_jobs": False},
+                ],
+            )
+
+        self.for_each_browser("shutdown_job_options", scenario)
+
+
 class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1

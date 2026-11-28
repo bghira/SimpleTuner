@@ -97,7 +97,7 @@
         <!-- Shutdown Button -->
         <button type="button"
                 class="trainer-action-btn btn {{ btn_size }}btn-outline-danger ms-2"
-                id="shutdownBtn"
+                id="{{ 'shutdownBtn' if is_header else 'shutdownBtn-panel' }}"
                 title="Shut down SimpleTuner"
                 aria-label="Shut down SimpleTuner"
                 data-bs-toggle="modal"
@@ -148,8 +148,9 @@
     </template>
 </div>
 
+{% if is_header %}
 <!-- Shutdown confirmation modal -->
-<div class="modal fade shutdown-confirm-modal" id="shutdownConfirmModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade shutdown-confirm-modal" id="shutdownConfirmModal" tabindex="-1" aria-labelledby="shutdownConfirmTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
@@ -158,15 +159,22 @@
                         <i class="fas fa-power-off"></i>
                     </div>
                     <div>
-                        <h5 class="modal-title mb-1">Confirm Shutdown</h5>
-                        <small class="text-muted">This will terminate the SimpleTuner process.</small>
+                        <h5 class="modal-title mb-1" id="shutdownConfirmTitle">Shut down SimpleTuner</h5>
                     </div>
                 </div>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
-                <p class="mb-2 fw-semibold text-danger">Do you really want to shut down?</p>
-                <p class="mb-0 text-muted">All running jobs and services will stop. You can restart SimpleTuner later from your terminal.</p>
+                <form id="shutdownJobOptions">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="shutdownStopWorkerJobs" name="stop_worker_jobs">
+                        <label class="form-check-label" for="shutdownStopWorkerJobs">Stop worker jobs</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="shutdownStopLocalJobs" name="stop_local_jobs" checked>
+                        <label class="form-check-label" for="shutdownStopLocalJobs">Stop local jobs</label>
+                    </div>
+                </form>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -178,6 +186,7 @@
         </div>
     </div>
 </div>
+{% endif %}
 
 <style>
 /* Hide HTMX indicators by default */
@@ -317,7 +326,6 @@ if (!window.__trainerActionHTMXBound) {
     const shutdownState = {
         requestInFlight: false,
         initiated: false,
-        buttonRef: null,
     };
 
     function ensureShutdownModalPlacement() {
@@ -336,6 +344,11 @@ if (!window.__trainerActionHTMXBound) {
 
     ensureShutdownModalPlacement();
     document.addEventListener('htmx:afterSwap', ensureShutdownModalPlacement);
+    document.addEventListener('show.bs.modal', function(event) {
+        if (event.target.id === 'shutdownConfirmModal') {
+            event.target.querySelector('#shutdownJobOptions').reset();
+        }
+    });
 
     function setShutdownLoading(isLoading) {
         const confirmBtn = document.getElementById('confirmShutdownBtn');
@@ -344,6 +357,9 @@ if (!window.__trainerActionHTMXBound) {
         }
         const spinner = confirmBtn.querySelector('.spinner-border');
         const label = confirmBtn.querySelector('.shutdown-btn-label');
+        for (const input of document.querySelectorAll('#shutdownJobOptions input')) {
+            input.disabled = isLoading;
+        }
         confirmBtn.disabled = isLoading || shutdownState.initiated;
         if (spinner) {
             spinner.classList.toggle('d-none', !isLoading);
@@ -370,25 +386,20 @@ if (!window.__trainerActionHTMXBound) {
         modalEl.style.removeProperty('display');
     }
 
-    function updateShutdownButtonState({ disabled, label, title } = {}) {
-        const shutdownBtn = document.getElementById('shutdownBtn') || shutdownState.buttonRef;
-        if (!shutdownBtn) {
-            return;
-        }
-        shutdownState.buttonRef = shutdownBtn;
-        if (typeof disabled === 'boolean') {
-            shutdownBtn.disabled = disabled;
-            shutdownBtn.classList.toggle('disabled', disabled);
-            if (disabled) {
-                shutdownBtn.setAttribute('aria-disabled', 'true');
-            } else {
-                shutdownBtn.removeAttribute('aria-disabled');
+    function updateShutdownButtonState({ disabled, title }) {
+        for (const shutdownBtn of document.querySelectorAll('[data-bs-target="#shutdownConfirmModal"]')) {
+            if (typeof disabled === 'boolean') {
+                shutdownBtn.disabled = disabled;
+                shutdownBtn.classList.toggle('disabled', disabled);
+                if (disabled) {
+                    shutdownBtn.setAttribute('aria-disabled', 'true');
+                } else {
+                    shutdownBtn.removeAttribute('aria-disabled');
+                }
             }
-        }
-        if (typeof title === 'string') {
-            shutdownBtn.title = title;
-        } else if (title === null) {
-            shutdownBtn.removeAttribute('title');
+            if (typeof title === 'string') {
+                shutdownBtn.title = title;
+            }
         }
     }
 
@@ -414,6 +425,7 @@ if (!window.__trainerActionHTMXBound) {
             return;
         }
         shutdownState.requestInFlight = true;
+        const options = document.getElementById('shutdownJobOptions').elements;
         setShutdownLoading(true);
 
         try {
@@ -423,6 +435,10 @@ if (!window.__trainerActionHTMXBound) {
                     'Content-Type': 'application/json',
                 },
                 credentials: 'same-origin',
+                body: JSON.stringify({
+                    stop_worker_jobs: options.stop_worker_jobs.checked,
+                    stop_local_jobs: options.stop_local_jobs.checked,
+                }),
             });
 
             let payload = {};
@@ -480,7 +496,7 @@ if (!window.__trainerActionHTMXBound) {
     window.addEventListener('trainer-connection-status', function(evt) {
         const status = evt?.detail?.status;
         if (status === 'connected') {
-            enableShutdownButton();
+            maybeEnableShutdownButton();
         } else if (status === 'disconnected' || status === 'reconnecting') {
             updateShutdownButtonState({
                 disabled: true,

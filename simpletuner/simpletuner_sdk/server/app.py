@@ -58,7 +58,7 @@ def cleanup_training_processes():
         from simpletuner.simpletuner_sdk import process_keeper
 
         # Get all active processes
-        processes = process_keeper.list_processes()
+        processes = process_keeper.list_processes(include_detached=False)
         if processes:
             logger.info(f"Terminating {len(processes)} active training process(es)...")
             for job_id in processes.keys():
