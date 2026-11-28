@@ -231,6 +231,12 @@ FSDP2 はサポートされていますが、このウィザードでは設定�
 
 トレーナーに定期的に画像を生成させたい場合は、ウィザードのこの時点で単一の検証プロンプトを設定できます。複数のプロンプトライブラリは、ウィザード完了後に `Validations & Output` タブで設定できます。
 
+参照画像を受け取るモデルでは、テキストプロンプトと編集指示を同じライブラリに登録できます。編集項目の `image_path` にワーカー上のファイルを指定します。相対パスの基準はライブラリのあるディレクトリです。
+
+```json
+{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+```
+
 検証を独自のスクリプトやサービスにアウトソースしたいですか? ウィザード後に検証タブで**検証方法**を `external-script` に切り替え、`--validation_external_script` を指定してください。`{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}` などのプレースホルダーを使用して、トレーニングコンテキストをスクリプトに渡すことができます。また、任意の `validation_*` 設定値(例: `validation_num_inference_steps`、`validation_guidance`、`validation_noise_scheduler`)も使用できます。トレーニングをブロックせずに実行するには、`--validation_external_background` を有効にしてください。
 
 チェックポイントがディスクに保存された瞬間にフックが必要ですか? 各保存の直後(アップロード開始前)にスクリプトを実行するには、`--post_checkpoint_script` を使用してください。同じプレースホルダーを受け入れ、`{remote_checkpoint_path}` は空のままです。

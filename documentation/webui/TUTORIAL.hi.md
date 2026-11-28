@@ -231,6 +231,12 @@ Checkpoints बाद में training resume करने देते है
 
 यदि आप trainer को समय-समय पर इमेजेस जनरेट करवाना चाहते हैं, तो wizard के इस चरण पर एक single validation prompt कॉन्फ़िगर कर सकते हैं। wizard पूरा होने के बाद `Validations & Output` टैब में multiple prompt library कॉन्फ़िगर की जा सकती है।
 
+संदर्भ इमेज स्वीकार करने वाले मॉडलों के लिए एक ही लाइब्रेरी में टेक्स्ट प्रॉम्प्ट और संपादन निर्देश रख सकते हैं। संपादन वाली प्रविष्टि में वर्कर की फ़ाइल का पथ `image_path` में दें। सापेक्ष पथ लाइब्रेरी की डायरेक्टरी से शुरू होते हैं।
+
+```json
+{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+```
+
 क्या आप validation को अपने स्वयं के script या सेवा में आउटसोर्स करना चाहते हैं? wizard के बाद validation टैब में **Validation Method** को `external-script` पर सेट करें और `--validation_external_script` दें। आप placeholders जैसे `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` और किसी भी `validation_*` config मान (जैसे `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`) के साथ training context पास कर सकते हैं। training को ब्लॉक किए बिना fire-and-forget के लिए `--validation_external_background` सक्षम करें।
 
 डिस्क पर checkpoint लिखते ही hook चाहिए? हर save के तुरंत बाद script चलाने के लिए `--post_checkpoint_script` उपयोग करें (uploads शुरू होने से पहले)। यह वही placeholders स्वीकार करता है, जहाँ `{remote_checkpoint_path}` खाली रहता है।

@@ -368,7 +368,7 @@ def _validation_input_shortname(entry: dict[str, str], idx: int) -> str:
 def _load_validation_input_image(image_path: str) -> Image.Image:
     resolved_path = Path(image_path).expanduser()
     if not resolved_path.is_file():
-        raise FileNotFoundError(f"--validation_input image does not exist: {image_path}")
+        raise FileNotFoundError(f"Validation input image does not exist: {image_path}")
     with Image.open(resolved_path) as image:
         image.load()
         return image.convert("RGB").copy()
@@ -708,7 +708,7 @@ def prepare_validation_prompt_list(args, embed_cache, model):
     if hasattr(model, "uses_text_embeddings_cache"):
         model_uses_text_cache = model.uses_text_embeddings_cache()
     precompute_text_embeddings = model_uses_text_cache and not getattr(embed_cache, "text_cache_ondemand", False)
-    validation_prompts: list[PromptLibraryEntry] = (
+    validation_prompts: list[PromptLibraryEntry | ValidationPrompt] = (
         [PromptLibraryEntry(prompt="")] if not StateTracker.get_args().validation_disable_unconditional else []
     )
     validation_shortnames = ["unconditional"] if not StateTracker.get_args().validation_disable_unconditional else []
@@ -874,7 +874,19 @@ def prepare_validation_prompt_list(args, embed_cache, model):
                 "prompt": entry.prompt,
                 "key": shortname,
             }
-            metadata = _validation_prompt_cache_metadata(args, model, entry=entry)
+            metadata = _validation_prompt_cache_metadata(args, model, entry=entry) or {}
+            if entry.image_path is not None:
+                image_path = Path(args.user_prompt_library).parent / Path(entry.image_path).expanduser()
+                image = _load_validation_input_image(str(image_path))
+                validation_prompt_inputs[shortname] = image
+                if model.requires_text_embed_image_context():
+                    metadata.update(_validation_reference_prompt_metadata(image, image_path=str(image_path)))
+                entry = replace(
+                    _normalise_validation_sample(entry, fallback_shortname=shortname),
+                    type=ValidationConditioningType.IMAGE,
+                    conditioning=image,
+                    image_path=str(image_path),
+                )
             if metadata:
                 prompt_record["metadata"] = metadata
             if precompute_text_embeddings:
@@ -4554,6 +4566,8 @@ class Validation:
                                     validation_resolution_width,
                                     validation_resolution_height,
                                 ) = extra_validation_kwargs["image"].size
+                else:
+                    validation_resolution_width, validation_resolution_height = resolution
                 extra_validation_kwargs["control_image"] = extra_validation_kwargs["image"]
             else:
                 if not is_audio:

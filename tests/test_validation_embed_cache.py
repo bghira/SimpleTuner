@@ -1,17 +1,64 @@
 """Validation precomputation must use the same cache keys as preview generation."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import torch
+from PIL import Image
 
 from simpletuner.helpers.models.common import TextEmbedCacheKey
-from simpletuner.helpers.training.validation import _validation_negative_prompt_record, prepare_validation_prompt_list
+from simpletuner.helpers.training.validation import (
+    Validation,
+    _validation_negative_prompt_record,
+    prepare_validation_prompt_list,
+)
 from tests.test_text_embeds import _DummyThread, _make_cache
 
 
 class TestValidationEmbedCacheKeys(unittest.TestCase):
+    def test_library_mixes_text_and_relative_image_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image_path = root / "source.png"
+            Image.new("L", (3, 4), 87).save(image_path)
+            library = root / "prompts.json"
+            library.write_text(
+                json.dumps({"plain": "draw a tree", "edit": {"prompt": "restyle", "image_path": "source.png"}})
+            )
+            args = SimpleNamespace(
+                model_family="edit",
+                validation_disable_unconditional=True,
+                validation_prompt=None,
+                validation_prompt_library=False,
+                user_prompt_library=str(library),
+                controlnet=False,
+                control=False,
+                validation_using_datasets=False,
+            )
+            model = Mock()
+            model.uses_text_embeddings_cache.return_value = False
+            model.requires_conditioning_validation_inputs.return_value = False
+            with (
+                patch("simpletuner.helpers.training.validation.StateTracker.get_args", return_value=args),
+                patch(
+                    "simpletuner.helpers.training.validation.StateTracker.get_validation_sample_images", return_value=None
+                ),
+            ):
+                metadata = prepare_validation_prompt_list(args, None, model)
+                validation = Validation.__new__(Validation)
+                validation.validation_prompt_metadata = metadata
+                plain, edit = validation._prepare_validation_work_items(metadata["validation_prompts"])
+                self.assertEqual((plain.shortname, plain.conditioning), ("plain", None))
+                self.assertEqual((edit.shortname, edit.prompt, edit.image_path), ("edit", "restyle", str(image_path)))
+                self.assertEqual(edit.conditioning.getpixel((0, 0)), (87, 87, 87))
+                image_path.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    prepare_validation_prompt_list(args, None, model)
+
     def test_precomputed_negative_prompts_can_be_loaded_without_an_encoder(self):
         for key_type in (TextEmbedCacheKey.CAPTION, TextEmbedCacheKey.DATASET_AND_FILENAME):
             for negative_prompt in ("", "blurry image"):

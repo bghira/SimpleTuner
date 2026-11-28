@@ -231,6 +231,12 @@ Los datasets extremadamente grandes se benefician de intervalos de checkpoint m�
 
 Si quieres que el trainer genere imágenes periódicamente, puedes configurar un único prompt de validación en este punto del asistente. Una biblioteca de prompts múltiples se puede configurar en la pestaña `Validations & Output` después de completar el asistente.
 
+En los modelos que aceptan imágenes de referencia, una biblioteca puede combinar indicaciones de texto e instrucciones de edición. El campo `image_path` de cada edición apunta a un archivo del worker. Las rutas relativas parten del directorio de la biblioteca.
+
+```json
+{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+```
+
 ¿Quieres externalizar la validación a tu propio script o servicio? Cambia el **Validation Method** a `external-script` en la pestaña de validación después del asistente y proporciona `--validation_external_script`. Puedes pasar contexto de entrenamiento al script con placeholders como `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` y cualquier valor de configuración `validation_*` (p. ej., `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`). Habilita `--validation_external_background` para lanzar el script sin bloquear el entrenamiento.
 
 ¿Necesitas un hook en el momento en que un checkpoint se guarda en disco? Usa `--post_checkpoint_script` para ejecutar un script justo después de cada guardado (antes de que comiencen las subidas). Acepta los mismos placeholders, dejando `{remote_checkpoint_path}` vacío.
