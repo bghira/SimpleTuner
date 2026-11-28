@@ -260,7 +260,7 @@ while not (root / "ready").exists():
     if time.monotonic() >= deadline:
         raise RuntimeError("trainer did not start")
     time.sleep(0.02)
-detach_training_processes()
+detach_training_processes(root / "detached-training.json")
 (root / "log-path").write_text(process.log_file)
 os._exit(0)
 """,

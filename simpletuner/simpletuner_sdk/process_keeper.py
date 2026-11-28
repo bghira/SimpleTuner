@@ -35,6 +35,41 @@ process_registry: Dict[str, Dict[str, Any]] = {}
 lock = threading.Lock()
 
 
+class _ReattachedProcess:
+    """The process handle used by a server that did not launch the trainer."""
+
+    def __init__(self, process):
+        self._process = process
+        self.pid = process.pid
+        self.returncode = None
+
+    def poll(self):
+        if self.returncode is None:
+            try:
+                if self._process.is_running() and self._process.status() != psutil.STATUS_ZOMBIE:
+                    return None
+            except psutil.NoSuchProcess:
+                pass
+            self.returncode = 1
+        return self.returncode
+
+    def wait(self, timeout):
+        result = self.poll()
+        if result is not None:
+            return result
+        try:
+            self._process.wait(timeout)
+        except psutil.TimeoutExpired:
+            raise subprocess.TimeoutExpired(str(self.pid), timeout) from None
+        return self.poll()
+
+    def terminate(self):
+        self._process.terminate()
+
+    def kill(self):
+        self._process.kill()
+
+
 def _is_cuda_oom_log_line(lowered: str) -> bool:
     return (
         "torch.cuda.outofmemoryerror" in lowered
@@ -48,7 +83,7 @@ class TrainerProcess:
 
     def __init__(self, job_id: str):
         self.job_id = job_id
-        self.process: Optional[subprocess.Popen] = None
+        self.process: subprocess.Popen | _ReattachedProcess | None = None
         self.status = "pending"
         self.start_time = datetime.now().isoformat()
         self.end_time = None
@@ -67,6 +102,8 @@ class TrainerProcess:
         self.func_file: Optional[str] = None
         self.log_file: Optional[str] = None
         self._output_offset = 0
+        self._console_offset = 0
+        self.keep_running_on_shutdown = False
 
     def _build_callable_payload(self, target_func) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -144,21 +181,22 @@ class TrainerProcess:
         # Final fallback - let mkdtemp choose location
         return Path(tempfile.mkdtemp(prefix=f"trainer_{self.job_id}_"))
 
-    def _initialize_ipc_paths(self, config: Optional[Any]) -> None:
-        if self.ipc_dir is not None:
-            return
-
-        ipc_path = self._resolve_runtime_base(config)
+    def _set_ipc_paths(self, ipc_path: Path) -> None:
         self.ipc_dir = str(ipc_path)
-        logger.info(f"IPC dir {self.ipc_dir}")
-        self.command_file = os.path.join(self.ipc_dir, "commands.json")
+        self.command_file = os.path.join(self.ipc_dir, "commands.jsonl")
         self.event_file = os.path.join(self.ipc_dir, "events.json")
         self.func_file = os.path.join(self.ipc_dir, "func.pkl")
         self.log_file = os.path.join(self.ipc_dir, "stdout.log")
 
+    def _initialize_ipc_paths(self, config: Optional[Any]) -> None:
+        if self.ipc_dir is not None:
+            return
+
+        self._set_ipc_paths(self._resolve_runtime_base(config))
+        logger.info(f"IPC dir {self.ipc_dir}")
+
         # Initialize command and event files
-        with open(self.command_file, "w") as f:
-            json.dump([], f)
+        Path(self.command_file).touch()
         with open(self.event_file, "w") as f:
             json.dump([], f)
         if self.log_file:
@@ -422,15 +460,20 @@ config = json.loads(config_json)
 def check_commands():
     """Check for commands from parent process."""
     global should_abort
+    offset = 0
 
     while not should_abort:
         try:
-            with open(command_file, 'r') as f:
-                commands = json.load(f)
+            with open(command_file, 'r', encoding='utf-8') as f:
+                f.seek(offset)
+                line = f.readline()
+                if line.endswith(chr(10)):
+                    offset = f.tell()
+                    cmd = json.loads(line)
+                else:
+                    cmd = None
 
-            if commands:
-                # Process the first command
-                cmd = commands.pop(0)
+            if cmd:
                 command_name = str(cmd.get("command") or "").lower()
 
                 if command_name == "abort":
@@ -445,10 +488,6 @@ def check_commands():
                     manual_checkpoint_event.set()
                 else:
                     custom_command_queue.put(cmd)
-
-                # Write back remaining commands
-                with open(command_file, 'w') as f:
-                    json.dump(commands, f)
 
         except Exception as e:
             logger.error(f"Command check error: {{e}}")
@@ -618,8 +657,10 @@ logger.info("Subprocess exiting")
             self.process = subprocess.Popen([sys.executable, "-u", "-c", runner_code], stdout=output, **popen_kwargs)
 
         self.status = "running"
+        self.start_monitoring()
 
-        # Start event listener thread
+    def start_monitoring(self):
+        """Watch the subprocess event and log files."""
         self.event_thread = threading.Thread(target=self._event_listener, daemon=True)
         self.event_thread.start()
 
@@ -714,10 +755,15 @@ logger.info("Subprocess exiting")
         exit_code = self.process.returncode if self.process else None
         if exit_code in (None, 0):
             return
+        if isinstance(self.process, _ReattachedProcess) and self.status in {"completed", "cancelled", "terminated"}:
+            return
 
         synthesized = self._extract_error_from_logs(exit_code)
         if synthesized is None:
-            message = self._format_signal_exit_message(exit_code) or f"Training failed with exit code {exit_code}."
+            if isinstance(self.process, _ReattachedProcess):
+                message = "The reattached training process exited without reporting its final status."
+            else:
+                message = self._format_signal_exit_message(exit_code) or f"Training failed with exit code {exit_code}."
             synthesized = {"message": message, "exit_code": exit_code, "source": "process"}
         else:
             synthesized.setdefault("exit_code", exit_code)
@@ -825,6 +871,7 @@ logger.info("Subprocess exiting")
 
     def _follow_output(self):
         with open(self.log_file, encoding="utf-8", errors="replace") as output:
+            output.seek(self._console_offset)
             while not self.stop_event.is_set():
                 line = output.readline()
                 if line:
@@ -922,19 +969,8 @@ logger.info("Subprocess exiting")
         if data:
             message["data"] = data
 
-        # Read existing commands
-        try:
-            with open(self.command_file, "r") as f:
-                commands = json.load(f)
-        except:
-            commands = []
-
-        # Append new command
-        commands.append(message)
-
-        # Write back
-        with open(self.command_file, "w") as f:
-            json.dump(commands, f)
+        with open(self.command_file, "a", encoding="utf-8") as f:
+            f.write(json.dumps(message) + "\n")
 
     def _append_event(self, event_type: str, data: Optional[Dict] = None):
         event = {
@@ -1365,7 +1401,7 @@ logger.info("Subprocess exiting")
             logger.debug(f"Failed to clean up IPC dir: {e}")
 
         # Close subprocess pipes safely
-        if self.process:
+        if self.process and not isinstance(self.process, _ReattachedProcess):
             self._safe_close_pipes()
 
         # Clear process reference
@@ -1518,6 +1554,12 @@ def get_process_pid(job_id: str) -> Optional[int]:
     return None
 
 
+def get_process_log_file(job_id: str) -> str | None:
+    with lock:
+        process = process_registry.get(job_id, {}).get("process")
+        return process.log_file if process else None
+
+
 def terminate_process(job_id: str) -> bool:
     """Terminate a running process."""
     with lock:
@@ -1579,21 +1621,108 @@ def append_external_event(job_id: str, event: Dict[str, Any]) -> None:
         events.append(event)
 
 
-def detach_training_processes() -> None:
-    """Allow the currently running local subprocesses to outlive their server."""
+def detach_training_processes(state_file: Path) -> None:
+    """Persist enough state to reconnect to local trainers on the next startup."""
     with lock:
         marked = []
+        detached = []
+        records = {}
         try:
-            for entry in process_registry.values():
+            for job_id, entry in process_registry.items():
                 process = entry.get("process")
                 if process and process.is_alive():
-                    marker = Path(process.ipc_dir) / "keep_running"
+                    if psutil is None:
+                        raise RuntimeError("Keeping local jobs running requires psutil.")
+                    pid = process.process.pid
+                    try:
+                        created_at = psutil.Process(pid).create_time()
+                    except psutil.NoSuchProcess:
+                        continue
+                    if not process.is_alive():
+                        continue
+                    records[job_id] = {"pid": pid, "created_at": created_at, "ipc_dir": process.ipc_dir}
+                    detached.append(process)
+
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=state_file.parent, delete=False) as out:
+                temporary_path = Path(out.name)
+                try:
+                    json.dump(records, out)
+                    out.close()
+                    temporary_path.replace(state_file)
+                finally:
+                    temporary_path.unlink(missing_ok=True)
+
+            for process in detached:
+                marker = Path(process.ipc_dir) / "keep_running"
+                if not marker.exists():
                     marker.touch(exist_ok=False)
                     marked.append(marker)
-        except OSError:
+            for process in detached:
+                process.keep_running_on_shutdown = True
+        except Exception:
             for marker in marked:
                 marker.unlink(missing_ok=True)
             raise
+
+
+def _detached_trainer_exit_status(event_file: Path) -> str:
+    """Read the final state recorded by a trainer that stopped while the server was down."""
+    try:
+        events = json.loads(event_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "failed"
+    for event in reversed(events):
+        if event.get("type") != "state":
+            continue
+        status = event.get("data", {}).get("status")
+        if status in {"aborting", "terminated", "cancelled"}:
+            return "cancelled"
+        if status in {"completed", "failed"}:
+            return status
+    return "failed"
+
+
+def reattach_training_process(job_id: str, record: dict, target) -> TrainerProcess | str:
+    """Create a process keeper entry for a verified live trainer or return its final status."""
+    if not isinstance(record, dict) or not isinstance(record.get("ipc_dir"), str):
+        return "failed"
+    ipc_dir = Path(record["ipc_dir"])
+    if not (ipc_dir / "keep_running").is_file():
+        return "failed"
+    process = TrainerProcess(job_id)
+    process._set_ipc_paths(ipc_dir)
+    if psutil is None:
+        raise RuntimeError("Reconnecting to a local trainer requires psutil.")
+
+    pid = record.get("pid")
+    if not isinstance(pid, int) or pid <= 1:
+        return "failed"
+    try:
+        handle = psutil.Process(pid)
+        if (
+            handle.create_time() == record.get("created_at")
+            and handle.is_running()
+            and handle.status() != psutil.STATUS_ZOMBIE
+        ):
+            if not all(Path(path).is_file() for path in (process.command_file, process.event_file, process.log_file)):
+                raise RuntimeError("The local trainer is missing its command, event, or log file.")
+            process.process = _ReattachedProcess(handle)
+            process.status = "running"
+            # Resume console output at the end of the file.
+            process._console_offset = Path(process.log_file).stat().st_size
+            with lock:
+                process_registry[job_id] = {
+                    "process": process,
+                    "target": target,
+                    "status": process.status,
+                    "start_time": process.start_time,
+                    "events": [],
+                }
+            return process
+    except psutil.NoSuchProcess:
+        pass
+    return _detached_trainer_exit_status(Path(process.event_file))
 
 
 def list_processes(target=None, *, include_detached: bool = True) -> Dict[str, Dict[str, Any]]:
@@ -1604,7 +1733,7 @@ def list_processes(target=None, *, include_detached: bool = True) -> Dict[str, D
             if target is not None and entry.get("target") is not target:
                 continue
             process = entry.get("process")
-            if not include_detached and process and process.ipc_dir and (Path(process.ipc_dir) / "keep_running").exists():
+            if not include_detached and process and process.keep_running_on_shutdown:
                 continue
             result[job_id] = {
                 "status": process.status if process else "unknown",

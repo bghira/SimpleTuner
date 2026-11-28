@@ -203,6 +203,7 @@ async def shutdown_simpletuner(
         )
 
     from simpletuner.simpletuner_sdk import process_keeper
+    from simpletuner.simpletuner_sdk.server.services.local_gpu_allocator import detached_training_state_file
     from simpletuner.simpletuner_sdk.server.services.worker_manager import (
         WorkerShutdownError,
         cancel_worker_jobs_for_shutdown,
@@ -213,7 +214,7 @@ async def shutdown_simpletuner(
         if options.stop_worker_jobs:
             await cancel_worker_jobs_for_shutdown()
         if not options.stop_local_jobs:
-            await asyncio.to_thread(process_keeper.detach_training_processes)
+            await asyncio.to_thread(process_keeper.detach_training_processes, detached_training_state_file())
     except WorkerShutdownError as exc:
         _SHUTDOWN_IN_PROGRESS = False
         raise HTTPException(status_code=409, detail=str(exc)) from exc

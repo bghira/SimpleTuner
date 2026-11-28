@@ -200,6 +200,19 @@ def _captionflow_log_paths(output_dir: str) -> List[str]:
     return paths
 
 
+def _local_log_path(job: UnifiedJob) -> str | None:
+    from simpletuner.simpletuner_sdk import process_keeper
+
+    if job.output_url:
+        if _is_captionflow_job(job):
+            paths = _captionflow_log_paths(job.output_url)
+            if paths:
+                return max(paths, key=os.path.getmtime)
+        elif path := _find_log_path(job.output_url, job.job_id):
+            return path
+    return process_keeper.get_process_log_file(job.job_id)
+
+
 def _read_tail(path: str, max_bytes: int) -> str:
     with open(path, "rb") as f:
         f.seek(0, 2)
@@ -232,14 +245,13 @@ def _fetch_captionflow_logs(output_dir: str, max_bytes: int) -> str:
 def _fetch_local_logs(job: "UnifiedJob", max_bytes: int = 50000) -> str:
     """Fetch logs from local job output directory."""
     output_dir = job.output_url
-    if not output_dir:
-        return "(No output directory recorded)"
-
-    if _is_captionflow_job(job):
+    if output_dir and _is_captionflow_job(job):
         return _fetch_captionflow_logs(output_dir, max_bytes)
 
-    log_path = _find_log_path(output_dir, job.job_id)
+    log_path = _local_log_path(job)
     if not log_path:
+        if not output_dir:
+            return "(No output directory recorded)"
         # Check if the runtime directory exists at all
         runtime_dir = os.path.join(output_dir, ".simpletuner_runtime")
         if os.path.isdir(runtime_dir):
@@ -248,15 +260,7 @@ def _fetch_local_logs(job: "UnifiedJob", max_bytes: int = 50000) -> str:
         return "(Log file not found - no training output directory exists)"
 
     try:
-        with open(log_path, "rb") as f:
-            f.seek(0, 2)
-            size = f.tell()
-            if size > max_bytes:
-                f.seek(-max_bytes, 2)
-                f.readline()  # Skip partial line
-            else:
-                f.seek(0)
-            return f.read().decode("utf-8", errors="replace")
+        return strip_ansi(_read_tail(log_path, max_bytes))
     except Exception as exc:
         return f"(Error reading log file: {exc})"
 
@@ -342,30 +346,17 @@ async def stream_local_logs(job: "UnifiedJob", poll_interval: float = 0.5):
     """
     import asyncio
 
-    output_dir = job.output_url
-    if not output_dir:
+    log_path = _local_log_path(job)
+    if not log_path and not job.output_url:
         yield "(No output directory recorded)"
         return
-
-    log_path = None
-    if _is_captionflow_job(job):
-        paths = _captionflow_log_paths(output_dir)
-        if paths:
-            log_path = max(paths, key=os.path.getmtime)
-    else:
-        log_path = _find_log_path(output_dir, job.job_id)
 
     # Wait for log file to appear (up to 30 seconds)
     wait_time = 0
     while not log_path and wait_time < 30:
         await asyncio.sleep(1)
         wait_time += 1
-        if _is_captionflow_job(job):
-            paths = _captionflow_log_paths(output_dir)
-            if paths:
-                log_path = max(paths, key=os.path.getmtime)
-        else:
-            log_path = _find_log_path(output_dir, job.job_id)
+        log_path = _local_log_path(job)
 
     if not log_path:
         yield "(Log file not found)"
@@ -383,7 +374,7 @@ async def stream_local_logs(job: "UnifiedJob", poll_interval: float = 0.5):
                     await asyncio.sleep(poll_interval)
 
                     # Check if file was rotated/replaced
-                    new_path = _find_log_path(output_dir, job.job_id)
+                    new_path = _local_log_path(job)
                     if new_path and new_path != log_path:
                         # File changed, reopen
                         break
