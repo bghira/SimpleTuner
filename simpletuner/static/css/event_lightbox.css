@@ -228,6 +228,7 @@
 .event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 9rem));
+    grid-auto-rows: max-content;
     align-content: start;
     column-gap: 0.5rem;
 }
