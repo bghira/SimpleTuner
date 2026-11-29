@@ -516,6 +516,15 @@ class WebshartDataBackend(BaseDataBackend):
         options = {"active_shards": window_shards}
         if shuffle_seed is not None:
             options.update(shuffle_seed=shuffle_seed, group_size=window_shards)
+        prefill_gib = os.environ.get("SIMPLETUNER_WEBSHART_PREFILL_GIB")
+        if prefill_gib is not None:
+            try:
+                max_bytes = int(prefill_gib) * 1024**3
+            except ValueError as exc:
+                raise ValueError("SIMPLETUNER_WEBSHART_PREFILL_GIB must be a non-negative integer.") from exc
+            if not 0 <= max_bytes <= 2**64 - 1:
+                raise ValueError("SIMPLETUNER_WEBSHART_PREFILL_GIB is outside the supported range.")
+            options["max_bytes"] = max_bytes
         downloads = os.environ.get("SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS")
         if downloads is None:
             return self.dataset.sequential_prefill(**options)
