@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 _WORKER_LOG_BREAK = re.compile(r"\r\n?|\n")
 _TRAINING_PROGRESS = re.compile(r"^(Epoch \d+/\d+,? Steps:)\s*\d+%\|[^|]*\|\s*(\d+/\d+)\s*\[")
+_TRACEBACK_AFTER_PROGRESS = re.compile(r"\]\s*(?=(?:\[rank\s*\d+\]:\s*)?Traceback \(most recent call last\):)", re.I)
 
 
 @dataclass
@@ -134,7 +135,11 @@ def worker_log_lines(log_tail: str, *, include_progress: bool = True) -> list[st
             continue
         match = _TRAINING_PROGRESS.match(line)
         if match and not include_progress:
-            continue
+            traceback_start = _TRACEBACK_AFTER_PROGRESS.search(line, match.end())
+            if traceback_start is None:
+                continue
+            line = line[traceback_start.end() :]
+            match = None
         step = match.groups() if match else None
         if step is not None and step == previous_step:
             lines[-1] = line

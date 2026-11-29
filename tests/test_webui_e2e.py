@@ -305,6 +305,91 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
         self.for_each_browser("training_events_worker_filter", scenario)
 
 
+class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_traceback_stays_in_one_error_event_across_heartbeats(self):
+        import asyncio
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+
+        job_id = "dock-traceback"
+        self.register_job(job_id, "Traceback worker", "H200")
+        cloud_dir = self.home_path / ".simpletuner" / "cloud"
+
+        def remove_fixture():
+            asyncio.run(JobRepository(cloud_dir / "jobs.db").delete(job_id))
+            asyncio.run(WorkerRepository(cloud_dir / "workers.db").delete_worker(f"worker-{job_id}"))
+
+        self.addCleanup(remove_fixture)
+        header = "Traceback (most recent call last):"
+        rank11 = [
+            f"[rank11]: {header}",
+            '[rank11]:   File "batch_fetcher.py", line 126, in _dequeue',
+            "[rank11]:     item = self.queue.get(timeout=0.1)",
+            "[rank11]: _queue.Empty",
+            "[rank11]: During handling of the above exception, another exception occurred:",
+            f"[rank11]: {header}",
+            '[rank11]:   File "trainer.py", line 20, in run',
+            "[rank11]:     fetch_batch()",
+            "[rank11]: RuntimeError: Batch fetch failed",
+        ]
+        rank7 = [
+            f"[rank7]: {header}",
+            '[rank7]:   File "trainer.py", line 33, in run',
+            "[rank7]: ValueError: Invalid batch",
+        ]
+        progress = "Epoch 1/4 Steps:   0%|          | 6/4000 [00:05<1:00:00, step_loss=0.0198]"
+        first_tail = [progress + rank11[0], rank11[1], rank7[0], rank11[2]]
+        warning = "[WARNING] Worker cleanup complete"
+
+        def report_log(lines):
+            requests.post(
+                f"{self.base_url}/api/workers/heartbeat",
+                headers={"X-Worker-Token": job_id + "-token"},
+                json={
+                    "worker_id": f"worker-{job_id}",
+                    "status": "busy",
+                    "current_job_id": job_id,
+                    "log_tail": "\n".join(lines) + "\n",
+                },
+                timeout=10,
+            ).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 25)
+            selector = f'#eventList .event-item[data-worker-id="worker-{job_id}"]:not([hidden]) .event-message'
+
+            def messages():
+                return [element.get_property("textContent") for element in driver.find_elements(By.CSS_SELECTOR, selector)]
+
+            report_log(first_tail)
+            partial = "\n".join(rank11[:3])
+            wait.until(lambda _: any(rank11[2] in message for message in messages()))
+            self.assertCountEqual(messages(), [partial, rank7[0]])
+
+            Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("error")
+            self.assertCountEqual(messages(), [partial, rank7[0]])
+
+            # The rolling snapshot repeats some of the first heartbeat and adds frames for both ranks.
+            report_log(first_tail[1:] + [rank7[1], rank11[3], rank7[2], *rank11[4:], warning])
+            complete = "\n".join(rank11)
+            wait.until(lambda _: any(rank11[-1] in message for message in messages()))
+            self.assertCountEqual(messages(), [complete, "\n".join(rank7)])
+
+            bodies = driver.find_elements(By.CSS_SELECTOR, selector)
+            self.assertTrue(all(body.value_of_css_property("white-space") == "pre-wrap" for body in bodies))
+            self.assertIn(complete, driver.execute_script("return eventHandler.buildClipboardPayload()"))
+            Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("all")
+            self.assertCountEqual(messages(), [complete, "\n".join(rank7), warning])
+
+        self.for_each_browser("training_events_worker_traceback", scenario)
+
+
 class TrainingEventsClearTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
