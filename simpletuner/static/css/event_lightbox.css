@@ -88,12 +88,13 @@
 
 /* Image container */
 .event-lightbox-image-container {
+    --event-lightbox-media-height: 70vh;
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
     min-height: 300px;
-    max-height: 70vh;
+    max-height: var(--event-lightbox-media-height);
     background: #000;
     overflow: hidden;
 }
@@ -101,7 +102,7 @@
 .event-lightbox-image,
 .event-lightbox-video {
     max-width: 100%;
-    max-height: 100%;
+    max-height: var(--event-lightbox-media-height);
     object-fit: contain;
     transition: opacity 0.3s ease;
     opacity: 0;
@@ -115,7 +116,6 @@
 .event-lightbox-video {
     min-width: min(18rem, 80vw);
     max-width: 85vw;
-    max-height: 65vh;
 }
 
 /* Loading indicator */
@@ -338,8 +338,8 @@
     }
 
     .event-lightbox-image-container {
+        --event-lightbox-media-height: 60vh;
         min-height: 200px;
-        max-height: 60vh;
     }
 
     .event-lightbox-controls {
@@ -386,8 +386,8 @@
     }
 
     .event-lightbox-image-container {
+        --event-lightbox-media-height: 50vh;
         min-height: 150px;
-        max-height: 50vh;
     }
 
     .event-lightbox-controls {

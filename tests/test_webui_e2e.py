@@ -2060,6 +2060,19 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             )
             try:
                 wait.until(lambda _: rows() == [2, 2, 2, 1])
+                thumbnail.send_keys(Keys.ENTER)
+                preview = wait.until(EC.visibility_of_element_located(video_preview))
+                self.assertTrue(
+                    driver.execute_script(
+                        """
+                        const video = arguments[0];
+                        return parseFloat(getComputedStyle(video).maxHeight) <=
+                            parseFloat(getComputedStyle(video.parentElement).maxHeight);
+                        """,
+                        preview,
+                    )
+                )
+                driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").click()
             finally:
                 driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
 
