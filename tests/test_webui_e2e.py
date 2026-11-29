@@ -449,24 +449,24 @@ class TrainingEventsScrollTestCase(WebUITestCase):
             def scroll(delta):
                 ActionChains(driver).scroll_from_origin(ScrollOrigin.from_element(event_list), 0, delta).perform()
 
-            expected = [f"Worker A warning {index}" for index in reversed(range(67))]
+            expected = [f"Paged worker A warning {index}" for index in reversed(range(67))]
             driver.execute_script(
                 """
                 const timestamp = new Date().toISOString();
-                const sources = [['Worker A', 'warning'], ['Worker A', 'info'], ['Worker B', 'warning']];
+                const sources = [['Paged worker A', 'warning'], ['Paged worker A', 'info'], ['Paged worker B', 'warning']];
                 eventHandler.updateEventList(Array.from({length: 67}, (_, index) => sources.map(([worker, level]) => ({
                     id: 'dock-page-' + worker + level + index, timestamp, message_type: level,
                     worker_id: worker, worker_name: worker, message: worker + ' ' + level + ' ' + index,
                 }))).flat());
                 """
             )
-            worker.select_by_visible_text("Worker A")
+            worker.select_by_visible_text("Paged worker A")
             severity.select_by_value("warning")
             self.assertEqual(messages(), expected[:25])
             copied = driver.execute_script("return eventHandler.buildClipboardPayload()")
-            self.assertIn("Worker A warning 0", copied)
-            self.assertNotIn("Worker B", copied)
-            self.assertNotIn("Worker A info", copied)
+            self.assertIn("Paged worker A warning 0", copied)
+            self.assertNotIn("Paged worker B", copied)
+            self.assertNotIn("Paged worker A info", copied)
 
             scroll(100)
             wait.until(lambda _: event_list.get_property("scrollTop") > 0)
@@ -488,7 +488,7 @@ class TrainingEventsScrollTestCase(WebUITestCase):
                 """
                 eventHandler.updateEventList([{
                     id: 'dock-page-live', timestamp: new Date().toISOString(), message_type: 'warning',
-                    worker_id: 'Worker A', worker_name: 'Worker A', message: 'New worker warning',
+                    worker_id: 'Paged worker A', worker_name: 'Paged worker A', message: 'New worker warning',
                 }]);
                 """
             )
@@ -503,7 +503,7 @@ class TrainingEventsScrollTestCase(WebUITestCase):
 
             severity.select_by_value("info")
             self.assertEqual(event_list.get_property("scrollTop"), 0)
-            self.assertEqual(messages(), [f"Worker A info {index}" for index in range(66, 41, -1)])
+            self.assertEqual(messages(), [f"Paged worker A info {index}" for index in range(66, 41, -1)])
 
             driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear events"]').click()
             severity.select_by_value("all")
