@@ -11,6 +11,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import Any, List, Optional, Tuple, Union
 from urllib.parse import unquote, urlsplit
 
@@ -418,6 +419,7 @@ class WebshartDataBackend(BaseDataBackend):
         self.compress_cache = compress_cache
         self.dataset_type = ensure_dataset_type(dataset_type, default=DatasetType.IMAGE)
         self.optimize_captions = bool(optimize_captions)
+        self._shard_metadata_lock = Lock()
         self._shard_metadata_cache: dict[int, dict] = {}
         self._shard_metadata_cache_limit = 8
 
@@ -547,6 +549,7 @@ class WebshartDataBackend(BaseDataBackend):
     def open_refresh_source(self):
         """An unpinned Parquet reader using the same transport and cache settings."""
         fresh = copy(self)
+        fresh._shard_metadata_lock = Lock()
         fresh._shard_metadata_cache = {}
         fresh.dataset = fresh._open_source()
         if fresh.dataset.fingerprint != self.dataset.fingerprint:
@@ -555,8 +558,9 @@ class WebshartDataBackend(BaseDataBackend):
         return fresh
 
     def adopt_refresh_source(self, fresh):
-        self.dataset, self.loader = fresh.dataset, fresh.loader
-        self._shard_metadata_cache.clear()
+        with self._shard_metadata_lock:
+            self.dataset, self.loader = fresh.dataset, fresh.loader
+            self._shard_metadata_cache.clear()
 
     def _optimize_caption_metadata(self) -> None:
         """Fold sidecar captions into the local metadata cache via webshart's coalescer.
@@ -1198,13 +1202,14 @@ class WebshartDataBackend(BaseDataBackend):
         # Caption scans call this once per sample; without memoization each call
         # re-fetches and copies the full shard metadata (~200ms x dataset size).
         shard_idx = int(shard_idx)
-        cached = self._shard_metadata_cache.get(shard_idx)
-        if cached is None:
-            cached = dict(self.loader.get_metadata(shard_idx))
-            if len(self._shard_metadata_cache) >= self._shard_metadata_cache_limit:
-                self._shard_metadata_cache.pop(next(iter(self._shard_metadata_cache)))
-            self._shard_metadata_cache[shard_idx] = cached
-        return cached
+        with self._shard_metadata_lock:
+            cached = self._shard_metadata_cache.get(shard_idx)
+            if cached is None:
+                cached = dict(self.loader.get_metadata(shard_idx))
+                if len(self._shard_metadata_cache) >= self._shard_metadata_cache_limit:
+                    self._shard_metadata_cache.pop(next(iter(self._shard_metadata_cache)))
+                self._shard_metadata_cache[shard_idx] = cached
+            return cached
 
     def list_shard_sample_aspect_buckets(
         self,
