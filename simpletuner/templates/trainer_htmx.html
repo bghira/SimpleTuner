@@ -450,6 +450,21 @@ function isActiveTrainingRun(run) {
 function trainingProgressList() {
     return {
         query: '',
+        updateClock: Date.now(),
+        updateClockTimer: null,
+        init() {
+            this.updateClockTimer = window.setInterval(() => {
+                this.updateClock = Date.now();
+            }, 1000);
+        },
+        destroy() {
+            window.clearInterval(this.updateClockTimer);
+        },
+        formatUpdateAge(timestamp) {
+            return window.UIHelpers.formatRelativeTime(timestamp, {
+                now: this.updateClock, showSeconds: true, relativeDays: Infinity
+            });
+        },
         dismiss(jobId) {
             Alpine.store('trainingProgressVisibility').dismiss(jobId);
             if (!this.remainingRuns.length) this.query = '';
@@ -778,6 +793,7 @@ function trainerComponent() {
                     worker_names: run.worker_names || previous.worker_names,
                     config_name: run.config_name || previous.config_name, status: state.status,
                     terminal: state.terminal, updated_at: state.updated_at, is_local: run.is_local ?? previous.is_local,
+                    received_at: Math.max(run.received_at ?? 0, previous.received_at ?? 0) || null,
                     progress: { ...latest.progress, percent: Math.max(previous.progress.percent, run.progress.percent) }
                 });
             }
@@ -788,7 +804,9 @@ function trainerComponent() {
                 const batch = metrics.effective_batch_size ?? metrics.total_batch_size;
                 const samplesPerSecond = metrics.samples_per_second ?? (batch != null && stepSpeed > 0 ? batch / stepSpeed : null);
                 const displayPercent = run.validation ? run.validation.percent : run.progress.percent;
-                return { ...run, displayPercent, stepSpeed, samplesPerSecond };
+                const timestamp = run.received_at ?? run.updated_at;
+                const lastUpdateAt = timestamp > 0 ? new Date(timestamp * 1000) : null;
+                return { ...run, displayPercent, stepSpeed, samplesPerSecond, lastUpdateAt };
             });
         },
         connectionStatus: 'connected',
@@ -7456,19 +7474,25 @@ function trainerComponent() {
                                     <dd x-show="!run.validation && run.status !== 'running'" x-text="run.status"></dd>
                                 </div>
                             </dl>
-                            <template x-if="run.validation">
-                                <div class="training-run-metrics">
-                                    <span x-show="run.validation.current == null">Running validation…</span>
-                                    <span x-show="run.validation.current != null">Validation step <b x-text="run.validation.current"></b><template x-if="run.validation.total != null"><span> / <b x-text="run.validation.total"></b></span></template></span>
+                            <div class="training-run-footer">
+                                <template x-if="run.validation">
+                                    <div class="training-run-metrics">
+                                        <span x-show="run.validation.current == null">Running validation…</span>
+                                        <span x-show="run.validation.current != null">Validation step <b x-text="run.validation.current"></b><template x-if="run.validation.total != null"><span> / <b x-text="run.validation.total"></b></span></template></span>
+                                    </div>
+                                </template>
+                                <div class="training-run-metrics" x-show="!run.validation && (run.status !== 'starting' || run.progress.total_steps > 0)">
+                                    <span>Step <b x-text="run.progress.step.toLocaleString()"></b> / <b x-text="run.progress.total_steps.toLocaleString()"></b></span>
+                                    <span>Epoch <b x-text="run.progress.epoch"></b></span>
+                                    <span>Loss <b x-text="run.progress.loss?.toFixed(4) ?? '—'"></b></span>
+                                    <span>LR <b x-text="run.progress.learning_rate?.toExponential(2) ?? '—'"></b></span>
+                                    <span><b x-text="run.stepSpeed?.toFixed(2) ?? '—'"></b> s/step</span>
+                                    <span><b x-text="run.samplesPerSecond?.toLocaleString(undefined, { maximumFractionDigits: 2 }) ?? '—'"></b> samples/s</span>
                                 </div>
-                            </template>
-                            <div class="training-run-metrics" x-show="!run.validation && (run.status !== 'starting' || run.progress.total_steps > 0)">
-                                <span>Step <b x-text="run.progress.step.toLocaleString()"></b> / <b x-text="run.progress.total_steps.toLocaleString()"></b></span>
-                                <span>Epoch <b x-text="run.progress.epoch"></b></span>
-                                <span>Loss <b x-text="run.progress.loss?.toFixed(4) ?? '—'"></b></span>
-                                <span>LR <b x-text="run.progress.learning_rate?.toExponential(2) ?? '—'"></b></span>
-                                <span><b x-text="run.stepSpeed?.toFixed(2) ?? '—'"></b> s/step</span>
-                                <span><b x-text="run.samplesPerSecond?.toLocaleString(undefined, { maximumFractionDigits: 2 }) ?? '—'"></b> samples/s</span>
+                                <template x-if="run.lastUpdateAt">
+                                    <time class="training-run-update-age" :datetime="run.lastUpdateAt.toISOString()"
+                                          x-text="'Updated ' + formatUpdateAge(run.lastUpdateAt)"></time>
+                                </template>
                             </div>
                         </article>
                     </template>

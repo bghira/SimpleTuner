@@ -329,6 +329,21 @@ class CallbackServiceTestCase(unittest.TestCase):
         self.assertEqual(APIState.get_state("current_job_id"), "local-run")
         self.assertEqual(APIState.get_state("training_progress")["step"], local["progress"]["step"])
 
+    def test_run_freshness_tracks_receipt_per_job_and_survives_event_replay(self):
+        context = {"assigned_worker": True, "worker": "H200"}
+        event = {"type": "training.progress", "timestamp": 10, "progress": {"step": 1, "total": 20}}
+
+        for job_id, received_at in (("quiet", 100), ("busy", 101), ("busy", 110)):
+            with patch.object(callback_service.time, "time", return_value=received_at):
+                self.service.handle_incoming({**event, "job_id": job_id}, assigned_worker=context)
+
+        with patch.object(callback_service, "_job_context", return_value=context):
+            replayed = CallbackService(self.store)
+        for service in (self.service, replayed):
+            _, runs = service.training_runs_since(-1)
+            self.assertEqual({run["job_id"]: run["received_at"] for run in runs}, {"quiet": 100, "busy": 110})
+            self.assertEqual({run["updated_at"] for run in runs}, {10})
+
     def test_validation_can_precede_training_and_ends_on_skip_cancel_or_training(self):
         def stage(status):
             self.service.handle_incoming(
