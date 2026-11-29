@@ -42,7 +42,9 @@ except ModuleNotFoundError:  # pragma: no cover - fallback to basic streaming
 from ..services.callback_events import EventType
 from ..services.callback_presenter import CallbackPresenter
 from ..services.callback_service import CallbackService, get_default_callback_service
+from ..services.cloud.storage.job_repository import get_job_repository
 from ..services.sse_manager import get_sse_manager
+from ..services.worker_event_feed import WorkerEventFeed
 
 logger = logging.getLogger("EventRoutes")
 logger.setLevel(os.environ.get("SIMPLETUNER_LOG_LEVEL", "INFO").upper())
@@ -218,7 +220,7 @@ async def broadcast(
 
 
 @router.get("/api/events")
-async def events_stream(request: Request, _user: User = Depends(get_current_user)):
+async def events_stream(request: Request, worker_logs: bool = False, _user: User = Depends(get_current_user)):
     """
     Server-Sent Events endpoint for real-time updates with connection management.
     """
@@ -279,6 +281,8 @@ async def events_stream(request: Request, _user: User = Depends(get_current_user
             async def monitor_events():
                 nonlocal last_index
                 runs_revision = -1
+                worker_feed = WorkerEventFeed(_user) if worker_logs else None
+                next_worker_poll = 0.0
                 while connection.active:
                     try:
                         runs_revision, runs = await callback_service.training_progress_since(runs_revision, _user)
@@ -287,8 +291,21 @@ async def events_stream(request: Request, _user: User = Depends(get_current_user
                                 connection.connection_id, {"type": "training.runs", "runs": runs}, event_type="message"
                             )
 
+                        if worker_feed is not None and asyncio.get_running_loop().time() >= next_worker_poll:
+                            next_worker_poll = asyncio.get_running_loop().time() + 5
+                            if (update := await worker_feed.poll()) is not None:
+                                await sse_manager.send_to_connection(connection.connection_id, update, event_type="message")
+
                         # Check for new events
                         events = callback_service.stream_since(last_index)
+                        job_ids = {
+                            event.job_id
+                            for event in events
+                            if event.job_id
+                            and (worker_feed is not None or event.type in {EventType.VALIDATION, EventType.VALIDATION_IMAGE})
+                        }
+                        jobs = await get_job_repository().list(job_ids=list(job_ids), limit=len(job_ids)) if job_ids else []
+                        worker_jobs = {job.job_id: job for job in jobs if job.provider in {"worker", "kubeflow"}}
 
                         for event in events:
                             # Skip events that are already directly broadcast via SSE
@@ -319,6 +336,17 @@ async def events_stream(request: Request, _user: User = Depends(get_current_user
                                 and event.index <= replay_cutoff_index
                             )
 
+                            remote_job = worker_jobs.get(event.job_id)
+                            if (
+                                remote_job
+                                and _user
+                                and not (_user.has_permission("job.view.all") or remote_job.user_id == _user.id)
+                            ):
+                                should_skip = True
+                            if event.type == EventType.VALIDATION and event.data.get("worker_id") and not remote_job:
+                                # The worker's job may have been deleted since the result was recorded.
+                                should_skip = True
+
                             if should_skip:
                                 # Update last_index but don't send to client
                                 if event.index is not None:
@@ -334,6 +362,12 @@ async def events_stream(request: Request, _user: User = Depends(get_current_user
                             # Send non-broadcast events via polling
                             event_type, payload = CallbackPresenter.to_sse(event)
                             payload["local"] = callback_service.is_local_job(event.job_id)
+                            if remote_job:
+                                metadata = remote_job.metadata or {}
+                                payload["worker_id"] = event.data.get("worker_id") or metadata.get("worker_id")
+                                payload["worker_name"] = (
+                                    event.data.get("worker") or (metadata.get("worker_names") or [None])[0]
+                                )
                             if is_replay_event and event.type == EventType.VALIDATION:
                                 payload["is_replay"] = True
 

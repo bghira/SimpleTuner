@@ -38,13 +38,12 @@ class EventHandler {
         this.lastKnownJobId = null;
         this.lastReportedStatus = null;
 
-        // Dynamic row limit tracking
-        this.currentMaxEvents = 500;
         this.historyLimit = 500;
-        this.eventBacklog = [];
-        this.resizeObserver = null;
-        this.severityFilter = 'all';
-        this.includeLowerLevels = false;
+        this.severityFilter = localStorage.getItem('eventSeverityFilter') || 'all';
+        this.includeLowerLevels = localStorage.getItem('eventIncludeLowerLevels') === 'true';
+        this.workerPreference = localStorage.getItem('eventWorkerFilter') || 'all';
+        this.workerInventory = [];
+        this.workerLogTails = new Map();
         this.severityRanks = {
             debug: 0,
             info: 1,
@@ -54,11 +53,15 @@ class EventHandler {
         };
         this.filterControls = {
             select: null,
-            includeLower: null
+            includeLower: null,
+            worker: null,
+            workerField: null
         };
         this.copyButton = null;
         this.copyResetTimeout = null;
 
+        this.setupEventFilters();
+        this.setupCopyButton();
         this.init();
     }
 
@@ -114,14 +117,6 @@ class EventHandler {
         this.callbackUrl = window.ServerConfig.callbackUrl;
         // EventHandler configured with callback URL
 
-        // Set up resize observer for dynamic row calculation
-        this.setupResizeObserver();
-        this.setupEventFilters();
-        this.setupCopyButton();
-
-        // Subscribe to SSE notifications once available
-        this.subscribeToSSE();
-
         await this.startFetching();
         // Clean up on page unload
         window.addEventListener('beforeunload', () => this.cleanup());
@@ -132,83 +127,45 @@ class EventHandler {
             return;
         }
 
-        const attemptRegistration = () => {
-            if (this.sseRegistered) {
+        window.sseManager.addEventListener('notification', (payload) => {
+            if (!payload) {
                 return;
             }
 
-            if (window.sseManager && typeof window.sseManager.addEventListener === 'function') {
-                window.sseManager.addEventListener('notification', (payload) => {
-                    if (!payload) {
-                        return;
-                    }
-
-                    const message = payload.message || payload.headline || payload.body;
-                    if (!message) {
-                        return;
-                    }
-
-                    const severity = String(payload.severity || '').toLowerCase();
-                    const statusValue = String(payload.status || payload.state || payload.data?.status || '').toLowerCase();
-                    const isFailureStatus = ['failed', 'error', 'fatal', 'crashed'].includes(statusValue);
-                    let messageType = 'info';
-                    if (severity === 'critical' || severity === 'fatal' || (severity === 'error' && isFailureStatus)) {
-                        messageType = 'fatal_error';
-                    } else if (severity === 'error') {
-                        messageType = 'error';
-                    } else if (severity === 'warning') {
-                        messageType = 'warning';
-                    } else if (severity === 'success') {
-                        messageType = 'success';
-                    }
-
-                    this.updateEventList([
-                        {
-                            id: payload.id || payload.message_id || payload.uuid,
-                            timestamp: payload.timestamp || new Date().toISOString(),
-                            message_type: messageType,
-                            message,
-                        },
-                    ]);
-                });
-
-                this.sseRegistered = true;
-            } else {
-                setTimeout(attemptRegistration, 500);
+            const message = payload.message || payload.headline || payload.body;
+            if (!message) {
+                return;
             }
-        };
 
-        attemptRegistration();
-    }
-
-    setupResizeObserver() {
-        if (!this.eventList) return;
-
-        const eventDockBody = this.eventList.closest('.event-dock-body');
-        // Create resize observer to monitor container size changes
-        this.resizeObserver = new ResizeObserver((entries) => {
-            let shouldUpdate = false;
-            for (const entry of entries) {
-                if (entry.target === this.eventList || entry.target === eventDockBody) {
-                    shouldUpdate = true;
-                    break;
-                }
+            const severity = String(payload.severity || '').toLowerCase();
+            const statusValue = String(payload.status || payload.state || payload.data?.status || '').toLowerCase();
+            const isFailureStatus = ['failed', 'error', 'fatal', 'crashed'].includes(statusValue);
+            let messageType = 'info';
+            if (severity === 'critical' || severity === 'fatal' || (severity === 'error' && isFailureStatus)) {
+                messageType = 'fatal_error';
+            } else if (severity === 'error') {
+                messageType = 'error';
+            } else if (severity === 'warning') {
+                messageType = 'warning';
+            } else if (severity === 'success') {
+                messageType = 'success';
             }
-            if (shouldUpdate) {
-                this.setDisplayLimit(this.calculateDynamicMaxEvents());
-            }
+
+            this.updateEventList([
+                {
+                    id: payload.id || payload.message_id || payload.uuid,
+                    timestamp: payload.timestamp || new Date().toISOString(),
+                    message_type: messageType,
+                    severity: payload.severity,
+                    message,
+                    worker_id: payload.worker_id,
+                    worker_name: payload.worker_name,
+                },
+            ]);
         });
 
-        // Start observing the event list container
-        this.resizeObserver.observe(this.eventList);
-
-        // Also observe the event dock body to catch resize changes
-        if (eventDockBody) {
-            this.resizeObserver.observe(eventDockBody);
-        }
-
-        // Initialize display limit based on current size
-        this.setDisplayLimit(this.calculateDynamicMaxEvents());
+        window.sseManager.addEventListener('training.worker_logs', (payload) => this.updateWorkerLogs(payload));
+        this.sseRegistered = true;
     }
 
     async checkServerHealth() {
@@ -377,8 +334,7 @@ class EventHandler {
     updateEventList(events) {
         if (!this.eventList) return;
 
-        this.getDisplayLimit();
-
+        const items = [];
         events.forEach(event => {
             // Deduplication logic
             let eventId = event.id || event.uuid || event.message_id;
@@ -462,12 +418,16 @@ class EventHandler {
             `;
             eventItem.dataset.severity = severity;
             eventItem.dataset.messageType = event.message_type || '';
-
-            if (this.eventList.firstChild) {
-                this.eventList.insertBefore(eventItem, this.eventList.firstChild);
-            } else {
-                this.eventList.appendChild(eventItem);
+            if (event.worker_id) {
+                eventItem.dataset.workerId = event.worker_id;
+                eventItem.dataset.workerName = event.worker_name || '';
+                const source = document.createElement('span');
+                source.className = 'text-muted event-source';
+                source.textContent = event.worker_name || event.worker_id;
+                eventItem.querySelector('.event-header').append(source);
             }
+
+            items.push(eventItem);
 
             // Handle special events
             this.handleSpecialEvents(event);
@@ -481,108 +441,66 @@ class EventHandler {
             }
         }
 
-        this.reconcileEventDisplay();
-        this.applyEventFilters();
+        this.addEventItems(items);
+    }
 
-        // Auto-scroll to latest only if user is near the top already
+    addEventItems(items) {
+        if (!this.eventList || !items.length) return;
+
         const nearTop = this.eventList.scrollTop <= 5;
-        if (nearTop) {
-            this.eventList.scrollTop = 0;
-        }
-
-        if (this.eventList.children.length > 0) {
+        if (!this.eventList.dataset.hydrated) {
+            this.eventList.replaceChildren();
             this.eventList.dataset.hydrated = 'true';
         }
+        this.eventList.prepend(...items.slice().reverse());
+        while (this.eventList.childElementCount > this.historyLimit) {
+            this.eventList.lastElementChild.remove();
+        }
+        this.applyEventFilters();
+
+        if (nearTop) this.eventList.scrollTop = 0;
     }
 
-    calculateDynamicMaxEvents() {
-        if (!this.eventList) return this.historyLimit; // Fallback to history limit
-
-        // Get the available height of the event list container
-        const containerHeight = this.eventList.clientHeight;
-        if (containerHeight <= 0) return this.historyLimit; // Fallback if container not visible
-
-        // Calculate approximate event item height (including padding and margins)
-        const eventItemHeight = 30; // Approximate height in pixels for each event item
-
-        // Calculate how many events can fit in the available space
-        // Reserve some space for padding and scrollbar
-        const availableHeight = containerHeight - 20; // Reserve 20px for padding/scrollbar
-        const calculatedMaxEvents = Math.floor(availableHeight / eventItemHeight);
-
-        // Ensure we have a reasonable range (minimum 3, maximum 1000)
-        const dynamicMaxEvents = Math.max(3, Math.min(1000, calculatedMaxEvents));
-
-        return dynamicMaxEvents;
-    }
-
-    getDisplayLimit() {
-        if (!Number.isFinite(this.currentMaxEvents) || this.currentMaxEvents <= 0) {
-            this.currentMaxEvents = Math.min(this.historyLimit, this.calculateDynamicMaxEvents());
-        }
-        return this.currentMaxEvents;
-    }
-
-    setDisplayLimit(limit) {
-        if (!Number.isFinite(limit)) {
-            limit = this.calculateDynamicMaxEvents();
-        }
-        const clamped = Math.max(3, Math.min(this.historyLimit, Math.round(limit)));
-        if (clamped === this.currentMaxEvents) {
-            return;
-        }
-        this.currentMaxEvents = clamped;
-        this.reconcileEventDisplay(true);
-    }
-
-    reconcileEventDisplay(applyFilters = false) {
-        if (!this.eventList) {
-            return;
-        }
-
-        while (this.eventList.children.length > this.currentMaxEvents) {
-            const node = this.eventList.lastChild;
-            if (!node) {
-                break;
+    updateWorkerLogs({workers, logs}) {
+        this.workerInventory = workers;
+        const items = [];
+        for (const {job_id, worker_id, worker_name, lines} of logs) {
+            const key = JSON.stringify([job_id, worker_id]);
+            const previous = this.workerLogTails.get(key) || [];
+            // The heartbeat carries a rolling tail. Match the prior suffix to
+            // the new prefix so retries and SSE reconnects skip existing lines.
+            let overlap = Math.min(previous.length, lines.length);
+            while (overlap && !lines.slice(0, overlap).every((line, index) => line === previous[previous.length - overlap + index])) {
+                overlap--;
             }
-            this.eventBacklog.unshift(node);
-            this.eventList.removeChild(node);
-        }
-
-        this.trimEventHistory();
-
-        while (
-            this.eventList.children.length < this.currentMaxEvents &&
-            this.eventBacklog.length
-        ) {
-            const node = this.eventBacklog.shift();
-            if (!node) {
-                break;
+            this.workerLogTails.delete(key);
+            this.workerLogTails.set(key, lines);
+            if (this.workerLogTails.size > this.historyLimit) {
+                this.workerLogTails.delete(this.workerLogTails.keys().next().value);
             }
-            this.eventList.appendChild(node);
-        }
 
-        if (applyFilters) {
+            for (const message of lines.slice(overlap)) {
+                const level = message.match(/\[(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\]/)?.[1];
+                const item = document.createElement('div');
+                item.className = 'event-item border-bottom py-2';
+                item.dataset.severity = this.normalizeSeverity(level);
+                item.dataset.messageType = 'log';
+                item.dataset.workerId = worker_id;
+                item.dataset.workerName = worker_name;
+                const source = document.createElement('small');
+                source.className = 'text-muted event-source';
+                source.textContent = worker_name;
+                const body = document.createElement('div');
+                body.className = 'event-message';
+                body.textContent = message;
+                item.append(source, body);
+                items.push(item);
+            }
+        }
+        if (items.length) {
+            this.addEventItems(items);
+        } else {
             this.applyEventFilters();
-        }
-    }
-
-    trimEventHistory() {
-        const visibleCount = this.eventList ? this.eventList.children.length : 0;
-        let total = visibleCount + this.eventBacklog.length;
-        if (total <= this.historyLimit) {
-            return;
-        }
-
-        let overflow = total - this.historyLimit;
-        while (overflow > 0 && this.eventBacklog.length) {
-            this.eventBacklog.pop();
-            overflow -= 1;
-        }
-
-        while (overflow > 0 && this.eventList && this.eventList.children.length) {
-            this.eventList.removeChild(this.eventList.lastChild);
-            overflow -= 1;
         }
     }
 
@@ -590,21 +508,59 @@ class EventHandler {
         this.filterControls.select = document.getElementById('eventSeverityFilter');
         this.filterControls.includeLower = document.getElementById('eventIncludeLowerLevels');
 
+        this.filterControls.worker = document.getElementById('eventWorkerFilter');
+        this.filterControls.workerField = document.getElementById('eventWorkerFilterField');
+
         if (this.filterControls.select) {
-            this.severityFilter = this.normalizeFilterValue(this.filterControls.select.value);
+            this.severityFilter = this.normalizeFilterValue(this.severityFilter);
+            this.filterControls.select.value = this.severityFilter;
             this.filterControls.select.addEventListener('change', () => {
                 this.severityFilter = this.normalizeFilterValue(this.filterControls.select.value);
+                localStorage.setItem('eventSeverityFilter', this.severityFilter);
                 this.applyEventFilters();
             });
         }
 
         if (this.filterControls.includeLower) {
-            this.includeLowerLevels = this.filterControls.includeLower.checked;
+            this.filterControls.includeLower.checked = this.includeLowerLevels;
             this.filterControls.includeLower.addEventListener('change', () => {
                 this.includeLowerLevels = this.filterControls.includeLower.checked;
+                localStorage.setItem('eventIncludeLowerLevels', String(this.includeLowerLevels));
                 this.applyEventFilters();
             });
         }
+
+        this.filterControls.worker?.addEventListener('change', () => {
+            this.workerPreference = this.filterControls.worker.value;
+            localStorage.setItem('eventWorkerFilter', this.workerPreference);
+            this.applyEventFilters();
+        });
+        this.applyEventFilters();
+    }
+
+    updateWorkerOptions(items) {
+        const {worker, workerField} = this.filterControls;
+        if (!worker) return 'all';
+
+        const sources = new Map(this.workerInventory.map(({id, name}) => ['worker:' + id, name]));
+        for (const {dataset} of items) {
+            if (dataset.workerId) {
+                const key = 'worker:' + dataset.workerId;
+                if (!sources.has(key)) sources.set(key, dataset.workerName || dataset.workerId);
+            }
+        }
+        const options = [['all', 'All'], ['local', 'Local'], ...sources];
+        if (worker.options.length !== options.length || options.some(([id, name], index) => {
+            const option = worker.options[index];
+            return option.value !== id || option.text !== name;
+        })) {
+            worker.replaceChildren(...options.map(([id, name]) => new Option(name, id)));
+        }
+
+        workerField.hidden = !sources.size;
+        worker.value = !workerField.hidden && (this.workerPreference === 'local' || sources.has(this.workerPreference))
+            ? this.workerPreference : 'all';
+        return worker.value;
     }
 
     setupCopyButton() {
@@ -691,10 +647,7 @@ class EventHandler {
             return '';
         }
 
-        const visibleItems = allItems.filter((item) => !item.hidden);
-        const sourceItems = visibleItems.length ? visibleItems : allItems;
-
-        const lines = sourceItems
+        const lines = allItems.filter((item) => !item.hidden)
             .map((item) => this.serializeEventItem(item))
             .filter((line) => line && line.length);
 
@@ -733,13 +686,16 @@ class EventHandler {
             item.querySelector('.event-type')?.textContent || item.dataset.messageType || ''
         );
         const message = this.normalizeWhitespace(
-            item.querySelector('.event-message')?.textContent || item.textContent || ''
+            item.querySelector('.event-message, .event-headline')?.textContent || item.textContent || ''
         );
         const severity = this.extractSeverityFromItem(item);
 
         const headerParts = [];
         if (timestamp) {
             headerParts.push(timestamp);
+        }
+        if (item.dataset.workerName || item.dataset.workerId) {
+            headerParts.push(item.dataset.workerName || item.dataset.workerId);
         }
         if (eventType) {
             headerParts.push(eventType);
@@ -885,27 +841,18 @@ class EventHandler {
             return;
         }
 
-        const activeFilter = this.normalizeFilterValue(this.severityFilter);
-        const hasFilter = activeFilter !== 'all';
         const items = Array.from(this.eventList.querySelectorAll('.event-item'));
-        if (!items.length) {
-            this.eventList.dataset.filtering = hasFilter ? 'true' : 'false';
-            this.eventList.dataset.filterEmpty = 'false';
-            return;
-        }
-
+        const worker = this.updateWorkerOptions(items);
+        const hasFilter = worker !== 'all' || this.severityFilter !== 'all';
         let visibleCount = 0;
         for (const item of items) {
-            const severity = item.dataset?.severity;
-            const shouldShow = !hasFilter || this.matchesSeverityFilter(severity);
-            item.hidden = !shouldShow;
-            if (shouldShow) {
-                visibleCount += 1;
-            }
+            const source = item.dataset.workerId ? 'worker:' + item.dataset.workerId : 'local';
+            item.hidden = (worker !== 'all' && source !== worker) || !this.matchesSeverityFilter(item.dataset.severity);
+            if (!item.hidden) visibleCount++;
         }
 
-        this.eventList.dataset.filtering = hasFilter ? 'true' : 'false';
-        this.eventList.dataset.filterEmpty = hasFilter && visibleCount === 0 ? 'true' : 'false';
+        this.eventList.dataset.filtering = String(hasFilter);
+        this.eventList.dataset.filterEmpty = String(hasFilter && !visibleCount && items.length > 0);
     }
 
     formatEventType(type) {
@@ -1479,13 +1426,6 @@ class EventHandler {
         }
     }
 
-    limitEventDisplay(maxEvents = 1000) {
-        // Remove old events if we have too many
-        while (this.eventList.children.length > maxEvents) {
-            this.eventList.removeChild(this.eventList.lastChild);
-        }
-    }
-
     handleExit() {
         // Don't reset the event list, just add the exit message
         this.updateEventList([{
@@ -1509,13 +1449,13 @@ class EventHandler {
     }
 
     resetEventList() {
-        if (this.eventList) {
-            // Use dynamic removal instead of innerHTML swap to avoid full redraw
-            while (this.eventList.firstChild) {
-                this.eventList.removeChild(this.eventList.firstChild);
-            }
-        }
-        // Don't reset lastEventIndex here - only do it when explicitly needed
+        this.eventList?.replaceChildren();
+        this.applyEventFilters();
+    }
+
+    resetLocalEvents() {
+        this.eventList?.querySelectorAll('.event-item:not([data-worker-id])').forEach(item => item.remove());
+        this.applyEventFilters();
     }
 
     setConnectionStatus(connected, message = null, showMessage = false) {
@@ -1596,16 +1536,10 @@ class EventHandler {
             clearTimeout(this.websocketReconnectTimeout);
             this.websocketReconnectTimeout = null;
         }
-        // Clean up resize observer
-        if (this.resizeObserver) {
-            this.resizeObserver.disconnect();
-            this.resizeObserver = null;
-        }
         if (this.copyResetTimeout) {
             clearTimeout(this.copyResetTimeout);
             this.copyResetTimeout = null;
         }
-        this.eventBacklog = [];
     }
 
     startHealthCheckPolling() {

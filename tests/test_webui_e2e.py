@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 import unittest
+from datetime import datetime, timezone
 from io import BytesIO
 
 import requests
@@ -103,7 +105,6 @@ class _TrainingWorkerFixture:
         self, job_id, worker_name, gpu, *, error_message=None, gpu_info=None, group=None, config_name="large-batch"
     ):
         import asyncio
-        from datetime import datetime, timezone
         from unittest.mock import patch
 
         from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
@@ -205,6 +206,102 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
         requests.post(heartbeat_url, json={**heartbeat, "log_tail": raw_log}, headers=headers, timeout=10).raise_for_status()
         logs = requests.get(f"{self.base_url}/api/cloud/jobs/{job_id}/logs", timeout=10).json()["logs"]
         self.assertEqual(logs, final_log)
+
+
+class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_filters_live_worker_logs_and_validation_and_restores_on_refresh(self):
+        image = BytesIO()
+        Image.new("RGB", (2, 2), "red").save(image, format="PNG")
+        encoded_image = base64.b64encode(image.getvalue()).decode("ascii")
+
+        def report_log(job_id, log_tail):
+            requests.post(
+                f"{self.base_url}/api/workers/heartbeat",
+                headers={"X-Worker-Token": job_id + "-token"},
+                json={"worker_id": f"worker-{job_id}", "status": "busy", "current_job_id": job_id, "log_tail": log_tail},
+                timeout=10,
+            ).raise_for_status()
+
+        def report_validation(job_id, message):
+            requests.post(
+                f"{self.base_url}/api/workers/job/{job_id}/validation",
+                headers={"X-Worker-Token": job_id + "-token"},
+                json={"message": message, "timestamp": datetime.now(timezone.utc).isoformat(), "images": [encoded_image]},
+                timeout=10,
+            ).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 25)
+            self.dismiss_onboarding(driver)
+
+            def visible_events():
+                return driver.find_elements(By.CSS_SELECTOR, "#eventList .event-item:not([hidden])")
+
+            def visible_text():
+                return " ".join(event.get_property("textContent") for event in visible_events())
+
+            def select(element_id):
+                return Select(driver.find_element(By.ID, element_id))
+
+            worker_filter = "eventWorkerFilter"
+            severity = "eventSeverityFilter"
+
+            requests.post(
+                f"{self.base_url}/callback",
+                json={"type": "notification", "message": "Dock local message"},
+                timeout=10,
+            ).raise_for_status()
+            wait.until(lambda _: "Dock local message" in visible_text())
+            self.assertFalse(driver.find_element(By.ID, worker_filter).is_displayed())
+
+            self.register_job("dock-a", "Worker A", "L40S")
+            self.register_job("dock-b", "Worker B", "H200")
+            a_log = "[INFO] Dock A info\n[WARNING] Dock A warning\n"
+            report_log("dock-a", a_log)
+            report_log("dock-b", "[WARNING] Dock B warning\n")
+            report_validation("dock-a", "Dock A validation")
+            report_validation("dock-b", "Dock B validation")
+
+            wait.until(lambda _: driver.find_element(By.ID, worker_filter).is_displayed())
+            self.assertEqual(select(worker_filter).first_selected_option.text, "All")
+            wait.until(
+                lambda _: all(text in visible_text() for text in ("Dock A warning", "Dock B warning", "Dock B validation"))
+            )
+
+            select(worker_filter).select_by_visible_text("Worker A")
+            wait.until(lambda _: "Dock A validation" in visible_text())
+            self.assertNotIn("Dock B", visible_text())
+            self.assertNotIn("Dock local message", visible_text())
+            images = driver.find_elements(By.CSS_SELECTOR, "#eventList .event-item:not([hidden]) img.event-image")
+            self.assertEqual(len(images), 1)
+            self.assertIn("Dock A validation", images[0].get_attribute("alt"))
+
+            select(severity).select_by_value("warning")
+            report_log("dock-a", a_log + "[WARNING] Dock A next warning\n")
+            report_validation("dock-a", "Dock A next validation")
+            wait.until(lambda _: "Dock A next warning" in visible_text())
+            self.assertEqual(visible_text().count("Dock A warning"), 1)
+            self.assertNotIn("Dock A info", visible_text())
+            self.assertNotIn("validation", visible_text())
+
+            driver.refresh()
+            wait.until(lambda _: "Dock A next warning" in visible_text())
+            self.assertEqual(select(worker_filter).first_selected_option.text, "Worker A")
+            self.assertEqual(select(severity).first_selected_option.get_attribute("value"), "warning")
+            self.assertNotIn("Dock B", visible_text())
+            self.assertNotIn("validation", visible_text())
+
+            select(severity).select_by_value("all")
+            select(worker_filter).select_by_visible_text("Local")
+            wait.until(lambda _: "Dock local message" in visible_text())
+            self.assertNotIn("Dock A", visible_text())
+            self.assertNotIn("Dock B", visible_text())
+
+        self.for_each_browser("training_events_worker_filter", scenario)
 
 
 class ShutdownOptionsTestCase(WebUITestCase):

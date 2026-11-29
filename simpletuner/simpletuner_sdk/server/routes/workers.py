@@ -765,7 +765,7 @@ async def publish_validation_output(
             "images": request.images,
             "videos": [output.model_dump() for output in request.videos],
             "audios": [output.model_dump() for output in request.audios],
-            "data": {"worker": worker.name},
+            "data": {"worker": worker.name, "worker_id": worker.worker_id},
         },
         record_only=True,
         validation_delivery_id=str(request.delivery_id) if request.delivery_id is not None else None,

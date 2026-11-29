@@ -1008,7 +1008,7 @@
             this.handleResponse(response, 'Training started successfully!');
             // Reset event list when starting new training
             if (window.eventHandler) {
-                window.eventHandler.resetEventList();
+                window.eventHandler.resetLocalEvents();
                 window.eventHandler.lastEventIndex = 0; // Reset index for new training
             }
         } catch (error) {

@@ -370,6 +370,14 @@
     gap: 0.5rem;
 }
 
+.event-filter-field[hidden] {
+    display: none;
+}
+
+#eventWorkerFilter {
+    max-width: min(14rem, 40vw);
+}
+
 .event-filter-label {
     margin: 0;
     font-size: 0.75rem;

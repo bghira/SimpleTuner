@@ -196,7 +196,7 @@ class TrainerMain {
 
             // Initialize event handler if available
             if (window.eventHandler) {
-                window.eventHandler.resetEventList();
+                window.eventHandler.resetLocalEvents();
                 window.eventHandler.lastEventIndex = 0;
             }
         } catch (error) {
