@@ -2079,7 +2079,7 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
 
     def test_validation_gallery_wraps_and_opens_mixed_media_in_lightbox(self):
         buffer = BytesIO()
-        Image.new("RGB", (64, 64), "orange").save(buffer, format="PNG")
+        Image.new("RGB", (768, 1024), "orange").save(buffer, format="PNG")
         image = base64.b64encode(buffer.getvalue()).decode("ascii")
         clip = Path(__file__).with_name("fixtures") / "validation-preview.webm"
         video = "data:video/webm;base64," + base64.b64encode(clip.read_bytes()).decode("ascii")
@@ -2123,6 +2123,40 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
                 return [positions.count(position) for position in sorted(set(positions))]
 
             wait.until(lambda _: rows() == [5, 2])
+            image_thumb = driver.find_element(
+                By.CSS_SELECTOR, f'#eventList button[data-lightbox-label="{second_label}"] .event-validation-thumbnail'
+            )
+
+            def assert_gallery_image_visible():
+                x, y, width, height = wait.until(
+                    lambda d: d.execute_script(
+                        """
+                        const frame = arguments[0];
+                        const image = frame.querySelector('img');
+                        const bounds = frame.getBoundingClientRect();
+                        const imageBounds = image.getBoundingClientRect();
+                        const x = bounds.x + bounds.width / 2;
+                        const y = bounds.y + bounds.height / 2;
+                        if (image.complete && image.naturalWidth === 768 && bounds.height >= 48
+                            && Math.abs(bounds.height - imageBounds.height) <= 1
+                            && Math.abs(bounds.width - imageBounds.width) <= 1
+                            && frame.contains(document.elementFromPoint(x, y))) {
+                            return [x, y, window.innerWidth, window.innerHeight];
+                        }
+                        return null;
+                        """,
+                        image_thumb,
+                    )
+                )
+                screenshot = Image.open(BytesIO(driver.get_screenshot_as_png())).convert("RGB")
+                red, green, blue = screenshot.getpixel(
+                    (int(screenshot.width * x / width), int(screenshot.height * y / height))
+                )
+                self.assertGreaterEqual(red, 230)
+                self.assertGreaterEqual(green, 125)
+                self.assertLessEqual(blue, 30)
+
+            assert_gallery_image_visible()
             video_thumb = (By.CSS_SELECTOR, '#eventList button[data-lightbox="event-videos"]')
             video_preview = (By.CSS_SELECTOR, "#event-lightbox .event-lightbox-video.loaded")
             counter = (By.CSS_SELECTOR, "#event-lightbox .event-lightbox-counter")
@@ -2162,6 +2196,8 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             )
             try:
                 wait.until(lambda _: rows() == [2, 2, 2, 1])
+                driver.execute_script("arguments[0].scrollIntoView({block: 'nearest'})", image_thumb)
+                assert_gallery_image_visible()
                 thumbnail.send_keys(Keys.ENTER)
                 preview = wait.until(EC.visibility_of_element_located(video_preview))
                 self.assertTrue(
