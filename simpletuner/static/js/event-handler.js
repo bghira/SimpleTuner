@@ -474,7 +474,7 @@ class EventHandler {
         const items = [];
         for (const {job_id, worker_id, worker_name, lines} of logs) {
             const key = JSON.stringify([job_id, worker_id]);
-            const previous = this.workerLogTails.get(key) || [];
+            const {lines: previous, tracebacks} = this.workerLogTails.get(key) || {lines: [], tracebacks: new Map()};
             // The heartbeat carries a rolling tail. Match the prior suffix to
             // the new prefix so retries and SSE reconnects skip existing lines.
             let overlap = Math.min(previous.length, lines.length);
@@ -482,27 +482,42 @@ class EventHandler {
                 overlap--;
             }
             this.workerLogTails.delete(key);
-            this.workerLogTails.set(key, lines);
+            this.workerLogTails.set(key, {lines, tracebacks});
             if (this.workerLogTails.size > this.historyLimit) {
                 this.workerLogTails.delete(this.workerLogTails.keys().next().value);
             }
 
             for (const message of lines.slice(overlap)) {
-                const level = message.match(/\[(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\]/)?.[1];
-                const item = document.createElement('div');
-                item.className = 'event-item border-bottom py-2';
-                item.dataset.severity = this.normalizeSeverity(level);
-                item.dataset.messageType = 'log';
-                item.dataset.workerId = worker_id;
-                item.dataset.workerName = worker_name;
-                const source = document.createElement('small');
-                source.className = 'text-muted event-source';
-                source.textContent = worker_name;
-                const body = document.createElement('div');
-                body.className = 'event-message';
-                body.textContent = message;
-                item.append(source, body);
-                items.push(item);
+                const prefix = message.match(/^\[rank\s*(\d+)\](?:: ?| ?)/i);
+                const rank = prefix?.[1] || '';
+                const content = prefix ? message.slice(prefix[0].length) : message;
+                const header = content === 'Traceback (most recent call last):';
+                const chain = content === 'During handling of the above exception, another exception occurred:' ||
+                    content === 'The above exception was the direct cause of the following exception:';
+                const trace = tracebacks.get(rank);
+                const exception = /^[a-z_][\w.]*(?::\s.*|:)?$/i.test(content);
+                const continues = trace && (
+                    (trace.phase === 'frames' && (/^\s/.test(content) || exception)) ||
+                    (trace.phase === 'ended' && chain) ||
+                    (trace.phase === 'chained' && header)
+                );
+
+                if (header || continues) {
+                    let item = continues ? trace.item : null;
+                    if (item && (item.parentElement === this.eventList || items.includes(item))) {
+                        item.lastElementChild.append('\n', message);
+                    } else {
+                        item = this.createWorkerLogItem(worker_id, worker_name, message, 'error');
+                        item.classList.add('event-item-traceback');
+                        items.push(item);
+                    }
+                    const phase = chain ? 'chained' : exception ? 'ended' : 'frames';
+                    tracebacks.set(rank, {item, phase});
+                } else {
+                    tracebacks.delete(rank);
+                    const level = message.match(/\[(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\]/)?.[1];
+                    items.push(this.createWorkerLogItem(worker_id, worker_name, message, this.normalizeSeverity(level)));
+                }
             }
         }
         if (items.length) {
@@ -510,6 +525,23 @@ class EventHandler {
         } else {
             this.applyEventFilters();
         }
+    }
+
+    createWorkerLogItem(workerId, workerName, message, severity) {
+        const item = document.createElement('div');
+        item.className = 'event-item border-bottom py-2';
+        item.dataset.severity = severity;
+        item.dataset.messageType = 'log';
+        item.dataset.workerId = workerId;
+        item.dataset.workerName = workerName;
+        const source = document.createElement('small');
+        source.className = 'text-muted event-source';
+        source.textContent = workerName;
+        const body = document.createElement('div');
+        body.className = 'event-message';
+        body.textContent = message;
+        item.append(source, body);
+        return item;
     }
 
     setupEventFilters() {
@@ -688,9 +720,8 @@ class EventHandler {
         const eventType = this.normalizeWhitespace(
             item.querySelector('.event-type')?.textContent || item.dataset.messageType || ''
         );
-        const message = this.normalizeWhitespace(
-            item.querySelector('.event-message, .event-headline')?.textContent || item.textContent || ''
-        );
+        const content = item.querySelector('.event-message, .event-headline')?.textContent || item.textContent || '';
+        const message = item.classList.contains('event-item-traceback') ? content : this.normalizeWhitespace(content);
         const severity = this.extractSeverityFromItem(item);
 
         const headerParts = [];
@@ -1915,6 +1946,11 @@ style.textContent = `
 
     .event-message {
         padding-left: 1rem;
+    }
+
+    .event-item-traceback .event-message {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
     }
 
     .event-item-success {
