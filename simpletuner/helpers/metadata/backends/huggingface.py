@@ -22,6 +22,7 @@ from tqdm import tqdm
 
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.dataset_types import ensure_dataset_type
+from simpletuner.helpers.data_backend.hub_credentials import sdk_token
 from simpletuner.helpers.image_manipulation.training_sample import TrainingSample
 from simpletuner.helpers.metadata.backends.base import MetadataBackend
 from simpletuner.helpers.metadata.backends.huggingface_transforms import HuggingFaceTransformStore
@@ -305,7 +306,9 @@ class HuggingfaceMetadataBackend(MetadataBackend):
             return None
         filename = os.path.basename(os.path.splitext(source_path)[0] + extension)
         try:
-            sibling_path = hf_hub_download(repo_id, filename, repo_type="dataset")
+            names = getattr(self.data_backend, "hf_dataset_token_names", ())
+            auth = {"token": sdk_token(names)} if names else {}
+            sibling_path = hf_hub_download(repo_id, filename, repo_type="dataset", **auth)
         except (EntryNotFoundError, HFValidationError, HfHubHTTPError, LocalEntryNotFoundError):
             return None
         try:

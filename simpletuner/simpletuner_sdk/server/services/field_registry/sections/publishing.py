@@ -17,6 +17,24 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
 
     registry._add_field(
         ConfigField(
+            name="hf_dataset_token_names",
+            arg_name="--hf_dataset_token_names",
+            ui_label="Dataset download seats",
+            field_type=FieldType.TEXT_JSON,
+            tab="publishing",
+            section="publishing_controls",
+            default_value=None,
+            allow_empty=True,
+            placeholder='["transfer", "transfer2", "transfer3"]',
+            help_text="Ordered list of named Hugging Face credentials for dataset downloads. Manage their values under Authentication.",
+            importance=ImportanceLevel.IMPORTANT,
+            order=0,
+            documentation="OPTIONS.md#--hf_dataset_token_names",
+        )
+    )
+
+    registry._add_field(
+        ConfigField(
             name="push_to_hub",
             arg_name="--push_to_hub",
             ui_label="Push to Hugging Face Hub",

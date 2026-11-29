@@ -499,13 +499,16 @@ class TestWorkerRepository(unittest.TestCase):
             worker_type=WorkerType.PERSISTENT,
             status=WorkerStatus.IDLE,
             token_hash=WorkerRepository.hash_token("token-2"),
-            user_id=1,
+            user_id=2,
             gpu_info={"name": "A100", "vram_gb": 80},
             labels={"env": "prod"},
         )
 
         asyncio.run(self.repo.create_worker(worker1))
         asyncio.run(self.repo.create_worker(worker2))
+
+        self.assertIsNone(asyncio.run(self.repo.get_idle_worker_for_job(labels={"env": "prod"}, user_id=1)))
+        self.assertEqual(asyncio.run(self.repo.get_idle_worker_for_job(user_id=2)).worker_id, worker2.worker_id)
 
         result = asyncio.run(self.repo.get_idle_worker_for_job(gpu_requirements={"vram_gb": 40}, labels={"env": "prod"}))
 

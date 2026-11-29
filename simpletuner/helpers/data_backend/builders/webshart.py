@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from typing import Any, Dict
 
 from simpletuner.helpers.data_backend.config.base import BaseBackendConfig
+from simpletuner.helpers.data_backend.hub_credentials import config_names
 from simpletuner.helpers.data_backend.source_inventory import SourceShard, SourceShardSample
 from simpletuner.helpers.data_backend.webshart import WebshartDataBackend, iter_webshart_shards, read_webshart_shard
 
@@ -17,12 +18,12 @@ class WebshartBackendBuilder(BaseBackendBuilder):
     supports_shard_listing = True
 
     def iter_source_shards(self, config: BaseBackendConfig) -> Iterator[SourceShard]:
-        return iter_webshart_shards(config)
+        return iter_webshart_shards(config, token_names=config_names(self.args))
 
     def read_source_shard(
         self, config: BaseBackendConfig, shard: SourceShard, *, offset: int, limit: int
     ) -> tuple[int, Iterator[SourceShardSample]]:
-        return read_webshart_shard(config, shard, offset=offset, limit=limit)
+        return read_webshart_shard(config, shard, offset=offset, limit=limit, token_names=config_names(self.args))
 
     def _create_backend(self, config: BaseBackendConfig) -> WebshartDataBackend:
         self._validate_webshart_config(config)
@@ -39,6 +40,7 @@ class WebshartBackendBuilder(BaseBackendBuilder):
 
         backend_kwargs = {
             "accelerator": self.accelerator,
+            "hf_dataset_token_names": config_names(self.args),
             "id": config.id,
             "source": getattr(config, "webshart_source", None),
             "metadata": getattr(config, "webshart_metadata", None),

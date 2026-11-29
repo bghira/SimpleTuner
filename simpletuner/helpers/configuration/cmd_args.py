@@ -765,6 +765,11 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
             logger.error(str(exc))
             raise
 
+    if getattr(args, "hf_dataset_token_names", None):
+        from simpletuner.helpers.data_backend.hub_credentials import token_names
+
+        args.hf_dataset_token_names = list(token_names(args.hf_dataset_token_names))
+
     if getattr(args, "model_card_base_model", None):
         validate_repo_id(args.model_card_base_model)
 

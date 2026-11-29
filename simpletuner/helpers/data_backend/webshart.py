@@ -25,6 +25,7 @@ from simpletuner.helpers.data_backend.config.image import ImageBackendConfig
 from simpletuner.helpers.data_backend.config.validators import validate_webshart_caption_key
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type
 from simpletuner.helpers.data_backend.filters import DatasetFilter
+from simpletuner.helpers.data_backend.hub_credentials import native_token, request_token, sdk_token
 from simpletuner.helpers.data_backend.s3_settings import resolve_s3_options
 from simpletuner.helpers.data_backend.source_inventory import SourceShard, SourceShardSample
 from simpletuner.helpers.image_manipulation.load import load_image, load_video
@@ -57,7 +58,7 @@ def _webshart_storage_options(config: ImageBackendConfig) -> dict:
     }
 
 
-def iter_webshart_shards(config: ImageBackendConfig) -> Iterator[SourceShard]:
+def iter_webshart_shards(config: ImageBackendConfig, *, token_names=()) -> Iterator[SourceShard]:
     """Read source catalogue entries without opening shards or preparing sample metadata."""
     source = config.webshart_source
     if not isinstance(source, str) or not source.strip():
@@ -83,7 +84,7 @@ def iter_webshart_shards(config: ImageBackendConfig) -> Iterator[SourceShard]:
         options = _webshart_storage_options(config)
         options = {key: value for key, value in options.items() if value is not None}
         storage = resolve_s3_options(options) if source.startswith("s3://") else None
-        repo = _Repository(source, config.webshart_hf_token, s3_options=storage)
+        repo = _Repository(source, native_token(token_names, config.webshart_hf_token), s3_options=storage)
         if manifest:
             try:
                 path = repo.capture_manifest_path(manifest)
@@ -115,7 +116,7 @@ def iter_webshart_shards(config: ImageBackendConfig) -> Iterator[SourceShard]:
     from huggingface_hub import HfApi, RepoFile
     from huggingface_hub.errors import HfHubHTTPError, HFValidationError
 
-    hub = HfApi(token=config.webshart_hf_token)
+    hub = HfApi(token=sdk_token(token_names, config.webshart_hf_token))
     try:
         for entry in hub.list_repo_tree(
             _webshart_hub_repo(source), path_in_repo=subfolder or None, recursive=True, repo_type="dataset"
@@ -127,12 +128,12 @@ def iter_webshart_shards(config: ImageBackendConfig) -> Iterator[SourceShard]:
 
 
 def read_webshart_shard(
-    config: ImageBackendConfig, shard: SourceShard, *, offset: int, limit: int
+    config: ImageBackendConfig, shard: SourceShard, *, offset: int, limit: int, token_names=()
 ) -> tuple[int, Iterator[SourceShardSample]]:
     """Read a page of source samples from a selected, catalogue-validated shard."""
     source = config.webshart_source.strip()
     options = config.webshart or {}
-    token = config.webshart_hf_token
+    token = native_token(token_names, config.webshart_hf_token)
     if token is None and not source.startswith("s3://") and not Path(source).is_dir():
         from huggingface_hub import get_token
 
@@ -226,7 +227,7 @@ def _iter_s3_capture_records(repo, path: str, storage: dict) -> Iterator[dict]:
         yield from local.iter_capture_records(filename)
 
 
-def test_webshart_connection(config: ImageBackendConfig) -> dict:
+def test_webshart_connection(config: ImageBackendConfig, *, token_names=()) -> dict:
     """Check access to the configured source without preparing shards or caches."""
     source = config.webshart_source
     options = config.webshart or {}
@@ -261,7 +262,7 @@ def test_webshart_connection(config: ImageBackendConfig) -> dict:
     from huggingface_hub import HfApi
     from huggingface_hub.errors import HfHubHTTPError, HFValidationError
 
-    hub = HfApi(token=config.webshart_hf_token)
+    hub = HfApi(token=sdk_token(token_names, config.webshart_hf_token))
     try:
         if manifest:
             if not hub.file_exists(repo, manifest, repo_type="dataset"):
@@ -348,6 +349,7 @@ class WebshartDataBackend(BaseDataBackend):
         aws_max_pool_connections: int = 32,
         shuffle_seed: Optional[int] = None,
         repacked_cache_gb: float = 0,
+        hf_dataset_token_names=(),
     ):
         if not source:
             raise ValueError("source is required for Webshart data backends.")
@@ -381,7 +383,9 @@ class WebshartDataBackend(BaseDataBackend):
         self.type = "webshart"
         self.source = str(source)
         self.metadata = str(metadata) if metadata else None
-        self.hf_token = hf_token
+        self.hf_dataset_token_names = tuple(hf_dataset_token_names)
+        self._configured_hf_token = hf_token
+        self.hf_token = sdk_token(self.hf_dataset_token_names, hf_token)
         self.subfolder = subfolder
         self.cache_dir = str(cache_dir) if cache_dir else str(Path("cache") / "webshart" / id)
         self.metadata_cache_dir = (
@@ -477,7 +481,7 @@ class WebshartDataBackend(BaseDataBackend):
     def _open_source(self):
         dataset = self.webshart.discover_dataset(
             source=self.source,
-            hf_token=self.hf_token,
+            hf_token=native_token(self.hf_dataset_token_names, self._configured_hf_token),
             subfolder=self.subfolder,
             metadata=self.metadata,
             **self._discovery_options,
@@ -766,17 +770,19 @@ class WebshartDataBackend(BaseDataBackend):
         if length <= 0:
             raise ValueError(f"Invalid Webshart sample length for {identifier}: {length}")
 
-        token = self.hf_token
+        token = self._configured_hf_token
         if token is True:
             from huggingface_hub import get_token
 
             token = get_token()
-        base_headers = {"Authorization": f"Bearer {token}"} if token else {}
 
         def _read_range(relative_start: int, relative_end: int) -> bytes:
             absolute_start = offset + relative_start
             absolute_end = offset + relative_end
-            headers = {**base_headers, "Range": f"bytes={absolute_start}-{absolute_end}"}
+            headers = {"Range": f"bytes={absolute_start}-{absolute_end}"}
+            selected = request_token(self.hf_dataset_token_names, str(tar_path), token)
+            if selected:
+                headers["Authorization"] = f"Bearer {selected}"
             response = requests.get(str(tar_path), headers=headers, stream=True, timeout=(10, 60))
             try:
                 if response.status_code != 206:
@@ -1083,7 +1089,8 @@ class WebshartDataBackend(BaseDataBackend):
             "aws_endpoint_url": self.aws_endpoint_url,
             "aws_max_pool_connections": self.aws_max_pool_connections,
             "metadata": self.metadata,
-            "hf_token": self.hf_token,
+            "hf_token": self._configured_hf_token,
+            "hf_dataset_token_names": list(self.hf_dataset_token_names),
             "subfolder": self.subfolder,
             "cache_dir": self.cache_dir,
             "metadata_cache_dir": self.metadata_cache_dir,
@@ -1115,6 +1122,7 @@ class WebshartDataBackend(BaseDataBackend):
             aws_max_pool_connections=representation.get("aws_max_pool_connections", 32),
             metadata=representation.get("metadata"),
             hf_token=representation.get("hf_token"),
+            hf_dataset_token_names=representation.get("hf_dataset_token_names", ()),
             subfolder=representation.get("subfolder"),
             cache_dir=representation.get("cache_dir"),
             metadata_cache_dir=representation.get("metadata_cache_dir"),

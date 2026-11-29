@@ -115,3 +115,26 @@
         </div>
     </div>
 </div>
+
+<div class="mt-3" x-data="datasetHubCredentials()" x-init="refresh()">
+    <h6>Dataset download credentials</h6>
+    <p class="form-text">Save a read token for each seat, then select its name in Dataset download seats.</p>
+    <template x-for="seat in seats" :key="seat">
+        <div class="d-flex align-items-center gap-2 mb-1">
+            <code x-text="seat"></code>
+            <button type="button" class="btn btn-sm btn-outline-danger" :disabled="busy"
+                    @click="remove(seat)">Remove</button>
+        </div>
+    </template>
+    <div class="d-flex flex-wrap align-items-end gap-2" @keydown.enter.prevent.stop="save()">
+        <label>Seat name
+            <input class="form-control" type="text" x-model.trim="name" autocomplete="off" placeholder="transfer2">
+        </label>
+        <label>Read token
+            <input class="form-control" type="password" x-model="token" autocomplete="new-password">
+        </label>
+        <button type="button" class="btn btn-sm btn-primary" :disabled="busy || !name || !token"
+                @click="save()">Save credential</button>
+    </div>
+    <div class="form-text" role="status" x-text="message"></div>
+</div>

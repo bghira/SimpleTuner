@@ -633,10 +633,14 @@ class LocalGPUAllocator:
         # Submit to process_keeper
         from simpletuner.simpletuner_sdk import process_keeper
 
+        from .dataset_credentials import dataset_token_environment
+
+        credentials = await dataset_token_environment(runtime_config, job.user_id)
         process_keeper.submit_job(
             job.job_id,
             training_service.run_trainer_job,
             runtime_config,
+            **({"credential_env": credentials} if credentials else {}),
         )
 
         # Store PID in job metadata for orphan detection on restart

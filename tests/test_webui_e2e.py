@@ -4931,6 +4931,62 @@ class JobQueueHeroTestCase(WebUITestCase):
         self.for_each_browser("job_queue_hero_dismissal", scenario)
 
 
+class DatasetCredentialPublishingTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_manage_dataset_seat(self):
+        self.seed_defaults()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='publishing']")
+            hero = WebDriverWait(driver, 10).until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, "#publishing-tab-content .hero-dismiss-btn"))
+            )
+            hero.click()
+            root = WebDriverWait(driver, 15).until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "[x-data='datasetHubCredentials()']"))
+            )
+            name = root.find_element(By.CSS_SELECTOR, "input[type=text]")
+            token = root.find_element(By.CSS_SELECTOR, "input[type=password]")
+            save = root.find_element(By.CSS_SELECTOR, "button.btn-primary")
+            for value in ["example-read-one", "example-read-two"]:
+                name.send_keys("transfer")
+                token.send_keys(value)
+                save.click()
+                WebDriverWait(driver, 10).until(lambda d: not token.get_attribute("value"))
+                self.assertEqual([e.text for e in root.find_elements(By.TAG_NAME, "code")], ["transfer"])
+            field = driver.find_element(By.NAME, "hf_dataset_token_names")
+            field.clear()
+            field.send_keys('["transfer"]')
+            field.send_keys(Keys.TAB)
+            driver.execute_async_script("const done = arguments[0]; Alpine.store('trainer').doSaveConfig().then(done);")
+            path = self.config_dir / "default" / "config.json"
+            WebDriverWait(driver, 10).until(lambda d: "transfer" in path.read_text())
+            stored = json.loads(path.read_text())
+            self.assertEqual(stored.get("--hf_dataset_token_names", stored.get("hf_dataset_token_names")), ["transfer"])
+            self.assertNotIn("example-read-", path.read_text())
+            page.switch_to_basic_tab()
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='publishing']")
+            root = WebDriverWait(driver, 10).until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "[x-data='datasetHubCredentials()']"))
+            )
+            WebDriverWait(driver, 10).until(
+                lambda d: [e.text for e in root.find_elements(By.TAG_NAME, "code")] == ["transfer"]
+            )
+            self.assertEqual(
+                json.loads(driver.find_element(By.NAME, "hf_dataset_token_names").get_attribute("value")), ["transfer"]
+            )
+            remove = root.find_element(By.CSS_SELECTOR, "button.btn-outline-danger")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", remove)
+            remove.click()
+            WebDriverWait(driver, 10).until(lambda d: not root.find_elements(By.TAG_NAME, "code"))
+
+        self.for_each_browser("test_manage_dataset_seat", scenario)
+
+
 class TabNavigationTestCase(_TrainerPageMixin, WebUITestCase):
     """Test tab navigation functionality."""
 

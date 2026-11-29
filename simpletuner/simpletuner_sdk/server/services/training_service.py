@@ -1309,8 +1309,11 @@ def start_training_job(
                 hardware_type=_detect_local_hardware(),
                 metadata=metadata,
             )
+            from .dataset_credentials import dataset_token_environment
+
+            credentials = await dataset_token_environment(runtime_config, user_id)
             await job_repo.add(job)
-            return job
+            return credentials
 
         try:
             asyncio.get_running_loop()
@@ -1322,7 +1325,7 @@ def start_training_job(
         except RuntimeError:
             return asyncio.run(_async_create())
 
-    _create_running_entry()
+    credential_env = _create_running_entry()
 
     # Update runtime config with allocated GPUs
     if gpus_to_use:
@@ -1417,7 +1420,9 @@ def start_training_job(
     for key in non_cli_keys:
         job_config.pop(key, None)
 
-    process_keeper.submit_job(job_id, run_trainer_job, job_config)
+    process_keeper.submit_job(
+        job_id, run_trainer_job, job_config, **({"credential_env": credential_env} if credential_env else {})
+    )
 
     # Store PID in job metadata for orphan detection on restart
     pid = process_keeper.get_process_pid(job_id)

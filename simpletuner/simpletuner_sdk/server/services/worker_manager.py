@@ -300,19 +300,30 @@ class WorkerManager:
             except TypeError:
                 pending_jobs = await self.job_store.list_jobs(status="pending")
                 pending_jobs = [job for job in pending_jobs if job.provider == "worker"]
+            from simpletuner.helpers.data_backend.hub_credentials import DatasetCredentialError
+
             for job in reversed(pending_jobs):
-                if (job.metadata or {}).get("target_worker_ids"):
-                    await self._dispatch_group(job)
-                    continue
-                worker = await self._find_available_worker(job)
-                if worker:
-                    await self._dispatch_job_to_worker(job, worker)
+                try:
+                    if (job.metadata or {}).get("target_worker_ids"):
+                        await self._dispatch_group(job)
+                        continue
+                    worker = await self._find_available_worker(job)
+                    if worker:
+                        await self._dispatch_job_to_worker(job, worker)
+                except DatasetCredentialError as exc:
+                    await self.job_store.update_job(
+                        job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
+                    )
 
     @staticmethod
-    def _submit_event(job):
+    async def _submit_event(job):
+        from .dataset_credentials import dataset_token_environment
+
         metadata = job.metadata or {}
         config = metadata.get("config", {})
+        credentials = {} if metadata.get("group_check") else await dataset_token_environment(config, job.user_id)
         return {
+            **({"dataset_token_env": credentials} if credentials else {}),
             "type": "job_submit",
             "job_id": job.job_id,
             "config": config,
@@ -360,7 +371,7 @@ class WorkerManager:
             return
         delivered = False
         try:
-            event = self._submit_event(job)
+            event = await self._submit_event(job)
             claimed = await self.job_store.update_job(
                 job.job_id,
                 {
@@ -416,12 +427,16 @@ class WorkerManager:
                 return worker
             return None
 
+        from simpletuner.helpers.data_backend.hub_credentials import config_names
+
+        owner = {"user_id": job.user_id} if config_names(metadata.get("config", {})) else {}
         required_gpu = metadata.get("required_gpu", {})
         required_labels = metadata.get("required_labels", {})
 
         return await self.worker_repository.get_idle_worker_for_job(
             gpu_requirements=required_gpu,
             labels=required_labels,
+            **owner,
         )
 
     async def dispatch_bound_job(self, worker_id: str) -> bool:
@@ -473,6 +488,8 @@ class WorkerManager:
 
         from datetime import datetime, timezone
 
+        event = await self._submit_event(job)
+
         # Update job with worker assignment in metadata for status check validation
         updated_metadata = dict(job.metadata or {})
         updated_metadata["worker_id"] = worker.worker_id
@@ -497,7 +514,7 @@ class WorkerManager:
             },
         )
 
-        success = await push_to_worker(worker.worker_id, self._submit_event(job))
+        success = await push_to_worker(worker.worker_id, event)
 
         if success:
             logger.info(f"Dispatched job {job.job_id} to worker {worker.worker_id}")
