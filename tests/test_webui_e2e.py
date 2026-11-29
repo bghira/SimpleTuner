@@ -2250,12 +2250,13 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
             preview = wait.until(EC.visibility_of_element_located(video_preview))
             self.assertEqual(preview.get_property("videoWidth"), 16)
             self.assertTrue(preview.get_property("controls"))
-            self.assertEqual(driver.find_element(*counter).text, "5 / 5")
+            self.assertEqual(driver.find_element(*counter).text, "7 / 7")
             self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, mixed_label)
             driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").click()
             wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#event-lightbox .event-lightbox-image.loaded")))
-            self.assertEqual(driver.find_element(*counter).text, "1 / 5")
-            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-prev").click()
+            self.assertEqual(driver.find_element(*counter).text, "1 / 7")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, second_label)
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").send_keys(Keys.ARROW_LEFT)
             preview = wait.until(EC.visibility_of_element_located(video_preview))
             driver.execute_script(
                 """
@@ -2300,6 +2301,55 @@ class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUIT
                 driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
 
         self.for_each_browser("validation_media_gallery", scenario)
+
+    def test_navigation_includes_previews_beyond_the_first_page_for_the_selected_worker(self):
+        buffer = BytesIO()
+        Image.new("RGB", (32, 32), "orange").save(buffer, format="PNG")
+        image = base64.b64encode(buffer.getvalue()).decode("ascii")
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 20)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return !!window.eventLightbox && window.eventHandler?.sseRegistered"
+                    " && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Clear events"]'))).click()
+            driver.execute_script(
+                """
+                const render = (message, workerId, workerName) => EventRenderer.renderEvent('validation', {
+                    message, workerId, workerName, images: [arguments[0]], timestamp: new Date().toISOString(),
+                });
+                for (let index = 0; index < 27; index++) {
+                    render('Gallery preview ' + index, 'gallery-worker', 'Gallery worker');
+                }
+                render('Other worker preview', 'other-gallery-worker', 'Other gallery worker');
+                """,
+                image,
+            )
+            worker = Select(driver.find_element(By.ID, "eventWorkerFilter"))
+            worker.select_by_visible_text("Gallery worker")
+            oldest = driver.find_element(By.CSS_SELECTOR, '#eventList button[data-lightbox-label="Gallery preview 0"]')
+            self.assertFalse(oldest.is_displayed())
+            newest = (By.CSS_SELECTOR, '#eventList button[data-lightbox-label="Gallery preview 26"]')
+            wait.until(EC.element_to_be_clickable(newest)).click()
+            counter = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-counter")
+            self.assertEqual(counter.text, "1 / 27")
+            close = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close")
+            close.send_keys(Keys.ARROW_LEFT)
+            self.assertEqual(counter.text, "27 / 27")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 0")
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").click()
+            self.assertEqual(counter.text, "1 / 27")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, "Gallery preview 26")
+            close.click()
+            worker.select_by_visible_text("All")
+
+        self.for_each_browser("validation_gallery_worker_navigation", scenario)
 
 
 class EventLightboxFlowTestCase(_ImagesEnabledBrowserMixin, _TrainerPageMixin, WebUITestCase):
@@ -2371,25 +2421,30 @@ class EventLightboxFlowTestCase(_ImagesEnabledBrowserMixin, _TrainerPageMixin, W
                         )
                     images = driver.find_elements(By.CSS_SELECTOR, '#eventList [data-lightbox="event-images"]')
                     images[2].click()
-                    assert_image(sources[1], "2 / 2")
+                    last_image = "3 / 3" if renderer == "javascript" else "2 / 2"
+                    assert_image(sources[1], last_image)
                     driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").click()
-                    assert_image(sources[0], "1 / 2")
+                    if renderer == "javascript":
+                        assert_image(sources[2], "1 / 3")
+                    else:
+                        assert_image(sources[0], "1 / 2")
                     driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ARROW_LEFT)
-                    assert_image(sources[1], "2 / 2")
+                    assert_image(sources[1], last_image)
                     driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
                     assert_closed()
 
                     images[0].click()
-                    assert_image(sources[2], "1 / 1")
-                    self.assertFalse(driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").is_enabled())
-                    self.assertFalse(driver.find_element(By.CSS_SELECTOR, ".event-lightbox-prev").is_enabled())
+                    assert_image(sources[2], "1 / 3" if renderer == "javascript" else "1 / 1")
+                    for direction in ("next", "prev"):
+                        button = driver.find_element(By.CSS_SELECTOR, f".event-lightbox-{direction}")
+                        self.assertEqual(button.is_enabled(), renderer == "javascript")
                     backdrop = driver.find_element(By.CSS_SELECTOR, ".event-lightbox-backdrop")
                     ActionChains(driver).move_to_element_with_offset(
                         backdrop, -backdrop.size["width"] // 2 + 5, -backdrop.size["height"] // 2 + 5
                     ).click().perform()
                     assert_closed()
                     images[1].click()
-                    assert_image(sources[0], "1 / 2")
+                    assert_image(sources[0], "2 / 3" if renderer == "javascript" else "1 / 2")
                     driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").click()
                     assert_closed()
                     driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear events"]').click()

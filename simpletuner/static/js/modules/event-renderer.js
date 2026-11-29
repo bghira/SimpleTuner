@@ -210,7 +210,6 @@
         function createValidationGallery(data, timestamp) {
             const gallery = document.createElement('div');
             gallery.className = 'event-validation-gallery';
-            gallery.dataset.lightboxGallery = '';
             const source = [data.workerName || data.workerId, timestamp].filter(Boolean).join(' · ');
 
             for (const [tag, outputs, normalizeSrc] of [
