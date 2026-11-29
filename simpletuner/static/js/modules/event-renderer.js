@@ -150,7 +150,7 @@
         }
 
         function renderEvent(type, data) {
-            if (!eventList) return;
+            if (!eventList || window.eventHandler.wasCleared(data.timestamp)) return;
 
             var eventItem = createEventElement(type, data);
             if (!eventItem) return;

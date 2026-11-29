@@ -304,6 +304,111 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
         self.for_each_browser("training_events_worker_filter", scenario)
 
 
+class TrainingEventsClearTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_clear_removes_filtered_events_and_skips_late_history(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 20)
+            self.dismiss_onboarding(driver)
+            wait.until(lambda d: d.execute_script("return !!window.eventHandler && eventHandler.sseRegistered"))
+
+            dock = (By.CSS_SELECTOR, ".event-dock-body")
+            clear = (By.CSS_SELECTOR, '[aria-label="Clear events"]')
+            toggle = (By.CSS_SELECTOR, '[aria-label="Toggle events panel"]')
+            severity = Select(driver.find_element(By.ID, "eventSeverityFilter"))
+            worker = Select(driver.find_element(By.ID, "eventWorkerFilter"))
+
+            def event_text(visible_only=False):
+                return driver.execute_script(
+                    r"""
+                    const selector = '#eventList .event-item' + (arguments[0] ? ':not([hidden])' : '');
+                    return Array.from(document.querySelectorAll(selector), row => row.textContent).join('\n');
+                    """,
+                    visible_only,
+                )
+
+            def report_worker_log(lines):
+                driver.execute_script(
+                    """
+                    eventHandler.updateWorkerLogs({
+                        workers: [{id: 'clear-worker', name: 'Clear worker'}],
+                        logs: [{
+                            job_id: 'clear-job', worker_id: 'clear-worker',
+                            worker_name: 'Clear worker', lines: arguments[0],
+                        }],
+                    });
+                    """,
+                    lines,
+                )
+
+            before_clear = datetime.now(timezone.utc)
+            driver.execute_script(
+                """
+                eventHandler.processProcessKeeperEvents(Array.from({length: 24}, (_, index) => ({
+                    type: 'notification', severity: 'info', message: 'Old local event ' + index, timestamp: arguments[0],
+                })));
+                """,
+                before_clear.timestamp(),
+            )
+            old_lines = ["[INFO] Old worker info", "[WARNING] Old worker warning"]
+            report_worker_log(old_lines)
+            worker.select_by_visible_text("Clear worker")
+            severity.select_by_value("warning")
+            self.assertIn("Old worker warning", event_text(visible_only=True))
+            self.assertNotIn("Old worker info", event_text(visible_only=True))
+            self.assertIn("Old local event 0", event_text())
+
+            wait.until(EC.element_to_be_clickable(clear)).click()
+            self.assertEqual(event_text(), "")
+            driver.find_element(*toggle).click()
+            wait.until(EC.invisibility_of_element_located(dock))
+
+            # These events were generated before Clear but reached the dock afterward.
+            driver.execute_script(
+                """
+                eventHandler.processProcessKeeperEvents([{
+                    type: 'notification', message: 'Late local history', timestamp: arguments[0],
+                }]);
+                """,
+                before_clear.timestamp(),
+            )
+            for event in (
+                {"type": "notification", "message": "Late callback history", "timestamp": before_clear.isoformat()},
+                {
+                    "type": "training.validation",
+                    "message": "Late validation history",
+                    "timestamp": before_clear.isoformat(),
+                },
+                {"type": "notification", "message": "New local event"},
+            ):
+                requests.post(f"{self.base_url}/callback", json=event, timeout=10).raise_for_status()
+            wait.until(lambda _: "New local event" in event_text())
+            report_worker_log(old_lines + ["[WARNING] New worker warning"])
+
+            driver.find_element(*toggle).click()
+            wait.until(EC.visibility_of_element_located(dock))
+            self.assertEqual(worker.first_selected_option.text, "Clear worker")
+            self.assertEqual(severity.first_selected_option.get_attribute("value"), "warning")
+            self.assertIn("New worker warning", event_text(visible_only=True))
+            worker.select_by_visible_text("All")
+            severity.select_by_value("all")
+            self.assertIn("New local event", event_text(visible_only=True))
+            self.assertNotIn("Old ", event_text())
+            self.assertNotIn("Late ", event_text())
+
+            driver.find_element(*toggle).click()
+            wait.until(EC.invisibility_of_element_located(dock))
+            driver.find_element(*clear).click()
+            driver.find_element(*toggle).click()
+            wait.until(EC.visibility_of_element_located(dock))
+            self.assertEqual(event_text(), "")
+
+        self.for_each_browser("clear_training_event_history", scenario)
+
+
 class ShutdownOptionsTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1

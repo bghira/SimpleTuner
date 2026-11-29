@@ -39,6 +39,7 @@ class EventHandler {
         this.lastReportedStatus = null;
 
         this.historyLimit = 500;
+        this.historyClearedAt = null;
         this.severityFilter = localStorage.getItem('eventSeverityFilter') || 'all';
         this.includeLowerLevels = localStorage.getItem('eventIncludeLowerLevels') === 'true';
         this.workerPreference = localStorage.getItem('eventWorkerFilter') || 'all';
@@ -359,6 +360,8 @@ class EventHandler {
 
             // Parse structured data for specific event types
             this.parseStructuredData(event);
+
+            if (this.wasCleared(event.timestamp)) return;
 
             // Skip events without messages (pure data events)
             if (!event.message && !this.shouldDisplayEvent(event)) return;
@@ -1448,8 +1451,16 @@ class EventHandler {
         // The fetch loop is already running
     }
 
-    resetEventList() {
+    wasCleared(timestamp) {
+        if (this.historyClearedAt === null) return false;
+        const eventTime = typeof timestamp === 'number' ? timestamp * 1000 : Date.parse(timestamp);
+        return eventTime < this.historyClearedAt;
+    }
+
+    clearEventHistory() {
+        this.historyClearedAt = Date.now();
         this.eventList?.replaceChildren();
+        // Keep the stream cursors and worker log tails so an update extends the cleared history.
         this.applyEventFilters();
     }
 
