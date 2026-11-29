@@ -115,8 +115,14 @@ class EventLightbox {
     }
 
     open(trigger) {
-        const gallery = trigger.closest('[data-lightbox-gallery], .event-images');
-        this.items = gallery ? Array.from(gallery.querySelectorAll(this.mediaSelector)) : [trigger];
+        if (trigger.matches('.event-validation-preview')) {
+            this.items = window.eventHandler.matchingEventItems.flatMap(item =>
+                Array.from(item.querySelectorAll('.event-validation-preview'))
+            );
+        } else {
+            const gallery = trigger.closest('[data-lightbox-gallery], .event-images');
+            this.items = gallery ? Array.from(gallery.querySelectorAll(this.mediaSelector)) : [trigger];
+        }
         this.currentIndex = this.items.indexOf(trigger);
         this.trigger = trigger;
         this.previousOverflow = document.body.style.overflow;
