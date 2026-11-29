@@ -1,3 +1,4 @@
+import logging
 import os
 import types
 import unittest
@@ -10,16 +11,14 @@ class WebhookLoggerTests(unittest.TestCase):
     def setUp(self):
         self._level = os.environ.get("SIMPLETUNER_LOG_LEVEL")
         os.environ["SIMPLETUNER_LOG_LEVEL"] = "ERROR"
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.NOTSET)
         # Ensure logging does not complain about missing handlers during tests.
-        import logging
-
         self._root_handler = logging.NullHandler()
         logging.getLogger().addHandler(self._root_handler)
         flush_webhook_queue(timeout=1.0)
 
     def tearDown(self):
-        import logging
-
         logging.getLogger().removeHandler(self._root_handler)
         flush_webhook_queue(timeout=1.0)
         if self._level is None:
@@ -126,8 +125,6 @@ class WebhookLoggerTests(unittest.TestCase):
             self.assertIsNone(logging_module._fallback_webhook_config())
 
     def test_third_party_loggers_suppress_hub_and_httpx_request_noise(self):
-        import logging
-
         from simpletuner.helpers import log_format
 
         logger_names = (
@@ -153,8 +150,6 @@ class WebhookLoggerTests(unittest.TestCase):
             self.assertTrue(dependency_logger.propagate)
 
     def test_http_request_summary_uses_debug_severity(self):
-        import logging
-
         from simpletuner.helpers import log_format
 
         summary = 'HTTP Request: %s %s "%s %d %s"'
@@ -172,8 +167,6 @@ class WebhookLoggerTests(unittest.TestCase):
                 self.assertEqual(captured.records[0].getMessage(), summary % args)
 
     def test_webhook_uses_filtered_request_severity(self):
-        import logging
-
         from simpletuner.helpers import log_format
 
         client = WebhookLogger("httpx2", logging.DEBUG)
@@ -185,8 +178,6 @@ class WebhookLoggerTests(unittest.TestCase):
         forward.assert_called_once_with(logging.DEBUG, "HTTP Request: %s", ("HEAD",))
 
     def test_third_party_loggers_suppress_transformers_unsharded_layer_warning(self):
-        import logging
-
         from simpletuner.helpers import log_format
 
         log_format.configure_third_party_loggers(include_library_utils=False)
@@ -202,19 +193,16 @@ class WebhookLoggerTests(unittest.TestCase):
         previous_handlers = list(transformers_logger.handlers)
         previous_transformers_level = transformers_logger.level
         previous_transformers_propagate = transformers_logger.propagate
-        previous_global_disable = logging.root.manager.disable
         for existing_handler in previous_handlers:
             transformers_logger.removeHandler(existing_handler)
         transformers_logger.setLevel(logging.DEBUG)
         transformers_logger.propagate = False
         transformers_logger.addHandler(handler)
-        logging.disable(logging.NOTSET)
         try:
             tp_logger = logging.getLogger("transformers.integrations.tensor_parallel")
             tp_logger.warning("The following layers were not sharded: vit.encoder.layer.*.attention.output.dense.weight")
             tp_logger.warning("The following TP rules were not applied on any of the layers: {'unused': 'colwise'}")
         finally:
-            logging.disable(previous_global_disable)
             transformers_logger.removeHandler(handler)
             for previous_handler in previous_handlers:
                 transformers_logger.addHandler(previous_handler)
