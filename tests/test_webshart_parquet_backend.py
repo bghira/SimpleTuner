@@ -298,14 +298,27 @@ class TestWebshartParquetBackend(unittest.TestCase):
         backend.dataset = foreground
         background = Mock()
         with (
-            patch.dict("os.environ", {"SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS": "16"}),
+            patch.dict(
+                "os.environ", {"SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS": "16", "SIMPLETUNER_WEBSHART_PREFILL_GIB": "8"}
+            ),
             patch.object(backend, "open_refresh_source", return_value=SimpleNamespace(dataset=background)),
         ):
             self.assertIs(backend.sequential_prefill(4), background.sequential_prefill.return_value)
         background.enable_shard_cache.assert_called_once_with(backend.shard_cache_dir, backend.shard_cache_gb, 16)
-        background.sequential_prefill.assert_called_once_with(active_shards=4)
+        background.sequential_prefill.assert_called_once_with(active_shards=4, max_bytes=8 * 1024**3)
         self.assertEqual(backend.parallel_downloads, 4)
         foreground.enable_shard_cache.assert_not_called()
+
+    def test_prefill_byte_limit_does_not_reopen_the_cache(self):
+        backend = self.backend
+        backend.source = "s3://capture"
+        backend.dataset = Mock()
+        with patch.dict("os.environ", {"SIMPLETUNER_WEBSHART_PREFILL_GIB": "0"}, clear=True):
+            self.assertIs(backend.sequential_prefill(2, shuffle_seed=1), backend.dataset.sequential_prefill.return_value)
+        backend.dataset.sequential_prefill.assert_called_once_with(
+            active_shards=2, shuffle_seed=1, group_size=2, max_bytes=0
+        )
+        backend.dataset.enable_shard_cache.assert_not_called()
 
     def test_bundled_pixart_plan_prepares_all_three_uncropped_stages(self):
         from simpletuner.cli.examples import copy_example, list_examples
