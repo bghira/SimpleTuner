@@ -67,16 +67,64 @@ class AspectBatchPrefill:
         self.slot = None
         self.selected = set()
 
+    def _owns_cache_lock(self):
+        if not self.lock.is_locked:
+            try:
+                self.lock.acquire(timeout=0)
+            except Timeout:
+                return False
+        return True
+
+    def _schedule(self, shards):
+        for shard in self.futures.keys() - shards.keys():
+            self.futures.pop(shard).cancel()
+        for shard in shards:
+            if shard not in self.futures:
+                self.futures[shard] = self.pool.submit(self.transport.acquire, shard)
+
+    def prefetch_next_window(self, active, following, width):
+        if not self._owns_cache_lock():
+            return
+
+        def members(window):
+            start = window * width
+            return range(start, min(start + width, self.transport.count))
+
+        active = members(active)
+        # Keep incoming leases through consumption and count retired downloads until they finish.
+        selected = {}
+        inflight = 0
+        for shard, future in list(self.futures.items()):
+            if shard in active:
+                selected[shard] = None
+                if future.done():
+                    future.result()
+            elif not future.done():
+                if future.cancel():
+                    del self.futures[shard]
+                else:
+                    selected[shard] = None
+                    inflight += self.transport.shard_size(shard)
+        if following is not None and getattr(self.transport, "lookahead_windows", 1) != 0:
+            remaining = self.transport.budget - sum(self.transport.shard_size(shard) for shard in active)
+            limit = getattr(self.transport, "max_bytes", None)
+            remaining = (remaining if limit is None else min(remaining, limit)) - inflight
+            for shard in members(following):
+                if shard in selected:
+                    continue
+                size = self.transport.shard_size(shard)
+                if size > remaining:
+                    break
+                selected[shard] = None
+                remaining -= size
+        self._schedule(selected)
+
     def advance(self, plan, step, local_shards, following=None):
         slot = bisect_right(plan.starts, step) - 1
         if self.slot != (plan, slot):
             initial = self.slot is None
             self.slot = (plan, slot)
-            if not self.lock.is_locked:
-                try:
-                    self.lock.acquire(timeout=0)
-                except Timeout:
-                    pass
+            self._owns_cache_lock()
             stop = slot + 1
             if self.lock.is_locked:
                 # Window plans cover a single active window. An indexed epoch plan spans the entire dataset.
@@ -109,12 +157,8 @@ class AspectBatchPrefill:
                     limit,
                 )
             self.selected = set(selected)
-            for shard in self.futures.keys() - self.selected:
-                self.futures.pop(shard).cancel()
             if self.lock.is_locked:
-                for shard in selected:
-                    if shard not in self.futures:
-                        self.futures[shard] = self.pool.submit(self.transport.acquire, shard)
+                self._schedule(selected)
 
         local = dict.fromkeys(shard for shard in local_shards if shard in self.selected)
         for shard in self.leases.keys() - local:
