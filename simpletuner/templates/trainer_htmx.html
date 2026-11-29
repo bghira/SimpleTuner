@@ -7786,6 +7786,9 @@ function trainerComponent() {
                 </div>
                 <div id="eventList"
                      class="event-list"
+                     role="region"
+                     aria-label="Training events"
+                     tabindex="0"
                      x-init="$nextTick(() => {
                          const el = $el;
                          let startY = 0;

@@ -312,8 +312,13 @@ class TrainingEventsClearTestCase(WebUITestCase):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer")
             wait = WebDriverWait(driver, 20)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.eventHandler?.sseRegistered && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
             self.dismiss_onboarding(driver)
-            wait.until(lambda d: d.execute_script("return !!window.eventHandler && eventHandler.sseRegistered"))
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
 
             dock = (By.CSS_SELECTOR, ".event-dock-body")
             clear = (By.CSS_SELECTOR, '[aria-label="Clear events"]')
@@ -407,6 +412,105 @@ class TrainingEventsClearTestCase(WebUITestCase):
             self.assertEqual(event_text(), "")
 
         self.for_each_browser("clear_training_event_history", scenario)
+
+
+class TrainingEventsScrollTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_scrolling_reveals_older_matching_events_and_clear_discards_unloaded_rows(self):
+        from selenium.webdriver.common.action_chains import ActionChains
+        from selenium.webdriver.common.actions.wheel_input import ScrollOrigin
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 20)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.eventHandler?.sseRegistered && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            event_list = driver.find_element(By.ID, "eventList")
+            worker = Select(driver.find_element(By.ID, "eventWorkerFilter"))
+            severity = Select(driver.find_element(By.ID, "eventSeverityFilter"))
+
+            def messages():
+                return driver.execute_script(
+                    """
+                    return Array.from(arguments[0].querySelectorAll('.event-item:not([hidden]) .event-message'),
+                                      message => message.textContent);
+                    """,
+                    event_list,
+                )
+
+            def scroll(delta):
+                ActionChains(driver).scroll_from_origin(ScrollOrigin.from_element(event_list), 0, delta).perform()
+
+            expected = [f"Worker A warning {index}" for index in reversed(range(67))]
+            driver.execute_script(
+                """
+                const timestamp = new Date().toISOString();
+                const sources = [['Worker A', 'warning'], ['Worker A', 'info'], ['Worker B', 'warning']];
+                eventHandler.updateEventList(Array.from({length: 67}, (_, index) => sources.map(([worker, level]) => ({
+                    id: 'dock-page-' + worker + level + index, timestamp, message_type: level,
+                    worker_id: worker, worker_name: worker, message: worker + ' ' + level + ' ' + index,
+                }))).flat());
+                """
+            )
+            worker.select_by_visible_text("Worker A")
+            severity.select_by_value("warning")
+            self.assertEqual(messages(), expected[:25])
+            copied = driver.execute_script("return eventHandler.buildClipboardPayload()")
+            self.assertIn("Worker A warning 0", copied)
+            self.assertNotIn("Worker B", copied)
+            self.assertNotIn("Worker A info", copied)
+
+            scroll(100)
+            wait.until(lambda _: event_list.get_property("scrollTop") > 0)
+            self.assertEqual(messages(), expected[:25])
+
+            scroll(100_000)
+            wait.until(lambda _: messages() == expected[:50])
+            anchor = driver.execute_script(
+                """
+                const list = arguments[0];
+                const top = list.getBoundingClientRect().top;
+                return Array.from(list.querySelectorAll('.event-item:not([hidden])'))
+                    .find(row => row.getBoundingClientRect().bottom > top);
+                """,
+                event_list,
+            )
+            anchor_y = anchor.rect["y"]
+            driver.execute_script(
+                """
+                eventHandler.updateEventList([{
+                    id: 'dock-page-live', timestamp: new Date().toISOString(), message_type: 'warning',
+                    worker_id: 'Worker A', worker_name: 'Worker A', message: 'New worker warning',
+                }]);
+                """
+            )
+            expected.insert(0, "New worker warning")
+            self.assertEqual(messages(), expected[:51])
+            wait.until(lambda _: abs(anchor.rect["y"] - anchor_y) <= 2)
+
+            scroll(100_000)
+            wait.until(lambda _: messages() == expected)
+            scroll(100_000)
+            self.assertEqual(messages(), expected)
+
+            severity.select_by_value("info")
+            self.assertEqual(event_list.get_property("scrollTop"), 0)
+            self.assertEqual(messages(), [f"Worker A info {index}" for index in range(66, 41, -1)])
+
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear events"]').click()
+            severity.select_by_value("all")
+            self.assertFalse(event_list.find_elements(By.CSS_SELECTOR, ".event-item"))
+            scroll(100_000)
+            self.assertEqual(messages(), [])
+
+        self.for_each_browser("training_events_infinite_scroll", scenario)
 
 
 class ShutdownOptionsTestCase(WebUITestCase):

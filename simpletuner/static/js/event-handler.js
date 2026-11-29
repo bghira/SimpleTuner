@@ -39,6 +39,10 @@ class EventHandler {
         this.lastReportedStatus = null;
 
         this.historyLimit = 500;
+        this.eventPageSize = 25;
+        this.eventDisplayLimit = this.eventPageSize;
+        this.matchingEventItems = [];
+        this.activeWorkerFilter = 'all';
         this.historyClearedAt = null;
         this.severityFilter = localStorage.getItem('eventSeverityFilter') || 'all';
         this.includeLowerLevels = localStorage.getItem('eventIncludeLowerLevels') === 'true';
@@ -62,6 +66,7 @@ class EventHandler {
         this.copyResetTimeout = null;
 
         this.setupEventFilters();
+        this.setupEventPagination();
         this.setupCopyButton();
         this.init();
     }
@@ -520,7 +525,7 @@ class EventHandler {
             this.filterControls.select.addEventListener('change', () => {
                 this.severityFilter = this.normalizeFilterValue(this.filterControls.select.value);
                 localStorage.setItem('eventSeverityFilter', this.severityFilter);
-                this.applyEventFilters();
+                this.applyEventFilters({ resetPage: true });
             });
         }
 
@@ -529,14 +534,14 @@ class EventHandler {
             this.filterControls.includeLower.addEventListener('change', () => {
                 this.includeLowerLevels = this.filterControls.includeLower.checked;
                 localStorage.setItem('eventIncludeLowerLevels', String(this.includeLowerLevels));
-                this.applyEventFilters();
+                this.applyEventFilters({ resetPage: true });
             });
         }
 
         this.filterControls.worker?.addEventListener('change', () => {
             this.workerPreference = this.filterControls.worker.value;
             localStorage.setItem('eventWorkerFilter', this.workerPreference);
-            this.applyEventFilters();
+            this.applyEventFilters({ resetPage: true });
         });
         this.applyEventFilters();
     }
@@ -645,12 +650,7 @@ class EventHandler {
             return '';
         }
 
-        const allItems = Array.from(this.eventList.querySelectorAll('.event-item'));
-        if (!allItems.length) {
-            return '';
-        }
-
-        const lines = allItems.filter((item) => !item.hidden)
+        const lines = this.matchingEventItems
             .map((item) => this.serializeEventItem(item))
             .filter((line) => line && line.length);
 
@@ -839,23 +839,64 @@ class EventHandler {
         return severityRank === filterRank;
     }
 
-    applyEventFilters() {
-        if (!this.eventList) {
-            return;
-        }
+    setupEventPagination() {
+        const list = this.eventList;
+        if (!list) return;
 
-        const items = Array.from(this.eventList.querySelectorAll('.event-item'));
+        list.addEventListener('scroll', () => {
+            if (list.clientHeight > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight - 1) {
+                this.revealOlderEvents();
+                this.fillEventViewport();
+            }
+        }, { passive: true });
+
+        const observer = new ResizeObserver(() => this.fillEventViewport());
+        observer.observe(list);
+    }
+
+    revealOlderEvents() {
+        const nextPage = this.matchingEventItems.slice(this.eventDisplayLimit, this.eventDisplayLimit + this.eventPageSize);
+        for (const item of nextPage) item.hidden = false;
+        this.eventDisplayLimit += nextPage.length;
+    }
+
+    fillEventViewport() {
+        const list = this.eventList;
+        // A tall dock can fit a whole page. Reveal enough rows to make it scrollable.
+        while (this.eventDisplayLimit < this.matchingEventItems.length && list.clientHeight > 0 &&
+               list.scrollHeight <= list.clientHeight) {
+            this.revealOlderEvents();
+        }
+    }
+
+    applyEventFilters({ resetPage = false } = {}) {
+        const list = this.eventList;
+        if (!list) return;
+
+        const items = Array.from(list.querySelectorAll('.event-item'));
         const worker = this.updateWorkerOptions(items);
-        const hasFilter = worker !== 'all' || this.severityFilter !== 'all';
-        let visibleCount = 0;
-        for (const item of items) {
+        const previousEnd = this.matchingEventItems[Math.min(this.matchingEventItems.length, this.eventDisplayLimit) - 1];
+        this.matchingEventItems = items.filter((item) => {
             const source = item.dataset.workerId ? 'worker:' + item.dataset.workerId : 'local';
-            item.hidden = (worker !== 'all' && source !== worker) || !this.matchesSeverityFilter(item.dataset.severity);
-            if (!item.hidden) visibleCount++;
-        }
+            return (worker === 'all' || source === worker) && this.matchesSeverityFilter(item.dataset.severity);
+        });
 
-        this.eventList.dataset.filtering = String(hasFilter);
-        this.eventList.dataset.filterEmpty = String(hasFilter && !visibleCount && items.length > 0);
+        if (resetPage || worker !== this.activeWorkerFilter) {
+            this.eventDisplayLimit = this.eventPageSize;
+            list.scrollTop = 0;
+        } else if (this.eventDisplayLimit > this.eventPageSize || list.scrollTop > 5) {
+            // Keep already revealed rows visible when live events are prepended.
+            this.eventDisplayLimit = Math.max(this.eventDisplayLimit, this.matchingEventItems.indexOf(previousEnd) + 1);
+        }
+        this.activeWorkerFilter = worker;
+
+        const visible = new Set(this.matchingEventItems.slice(0, this.eventDisplayLimit));
+        for (const item of items) item.hidden = !visible.has(item);
+
+        const hasFilter = worker !== 'all' || this.severityFilter !== 'all';
+        list.dataset.filtering = String(hasFilter);
+        list.dataset.filterEmpty = String(hasFilter && !this.matchingEventItems.length && items.length > 0);
+        this.fillEventViewport();
     }
 
     formatEventType(type) {
@@ -1461,7 +1502,7 @@ class EventHandler {
         this.historyClearedAt = Date.now();
         this.eventList?.replaceChildren();
         // Keep the stream cursors and worker log tails so an update extends the cleared history.
-        this.applyEventFilters();
+        this.applyEventFilters({ resetPage: true });
     }
 
     resetLocalEvents() {
