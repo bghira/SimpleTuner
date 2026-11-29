@@ -68,6 +68,7 @@ class DatasetSeatsTest(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {token_env("one"): "first", token_env("two"): "second", "RANK": "0"}),
                     patch("huggingface_hub.constants.ENDPOINT", endpoint),
+                    patch("huggingface_hub.constants.HF_HUB_DISABLE_TELEMETRY", True),
                 ):
                     api = HfApi(endpoint=endpoint, token=sdk_token(("one", "two")))
                     api.dataset_info("owner/index")
