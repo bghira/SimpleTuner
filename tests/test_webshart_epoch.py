@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import unittest
+from bisect import bisect_right
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -8,9 +9,15 @@ from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from simpletuner.helpers.metadata.backends.webshart_epoch import EpochSpec, WebshartEpoch, WindowedWebshartEpoch
+from simpletuner.helpers.metadata.backends.webshart_epoch import (
+    EpochSpec,
+    ShardLocalBatches,
+    WebshartEpoch,
+    WindowedWebshartEpoch,
+)
 from simpletuner.helpers.metadata.backends.webshart_exclusions import Exclusions, _publish
 from simpletuner.helpers.metadata.backends.webshart_geometry import snapshot_path, stage_geometry
 from simpletuner.helpers.metadata.backends.webshart_membership import (
@@ -20,6 +27,7 @@ from simpletuner.helpers.metadata.backends.webshart_membership import (
     shard_runs_path,
     write_membership,
 )
+from simpletuner.helpers.metadata.backends.webshart_prefill import AspectBatchPrefill, BatchShardSchedule
 
 
 def publish_geometry(path, buckets, shard_of, *, shards_per_partition=None):
@@ -106,6 +114,124 @@ class WebshartEpochTests(unittest.TestCase):
     @staticmethod
     def drain(cursor):
         return list(iter(lambda: cursor.next_batch(), None))
+
+    def test_prefill_tracks_global_aspect_dependencies_and_resume_without_advancing_the_sampler(self):
+        buckets = {
+            "common": [f"{shard}/{row}" for shard in range(12) for row in range(12)],
+            "rare": [f"{shard}/99" for shard in range(12)],
+        }
+        write_membership(self.path, buckets, {"source_revision": "source-2"})
+        for indexed in (False, True):
+            if indexed:
+                publish_geometry(self.path, buckets, self.shard)
+            for repeats, pad in ((0, False), (1, True)):
+                spec = replace(
+                    self.spec, policy="shard_local", sampling_order="sequential", accumulation=2, pad=pad, repeats=repeats
+                )
+                with closing(self.open(spec)) as plain, closing(self.open(replace(spec, dp_rank=1))) as peer:
+                    expected = self.drain(plain)
+                    others = self.drain(peer)
+                for rank, reference in enumerate((expected, others)):
+                    pf = Mock()
+                    with closing(
+                        WebshartEpoch(self.path.open("rb"), replace(spec, dp_rank=rank), self.shard, prefill=pf)
+                    ) as cursor:
+                        for step, (bucket, refs) in enumerate(reference):
+                            state = cursor.state_dict()
+                            cursor.load_state_dict(state)
+                            self.assertEqual(cursor.next_batch(), (bucket, refs))
+                            plan, position, local = pf.advance.call_args.args
+                            self.assertEqual(list(local), list(map(self.shard, refs)))
+                            self.assertEqual(position, step)
+                            group = plan.groups[bisect_right(plan.starts, step) - 1]
+                            self.assertEqual(
+                                group, tuple(dict.fromkeys(self.shard(ref) for ref in expected[step][1] + others[step][1]))
+                            )
+                        self.assertTrue(any(len(group) > 1 for group in plan.groups))
+
+    def test_carried_window_prefill_includes_earlier_partitions_after_resume(self):
+        for width in (1, 2):
+            spec = replace(self.spec, policy="shard_local", sampling_order="sequential", pad=True)
+
+            def members(window):
+                start = window * width
+                return str(window), {
+                    key: [f"{shard}/{row}" for shard in range(start, start + width) for row in range(count)]
+                    for key, count in (("common", 8), ("rare", 1))
+                }
+
+            def open_cursor(lookahead=None):
+                transport = SimpleNamespace(
+                    directory=self.path.parent,
+                    parallelism=1,
+                    budget=12,
+                    count=12,
+                    shard_size=lambda shard: 1,
+                    acquire=lambda shard: shard,
+                    shard_at=int,
+                )
+                if lookahead is not None:
+                    transport.prefetch_positions = lambda first: range(first, min(first + (1 + lookahead) * width, 12))
+                return ShardLocalBatches(
+                    spec,
+                    "source",
+                    "view",
+                    12 // width,
+                    members,
+                    window_shards=width,
+                    prefill=AspectBatchPrefill(transport, 12),
+                    shard_at=None,
+                    shard_of=self.shard,
+                )
+
+            for horizon in (None, 0, 1, 2):
+                with closing(open_cursor(horizon)) as cursor:
+                    cursor.next_batch()
+                    expected_windows = 2 if horizon is None else 1 + horizon
+                    self.assertEqual(cursor.prefill.selected, set(range(expected_windows * width)))
+            with closing(open_cursor()) as cursor:
+                for _ in range(3):
+                    cursor.next_batch()
+                state = cursor.state_dict()
+            with closing(open_cursor()) as cursor:
+                cursor.load_state_dict(state)
+                rare = []
+                for key, refs in iter(cursor.next_batch, None):
+                    plan, slot = cursor.prefill.slot
+                    dependencies = {self.shard(ref) for ref in cursor.global_batch()}
+                    self.assertEqual(set(plan.groups[slot]), dependencies)
+                    self.assertEqual(set(cursor.prefill.leases), {self.shard(ref) for ref in refs})
+                    if key == "rare":
+                        rare.append(dependencies)
+                self.assertIn({0, 1, 2, 3}, rare)
+
+    def test_shared_cache_pins_an_older_shard_for_an_upcoming_batch(self):
+        acquired = []
+        transport = SimpleNamespace(
+            directory=self.path.parent,
+            parallelism=1,
+            shard_size=lambda shard: 10,
+            acquire=lambda shard: acquired.append(shard) or object(),
+        )
+        plan = BatchShardSchedule()
+        plan.add(0, [8])
+        plan.add(1, [2, 8, 9])
+        plan.add(2, [10])
+        with closing(AspectBatchPrefill(transport, 30)) as leader, closing(AspectBatchPrefill(transport, 30)) as peer:
+            leader.advance(plan, 0, [8])
+            earlier = leader.futures[2].result()
+            self.assertEqual(leader.selected, {8, 2, 9})
+            self.assertNotIn(10, leader.futures)
+            peer.advance(plan, 0, [8])
+            self.assertFalse(peer.futures)
+            leader.advance(plan, 1, [2, 8])
+            peer.advance(plan, 1, [9])
+            self.assertIs(leader.leases[2], earlier)
+            self.assertEqual(acquired.count(2), 1)
+            self.assertEqual(set(peer.leases), {9})
+            leader.advance(plan, 2, [10])
+            self.assertEqual(set(leader.leases), {10})
+            self.assertEqual(set(leader.futures), {10})
 
     def test_same_coverage_distinct_rank_assignment_and_shard_locality(self):
         reference = Counter(ref for members in self.buckets.values() for ref in members)

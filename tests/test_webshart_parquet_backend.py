@@ -154,7 +154,15 @@ class TestWebshartParquetBackend(unittest.TestCase):
                         with closing(runtime.open_epoch(replace(spec, shuffle_seed=9))) as changed:
                             with self.assertRaisesRegex(ValueError, "unchanged source"):
                                 changed.load_state_dict(saved)
-                        prefill = Mock()
+                        prefill = Mock(
+                            directory=self.root,
+                            parallelism=1,
+                            budget=8,
+                            max_bytes=None,
+                            count=len(order),
+                            shard_size=lambda _: 1,
+                            prefetch_positions=lambda first: range(first, min(first + 2, len(order))),
+                        )
                         prefill.shard_at.side_effect = order.__getitem__
                         with patch.object(runtime.data_backend, "sequential_prefill", return_value=prefill) as create:
                             with closing(runtime.open_epoch(spec)) as resumed:
@@ -163,11 +171,10 @@ class TestWebshartParquetBackend(unittest.TestCase):
                                 for expected in batches[cut:]:
                                     actual = resumed.next_batch()
                                     self.assertEqual(actual, expected)
-                                    slot = prefill.advance.call_args.args[0]
-                                    self.assertTrue(all(shard_of(ref) == order[slot] for ref in actual[1]))
+                                    self.assertEqual(set(resumed.prefill.leases), {shard_of(ref) for ref in actual[1]})
                                 with self.assertRaises(StopIteration):
                                     resumed.next_batch()
-                            prefill.close.assert_called_once()
+                            self.assertFalse(resumed.prefill.lock.is_locked)
                     self.assertEqual(steps[0], steps[1])
                     self.assertNotEqual(orders[0], orders[1])
                     self.assertTrue(samples[0].isdisjoint(samples[1]))
@@ -217,10 +224,14 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 self.assertTrue(runtime.prepare_for_training(online))
                 spec = replace(runtime.metadata_backend.epoch_spec(1, 1), sampling_order="sequential")
                 with (
-                    patch.object(runtime.data_backend, "sequential_prefill") as prefill,
+                    patch.object(
+                        runtime.data_backend,
+                        "sequential_prefill",
+                        return_value=Mock(directory=shards, parallelism=1, budget=128),
+                    ) as prefill,
                     closing(runtime.open_epoch(spec)) as epoch,
                 ):
-                    self.assertIs(epoch.prefill, prefill.return_value)
+                    self.assertIs(epoch.prefill.transport, prefill.return_value)
 
     def test_published_sequential_prefill_follows_consumed_shards_after_resume(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
@@ -245,7 +256,19 @@ class TestWebshartParquetBackend(unittest.TestCase):
             mb = runtime.metadata_backend
             mb.compute_aspect_ratio_bucket_indices()
             spec = mb.epoch_spec(1, 1)
-            first, resumed = Mock(), Mock()
+            first, resumed = (
+                Mock(
+                    directory=self.root,
+                    parallelism=1,
+                    count=3,
+                    budget=3,
+                    max_bytes=None,
+                    shard_at=int,
+                    shard_size=lambda _: 1,
+                    prefetch_positions=lambda first: range(first, min(first + 2, 3)),
+                )
+                for _ in range(2)
+            )
             with patch.object(runtime.data_backend, "sequential_prefill", side_effect=[first, resumed]):
                 with closing(runtime.open_epoch(spec)) as cursor:
                     for _ in range(3):
@@ -254,8 +277,8 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 with closing(runtime.open_epoch(spec)) as cursor:
                     cursor.load_state_dict(state)
                     _, refs = cursor.next_batch()
-                    resumed.advance.assert_called_once_with(cursor.window * mb.window_shards)
-            self.assertEqual([call.args[0] for call in first.advance.call_args_list], [0])
+                    self.assertEqual(set(cursor.prefill.leases), {runtime.data_backend.shard_of(ref) for ref in refs})
+            self.assertTrue(first.acquire.called)
 
     def test_grouped_shuffle_matches_remote_prefill_and_keeps_the_partial_window_last(self):
         from webshart.parquet import _shuffled_shard_order
