@@ -741,7 +741,15 @@ class WebshartMetadataBackend(MetadataBackend):
             source = read.pages.header.get("source_revision")
             view = read.pages.header["view_revision"]
         return ShardLocalBatches(
-            spec, source, view, ceil(count / width), read, window_shards=width, prefill=prefill, shard_at=shard_at
+            spec,
+            source,
+            view,
+            ceil(count / width),
+            read,
+            window_shards=width,
+            prefill=self.data_backend.aspect_batch_prefill(prefill),
+            shard_at=shard_at,
+            shard_of=self.data_backend.shard_of,
         )
 
     def _open_legacy_epoch(self, spec):
@@ -769,7 +777,7 @@ class WebshartMetadataBackend(MetadataBackend):
                 self._check_publication(MembershipPages.open(source))
                 source.seek(0)
             if self.native_policy == "shard_local" and spec.sampling_order == "sequential" and shard_at is None:
-                prefill = self.data_backend.sequential_prefill(1)
+                prefill = self.data_backend.aspect_batch_prefill(self.data_backend.sequential_prefill(1))
             return WebshartEpoch(
                 source,
                 spec,

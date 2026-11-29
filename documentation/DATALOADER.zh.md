@@ -1447,7 +1447,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - `metadata_backend` 必须为 `webshart`；`caption_strategy` 应为 `webshart` 或 `instanceprompt`。
 - `webshart.cache_dir` 存储 SimpleTuner metadata 与 Webshart caches。`shard_cache_gb` 和 `parallel_downloads` 会传给 Webshart 的 shard cache；将 `shard_cache_gb` 设为 `0` 可禁用整 shard cache，并保留基于索引的 range reads。
 - 对于以扁平二进制列存储图像的 Hub Parquet 分片，可用 `webshart.repacked_cache_gb` 指定额外的磁盘预算（GiB）。Webshart 会验证小数据页副本并将其保存在分片缓存的 `.repacked` 目录中。默认值为 0（关闭）。需启用源分片缓存，并安装支持此功能的 Webshart 和 PyArrow。缓存未命中时仍可从原 Hub 修订版本读取。
-- 按窗口顺序训练远程 TAR 或 Parquet 数据集时，Webshart 会依次预取后续分片，直到再加入一个分片就会超过 `shard_cache_gb`。每个共享缓存由一个工作进程负责，最多同时执行 `parallel_downloads` 个下载。恢复训练时从已保存的窗口开始，已用完的分片可被缓存淘汰。 恢复训练时，可以用 `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` 单独调整后台并发下载数。 设置 `SIMPLETUNER_WEBSHART_PREFILL_GIB` 可单独限制预取量（需要支持 `sequential_prefill(max_bytes=...)` 的 Webshart）。只要当前窗口能放入磁盘缓存，就仍会预取。设为 `0` 时仅预取当前窗口。
+- 按宽高比分桶顺序预取时，预取器按采样器的顺序读取当前窗口，默认再预取一个窗口，并遵守 `shard_cache_gb` 的磁盘容量限制。每个共享缓存由一个工作进程负责，最多同时执行 `parallel_downloads` 个下载。恢复训练时从已保存的窗口开始，已用完的分片可被缓存淘汰。 恢复训练时，可以用 `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` 单独调整后台并发下载数。 设置 `SIMPLETUNER_WEBSHART_PREFILL_GIB` 可单独限制预取量（需要支持 `sequential_prefill(max_bytes=...)` 的 Webshart）。只要当前窗口能放入磁盘缓存，就仍会预取。设为 `0` 时仅预取当前窗口。
 - `webshart.metadata_cache_dir` 存放分片目录和采集清单索引。默认位于 `webshart.cache_dir` 下的 `metadata_cache`。
 - `webshart.shard_cache_dir` 存放已下载的分片。默认位于 `webshart.cache_dir` 下的 `shard_cache`。
 - 在缓存路径中使用 `{global_rank}` 可为每个训练进程分配独立目录（单进程时为 `0`）。如需共享已准备好的元数据，只需将 `webshart.shard_cache_dir` 设为 `{env:CACHE_ROOT}/shards_{global_rank}` 这样的路径。`shard_cache_gb` 限制分别应用于每个分片目录。

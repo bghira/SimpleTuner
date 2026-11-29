@@ -536,6 +536,14 @@ class WebshartDataBackend(BaseDataBackend):
         reader.enable_shard_cache(self.shard_cache_dir, self.shard_cache_gb, downloads)
         return reader.sequential_prefill(**options)
 
+    def aspect_batch_prefill(self, transport):
+        if transport is None:
+            return None
+        from simpletuner.helpers.metadata.backends.webshart_prefill import AspectBatchPrefill
+
+        budget = int(self.repacked_cache_gb * 1024**3) if self.repacked_cache_gb else transport.budget
+        return AspectBatchPrefill(transport, budget)
+
     def open_refresh_source(self):
         """An unpinned Parquet reader using the same transport and cache settings."""
         fresh = copy(self)

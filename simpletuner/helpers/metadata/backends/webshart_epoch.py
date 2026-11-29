@@ -7,6 +7,7 @@ import sqlite3
 from bisect import bisect_right
 from contextlib import closing
 from dataclasses import asdict, dataclass
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,6 +15,7 @@ from filelock import FileLock
 
 from .webshart_geometry import _read_index
 from .webshart_membership import IndexedMembership, MembershipPages, shard_runs_path
+from .webshart_prefill import BatchShardSchedule
 
 
 @dataclass(frozen=True)
@@ -230,6 +232,10 @@ class WebshartEpoch:
                     self._order_shards(self.db, self.db, temporary=True)
                 else:
                     self.db = self._open_shared_schedule()
+                if prefill is not None and spec.shuffle_seed is None:
+                    self.batch_plan = BatchShardSchedule.from_index(
+                        self.db, self.counts, spec.repeats, self.global_batch, self.batches
+                    )
         except BaseException:
             self.close()
             raise
@@ -260,7 +266,7 @@ class WebshartEpoch:
             self.spec.pad,
         )
         if self.spec.sampling_order == "sequential":
-            layout_parts += ("sequential",)
+            layout_parts += ("sequential", "shard_dependencies_v1")
         layout = _key(*layout_parts).hex()
         publication = Path(self.source.name)
         path = publication.with_suffix(f".shard-local-{layout}.sqlite")
@@ -305,7 +311,7 @@ class WebshartEpoch:
         )
         table = "TEMP TABLE" if temporary else "TABLE"
         schedule_db.execute(
-            f"CREATE {table} segments(bucket INTEGER, logical INTEGER, source INTEGER, n INTEGER, key BLOB, "
+            f"CREATE {table} segments(bucket INTEGER, logical INTEGER, source INTEGER, n INTEGER, key BLOB, shard INTEGER, "
             "PRIMARY KEY(bucket, logical)) WITHOUT ROWID"
         )
         schedule_db.execute(f"CREATE {table} batches(step INTEGER PRIMARY KEY, bucket INTEGER, first_batch INTEGER)")
@@ -315,8 +321,8 @@ class WebshartEpoch:
         limits = [end - start for start, end in zip([0] + self.ends, self.ends)]
         for shard, bucket, start, count in _ordered_runs(self.pages, runs_db, shard_order):
             schedule_db.execute(
-                "INSERT INTO segments VALUES (?,?,?,?,?)",
-                (bucket, consumed[bucket], start, count, _key(self.spec.seed, self.spec.epoch, shard, bucket, start)),
+                "INSERT INTO segments VALUES (?,?,?,?,?,?)",
+                (bucket, consumed[bucket], start, count, _key(self.spec.seed, self.spec.epoch, shard, bucket, start), shard),
             )
             consumed[bucket] += count * (1 + self.spec.repeats)
             end = min(limits[bucket], consumed[bucket] // self.global_batch)
@@ -396,10 +402,7 @@ class WebshartEpoch:
         else:
             refs = self.pages.read_positions(self.keys[bucket], positions, db=self.index)
         if self.prefill is not None and self.spec.shuffle_seed is None:
-            first = min(self.shard_of(ref) for ref in refs)
-            if self.prefill_position is None or first > self.prefill_position:
-                self.prefill.advance(first)
-                self.prefill_position = first
+            self.prefill.advance(self.batch_plan, self.position, map(self.shard_of, refs))
         self.position += 1
         return self.keys[bucket], refs
 
@@ -539,10 +542,13 @@ class ShardLocalBatches:
 
     version = "shard-carry-v1"
 
-    def __init__(self, spec, source, view, partition_count, open_partition, *, window_shards, prefill, shard_at):
+    def __init__(
+        self, spec, source, view, partition_count, open_partition, *, window_shards, prefill, shard_at, shard_of=None
+    ):
         self.spec, self.source, self.view = spec, source, view
         self.partition_count, self.open_partition = partition_count, open_partition
         self.window_shards, self.prefill, self.shard_at = window_shards, prefill, shard_at
+        self.shard_of = shard_of
         self.position = self.window = self.batch_in_window = 0
         self.partition = self.revision = None
         self.incoming = {}
@@ -570,8 +576,6 @@ class ShardLocalBatches:
 
     def _open_window(self):
         self.partition = self._partition_at(self.window)
-        if self.prefill is not None:
-            self.prefill.advance(self.window * self.window_shards)
         self.revision, buckets = self.open_partition(self.partition)
         spec = self.spec
         self.runs, self.ends, self.tails = [], [], {}
@@ -601,6 +605,22 @@ class ShardLocalBatches:
             if length > used:
                 self.tails[key] = [self._location(prefix, members, length, i) for i in range(used, length)]
 
+        if self.prefill is not None:
+            self.batch_plan = BatchShardSchedule()
+            self.carried_shards = tuple(dict.fromkeys(self.shard_of(ref) for rows in self.tails.values() for _, ref in rows))
+            step = 0
+            for (_, prefix, _, length), end in zip(self.runs, self.ends):
+                first = step
+                while step < end:
+                    offset = (step - first) * self.capacity
+                    if self.window_shards == 1 and len(prefix) <= offset <= length - self.capacity:
+                        self.batch_plan.add(step, (self.partition,))
+                        step += min(end - step, (length - offset) // self.capacity)
+                    else:
+                        _, refs = self._batch(step, None)
+                        self.batch_plan.add(step, map(self.shard_of, refs))
+                        step += 1
+
     def _location(self, prefix, members, length, i):
         index = i % length
         if index < len(prefix):
@@ -623,6 +643,21 @@ class ShardLocalBatches:
                 raise ValueError("Webshart dataset has no complete training batches in its shard windows.")
             raise StopIteration
         result = self._batch(self.batch_in_window, self.spec.dp_rank)
+        if self.prefill is not None:
+            following = self.prefill.transport
+            first = self.window * self.window_shards
+            if hasattr(following, "prefetch_positions"):
+                positions = following.prefetch_positions(first)
+            else:
+                # Webshart 0.9.6 and 0.9.7 only expose the byte budget.
+                positions = range(first, min(first + 2 * self.window_shards, following.count))
+            slots = positions[self.window_shards :]
+            self.prefill.advance(
+                self.batch_plan,
+                self.batch_in_window,
+                map(self.shard_of, result[1]),
+                chain(self.carried_shards, map(following.shard_at, slots)),
+            )
         self.position += 1
         self.batch_in_window += 1
         self._last_emitted = self._checkpoint()
