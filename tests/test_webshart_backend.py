@@ -1,10 +1,12 @@
 import json
 import tarfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -911,6 +913,7 @@ class TestWebshartCaptionKeyIntegration(unittest.TestCase):
 class TestWebshartShardMetadataMemoization(unittest.TestCase):
     def _backend(self, limit=8):
         backend = WebshartDataBackend.__new__(WebshartDataBackend)
+        backend._shard_metadata_lock = Lock()
         backend._shard_metadata_cache = {}
         backend._shard_metadata_cache_limit = limit
         backend.loader = Mock(get_metadata=Mock(side_effect=lambda idx: {"file.jpg": {"captions": f"shard {idx}"}}))
@@ -924,6 +927,37 @@ class TestWebshartShardMetadataMemoization(unittest.TestCase):
 
         self.assertIs(first, second)
         backend.loader.get_metadata.assert_called_once_with(3)
+
+    def test_concurrent_cache_misses_serialize_loader_access(self):
+        for second_shard in (3, 4):
+            with self.subTest(second_shard=second_shard), ThreadPoolExecutor(max_workers=2) as pool:
+                backend = self._backend()
+                loading, release, second_started, overlap = Event(), Event(), Event(), Event()
+
+                def load(idx):
+                    if not loading.is_set():
+                        loading.set()
+                        self.assertTrue(release.wait(5))
+                    elif not release.is_set():
+                        overlap.set()
+                    return {"file.jpg": {"shard": idx}}
+
+                def second_read():
+                    second_started.set()
+                    return backend.get_shard_metadata(second_shard)
+
+                backend.loader.get_metadata.side_effect = load
+                first = pool.submit(backend.get_shard_metadata, 3)
+                try:
+                    self.assertTrue(loading.wait(5))
+                    second = pool.submit(second_read)
+                    self.assertTrue(second_started.wait(5))
+                    self.assertFalse(overlap.wait(0.1))
+                finally:
+                    release.set()
+                self.assertEqual(first.result()["file.jpg"]["shard"], 3)
+                self.assertEqual(second.result()["file.jpg"]["shard"], second_shard)
+                self.assertEqual(backend.loader.get_metadata.call_count, len({3, second_shard}))
 
     def test_cache_evicts_oldest_shard_at_limit(self):
         backend = self._backend(limit=2)
