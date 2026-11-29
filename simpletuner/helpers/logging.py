@@ -423,8 +423,11 @@ class WebhookLogger(logging.Logger):
         if "Redirects are currently not supported" in str(msg):
             return
         super()._log(level, msg, args, exc_info=exc_info, extra=extra, stack_info=stack_info, stacklevel=stacklevel)
+
+    def callHandlers(self, record: logging.LogRecord) -> None:
+        super().callHandlers(record)
         if self._should_forward_to_webhook():
-            self._forward_to_webhook(level, msg, args)
+            self._forward_to_webhook(record.levelno, record.msg, record.args)
 
 
 def get_logger(

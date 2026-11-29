@@ -119,6 +119,13 @@ class _SuppressMessagePrefixFilter(logging.Filter):
         return not record.getMessage().startswith(self.prefix)
 
 
+def _http_request_level(record: logging.LogRecord) -> bool:
+    if record.levelno == logging.INFO and isinstance(record.msg, str) and record.msg.startswith("HTTP Request: "):
+        record.levelno = logging.DEBUG
+        record.levelname = logging.getLevelName(logging.DEBUG)
+    return True
+
+
 def _ensure_message_prefix_filter(logger_instance: logging.Logger, prefix: str) -> None:
     for existing_filter in logger_instance.filters:
         if isinstance(existing_filter, _SuppressMessagePrefixFilter) and existing_filter.prefix == prefix:
@@ -236,8 +243,10 @@ def configure_third_party_loggers(include_library_utils: bool = True) -> None:
     urllib_logger = logging.getLogger("urllib3.connectionpool")
     urllib_logger.setLevel(logging.WARNING)
 
-    httpx_logger = logging.getLogger("httpx")
-    httpx_logger.setLevel(logging.WARNING)
+    for name in ("httpx", "httpx2"):
+        request_logger = logging.getLogger(name)
+        request_logger.setLevel(logging.DEBUG if console_handler.level <= logging.DEBUG else logging.WARNING)
+        request_logger.addFilter(_http_request_level)
     httpcore_logger = logging.getLogger("httpcore")
     httpcore_logger.setLevel(logging.WARNING)
 
@@ -290,6 +299,7 @@ def configure_third_party_loggers(include_library_utils: bool = True) -> None:
         "python_multipart.multipart",
         "urllib3.connectionpool",
         "httpx",
+        "httpx2",
         "httpcore",
         "huggingface_hub",
         "huggingface_hub.utils._http",
@@ -358,9 +368,9 @@ def ensure_custom_handlers(verbose: bool = False) -> None:
         else:
             seen_types.add(handler_type)
 
-    # Ensure root logger is at DEBUG level (for file handler) and console handler is at INFO
+    # Keep the file at DEBUG and honor the requested console verbosity.
     root_logger.setLevel(logging.DEBUG)
-    console_handler.setLevel(logging.INFO)
+    console_handler.setLevel(getattr(logging, os.environ.get("SIMPLETUNER_LOG_LEVEL", "INFO").upper(), logging.INFO))
     file_handler.setLevel(logging.DEBUG)
 
     if verbose:
