@@ -216,18 +216,19 @@ window.UIHelpers = {
      * @param {Object} options - Options
      * @param {boolean} options.compact - Use compact format (default: false)
      * @param {number} options.relativeDays - Days before switching to absolute (default: 7)
+     * @param {boolean} options.showSeconds - Show seconds for elapsed times under a minute
+     * @param {number} options.now - Reference time in epoch milliseconds
      * @returns {string} Formatted relative or absolute date
      */
     formatRelativeTime(dateInput, options = {}) {
         if (!dateInput) return options.fallback || '';
-        const { compact = false, relativeDays = 7 } = options;
+        const { compact = false, relativeDays = 7, showSeconds = false, now = Date.now() } = options;
 
         try {
             const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
             if (isNaN(date.getTime())) return options.fallback || '';
 
-            const now = new Date();
-            const diffMs = now - date;
+            const diffMs = now - date.getTime();
             const diffSec = Math.floor(diffMs / 1000);
             const diffMin = Math.floor(diffSec / 60);
             const diffHr = Math.floor(diffMin / 60);
@@ -235,7 +236,9 @@ window.UIHelpers = {
 
             // Relative formatting
             if (diffDay < relativeDays) {
-                if (diffMin < 1) return compact ? 'now' : 'Just now';
+                if (diffMin < 1) {
+                    return showSeconds ? `${Math.max(0, diffSec)}s ago` : (compact ? 'now' : 'Just now');
+                }
                 if (diffMin < 60) return `${diffMin}m ago`;
                 if (diffHr < 24) return `${diffHr}h ago`;
                 return `${diffDay}d ago`;

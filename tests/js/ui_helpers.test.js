@@ -262,6 +262,15 @@ describe('UIHelpers', () => {
             expect(window.UIHelpers.formatRelativeTime(recent, { compact: true })).toBe('now');
         });
 
+        test('formats seconds against an explicit reference time', () => {
+            const recent = new Date('2024-06-15T11:59:30Z');
+            expect(window.UIHelpers.formatRelativeTime(recent, { showSeconds: true })).toBe('30s ago');
+            expect(window.UIHelpers.formatRelativeTime(recent, { showSeconds: true, now: recent.getTime() + 2000 }))
+                .toBe('2s ago');
+            expect(window.UIHelpers.formatRelativeTime(recent, { showSeconds: true, now: recent.getTime() - 1000 }))
+                .toBe('0s ago');
+        });
+
         test('formats minutes ago', () => {
             const fiveMinAgo = new Date('2024-06-15T11:55:00Z');
             expect(window.UIHelpers.formatRelativeTime(fiveMinAgo)).toBe('5m ago');

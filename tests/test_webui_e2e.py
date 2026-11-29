@@ -1709,6 +1709,108 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
         self.for_each_browser("interleaved_training_runs", scenario)
 
 
+class TrainingRunUpdateAgeTestCase(_TrainingWorkerFixture, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_update_age_ticks_per_run_and_resets_for_a_new_worker_report(self):
+        local_job = "update-age-local"
+        remote_job = "update-age-remote"
+        self.register_job(remote_job, "Age test worker", "H200")
+
+        def update_local(payload):
+            requests.post(
+                f"{self.base_url}/callback",
+                json={"job_id": local_job, **payload},
+                timeout=5,
+            ).raise_for_status()
+
+        update_local(
+            {
+                "type": "training.progress",
+                "timestamp": "2020-01-01T12:00:00Z",
+                "data": {"worker": "Local"},
+                "progress": {"current": 1, "total": 20},
+            }
+        )
+        self.addCleanup(update_local, {"type": "training.status", "data": {"status": "completed"}})
+
+        def update_remote(payload):
+            requests.post(
+                f"{self.base_url}/api/workers/job/{remote_job}/status",
+                headers={"X-Worker-Token": remote_job + "-token"},
+                json=payload,
+                timeout=5,
+            ).raise_for_status()
+
+        update_remote({"progress": {"current": 1, "total": 20}})
+        self.addCleanup(update_remote, {"status": "completed"})
+
+        def scenario(driver, _):
+            from re import fullmatch
+
+            driver.get(f"{self.base_url}/web")
+            wait = WebDriverWait(driver, 20)
+
+            def timestamp(job):
+                return wait.until(
+                    EC.visibility_of_element_located(
+                        (By.CSS_SELECTOR, f'.training-run[aria-label="{job}"] time.training-run-update-age')
+                    )
+                )
+
+            def seconds(element):
+                match = fullmatch(r"Updated (\d+)s ago", element.text)
+                return int(match[1]) if match else -1
+
+            local = timestamp(local_job)
+            remote = timestamp(remote_job)
+            local_receipt = local.get_dom_attribute("datetime")
+            first_remote_receipt = remote.get_dom_attribute("datetime")
+            initial_age = seconds(remote)
+            self.assertGreaterEqual(seconds(local), 0)
+            self.assertGreaterEqual(initial_age, 0)
+            wait.until(lambda _: seconds(remote) >= max(initial_age + 1, 4))
+            aged = seconds(remote)
+
+            update_remote(
+                {
+                    "validation": {
+                        "status": "running",
+                        "progress": {"current": 1, "total": 2},
+                        "timestamp": "2020-01-01T12:00:00Z",
+                    }
+                }
+            )
+            wait.until(lambda _: remote.get_dom_attribute("datetime") > first_remote_receipt)
+            wait.until(lambda _: 0 <= seconds(remote) < aged)
+            self.assertEqual(local.get_dom_attribute("datetime"), local_receipt)
+            refreshed_receipt = remote.get_dom_attribute("datetime")
+
+            driver.refresh()
+            remote = timestamp(remote_job)
+            self.assertEqual(remote.get_dom_attribute("datetime"), refreshed_receipt)
+            previous_size = driver.get_window_size()
+            driver.set_window_size(650, 900)
+            try:
+                wait.until(
+                    lambda d: d.execute_script(
+                        """
+                        const label = arguments[0];
+                        const footer = label.closest('.training-run-footer').getBoundingClientRect();
+                        const bounds = label.getBoundingClientRect();
+                        return Math.abs(footer.right - bounds.right) <= 1
+                            && Math.abs(footer.bottom - bounds.bottom) <= 1;
+                        """,
+                        remote,
+                    )
+                )
+            finally:
+                driver.set_window_size(previous_size["width"], previous_size["height"])
+
+        self.for_each_browser("training_progress_update_age", scenario)
+
+
 class SplitWorkerStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
     def test_worker_heartbeat_on_trainer_server_reaches_card(self):
         def scenario(driver, browser):

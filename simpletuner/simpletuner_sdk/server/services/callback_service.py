@@ -210,6 +210,7 @@ class CallbackService:
         if not isinstance(raw_payload, Mapping):
             raise TypeError("raw_payload must be a mapping")
 
+        received_at = time.time()
         normalized_payload = dict(raw_payload)
         message_type = str(normalized_payload.get("message_type") or normalized_payload.get("type") or "").lower()
 
@@ -245,6 +246,7 @@ class CallbackService:
                 self._typed_by_index.clear()
                 self._index_order.clear()
             record = self._prepare_record(normalized_payload)
+            record["received_at"] = received_at
             if record_only:
                 record["record_only"] = True
             index = self._store.add_event(record)
@@ -257,7 +259,9 @@ class CallbackService:
             self._typed_by_index[index] = typed_event
             self._append_index(index)
 
-            update = self._update_training_state(typed_event, status, context, worker_terminal=worker_terminal)
+            update = self._update_training_state(
+                typed_event, status, context, received_at=received_at, worker_terminal=worker_terminal
+            )
         if update and assigned_worker is None:
             self._publish_training_update(typed_event, update, context)
         self._mirror_to_process_keeper(typed_event)
@@ -352,7 +356,9 @@ class CallbackService:
 
         self._typed_by_index[index] = event
         if event.job_id and not record.get("record_only") and (status := self._training_status(event)):
-            self._update_training_state(event, status, _job_context(event.job_id), replay=True)
+            self._update_training_state(
+                event, status, _job_context(event.job_id), received_at=record.get("received_at"), replay=True
+            )
         self._append_index(index)
 
         if isinstance(record, dict):
@@ -536,6 +542,7 @@ class CallbackService:
         status: str | None,
         context: Mapping[str, Any],
         *,
+        received_at: float | None,
         replay: bool = False,
         worker_terminal: bool = False,
     ) -> _TrainingUpdate | None:
@@ -577,6 +584,8 @@ class CallbackService:
             if not failed and progress is not None:
                 progress["percent"] = 100
         run["updated_at"] = event.timestamp.timestamp()
+        if received_at is not None:
+            run["received_at"] = max(run.get("received_at", received_at), received_at)
         run["status"] = self._job_status[job_id] = status
         self._runs_revision += 1
 
@@ -683,6 +692,7 @@ class CallbackService:
                         "gpu",
                         "config_name",
                         "updated_at",
+                        "received_at",
                         "validation",
                         "validation_at",
                     )
