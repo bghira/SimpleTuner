@@ -64,28 +64,22 @@ def _load_or_create_key() -> bytes:
 
     key_path = _get_key_path()
 
-    # Try to load existing key
-    if key_path.exists():
-        try:
-            key_data = key_path.read_text().strip()
-            logger.debug("Loaded credential key from %s", key_path)
-            return _derive_key(key_data)
-        except Exception as exc:
-            logger.warning("Failed to read credential key: %s", exc)
-
-    # Generate new key
-    logger.info("Generating new credential encryption key")
-    new_secret = secrets.token_urlsafe(32)
+    from atomicwrites import atomic_write
 
     try:
+        secret = key_path.read_text().strip()
+    except FileNotFoundError:
         key_path.parent.mkdir(parents=True, exist_ok=True)
-        key_path.write_text(new_secret)
-        key_path.chmod(0o600)  # Owner read/write only
-        logger.info("Saved credential key to %s", key_path)
-    except Exception as exc:
-        logger.warning("Could not save credential key: %s", exc)
-
-    return _derive_key(new_secret)
+        secret = secrets.token_urlsafe(32)
+        try:
+            # Publish a complete, owner-only key without replacing another server's key.
+            with atomic_write(key_path, overwrite=False) as stream:
+                stream.write(secret)
+        except FileExistsError:
+            secret = key_path.read_text().strip()
+    if not secret:
+        raise ValueError("The credential encryption key file is empty")
+    return _derive_key(secret)
 
 
 def _get_fernet() -> "Fernet":  # noqa: F821

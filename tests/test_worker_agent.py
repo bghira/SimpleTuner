@@ -78,6 +78,7 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         """Verify the training process receives the dispatched JSON config."""
         job_id = f"test-{uuid.uuid4().hex}"
         config = {
+            "hf_dataset_token_names": ["transfer"],
             "model_family": "sdxl",
             "data_backend_config": "/worker/config/dataloader.json",
             "output_dir": "/worker/output",
@@ -87,6 +88,7 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             "job_id": job_id,
             "provider": "kubeflow",
             "config": config,
+            "dataset_token_env": {"SIMPLETUNER_HF_TOKEN_TRANSFER": "test-seat", "PATH": "invalid"},
             "dataloader": None,
             "upload_endpoint": "/api/cloud/storage",
             "upload_token": "test-upload-token",
@@ -127,6 +129,11 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
                 await agent._start_job(event)
 
             config_path = job_dir / "config.json"
+            launched = create_process.call_args.kwargs["env"]
+            self.assertEqual(launched["SIMPLETUNER_HF_TOKEN_TRANSFER"], "test-seat")
+            self.assertNotEqual(launched["PATH"], "invalid")
+            self.assertNotIn("test-seat", config_path.read_text())
+            self.assertNotIn("dataset_token_env", agent.current_job)
             from simpletuner.train import _build_signal_consumer
 
             signal_file = create_process.call_args.kwargs["env"]["SIMPLETUNER_ACCELERATE_SIGNAL_FILE"]

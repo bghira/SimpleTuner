@@ -5,11 +5,16 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
+from simpletuner.helpers.data_backend.hub_credentials import token_names
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.publishing_service import PUBLISHING_SERVICE, PublishingServiceError
+
+from ..services.cloud.auth.credential_encryption import encrypt_credential
+from ..services.cloud.auth.user_store import UserStore
+from ..services.dataset_credentials import PROVIDER
 
 router = APIRouter(prefix="/api/publishing", tags=["publishing"])
 
@@ -114,3 +119,38 @@ async def logout(_user: User = Depends(get_current_user)) -> Dict[str, Any]:
         Dictionary with logout status.
     """
     return _call_service(PUBLISHING_SERVICE.logout)
+
+
+class DatasetCredential(BaseModel):
+    token: SecretStr
+
+
+@router.get("/dataset-tokens")
+async def list_dataset_tokens(user: User = Depends(get_current_user)):
+    rows = await UserStore().list_provider_credentials(user.id, PROVIDER)
+    return {"names": [row["credential_name"] for row in rows if row["is_active"]]}
+
+
+def _validate_seat(name: str):
+    try:
+        token_names([name])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.put("/dataset-tokens/{name}")
+async def save_dataset_token(name: str, body: DatasetCredential, user: User = Depends(get_current_user)):
+    _validate_seat(name)
+    value = body.token.get_secret_value().strip()
+    if not value or any(c.isspace() for c in value):
+        raise HTTPException(400, "Enter a Hugging Face token")
+    await UserStore().set_provider_credential(user.id, PROVIDER, name, encrypt_credential(value))
+    return {"name": name}
+
+
+@router.delete("/dataset-tokens/{name}")
+async def delete_dataset_token(name: str, user: User = Depends(get_current_user)):
+    _validate_seat(name)
+    if not await UserStore().delete_provider_credential(user.id, PROVIDER, name):
+        raise HTTPException(404, "Dataset credential not found")
+    return {"name": name}

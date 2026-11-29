@@ -793,7 +793,10 @@ async def submit_local_job(
                     )
             else:
                 try:
-                    idle_worker = await worker_repo.get_idle_worker_for_job()
+                    from simpletuner.helpers.data_backend.hub_credentials import config_names
+
+                    owner = {"user_id": user.id} if config_names(config) else {}
+                    idle_worker = await worker_repo.get_idle_worker_for_job(**owner)
                     if idle_worker:
                         use_worker = True
                     elif request.target == "worker":

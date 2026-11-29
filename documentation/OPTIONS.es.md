@@ -668,6 +668,15 @@ Usar `--sageattention_usage` para habilitar entrenamiento con SageAttention debe
 
 ## 📰 Publicación
 
+
+### `--hf_dataset_token_names`
+
+Cuentas para descargar conjuntos de datos. Lista JSON ordenada de cuentas que se alternan al leer datos con Webshart y Hugging Face. Guarda el token de lectura de cada cuenta en Publishing → Authentication. Los trabajos gestionados reciben las credenciales al iniciarse. En la CLI, define las variables de entorno del trabajador, por ejemplo `SIMPLETUNER_HF_TOKEN_TRANSFER2`. Las subidas usan la cuenta de publicación.
+
+```json
+{"hf_dataset_token_names": ["transfer", "transfer2", "transfer3"]}
+```
+
 ### `--push_to_hub`
 
 - **Qué**: Si se proporciona, tu modelo se subirá a [Huggingface Hub](https://huggingface.co) cuando finalice el entrenamiento. Usar `--push_checkpoints_to_hub` además subirá cada checkpoint intermedio.

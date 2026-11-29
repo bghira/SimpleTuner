@@ -203,7 +203,7 @@ class TrainerProcess:
             with open(self.log_file, "w", encoding="utf-8") as f:
                 f.write("")
 
-    def start(self, target_func, config: Dict[str, Any]):
+    def start(self, target_func, config: Dict[str, Any], *, credential_env=None):
         """Start the trainer subprocess."""
         self._initialize_ipc_paths(config)
 
@@ -622,6 +622,8 @@ logger.info("Subprocess exiting")
 '''
 
         env = os.environ.copy()
+        if credential_env:
+            env.update(credential_env)
 
         # Force colors to be enabled in subprocess (stdout is piped so TTY detection fails)
         # Remove SIMPLETUNER_WEB_MODE so subprocess can use colors even when launched from web UI
@@ -1458,7 +1460,7 @@ logger.info("Subprocess exiting")
             return None, None
 
 
-def submit_job(job_id: str, func, config: Dict[str, Any]) -> TrainerProcess:
+def submit_job(job_id: str, func, config: Dict[str, Any], *, credential_env=None) -> TrainerProcess:
     """Submit a new training job as a subprocess."""
     with lock:
         # Check if job already exists and is running
@@ -1480,7 +1482,7 @@ def submit_job(job_id: str, func, config: Dict[str, Any]) -> TrainerProcess:
         }
 
         # Start the process
-        trainer_process.start(func, config)
+        trainer_process.start(func, config, credential_env=credential_env)
 
         return trainer_process
 

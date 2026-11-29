@@ -378,7 +378,11 @@ class WorkerRepository(BaseSQLiteStore):
             return await loop.run_in_executor(None, _delete)
 
     async def get_idle_worker_for_job(
-        self, gpu_requirements: Optional[Dict[str, Any]] = None, labels: Optional[Dict[str, str]] = None
+        self,
+        gpu_requirements: Optional[Dict[str, Any]] = None,
+        labels: Optional[Dict[str, str]] = None,
+        *,
+        user_id: Optional[int] = None,
     ) -> Optional[Worker]:
         """Get an idle worker that matches job requirements.
 
@@ -395,10 +399,12 @@ class WorkerRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT * FROM workers WHERE status = ? AND current_job_id IS NULL AND worker_type != ?",
-                    (WorkerStatus.IDLE.value, WorkerType.PEER.value),
-                )
+                query = "SELECT * FROM workers WHERE status = ? AND current_job_id IS NULL AND worker_type != ?"
+                params = [WorkerStatus.IDLE.value, WorkerType.PEER.value]
+                if user_id is not None:
+                    query += " AND user_id = ?"
+                    params.append(user_id)
+                cursor.execute(query, params)
                 rows = cursor.fetchall()
 
                 for row in rows:

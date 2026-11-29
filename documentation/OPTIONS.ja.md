@@ -668,6 +668,15 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
 
 ## 📰 Publishing
 
+
+### `--hf_dataset_token_names`
+
+データセットのダウンロード用シート. Webshart と Hugging Face のデータ読み込みで順番に使用するシート名の JSON 配列です。Publishing → Authentication で各シートの読み取りトークンを保存します。管理ジョブには起動時に配布されます。CLI ではワーカーの環境変数（例 `SIMPLETUNER_HF_TOKEN_TRANSFER2`）を設定します。アップロードには公開用の認証情報を使用します。
+
+```json
+{"hf_dataset_token_names": ["transfer", "transfer2", "transfer3"]}
+```
+
 ### `--push_to_hub`
 
 - **内容**: 指定すると、学習完了後にモデルを [Hugging Face Hub](https://huggingface.co) にアップロードします。`--push_checkpoints_to_hub` を使うと中間チェックポイントもすべてプッシュされます。

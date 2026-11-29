@@ -21,6 +21,7 @@ except Exception:  # pragma: no cover - torchvision optional
 
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.dataset_types import DatasetType, ensure_dataset_type
+from simpletuner.helpers.data_backend.hub_credentials import sdk_token
 from simpletuner.helpers.image_manipulation.load import load_image, load_video
 from simpletuner.helpers.training.multi_process import should_log
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -55,6 +56,7 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
         composite_config: dict = {},
         dataset_type: Union[str, DatasetType] = DatasetType.IMAGE,
         auto_load: bool = False,
+        hf_dataset_token_names=(),
     ):
         self.id = id
         self.type = "huggingface"
@@ -82,6 +84,7 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
         self.num_proc = num_proc
         self.composite_config = composite_config
         self._auto_load = auto_load
+        self.hf_dataset_token_names = tuple(hf_dataset_token_names)
 
         self._dataset = None
         self._source_shard_lengths = None
@@ -114,8 +117,10 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
 
         # First, inspect the dataset structure
         logger.info(f"Inspecting dataset {self.dataset_name}")
+        auth = {"token": sdk_token(self.hf_dataset_token_names)} if self.hf_dataset_token_names else {}
         builder = load_dataset_builder(
             self.dataset_name,
+            **auth,
             name=self.dataset_config,
             data_files=self.data_files,
             features=dataset_features,
@@ -134,6 +139,7 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
         try:
             self.dataset = load_dataset(
                 self.dataset_name,
+                **auth,
                 name=self.dataset_config,
                 data_files=self.data_files,
                 split=self.split,
@@ -446,6 +452,7 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
     def get_instance_representation(self) -> dict:
         return {
             "backend_type": "huggingface",
+            "hf_dataset_token_names": list(self.hf_dataset_token_names),
             "id": self.id,
             "dataset_name": self.dataset_name,
             "dataset_config": self.dataset_config,
@@ -484,6 +491,7 @@ class HuggingfaceDatasetsBackend(BaseDataBackend):
 
         return HuggingfaceDatasetsBackend(
             accelerator=None,  # Will be set by subprocess if needed
+            hf_dataset_token_names=representation.get("hf_dataset_token_names", ()),
             id=representation["id"],
             dataset_name=representation["dataset_name"],
             dataset_config=representation.get("dataset_config"),

@@ -395,6 +395,7 @@ class WorkerAgent:
             logger.warning("Already running a job, ignoring new job request")
             return
 
+        credentials = event.pop("dataset_token_env", {})
         self.current_job = event
         self._log_tail = ""
         job_id = event["job_id"]
@@ -449,6 +450,13 @@ class WorkerAgent:
                 "SIMPLETUNER_CONFIG_BACKEND": "json",
             }
         )
+        if credentials:
+            from simpletuner.helpers.data_backend.hub_credentials import config_names, token_env
+
+            for name in config_names(job_config):
+                key = token_env(name)
+                if key in credentials:
+                    env[key] = credentials[key]
         if event.get("hf_token"):
             env["HF_TOKEN"] = event["hf_token"]
         if is_kubeflow_job:

@@ -667,6 +667,15 @@ Alternative attention mechanisms समर्थित हैं, जिनक�
 
 ## 📰 Publishing
 
+
+### `--hf_dataset_token_names`
+
+डेटासेट डाउनलोड सीटें. Webshart और Hugging Face से डेटा पढ़ने के लिए सीटों के नाम क्रम में JSON सूची में दें। Publishing → Authentication में हर सीट का रीड टोकन सहेजें। प्रबंधित जॉब को चुने हुए टोकन शुरू होने पर मिलते हैं। CLI के लिए वर्कर पर संबंधित एनवायरनमेंट वेरिएबल सेट करें, जैसे `SIMPLETUNER_HF_TOKEN_TRANSFER2`। अपलोड के लिए पब्लिशिंग खाते का उपयोग होता है।
+
+```json
+{"hf_dataset_token_names": ["transfer", "transfer2", "transfer3"]}
+```
+
 ### `--push_to_hub`
 
 - **What**: यदि दिया गया, तो training पूरी होने पर आपका मॉडल [Huggingface Hub](https://huggingface.co) पर upload होगा। `--push_checkpoints_to_hub` उपयोग करने पर हर intermediary checkpoint भी push होगा।

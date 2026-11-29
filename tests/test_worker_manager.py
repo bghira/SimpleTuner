@@ -447,6 +447,15 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.mock_job_store.list_jobs.assert_called_once()
         self.mock_worker_repository.get_idle_worker_for_job.assert_called_once()
 
+    async def test_dataset_credentials_limit_automatic_dispatch_to_job_owner(self):
+        job = self._create_job()
+        job.user_id = 17
+        job.metadata = {"config": {"hf_dataset_token_names": ["seat"]}}
+        await self.worker_manager._find_available_worker(job)
+        self.mock_worker_repository.get_idle_worker_for_job.assert_awaited_once_with(
+            gpu_requirements={}, labels={}, user_id=17
+        )
+
     async def test_dispatch_pending_jobs_no_workers(self) -> None:
         """Test dispatching when no workers available."""
         job = self._create_job(job_id="job-1", status="pending", provider="worker")

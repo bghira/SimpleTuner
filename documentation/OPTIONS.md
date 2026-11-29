@@ -692,6 +692,15 @@ Using `--sageattention_usage` to enable training with SageAttention should be en
 
 ## 📰 Publishing
 
+
+### `--hf_dataset_token_names`
+
+Dataset download seats. An ordered JSON array of Hugging Face seat names for round-robin Webshart and Hugging Face dataset reads. In Publishing → Authentication, save a read token for each name. Managed jobs receive the selected credentials at launch. CLI jobs read each token from the corresponding worker environment variable, for example `SIMPLETUNER_HF_TOKEN_TRANSFER2`. Each distributed rank starts at its own offset. An explicit per-dataset Webshart token takes precedence. Checkpoint uploads use the publishing login.
+
+```json
+{"hf_dataset_token_names": ["transfer", "transfer2", "transfer3"]}
+```
+
 ### `--push_to_hub`
 
 - **What**: If provided, your model will be uploaded to [Huggingface Hub](https://huggingface.co) once training completes. Using `--push_checkpoints_to_hub` will additionally push every intermediary checkpoint.

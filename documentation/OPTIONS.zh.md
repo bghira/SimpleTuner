@@ -670,6 +670,15 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 ## 📰 Publishing
 
+
+### `--hf_dataset_token_names`
+
+数据集下载席位. 按顺序列出席位名称的 JSON 数组。Webshart 和 Hugging Face 数据集读取会轮流使用这些席位。在 Publishing → Authentication 中保存每个席位的只读令牌。托管作业会在启动时收到所选令牌。CLI 作业从工作节点的环境变量读取令牌，例如 `SIMPLETUNER_HF_TOKEN_TRANSFER2`。上传仍使用发布账户。
+
+```json
+{"hf_dataset_token_names": ["transfer", "transfer2", "transfer3"]}
+```
+
 ### `--push_to_hub`
 
 - **内容**：提供后，训练完成会将模型上传至 [Hugging Face Hub](https://huggingface.co)。使用 `--push_checkpoints_to_hub` 还会推送每个中间检查点。

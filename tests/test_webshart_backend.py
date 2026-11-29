@@ -37,7 +37,8 @@ class TestWebshartDataBackend(unittest.TestCase):
         tail_response = Mock(status_code=206, content=b"tailtail")
         requests_get.side_effect = [head_response, tail_response]
         backend = WebshartDataBackend.__new__(WebshartDataBackend)
-        backend.hf_token = None
+        backend._configured_hf_token = None
+        backend.hf_dataset_token_names = ()
         backend.dataset = Mock()
         backend.dataset.get_shard_info.return_value = {"tar_path": "https://example.test/shard.tar"}
         file_metadata = {"offset": 1000, "length": 200000}

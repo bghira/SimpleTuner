@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, Optional
 
 from simpletuner.helpers.data_backend.config.base import BaseBackendConfig
 from simpletuner.helpers.data_backend.filters import build_dataset_filter
+from simpletuner.helpers.data_backend.hub_credentials import config_names
 from simpletuner.helpers.data_backend.huggingface import HuggingfaceDatasetsBackend
 
 from .base import BaseBackendBuilder
@@ -45,6 +46,7 @@ class HuggingfaceBackendBuilder(BaseBackendBuilder):
 
         backend_kwargs = {
             "accelerator": self.accelerator,
+            "hf_dataset_token_names": config_names(self.args),
             "id": config.id,
             "dataset_name": dataset_name,
             "dataset_config": dataset_config,

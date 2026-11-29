@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 PUBLIC_CONFIG_EXCLUDED_KEYS = {
+    "hf_dataset_token_names",
     "publishing_config",
     "webhook_config",
 }

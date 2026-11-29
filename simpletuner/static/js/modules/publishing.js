@@ -124,6 +124,60 @@ document.addEventListener('alpine:init', () => {
         }
     };
 
+    Alpine.data('datasetHubCredentials', () => ({
+        seats: [], name: '', token: '', message: '', busy: false,
+
+        async refresh() {
+            try {
+                const response = await ApiClient.fetch('/api/publishing/dataset-tokens');
+                if (!response.ok) throw new Error();
+                this.seats = (await response.json()).names;
+            } catch {
+                this.message = 'Could not load dataset credentials.';
+            }
+        },
+
+        async save() {
+            if (this.busy || !this.name || !this.token) return;
+            if (!/^[a-z][a-z0-9_]{0,47}$/.test(this.name) || this.name.startsWith('hf_')) {
+                this.message = 'Use a lowercase seat name with letters, digits and underscores.';
+                return;
+            }
+            this.busy = true;
+            try {
+                const response = await ApiClient.fetch('/api/publishing/dataset-tokens/' + this.name, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: this.token }),
+                });
+                if (!response.ok) throw new Error();
+                this.message = 'Saved credential for ' + this.name + '.';
+                this.name = '';
+                await this.refresh();
+            } catch {
+                this.message = 'Could not save the credential.';
+            } finally {
+                this.token = '';
+                this.busy = false;
+            }
+        },
+
+        async remove(seat) {
+            if (this.busy) return;
+            this.busy = true;
+            try {
+                const response = await ApiClient.fetch('/api/publishing/dataset-tokens/' + encodeURIComponent(seat), { method: 'DELETE' });
+                if (!response.ok) throw new Error();
+                this.message = 'Removed credential for ' + seat + '.';
+                await this.refresh();
+            } catch {
+                this.message = 'Could not remove the credential.';
+            } finally {
+                this.busy = false;
+            }
+        },
+    }));
+
     window.hfRepoSelector = {
         init(fieldId, initialValue) {
             const initial = typeof initialValue === 'string' ? initialValue : '';
