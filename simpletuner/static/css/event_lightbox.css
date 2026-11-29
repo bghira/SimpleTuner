@@ -1,6 +1,6 @@
 /**
  * Event Lightbox Styles
- * Styles for the event image lightbox functionality
+ * Styles for validation galleries and the event media lightbox
  */
 
 /* Main lightbox container */
@@ -88,26 +88,34 @@
 
 /* Image container */
 .event-lightbox-image-container {
+    --event-lightbox-media-height: 70vh;
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
     min-height: 300px;
-    max-height: 70vh;
+    max-height: var(--event-lightbox-media-height);
     background: #000;
     overflow: hidden;
 }
 
-.event-lightbox-image {
+.event-lightbox-image,
+.event-lightbox-video {
     max-width: 100%;
-    max-height: 100%;
+    max-height: var(--event-lightbox-media-height);
     object-fit: contain;
     transition: opacity 0.3s ease;
     opacity: 0;
 }
 
-.event-lightbox-image.loaded {
+.event-lightbox-image.loaded,
+.event-lightbox-video.loaded {
     opacity: 1;
+}
+
+.event-lightbox-video {
+    min-width: min(18rem, 80vw);
+    max-width: 85vw;
 }
 
 /* Loading indicator */
@@ -216,8 +224,100 @@
     max-height: 240px;
 }
 
+/* Consecutive validation events share the dock grid. Log entries span the row. */
+.event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 9rem));
+    align-content: start;
+    column-gap: 0.5rem;
+}
+
+.event-dock .event-list > :not(.event-item-validation-media),
+.event-dock .event-item-validation-media > .event-audios {
+    grid-column: 1 / -1;
+}
+
+.event-dock .event-list > .event-item-validation-media:not([hidden]),
+.event-dock .event-item-validation-media > .event-validation-gallery {
+    display: contents;
+}
+
+.event-validation-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+    margin: 0.25rem 0;
+    padding: 0.3rem;
+    overflow: hidden;
+    color: var(--text-primary);
+    text-align: left;
+    background: var(--card-bg);
+    border: 1px solid var(--border-soft);
+    border-radius: 0.4rem;
+    cursor: pointer;
+}
+
+.event-validation-preview:hover,
+.event-validation-preview:focus-visible {
+    background: var(--card-bg-hover);
+    border-color: var(--border-strong);
+}
+
+.event-validation-thumbnail {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    background: var(--event-list-bg);
+    border-radius: 0.2rem;
+}
+
+.event-validation-thumbnail :is(img, video) {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    object-fit: contain;
+}
+
+.event-validation-play {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.7);
+    color: white;
+    font-size: 0.7rem;
+    pointer-events: none;
+}
+
+.event-validation-caption,
+.event-validation-source {
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.event-validation-caption {
+    font-size: 0.78rem;
+}
+
+.event-validation-source {
+    color: var(--text-muted);
+    font-size: 0.7rem;
+}
+
 /* Responsive design */
 @media (max-width: 768px) {
+    .event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
+        grid-template-columns: repeat(3, minmax(0, 9rem));
+    }
+
     .event-lightbox-content {
         max-width: 95vw;
         max-height: 95vh;
@@ -238,8 +338,8 @@
     }
 
     .event-lightbox-image-container {
+        --event-lightbox-media-height: 60vh;
         min-height: 200px;
-        max-height: 60vh;
     }
 
     .event-lightbox-controls {
@@ -261,6 +361,10 @@
 }
 
 @media (max-width: 480px) {
+    .event-dock .event-list:has(> .event-item-validation-media:not([hidden])) {
+        grid-template-columns: repeat(2, minmax(0, 9rem));
+    }
+
     .event-lightbox-content {
         max-width: 98vw;
         max-height: 98vh;
@@ -282,8 +386,8 @@
     }
 
     .event-lightbox-image-container {
+        --event-lightbox-media-height: 50vh;
         min-height: 150px;
-        max-height: 50vh;
     }
 
     .event-lightbox-controls {

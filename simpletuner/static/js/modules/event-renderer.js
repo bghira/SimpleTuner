@@ -164,42 +164,39 @@
 
             var severity = data.severity || 'info';
             var timestamp = formatTimestamp(data.timestamp);
-            var icon = getEventIcon(type, severity);
             var severityClass = getSeverityClass(severity);
-
             var eventItem = document.createElement('div');
             eventItem.className = 'event-item border-bottom py-2';
 
-            var contentHTML =
-                '<div class="d-flex align-items-start">' +
-                    '<i class="' + icon + ' me-2 mt-1"></i>' +
+            const gallery = ['validation', 'validation_complete'].includes(type) && createValidationGallery(data, timestamp);
+            if (gallery) {
+                eventItem.classList.add('event-item-validation-media');
+                eventItem.innerHTML = '<div hidden><div class="event-headline">' + message +
+                    '</div><small class="timestamp">' + timestamp + '</small></div>';
+                eventItem.append(gallery);
+                if (data.audios?.length) {
+                    eventItem.insertAdjacentHTML('beforeend', renderAudios(data.audios, message, type));
+                }
+            } else {
+                const media = renderImages(data.images || [], message, type) +
+                    renderVideos(data.videos || [], message) + renderAudios(data.audios || [], message, type);
+                eventItem.innerHTML = '<div class="d-flex align-items-start">' +
+                    '<i class="' + getEventIcon(type, severity) + ' me-2 mt-1"></i>' +
                     '<div class="flex-grow-1">' +
-                        '<div class="event-headline text-' + severityClass + '">' + message + '</div>';
-
-            // Add images if present
-            if (data.images && data.images.length > 0) {
-                contentHTML += renderImages(data.images, message, type);
-            }
-            if (data.videos && data.videos.length > 0) {
-                contentHTML += renderVideos(data.videos, message, type);
-            }
-            if (data.audios && data.audios.length > 0) {
-                contentHTML += renderAudios(data.audios, message, type);
+                    '<div class="event-headline text-' + severityClass + '">' + message + '</div>' +
+                    media + '<small class="text-muted">' + timestamp + '</small></div></div>';
             }
 
-            contentHTML +=
-                        '<small class="text-muted">' + timestamp + '</small>' +
-                    '</div>' +
-                '</div>';
-
-            eventItem.innerHTML = contentHTML;
             if (data.workerId) {
                 eventItem.dataset.workerId = data.workerId;
                 eventItem.dataset.workerName = data.workerName || '';
-                const source = document.createElement('small');
-                source.className = 'text-muted event-source';
-                source.textContent = data.workerName || data.workerId;
-                eventItem.querySelector('.flex-grow-1').prepend(source);
+                const entry = eventItem.querySelector('.flex-grow-1');
+                if (entry) {
+                    const source = document.createElement('small');
+                    source.className = 'text-muted event-source';
+                    source.textContent = data.workerName || data.workerId;
+                    entry.prepend(source);
+                }
             }
             if (typeof severity === 'string') {
                 eventItem.dataset.severity = severity.toLowerCase();
@@ -210,7 +207,70 @@
             return eventItem;
         }
 
+        function createValidationGallery(data, timestamp) {
+            const gallery = document.createElement('div');
+            gallery.className = 'event-validation-gallery';
+            gallery.dataset.lightboxGallery = '';
+            const source = [data.workerName || data.workerId, timestamp].filter(Boolean).join(' · ');
+
+            for (const [tag, outputs, normalizeSrc] of [
+                ['img', data.images || [], normalizeImageSrc],
+                ['video', data.videos || [], normalizeVideoSrc],
+            ]) {
+                const isVideo = tag === 'video';
+                for (const output of outputs) {
+                    const src = normalizeSrc(output);
+                    if (!src) continue;
+
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'event-validation-preview';
+                    button.dataset.lightbox = isVideo ? 'event-videos' : 'event-images';
+                    button.dataset.lightboxLabel = data.message;
+                    button.title = source ? data.message + ' · ' + source : data.message;
+                    button.setAttribute('aria-haspopup', 'dialog');
+                    button.setAttribute('aria-label', 'Open ' + (isVideo ? 'video' : 'image') + ' for ' + button.title);
+
+                    const thumbnail = document.createElement('span');
+                    thumbnail.className = 'event-validation-thumbnail';
+                    const media = document.createElement(tag);
+                    media.className = isVideo ? 'event-video' : 'event-image';
+                    if (isVideo) {
+                        media.preload = 'metadata';
+                        media.muted = true;
+                        media.playsInline = true;
+                    } else {
+                        media.alt = data.message;
+                        media.loading = 'lazy';
+                    }
+                    media.src = src;
+                    thumbnail.append(media);
+                    if (isVideo) {
+                        const play = document.createElement('i');
+                        play.className = 'fas fa-play event-validation-play';
+                        play.setAttribute('aria-hidden', 'true');
+                        thumbnail.append(play);
+                    }
+
+                    const caption = document.createElement('span');
+                    caption.className = 'event-validation-caption';
+                    caption.textContent = data.message;
+                    button.append(thumbnail, caption);
+                    if (source) {
+                        const details = document.createElement('small');
+                        details.className = 'event-validation-source';
+                        details.textContent = source;
+                        button.append(details);
+                    }
+                    gallery.append(button);
+                }
+            }
+
+            return gallery.childElementCount ? gallery : null;
+        }
+
         function renderImages(images, alt, eventType) {
+            if (!images.length) return '';
             var imagesHTML = '<div class="event-images d-flex flex-wrap gap-2 mt-2">';
             var altText = escapeHtml(alt || 'Event image');
             var group = escapeHtml(eventType || 'event');
@@ -234,6 +294,7 @@
         }
 
         function renderAudios(audios, alt, eventType) {
+            if (!audios.length) return '';
             var audiosHTML = '<div class="event-audios d-flex flex-column gap-2 mt-2">';
             var group = escapeHtml(eventType || 'event');
             var altText = escapeHtml(alt || 'Event audio');
@@ -255,12 +316,12 @@
             return audiosHTML;
         }
 
-        function renderVideos(videos, alt, eventType) {
+        function renderVideos(videos, alt) {
+            if (!videos.length) return '';
             var videosHTML = '<div class="event-videos d-flex flex-wrap gap-2 mt-2">';
             var altText = escapeHtml(alt || 'Event video');
-            var group = escapeHtml(eventType || 'event');
 
-            videos.forEach(function(video, idx) {
+            videos.forEach(function(video) {
                 var src = normalizeVideoSrc(video);
                 if (!src) return;
 

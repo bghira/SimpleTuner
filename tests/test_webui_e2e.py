@@ -8,6 +8,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from io import BytesIO
+from pathlib import Path
 
 import requests
 from PIL import Image
@@ -448,24 +449,24 @@ class TrainingEventsScrollTestCase(WebUITestCase):
             def scroll(delta):
                 ActionChains(driver).scroll_from_origin(ScrollOrigin.from_element(event_list), 0, delta).perform()
 
-            expected = [f"Worker A warning {index}" for index in reversed(range(67))]
+            expected = [f"Paged worker A warning {index}" for index in reversed(range(67))]
             driver.execute_script(
                 """
                 const timestamp = new Date().toISOString();
-                const sources = [['Worker A', 'warning'], ['Worker A', 'info'], ['Worker B', 'warning']];
+                const sources = [['Paged worker A', 'warning'], ['Paged worker A', 'info'], ['Paged worker B', 'warning']];
                 eventHandler.updateEventList(Array.from({length: 67}, (_, index) => sources.map(([worker, level]) => ({
                     id: 'dock-page-' + worker + level + index, timestamp, message_type: level,
                     worker_id: worker, worker_name: worker, message: worker + ' ' + level + ' ' + index,
                 }))).flat());
                 """
             )
-            worker.select_by_visible_text("Worker A")
+            worker.select_by_visible_text("Paged worker A")
             severity.select_by_value("warning")
             self.assertEqual(messages(), expected[:25])
             copied = driver.execute_script("return eventHandler.buildClipboardPayload()")
-            self.assertIn("Worker A warning 0", copied)
-            self.assertNotIn("Worker B", copied)
-            self.assertNotIn("Worker A info", copied)
+            self.assertIn("Paged worker A warning 0", copied)
+            self.assertNotIn("Paged worker B", copied)
+            self.assertNotIn("Paged worker A info", copied)
 
             scroll(100)
             wait.until(lambda _: event_list.get_property("scrollTop") > 0)
@@ -487,7 +488,7 @@ class TrainingEventsScrollTestCase(WebUITestCase):
                 """
                 eventHandler.updateEventList([{
                     id: 'dock-page-live', timestamp: new Date().toISOString(), message_type: 'warning',
-                    worker_id: 'Worker A', worker_name: 'Worker A', message: 'New worker warning',
+                    worker_id: 'Paged worker A', worker_name: 'Paged worker A', message: 'New worker warning',
                 }]);
                 """
             )
@@ -502,7 +503,7 @@ class TrainingEventsScrollTestCase(WebUITestCase):
 
             severity.select_by_value("info")
             self.assertEqual(event_list.get_property("scrollTop"), 0)
-            self.assertEqual(messages(), [f"Worker A info {index}" for index in range(66, 41, -1)])
+            self.assertEqual(messages(), [f"Paged worker A info {index}" for index in range(66, 41, -1)])
 
             driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear events"]').click()
             severity.select_by_value("all")
@@ -1968,6 +1969,114 @@ class ValidationEventReplayFlowTestCase(
             )
 
         self.for_each_browser("test_worker_validation_image_survives_retry_and_refresh", scenario)
+
+
+class TrainingEventsValidationGalleryTestCase(_ImagesEnabledBrowserMixin, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_validation_gallery_wraps_and_opens_mixed_media_in_lightbox(self):
+        buffer = BytesIO()
+        Image.new("RGB", (64, 64), "orange").save(buffer, format="PNG")
+        image = base64.b64encode(buffer.getvalue()).decode("ascii")
+        clip = Path(__file__).with_name("fixtures") / "validation-preview.webm"
+        video = "data:video/webm;base64," + base64.b64encode(clip.read_bytes()).decode("ascii")
+        mixed_label = 'Validation "mixed" prompt'
+        second_label = "Validation second prompt"
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 20)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return !!window.eventLightbox && window.eventHandler?.sseRegistered"
+                    " && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            clear = (By.CSS_SELECTOR, '[aria-label="Clear events"]')
+            wait.until(EC.element_to_be_clickable(clear)).click()
+
+            for event in (
+                {"message": mixed_label, "images": [image] * 4, "videos": [{"src": video, "mime_type": "video/webm"}]},
+                {"message": second_label, "images": [image] * 2},
+            ):
+                requests.post(
+                    f"{self.base_url}/callback",
+                    json={"type": "training.validation", **event},
+                    timeout=10,
+                ).raise_for_status()
+
+            def rows():
+                positions = driver.execute_script(
+                    """
+                    const list = document.getElementById('eventList');
+                    return Array.from(list.querySelectorAll('.event-validation-preview'))
+                        .filter(tile => arguments[0].includes(tile.dataset.lightboxLabel))
+                        .map(tile => Math.round(tile.getBoundingClientRect().top));
+                    """,
+                    [mixed_label, second_label],
+                )
+                return [positions.count(position) for position in sorted(set(positions))]
+
+            wait.until(lambda _: rows() == [5, 2])
+            video_thumb = (By.CSS_SELECTOR, '#eventList button[data-lightbox="event-videos"]')
+            video_preview = (By.CSS_SELECTOR, "#event-lightbox .event-lightbox-video.loaded")
+            counter = (By.CSS_SELECTOR, "#event-lightbox .event-lightbox-counter")
+            thumbnail = wait.until(EC.element_to_be_clickable(video_thumb))
+            thumbnail.click()
+            preview = wait.until(EC.visibility_of_element_located(video_preview))
+            self.assertEqual(preview.get_property("videoWidth"), 16)
+            self.assertTrue(preview.get_property("controls"))
+            self.assertEqual(driver.find_element(*counter).text, "5 / 5")
+            self.assertEqual(driver.find_element(By.ID, "event-lightbox-title").text, mixed_label)
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-next").click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#event-lightbox .event-lightbox-image.loaded")))
+            self.assertEqual(driver.find_element(*counter).text, "1 / 5")
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-prev").click()
+            preview = wait.until(EC.visibility_of_element_located(video_preview))
+            driver.execute_script(
+                """
+                const video = arguments[0];
+                window.playingValidationPreview = video;
+                video.muted = true;
+                return video.play();
+                """,
+                preview,
+            )
+            driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element_located((By.ID, "event-lightbox")))
+            self.assertEqual(driver.switch_to.active_element, thumbnail)
+            self.assertTrue(
+                driver.execute_script(
+                    "const video = window.playingValidationPreview; return video.paused && !video.hasAttribute('src')"
+                )
+            )
+
+            driver.execute_cdp_cmd(
+                "Emulation.setDeviceMetricsOverride",
+                {"width": 420, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+            )
+            try:
+                wait.until(lambda _: rows() == [2, 2, 2, 1])
+                thumbnail.send_keys(Keys.ENTER)
+                preview = wait.until(EC.visibility_of_element_located(video_preview))
+                self.assertTrue(
+                    driver.execute_script(
+                        """
+                        const video = arguments[0];
+                        return parseFloat(getComputedStyle(video).maxHeight) <=
+                            parseFloat(getComputedStyle(video.parentElement).maxHeight);
+                        """,
+                        preview,
+                    )
+                )
+                driver.find_element(By.CSS_SELECTOR, ".event-lightbox-close").click()
+            finally:
+                driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+
+        self.for_each_browser("validation_media_gallery", scenario)
 
 
 class EventLightboxFlowTestCase(_ImagesEnabledBrowserMixin, _TrainerPageMixin, WebUITestCase):
