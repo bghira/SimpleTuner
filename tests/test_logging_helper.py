@@ -132,6 +132,7 @@ class WebhookLoggerTests(unittest.TestCase):
 
         logger_names = (
             "httpx",
+            "httpx2",
             "httpcore",
             "huggingface_hub",
             "huggingface_hub.utils._http",
@@ -150,6 +151,38 @@ class WebhookLoggerTests(unittest.TestCase):
             self.assertGreaterEqual(dependency_logger.getEffectiveLevel(), logging.WARNING)
             self.assertEqual([], dependency_logger.handlers)
             self.assertTrue(dependency_logger.propagate)
+
+    def test_http_request_summary_uses_debug_severity(self):
+        import logging
+
+        from simpletuner.helpers import log_format
+
+        summary = 'HTTP Request: %s %s "%s %d %s"'
+        args = ("HEAD", "https://example.test/shard", "HTTP/1.1", 302, "Found")
+        self.addCleanup(log_format.configure_third_party_loggers, include_library_utils=False)
+        with patch.object(log_format.console_handler, "level", logging.DEBUG):
+            log_format.configure_third_party_loggers(include_library_utils=False)
+            for name in ("httpx", "httpx2"):
+                client = logging.getLogger(name)
+                self.assertTrue(client.isEnabledFor(logging.DEBUG))
+                with self.subTest(name=name), self.assertLogs(client, "DEBUG") as captured:
+                    client.info(summary, *args)
+                    client.warning("request failed")
+                self.assertEqual([record.levelno for record in captured.records], [logging.DEBUG, logging.WARNING])
+                self.assertEqual(captured.records[0].getMessage(), summary % args)
+
+    def test_webhook_uses_filtered_request_severity(self):
+        import logging
+
+        from simpletuner.helpers import log_format
+
+        client = WebhookLogger("httpx2", logging.DEBUG)
+        client.setLevel(logging.DEBUG)
+        client.addFilter(log_format._http_request_level)
+        client.propagate = False
+        with patch.object(client, "_forward_to_webhook") as forward:
+            client.info("HTTP Request: %s", "HEAD")
+        forward.assert_called_once_with(logging.DEBUG, "HTTP Request: %s", ("HEAD",))
 
     def test_third_party_loggers_suppress_transformers_unsharded_layer_warning(self):
         import logging
