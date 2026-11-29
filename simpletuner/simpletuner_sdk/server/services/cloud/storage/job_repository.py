@@ -19,8 +19,8 @@ from .base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-# v6: Normalize worker job status
-SCHEMA_VERSION = 6
+# v7: Attribute worker log tails to the reporting node
+SCHEMA_VERSION = 7
 
 
 class JobRepository(BaseSQLiteStore):
@@ -80,7 +80,8 @@ class JobRepository(BaseSQLiteStore):
                 """
                 CREATE TABLE IF NOT EXISTS worker_job_logs (
                     job_id TEXT PRIMARY KEY REFERENCES jobs(job_id) ON DELETE CASCADE,
-                    log_tail TEXT NOT NULL
+                    log_tail TEXT NOT NULL,
+                    worker_id TEXT
                 )
                 """
             )
@@ -226,6 +227,11 @@ class JobRepository(BaseSQLiteStore):
                 "UPDATE jobs SET status = 'running' WHERE status = 'training' AND provider IN ('worker', 'kubeflow')"
             )
 
+        if from_version < 7 <= to_version:
+            cursor.execute("PRAGMA table_info(worker_job_logs)")
+            if "worker_id" not in {row["name"] for row in cursor.fetchall()}:
+                cursor.execute("ALTER TABLE worker_job_logs ADD COLUMN worker_id TEXT")
+
     async def add(self, job: UnifiedJob) -> bool:
         """Add a new job to the repository.
 
@@ -346,7 +352,7 @@ class JobRepository(BaseSQLiteStore):
                 cursor.execute(query, values)
                 updated = cursor.rowcount > 0
                 if updated and worker_log_tail is not None:
-                    self._write_worker_log_tail(conn, job_id, worker_log_tail)
+                    self._write_worker_log_tail(conn, job_id, worker_log_tail, worker_id)
                 conn.commit()
                 return updated
             finally:
@@ -356,14 +362,14 @@ class JobRepository(BaseSQLiteStore):
             return await loop.run_in_executor(None, _update)
 
     @staticmethod
-    def _write_worker_log_tail(conn, job_id: str, log_tail: str) -> None:
+    def _write_worker_log_tail(conn, job_id: str, log_tail: str, worker_id: str | None) -> None:
         conn.execute(
             """
-            INSERT INTO worker_job_logs (job_id, log_tail) VALUES (?, ?)
-            ON CONFLICT(job_id) DO UPDATE SET log_tail = excluded.log_tail
-            WHERE worker_job_logs.log_tail != excluded.log_tail
+            INSERT INTO worker_job_logs (job_id, log_tail, worker_id) VALUES (?, ?, ?)
+            ON CONFLICT(job_id) DO UPDATE SET log_tail = excluded.log_tail, worker_id = excluded.worker_id
+            WHERE worker_job_logs.log_tail != excluded.log_tail OR worker_job_logs.worker_id IS NOT excluded.worker_id
             """,
-            (job_id, log_tail),
+            (job_id, log_tail, worker_id),
         )
 
     async def finish_group_member(self, job_id, worker_id, status, error, log_tail) -> bool:
@@ -395,7 +401,7 @@ class JobRepository(BaseSQLiteStore):
                 if completed != set(members):
                     return False
             if log_tail is not None:
-                self._write_worker_log_tail(conn, job_id, log_tail)
+                self._write_worker_log_tail(conn, job_id, log_tail, worker_id)
             conn.execute(
                 "UPDATE jobs SET status = ?, completed_at = ?, error_message = ? WHERE job_id = ?",
                 (status, datetime.now(timezone.utc).isoformat(), error, job_id),
@@ -423,7 +429,7 @@ class JobRepository(BaseSQLiteStore):
                 (orphan_error, orphan_error, job_id, worker_id, orphan_error, log_tail),
             ).rowcount
             if updated and log_tail is not None:
-                self._write_worker_log_tail(conn, job_id, log_tail)
+                self._write_worker_log_tail(conn, job_id, log_tail, worker_id)
 
         await self.execute_in_transaction([_record])
 
@@ -435,6 +441,32 @@ class JobRepository(BaseSQLiteStore):
             try:
                 row = conn.execute("SELECT log_tail FROM worker_job_logs WHERE job_id = ?", (job_id,)).fetchone()
                 return row["log_tail"] if row else None
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(_read)
+
+    async def list_worker_log_tails(self, user_id: int | None, since: datetime) -> list[tuple[str, str, str]]:
+        """Return visible active and recently finished log tails with a known source."""
+
+        def _read():
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT jobs.job_id, log_tail, COALESCE(worker_job_logs.worker_id, CASE
+                        WHEN jobs.status IN ('starting', 'running', 'training')
+                          OR NOT COALESCE(json_array_length(jobs.metadata, '$.worker_ids'), 0)
+                        THEN json_extract(jobs.metadata, '$.worker_id')
+                    END) AS source_id
+                    FROM worker_job_logs JOIN jobs USING (job_id)
+                    WHERE jobs.provider = 'worker' AND (? IS NULL OR jobs.user_id = ?)
+                      AND NOT COALESCE(json_extract(jobs.metadata, '$.group_check'), 0)
+                      AND (jobs.status IN ('starting', 'running', 'training') OR jobs.completed_at >= ?)
+                    """,
+                    (user_id, user_id, since.isoformat()),
+                )
+                return [(row["job_id"], row["source_id"], row["log_tail"]) for row in rows if row["source_id"]]
             finally:
                 conn.close()
 

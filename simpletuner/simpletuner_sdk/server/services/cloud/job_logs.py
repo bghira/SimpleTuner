@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _WORKER_LOG_BREAK = re.compile(r"\r\n?|\n")
-_TRAINING_PROGRESS = re.compile(r"^(Epoch \d+/\d+, Steps:)\s*\d+%\|[^|]*\|\s*(\d+/\d+)\s*\[")
+_TRAINING_PROGRESS = re.compile(r"^(Epoch \d+/\d+,? Steps:)\s*\d+%\|[^|]*\|\s*(\d+/\d+)\s*\[")
 
 
 @dataclass
@@ -116,6 +116,11 @@ async def fetch_job_logs(job: "UnifiedJob", max_bytes: int = 50000) -> str:
 
 
 def _format_worker_log_tail(log_tail: str, max_bytes: int) -> str:
+    return "\n".join(worker_log_lines(log_tail)).encode("utf-8")[-max_bytes:].decode("utf-8", errors="ignore")
+
+
+def worker_log_lines(log_tail: str, *, include_progress: bool = True) -> list[str]:
+    """Clean worker output and collapse repeated progress redraws."""
     frames = _WORKER_LOG_BREAK.split(log_tail)
     if len(log_tail) >= WORKER_LOG_TAIL_SIZE and len(frames) > 1:
         # The tail can start inside a line or an ANSI escape.
@@ -128,6 +133,8 @@ def _format_worker_log_tail(log_tail: str, max_bytes: int) -> str:
         if line != frame and not line.strip():
             continue
         match = _TRAINING_PROGRESS.match(line)
+        if match and not include_progress:
+            continue
         step = match.groups() if match else None
         if step is not None and step == previous_step:
             lines[-1] = line
@@ -135,7 +142,7 @@ def _format_worker_log_tail(log_tail: str, max_bytes: int) -> str:
             lines.append(line)
         previous_step = step
 
-    return "\n".join(lines).encode("utf-8")[-max_bytes:].decode("utf-8", errors="ignore")
+    return lines
 
 
 async def _fetch_cloud_logs(job: "UnifiedJob") -> str:

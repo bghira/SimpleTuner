@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from starlette.requests import ClientDisconnect, Request
 
 from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.event_store import EventStore
 from simpletuner.simpletuner_sdk.server.services.sse_manager import SSEManager
 
@@ -103,6 +104,56 @@ class ValidationReplayTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([identifier for identifier, _ in images], [result.id])
                     self.assertEqual(images[0][1]["images"], ["final"])
                     self.assertTrue(images[0][1]["is_replay"])
+
+    async def test_only_visible_worker_validation_is_replayed_and_attributed(self):
+        from simpletuner.simpletuner_sdk.server.routes.events import events_stream
+
+        callbacks = CallbackService(EventStore())
+        for job_id in ("mine", "other", "deleted"):
+            callbacks.handle_incoming(
+                {
+                    "type": "training.validation",
+                    "job_id": job_id,
+                    "message": job_id,
+                    "images": ["final"],
+                    "data": {"worker_id": f"worker-{job_id}", "worker": f"Worker for {job_id}"},
+                },
+                record_only=True,
+            )
+        marker = callbacks.handle_incoming({"type": "notification", "message": "After validation"})
+        repository = SimpleNamespace(
+            list=AsyncMock(
+                return_value=[
+                    SimpleNamespace(job_id=job_id, provider="worker", user_id=user_id, metadata={})
+                    for job_id, user_id in (("mine", 1), ("other", 2))
+                ]
+            )
+        )
+        request = Request(
+            {"type": "http", "headers": [], "app": SimpleNamespace(state=SimpleNamespace(callback_service=callbacks))}
+        )
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.events.get_sse_manager", return_value=SSEManager()),
+            patch("simpletuner.simpletuner_sdk.server.routes.events.get_job_repository", return_value=repository),
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.events.get_auth_middleware",
+                return_value=AsyncMock(return_value=SimpleNamespace(is_authenticated=False)),
+            ),
+        ):
+            user = User(id=1, email="trainer@example.com", username="trainer")
+            response = await events_stream(request, _user=user)
+            validations = []
+            async with aclosing(response.body_iterator) as stream:
+                async with asyncio.timeout(2):
+                    async for item in stream:
+                        if item.get("event") == "callback:validation":
+                            validations.append(json.loads(item["data"]))
+                        if item.get("id") == marker.id:
+                            break
+
+        self.assertEqual([event["job_id"] for event in validations], ["mine"])
+        self.assertEqual(validations[0]["worker_id"], "worker-mine")
+        self.assertEqual(validations[0]["worker_name"], "Worker for mine")
 
 
 if __name__ == "__main__":

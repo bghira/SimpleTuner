@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 import unittest
+from datetime import datetime, timezone
 from io import BytesIO
 
 import requests
@@ -103,7 +105,6 @@ class _TrainingWorkerFixture:
         self, job_id, worker_name, gpu, *, error_message=None, gpu_info=None, group=None, config_name="large-batch"
     ):
         import asyncio
-        from datetime import datetime, timezone
         from unittest.mock import patch
 
         from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
@@ -205,6 +206,311 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
         requests.post(heartbeat_url, json={**heartbeat, "log_tail": raw_log}, headers=headers, timeout=10).raise_for_status()
         logs = requests.get(f"{self.base_url}/api/cloud/jobs/{job_id}/logs", timeout=10).json()["logs"]
         self.assertEqual(logs, final_log)
+
+
+class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_filters_live_worker_logs_and_validation_and_restores_on_refresh(self):
+        image = BytesIO()
+        Image.new("RGB", (2, 2), "red").save(image, format="PNG")
+        encoded_image = base64.b64encode(image.getvalue()).decode("ascii")
+
+        def report_log(job_id, log_tail):
+            requests.post(
+                f"{self.base_url}/api/workers/heartbeat",
+                headers={"X-Worker-Token": job_id + "-token"},
+                json={"worker_id": f"worker-{job_id}", "status": "busy", "current_job_id": job_id, "log_tail": log_tail},
+                timeout=10,
+            ).raise_for_status()
+
+        def report_validation(job_id, message):
+            requests.post(
+                f"{self.base_url}/api/workers/job/{job_id}/validation",
+                headers={"X-Worker-Token": job_id + "-token"},
+                json={"message": message, "timestamp": datetime.now(timezone.utc).isoformat(), "images": [encoded_image]},
+                timeout=10,
+            ).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 25)
+            self.dismiss_onboarding(driver)
+
+            def visible_events():
+                return driver.find_elements(By.CSS_SELECTOR, "#eventList .event-item:not([hidden])")
+
+            def visible_text():
+                return " ".join(event.get_property("textContent") for event in visible_events())
+
+            def select(element_id):
+                return Select(driver.find_element(By.ID, element_id))
+
+            worker_filter = "eventWorkerFilter"
+            severity = "eventSeverityFilter"
+
+            requests.post(
+                f"{self.base_url}/callback",
+                json={"type": "notification", "message": "Dock local message"},
+                timeout=10,
+            ).raise_for_status()
+            wait.until(lambda _: "Dock local message" in visible_text())
+            self.assertFalse(driver.find_element(By.ID, worker_filter).is_displayed())
+
+            self.register_job("dock-a", "Worker A", "L40S")
+            self.register_job("dock-b", "Worker B", "H200")
+            a_log = "[INFO] Dock A info\n[WARNING] Dock A warning\n"
+            report_log("dock-a", a_log)
+            report_log("dock-b", "[WARNING] Dock B warning\n")
+            report_validation("dock-a", "Dock A validation")
+            report_validation("dock-b", "Dock B validation")
+
+            wait.until(lambda _: driver.find_element(By.ID, worker_filter).is_displayed())
+            self.assertEqual(select(worker_filter).first_selected_option.text, "All")
+            wait.until(
+                lambda _: all(text in visible_text() for text in ("Dock A warning", "Dock B warning", "Dock B validation"))
+            )
+
+            select(worker_filter).select_by_visible_text("Worker A")
+            wait.until(lambda _: "Dock A validation" in visible_text())
+            self.assertNotIn("Dock B", visible_text())
+            self.assertNotIn("Dock local message", visible_text())
+            images = driver.find_elements(By.CSS_SELECTOR, "#eventList .event-item:not([hidden]) img.event-image")
+            self.assertEqual(len(images), 1)
+            self.assertIn("Dock A validation", images[0].get_attribute("alt"))
+
+            select(severity).select_by_value("warning")
+            report_log("dock-a", a_log + "[WARNING] Dock A next warning\n")
+            report_validation("dock-a", "Dock A next validation")
+            wait.until(lambda _: "Dock A next warning" in visible_text())
+            self.assertEqual(visible_text().count("Dock A warning"), 1)
+            self.assertNotIn("Dock A info", visible_text())
+            self.assertNotIn("validation", visible_text())
+
+            driver.refresh()
+            wait.until(lambda _: "Dock A next warning" in visible_text())
+            self.assertEqual(select(worker_filter).first_selected_option.text, "Worker A")
+            self.assertEqual(select(severity).first_selected_option.get_attribute("value"), "warning")
+            self.assertNotIn("Dock B", visible_text())
+            self.assertNotIn("validation", visible_text())
+
+            select(severity).select_by_value("all")
+            select(worker_filter).select_by_visible_text("Local")
+            wait.until(lambda _: "Dock local message" in visible_text())
+            self.assertNotIn("Dock A", visible_text())
+            self.assertNotIn("Dock B", visible_text())
+
+        self.for_each_browser("training_events_worker_filter", scenario)
+
+
+class TrainingEventsClearTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_clear_removes_filtered_events_and_skips_late_history(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 20)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.eventHandler?.sseRegistered && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+
+            dock = (By.CSS_SELECTOR, ".event-dock-body")
+            clear = (By.CSS_SELECTOR, '[aria-label="Clear events"]')
+            toggle = (By.CSS_SELECTOR, '[aria-label="Toggle events panel"]')
+            severity = Select(driver.find_element(By.ID, "eventSeverityFilter"))
+            worker = Select(driver.find_element(By.ID, "eventWorkerFilter"))
+
+            def event_text(visible_only=False):
+                return driver.execute_script(
+                    r"""
+                    const selector = '#eventList .event-item' + (arguments[0] ? ':not([hidden])' : '');
+                    return Array.from(document.querySelectorAll(selector), row => row.textContent).join('\n');
+                    """,
+                    visible_only,
+                )
+
+            def report_worker_log(lines):
+                driver.execute_script(
+                    """
+                    eventHandler.updateWorkerLogs({
+                        workers: [{id: 'clear-worker', name: 'Clear worker'}],
+                        logs: [{
+                            job_id: 'clear-job', worker_id: 'clear-worker',
+                            worker_name: 'Clear worker', lines: arguments[0],
+                        }],
+                    });
+                    """,
+                    lines,
+                )
+
+            before_clear = datetime.now(timezone.utc)
+            driver.execute_script(
+                """
+                eventHandler.processProcessKeeperEvents(Array.from({length: 24}, (_, index) => ({
+                    type: 'notification', severity: 'info', message: 'Old local event ' + index, timestamp: arguments[0],
+                })));
+                """,
+                before_clear.timestamp(),
+            )
+            old_lines = ["[INFO] Old worker info", "[WARNING] Old worker warning"]
+            report_worker_log(old_lines)
+            worker.select_by_visible_text("Clear worker")
+            severity.select_by_value("warning")
+            self.assertIn("Old worker warning", event_text(visible_only=True))
+            self.assertNotIn("Old worker info", event_text(visible_only=True))
+            self.assertIn("Old local event 0", event_text())
+
+            wait.until(EC.element_to_be_clickable(clear)).click()
+            self.assertEqual(event_text(), "")
+            driver.find_element(*toggle).click()
+            wait.until(EC.invisibility_of_element_located(dock))
+
+            # These events were generated before Clear but reached the dock afterward.
+            driver.execute_script(
+                """
+                eventHandler.processProcessKeeperEvents([{
+                    type: 'notification', message: 'Late local history', timestamp: arguments[0],
+                }]);
+                """,
+                before_clear.timestamp(),
+            )
+            for event in (
+                {"type": "notification", "message": "Late callback history", "timestamp": before_clear.isoformat()},
+                {
+                    "type": "training.validation",
+                    "message": "Late validation history",
+                    "timestamp": before_clear.isoformat(),
+                },
+                {"type": "notification", "message": "New local event"},
+            ):
+                requests.post(f"{self.base_url}/callback", json=event, timeout=10).raise_for_status()
+            wait.until(lambda _: "New local event" in event_text())
+            report_worker_log(old_lines + ["[WARNING] New worker warning"])
+
+            driver.find_element(*toggle).click()
+            wait.until(EC.visibility_of_element_located(dock))
+            self.assertEqual(worker.first_selected_option.text, "Clear worker")
+            self.assertEqual(severity.first_selected_option.get_attribute("value"), "warning")
+            self.assertIn("New worker warning", event_text(visible_only=True))
+            worker.select_by_visible_text("All")
+            severity.select_by_value("all")
+            self.assertIn("New local event", event_text(visible_only=True))
+            self.assertNotIn("Old ", event_text())
+            self.assertNotIn("Late ", event_text())
+
+            driver.find_element(*toggle).click()
+            wait.until(EC.invisibility_of_element_located(dock))
+            driver.find_element(*clear).click()
+            driver.find_element(*toggle).click()
+            wait.until(EC.visibility_of_element_located(dock))
+            self.assertEqual(event_text(), "")
+
+        self.for_each_browser("clear_training_event_history", scenario)
+
+
+class TrainingEventsScrollTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_scrolling_reveals_older_matching_events_and_clear_discards_unloaded_rows(self):
+        from selenium.webdriver.common.action_chains import ActionChains
+        from selenium.webdriver.common.actions.wheel_input import ScrollOrigin
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 20)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.eventHandler?.sseRegistered && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            event_list = driver.find_element(By.ID, "eventList")
+            worker = Select(driver.find_element(By.ID, "eventWorkerFilter"))
+            severity = Select(driver.find_element(By.ID, "eventSeverityFilter"))
+
+            def messages():
+                return driver.execute_script(
+                    """
+                    return Array.from(arguments[0].querySelectorAll('.event-item:not([hidden]) .event-message'),
+                                      message => message.textContent);
+                    """,
+                    event_list,
+                )
+
+            def scroll(delta):
+                ActionChains(driver).scroll_from_origin(ScrollOrigin.from_element(event_list), 0, delta).perform()
+
+            expected = [f"Worker A warning {index}" for index in reversed(range(67))]
+            driver.execute_script(
+                """
+                const timestamp = new Date().toISOString();
+                const sources = [['Worker A', 'warning'], ['Worker A', 'info'], ['Worker B', 'warning']];
+                eventHandler.updateEventList(Array.from({length: 67}, (_, index) => sources.map(([worker, level]) => ({
+                    id: 'dock-page-' + worker + level + index, timestamp, message_type: level,
+                    worker_id: worker, worker_name: worker, message: worker + ' ' + level + ' ' + index,
+                }))).flat());
+                """
+            )
+            worker.select_by_visible_text("Worker A")
+            severity.select_by_value("warning")
+            self.assertEqual(messages(), expected[:25])
+            copied = driver.execute_script("return eventHandler.buildClipboardPayload()")
+            self.assertIn("Worker A warning 0", copied)
+            self.assertNotIn("Worker B", copied)
+            self.assertNotIn("Worker A info", copied)
+
+            scroll(100)
+            wait.until(lambda _: event_list.get_property("scrollTop") > 0)
+            self.assertEqual(messages(), expected[:25])
+
+            scroll(100_000)
+            wait.until(lambda _: messages() == expected[:50])
+            anchor = driver.execute_script(
+                """
+                const list = arguments[0];
+                const top = list.getBoundingClientRect().top;
+                return Array.from(list.querySelectorAll('.event-item:not([hidden])'))
+                    .find(row => row.getBoundingClientRect().bottom > top);
+                """,
+                event_list,
+            )
+            anchor_y = anchor.rect["y"]
+            driver.execute_script(
+                """
+                eventHandler.updateEventList([{
+                    id: 'dock-page-live', timestamp: new Date().toISOString(), message_type: 'warning',
+                    worker_id: 'Worker A', worker_name: 'Worker A', message: 'New worker warning',
+                }]);
+                """
+            )
+            expected.insert(0, "New worker warning")
+            self.assertEqual(messages(), expected[:51])
+            wait.until(lambda _: abs(anchor.rect["y"] - anchor_y) <= 2)
+
+            scroll(100_000)
+            wait.until(lambda _: messages() == expected)
+            scroll(100_000)
+            self.assertEqual(messages(), expected)
+
+            severity.select_by_value("info")
+            self.assertEqual(event_list.get_property("scrollTop"), 0)
+            self.assertEqual(messages(), [f"Worker A info {index}" for index in range(66, 41, -1)])
+
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Clear events"]').click()
+            severity.select_by_value("all")
+            self.assertFalse(event_list.find_elements(By.CSS_SELECTOR, ".event-item"))
+            scroll(100_000)
+            self.assertEqual(messages(), [])
+
+        self.for_each_browser("training_events_infinite_scroll", scenario)
 
 
 class ShutdownOptionsTestCase(WebUITestCase):

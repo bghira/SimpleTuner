@@ -99,7 +99,8 @@
 
             // If no ID, generate a content hash for deduplication
             if (!eventId) {
-                var contentKey = (payload.timestamp || '') + ':' +
+                var contentKey = (payload.worker_id || payload.job_id || '') + ':' +
+                               (payload.timestamp || '') + ':' +
                                (payload.type || category) + ':' +
                                (payload.headline || payload.body || payload.message || '');
                 // Simple hash function
@@ -143,31 +144,18 @@
                 videos: videos,
                 audios: audios,
                 timestamp: payload.timestamp || payload.timestamp_display || new Date().toISOString(),
-                raw: payload
+                workerId: payload.worker_id,
+                workerName: payload.worker_name
             });
         }
 
         function renderEvent(type, data) {
-            if (!eventList) return;
+            if (!eventList || window.eventHandler.wasCleared(data.timestamp)) return;
 
             var eventItem = createEventElement(type, data);
             if (!eventItem) return;
 
-            // Remove oldest event if at limit
-            while (eventList.children.length >= maxEvents) {
-                eventList.removeChild(eventList.lastChild);
-            }
-
-            // Prepend new event (newest at top)
-            eventList.insertBefore(eventItem, eventList.firstChild);
-
-            // Scroll to top to show newest event
-            eventList.scrollTop = 0;
-
-            // Initialize lightbox for any images in this event
-            if (window.eventLightbox && data.images && data.images.length > 0) {
-                window.eventLightbox.initializeImages(eventItem);
-            }
+            window.eventHandler.addEventItems([eventItem]);
         }
 
         function createEventElement(type, data) {
@@ -205,6 +193,14 @@
                 '</div>';
 
             eventItem.innerHTML = contentHTML;
+            if (data.workerId) {
+                eventItem.dataset.workerId = data.workerId;
+                eventItem.dataset.workerName = data.workerName || '';
+                const source = document.createElement('small');
+                source.className = 'text-muted event-source';
+                source.textContent = data.workerName || data.workerId;
+                eventItem.querySelector('.flex-grow-1').prepend(source);
+            }
             if (typeof severity === 'string') {
                 eventItem.dataset.severity = severity.toLowerCase();
             }

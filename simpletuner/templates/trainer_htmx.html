@@ -7730,7 +7730,7 @@ function trainerComponent() {
                     <button type="button" class="btn btn-sm btn-outline-light"
                             title="Clear events"
                             aria-label="Clear events"
-                            @click="if (window.EventRenderer) { document.getElementById('eventList').innerHTML = ''; }">
+                            @click="window.eventHandler?.clearEventHistory()">
                         <i class="fas fa-trash"></i>
                     </button>
                     <button type="button" class="btn btn-sm btn-outline-light"
@@ -7762,6 +7762,13 @@ function trainerComponent() {
                             <option value="debug">Debug</option>
                         </select>
                     </div>
+                    <div class="event-filter-field" id="eventWorkerFilterField" hidden>
+                        <label for="eventWorkerFilter" class="event-filter-label">Worker</label>
+                        <select id="eventWorkerFilter" class="form-select form-select-sm">
+                            <option value="all" selected>All</option>
+                            <option value="local">Local</option>
+                        </select>
+                    </div>
                     <div class="event-filter-actions">
                         <button type="button"
                                 id="copyEventLogsBtn"
@@ -7779,6 +7786,9 @@ function trainerComponent() {
                 </div>
                 <div id="eventList"
                      class="event-list"
+                     role="region"
+                     aria-label="Training events"
+                     tabindex="0"
                      x-init="$nextTick(() => {
                          const el = $el;
                          let startY = 0;

@@ -666,12 +666,15 @@
         function setupSSE() {
             // Initialize SSE Manager
             window.sseManager = window.SSEManager.init({
-                url: window.ServerConfig.getEndpointUrl('/api/events'),
+                url: window.ServerConfig.getEndpointUrl(
+                    document.getElementById('eventWorkerFilter') ? '/api/events?worker_logs=true' : '/api/events'
+                ),
                 maxRetries: 10,
                 baseRetryDelay: 1000,
                 maxRetryDelay: 30000
             });
             if (window.sseManager) {
+                window.eventHandler?.subscribeToSSE();
                 window.EventRenderer?.init();
             }
 
