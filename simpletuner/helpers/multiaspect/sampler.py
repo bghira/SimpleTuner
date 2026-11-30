@@ -3,6 +3,7 @@ import logging
 import os
 import random
 from collections import Counter
+from time import perf_counter
 
 import torch
 from accelerate.logging import get_logger
@@ -18,6 +19,8 @@ from simpletuner.helpers.training.exceptions import MultiDatasetExhausted
 from simpletuner.helpers.training.multi_process import rank_info
 from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.utils.pathing import canonicalize_data_uri
+
+logger = logging.getLogger(__name__)
 
 pil_logger = logging.getLogger("PIL.Image")
 pil_logger.setLevel(logging.WARNING)
@@ -207,7 +210,10 @@ class MultiAspectSampler(torch.utils.data.Sampler):
 
     def _iterate_native(self):
         cursor = self._open_training_cursor()
+        trace = logger.isEnabledFor(logging.DEBUG)
         while True:
+            if trace:
+                start = perf_counter()
             try:
                 if self.shard_availability is not None and not self.shard_availability.can_fetch(cursor):
                     raise StopIteration
@@ -217,6 +223,8 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 self.training_cursor = None
                 self.current_epoch += 1
                 raise MultiDatasetExhausted()
+            if trace:
+                selected = perf_counter()
             state = cursor.state_dict()
             spec = cursor.spec
             rng = random.Random(f"{self.id}:{spec.seed}:{spec.epoch}:{spec.dp_rank}:{cursor.position}")
@@ -241,6 +249,8 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 bucket, refs, images, reference_images = self.epoch_provider.read_paired_batch(
                     cursor, bucket, refs, reference
                 )
+            if trace:
+                decoded = perf_counter()
             view = DatasetReadView(state["view"], spec.epoch, spec.seed, partition)
             records = self._validate_and_yield_images_from_samples(refs, bucket, rng=rng, view=view)
             if images is not None:
@@ -251,7 +261,19 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             records[0]["dataset_continuation"] = state
             records[0]["dataset_read_view"] = view
             records[0]["caption_dropout_seed"] = rng.getrandbits(64)
-            yield tuple(self.connect_s2v_samples(self.connect_conditioning_samples(records, rng=rng, view=view)))
+            ready = tuple(self.connect_s2v_samples(self.connect_conditioning_samples(records, rng=rng, view=view)))
+            if trace:
+                logger.debug(
+                    "%s Native batch %s position=%d partition=%s selection=%.3fs image_reads=%.3fs records=%.3fs",
+                    rank_info(),
+                    self.id,
+                    cursor.position,
+                    partition,
+                    selected - start,
+                    decoded - selected,
+                    perf_counter() - decoded,
+                )
+            yield ready
 
     def close(self):
         self.validation_cursor.close()

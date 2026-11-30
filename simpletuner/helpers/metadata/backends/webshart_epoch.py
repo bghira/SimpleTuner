@@ -575,6 +575,7 @@ class ShardLocalBatches:
         shard_at,
         shard_of=None,
         legacy=False,
+        sparse_payload_reads=False,
     ):
         self.spec, self.source, self.view = spec, source, view
         self.open_partition = open_partition
@@ -587,6 +588,7 @@ class ShardLocalBatches:
             self.version = self.legacy_version
         self.window_shards, self.prefill, self.shard_at = window_shards, prefill, shard_at
         self.shard_of = shard_of
+        self.sparse_payload_reads = sparse_payload_reads
         self.position = self.window = self.batch_in_window = 0
         self.partition = self.revision = None
         self.incoming = {}
@@ -666,7 +668,11 @@ class ShardLocalBatches:
 
         if self.prefill is not None:
             self.batch_plan = BatchShardSchedule()
-            self.carried_shards = tuple(dict.fromkeys(self.shard_of(ref) for rows in self.tails.values() for _, ref in rows))
+            self.carried_shards = (
+                ()
+                if self.sparse_payload_reads
+                else tuple(dict.fromkeys(self.shard_of(ref) for rows in self.tails.values() for _, ref in rows))
+            )
             if self.window_shards == 1 and not self.incoming:
                 self.batch_plan.add(0, (self.partition,))
             else:
@@ -678,7 +684,15 @@ class ShardLocalBatches:
                         self.batch_plan.add(step, (self.partition,))
                     else:
                         _, refs = self._batch(step, None)
-                        self.batch_plan.add(step, map(self.shard_of, refs))
+                        self.batch_plan.add(step, self._prefill_shards(refs))
+
+    def _prefill_shards(self, refs):
+        shards = map(self.shard_of, refs)
+        if self.sparse_payload_reads:
+            first = self.partition * self.window_shards
+            stop = first + self.window_shards
+            return (shard for shard in shards if first <= shard < stop)
+        return shards
 
     def _batch_slot(self, step):
         if self.version == self.legacy_version:
@@ -730,7 +744,7 @@ class ShardLocalBatches:
             self.prefill.advance(
                 self.batch_plan,
                 self.batch_in_window,
-                map(self.shard_of, result[1]),
+                self._prefill_shards(result[1]),
                 chain(self.carried_shards, upcoming),
             )
         self.position += 1
