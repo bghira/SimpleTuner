@@ -5,6 +5,7 @@ import warnings
 
 import torch
 
+from simpletuner.helpers.training.multi_process import should_log
 from simpletuner.helpers.utils.log_text import strip_ansi as strip_ansi
 
 # Force colors if requested (e.g., when running in subprocess with piped stdout)
@@ -258,6 +259,9 @@ def configure_third_party_loggers(include_library_utils: bool = True) -> None:
     huggingface_file_download_logger.setLevel(logging.WARNING)
     huggingface_login_logger = logging.getLogger("huggingface_hub._login")
     huggingface_login_logger.setLevel(logging.ERROR)
+
+    webshart_discovery_logger = logging.getLogger("webshart.discovery")
+    webshart_discovery_logger.setLevel(logging.NOTSET if should_log() else logging.WARNING)
 
     # Suppress uvicorn access logs (HTTP request logs)
     uvicorn_access_logger = logging.getLogger("uvicorn.access")
