@@ -152,6 +152,9 @@ class WebhookLoggerTests(unittest.TestCase):
     def test_webshart_discovery_info_is_only_enabled_on_main_rank(self):
         from simpletuner.helpers import log_format
 
+        root_logger = logging.getLogger()
+        self.addCleanup(root_logger.setLevel, root_logger.level)
+        root_logger.setLevel(logging.INFO)
         discovery_logger = logging.getLogger("webshart.discovery")
         self.addCleanup(discovery_logger.setLevel, discovery_logger.level)
         with patch.object(log_format, "should_log", return_value=True):
