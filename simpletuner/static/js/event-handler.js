@@ -1,4 +1,6 @@
 // Event handling system with improved CORS and connection management
+const workerLogPrefix = /^(?<rank>\[RANK \d+\]\s+)?(?:(?<timestamp>(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})[ T]\d{2}:\d{2}:\d{2}(?:[,.]\d+)?)\s+)?(?:\[(?<bracketLevel>[A-Z]+)\]|-\s+(?<dashLevel>[A-Z]+)\s+-)\s*/;
+
 class EventHandler {
     constructor() {
         this.lastEventIndex = 0;
@@ -371,71 +373,9 @@ class EventHandler {
             // Skip events without messages (pure data events)
             if (!event.message && !this.shouldDisplayEvent(event)) return;
 
-            const eventItem = document.createElement('div');
-            eventItem.className = 'event-item';
+            const timestamp = event.timestamp ? new Date(event.timestamp) : new Date();
             const severity = this.normalizeSeverity(this.getEventSeverity(event));
-
-            // Apply specific styles based on event type
-            switch (event.message_type) {
-                case 'error':
-                case 'fatal_error':
-                case 'exit':
-                    eventItem.classList.add('event-item-error');
-                    break;
-                case 'train':
-                case 'init_resume_checkpoint':
-                case '_train_initial_msg':
-                    eventItem.classList.add('event-item-train');
-                    break;
-                case 'warning':
-                    eventItem.classList.add('event-item-warning');
-                    break;
-                case 'info':
-                    eventItem.classList.add('event-item-info');
-                    break;
-                case 'validation':
-                case 'checkpoint':
-                case 'success':
-                    eventItem.classList.add('event-item-success');
-                    break;
-                case 'notification':
-                    if (severity === 'error') eventItem.classList.add('event-item-error');
-                    else if (severity === 'warning') eventItem.classList.add('event-item-warning');
-                    else if (severity === 'success') eventItem.classList.add('event-item-success');
-                    else eventItem.classList.add('event-item-info');
-                    break;
-                default:
-                    eventItem.classList.add('event-item-default');
-                    break;
-            }
-
-            // Format timestamp
-            const timestamp = event.timestamp ?
-                new Date(event.timestamp).toLocaleTimeString() :
-                new Date().toLocaleTimeString();
-
-            // Create structured content with enhanced data display
-            const messageContent = this.formatEnhancedMessage(event);
-
-            eventItem.innerHTML = `
-                <div class="event-header">
-                    <span class="timestamp">[${timestamp}]</span>
-                    <span class="event-type">${this.formatEventType(event.message_type)}</span>
-                </div>
-                <div class="event-message">${messageContent}</div>
-            `;
-            eventItem.dataset.severity = severity;
-            eventItem.dataset.messageType = event.message_type || '';
-            if (event.worker_id) {
-                eventItem.dataset.workerId = event.worker_id;
-                eventItem.dataset.workerName = event.worker_name || '';
-                const source = document.createElement('span');
-                source.className = 'text-muted event-source';
-                source.textContent = event.worker_name || event.worker_id;
-                eventItem.querySelector('.event-header').append(source);
-            }
-
-            items.push(eventItem);
+            items.push(this.createEventItem(event, timestamp.toLocaleTimeString(), severity));
 
             // Handle special events
             this.handleSpecialEvents(event);
@@ -450,6 +390,70 @@ class EventHandler {
         }
 
         this.addEventItems(items);
+    }
+
+    createEventItem(event, timestamp, severity) {
+        const eventItem = document.createElement('div');
+        eventItem.className = 'event-item';
+
+        // Apply specific styles based on event type
+        switch (event.message_type) {
+            case 'error':
+            case 'fatal_error':
+            case 'exit':
+                eventItem.classList.add('event-item-error');
+                break;
+            case 'train':
+            case 'init_resume_checkpoint':
+            case '_train_initial_msg':
+                eventItem.classList.add('event-item-train');
+                break;
+            case 'warning':
+                eventItem.classList.add('event-item-warning');
+                break;
+            case 'info':
+                eventItem.classList.add('event-item-info');
+                break;
+            case 'validation':
+            case 'checkpoint':
+            case 'success':
+                eventItem.classList.add('event-item-success');
+                break;
+            case 'log':
+            case 'notification':
+                if (severity === 'error') eventItem.classList.add('event-item-error');
+                else if (severity === 'warning') eventItem.classList.add('event-item-warning');
+                else if (severity === 'success') eventItem.classList.add('event-item-success');
+                else eventItem.classList.add('event-item-info');
+                break;
+            default:
+                eventItem.classList.add('event-item-default');
+                break;
+        }
+
+        const isLog = event.message_type === 'log';
+        const label = this.formatEventType(isLog ? severity : event.message_type);
+        const messageContent = isLog ? this.escapeHtml(event.message) : this.formatEnhancedMessage(event);
+
+        eventItem.innerHTML = `
+            <div class="event-header">
+                ${timestamp ? `<span class="timestamp">[${this.escapeHtml(timestamp)}]</span>` : ''}
+                <span class="event-type">${label}</span>
+            </div>
+            <div class="event-message">${messageContent}</div>
+        `;
+        eventItem.dataset.severity = severity;
+        eventItem.dataset.messageType = event.message_type || '';
+        if (event.worker_id) {
+            eventItem.dataset.workerId = event.worker_id;
+            eventItem.dataset.workerName = event.worker_name || '';
+            const source = document.createElement('span');
+            source.className = 'text-muted event-source';
+            source.textContent = event.worker_name || event.worker_id;
+            eventItem.querySelector('.event-header').append(source);
+        }
+
+        return eventItem;
     }
 
     addEventItems(items) {
@@ -515,8 +519,7 @@ class EventHandler {
                     tracebacks.set(rank, {item, phase});
                 } else {
                     tracebacks.delete(rank);
-                    const level = message.match(/\[(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\]/)?.[1];
-                    items.push(this.createWorkerLogItem(worker_id, worker_name, message, this.normalizeSeverity(level)));
+                    items.push(this.createWorkerLogItem(worker_id, worker_name, message));
                 }
             }
         }
@@ -527,21 +530,22 @@ class EventHandler {
         }
     }
 
-    createWorkerLogItem(workerId, workerName, message, severity) {
-        const item = document.createElement('div');
-        item.className = 'event-item border-bottom py-2';
-        item.dataset.severity = severity;
-        item.dataset.messageType = 'log';
-        item.dataset.workerId = workerId;
-        item.dataset.workerName = workerName;
-        const source = document.createElement('small');
-        source.className = 'text-muted event-source';
-        source.textContent = workerName;
-        const body = document.createElement('div');
-        body.className = 'event-message';
-        body.textContent = message;
-        item.append(source, body);
-        return item;
+    createWorkerLogItem(workerId, workerName, message, severity = 'info') {
+        const prefix = workerLogPrefix.exec(message);
+        const level = this.normalizeSeverity(prefix?.groups.bracketLevel || prefix?.groups.dashLevel, null);
+        let timestamp;
+        if (level) {
+            const {rank = ''} = prefix.groups;
+            timestamp = prefix.groups.timestamp;
+            message = rank + message.slice(prefix[0].length);
+            severity = level;
+        }
+        return this.createEventItem({
+            message,
+            message_type: 'log',
+            worker_id: workerId,
+            worker_name: workerName,
+        }, timestamp, severity);
     }
 
     setupEventFilters() {
@@ -717,7 +721,7 @@ class EventHandler {
         }
 
         const timestamp = this.normalizeWhitespace(item.querySelector('.timestamp')?.textContent || '');
-        const eventType = this.normalizeWhitespace(
+        const eventType = item.dataset.messageType === 'log' ? 'log' : this.normalizeWhitespace(
             item.querySelector('.event-type')?.textContent || item.dataset.messageType || ''
         );
         const content = item.querySelector('.event-message, .event-headline')?.textContent || item.textContent || '';

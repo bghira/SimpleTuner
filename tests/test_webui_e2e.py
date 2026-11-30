@@ -261,7 +261,12 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
 
             self.register_job("dock-a", "Worker A", "L40S")
             self.register_job("dock-b", "Worker B", "H200")
-            a_log = "[INFO] Dock A info\n[WARNING] Dock A warning\n"
+            a_log = (
+                "[INFO] Dock A info\n"
+                "[RANK 0] 2026-11-29 14:16:01,921 [WARNING] Dock A warning\n"
+                "11/29/2026 14:16:02 - CRITICAL - Dock A error\n"
+                "Plain output with <em> and [ERROR] in its message\n"
+            )
             report_log("dock-a", a_log)
             report_log("dock-b", "[WARNING] Dock B warning\n")
             report_validation("dock-a", "Dock A validation")
@@ -271,6 +276,29 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.assertEqual(select(worker_filter).first_selected_option.text, "All")
             wait.until(
                 lambda _: all(text in visible_text() for text in ("Dock A warning", "Dock B warning", "Dock B validation"))
+            )
+
+            worker_rows = '#eventList .event-item[data-worker-id="worker-dock-a"]'
+            warning = driver.find_element(By.CSS_SELECTOR, f"{worker_rows}.event-item-warning")
+            error = driver.find_element(By.CSS_SELECTOR, f"{worker_rows}.event-item-error")
+            for row, level, timestamp, message in (
+                (warning, "Warning", "[2026-11-29 14:16:01,921]", "[RANK 0] Dock A warning"),
+                (error, "Error", "[11/29/2026 14:16:02]", "Dock A error"),
+            ):
+                self.assertEqual(row.find_element(By.CSS_SELECTOR, ".timestamp").text, timestamp)
+                self.assertEqual(row.find_element(By.CSS_SELECTOR, ".event-type").text, level)
+                self.assertEqual(row.find_element(By.CSS_SELECTOR, ".event-message").text, message)
+                self.assertNotEqual(row.value_of_css_property("border-left-color"), "rgba(0, 0, 0, 0)")
+
+            plain = driver.find_element(By.XPATH, "//div[@class='event-message' and starts-with(text(), 'Plain output')]")
+            self.assertEqual(plain.text, "Plain output with <em> and [ERROR] in its message")
+            self.assertEqual(plain.find_elements(By.CSS_SELECTOR, "em"), [])
+            plain_row = plain.find_element(By.XPATH, "..")
+            self.assertEqual(plain_row.get_dom_attribute("data-severity"), "info")
+            self.assertEqual(plain_row.find_elements(By.CSS_SELECTOR, ".timestamp"), [])
+            self.assertIn(
+                "[2026-11-29 14:16:01,921] Worker A log [WARNING] [RANK 0] Dock A warning",
+                driver.execute_script("return eventHandler.buildClipboardPayload()"),
             )
 
             select(worker_filter).select_by_visible_text("Worker A")
@@ -343,7 +371,7 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
         ]
         progress = "Epoch 1/4 Steps:   0%|          | 6/4000 [00:05<1:00:00, step_loss=0.0198]"
         first_tail = [progress + rank11[0], rank11[1], rank7[0], rank11[2]]
-        warning = "[WARNING] Worker cleanup complete"
+        warning = "Worker cleanup complete"
 
         def report_log(lines):
             requests.post(
@@ -376,13 +404,16 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
             self.assertCountEqual(messages(), [partial, rank7[0]])
 
             # The rolling snapshot repeats some of the first heartbeat and adds frames for both ranks.
-            report_log(first_tail[1:] + [rank7[1], rank11[3], rank7[2], *rank11[4:], warning])
+            report_log(first_tail[1:] + [rank7[1], rank11[3], rank7[2], *rank11[4:], f"[WARNING] {warning}"])
             complete = "\n".join(rank11)
             wait.until(lambda _: any(rank11[-1] in message for message in messages()))
             self.assertCountEqual(messages(), [complete, "\n".join(rank7)])
 
             bodies = driver.find_elements(By.CSS_SELECTOR, selector)
             self.assertTrue(all(body.value_of_css_property("white-space") == "pre-wrap" for body in bodies))
+            self.assertTrue(
+                all("event-item-error" in body.find_element(By.XPATH, "..").get_attribute("class") for body in bodies)
+            )
             self.assertIn(complete, driver.execute_script("return eventHandler.buildClipboardPayload()"))
             Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("all")
             self.assertCountEqual(messages(), [complete, "\n".join(rank7), warning])
