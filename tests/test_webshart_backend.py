@@ -31,6 +31,7 @@ class TestWebshartDataBackend(unittest.TestCase):
 
         self.assertEqual(result, b"sample")
         self.assertEqual(backend.loader.load_sample.call_count, 2)
+        backend.loader.load_sample.assert_called_with(2, 7, load_sidecars=False)
         sleep.assert_called_once_with(1.0)
 
     @patch("simpletuner.helpers.data_backend.webshart.requests.get")
@@ -789,6 +790,16 @@ class TestWebshartCaptionKeyIntegration(unittest.TestCase):
             read.assert_called_once_with(ref)
             self.assertEqual(record["json_metadata"], self.json_metadata)
             self.assertEqual(prepared["json_metadata"], self.json_metadata)
+
+    def test_tar_caption_batch_preserves_order_missing_and_duplicate_refs(self):
+        self._write_index(embedded=False)
+        source = self._backend("short")
+        sample = self._sample_id(source)
+        missing = self._sample_id(source, "missing.jpg")
+        self.assertEqual(source.caption_projection_strategy, "webshart")
+        with patch.object(source, "get_caption", wraps=source.get_caption) as read:
+            self.assertEqual(source.read_caption_batch([missing, sample, sample]), [None, "brief caption", "brief caption"])
+            self.assertEqual(read.call_count, 2)
 
     def test_embedded_tar_caption_is_selected_from_open_shard(self):
         source = self._backend(["named", "short"])
