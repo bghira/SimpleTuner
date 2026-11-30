@@ -441,14 +441,21 @@ class WindowedWebshartEpoch:
         self.revision = None
         self.frontier = (0, 0, None)
 
-    def _open_window(self):
-        self.partition = self.window
+    def _partition_at(self, window):
         if self.shard_at is not None:
-            self.partition = self.shard_at(self.window)
-        elif self.spec.sampling_order == "shuffled":
-            self.partition = _permute(self.window, self.partition_count, self.order_key)
+            return self.shard_at(window)
+        if self.spec.sampling_order == "shuffled":
+            return _permute(window, self.partition_count, self.order_key)
+        return window
+
+    def _open_window(self):
+        self.partition = self._partition_at(self.window)
         if self.prefill is not None:
-            self.prefill.advance(self.window * self.window_shards)
+            if self.shard_at is None and self.spec.sampling_order == "shuffled":
+                following = self._partition_at(self.window + 1) if self.window + 1 < self.partition_count else None
+                self.prefill.prefetch_next_window(self.partition, following, self.window_shards)
+            else:
+                self.prefill.advance(self.window * self.window_shards)
         self.revision, buckets = self.open_partition(self.partition)
         self.buckets = sorted(buckets.items())
         self.ends = []

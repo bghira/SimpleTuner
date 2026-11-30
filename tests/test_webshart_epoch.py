@@ -91,6 +91,87 @@ class WindowPrefillTests(unittest.TestCase):
             self.assertEqual(prefill.advance.call_args.args, (16,))
         prefill.close.assert_called_once()
 
+    def test_shuffled_window_read_ahead_tracks_saved_order_without_changing_batches(self):
+        from simpletuner.helpers.metadata.backends.webshart import WebshartMetadataBackend
+
+        spec = EpochSpec("dalle3-512", "shard_local", 25261138, 1, 1, 1, 0, 1, 0, False, ())
+
+        def open_epoch():
+            return WindowedWebshartEpoch(
+                spec,
+                "source",
+                "view",
+                69,
+                lambda i: (str(i), {"bucket": [i, i]}),
+                window_shards=1,
+            )
+
+        with closing(open_epoch()) as baseline:
+            for _ in range(31):
+                baseline.next_batch()
+            state = baseline.state_dict()
+            expected = list(iter(baseline.next_batch, None))
+        with TemporaryDirectory() as directory:
+            transport = SimpleNamespace(
+                directory=Path(directory),
+                parallelism=1,
+                count=69,
+                budget=128,
+                max_bytes=16,
+                shard_size=lambda i: 10,
+                acquire=Mock(side_effect=int),
+            )
+            prefill = AspectBatchPrefill(transport, 128)
+            backend = object.__new__(WebshartMetadataBackend)
+            backend._bound_config = {"webshart": {}}
+            backend.data_backend = Mock(format="tar")
+            backend.data_backend.num_shards.return_value = 69
+            backend.data_backend.sequential_prefill.return_value = transport
+            backend.data_backend.aspect_batch_prefill.return_value = prefill
+            backend._window_recipe = {}
+            backend._window_revision = "view"
+            backend.window_shards = 1
+            backend._source_description = lambda: {"source_revision": "source"}
+            backend._window_buckets = lambda i: (str(i), {"bucket": [i, i]})
+            with closing(
+                backend.open_checkpoint_epoch(replace(spec, sampling_order="sequential"), state["version"])
+            ) as resumed:
+                resumed.load_state_dict(state)
+                self.assertEqual(resumed.state_dict(), state)
+                self.assertEqual(resumed.partition, 67)
+                self.assertEqual(prefill.futures[49].result(), 49)
+                self.assertEqual(resumed.next_batch(), expected[0])
+                self.assertEqual(resumed.next_batch(), expected[1])
+                self.assertEqual(prefill.futures[5].result(), 5)
+                self.assertIn(49, prefill.futures)
+                self.assertEqual(list(iter(resumed.next_batch, None)), expected[2:])
+
+    def test_shuffled_window_prefill_respects_shared_disk_and_speculative_limits(self):
+        with TemporaryDirectory() as directory:
+            transport = SimpleNamespace(
+                directory=Path(directory),
+                parallelism=1,
+                count=5,
+                budget=25,
+                max_bytes=20,
+                shard_size=lambda i: 10,
+                acquire=Mock(side_effect=int),
+            )
+            with closing(AspectBatchPrefill(transport, 25)) as owner, closing(AspectBatchPrefill(transport, 25)) as peer:
+                owner.prefetch_next_window(0, 1, 2)
+                self.assertFalse(owner.futures)  # Active shards occupy 20 of 25 bytes.
+                owner.prefetch_next_window(2, 0, 2)  # The last physical window is partial.
+                self.assertEqual(owner.futures[0].result(), 0)
+                self.assertEqual(set(owner.futures), {0})
+                peer.prefetch_next_window(2, 0, 2)
+                self.assertFalse(peer.futures)
+                transport.max_bytes = 0
+                owner.prefetch_next_window(0, 1, 2)
+                self.assertEqual(set(owner.futures), {0})
+                owner.prefetch_next_window(1, None, 2)
+                self.assertFalse(owner.futures)
+                transport.acquire.assert_called_once_with(0)
+
 
 class WebshartEpochTests(unittest.TestCase):
     def setUp(self):

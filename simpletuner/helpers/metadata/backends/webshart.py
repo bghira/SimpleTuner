@@ -758,9 +758,10 @@ class WebshartMetadataBackend(MetadataBackend):
             shard_at, prefill = self.data_backend.seeded_shards(spec.rank_shuffle_seed)
         if self._window_recipe is not None:
             partitions = ceil(self.data_backend.num_shards() / self.window_shards)
-            if shard_at is None and spec.sampling_order == "sequential":
-                # Webshart elects one prefill worker per shard cache directory.
+            if shard_at is None:
                 prefill = self.data_backend.sequential_prefill(self.window_shards)
+                if spec.sampling_order == "shuffled":
+                    prefill = self.data_backend.aspect_batch_prefill(prefill)
             return WindowedWebshartEpoch(
                 spec,
                 self._source_description()["source_revision"],
