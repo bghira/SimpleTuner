@@ -333,6 +333,49 @@ class WebshartEpochTests(unittest.TestCase):
                         rare.append(dependencies)
                 self.assertIn({0, 1, 2, 3}, rare)
 
+    def test_sparse_parquet_carry_preserves_batches_without_leasing_old_shards(self):
+        spec = replace(self.spec, policy="shard_local", sampling_order="sequential", pad=True)
+
+        def members(shard):
+            return str(shard), {"common": [f"{shard}/{i}" for i in range(8)], "rare": [f"{shard}/8"]}
+
+        transport = SimpleNamespace(
+            directory=self.path.parent,
+            parallelism=1,
+            budget=32,
+            count=8,
+            shard_size=lambda shard: 1,
+            acquire=lambda shard: shard,
+            shard_at=int,
+        )
+
+        def open_cursor(sparse):
+            return ShardLocalBatches(
+                spec,
+                "source",
+                "view",
+                8,
+                members,
+                window_shards=1,
+                shard_at=None,
+                shard_of=self.shard,
+                prefill=AspectBatchPrefill(transport, 32) if sparse else None,
+                sparse_payload_reads=sparse,
+            )
+
+        with closing(open_cursor(False)) as original:
+            original.next_batch()
+            state = original.state_dict()
+            expected = list(iter(original.next_batch, None))
+        with closing(open_cursor(True)) as sparse:
+            sparse.load_state_dict(state)
+            actual = []
+            for batch in iter(sparse.next_batch, None):
+                actual.append(batch)
+                self.assertTrue(sparse.prefill.selected <= {sparse.partition, sparse.partition + 1})
+            self.assertEqual(actual, expected)
+            self.assertTrue(any(len({self.shard(ref) for ref in refs}) > 1 for _, refs in actual))
+
     def test_uneven_online_shards_end_together_with_gloo_and_resume(self):
         import torch.multiprocessing as mp
 

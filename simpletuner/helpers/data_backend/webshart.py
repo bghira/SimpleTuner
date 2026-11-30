@@ -1061,14 +1061,21 @@ class WebshartDataBackend(BaseDataBackend):
                 logger.warning("Cannot delete from webshart dataset - skipping problematic image")
             return None
 
-    def read_image_batch(self, filepaths: list, delete_problematic_images: bool = False):
+    @property
+    def supports_sparse_payload_reads(self):
+        return self.format == "parquet" and getattr(self.loader, "supports_sparse_payload_reads", False) is True
+
+    def read_image_batch(self, filepaths: list, delete_problematic_images: bool = False, *, cache_payload=None):
         if self.format == "parquet" and all(self.is_sample_id(path) for path in filepaths):
             self._require_image_decoders(filepaths)
             refs = [self._resolve_sample_ref(path) for path in filepaths]
+            read_options = {"metadata_fields": ()} if self.supports_caption_projection else {}
+            if cache_payload is not None and self.supports_sparse_payload_reads:
+                read_options["cache_payload"] = cache_payload
             samples = self.loader.load_samples(
                 [(ref.shard_idx, ref.sample_idx) for ref in refs],
                 parallel_reads=self.parallel_downloads,
-                **({"metadata_fields": ()} if self.supports_caption_projection else {}),
+                **read_options,
             )
             available_keys, output_images = [], []
             for filepath, sample in zip(filepaths, samples, strict=True):

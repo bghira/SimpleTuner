@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from copy import copy, deepcopy
@@ -150,6 +150,7 @@ class WebshartMetadataBackend(MetadataBackend):
         preparation_only: bool = False,
         maximum_canvas_size: int | None = None,
     ):
+        self._recent_windows = OrderedDict()
         if not isinstance(data_backend, WebshartDataBackend):
             raise ValueError("WebshartMetadataBackend requires WebshartDataBackend")
         if data_backend.format == "parquet":
@@ -308,6 +309,7 @@ class WebshartMetadataBackend(MetadataBackend):
             self._window_transforms.close()
             self._window_transforms = None
         self._window_recipe = self._window_revision = self._window_cache = self._tar_catalogue = None
+        self._recent_windows = OrderedDict()
         self._accepted_geometry = None
         self._transforms = None
         if self._snapshot is not None:
@@ -511,8 +513,10 @@ class WebshartMetadataBackend(MetadataBackend):
         return sha256(json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     def _open_training_partition(self, partition):
-        window = self._window_cache
-        if window is not None and window.partition == partition:
+        window = self._recent_windows.get(partition)
+        if window is not None:
+            self._recent_windows.move_to_end(partition)
+            self._window_cache = window
             return window
         start = self.window_shards * partition
         indices = range(start, min(start + self.window_shards, self.data_backend.num_shards()))
@@ -542,6 +546,9 @@ class WebshartMetadataBackend(MetadataBackend):
             load_window_exclusions(self.window_exclusions_path, shard_pins) if self.delete_problematic_images else set()
         )
         window = _TrainingWindow(partition, revision, buckets, records, captions, shard_pins, excluded)
+        self._recent_windows[partition] = window
+        if len(self._recent_windows) > 2:
+            self._recent_windows.popitem(last=False)
         self._window_cache = window
         return window
 
@@ -551,15 +558,21 @@ class WebshartMetadataBackend(MetadataBackend):
 
     def read_window_batch(self, partition, bucket, refs):
         """Replace undecodable occurrences before resolving their captions and conditioning."""
-        window = self._open_training_partition(partition)
-        images = {}
+        return self._read_window_batch(self._open_training_partition(partition), bucket, refs)
 
-        def read(candidates):
+    def _read_window_batch(self, window, bucket, refs, *, initial=None):
+        images = {}
+        options = {"cache_payload": False} if initial is not None else {}
+
+        def read(candidates, decoded=None):
             requested = [ref for ref in dict.fromkeys(candidates) if ref not in window.excluded]
             if not requested:
                 return
-            paths, decoded = self.data_backend.read_image_batch(requested)
-            images.update(zip(paths, decoded, strict=True))
+            if decoded is None:
+                paths, pixels = self.data_backend.read_image_batch(requested, **options)
+                images.update(zip(paths, pixels, strict=True))
+            else:
+                images.update((ref, decoded[ref]) for ref in requested if ref in decoded)
             missing = [ref for ref in requested if ref not in images]
             if missing:
                 with window_exclusion_db(self.window_exclusions_path) as db:
@@ -571,7 +584,7 @@ class WebshartMetadataBackend(MetadataBackend):
                 window.excluded.update(missing)
                 logger.warning("(id=%s) Excluded unreadable Webshart rows: %s", self.id, missing)
 
-        read(refs)
+        read(refs, initial)
         vacancies = sum(ref not in images for ref in refs)
         if vacancies:
             members = window.buckets[bucket]
@@ -608,8 +621,12 @@ class WebshartMetadataBackend(MetadataBackend):
             wanted = list(dict.fromkeys(ref for ref in candidates if ref not in excluded))
             if not wanted:
                 return {}, {}
-            targets = dict(zip(*target.read_image_batch(wanted), strict=True))
-            sources = dict(zip(*source.read_image_batch(list(targets)), strict=True)) if targets else {}
+            options = {}
+            if isinstance(cursor, ShardLocalBatches) and cursor.sparse_payload_reads:
+                if any(target.shard_of(ref) // self.window_shards != cursor.partition for ref in wanted):
+                    options["cache_payload"] = False
+            targets = dict(zip(*target.read_image_batch(wanted, **options), strict=True))
+            sources = dict(zip(*source.read_image_batch(list(targets), **options), strict=True)) if targets else {}
             missing = [ref for ref in wanted if ref not in sources]
             if missing:
                 with window_exclusion_db(path) as db:
@@ -659,8 +676,21 @@ class WebshartMetadataBackend(MetadataBackend):
                 for i, ref in enumerate(refs):
                     groups[self.data_backend.shard_of(ref) // self.window_shards].append((i, ref))
                 resolved, images = [None] * len(refs), {}
+                windows, decoded = {}, None
+                if cursor.sparse_payload_reads and groups.keys() - {partition}:
+                    windows = {owner: self._open_training_partition(owner) for owner in groups}
+                    requested = list(
+                        dict.fromkeys(
+                            ref for owner, items in groups.items() for _, ref in items if ref not in windows[owner].excluded
+                        )
+                    )
+                    decoded = dict(zip(*self.data_backend.read_image_batch(requested, cache_payload=False), strict=True))
                 for owner, items in groups.items():
-                    replacements, pixels = self.read_window_batch(owner, bucket, [ref for _, ref in items])
+                    paths = [ref for _, ref in items]
+                    if decoded is None:
+                        replacements, pixels = self.read_window_batch(owner, bucket, paths)
+                    else:
+                        replacements, pixels = self._read_window_batch(windows[owner], bucket, paths, initial=decoded)
                     images.update(pixels)
                     for (i, _), ref in zip(items, replacements):
                         resolved[i] = ref
@@ -766,6 +796,7 @@ class WebshartMetadataBackend(MetadataBackend):
                 prefill, rank=spec.dp_rank if spec.policy == "rank_shard_local" else None
             ),
             legacy=legacy,
+            sparse_payload_reads=self.data_backend.supports_sparse_payload_reads is True,
             shard_at=shard_at,
             shard_of=self.data_backend.shard_of,
         )

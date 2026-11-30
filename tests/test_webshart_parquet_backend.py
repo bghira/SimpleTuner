@@ -403,6 +403,35 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 ]
                 self.assertEqual(active, [stage["id"]])
 
+    def test_window_decode_batches_carried_shards_and_skips_exclusions(self):
+        from simpletuner.helpers.metadata.backends.webshart import WebshartMetadataBackend
+        from simpletuner.helpers.metadata.backends.webshart_epoch import ShardLocalBatches
+
+        cursor = object.__new__(ShardLocalBatches)
+        cursor.partition = 2
+        cursor.sparse_payload_reads = True
+        metadata = object.__new__(WebshartMetadataBackend)
+        metadata.window_shards = 1
+        metadata.native_policy = "rank_shard_local"
+        metadata.data_backend = SimpleNamespace(
+            shard_of=lambda ref: int(ref[0]),
+            read_image_batch=Mock(side_effect=lambda requested, **_: (requested, [f"image:{r}" for r in requested])),
+        )
+        windows = {i: SimpleNamespace(excluded=set(), buckets={"square": [f"{i}/a", f"{i}/b"]}) for i in range(3)}
+        windows[1].excluded.add("1/a")
+        metadata._open_training_partition = windows.__getitem__
+
+        owner, bucket, refs, images = metadata.resolve_window_batch(cursor, "square", ["2/a", "0/a", "1/a", "0/a"])
+        self.assertEqual((owner, bucket, refs), (2, "square", ["2/a", "0/a", "1/b", "0/a"]))
+        self.assertEqual(list(images.values()), ["image:2/a", "image:0/a", "image:1/b"])
+        self.assertEqual(
+            metadata.data_backend.read_image_batch.call_args_list,
+            [
+                unittest.mock.call(["2/a", "0/a"], cache_payload=False),
+                unittest.mock.call(["1/b"], cache_payload=False),
+            ],
+        )
+
     def test_paired_decode_excludes_either_side_and_preserves_consumed_cursor(self):
         from simpletuner.helpers.metadata.backends.webshart import WebshartMetadataBackend
 
