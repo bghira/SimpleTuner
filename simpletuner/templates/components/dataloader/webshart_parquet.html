@@ -20,8 +20,9 @@
         <option value="">Existing sampler</option>
         <option value="global">Global shuffle</option>
         <option value="shard_local">Shard-local</option>
+        <option value="rank_shard_local">Rank-owned shards</option>
     </select>
-    <div class="mb-2" x-show="{{ storage_dataset }}.webshart.sampling_policy === 'shard_local'">
+    <div class="mb-2" x-show="['shard_local', 'rank_shard_local'].includes({{ storage_dataset }}.webshart.sampling_policy)">
         <label class="form-label small">Training sample order</label>
         <select class="form-select form-select-sm webshart-sampling-order"
                 x-init="{{ storage_dataset }}.webshart.sampling_order ??= 'sequential'"

@@ -150,8 +150,8 @@ def validate_webshart_sampling_policy(webshart) -> None:
         return
     if not isinstance(webshart, dict):
         raise ValueError("webshart must be an object containing the dataset settings.")
-    if webshart.get("sampling_policy") not in (None, "", "global", "shard_local"):
-        raise ValueError("webshart.sampling_policy must be global or shard_local.")
+    if webshart.get("sampling_policy") not in (None, "", "global", "shard_local", "rank_shard_local"):
+        raise ValueError("webshart.sampling_policy must be global, shard_local or rank_shard_local.")
 
 
 def validate_webshart_sampling_order(webshart) -> None:
@@ -159,7 +159,7 @@ def validate_webshart_sampling_order(webshart) -> None:
         return
     if webshart["sampling_order"] not in ("sequential", "shuffled"):
         raise ValueError("webshart.sampling_order must be sequential or shuffled.")
-    if webshart.get("sampling_policy") != "shard_local":
+    if webshart.get("sampling_policy") not in ("shard_local", "rank_shard_local"):
         raise ValueError("webshart.sampling_order requires shard-local sampling.")
 
 
@@ -169,7 +169,7 @@ def validate_webshart_shuffle_seed(webshart) -> None:
     seed = webshart["shuffle_seed"]
     if type(seed) is not int or not 0 <= seed <= 2**53 - 1:
         raise ValueError("webshart.shuffle_seed must be an integer between 0 and 9007199254740991.")
-    if webshart.get("sampling_policy") != "shard_local":
+    if webshart.get("sampling_policy") not in ("shard_local", "rank_shard_local"):
         raise ValueError("webshart.shuffle_seed requires shard-local sampling.")
 
 

@@ -199,9 +199,11 @@ class VAECache(WebhookMixin):
         self.rank_info = rank_info()
         self.metadata_backend = metadata_backend
         self.dataset_config = getattr(metadata_backend, "dataset_config", None) if dataset_config is None else dataset_config
-        if getattr(metadata_backend, "native_policy", None) in ("global", "shard_local") and self.dataset_config.get(
-            "vae_cache_clear_each_epoch"
-        ):
+        if getattr(metadata_backend, "native_policy", None) in (
+            "global",
+            "shard_local",
+            "rank_shard_local",
+        ) and self.dataset_config.get("vae_cache_clear_each_epoch"):
             run_scope = os.path.abspath(cache_inventory_dir or ".")
             owner = sha256(json.dumps([self.id, run_scope]).encode()).hexdigest()
             self._epoch_cache_dir = os.path.join(self.cache_dir, "epoch-latents-v1", owner)
@@ -630,7 +632,7 @@ class VAECache(WebhookMixin):
             and self.image_data_backend.is_sample_id(filepath)
         ):
             sample_id = self.image_data_backend.normalize_sample_id(filepath)
-            if getattr(self.metadata_backend, "native_policy", None) in ("global", "shard_local"):
+            if getattr(self.metadata_backend, "native_policy", None) in ("global", "shard_local", "rank_shard_local"):
                 name = self.metadata_backend.image_artifact_key(sample_id, "vae", self.model, view=view) + ".pt"
                 if self._epoch_cache_dir is not None:
                     return os.path.join(self._epoch_cache_dir, name[:2], name[2:4], name), name

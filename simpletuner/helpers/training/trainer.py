@@ -57,6 +57,7 @@ from simpletuner.helpers.data_backend.runtime.schedule import (
     normalize_start_epoch,
     normalize_start_step,
 )
+from simpletuner.helpers.data_backend.runtime.shard_availability import DistributedShardReaders
 from simpletuner.helpers.distillation.composition import resolve_configured_distiller_requirement_profile
 from simpletuner.helpers.distillation.requirements import EMPTY_PROFILE, DistillerRequirementProfile
 from simpletuner.helpers.models.registry import ModelRegistry
@@ -7004,6 +7005,7 @@ class Trainer:
                 current_epoch_step = self.state["global_step"] % self.config.num_update_steps_per_epoch
             training_datasets = self._training_datasets()
             train_backends = training_datasets
+            shard_readers = DistributedShardReaders.attach(train_backends)
             mixer = None
             saved_mix = StateTracker.consumed_dataset_mixer
             resumable = bool(train_backends) and all(
@@ -7038,6 +7040,8 @@ class Trainer:
                     name: loader for name, loader in train_backends.items() if not StateTracker.backend_status(name)
                 }
             iterator_fn = partial(random_dataloader_iterator, mixer=mixer) if mixer else random_dataloader_iterator
+            if shard_readers is not None:
+                iterator_fn = partial(shard_readers.fetch, iterator_fn)
             # Begin dataloader prefetch, if enabled.
             # With CP enabled, only the CP-local leader prefetches; batches are broadcast via CP sync.
             iterator_args = [train_backends]
@@ -7054,6 +7058,7 @@ class Trainer:
                 self.bf = BatchFetcher(
                     datasets=train_backends,
                     mixer=mixer,
+                    shard_readers=shard_readers,
                     max_size=self.config.dataloader_prefetch_qlen,
                     step=step,
                     device=self.accelerator.device,

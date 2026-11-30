@@ -49,7 +49,11 @@ class ImageEmbedCache(WebhookMixin):
         self.model = model
         self.accelerator = accelerator
         self.metadata_backend = metadata_backend
-        self.native_sampling = getattr(metadata_backend, "native_policy", None) in ("global", "shard_local")
+        self.native_sampling = getattr(metadata_backend, "native_policy", None) in (
+            "global",
+            "shard_local",
+            "rank_shard_local",
+        )
         self.image_data_backend = image_data_backend
         self.cache_data_backend = cache_data_backend if cache_data_backend is not None else image_data_backend
         self.instance_data_dir = instance_data_dir or ""

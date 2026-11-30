@@ -4,6 +4,7 @@ import tarfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -87,7 +88,7 @@ class FormatSamplingTests(unittest.TestCase):
                     }
                 archive.with_suffix(".json").write_text(json.dumps(dict(filesize=archive.stat().st_size, files=files)))
                 pq.write_table(pa.Table.from_pylist(rows), parquet / f"{shard:03d}.parquet")
-            for seed in (None, 17):
+            for policy, seed in product(("shard_local", "rank_shard_local"), (None, 17)):
                 expected = {}
                 for fmt in ("tar", "parquet"):
                     args = _CacheArgsNamespace(
@@ -101,8 +102,8 @@ class FormatSamplingTests(unittest.TestCase):
                         resolution_type="pixel",
                         crop=False,
                         caption_strategy="webshart",
-                        cache_dir=str(root / f"cache-{fmt}-{seed}"),
-                        webshart=dict(format=fmt, sampling_policy="shard_local", sampling_order="shuffled"),
+                        cache_dir=str(root / f"cache-{fmt}-{policy}-{seed}"),
+                        webshart=dict(format=fmt, sampling_policy=policy, sampling_order="shuffled"),
                     )
                     if seed is not None:
                         config["webshart"]["shuffle_seed"] = seed
@@ -120,6 +121,8 @@ class FormatSamplingTests(unittest.TestCase):
                                 spec = replace(rt.metadata_backend.epoch_spec(2, 3), dp_size=2, dp_rank=rank, pad=False)
                                 with closing(rt.open_epoch(spec)) as cursor:
                                     first = cursor.next_batch()
+                                    if indexed:
+                                        self.assertEqual(cursor.batches, rt.metadata_backend.scheduled_batches(spec))
                                     saved = json.loads(json.dumps(cursor.state_dict()))
                                     rest = list(iter(cursor.next_batch, None))
                                 with closing(rt.open_epoch(spec)) as resumed:
@@ -140,5 +143,9 @@ class FormatSamplingTests(unittest.TestCase):
                                 self.assertEqual(batches, expected[rank], (fmt, indexed, seed, rank))
                                 by_rank.append({i for _, refs in batches for i in refs})
                             self.assertTrue(by_rank[0].isdisjoint(by_rank[1]))
-                            self.assertEqual(len(expected[0]), len(expected[1]))
+                            if policy == "rank_shard_local":
+                                for rank, refs in enumerate(by_rank):
+                                    self.assertEqual({shard % 2 for shard, _ in refs}, {rank})
+                            else:
+                                self.assertEqual(len(expected[0]), len(expected[1]))
                             self.assertTrue(any(len({s for s, _ in refs}) > 1 for _, refs in expected[0]))

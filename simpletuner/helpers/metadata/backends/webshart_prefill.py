@@ -57,10 +57,12 @@ class BatchShardSchedule:
 class AspectBatchPrefill:
     """One cache owner reads ahead. Each rank leases its own inputs through the paired read."""
 
-    def __init__(self, transport, budget):
+    def __init__(self, transport, budget, *, rank=None, shared_ranks=1):
         self.transport = transport
         self.budget = budget
-        self.lock = FileLock(transport.directory / ".webshart-prefill.lock", thread_local=False)
+        self.shared_ranks = shared_ranks
+        lock_name = ".webshart-prefill.lock" if rank is None else f".webshart-prefill-rank-{rank}.lock"
+        self.lock = FileLock(transport.directory / lock_name, thread_local=False)
         self.pool = ThreadPoolExecutor(max_workers=transport.parallelism, thread_name_prefix="webshart-aspect")
         self.futures = {}
         self.leases = {}
@@ -85,9 +87,10 @@ class AspectBatchPrefill:
             upcoming = chain(chain.from_iterable(groups), following if self.lock.is_locked and following is not None else ())
             limit = self.budget
             max_bytes = getattr(self.transport, "max_bytes", None)
-            if max_bytes is not None:
+            if max_bytes is not None or self.shared_ranks > 1:
                 active_bytes = sum(self.transport.shard_size(shard) for shard in plan.groups[slot])
-                limit = min(limit, max(active_bytes, max_bytes))
+                speculative = limit if max_bytes is None else min(limit, max_bytes)
+                limit = min(limit, max(active_bytes, speculative // self.shared_ranks))
             selected = {}
             used = 0
             for shard in upcoming:
