@@ -936,6 +936,7 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                         {"value": "", "label": "Existing sampler"},
                         {"value": "global", "label": "Global shuffle"},
                         {"value": "shard_local", "label": "Shard-local"},
+                        {"value": "rank_shard_local", "label": "Rank-owned shards"},
                     ],
                 },
                 {

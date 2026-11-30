@@ -48,12 +48,14 @@ class BatchFetcher:
         device=None,
         device_prefetch_threshold_bytes: int = 0,
         mixer=None,
+        shard_readers=None,
     ) -> None:
         if DEFAULT_KEEP_RUNNING_PROPERTY is not None:
             type(self).keep_running = DEFAULT_KEEP_RUNNING_PROPERTY
         self.queue = queue.Queue(max_size)
         self.datasets = datasets or {}
         self.mixer = mixer
+        self.shard_readers = shard_readers
         self._thread = None
         self._keep_running = True
         self._finished = threading.Event()
@@ -113,6 +115,8 @@ class BatchFetcher:
         except StopIteration:
             pass
         except Exception as exc:
+            if self.shard_readers is not None:
+                self.shard_readers.store.set("failed", "1")
             self._error = exc
         finally:
             self._finished.set()
@@ -162,6 +166,8 @@ class BatchFetcher:
 
     def stop_fetching(self) -> None:
         self._keep_running = False
+        if self.shard_readers is not None:
+            self.shard_readers.stop.set()
         self._finished.set()
         self._space_available.set()
 

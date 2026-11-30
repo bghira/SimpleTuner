@@ -56,6 +56,7 @@ class _UnseenOccurrenceIndex:
 
 
 class MultiAspectSampler(torch.utils.data.Sampler):
+    shard_availability = None
     epoch_provider = None
     _legacy_progress = None
 
@@ -208,6 +209,8 @@ class MultiAspectSampler(torch.utils.data.Sampler):
         cursor = self._open_training_cursor()
         while True:
             try:
+                if self.shard_availability is not None and not self.shard_availability.can_fetch(cursor):
+                    raise StopIteration
                 bucket, refs = cursor.next_batch()
             except StopIteration:
                 cursor.close()

@@ -68,6 +68,53 @@ def publish_geometry(path, buckets, shard_of, *, shards_per_partition=None):
     return destination
 
 
+def _run_rank_owned_stream(rank, rendezvous):
+    from datetime import timedelta
+
+    import torch.distributed as dist
+
+    from simpletuner.helpers.data_backend.runtime.shard_availability import DistributedShardReaders
+
+    dist.init_process_group(
+        "gloo", init_method=f"file://{rendezvous}", rank=rank, world_size=2, timeout=timedelta(seconds=45)
+    )
+    try:
+        # Rank zero can supply seven batches, rank one only four, at different aspect ratios.
+        def members(shard):
+            n = (6, 2, 8, 6)[shard]
+            return str(shard), {str(shard % 2): [f"{shard}/{i}" for i in range(n)]}
+
+        def opened():
+            spec = EpochSpec("test", "rank_shard_local", 0, 1, 2, 2, rank, 4, 0, False, (), sampling_order="sequential")
+            return ShardLocalBatches(spec, "s", "v", 4, members, window_shards=1, prefill=None, shard_at=None)
+
+        backend = SimpleNamespace(
+            sampler=SimpleNamespace(),
+            metadata_backend=SimpleNamespace(native_policy="rank_shard_local", training_count_is_exact=False),
+        )
+        saved = None
+        for resume in (False, True):
+            readers = DistributedShardReaders.attach({"test": backend})
+            with closing(opened()) as cursor:
+                if resume:
+                    cursor.load_state_dict(saved)
+                result = []
+                while backend.sampler.shard_availability.can_fetch(cursor):
+                    result.append(cursor.next_batch())
+                    if not resume and cursor.position == 2:
+                        saved = json.loads(json.dumps(cursor.state_dict()))
+                if cursor.position != 4:
+                    raise AssertionError(f"Data rank {rank} stopped at {cursor.position}")
+                if resume and result != expected[2:]:
+                    raise AssertionError("Restored a different rank-owned suffix")
+                expected = result
+                if any(key != str(rank) for key, _ in result):
+                    raise AssertionError("Rank sampled its peer's shard")
+            readers.stop.set()
+    finally:
+        dist.destroy_process_group()
+
+
 class WindowPrefillTests(unittest.TestCase):
     def test_prefill_resumes_at_first_shard_of_saved_window(self):
         spec = EpochSpec("data", "shard_local", 42, 1, 1, 1, 0, 1, 0, False, (), sampling_order="sequential")
@@ -285,6 +332,78 @@ class WebshartEpochTests(unittest.TestCase):
                     if key == "rare":
                         rare.append(dependencies)
                 self.assertIn({0, 1, 2, 3}, rare)
+
+    def test_uneven_online_shards_end_together_with_gloo_and_resume(self):
+        import torch.multiprocessing as mp
+
+        mp.spawn(_run_rank_owned_stream, args=(str(self.path.with_suffix(".gloo")),), nprocs=2, join=True)
+
+    def test_rank_owned_rotation_carry_prefill_and_resume(self):
+        def members(shard):
+            sizes = (97, 65, 33) if shard < 32 else (31, 31, 31)
+            return str(shard), {k: [f"{shard}/{k}/{i}" for i in range(n)] for k, n in zip("abc", sizes)}
+
+        all_refs = set()
+        for rank in range(32):
+            spec = replace(
+                self.spec, policy="rank_shard_local", batch_size=32, dp_size=32, dp_rank=rank, sampling_order="sequential"
+            )
+
+            def opened(prefill=None):
+                return ShardLocalBatches(
+                    spec, "s", "v", 64, members, window_shards=1, prefill=prefill, shard_at=None, shard_of=self.shard
+                )
+
+            transport = SimpleNamespace(
+                directory=self.path.parent, parallelism=1, shard_size=lambda _: 1, acquire=lambda shard: shard, count=64
+            )
+            with closing(opened(AspectBatchPrefill(transport, 2, rank=rank))) as cursor:
+                batches, states = [], []
+                for bucket, refs in iter(cursor.next_batch, None):
+                    self.assertEqual(len(refs), 32)
+                    self.assertTrue(all(r.split("/")[1] == bucket for r in refs))
+                    self.assertTrue(all(self.shard(r) % 32 == rank for r in refs))
+                    self.assertEqual(cursor.prefill.selected, {rank, rank + 32})
+                    batches.append((bucket, refs))
+                    states.append(json.loads(json.dumps(cursor.state_dict())))
+            self.assertEqual("".join(k for k, _ in batches), "abcabaabc")
+            for (key, refs), original_size in zip(batches[-3:], (97, 65, 33)):
+                self.assertEqual(refs[0], f"{rank}/{key}/{original_size-1}")
+                self.assertEqual(refs[1:], [f"{rank+32}/{key}/{i}" for i in range(31)])
+            for offset, state in enumerate(states):
+                with closing(opened()) as cursor:
+                    cursor.load_state_dict(state)
+                    self.assertEqual(self.drain(cursor), batches[offset + 1 :])
+            refs = {r for _, batch in batches for r in batch}
+            self.assertEqual(len(refs), 9 * 32)
+            self.assertTrue(refs.isdisjoint(all_refs))
+            all_refs.update(refs)
+
+    def test_legacy_carry_checkpoint_keeps_bucket_major_order(self):
+        spec = replace(self.spec, policy="shard_local", dp_size=1, sampling_order="sequential")
+
+        def opened(legacy):
+            return ShardLocalBatches(
+                spec,
+                "s",
+                "v",
+                1,
+                lambda _: ("revision", {"a": range(6), "b": range(4)}),
+                window_shards=1,
+                prefill=None,
+                shard_at=None,
+                legacy=legacy,
+            )
+
+        with closing(opened(True)) as cursor:
+            cursor.next_batch()
+            saved = cursor.state_dict()
+            self.assertEqual(saved["version"], "shard-carry-v1")
+        with closing(opened(True)) as cursor:
+            cursor.load_state_dict(saved)
+            self.assertEqual([key for key, _ in self.drain(cursor)], list("aabb"))
+        with closing(opened(False)) as cursor:
+            self.assertEqual([key for key, _ in self.drain(cursor)], list("ababa"))
 
     def test_shared_cache_pins_an_older_shard_for_an_upcoming_batch(self):
         acquired = []

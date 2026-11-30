@@ -39,6 +39,7 @@ from simpletuner.helpers.metadata.backends.webshart_epoch import (
     ShardLocalBatches,
     WebshartEpoch,
     WindowedWebshartEpoch,
+    rank_owned_batches,
     seeded_published_batches,
 )
 from simpletuner.helpers.metadata.backends.webshart_exclusions import (
@@ -196,7 +197,7 @@ class WebshartMetadataBackend(MetadataBackend):
         self._geometry_digest = None
         self.maximum_canvas_size = maximum_canvas_size
         self.native_policy = (self.dataset_config.get("webshart") or {}).get("sampling_policy")
-        if data_backend.shuffle_seed is not None:
+        if self.native_policy == "rank_shard_local" or data_backend.shuffle_seed is not None:
             self.window_shards = 1
         self._artifact_models = {}
         self._snapshot = None
@@ -338,9 +339,12 @@ class WebshartMetadataBackend(MetadataBackend):
         if spec is None:
             return pages.describe()
         self._check_publication(pages)
-        if spec.shuffle_seed is None:
+        if spec.policy == "rank_shard_local":
+            batches = rank_owned_batches(pages, spec, self.data_backend.shard_of)
+        elif spec.shuffle_seed is not None:
+            batches = seeded_published_batches(pages, spec, self.data_backend.shard_of)
+        else:
             return pages.describe(spec)
-        batches = seeded_published_batches(pages, spec, self.data_backend.shard_of)
         return replace(pages.describe(), batches=batches, scheduled_occurrences=batches * spec.batch_size * spec.dp_size)
 
     @property
@@ -399,7 +403,7 @@ class WebshartMetadataBackend(MetadataBackend):
             *(getattr(parallel, name, 1) for name in ("dp_replicate_size", "dp_shard_size", "tp_size")),
         )
         sampling_order = "shuffled"
-        if self.native_policy == "shard_local":
+        if self.native_policy in ("shard_local", "rank_shard_local"):
             sampling_order = (self.active_dataset_config.get("webshart") or {}).get("sampling_order") or "sequential"
         return EpochSpec(
             self.id,
@@ -453,7 +457,7 @@ class WebshartMetadataBackend(MetadataBackend):
         args = self.runtime_args
         config = self.active_dataset_config
         if not (
-            self.native_policy == "shard_local"
+            self.native_policy in ("shard_local", "rank_shard_local")
             and self.dataset_type is DatasetType.IMAGE
             and self._published is None
             and request.online_text
@@ -571,7 +575,7 @@ class WebshartMetadataBackend(MetadataBackend):
         vacancies = sum(ref not in images for ref in refs)
         if vacancies:
             members = window.buckets[bucket]
-            if self.data_backend.shuffle_seed is not None:
+            if self.native_policy != "rank_shard_local" and self.data_backend.shuffle_seed is not None:
                 size, rank, _ = get_cp_aware_dp_info(self.accelerator)
                 members = members[rank::size]
             start = members.index(refs[-1]) + 1
@@ -640,10 +644,10 @@ class WebshartMetadataBackend(MetadataBackend):
                 yield probe.next_batch()
             return
         # Read the rest of this rank's schedule, then wrap to its consumed prefix.
-        with closing(self.open_epoch(cursor.spec)) as probe:
+        with closing(self.open_checkpoint_epoch(cursor.spec, cursor.version)) as probe:
             probe.load_state_dict(cursor.state_dict())
             yield from iter(probe.next_batch, None)
-        with closing(self.open_epoch(cursor.spec)) as probe:
+        with closing(self.open_checkpoint_epoch(cursor.spec, cursor.version)) as probe:
             yield from islice(iter(probe.next_batch, None), cursor.position - 1)
 
     def resolve_window_batch(self, cursor, bucket, refs):
@@ -667,7 +671,7 @@ class WebshartMetadataBackend(MetadataBackend):
 
             if result := decode(bucket, refs):
                 return result
-            if cursor.spec.shuffle_seed is None:
+            if not cursor.rank_owned and cursor.spec.shuffle_seed is None:
                 # All ranks can skip an unreadable global batch. A carried tail on another
                 # rank may still supply a replacement for this rank's empty slice.
                 if result := decode(bucket, cursor.global_batch()):
@@ -710,15 +714,26 @@ class WebshartMetadataBackend(MetadataBackend):
             ):
                 spec = replace(spec, sampling_order="shuffled")
             return self._open_legacy_epoch(spec)
-        return self.open_epoch(spec)
+        return self.open_epoch(spec, legacy=version == ShardLocalBatches.legacy_version)
 
-    def open_epoch(self, spec):
-        if spec.policy != "shard_local":
+    def open_epoch(self, spec, *, legacy=False):
+        if spec.policy == "global":
             return self._open_legacy_epoch(spec)
         width = self.window_shards
         count = self.data_backend.num_shards()
         shard_at = prefill = None
-        if spec.shuffle_seed is not None:
+        if spec.policy == "rank_shard_local":
+            owned = len(range(spec.dp_rank, count, spec.dp_size))
+            if count < spec.dp_size:
+                raise ValueError("Rank-owned Webshart sampling requires at least one shard per data rank.")
+            if spec.shuffle_seed is not None or spec.sampling_order == "shuffled":
+                from webshart.parquet_prefill import shard_order
+
+                seed = spec.rank_shuffle_seed if spec.shuffle_seed is not None else (spec.seed + spec.epoch - 1) % (1 << 64)
+                order = shard_order(owned, seed, group_size=1, prefix_groups=0)
+                shard_at = order.__getitem__
+            prefill = self.data_backend.sequential_prefill(1)
+        elif spec.shuffle_seed is not None:
             shard_at, prefill = self.data_backend.seeded_shards(spec.rank_shuffle_seed)
         elif spec.sampling_order == "shuffled":
             seed = (spec.seed + spec.epoch - 1) % (1 << 64)
@@ -747,7 +762,10 @@ class WebshartMetadataBackend(MetadataBackend):
             ceil(count / width),
             read,
             window_shards=width,
-            prefill=self.data_backend.aspect_batch_prefill(prefill),
+            prefill=self.data_backend.aspect_batch_prefill(
+                prefill, rank=spec.dp_rank if spec.policy == "rank_shard_local" else None
+            ),
+            legacy=legacy,
             shard_at=shard_at,
             shard_of=self.data_backend.shard_of,
         )

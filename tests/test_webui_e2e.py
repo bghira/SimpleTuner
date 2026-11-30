@@ -6201,6 +6201,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             WebDriverWait(driver, 5).until(
                 lambda d: d.execute_script("return Alpine.store('trainer').hasUnsavedChanges === true;")
             )
+            Select(policy).select_by_value("rank_shard_local")
             Select(field).select_by_value("parquet")
             order_selector = (By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-sampling-order")
             order = WebDriverWait(driver, 10).until(EC.visibility_of_element_located(order_selector))
@@ -6251,7 +6252,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             persisted = next(d for d in json.loads(config_path.read_text(encoding="utf-8")) if d["id"] == "webshart-parquet")
             self.assertTrue(persisted["webshart"]["optimize_captions"])
             self.assertEqual(persisted["webshart"]["format"], "parquet")
-            self.assertEqual(persisted["webshart"]["sampling_policy"], "shard_local")
+            self.assertEqual(persisted["webshart"]["sampling_policy"], "rank_shard_local")
             self.assertEqual(persisted["webshart"]["sampling_order"], "shuffled")
             self.assertEqual(persisted["webshart"]["shuffle_seed"], 0)
             self.assertEqual(persisted["webshart"]["manifest"], "combined/dataset.json")
@@ -6280,7 +6281,8 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 lambda d: next((e for e in d.find_elements(*selector) if e.is_displayed()), False)
             )
             self.assertEqual(
-                Select(driver.find_element(*policy_selector)).first_selected_option.get_attribute("value"), "shard_local"
+                Select(driver.find_element(*policy_selector)).first_selected_option.get_attribute("value"),
+                "rank_shard_local",
             )
             self.assertEqual(
                 Select(driver.find_element(*order_selector)).first_selected_option.get_attribute("value"), "shuffled"

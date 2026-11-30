@@ -36,9 +36,9 @@ class EpochSpec:
     shuffle_seed: int | None = None
 
     def __post_init__(self):
-        if self.policy not in {"global", "shard_local"}:
-            raise ValueError("Webshart sampling must be global or shard_local.")
-        allowed_orders = ("shuffled", "sequential") if self.policy == "shard_local" else ("shuffled",)
+        if self.policy not in {"global", "shard_local", "rank_shard_local"}:
+            raise ValueError("Webshart sampling must be global, shard_local or rank_shard_local.")
+        allowed_orders = ("shuffled", "sequential") if self.policy != "global" else ("shuffled",)
         if self.sampling_order not in allowed_orders:
             raise ValueError("Webshart sampling order must be shuffled, or sequential with shard-local sampling.")
         if (
@@ -163,6 +163,18 @@ def seeded_published_batches(pages, spec, shard_of):
                 owned = (n + (spec.dp_size - 1 if spec.pad else 0)) // spec.dp_size
                 counts[bucket] = counts.get(bucket, 0) + owned * spec.dp_size
         return sum(spec.batches_for(n) for n in counts.values())
+
+
+def rank_owned_batches(pages, spec, shard_of):
+    """Count only the runs assigned to this data rank, including cross-shard carry."""
+    runs = pages.open_geometry() if isinstance(pages, IndexedMembership) else _shard_runs(pages, shard_of)
+    with closing(runs):
+        counts = {}
+        for shard, bucket, _, n in _ordered_runs(pages, runs, int):
+            if shard % spec.dp_size == spec.dp_rank:
+                counts[bucket] = counts.get(bucket, 0) + n
+    unit = spec.batch_size
+    return sum((n * (1 + spec.repeats) + (unit - 1 if spec.pad else 0)) // unit for n in counts.values())
 
 
 class PublishedShardWindows:
@@ -547,13 +559,32 @@ class WindowedWebshartEpoch:
 class ShardLocalBatches:
     """Pack equal-aspect rows across shard windows, checkpointing only the incoming tails."""
 
-    version = "shard-carry-v1"
+    version = "shard-carry-v2"
+    legacy_version = "shard-carry-v1"
 
     def __init__(
-        self, spec, source, view, partition_count, open_partition, *, window_shards, prefill, shard_at, shard_of=None
+        self,
+        spec,
+        source,
+        view,
+        partition_count,
+        open_partition,
+        *,
+        window_shards,
+        prefill,
+        shard_at,
+        shard_of=None,
+        legacy=False,
     ):
         self.spec, self.source, self.view = spec, source, view
-        self.partition_count, self.open_partition = partition_count, open_partition
+        self.open_partition = open_partition
+        self.physical_count = partition_count
+        self.rank_owned = spec.policy == "rank_shard_local"
+        self.partition_count = (
+            len(range(spec.dp_rank, partition_count, spec.dp_size)) if self.rank_owned else partition_count
+        )
+        if legacy:
+            self.version = self.legacy_version
         self.window_shards, self.prefill, self.shard_at = window_shards, prefill, shard_at
         self.shard_of = shard_of
         self.position = self.window = self.batch_in_window = 0
@@ -565,18 +596,26 @@ class ShardLocalBatches:
         self._last_emitted = None
         self.runs = []
         self.ends = []
-        self.capacity = spec.batch_size if spec.shuffle_seed is not None else spec.batch_size * spec.dp_size
+        self.capacity = (
+            spec.batch_size if self.rank_owned or spec.shuffle_seed is not None else spec.batch_size * spec.dp_size
+        )
+        self.pack_unit = self.capacity if self.rank_owned else self.capacity * spec.accumulation
 
     @property
     def batches(self):
         if isinstance(self.open_partition, PublishedShardWindows):
             pages = self.open_partition.pages
+            if self.rank_owned:
+                return rank_owned_batches(pages, self.spec, self.open_partition.shard_of)
             if self.spec.shuffle_seed is not None:
                 return seeded_published_batches(pages, self.spec, self.open_partition.shard_of)
             return sum(self.spec.batches_for(n) for n in pages.counts.values())
         return None
 
     def _partition_at(self, window):
+        if self.rank_owned:
+            slot = self.shard_at(window) if self.shard_at is not None else window
+            return self.spec.dp_rank + self.spec.dp_size * slot
         if self.shard_at is None:
             return window
         return self.shard_at(window * self.window_shards) // self.window_shards
@@ -591,7 +630,7 @@ class ShardLocalBatches:
         for key in sorted(self.incoming.keys() | buckets.keys()):
             members = buckets.get(key, ())
             count = len(members)
-            if spec.shuffle_seed is not None:
+            if not self.rank_owned and spec.shuffle_seed is not None:
                 owned = members[spec.dp_rank :: spec.dp_size]
                 # Independent rank orders need equal contributions from every shard.
                 count = (count + (spec.dp_size - 1 if spec.pad else 0)) // spec.dp_size if count >= spec.dp_size else 0
@@ -601,7 +640,7 @@ class ShardLocalBatches:
                 members = [members[_permute(i, len(members), seed)] for i in range(len(members))]
             prefix = self.incoming.get(key, ())
             length = len(prefix) + count * (1 + spec.repeats)
-            unit = self.capacity * spec.accumulation
+            unit = self.pack_unit
             used = length // unit * unit
             if self.window + 1 == self.partition_count and spec.pad:
                 used = length + (-length % unit)
@@ -612,21 +651,44 @@ class ShardLocalBatches:
             if length > used:
                 self.tails[key] = [self._location(prefix, members, length, i) for i in range(used, length)]
 
+        # A phase ends when the smallest remaining bucket runs out of batches.
+        # Store phases rather than one entry per batch (repeats can be large).
+        self.phases, self.phase_ends = [], []
+        if self.version != self.legacy_version:
+            counts = [end - start for start, end in zip([0, *self.ends], self.ends)]
+            first_round = steps = 0
+            for end_round in sorted(set(counts)):
+                active = [i for i, count in enumerate(counts) if count > first_round]
+                self.phases.append((first_round, active))
+                steps += (end_round - first_round) * len(active)
+                self.phase_ends.append(steps)
+                first_round = end_round
+
         if self.prefill is not None:
             self.batch_plan = BatchShardSchedule()
             self.carried_shards = tuple(dict.fromkeys(self.shard_of(ref) for rows in self.tails.values() for _, ref in rows))
-            step = 0
-            for (_, prefix, _, length), end in zip(self.runs, self.ends):
-                first = step
-                while step < end:
-                    offset = (step - first) * self.capacity
+            if self.window_shards == 1 and not self.incoming:
+                self.batch_plan.add(0, (self.partition,))
+            else:
+                for step in range(total):
+                    index, batch = self._batch_slot(step)
+                    _, prefix, _, length = self.runs[index]
+                    offset = batch * self.capacity
                     if self.window_shards == 1 and len(prefix) <= offset <= length - self.capacity:
                         self.batch_plan.add(step, (self.partition,))
-                        step += min(end - step, (length - offset) // self.capacity)
                     else:
                         _, refs = self._batch(step, None)
                         self.batch_plan.add(step, map(self.shard_of, refs))
-                        step += 1
+
+    def _batch_slot(self, step):
+        if self.version == self.legacy_version:
+            index = bisect_right(self.ends, step)
+            return index, step - (self.ends[index - 1] if index else 0)
+        phase = bisect_right(self.phase_ends, step)
+        first_round, active = self.phases[phase]
+        offset = step - (self.phase_ends[phase - 1] if phase else 0)
+        row, column = divmod(offset, len(active))
+        return active[column], first_round + row
 
     def _location(self, prefix, members, length, i):
         index = i % length
@@ -634,19 +696,22 @@ class ShardLocalBatches:
             return prefix[index]
         return self.partition, members[(index - len(prefix)) % len(members)]
 
-    def next_batch(self):
+    def ready_in_window(self):
         while self.window < self.partition_count:
             if self.partition is None:
                 self._open_window()
             if self.ends and self.batch_in_window < self.ends[-1]:
-                break
+                return self.ends[-1] - self.batch_in_window
             self.incoming = self.tails
             self.incoming_pins = {str(p): self.pins[str(p)] for rows in self.tails.values() for p, _ in rows}
             self.window += 1
             self.partition = None
             self.batch_in_window = 0
-        else:
-            if not self.position:
+        return 0
+
+    def next_batch(self):
+        if not self.ready_in_window():
+            if not self.position and not self.rank_owned:
                 raise ValueError("Webshart dataset has no complete training batches in its shard windows.")
             raise StopIteration
         result = self._batch(self.batch_in_window, self.spec.dp_rank)
@@ -656,14 +721,17 @@ class ShardLocalBatches:
             if hasattr(following, "prefetch_positions"):
                 positions = following.prefetch_positions(first)
             else:
-                # Webshart 0.9.6 and 0.9.7 only expose the byte budget.
+                # Webshart 0.9.6 and 0.9.7 default to one future window.
                 positions = range(first, min(first + 2 * self.window_shards, following.count))
-            slots = positions[self.window_shards :]
+            if self.rank_owned:
+                upcoming = map(self._partition_at, range(first + 1, min(positions.stop, self.partition_count)))
+            else:
+                upcoming = map(following.shard_at, positions[self.window_shards :])
             self.prefill.advance(
                 self.batch_plan,
                 self.batch_in_window,
                 map(self.shard_of, result[1]),
-                chain(self.carried_shards, map(following.shard_at, slots)),
+                chain(self.carried_shards, upcoming),
             )
         self.position += 1
         self.batch_in_window += 1
@@ -674,11 +742,11 @@ class ShardLocalBatches:
         return self._batch(self.batch_in_window - 1, None)[1]
 
     def _batch(self, step, rank):
-        index = bisect_right(self.ends, step)
+        index, batch = self._batch_slot(step)
         bucket, prefix, members, length = self.runs[index]
-        start = (step - (self.ends[index - 1] if index else 0)) * self.capacity
+        start = batch * self.capacity
         size = self.capacity if rank is None else self.spec.batch_size
-        if rank is not None and self.spec.shuffle_seed is None:
+        if rank is not None and not self.rank_owned and self.spec.shuffle_seed is None:
             start += rank * size
         return bucket, [self._location(prefix, members, length, i)[1] for i in range(start, start + size)]
 
@@ -711,16 +779,21 @@ class ShardLocalBatches:
         ):
             raise ValueError("Invalid Webshart window position.")
         if (not pos and (slot or batch or state["window_revision"] is not None)) or (
-            pos and (not batch or (pos - batch) % self.spec.accumulation)
+            pos and (not batch or (not self.rank_owned and (pos - batch) % self.spec.accumulation))
         ):
             raise ValueError("Invalid Webshart checkpoint boundary.")
         incoming, pins = state["incoming"], state["pins"]
-        if (not pos and incoming) or any(len(rows) >= self.capacity * self.spec.accumulation for rows in incoming.values()):
+        if (not pos and incoming) or any(len(rows) >= self.pack_unit for rows in incoming.values()):
             raise ValueError("Invalid Webshart carry size.")
         if {str(p) for rows in incoming.values() for p, _ in rows} != set(pins):
             raise ValueError("Invalid Webshart carry revisions.")
         for index, revision in pins.items():
-            if not 0 <= int(index) < self.partition_count or self.open_partition(int(index))[0] != revision:
+            partition = int(index)
+            if (
+                not 0 <= partition < self.physical_count
+                or (self.rank_owned and partition % self.spec.dp_size != self.spec.dp_rank)
+                or self.open_partition(partition)[0] != revision
+            ):
                 raise ValueError("Webshart shard contents changed since the training checkpoint.")
         self.position, self.window, self.batch_in_window = pos, slot, batch
         self.partition = self.revision = None
