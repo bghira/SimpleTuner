@@ -4,6 +4,7 @@ import os
 import random
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from copy import copy
 from dataclasses import dataclass
@@ -739,7 +740,9 @@ class WebshartDataBackend(BaseDataBackend):
         max_attempts = 6
         for attempt in range(max_attempts):
             try:
-                entry = self.loader.load_sample(sample_ref.shard_idx, sample_ref.sample_idx)
+                entry = self.loader.load_sample(
+                    sample_ref.shard_idx, sample_ref.sample_idx, **({"load_sidecars": False} if self.format == "tar" else {})
+                )
                 return bytes(entry.data)
             except Exception as exc:
                 message = str(exc).lower()
@@ -844,7 +847,11 @@ class WebshartDataBackend(BaseDataBackend):
 
     @property
     def caption_projection_strategy(self):
-        return "webshart" if self.supports_caption_projection else None
+        return (
+            "webshart"
+            if self.supports_caption_projection or (self.format == "tar" and self.caption_key is not None)
+            else None
+        )
 
     def caption_fields(self):
         fields = {"captions", "url_status", "stored_bytes", "stored_format"}
@@ -854,7 +861,16 @@ class WebshartDataBackend(BaseDataBackend):
         return fields
 
     def read_caption_batch(self, paths):
-        """Read only the fields needed by the configured Parquet caption strategy."""
+        """Return captions in input order, including repeated and missing samples."""
+        if self.format == "tar":
+            paths = list(paths)
+            unique = dict.fromkeys(paths)
+            if len(unique) <= 1 or self.parallel_downloads == 1:
+                captions = {path: self.get_caption(path) for path in unique}
+            else:
+                with ThreadPoolExecutor(max_workers=self.parallel_downloads) as pool:
+                    captions = dict(zip(unique, pool.map(self.get_caption, unique), strict=True))
+            return [captions[path] for path in paths]
         groups = {}
         for position, path in enumerate(paths):
             ref = self._resolve_sample_ref(path)
