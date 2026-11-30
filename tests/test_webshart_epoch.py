@@ -277,6 +277,23 @@ class WebshartEpochTests(unittest.TestCase):
                             )
                         self.assertTrue(any(len(group) > 1 for group in plan.groups))
 
+    def test_foreground_lease_timing_includes_the_acquisition(self):
+        transport = SimpleNamespace(
+            directory=self.path.parent, parallelism=1, shard_size=lambda shard: 1, acquire=Mock(return_value=9)
+        )
+        plan = BatchShardSchedule()
+        plan.add(0, [9])
+        with closing(AspectBatchPrefill(transport, 4)) as prefill:
+            with (
+                patch.object(prefill, "_owns_cache_lock", return_value=False),
+                patch("simpletuner.helpers.metadata.backends.webshart_prefill.logger.isEnabledFor", return_value=True),
+                patch("simpletuner.helpers.metadata.backends.webshart_prefill.perf_counter", side_effect=[10.0, 12.5]),
+            ):
+                prefill.advance(plan, 0, [9])
+            self.assertEqual(prefill.foreground_lease_seconds, 2.5)
+            self.assertEqual(prefill.leases, {9: 9})
+            transport.acquire.assert_called_once_with(9)
+
     def test_carried_window_prefill_includes_earlier_partitions_after_resume(self):
         for width in (1, 2):
             spec = replace(self.spec, policy="shard_local", sampling_order="sequential", pad=True)
