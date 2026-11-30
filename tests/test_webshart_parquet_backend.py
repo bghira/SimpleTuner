@@ -1,4 +1,5 @@
 import json
+import logging
 import shutil
 import sqlite3
 import unittest
@@ -487,6 +488,9 @@ class TestWebshartParquetBackend(unittest.TestCase):
         from simpletuner.helpers.multiaspect.sampler import MultiAspectSampler
         from simpletuner.helpers.training.state_tracker import StateTracker
         from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.NOTSET)
 
         # Two ranks, one unreadable local batch, then a whole unreadable window.
         good = self.rows[0]
