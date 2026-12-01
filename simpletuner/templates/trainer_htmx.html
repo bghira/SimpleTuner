@@ -3260,6 +3260,10 @@ function trainerComponent() {
                             if (value) columns[key] = value;
                         });
                         if (Object.keys(columns).length) webshart.columns = columns;
+                    } else if (cleaned.filter_func) {
+                        delete cleaned.filter_func.max_p_watermark;
+                        delete cleaned.filter_func.caption_exclude_substrings;
+                        if (!Object.keys(cleaned.filter_func).length) delete cleaned.filter_func;
                     }
                     ['aws_region_name', 'aws_endpoint_url', 'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'].forEach(assignWebshart);
                     const connections = this._coerceInt(dataset.aws_max_pool_connections);

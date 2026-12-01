@@ -109,6 +109,9 @@ class DatasetFilter:
             raise ValueError("filter_func must be an object.")
         self.config = dict(config)
         self.path = PathFilterSpec.from_config(self.config)
+        self.parquet_options = {
+            key: self.config[key] for key in ("caption_exclude_substrings", "max_p_watermark") if key in self.config
+        }
         self.fraction_limits = {}
         for field in ("white_fraction", "black_fraction"):
             key = f"max_{field}"
@@ -122,7 +125,11 @@ class DatasetFilter:
             self.collection_values = frozenset(_normalise_item_values(self.config["collection"]))
 
     def active(self) -> bool:
-        return self.path_active() or bool(self.fraction_limits) or any(key in self.config for key in _ROW_FILTER_KEYS)
+        return (
+            self.path_active()
+            or bool(self.fraction_limits or self.parquet_options)
+            or any(key in self.config for key in _ROW_FILTER_KEYS)
+        )
 
     def path_active(self) -> bool:
         return self.path.active()
