@@ -26,6 +26,7 @@ def _checkpoint_worker(rank, port, output_dir):
         WORLD_SIZE="2",
         OMP_NUM_THREADS="1",
     )
+    os.environ.pop("SIMPLETUNER_SKIP_TORCH", None)
     from accelerate import Accelerator
 
     from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
