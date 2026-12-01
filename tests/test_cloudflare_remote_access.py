@@ -14,6 +14,7 @@ from fastapi import FastAPI
 
 from simpletuner.simpletuner_sdk.server.services import remote_access
 from simpletuner.simpletuner_sdk.server.services.cloudflare_tunnel import (
+    ProvisionedTunnel,
     TunnelError,
     inspect_token,
     normalize_hostname,
@@ -75,7 +76,7 @@ class CloudflareAPITests(unittest.IsolatedAsyncioTestCase):
             args = (client, "ui.example.org", "install", "https://localhost:8443")
             with self.assertRaisesRegex(TunnelError, "503"):
                 await provision(*args)
-            self.assertEqual(await provision(*args), "connector-token")
+            self.assertEqual(await provision(*args), ProvisionedTunnel("account", tunnel_id, "connector-token"))
             self.assertEqual(
                 [p for m, p in writes if m == "POST"], ["/accounts/account/cfd_tunnel", "/zones/zone/dns_records"]
             )
@@ -136,7 +137,13 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
 
         self.vault.set_provider_credential.side_effect = write
         self.enterContext(patch.object(remote_access.shutil, "which", return_value="cloudflared"))
-        self.enterContext(patch.object(remote_access, "provision", new=AsyncMock(return_value="connector-value")))
+        self.enterContext(
+            patch.object(
+                remote_access,
+                "provision",
+                new=AsyncMock(return_value=ProvisionedTunnel("account", "tunnel", "connector-value")),
+            )
+        )
 
         async def supervise():
             self.assertTrue(self.app.state.remote_access_auth_required)
