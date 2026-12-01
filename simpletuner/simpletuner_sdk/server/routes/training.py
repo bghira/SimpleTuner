@@ -120,7 +120,7 @@ async def save_config(request: Request, _user: User = Depends(get_current_user))
     form_data = await request.form()
 
     try:
-        bundle = training_service.build_config_bundle(form_data)
+        bundle = training_service.build_config_bundle(form_data, destination="save")
         if bundle.default_worker_ids:
             resolve_worker_group(bundle.default_worker_ids, await _launch_workers(_user))
         training_service.persist_config_bundle(bundle)
@@ -229,7 +229,10 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
     """Start training with current configuration."""
     destination = request.headers.get("X-Training-Destination", "environment")
     form_data = await request.form()
-    bundle = training_service.build_config_bundle(form_data)
+    try:
+        bundle = training_service.build_config_bundle(form_data, destination=destination)
+    except ValueError as error:
+        return HTMLResponse(escape(str(error)), status_code=422)
     environment = request.headers.get("X-Training-Environment")
     if environment and environment != bundle.active_config:
         return HTMLResponse("The active environment changed. Retry from the current environment.", status_code=409)
@@ -241,11 +244,7 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
 
     selected = []
     if destination in ("environment", "saved-group", "local-only"):
-        try:
-            _, metadata = bundle.store.load_config(bundle.active_config)
-            ids = metadata.default_worker_ids
-        except FileNotFoundError:
-            ids = []
+        ids = bundle.saved_worker_ids
         if destination == "saved-group" and not ids:
             return '<div class="alert alert-warning">The default workers changed. Run again to choose a destination.</div>'
         if destination == "local-only" and (ids or await _launch_workers(_user)):

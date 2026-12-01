@@ -849,6 +849,29 @@ function trainerComponent() {
         activeEnvironmentConfig: null,
         activeEnvironmentMetadata: null,
         workerGroupDraft: null,
+        localGpuDraft: null,
+        get localGpuSelection() {
+            const draft = this.localGpuDraft;
+            if (draft && draft.environment === this.activeEnvironment) return draft.selection;
+            const saved = this.activeEnvironmentMetadata?.local_gpu_selection;
+            const config = this.activeEnvironmentConfig || {};
+            const count = config['--num_processes'] ?? config.num_processes;
+            if (saved) return {...saved, count: Number(count) || 1};
+            const mode = this.defaults?.accelerate_overrides?.mode;
+            return {use_global: mode !== 'hardware' && (Boolean(mode) || count == null),
+                count: Number(count) || 1, device_ids: []};
+        },
+        get localGpuFormFields() {
+            if (!this.localGpuDraft || this.localGpuDraft.environment !== this.activeEnvironment) return {};
+            const {count, ...policy} = this.localGpuDraft.selection;
+            const fields = {__gpu_environment: this.activeEnvironment, __local_gpu_selection: JSON.stringify(policy)};
+            if (!policy.use_global) fields['--num_processes'] = count;
+            return fields;
+        },
+        editLocalGpus(selection) {
+            this.localGpuDraft = {environment: this.activeEnvironment, selection};
+            this.markFormDirty();
+        },
         get usesWorkerGroup() {
             const ids = this.workerGroupDraft?.environment === this.activeEnvironment
                 ? this.workerGroupDraft.ids : this.activeEnvironmentMetadata?.default_worker_ids;
@@ -934,6 +957,7 @@ function trainerComponent() {
                 }
                 const previousEnvironment = this.activeEnvironment;
                 this.workerGroupDraft = null;
+                this.localGpuDraft = null;
                 this.activeEnvironment = sanitizedName;
 
                  // Update the config selector component
@@ -5018,7 +5042,7 @@ function trainerComponent() {
             if (!formElement) return;
 
             const formData = new FormData(formElement);
-            let isDirty = this.workerGroupDraft?.environment === this.activeEnvironment;
+            let isDirty = this.workerGroupDraft?.environment === this.activeEnvironment || this.localGpuDraft?.environment === this.activeEnvironment;
 
             // Check for changes
             for (const [key, value] of formData.entries()) {
@@ -5763,6 +5787,7 @@ function trainerComponent() {
                     this.normalizeCheckboxFormData(formData);
                 }
 
+                Object.entries(this.localGpuFormFields).forEach(([key, value]) => formData.set(key, value));
                 if (this.workerGroupDraft?.environment === this.activeEnvironment) {
                     formData.set('__worker_environment', this.activeEnvironment);
                     formData.set('__default_worker_ids', JSON.stringify(this.workerGroupDraft.ids));
@@ -5891,6 +5916,7 @@ function trainerComponent() {
 
                     if (response.ok) {
                         this.workerGroupDraft = null;
+                        this.localGpuDraft = null;
                         this.markFormClean();
                         window.showToast('Configuration saved', 'success');
 
@@ -6344,7 +6370,7 @@ function trainerComponent() {
                                    x-model="onboardingAccelerate.mode"
                                    name="accelerate_mode">
                             <label class="form-check-label" for="accelerate-mode-hardware">
-                                Use num_processes from Hardware tab
+                                Use the GPU count specified in each environment
                             </label>
                         </div>
 

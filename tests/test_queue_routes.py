@@ -287,10 +287,13 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
         # Mock dependencies
         mock_config = {"model_family": "flux", "output_dir": "/output"}
         mock_config_store = MagicMock()
-        mock_config_store.load_config = MagicMock(return_value=(mock_config, MagicMock(default_worker_ids=[])))
+        mock_config_store.load_config = MagicMock(
+            return_value=(mock_config, MagicMock(default_worker_ids=[], local_gpu_selection=None))
+        )
 
         mock_defaults = MagicMock()
         mock_defaults.configs_dir = "/configs"
+        mock_defaults.accelerate_overrides = {"mode": "manual", "device_ids": [1, 3]}
 
         mock_state_store = MagicMock()
         mock_state_store.load_defaults = MagicMock(return_value=mock_defaults)
@@ -323,7 +326,7 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
             patch(
                 "simpletuner.simpletuner_sdk.server.services.training_service.start_training_job",
                 return_value=mock_training_result,
-            ),
+            ) as start,
             patch(
                 "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
                 side_effect=mock_get_worker_repo,
@@ -332,6 +335,8 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
             # Submit with target=local
             request = LocalJobSubmitRequest(config_name="test-config", target="local")
             result = await submit_local_job(request, user=None)
+            self.assertEqual(start.call_args.args[0]["accelerate_visible_devices"], [1, 3])
+            self.assertEqual(start.call_args.args[0]["--num_processes"], 2)
 
         # Verify worker repository was initialized even for target=local
         self.assertTrue(
@@ -347,10 +352,13 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
 
         mock_config = {"model_family": "flux", "output_dir": "/output"}
         mock_config_store = MagicMock()
-        mock_config_store.load_config = MagicMock(return_value=(mock_config, MagicMock(default_worker_ids=[])))
+        mock_config_store.load_config = MagicMock(
+            return_value=(mock_config, MagicMock(default_worker_ids=[], local_gpu_selection=None))
+        )
 
         mock_defaults = MagicMock()
         mock_defaults.configs_dir = "/configs"
+        mock_defaults.accelerate_overrides = {"mode": "manual", "device_ids": [1, 3]}
 
         mock_state_store = MagicMock()
         mock_state_store.load_defaults = MagicMock(return_value=mock_defaults)

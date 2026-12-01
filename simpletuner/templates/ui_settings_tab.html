@@ -1243,8 +1243,8 @@ if (!window.uiSettingsTabComponent) {
                     <div class="preference-card" x-init="ensureGpuInventory()">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <div>
-                                <h6 class="mb-1">Accelerate Defaults</h6>
-                                <p class="text-muted small mb-0">Control how Accelerate launches training jobs when no explicit config file is supplied.</p>
+                                <h6 class="mb-1">Local GPU defaults (Accelerate)</h6>
+                                <p class="text-muted small mb-0">Local jobs inherit this GPU selection. Override it for an environment in Hardware. An explicit Accelerate config file takes precedence.</p>
                             </div>
                         </div>
 
@@ -1295,7 +1295,7 @@ if (!window.uiSettingsTabComponent) {
                                        :checked="settings.accelerate.mode === 'hardware'"
                                        @change="setAccelerateMode('hardware')">
                                 <label class="form-check-label" for="ui-accelerate-mode-hardware">
-                                    Use num_processes from Hardware tab
+                                    Use the GPU count specified in each environment
                                     <span class="text-muted d-block small">Trainer Hardware > Accelerate settings control the launch count.</span>
                                 </label>
                             </div>

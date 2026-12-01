@@ -2120,6 +2120,7 @@ JPEG XL を使うには `simpletuner[jxl]` の追加インストールと、`ima
 上記オプションは主に `config.json` に適用されますが、一部の項目は `config.env` 内で設定する必要があります。
 
 - `TRAINING_NUM_PROCESSES` はシステム内の GPU 数に設定します。ほとんどの用途で DistributedDataParallel（DDP）を有効化するには十分です。`config.env` を使いたくない場合は、`config.json` の `num_processes` を使用してください。
+- WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると UI Settings のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。
 - `TRAINING_DYNAMO_BACKEND` は既定で `no` ですが、対応する torch.compile バックエンド（例: `inductor`, `aot_eager`, `cudagraphs`）に設定でき、`--dynamo_mode`、`--dynamo_fullgraph`、`--dynamo_use_regional_compilation` と組み合わせて微調整できます。
 - `SIMPLETUNER_LOG_LEVEL` は既定で `INFO` ですが、`DEBUG` にすると `debug.log` に問題報告向けの詳細情報を追加できます。
 - `SIMPLETUNER_ALLOW_MODIFYING_BSZ=1` を設定すると、チェックポイントから再開する際のサンプラー batch_size 不一致チェックをスキップします。意図的に `train_batch_size` を変更し、サンプラー状態の不整合リスクを許容する場合のみ使用してください。`--i_know_what_i_am_doing` と同等です。

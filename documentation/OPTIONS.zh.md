@@ -2122,6 +2122,7 @@ JPEG XL 需要安装 `simpletuner[jxl]` 可选依赖，并使用支持 `image/jx
 上述选项大多适用于 `config.json`，但有些条目必须在 `config.env` 中设置。
 
 - `TRAINING_NUM_PROCESSES` 应设置为系统中的 GPU 数量。多数场景下已足够启用 DistributedDataParallel（DDP）。如果不想使用 `config.env`，可在 `config.json` 中设置 `num_processes`。
+- 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 UI Settings 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。
 - `TRAINING_DYNAMO_BACKEND` 默认 `no`，但可设置为任意支持的 torch.compile 后端（例如 `inductor`, `aot_eager`, `cudagraphs`），并与 `--dynamo_mode`、`--dynamo_fullgraph` 或 `--dynamo_use_regional_compilation` 配合微调。
 - `SIMPLETUNER_LOG_LEVEL` 默认 `INFO`，设置为 `DEBUG` 可在 `debug.log` 中记录更多问题报告信息。
 - `SIMPLETUNER_ALLOW_MODIFYING_BSZ=1` 在从检查点恢复时跳过采样器 batch_size 不匹配检查。仅在您有意在不同训练轮次间更改 `train_batch_size` 并接受采样器状态不一致的风险时使用。等效于 `--i_know_what_i_am_doing`。

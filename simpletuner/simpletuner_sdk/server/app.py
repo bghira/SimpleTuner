@@ -244,7 +244,12 @@ async def _autostart_training(env: str) -> None:
     """
     from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
     from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
-    from simpletuner.simpletuner_sdk.server.services.training_service import start_training_job, validate_training_config
+    from simpletuner.simpletuner_sdk.server.services.training_service import (
+        apply_local_accelerate,
+        start_training_job,
+        validate_training_config,
+    )
+    from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 
     if await get_job_repository().list_active_training_jobs(env):
         logger.info("Skipping auto-start because %s already has an active job", env)
@@ -255,6 +260,9 @@ async def _autostart_training(env: str) -> None:
     complete_config = _coerce_cli_keys(config_data)
 
     store = ConfigStore()
+    selection = store.local_gpu_selection_for_path(config_path)
+    if selection is not None:
+        apply_local_accelerate(complete_config, WebUIStateStore().load_defaults().accelerate_overrides, selection)
     validation_result = validate_training_config(store, complete_config, config_data)
     if validation_result.errors:
         error_list = ", ".join(validation_result.errors)

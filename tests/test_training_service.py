@@ -126,6 +126,7 @@ class TrainingServiceTests(unittest.TestCase):
         stored_config: Optional[Dict[str, Any]] = None,
         defaults: Optional[WebUIDefaults] = None,
         field_defaults: Optional[Dict[str, Any]] = None,
+        destination: str = "local",
     ):
         effective_defaults = defaults or WebUIDefaults(accelerate_overrides={"mode": "auto"})
         store = DummyConfigStore(stored_config)
@@ -202,7 +203,7 @@ class TrainingServiceTests(unittest.TestCase):
                 patch.object(training_service.lazy_field_registry, "get_all_fields", return_value=mock_fields)
             )
             stack.enter_context(patch.object(training_service.lazy_field_registry, "get_field", return_value=None))
-            return training_service.build_config_bundle(form_data)
+            return training_service.build_config_bundle(form_data, destination=destination)
 
     def test_validate_training_config_requires_steps_or_epochs(self) -> None:
         store = DummyStore(DummyValidation())
@@ -253,14 +254,25 @@ class TrainingServiceTests(unittest.TestCase):
         self.assertNotIn("accelerate_strategy", bundle.save_config)
         self.assertNotIn("accelerate_visible_devices", bundle.complete_config)
 
-    def test_config_num_processes_ignored_when_strategy_selected(self) -> None:
+    def test_global_count_only_overrides_local_launch(self) -> None:
         bundle = self._build_bundle({}, stored_config={"num_processes": 3})
 
         value = bundle.complete_config.get("--num_processes")
         self.assertIsNotNone(value)
         self.assertEqual(int(value), 2)
-        self.assertNotIn("num_processes", bundle.save_config)
+        self.assertEqual(bundle.save_config["num_processes"], 3)
         self.assertEqual(bundle.complete_config.get("accelerate_strategy"), "auto")
+
+    def test_environment_gpu_override_and_remote_destination(self):
+        form = {"__local_gpu_selection": '{"use_global": false, "device_ids": [1, 3]}', "--num_processes": 2}
+        defaults = WebUIDefaults(accelerate_overrides={"mode": "manual", "device_ids": [0]})
+        local = self._build_bundle(form, defaults=defaults)
+        self.assertEqual(training_service.get_gpu_requirements(local.complete_config), (2, [1, 3]))
+        self.assertNotIn("accelerate_visible_devices", local.save_config)
+        for destination in ("worker-id", "saved-group"):
+            remote = self._build_bundle(form, defaults=defaults, destination=destination)
+            self.assertEqual(training_service.get_gpu_requirements(remote.complete_config), (2, None))
+            self.assertNotIn("accelerate_strategy", remote.complete_config)
 
     def test_form_num_processes_respected_in_hardware_mode(self) -> None:
         bundle = self._build_bundle(

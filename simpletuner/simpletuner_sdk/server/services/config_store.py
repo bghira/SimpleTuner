@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, NonNegativeInt, field_validator
 
 from simpletuner.helpers.configuration.cmd_args import get_argument_parser as _get_cli_argument_parser
 from simpletuner.helpers.models.all import get_all_model_flavours as _get_all_model_flavours
@@ -105,6 +105,18 @@ _MODEL_FLAVOUR_CHOICES = _load_model_flavour_choices()
 _MODEL_FLAVOUR_SET = set(_MODEL_FLAVOUR_CHOICES)
 
 
+class LocalGPUSelection(BaseModel):
+    use_global: bool = True
+    device_ids: list[NonNegativeInt] = Field(default_factory=list)
+
+    @field_validator("device_ids")
+    @classmethod
+    def distinct_devices(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Choose each GPU only once.")
+        return value
+
+
 class ConfigMetadata(BaseModel):
     """Metadata for a configuration."""
 
@@ -120,6 +132,7 @@ class ConfigMetadata(BaseModel):
     is_template: bool = False
     parent_template: Optional[str] = None
     default_worker_ids: list[str] = Field(default_factory=list)
+    local_gpu_selection: Optional[LocalGPUSelection] = None
 
 
 class ConfigValidation(BaseModel):
@@ -244,16 +257,14 @@ class ConfigStore:
         else:
             # Get onboarding values for default config
             output_dir = "output/models"
-            accelerate_overrides: Dict[str, Any] = {}
             try:
                 state_store = WebUIStateStore()
                 defaults = state_store.load_defaults()
                 if defaults.output_dir:
                     output_dir = defaults.output_dir
-                accelerate_overrides = dict(getattr(defaults, "accelerate_overrides", {}) or {})
             except Exception:
                 # Fall back to hardcoded default if WebUI state is not available
-                accelerate_overrides = {}
+                pass
 
             # Default model config
             default_config = {
@@ -268,16 +279,6 @@ class ConfigStore:
                 "--gradient_checkpointing": True,
                 "--use_ema": False,
             }
-
-            if accelerate_overrides:
-                meta_keys = {"mode", "device_ids", "manual_count"}
-                for override_key, override_value in accelerate_overrides.items():
-                    if override_value in (None, ""):
-                        continue
-                    if isinstance(override_key, str) and override_key.strip() in meta_keys:
-                        continue
-                    cli_key = override_key if str(override_key).startswith("--") else f"--{str(override_key).lstrip('-')}"
-                    default_config[cli_key] = override_value
 
             metadata = self._create_metadata("default", "Default training configuration")
 
@@ -396,6 +397,7 @@ class ConfigStore:
         # Treat the special "default" configuration as virtual; avoid creating sidecar files
         if (
             not metadata.default_worker_ids
+            and metadata.local_gpu_selection is None
             and not self._metadata_file_path(config_path).exists()
             and config_path.suffix == ".json"
             and (config_path.stem.lower() == "default" or config_path.parent.name.lower() == "default")
@@ -1071,6 +1073,17 @@ class ConfigStore:
 
         self._cache.set(config_path, config)
 
+    def local_gpu_selection_for_path(self, path: Path) -> LocalGPUSelection | None:
+        sidecar = self._load_metadata_sidecar(path)
+        if sidecar and sidecar.get("local_gpu_selection") is not None:
+            return LocalGPUSelection.model_validate(sidecar["local_gpu_selection"])
+        return None
+
+    def save_local_gpu_selection(self, name: str, selection: LocalGPUSelection) -> None:
+        _, metadata = self.load_config(name)
+        metadata.local_gpu_selection = selection
+        self._save_metadata_sidecar(self._get_config_path(name), metadata)
+
     def save_worker_defaults(self, name: str, worker_ids: list[str]) -> None:
         _, metadata = self.load_config(name)
         metadata.default_worker_ids = worker_ids
@@ -1202,6 +1215,7 @@ class ConfigStore:
         new_metadata.tags = old_metadata.tags.copy()
         new_metadata.parent_template = old_metadata.parent_template
         new_metadata.default_worker_ids = list(old_metadata.default_worker_ids)
+        new_metadata.local_gpu_selection = old_metadata.local_gpu_selection
 
         def _translate_relative_paths(payload: Any) -> Any:
             if isinstance(payload, dict):
@@ -1514,7 +1528,10 @@ class ConfigStore:
         config, metadata = self.load_config(name)
 
         if include_metadata:
-            return {"_metadata": metadata.model_dump(exclude={"default_worker_ids"}), "config": config}
+            return {
+                "_metadata": metadata.model_dump(exclude={"default_worker_ids", "local_gpu_selection"}),
+                "config": config,
+            }
 
         return config
 
@@ -1532,7 +1549,11 @@ class ConfigStore:
         # Extract config and metadata
         if "_metadata" in data:
             metadata = ConfigMetadata(
-                **{key: value for key, value in data["_metadata"].items() if key != "default_worker_ids"}
+                **{
+                    key: value
+                    for key, value in data["_metadata"].items()
+                    if key not in {"default_worker_ids", "local_gpu_selection"}
+                }
             )
             config = data.get("config", {})
         else:

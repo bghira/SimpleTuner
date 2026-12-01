@@ -1903,14 +1903,14 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
         ConfigField(
             name="num_processes",
             arg_name="--num_processes",
-            ui_label="Processes per Node",
+            ui_label="Training GPUs (process count)",
             field_type=FieldType.NUMBER,
             tab="hardware",
             section="accelerate",
             default_value=1,
             validation_rules=[ValidationRule(ValidationRuleType.MIN, value=1, message="Must launch at least one process")],
-            help_text="Process count passed to accelerate launch when no config file is supplied.",
-            tooltip="For single-node multi-GPU starts, set this to the number of visible GPUs. Ignored when an accelerate config file is provided.",
+            help_text="On a single training host, one process runs on each selected GPU.",
+            tooltip="For a single host, choose how many GPUs should train. A worker group sets its own process count from the participating nodes. An explicit Accelerate configuration takes precedence.",
             importance=ImportanceLevel.ADVANCED,
             order=20,
         )
