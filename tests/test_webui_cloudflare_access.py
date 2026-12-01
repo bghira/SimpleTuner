@@ -1,4 +1,5 @@
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -12,18 +13,27 @@ class AccessCheckBrowserTest(WebUITestCase):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#workers")
             wait = WebDriverWait(driver, 10)
-            toggle = wait.until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, "#workers-tab-content #remote-access-settings > summary"))
-            )
+            trigger = (By.CSS_SELECTOR, "#workers-tab-content button[aria-controls='worker-remote-access']")
+            button = wait.until(EC.element_to_be_clickable(trigger))
+            dialog = driver.find_element(By.ID, "worker-remote-access")
+            self.assertFalse(dialog.is_displayed())
+            toolbar = driver.find_elements(By.CSS_SELECTOR, "#workers-tab-content .admin-header button")
+            self.assertEqual([b.text for b in toolbar if b.is_displayed()][:2], ["Remote access", "Add Worker"])
             self.dismiss_onboarding(driver)
-            toggle.click()
-            self.assertTrue(driver.find_element(By.ID, "remote-access-hostname").is_displayed())
-            driver.find_element(By.LINK_TEXT, "Manage Users").click()
-            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#admin-tab-content")))
+            button.click()
+            self.assertTrue(driver.execute_script("return arguments[0].matches(':modal')", dialog))
+            self.assertTrue(dialog.find_element(By.ID, "remote-access-hostname").is_displayed())
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertEqual(driver.switch_to.active_element, button)
+            button.click()
+            dialog.find_element(By.CSS_SELECTOR, "[aria-label='Close remote access']").click()
+            wait.until(EC.invisibility_of_element(dialog))
+            button.click()
+            dialog.find_element(By.LINK_TEXT, "Manage Users").click()
+            wait.until(EC.presence_of_element_located((By.ID, "admin-tab-content")))
             driver.back()
-            toggle = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#remote-access-settings > summary")))
-            if not driver.find_element(By.ID, "remote-access-settings").get_property("open"):
-                toggle.click()
+            wait.until(EC.element_to_be_clickable(trigger)).click()
             driver.execute_script(
                 """
                 const original=window.fetch.bind(window);
@@ -40,7 +50,7 @@ class AccessCheckBrowserTest(WebUITestCase):
             """
             )
             driver.execute_async_script("Alpine.store('cloudAuth').loadAuthStatus().then(arguments[0])")
-            details = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#remote-access-settings details")))
+            details = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#worker-remote-access details")))
             for selector in ("summary", "button"):
                 elem = details.find_element(By.CSS_SELECTOR, selector)
                 driver.execute_script("arguments[0].scrollIntoView({block:'center'})", elem)

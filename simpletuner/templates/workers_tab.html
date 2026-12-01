@@ -16,7 +16,23 @@
                 <h4 class="mb-1"><i class="fas fa-server me-2"></i>GPU Workers</h4>
                 <p class="text-muted small mb-0">Manage distributed GPU workers for training jobs</p>
             </div>
-            <div class="d-flex gap-2 align-items-center">
+            <div class="d-flex gap-2 align-items-center flex-wrap">
+                <div x-data="remoteAccessSettings()" x-show="visible" x-cloak>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
+                            aria-controls="worker-remote-access" @click="$refs.panel.showModal()">
+                        <i class="fas fa-globe me-1" aria-hidden="true"></i>Remote access
+                    </button>
+                    <dialog id="worker-remote-access" x-ref="panel" aria-labelledby="worker-remote-access-title"
+                            class="worker-config-dialog border border-secondary rounded bg-dark text-light p-3">
+                        <header class="d-flex align-items-center gap-2">
+                            <h2 id="worker-remote-access-title" class="h5 mb-0">Remote access</h2>
+                            <span class="badge bg-secondary text-capitalize" role="status" x-text="status.phase"></span>
+                            <button type="button" class="btn-close btn-close-white ms-auto" aria-label="Close remote access"
+                                    @click="$refs.panel.close()" autofocus></button>
+                        </header>
+                        {% include "components/remote_access.html" %}
+                    </dialog>
+                </div>
                 <button class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
                     <i class="fas fa-plus me-1"></i>Add Worker
                 </button>
@@ -29,8 +45,6 @@
             </div>
         </div>
     </div>
-
-    {% with workers_view=true %}{% include "components/remote_access.html" %}{% endwith %}
 
     <!-- Stats Summary -->
     <div class="row g-3 mb-4">

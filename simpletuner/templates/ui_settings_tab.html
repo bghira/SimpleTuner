@@ -976,7 +976,14 @@ if (!window.uiSettingsTabComponent) {
                     </div>
                 </div>
 
-                {% include "components/remote_access.html" %}
+                <div class="col-xl-6" x-data="remoteAccessSettings()" x-show="visible" x-cloak>
+                    <details x-ref="panel" class="preference-card" id="remote-access-settings" open>
+                        <summary class="fw-semibold">Cloudflare Remote Access
+                            <span class="ms-2 badge bg-secondary text-capitalize" role="status" x-text="status.phase"></span>
+                        </summary>
+                        {% include "components/remote_access.html" %}
+                    </details>
+                </div>
 
                 <div class="col-xl-6">
                     <div class="preference-card">
