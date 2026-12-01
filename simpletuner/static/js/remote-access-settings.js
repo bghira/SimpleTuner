@@ -4,7 +4,7 @@ window.remoteAccessSettings = function() {
         init() {
             this.refresh(true);
             this.timer = setInterval(() => {
-                if (this.visible && this.$refs.panel.open) this.refresh(false);
+                if (this.visible && this.$refs.panel.getClientRects().length) this.refresh(false);
             }, 5000);
         },
         destroy() { clearInterval(this.timer); },
