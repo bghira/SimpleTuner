@@ -43,6 +43,24 @@ else:
     logger.setLevel("ERROR")
 
 
+def _shard_cache_capacity(dataset_id: str, configured: float) -> float:
+    name = "SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB"
+    overrides = os.environ.get(name)
+    if overrides is None:
+        return configured
+    message = f"{name} must be a JSON object mapping dataset IDs to positive finite GiB values."
+    try:
+        capacities = json.loads(overrides, parse_int=float)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(message) from exc
+    if not isinstance(capacities, dict) or any(
+        not dataset or type(capacity) is not float or not 0 < capacity < float("inf")
+        for dataset, capacity in capacities.items()
+    ):
+        raise ValueError(message)
+    return capacities.get(dataset_id, configured)
+
+
 def _webshart_hub_repo(source: str) -> str:
     repo = source.removeprefix("https://huggingface.co/datasets/").rstrip("/")
     if "://" in repo or source.startswith(("/", "./", "../", "~")):
@@ -393,9 +411,12 @@ class WebshartDataBackend(BaseDataBackend):
         self.metadata_cache_dir = (
             str(metadata_cache_dir) if metadata_cache_dir else str(Path(self.cache_dir) / "metadata_cache")
         )
-        self.shard_cache_gb = float(shard_cache_gb)
-        if self.shard_cache_gb < 0:
-            raise ValueError("shard_cache_gb must be non-negative; use 0 to disable whole-shard caching.")
+        self._configured_shard_cache_gb = float(shard_cache_gb)
+        if not 0 <= self._configured_shard_cache_gb < float("inf"):
+            raise ValueError("shard_cache_gb must be finite and non-negative; use 0 to disable whole-shard caching.")
+        self.shard_cache_gb = _shard_cache_capacity(id, self._configured_shard_cache_gb)
+        if self.shard_cache_gb != self._configured_shard_cache_gb:
+            logger.info("(id=%s) Using a runtime shard cache capacity of %g GiB.", id, self.shard_cache_gb)
         self.shard_cache_dir = str(shard_cache_dir) if shard_cache_dir else str(Path(self.cache_dir) / "shard_cache")
         if self.shard_cache_gb == 0:
             self.shard_cache_dir = None
@@ -1140,7 +1161,7 @@ class WebshartDataBackend(BaseDataBackend):
             "cache_dir": self.cache_dir,
             "metadata_cache_dir": self.metadata_cache_dir,
             "shard_cache_dir": self.shard_cache_dir,
-            "shard_cache_gb": self.shard_cache_gb,
+            "shard_cache_gb": self._configured_shard_cache_gb,
             "repacked_cache_gb": self.repacked_cache_gb,
             "parallel_downloads": self.parallel_downloads,
             "buffer_size": self.buffer_size,

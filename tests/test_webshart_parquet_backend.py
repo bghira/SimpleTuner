@@ -1476,6 +1476,32 @@ class TestWebshartParquetBackend(unittest.TestCase):
             self.assertEqual(read.call_count, 1)
             self.assertNotIn("image", read.call_args.kwargs["fields"])
 
+    def test_runtime_shard_cache_capacity_preserves_configured_value(self):
+        representation = self.backend.get_instance_representation()
+        representation["shard_cache_gb"] = 48
+        dataset_id = representation["id"]
+        with patch.dict("os.environ", {"SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB": json.dumps({dataset_id: 96})}):
+            backend = WebshartDataBackend.from_instance_representation(representation)
+            self.assertEqual(backend.shard_cache_gb, 96)
+            self.assertEqual(backend.get_instance_representation(), representation)
+            with patch.object(backend.webshart, "discover_dataset") as discover:
+                backend._open_source()
+            self.assertEqual(discover.return_value.enable_shard_cache.call_args.kwargs["cache_limit_gb"], 96)
+            other = WebshartDataBackend.from_instance_representation({**representation, "id": "other"})
+            self.assertEqual(other.shard_cache_gb, 48)
+
+        reopened = WebshartDataBackend.from_instance_representation(representation)
+        self.assertEqual(reopened.shard_cache_gb, 48)
+
+    def test_invalid_runtime_shard_cache_capacity_fails_explicitly(self):
+        for value in ("[]", "{", '{"images": true}', '{"images": 0}', '{"images": -1}', '{"images": 1e999}'):
+            with (
+                self.subTest(value=value),
+                patch.dict("os.environ", {"SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB": value}),
+                self.assertRaisesRegex(ValueError, "positive finite GiB"),
+            ):
+                WebshartDataBackend.from_instance_representation(self.backend.get_instance_representation())
+
     def test_roundtrip_preserves_format_and_omits_credentials(self):
         value = self.backend.get_instance_representation()
         self.assertEqual(value["format"], "parquet")
