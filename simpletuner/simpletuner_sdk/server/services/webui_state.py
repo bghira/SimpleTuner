@@ -281,6 +281,12 @@ class WebUIStateStore:
         webui_dir.mkdir(parents=True, exist_ok=True)
         return webui_dir
 
+    def load_remote_access(self) -> dict:
+        return self._read_json("remote_access")
+
+    def save_remote_access(self, config: dict) -> None:
+        self._write_json("remote_access", config)
+
     def _category_path(self, category: str) -> Path:
         safe_name = category.replace("/", "_")
         return self.base_dir / f"{safe_name}.json"

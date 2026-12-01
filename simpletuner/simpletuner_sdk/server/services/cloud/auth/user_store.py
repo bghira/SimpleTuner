@@ -484,6 +484,9 @@ class UserStore:
         """
         return await self._sessions.get_expired_session_user_id(session_id)
 
+    async def delete_user_sessions(self, user_id: int) -> int:
+        return await self._sessions.delete_user_sessions(user_id)
+
     async def delete_session(self, session_id: str) -> bool:
         """Delete a session."""
         return await self._sessions.delete(session_id)

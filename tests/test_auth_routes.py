@@ -187,6 +187,27 @@ class TestFirstAdminRaceCondition(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.status_code, 409)
         self.assertIn("Setup already completed", ctx.exception.detail)
 
+    async def test_first_admin_preserves_placeholder_ownership(self):
+        from simpletuner.simpletuner_sdk.server.routes.auth import FirstRunSetupRequest, create_first_admin
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth import UserStore
+
+        store = UserStore()
+        local = await store.create_user(
+            email="local@localhost", username="local", password="local", is_admin=True, level_names=["admin"]
+        )
+        session = await store.create_session(local.id)
+        request = MagicMock()
+        request.client.host = "127.0.0.1"
+        request.headers = {}
+        result = await create_first_admin(
+            request,
+            MagicMock(),
+            FirstRunSetupRequest(email="owner@example.com", username="operator", password="test-password"),
+        )
+        self.assertEqual(result.user["id"], local.id)
+        self.assertIsNone(await store.get_session_user(session))
+        self.assertIsNotNone(await store.authenticate_local("operator", "test-password"))
+
     async def test_first_admin_success(self) -> None:
         """Test successful first admin creation when no users exist."""
         from simpletuner.simpletuner_sdk.server.routes.auth import FirstRunSetupRequest, create_first_admin

@@ -269,6 +269,11 @@ def cmd_server(args) -> int:
 
         app = create_app(mode=server_mode, ssl_no_verify=ssl_no_verify)
 
+        origin_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+        if ":" in origin_host:
+            origin_host = f"[{origin_host}]"
+        app.state.remote_access_origin = f"{'https' if ssl_config else 'http'}://{origin_host}:{port}"
+
         uvicorn_config = {
             "app": app,
             "host": host,

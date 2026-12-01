@@ -7341,6 +7341,63 @@ class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_dataset_wizard_path_filter_controls_queue_filter_func", scenario)
 
 
+class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_select_zone_and_connect(self):
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.wait_for_tab("basic")
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const status = {phase:'disabled', installed:true, enabled:false, hostname:''};
+                window.fetch = async (url, opts = {}) => {
+                    if (url === '/api/users/meta/auth-status') return Response.json({in_use:true});
+                    if (url === '/api/system/remote-access/inspect') {
+                        const zone = JSON.parse(opts.body).zone;
+                        return Response.json({zones:['example.org','example.net'],selected:zone,read_access:{}});
+                    }
+                    if (url === '/api/system/remote-access') {
+                        if (opts.method === 'PUT') {
+                            const data = JSON.parse(opts.body);
+                            window.submittedTunnel = data;
+                            Object.assign(status, {enabled:data.enabled,hostname:data.hostname,phase:data.enabled?'connected':'disabled'});
+                        }
+                        return Response.json(status);
+                    }
+                    return original(url,opts);
+                };
+            """
+            )
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='ui_settings']").click()
+            page.wait_for_tab("ui_settings")
+            wait = WebDriverWait(driver, 10)
+            card = wait.until(EC.visibility_of_element_located((By.ID, "remote-access-settings")))
+            card.find_element(By.ID, "remote-access-token").send_keys("fixture")
+            button = card.find_element(By.XPATH, ".//button[contains(., 'Find zones')]")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
+            button.click()
+            select = wait.until(EC.visibility_of_element_located((By.ID, "remote-access-zone")))
+            Select(select).select_by_visible_text("example.net")
+            wait.until(
+                lambda d: card.find_element(By.ID, "remote-access-hostname").get_attribute("value") == "training.example.net"
+            )
+            button = card.find_element(By.XPATH, ".//button[contains(., 'Connect tunnel')]")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
+            button.click()
+            wait.until(lambda d: d.execute_script("return window.submittedTunnel?.enabled"))
+            self.assertEqual(card.find_element(By.ID, "remote-access-token").get_attribute("value"), "")
+            button = card.find_element(By.XPATH, ".//button[contains(., 'Disconnect tunnel')]")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
+            button.click()
+            wait.until(lambda d: d.execute_script("return window.submittedTunnel.enabled === false"))
+
+        self.for_each_browser("remote_access_wizard", scenario)
+
+
 class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
     """Ensure the Cloud tab default matches UI Settings."""
 

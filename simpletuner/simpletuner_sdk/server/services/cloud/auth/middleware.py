@@ -252,8 +252,9 @@ class AuthMiddleware:
         client_ip = self._get_client_ip(request)
 
         # Check for internal network bypass
+        explicit = request.scope.get("remote_access_auth_required", False)
         enterprise = _get_enterprise_config()
-        if enterprise and enterprise.should_bypass_auth(client_ip, request.url.path):
+        if not explicit and enterprise and enterprise.should_bypass_auth(client_ip, request.url.path):
             logger.debug("Auth bypassed for internal network: %s (path: %s)", client_ip, request.url.path)
             return AuthContext(
                 is_authenticated=True,
@@ -333,7 +334,7 @@ class AuthMiddleware:
                     logger.debug("Invalid or expired session")
 
         # Check for single-user mode (local development without auth setup)
-        local_admin = await self._ensure_single_user_mode()
+        local_admin = None if explicit else await self._ensure_single_user_mode()
         if local_admin:
             logger.debug("Authenticated via single-user mode as: %s", local_admin.username)
             return AuthContext(
@@ -393,6 +394,8 @@ async def get_auth_context(request: Request) -> AuthContext:
                 return {"user": auth.username}
             return {"user": "anonymous"}
     """
+    if "remote_access_auth" in request.scope:
+        return request.scope["remote_access_auth"]
     middleware = get_auth_middleware()
     return await middleware(request)
 
@@ -438,6 +441,8 @@ async def get_auth_context_ws(websocket: WebSocket) -> AuthContext:
 
     Checks session cookie and API key from WebSocket headers.
     """
+    if "remote_access_auth" in websocket.scope:
+        return websocket.scope["remote_access_auth"]
     middleware = get_auth_middleware()
 
     # Get client IP
@@ -445,7 +450,8 @@ async def get_auth_context_ws(websocket: WebSocket) -> AuthContext:
 
     # Check for internal network bypass
     enterprise = _get_enterprise_config()
-    if enterprise and enterprise.should_bypass_auth(client_ip, websocket.url.path):
+    explicit = websocket.scope.get("remote_access_auth_required", False)
+    if not explicit and enterprise and enterprise.should_bypass_auth(client_ip, websocket.url.path):
         logger.debug("Auth bypassed for internal network (WebSocket): %s", client_ip)
         return AuthContext(
             is_authenticated=True,
@@ -481,7 +487,7 @@ async def get_auth_context_ws(websocket: WebSocket) -> AuthContext:
             )
 
     # Check for single-user mode
-    local_admin = await middleware._ensure_single_user_mode()
+    local_admin = None if explicit else await middleware._ensure_single_user_mode()
     if local_admin:
         logger.debug("WebSocket authenticated via single-user mode")
         return AuthContext(
