@@ -1,8 +1,7 @@
-"""Read the worker inventory and log tails shared with the Training Events dock."""
+"""Read worker log tails for the Training Events dock."""
 
 from datetime import datetime, timedelta, timezone
 
-from ..models.worker import WorkerStatus
 from .cloud.auth.models import User
 from .cloud.job_logs import worker_log_lines
 from .cloud.storage.job_repository import get_job_repository
@@ -14,21 +13,13 @@ class WorkerEventFeed:
 
     def __init__(self, user: User):
         self._user = user
-        self._workers: dict[str, str] | None = None
         self._tails: dict[tuple[str, str], tuple[str, list[str]]] = {}
 
     async def poll(self) -> dict | None:
         jobs = get_job_repository()
         repository = get_worker_repository()
         user_scope = None if self._user.has_permission("job.view.all") else self._user.id
-        worker_scope = None if self._user.has_permission("admin.workers") else self._user.id
-        inventory = await repository.list_workers(user_id=worker_scope, limit=-1)
-        names = {worker.worker_id: worker.name for worker in inventory}
-        workers = {
-            worker.worker_id: worker.name
-            for worker in inventory
-            if worker.status in {WorkerStatus.IDLE, WorkerStatus.BUSY, WorkerStatus.DRAINING}
-        }
+        names = {}
 
         since = datetime.now(timezone.utc) - timedelta(minutes=2)
         tails = await jobs.list_worker_log_tails(user_scope, since)
@@ -51,11 +42,10 @@ class WorkerEventFeed:
             logs.append({"job_id": job_id, "worker_id": worker_id, "worker_name": names[worker_id], "lines": lines})
 
         self._tails = snapshots
-        if self._workers == workers and not logs:
+        if not logs:
             return None
-        self._workers = workers
         return {
             "type": "training.worker_logs",
-            "workers": [{"id": worker_id, "name": name} for worker_id, name in workers.items()],
+            "workers": [{"id": worker_id, "name": name} for worker_id, name in names.items()],
             "logs": logs,
         }
