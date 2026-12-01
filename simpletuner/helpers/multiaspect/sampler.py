@@ -21,6 +21,7 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.utils.pathing import canonicalize_data_uri
 
 logger = logging.getLogger(__name__)
+logger.setLevel(os.environ.get("SIMPLETUNER_LOG_LEVEL", "NOTSET"))
 
 pil_logger = logging.getLogger("PIL.Image")
 pil_logger.setLevel(logging.WARNING)
@@ -253,6 +254,8 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 decoded = perf_counter()
             view = DatasetReadView(state["view"], spec.epoch, spec.seed, partition)
             records = self._validate_and_yield_images_from_samples(refs, bucket, rng=rng, view=view)
+            if trace:
+                metadata_read = perf_counter()
             if images is not None:
                 for record in records:
                     record["decoded_training_image"] = images[record["image_path"]]
@@ -263,15 +266,25 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             records[0]["caption_dropout_seed"] = rng.getrandbits(64)
             ready = tuple(self.connect_s2v_samples(self.connect_conditioning_samples(records, rng=rng, view=view)))
             if trace:
+                elapsed = perf_counter()
+                prefill = getattr(cursor, "prefill", None)
+                lease_seconds = getattr(prefill, "foreground_lease_seconds", None)
+                data_backend = getattr(self.dataset_runtime, "data_backend", None)
+                shard_of = getattr(data_backend, "shard_of", None)
                 logger.debug(
-                    "%s Native batch %s position=%d partition=%s selection=%.3fs image_reads=%.3fs records=%.3fs",
+                    "%s Native batch %s position=%d partition=%s bucket=%s shards=%s "
+                    "selection=%.3fs foreground_leases=%s image_reads=%.3fs records=%.3fs conditioning=%.3fs",
                     rank_info(),
                     self.id,
                     cursor.position,
                     partition,
+                    bucket,
+                    len(set(map(shard_of, refs))) if callable(shard_of) else "-",
                     selected - start,
+                    f"{lease_seconds:.3f}s" if isinstance(lease_seconds, (int, float)) else "-",
                     decoded - selected,
-                    perf_counter() - decoded,
+                    metadata_read - decoded,
+                    elapsed - metadata_read,
                 )
             yield ready
 

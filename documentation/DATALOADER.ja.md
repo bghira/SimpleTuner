@@ -1451,6 +1451,7 @@ Webshart データセットは `webshart` パッケージで WebDataset 形式�
 - 画像をフラットなバイナリ列に格納した Hub の Parquet では、`webshart.repacked_cache_gb` で追加のディスク容量（GiB）を指定できます。Webshart は小さなページに再編したコピーを検証し、シャードキャッシュの `.repacked` に保存します。既定値は 0（無効）です。シャードキャッシュ、対応版の Webshart、PyArrow が必要です。キャッシュにない場合は元の Hub リビジョンから読み取れます。
 - アスペクト比別の順次先読みはサンプラーの順序に従い、`shard_cache_gb` のディスク容量の範囲で、現在のウィンドウと既定では次の1ウィンドウを対象にします。共有キャッシュごとに 1 つのワーカーが最大 `parallel_downloads` 件を並列でダウンロードします。学習再開時は復元したウィンドウから開始し、読み終えたシャードをキャッシュから削除できるようにします。 再開時にバックグラウンドの同時ダウンロード数だけを調整するには、`SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` を設定します。 ディスク容量とは別に先読み量を制限するには `SIMPLETUNER_WEBSHART_PREFILL_GIB` を設定します（`sequential_prefill(max_bytes=...)` に対応した Webshart が必要です）。現在のウィンドウがディスクキャッシュに収まる場合は先読みされます。`0` にすると現在のウィンドウだけを先読みします。
 - ワーカー上で Webshart データセットごとのディスク容量を調整するには、`SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB` に `{"photos": 96}` のような JSON オブジェクトを設定します。各値はデータセット ID ごとの GiB 単位の正の上限です。ワーカーの起動時に適用され、データセット設定とサンプラーのチェックポイントは保持されます。
+- DEBUG ログでは、ネイティブバッチのアスペクト比バケット、物理シャード数、バッチ選択、画像の読み込み、レコードの組み立て、条件入力の準備にかかった時間を確認できます。アスペクト比別の先読みが有効な場合、フォアグラウンドでシャードを確保する時間は選択時間に含まれ、個別にも表示されます。この時間にはローカルキャッシュへのアクセスが含まれることがあります。
 - `webshart.metadata_cache_dir` はシャードカタログとキャプチャマニフェストのインデックスを保存します。デフォルトは `webshart.cache_dir` 配下の `metadata_cache` です。
 - `webshart.shard_cache_dir` はダウンロード済みのシャードを保存します。デフォルトは `webshart.cache_dir` 配下の `shard_cache` です。
 - キャッシュパスに `{global_rank}` を含めると、学習プロセスごとに別のディレクトリを使用します（単一プロセスではランク `0`）。準備済みのメタデータを共有するには、`webshart.shard_cache_dir` だけに `{env:CACHE_ROOT}/shards_{global_rank}` のようなパスを指定します。`shard_cache_gb` の上限はシャードディレクトリごとに適用されます。

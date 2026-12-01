@@ -1,4 +1,5 @@
 import json
+import logging
 import shutil
 import sqlite3
 import unittest
@@ -488,6 +489,9 @@ class TestWebshartParquetBackend(unittest.TestCase):
         from simpletuner.helpers.training.state_tracker import StateTracker
         from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
 
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.NOTSET)
+
         # Two ranks, one unreadable local batch, then a whole unreadable window.
         good = self.rows[0]
         bad = {**good, "captions": "broken", "image": {"bytes": b"broken", "path": None}}
@@ -542,7 +546,11 @@ class TestWebshartParquetBackend(unittest.TestCase):
                     ):
                         batches = sampler._iterate_native()
                         if not positions or rank == 1:
-                            first = next(batches)
+                            with self.assertLogs("simpletuner.helpers.multiaspect.sampler", level="DEBUG") as logs:
+                                first = next(batches)
+                            self.assertRegex(logs.output[0], r"Native batch capture .* bucket=\S+ shards=\d+")
+                            self.assertIn("foreground_leases=", logs.output[0])
+                            self.assertIn("conditioning=", logs.output[0])
                             self.assertEqual([record["instance_prompt_text"] for record in first], ["first", "last"])
                             self.assertTrue(all(record["decoded_training_image"].size == (16, 8) for record in first))
                             positions.append(first[0]["dataset_continuation"])

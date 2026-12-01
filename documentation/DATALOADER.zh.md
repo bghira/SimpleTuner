@@ -1449,6 +1449,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - 对于以扁平二进制列存储图像的 Hub Parquet 分片，可用 `webshart.repacked_cache_gb` 指定额外的磁盘预算（GiB）。Webshart 会验证小数据页副本并将其保存在分片缓存的 `.repacked` 目录中。默认值为 0（关闭）。需启用源分片缓存，并安装支持此功能的 Webshart 和 PyArrow。缓存未命中时仍可从原 Hub 修订版本读取。
 - 按宽高比分桶顺序预取时，预取器按采样器的顺序读取当前窗口，默认再预取一个窗口，并遵守 `shard_cache_gb` 的磁盘容量限制。每个共享缓存由一个工作进程负责，最多同时执行 `parallel_downloads` 个下载。恢复训练时从已保存的窗口开始，已用完的分片可被缓存淘汰。 恢复训练时，可以用 `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` 单独调整后台并发下载数。 设置 `SIMPLETUNER_WEBSHART_PREFILL_GIB` 可单独限制预取量（需要支持 `sequential_prefill(max_bytes=...)` 的 Webshart）。只要当前窗口能放入磁盘缓存，就仍会预取。设为 `0` 时仅预取当前窗口。
 - 若要调整工作节点上各 Webshart 数据集的磁盘容量，请将 `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB` 设置为类似 `{"photos": 96}` 的 JSON 对象。键为数据集 ID，值为以 GiB 为单位的正数上限。此设置在工作节点启动时生效，并保留数据集配置与采样器检查点。
+- DEBUG 日志会记录原生批次的宽高比分桶、物理分片数，以及批次选择、图像读取、记录组装和条件输入准备的耗时。启用按宽高比预取时，前台获取分片租约的时间计入选择耗时，并单独记录。该时间可能包含本地缓存访问。
 - `webshart.metadata_cache_dir` 存放分片目录和采集清单索引。默认位于 `webshart.cache_dir` 下的 `metadata_cache`。
 - `webshart.shard_cache_dir` 存放已下载的分片。默认位于 `webshart.cache_dir` 下的 `shard_cache`。
 - 在缓存路径中使用 `{global_rank}` 可为每个训练进程分配独立目录（单进程时为 `0`）。如需共享已准备好的元数据，只需将 `webshart.shard_cache_dir` 设为 `{env:CACHE_ROOT}/shards_{global_rank}` 这样的路径。`shard_cache_gb` 限制分别应用于每个分片目录。

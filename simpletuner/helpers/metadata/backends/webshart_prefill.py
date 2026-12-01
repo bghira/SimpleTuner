@@ -1,11 +1,16 @@
 """Keep Webshart leases for the shards an aspect-bucket schedule consumes next."""
 
 import logging
+import os
 from bisect import bisect_right
 from concurrent.futures import Future, ThreadPoolExecutor
 from itertools import chain
+from time import perf_counter
 
 from filelock import FileLock, Timeout
+
+logger = logging.getLogger(__name__)
+logger.setLevel(os.environ.get("SIMPLETUNER_LOG_LEVEL", "NOTSET"))
 
 
 class BatchShardSchedule:
@@ -68,6 +73,7 @@ class AspectBatchPrefill:
         self.leases = {}
         self.slot = None
         self.selected = set()
+        self.foreground_lease_seconds = None
 
     def _owns_cache_lock(self):
         if not self.lock.is_locked:
@@ -152,7 +158,7 @@ class AspectBatchPrefill:
                 used += size
                 selected[shard] = None
             if initial and self.lock.is_locked:
-                logging.getLogger(__name__).info(
+                logger.info(
                     "Prefilling %d scheduled Webshart shards from batch %d (%d of %d bytes).",
                     len(selected),
                     step,
@@ -163,6 +169,7 @@ class AspectBatchPrefill:
             if self.lock.is_locked:
                 self._schedule(selected)
 
+        started = perf_counter() if logger.isEnabledFor(logging.DEBUG) else None
         local = dict.fromkeys(shard for shard in local_shards if shard in self.selected)
         for shard in self.leases.keys() - local:
             del self.leases[shard]
@@ -176,6 +183,7 @@ class AspectBatchPrefill:
                     future.set_result(lease)
                     self.futures[shard] = future
                 self.leases[shard] = future.result() if future is not None else self.transport.acquire(shard)
+        self.foreground_lease_seconds = None if started is None else perf_counter() - started
 
     def close(self):
         self.pool.shutdown(wait=True, cancel_futures=True)
