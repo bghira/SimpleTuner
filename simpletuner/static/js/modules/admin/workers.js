@@ -152,6 +152,42 @@ window.adminWorkerMethods = {
         }
     },
 
+    canConfigureWorker(worker) {
+        return worker.worker_type !== 'peer' &&
+            !(worker.worker_type === 'ephemeral' && worker.provider === 'kubeflow' && worker.current_job_id);
+    },
+
+    showConfigureWorkerModal(worker) {
+        this.workerConfig = { worker, address: worker.distributed_address_override || '', saving: false, error: '' };
+        this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
+    },
+
+    async saveWorkerConfiguration() {
+        const form = this.workerConfig;
+        if (!form || form.saving) return;
+        form.saving = true;
+        form.error = '';
+        try {
+            const response = await fetch('/api/admin/workers/' + encodeURIComponent(form.worker.worker_id), {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ distributed_address_override: form.address.trim() || null }),
+            });
+            if (!response.ok) {
+                const data = await response.json();
+                form.error = window.UIHelpers.extractErrorMessage(data, 'Could not save worker configuration.');
+                return;
+            }
+            this.$refs.workerConfigDialog.close();
+            window.showToast?.('Worker configuration saved', 'success');
+            await this.loadWorkers();
+        } catch (error) {
+            form.error = 'Could not save worker configuration. Check your connection and try again.';
+        } finally {
+            form.saving = false;
+        }
+    },
+
     async drainWorker(worker) {
         if (!confirm(`Drain worker ${worker.name}? It will finish the current job and stop accepting new ones.`)) {
             return;
@@ -300,6 +336,7 @@ window.workersPageComponent = function() {
         error: null,
 
         // Modal state
+        workerConfig: null,
         workerFormOpen: false,
         workerForm: { name: '', worker_type: 'persistent', labels_str: '' },
         workerTokenModalOpen: false,

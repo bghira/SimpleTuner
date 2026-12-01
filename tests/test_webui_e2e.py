@@ -142,6 +142,73 @@ class _TrainingWorkerFixture:
             asyncio.run(JobRepository(cloud_dir / "jobs.db").add(job))
 
 
+class ConfigureWorkerTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_change_and_clear_rendezvous_address(self):
+        name = "Rendezvous test worker"
+        reported = "agent.internal"
+        override = "training.internal"
+        worker_url = f"{self.base_url}/api/admin/workers"
+        response = requests.post(worker_url, json={"name": name}, timeout=10)
+        response.raise_for_status()
+        worker = response.json()
+        self.addCleanup(requests.delete, f"{worker_url}/{worker['worker_id']}", timeout=10)
+        requests.post(
+            f"{self.base_url}/api/workers/register",
+            headers={"X-Worker-Token": worker["token"]},
+            json={
+                "name": name,
+                "persistent": True,
+                "gpu_info": {"name": "H200", "count": 8, "accelerator": "cuda", "distributed_address": reported},
+            },
+            timeout=10,
+        ).raise_for_status()
+
+        def launch_address():
+            response = requests.get(f"{self.base_url}/api/training/launch-workers?include_offline=true", timeout=10)
+            response.raise_for_status()
+            return next(host["address"] for host in response.json() if host["id"] == worker["worker_id"])
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            dialog_locator = (By.CSS_SELECTOR, 'dialog[aria-label="Configure Worker"]')
+            gear = (By.XPATH, f"//tr[td/div[text()='{name}']]//button[@title='Configure Worker']")
+
+            def open_settings():
+                button = wait.until(EC.element_to_be_clickable(gear))
+                self.dismiss_onboarding(driver)
+                button.click()
+                dialog = wait.until(EC.visibility_of_element_located(dialog_locator))
+                self.assertIn(reported, dialog.text)
+                return dialog, dialog.find_element(By.NAME, "distributed_address_override")
+
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            dialog, address = open_settings()
+            self.assertEqual(address.get_property("value"), "")
+            address.send_keys(override)
+            dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
+            wait.until(EC.invisibility_of_element_located(dialog_locator))
+            self.assertEqual(launch_address(), override)
+
+            driver.refresh()
+            dialog, address = open_settings()
+            self.assertEqual(address.get_property("value"), override)
+            address.send_keys(Keys.END, Keys.BACKSPACE * len(override))
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
+            wait.until(EC.invisibility_of_element_located(dialog_locator))
+            self.assertEqual(launch_address(), override)
+
+            dialog, address = open_settings()
+            self.assertEqual(address.get_property("value"), override)
+            address.send_keys(Keys.END, Keys.BACKSPACE * len(override))
+            dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
+            wait.until(EC.invisibility_of_element_located(dialog_locator))
+            self.assertEqual(launch_address(), reported)
+
+        self.for_each_browser("configure_worker", scenario)
+
+
 class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
@@ -1178,6 +1245,12 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     )
                     streams[-1].raise_for_status()
                 body = {"worker_ids": ["worker-" + host for host in hosts], "port": 29500}
+                override = "2001:db8::1"
+                requests.patch(
+                    f"{self.base_url}/api/admin/workers/{body['worker_ids'][0]}",
+                    json={"distributed_address_override": override},
+                    timeout=5,
+                ).raise_for_status()
                 response = requests.post(f"{self.base_url}/api/training/worker-group-checks", json=body, timeout=5)
                 self.assertEqual(response.status_code, 409)
                 for host in hosts:
@@ -1214,6 +1287,12 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     box.click()
                 check_button = panel.find_element(By.XPATH, ".//button[normalize-space()='Test group']")
                 wait.until(
+                    EC.text_to_be_present_in_element(
+                        (By.XPATH, "//dt[normalize-space()='Rank 0 rendezvous']/following-sibling::dd[1]"),
+                        f"[{override}]:29500",
+                    )
+                )
+                wait.until(
                     lambda d: d.execute_script(
                         "const el=arguments[0]; el.scrollIntoView({block:'center', behavior:'instant'}); "
                         "const r=el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));",
@@ -1227,6 +1306,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     )
                     self.assertTrue(event["group_check"])
                     self.assertEqual(event["distributed"]["node_rank"], rank)
+                    self.assertEqual(event["distributed"]["master_addr"], override)
                     requests.post(
                         f"{self.base_url}/api/workers/job/{event['job_id']}/status",
                         headers={"X-Worker-Token": host + "-token"},

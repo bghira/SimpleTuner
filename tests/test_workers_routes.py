@@ -1201,6 +1201,68 @@ class AdminCreateWorkerTestCase(APITestCase, unittest.TestCase):
             self.assertEqual(response.status_code, 422)
 
 
+class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth import get_optional_user
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+
+        self.enterContext(patch.dict(BaseSQLiteStore._instances, clear=True))
+        self.repo = WorkerRepository(self.tmp_path / "workers.db")
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=self.repo
+            )
+        )
+        self.client = self.enterContext(create_router_client(router, admin_router))
+        self.user = User(id=1, email="admin@example.com", username="admin", is_active=True, is_admin=True)
+        self.client.app.dependency_overrides[get_optional_user] = lambda: self.user
+        self.worker = Worker("node", "Node", WorkerType.PERSISTENT, WorkerStatus.IDLE, hash_token("node-token"), 1)
+        run_async(self.repo.create_worker(self.worker))
+        self.url = "/api/admin/workers/node"
+
+    def test_override_persists_on_agent_registration_and_clears_to_latest_report(self):
+        def register(address):
+            response = self.client.post(
+                "/api/workers/register",
+                headers={"X-Worker-Token": "node-token"},
+                json={"name": "node", "persistent": True, "gpu_info": {"distributed_address": address}},
+            )
+            self.assertEqual(response.status_code, 200)
+
+        register("node-old")
+        for address in ("node-1.cluster.internal", "192.0.2.1", "2001:db8::1"):
+            with self.subTest(address=address):
+                result = self.client.patch(self.url, json={"distributed_address_override": address})
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(run_async(self.repo.get_worker("node")).distributed_address, address)
+
+        register("node-new")
+        item = self.client.get("/api/admin/workers").json()["workers"][0]
+        self.assertEqual(item["distributed_address_override"], "2001:db8::1")
+        self.assertEqual(item["gpu_info"]["distributed_address"], "node-new")
+        self.assertEqual(self.client.patch(self.url, json={"distributed_address_override": None}).status_code, 200)
+        self.assertEqual(run_async(self.repo.get_worker("node")).distributed_address, "node-new")
+
+    def test_invalid_address_permissions_and_unavailable_worker(self):
+        for value in ("https://node", "node:1234", "node/path", "999.0.0.1", "a..b"):
+            with self.subTest(value=value):
+                self.assertEqual(self.client.patch(self.url, json={"distributed_address_override": value}).status_code, 422)
+        self.assertEqual(self.client.patch(self.url, json={"status": "idle"}).status_code, 422)
+        body = {"distributed_address_override": "node.example"}
+        self.assertEqual(self.client.patch("/api/admin/workers/unknown", json=body).status_code, 404)
+        run_async(self.repo.update_worker("node", {"worker_type": WorkerType.PEER}))
+        self.assertEqual(self.client.patch(self.url, json=body).status_code, 409)
+        run_async(
+            self.repo.update_worker(
+                "node", {"worker_type": WorkerType.EPHEMERAL, "provider": "kubeflow", "current_job_id": "bound"}
+            )
+        )
+        self.assertEqual(self.client.patch(self.url, json=body).status_code, 409)
+        self.user.is_admin = False
+        self.assertEqual(self.client.patch(self.url, json=body).status_code, 403)
+
+
 class AdminDeleteWorkerTestCase(APITestCase, unittest.TestCase):
     """Test DELETE /api/admin/workers/{worker_id} endpoint."""
 

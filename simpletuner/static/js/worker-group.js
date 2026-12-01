@@ -67,6 +67,12 @@ window.hardwareWorkerGroup = function () {
                 return w?.status === 'idle' && w.group_check && w.gpu === this.lookup(this.selected[0])?.gpu;
             });
         },
+        rendezvousEndpoint() {
+            const address = this.lookup(this.selected[0])?.address;
+            if (!address) return 'Unavailable';
+            const host = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address;
+            return `${host}:${this.setting('main_process_port') || 29500}`;
+        },
         async testGroup() {
             if (!this.canCheck || this.checking) return;
             this.checking = true;

@@ -10,14 +10,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 from typing import Annotated, Any, Dict, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, FiniteFloat, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, field_validator, model_validator
 
 from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES, WORKER_JOB_PROVIDERS, WORKER_LOG_TAIL_SIZE
 
@@ -148,6 +150,30 @@ class CreateWorkerResponse(BaseModel):
     connection_command: str
 
 
+class ConfigureWorkerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    distributed_address_override: Annotated[str, StringConstraints(strip_whitespace=True, max_length=253)] | None
+
+    @field_validator("distributed_address_override")
+    @classmethod
+    def validate_address(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if ":" in value or re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", value):
+            if "%" not in value:
+                try:
+                    return str(ip_address(value))
+                except ValueError:
+                    pass
+        elif all(
+            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+            for label in value.removesuffix(".").split(".")
+        ):
+            return value
+        raise ValueError("Enter a hostname or IP address without a scheme or port.")
+
+
 class WorkerListItem(BaseModel):
     """Worker list item."""
 
@@ -164,6 +190,7 @@ class WorkerListItem(BaseModel):
     created_at: str
     connected: bool
     uptime_seconds: Optional[float] = None
+    distributed_address_override: str | None = None
 
 
 class WorkerListResponse(BaseModel):
@@ -975,6 +1002,7 @@ async def list_workers(
                 created_at=worker.created_at.isoformat(),
                 connected=connected,
                 uptime_seconds=uptime_seconds,
+                distributed_address_override=worker.distributed_address_override,
             )
         )
 
@@ -1077,6 +1105,40 @@ async def create_worker(
         token=token,
         connection_command=connection_command,
     )
+
+
+@admin_router.patch("/{worker_id}", response_model=ConfigureWorkerRequest)
+async def configure_worker(
+    worker_id: str,
+    body: ConfigureWorkerRequest,
+    http_request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Set the rendezvous host for subsequent multi-node launches."""
+    from ..services.cloud.audit import AuditEventType, audit_log
+    from ..services.worker_repository import get_worker_repository
+
+    if not user or not user.has_permission("admin.workers"):
+        raise HTTPException(403, "Permission denied: admin.workers")
+    repo = get_worker_repository()
+    worker = await repo.get_worker(worker_id)
+    if worker is None:
+        raise HTTPException(404, "Worker not found")
+    if worker.worker_type == WorkerType.PEER or worker.is_job_bound:
+        raise HTTPException(409, "This worker cannot be selected for multi-node launches.")
+    if await repo.update_worker(worker_id, body.model_dump()) is None:
+        raise HTTPException(404, "Worker not found")
+    await audit_log(
+        AuditEventType.CONFIG_CHANGED,
+        f"Worker '{worker_id}' rendezvous address updated",
+        actor_id=user.id,
+        actor_username=user.username,
+        actor_ip=get_client_ip(http_request),
+        target_type="worker",
+        target_id=worker_id,
+        details=body.model_dump(),
+    )
+    return body
 
 
 @admin_router.delete("/{worker_id}")

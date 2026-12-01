@@ -40,6 +40,36 @@
 </div>
 <div class="modal-backdrop fade show" x-show="workerFormOpen" @click="workerFormOpen = false"></div>
 
+<dialog x-ref="workerConfigDialog" aria-label="Configure Worker" class="worker-config-dialog border border-secondary rounded bg-dark text-light p-3"
+        @cancel="if (workerConfig?.saving) $event.preventDefault()" @close="workerConfig = null">
+    <template x-if="workerConfig">
+        <form @submit.prevent="saveWorkerConfiguration()" x-id="['worker-address-help']">
+            <h2 class="h5">Configure Worker</h2>
+            <p class="fw-semibold" x-text="workerConfig.worker.name"></p>
+            <p class="small">Agent-reported address:
+                <code x-text="workerConfig.worker.gpu_info?.distributed_address || 'Unavailable'"></code>
+            </p>
+            <label class="form-label w-100">
+                Rendezvous address override
+                <input type="text" name="distributed_address_override" x-model="workerConfig.address"
+                       class="form-control form-control-sm" placeholder="Hostname or IP address"
+                       spellcheck="false" autocomplete="off" :aria-describedby="$id('worker-address-help')" autofocus>
+            </label>
+            <p class="small text-muted" :id="$id('worker-address-help')">Choose an address the other workers can reach when this worker is rank 0.
+                Leave it blank to use the agent-reported address. Changes apply to future launches.</p>
+            <p role="alert" class="text-danger small" x-show="workerConfig.error" x-text="workerConfig.error"></p>
+            <div class="d-flex gap-2 justify-content-end">
+                <button type="button" class="btn btn-sm btn-secondary" :disabled="workerConfig.saving"
+                        @click="$refs.workerConfigDialog.close()">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-primary"
+                        :disabled="workerConfig.saving || workerConfig.address.trim() === (workerConfig.worker.distributed_address_override || '')">
+                    Save
+                </button>
+            </div>
+        </form>
+    </template>
+</dialog>
+
 <!-- Token Display Modal -->
 <div class="modal fade" :class="{ 'show d-block': workerTokenModalOpen }" tabindex="-1"
      x-show="workerTokenModalOpen">

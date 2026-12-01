@@ -134,6 +134,11 @@
                         </td>
                         <td>
                             <div class="btn-group btn-group-sm">
+                                <button type="button" class="btn btn-outline-secondary"
+                                        x-show="canConfigureWorker(worker)" @click="showConfigureWorkerModal(worker)"
+                                        title="Configure Worker" :aria-label="'Configure ' + worker.name">
+                                    <i class="fas fa-cog" aria-hidden="true"></i>
+                                </button>
                                 <button class="btn btn-outline-warning"
                                         @click="drainWorker(worker)"
                                         :disabled="worker.status === 'offline' || worker.status === 'draining'"
