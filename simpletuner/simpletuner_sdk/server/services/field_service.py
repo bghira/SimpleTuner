@@ -1644,6 +1644,8 @@ class FieldService:
 
         if field.name == "data_backend_config":
             field_dict["col_class"] = "col-md-6"
+        elif field.name == "num_processes":
+            field_dict["col_class"] = "col-12"
 
         if field.name == "pretrained_model_name_or_path":
             if field_value is None or str(field_value).lower() == "none":

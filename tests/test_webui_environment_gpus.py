@@ -56,10 +56,27 @@ class EnvironmentGPUSelectionTest(WebUITestCase):
             toggle = open_hardware()
             self.assertFalse(toggle.is_selected())
             self.assertEqual(driver.find_element(By.ID, "num_processes").get_property("value"), "3")
-            driver.execute_script("Alpine.store('trainer').gpuInventory.devices = [{index: 2, name: 'Fixture GPU'}]")
-            device = wait.until(
-                EC.element_to_be_clickable((By.XPATH, "//fieldset//label[contains(., 'Fixture GPU')]/input"))
+            driver.execute_script(
+                "Alpine.store('trainer').gpuInventory.devices = Array.from({length: 8}, (_, index) => "
+                "({index, name: 'Fixture GPU with a long device name'}))"
             )
+            picker = driver.find_element(By.CSS_SELECTOR, "[data-field-name='num_processes']")
+            devices = wait.until(lambda d: picker.find_elements(By.CSS_SELECTOR, "fieldset label input"))
+            self.assertEqual(len(devices), 8)
+            window = driver.get_window_size()
+            for width in (window["width"], 700):
+                driver.set_window_size(width, window["height"])
+                with self.subTest(viewport=width):
+                    machines = driver.find_element(By.CSS_SELECTOR, "[data-field-name='num_machines']").rect
+                    bounds = picker.rect
+                    self.assertLessEqual(machines["y"] + machines["height"], bounds["y"] + 1)
+                    for element in picker.find_elements(By.CSS_SELECTOR, "fieldset label input, fieldset label span"):
+                        rect = element.rect
+                        self.assertGreater(rect["width"], 0)
+                        self.assertGreaterEqual(rect["x"], bounds["x"] - 1)
+                        self.assertLessEqual(rect["x"] + rect["width"], bounds["x"] + bounds["width"] + 1)
+            driver.set_window_size(window["width"], window["height"])
+            device = devices[2]
             self.dismiss_onboarding(driver)
             driver.execute_script("arguments[0].scrollIntoView({block:'center'})", device)
             device.click()

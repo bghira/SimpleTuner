@@ -1912,7 +1912,7 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
             help_text="On a single training host, one process runs on each selected GPU.",
             tooltip="For a single host, choose how many GPUs should train. A worker group sets its own process count from the participating nodes. An explicit Accelerate configuration takes precedence.",
             importance=ImportanceLevel.ADVANCED,
-            order=20,
+            order=22,
         )
     )
 

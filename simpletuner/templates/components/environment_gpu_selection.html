@@ -25,18 +25,20 @@
     </label>
     <div class="form-text mb-2">Local runs inherit the GPU selection from <a href="#ui_settings">UI Settings</a>.
         Worker groups use the GPUs reported by their nodes.</div>
-    <input type="number" class="form-control" id="{{ field_id }}" min="1" step="1"
+    <input type="number" class="form-control w-auto mw-100" id="{{ field_id }}" min="1" step="1"
            :value="count" placeholder="From UI Settings"
            :disabled="selection.use_global || selection.device_ids.length > 0"
            @input="edit({count: $event.target.value === '' ? null : $event.target.valueAsNumber})">
     <fieldset class="mt-2" :disabled="selection.use_global" x-show="$store.trainer.gpuInventory.devices.length || visibleIds.length">
-        <legend class="form-label small">Local GPU IDs</legend>
-        <template x-for="id in [...new Set([...$store.trainer.gpuInventory.devices.map(d => d.index), ...visibleIds])]" :key="id">
-            <label class="form-check">
-                <input type="checkbox" class="form-check-input" :checked="visibleIds.includes(id)"
-                       @change="selectDevice(id, $event.target.checked)">
-                <span x-text="'GPU ' + id + ' · ' + ($store.trainer.gpuInventory.devices.find(d => d.index === id)?.name || 'Unavailable')"></span>
-            </label>
-        </template>
+        <legend class="form-label small float-none">Local GPU IDs</legend>
+        <div class="local-gpu-options">
+            <template x-for="id in [...new Set([...$store.trainer.gpuInventory.devices.map(d => d.index), ...visibleIds])]" :key="id">
+                <label class="d-flex align-items-start gap-2">
+                    <input type="checkbox" class="form-check-input flex-shrink-0" :checked="visibleIds.includes(id)"
+                           @change="selectDevice(id, $event.target.checked)">
+                    <span class="text-break" x-text="'GPU ' + id + ' · ' + ($store.trainer.gpuInventory.devices.find(d => d.index === id)?.name || 'Unavailable')"></span>
+                </label>
+            </template>
+        </div>
     </fieldset>
 </div>
