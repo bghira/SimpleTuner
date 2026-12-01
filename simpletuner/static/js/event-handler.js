@@ -1938,14 +1938,28 @@ style.textContent = `
     }
 
     .event-header {
-        display: flex;
-        justify-content: space-between;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        column-gap: 0.5rem;
+        align-items: baseline;
         margin-bottom: 0.25rem;
+        overflow-wrap: anywhere;
+    }
+
+    .event-header .timestamp {
+        grid-column: 1;
     }
 
     .event-type {
+        grid-column: 2;
+        text-align: center;
         font-weight: 600;
         color: #6c757d;
+    }
+
+    .event-header .event-source {
+        grid-column: 3;
+        text-align: right;
     }
 
     .event-message {

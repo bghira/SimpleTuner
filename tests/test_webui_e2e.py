@@ -296,6 +296,35 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
             plain_row = plain.find_element(By.XPATH, "..")
             self.assertEqual(plain_row.get_dom_attribute("data-severity"), "info")
             self.assertEqual(plain_row.find_elements(By.CSS_SELECTOR, ".timestamp"), [])
+            local_row = driver.find_element(
+                By.XPATH, "//div[@class='event-message' and text()='Dock local message']/parent::div"
+            )
+
+            def assert_header_alignment():
+                centres = driver.execute_script(
+                    """
+                    return Array.from(arguments, row => {
+                        const range = document.createRange();
+                        range.selectNodeContents(row.querySelector('.event-type'));
+                        const label = range.getBoundingClientRect();
+                        return label.x + label.width / 2;
+                    });
+                    """,
+                    local_row,
+                    warning,
+                    error,
+                    plain_row,
+                )
+                self.assertLessEqual(max(centres) - min(centres), 1)
+
+            assert_header_alignment()
+            previous_size = driver.get_window_size()
+            try:
+                driver.set_window_size(420, 800)
+                assert_header_alignment()
+            finally:
+                driver.set_window_size(previous_size["width"], previous_size["height"])
+
             self.assertIn(
                 "[2026-11-29 14:16:01,921] Worker A log [WARNING] [RANK 0] Dock A warning",
                 driver.execute_script("return eventHandler.buildClipboardPayload()"),
