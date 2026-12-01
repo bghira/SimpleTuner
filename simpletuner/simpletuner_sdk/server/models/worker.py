@@ -48,6 +48,12 @@ class Worker:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     system_sample: Optional[Dict[str, Any]] = None
+    distributed_address_override: str | None = None
+
+    @property
+    def distributed_address(self) -> str | None:
+        """Rendezvous host used when this worker is selected as rank zero."""
+        return self.distributed_address_override or self.gpu_info.get("distributed_address")
 
     @property
     def persistent(self) -> bool:
@@ -86,6 +92,7 @@ class Worker:
             "status": self.status.value,
             "user_id": self.user_id,
             "gpu_info": self.gpu_info,
+            "distributed_address_override": self.distributed_address_override,
             "provider": self.provider,
             "labels": self.labels,
             "current_job_id": self.current_job_id,
@@ -129,6 +136,7 @@ class Worker:
             token_hash=data["token_hash"],
             user_id=data["user_id"],
             gpu_info=data.get("gpu_info", {}),
+            distributed_address_override=data.get("distributed_address_override"),
             provider=data.get("provider"),
             labels=data.get("labels", {}),
             current_job_id=data.get("current_job_id"),

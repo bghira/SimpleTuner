@@ -810,7 +810,7 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 3)
+            self.assertEqual(version["version"], 4)
         finally:
             conn.close()
 
@@ -818,10 +818,12 @@ class TestWorkerRepository(unittest.TestCase):
         asyncio.run(self.repo.create_worker(self.test_worker))
         with self.repo.transaction() as conn:
             conn.execute("ALTER TABLE workers DROP COLUMN system_sample")
+            conn.execute("ALTER TABLE workers DROP COLUMN distributed_address_override")
             conn.execute("UPDATE schema_version SET version = 2")
         self.repo._init_schema()
 
         updated = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
+        self.assertIsNone(updated.distributed_address_override)
         self.assertIsNone(updated.system_sample)
         snapshot = {"sampled_at": datetime.now(timezone.utc).isoformat(), "metrics": {"system/cpu_percent": 20.0}}
         asyncio.run(self.repo.update_worker(self.test_worker.worker_id, {"system_sample": snapshot}))

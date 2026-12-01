@@ -229,6 +229,8 @@ En **Run**, marca los hosts con el mismo modelo de GPU CUDA en el orden de rango
 
 Actualiza el agente en cada host. Los hosts deben poder comunicarse entre sí y resolver el nombre del host de rango 0. Antes de iniciar el agente, puedes definir `SIMPLETUNER_WORKER_ADDRESS` con un nombre o una IP accesible. Permite el tráfico del backend distribuido y el puerto `main_process_port` (29500 por defecto) en el rango 0. Las rutas de los datos deben ser accesibles desde todos los hosts. Usa almacenamiento compartido para los checkpoints y la salida.
 
+En **GPU Workers**, abre **Configure Worker** en el host que piensas usar como rango 0. Introduce un nombre de host o una dirección IP accesible desde los demás workers. El orquestador guarda esa dirección para las siguientes pruebas de grupo y ejecuciones multinodo. Vacía el campo para volver a usar la dirección que comunica el agente.
+
 ## Monitorizar otro nodo de un trabajo distribuido
 
 Una vez asignado el trabajo, crea un token de par para cada nodo adicional. Usa el ID del trabajo que aparece en la cola del orquestador. Ejecuta el comando de conexión devuelto en ese nodo. Cada par aparece en Workers y envía sus propias métricas de GPU. El worker original controla el trabajo e informa del progreso. Eliminar un par detiene la monitorización de ese nodo.

@@ -229,6 +229,8 @@ In **Run**, check hosts with the same CUDA GPU model in machine-rank order. The 
 
 Run an up-to-date worker agent on each host. The hosts must be able to reach each other and resolve rank 0’s hostname. Set `SIMPLETUNER_WORKER_ADDRESS` on a worker before starting its agent to advertise a reachable hostname or IP. Allow the configured `main_process_port` (default 29500) on rank 0 and the traffic required by your distributed backend. Dataset paths must work on every host. Use shared storage for checkpoints and output.
 
+In **GPU Workers**, open **Configure Worker** on the host you plan to use as rank 0. Enter a hostname or IP address reachable from the other workers. The orchestrator saves that address for subsequent group checks and multi-node launches. Clear the field to use the address reported by the agent again.
+
 ## Monitor another node in a distributed job
 
 Create a peer token for each additional node after the job is assigned. Use the orchestrator job ID shown in the Job Queue. Run the returned connection command on that node. Each peer appears in Workers and reports its own GPU metrics. The original worker controls the job and reports training progress. Removing a peer stops monitoring that node.

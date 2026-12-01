@@ -20,7 +20,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -55,7 +55,8 @@ class WorkerRepository(BaseSQLiteStore):
                     last_heartbeat TEXT,
                     connected_at TEXT,
                     created_at TEXT NOT NULL,
-                    system_sample TEXT
+                    system_sample TEXT,
+                    distributed_address_override TEXT
                 )
             """
             )
@@ -116,6 +117,9 @@ class WorkerRepository(BaseSQLiteStore):
             if "system_sample" not in columns:
                 cursor.execute("ALTER TABLE workers ADD COLUMN system_sample TEXT")
 
+        if from_version < 4 <= to_version:
+            cursor.execute("ALTER TABLE workers ADD COLUMN distributed_address_override TEXT")
+
     async def create_worker(self, worker: Worker) -> Worker:
         """Create a new worker.
 
@@ -138,8 +142,9 @@ class WorkerRepository(BaseSQLiteStore):
                     """
                     INSERT INTO workers (
                         worker_id, name, worker_type, status, token_hash, user_id,
-                        gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
+                        distributed_address_override
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -155,6 +160,7 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.last_heartbeat.isoformat() if worker.last_heartbeat else None,
                         worker.connected_at.isoformat() if worker.connected_at else None,
                         worker.created_at.isoformat(),
+                        worker.distributed_address_override,
                     ),
                 )
                 conn.commit()
@@ -525,6 +531,7 @@ class WorkerRepository(BaseSQLiteStore):
             token_hash=row["token_hash"],
             user_id=row["user_id"],
             gpu_info=gpu_info,
+            distributed_address_override=row["distributed_address_override"],
             provider=row["provider"],
             labels=labels,
             current_job_id=row["current_job_id"],

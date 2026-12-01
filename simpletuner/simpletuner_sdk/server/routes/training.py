@@ -148,7 +148,7 @@ async def list_launch_workers(
             "gpu": worker.gpu_info.get("name"),
             "status": worker.status.value if is_worker_connected(worker.worker_id) else "offline",
             "multinode_gpus": worker.multinode_gpus,
-            "address": worker.gpu_info.get("distributed_address"),
+            "address": worker.distributed_address,
             "group_check": bool(worker.gpu_info.get("nccl_group_check")),
         }
         for worker in await _launch_workers(_user, include_offline=include_offline)

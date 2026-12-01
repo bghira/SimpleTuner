@@ -911,6 +911,64 @@ describe('adminWorkerMethods', () => {
         });
     });
 
+    describe('Configure Worker', () => {
+        const worker = {
+            worker_id: 'gpu-1', name: 'North', worker_type: 'persistent',
+            gpu_info: { distributed_address: 'north' }, distributed_address_override: 'north.internal',
+        };
+
+        beforeEach(() => {
+            context.$refs = { workerConfigDialog: { showModal: jest.fn(), close: jest.fn() } };
+            context.$nextTick = callback => callback();
+            context.loadWorkers = jest.fn();
+            context.showConfigureWorkerModal(worker);
+        });
+
+        test('opens with the saved override and keeps a separate draft', () => {
+            expect(context.$refs.workerConfigDialog.showModal).toHaveBeenCalledTimes(1);
+            expect(context.workerConfig.address).toBe('north.internal');
+            context.workerConfig.address = 'edited';
+            expect(worker.distributed_address_override).toBe('north.internal');
+            context.showConfigureWorkerModal({ ...worker, distributed_address_override: null });
+            expect(context.workerConfig.address).toBe('');
+        });
+
+        test.each([[' new-host.internal ', 'new-host.internal'], [' ', null]])(
+            'saves and clears the override without changing other worker settings',
+            async (input, expected) => {
+                context.workerConfig.address = input;
+                fetch.mockResolvedValueOnce({ ok: true });
+                await context.saveWorkerConfiguration();
+                expect(fetch).toHaveBeenCalledWith('/api/admin/workers/gpu-1', {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ distributed_address_override: expected }),
+                });
+                expect(context.$refs.workerConfigDialog.close).toHaveBeenCalledTimes(1);
+                expect(context.loadWorkers).toHaveBeenCalledTimes(1);
+                expect(context.workerTokenModalOpen).toBe(false);
+            }
+        );
+
+        test('retains input on a rejected address and allows retry', async () => {
+            context.workerConfig.address = 'invalid';
+            fetch.mockResolvedValueOnce({ ok: false, json: async () => ({ detail: 'Invalid address' }) });
+            await context.saveWorkerConfiguration();
+            expect(context.workerConfig.error).toBe('Invalid address');
+            expect(context.workerConfig.address).toBe('invalid');
+            expect(context.workerConfig.saving).toBe(false);
+            expect(context.$refs.workerConfigDialog.close).not.toHaveBeenCalled();
+        });
+
+        test('only offers configuration for workers the scheduler can select', () => {
+            expect(context.canConfigureWorker(worker)).toBe(true);
+            expect(context.canConfigureWorker({ worker_type: 'peer' })).toBe(false);
+            expect(context.canConfigureWorker({
+                worker_type: 'ephemeral', provider: 'kubeflow', current_job_id: 'job',
+            })).toBe(false);
+        });
+    });
+
     describe('confirmDeleteWorker', () => {
         test('sets deleting worker and opens modal', () => {
             const mockWorker = { worker_id: '123', name: 'test-worker' };

@@ -422,6 +422,7 @@ window.adminPanelComponent = function() {
             busy: 0,
             offline: 0,
         },
+        workerConfig: null,
         workerFormOpen: false,
         workerForm: {
             name: '',

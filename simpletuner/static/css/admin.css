@@ -10,6 +10,10 @@
     border-bottom: 1px solid rgba(251, 191, 36, 0.2);
 }
 
+.worker-config-dialog {
+    width: min(30rem, calc(100% - 2rem));
+}
+
 /* Hints */
 .admin-hint {
     background: rgba(59, 130, 246, 0.08);

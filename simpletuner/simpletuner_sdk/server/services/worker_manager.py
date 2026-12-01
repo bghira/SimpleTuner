@@ -393,7 +393,7 @@ class WorkerManager:
             topology = {
                 "nnodes": len(ids),
                 "nproc_per_node": min(w.multinode_gpus for w in workers),
-                "master_addr": workers[0].gpu_info["distributed_address"],
+                "master_addr": workers[0].distributed_address,
                 "master_port": event["config"].get("main_process_port") or 29500,
             }
             delivered = push_group_commands(
