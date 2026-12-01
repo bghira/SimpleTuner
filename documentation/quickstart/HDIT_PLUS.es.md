@@ -1,0 +1,43 @@
+# Inicio rápido de HDiT+
+
+HDiT+ es una implementación de investigación de código abierto para generar imágenes en el espacio de píxeles a partir de texto. Parte del **Hourglass Diffusion Transformer** de Katherine Crowson, Stefan Andreas Baumann, Alex Birch, Tanishq Mathew Abraham, Daniel Z. Kaplan y Enrico Shippole. Su arquitectura usa atención de vecindad para el detalle fino, fusiona tokens para aplicar atención global a menor resolución y recupera el detalle con un decodificador y una conexión de salto. El trabajo original estudió ImageNet condicionado por clase y FFHQ incondicional. [Artículo de HDiT](https://proceedings.mlr.press/v235/crowson24a.html) · [Implementación original](https://github.com/crowsonkb/k-diffusion)
+
+El objetivo era ofrecer un modo abierto de entrenar desde cero un generador por texto con un presupuesto de investigación. Tras los ensayos a baja resolución, el entrenamiento principal pasó de 256 a 512 px y se amplió a 32 H200 en cuatro hosts. En un host con 8 L40S se estudió la edición con imágenes de referencia. La arquitectura de reloj de arena, la compilación regional y la caché local de Webshart ayudan a controlar el coste. [Checkpoint de texto a imagen](https://huggingface.co/SimpleTuner/hdit-plus-512px) · [Checkpoint de edición](https://huggingface.co/SimpleTuner/hdit-plus-512px-edit)
+
+## Modelo y entrenamiento
+
+- **Flow matching en RGB.** El modelo predice RGB limpio a partir de parches con ruido. Durante el entrenamiento, SimpleTuner convierte la predicción en velocidad para calcular la pérdida de flow matching. El muestreador Euler de Skrample usa directamente la predicción RGB limpia con guiado y los niveles de ruido desplazados. Las etapas finas usan parches de 4×4 y atención de vecindad KohakuFA-CuTe. La fusión de 2×2 reduce a un cuarto los tokens de la etapa central. Usa dimensiones divisibles por 8.
+- **Dos codificadores de texto congelados.** SigLIP 2 So400m Long y UMT5 Base aportan hasta 256 y 512 tokens. Las variantes actuales proyectan por separado las activaciones de la penúltima capa, concatenan los tokens enmascarados y aplican atención cruzada en todos los bloques. En captions JSON, SigLIP recibe `high_level_description` y UMT5 el JSON completo. Durante el entrenamiento se puede omitir una rama. La variante `256px` usa dropout del caption completo para CFG. [SigLIP Long](https://huggingface.co/fancyfeast/so400m-long) · [UMT5 Base](https://huggingface.co/google/umt5-base)
+- **Bucles en la etapa central.** `hdit_coarse_loops: 2` ejecuta dos veces los mismos pesos. El decodificador compartido permite supervisar cada pasada durante el entrenamiento. El muestreo decodifica la última. Los bucles añaden cómputo y conservan el número de parámetros. [Looped Diffusion Transformer](https://arxiv.org/abs/2609.40305)
+- **iREPA.** Una proyección alinea espacialmente un bloque central con las características que DINOv2 congelado extrae del RGB limpio. [Artículo de iREPA](https://arxiv.org/abs/2512.10794) · [Guía](../experimental/IREPA.md)
+- **Explorative Modeling (XM).** Los ensayos de edición usaron dos ruidos por imagen para un mismo timestep. Se selecciona el candidato de menor pérdida y se reutiliza esa selección para las pérdidas intermedias. El muestreo Euler se mantiene. [Artículo de XM](https://arxiv.org/abs/2607.27372) · [Guía](../experimental/EXPLORATION_MODELING.md)
+- **Optimización y edición.** Se usan inicialización µP, AdamW BF16 compensado, EMA y compilación regional. La variante de edición añade una proyección inicialmente nula para una referencia RGB alineada. `128px-edit-dca` también mezcla actualizaciones recientes de capas en la atención de imagen. [DeepCrossAttention](https://arxiv.org/abs/2502.06785)
+
+## Iniciar un entrenamiento completo
+
+Usa una versión de SimpleTuner con HDiT+, un entorno CUDA compatible con la atención de vecindad KohakuFA-CuTe y Webshart 0.9.9 o posterior en cada worker. El ejemplo inicializa el denoiser desde cero y descarga los codificadores y DINOv2. Entrena la arquitectura `256px` a un área objetivo de 512 px. Ajusta `train_batch_size` y el número de procesos según el hardware. [Instalación](../INSTALL.md) · [Entrenamiento distribuido](../DISTRIBUTED.es.md#webshart-cache-and-startup)
+
+```bash
+python -m pip install "webshart[hub]>=0.9.9"
+simpletuner train example=hdit_plus/256px/default/public-webshart-full
+```
+
+Para editar primero `config.json` y `multidatabackend.json`, ejecuta `simpletuner examples copy hdit_plus/256px/default/public-webshart-full --dest config`. Para un trabajo gestionado, registra los workers y selecciona el ejemplo en el orquestador. [API de entrenamiento](../api/TUTORIAL.md)
+
+El ejemplo usa muestreo secuencial por shard y codifica texto en línea. Con un límite de pasos, los datasets compatibles preparan metadatos por ventanas. Activa dos bucles, iREPA y EMA. Valida cada 1.000 pasos y guarda cada 10.000. Para probar XM, configura `xm_enabled: true`, `xm_training_target: "noise"` y `xm_candidate_count: 2`, y ajusta el lote al coste adicional. Reserva 576 GiB de caché de shards por host y ajusta ese límite según tus shards. Solo LAION Aesthetics usa recorte cuadrado centrado.
+
+## Datasets
+
+Las imágenes y los índices Webshart del ejemplo son públicos en Hugging Face. Consulta las condiciones de cada fuente.
+
+| Dataset | Fuente de imágenes | Índice Webshart |
+| --- | --- | --- |
+| Midjourney V6 Recap | [Photoroom/midjourney-v6-recap](https://huggingface.co/datasets/Photoroom/midjourney-v6-recap) | [webshart/midjourney-v6-recap-metadata](https://huggingface.co/datasets/webshart/midjourney-v6-recap-metadata) |
+| DALL·E 3 High Quality Captions | [ProGamerGov/synthetic-dataset-1m-dalle3-high-quality-captions](https://huggingface.co/datasets/ProGamerGov/synthetic-dataset-1m-dalle3-high-quality-captions) | [webshart/synthetic-dataset-1m-dalle3-high-quality-captions-metadata](https://huggingface.co/datasets/webshart/synthetic-dataset-1m-dalle3-high-quality-captions-metadata) |
+| CC12M structured captions | [laion/conceptual-captions-12m-webdataset](https://huggingface.co/datasets/laion/conceptual-captions-12m-webdataset) | [webshart/cc12m-structured-captions](https://huggingface.co/datasets/webshart/cc12m-structured-captions) |
+| e621 2024 WebP | [NebulaeWis/e621-2024-webp-4Mpixel](https://huggingface.co/datasets/NebulaeWis/e621-2024-webp-4Mpixel) | [webshart/e621-2024-webp-4Mpixel-webshart-indices](https://huggingface.co/datasets/webshart/e621-2024-webp-4Mpixel-webshart-indices) |
+| Terminus Photo Aesthetics | [webshart/terminusresearch-photo-aesthetics](https://huggingface.co/datasets/webshart/terminusresearch-photo-aesthetics) | Imágenes y metadatos |
+| Terminus Photo Anatomy | [webshart/terminusresearch-photo-anatomy](https://huggingface.co/datasets/webshart/terminusresearch-photo-anatomy) | Imágenes y metadatos |
+| LAION Aesthetics 512 | [limingcv/LAION_Aesthetics_512](https://huggingface.co/datasets/limingcv/LAION_Aesthetics_512) | [webshart/LAION_Aesthetics_512-metadata](https://huggingface.co/datasets/webshart/LAION_Aesthetics_512-metadata) |
+
+El ensayo H200 también usó una captura de imágenes de [DataComp-1B](https://huggingface.co/datasets/UCSC-VLAA/Recap-DataComp-1B) recaptionado en S3 privado. El ejemplo público requiere shards de imágenes descargables y excluye DataComp. La edición usó pares de [ScaleEdit-12M](https://huggingface.co/datasets/InternVL-U/ScaleEdit-12M) con [metadatos](https://huggingface.co/datasets/webshart/ScaleEdit-12M-metadata), [MultiGen depth](https://huggingface.co/datasets/limingcv/MultiGen-20M_depth), [DW Pose](https://huggingface.co/datasets/dimitribarbot/dw_pose_controlnet), [OpenPose](https://huggingface.co/datasets/raulc0399/open_pose_controlnet) y una conversión local de [Danbooru OpenPose](https://huggingface.co/datasets/heziiiii/danbooru_openpose). Esos datasets requieren una variante de edición y pares alineados.

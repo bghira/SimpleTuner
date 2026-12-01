@@ -140,6 +140,13 @@
         "name": "FLUX.3 Image Klein",
         "prediction_type": "flow_matching"
     },
+    "hdit_plus": {
+        "class_name": "HDiTPlus",
+        "flavour_choices": ["128px", "128px-edit", "128px-edit-dca", "128px-419m", "256px", "64px-all-blocks", "64px", "64px-proxy"],
+        "module_path": "simpletuner.helpers.models.hdit_plus.model",
+        "name": "HDiT+",
+        "prediction_type": "flow_matching"
+    },
     "heartmula": {
         "class_name": "HeartMuLa",
         "flavour_choices": [

@@ -1189,7 +1189,18 @@ class SaveHookManager:
                         logger.info("Unloading text encoders for full SD3 training without --train_text_encoder")
                         self.text_encoder_0, self.text_encoder_1 = (None, None)
 
+                    if self.args.model_family == "hdit_plus":
+                        loops = getattr(self.args, "hdit_coarse_loops", None)
+                        checkpoint_config["coarse_loops"] = (
+                            checkpoint_config.get("coarse_loops", 1) if loops is None else loops
+                        )
+                        # Diffusers drops constructor defaults when it rebuilds the model for EMA export.
+                        checkpoint_config["_use_default_values"] = [
+                            key for key in model.config.get("_use_default_values", []) if key not in checkpoint_config
+                        ]
                     model.register_to_config(**checkpoint_config)
+                    if self.args.model_family == "hdit_plus" and self.ema_model is not None:
+                        self.ema_model.model_config = model.config
                 except Exception as e:
                     import traceback
 

@@ -2887,12 +2887,12 @@ class Validation:
                 # Models with dynamic shifting (like LTX-2) compute shift via `mu` at set_timesteps time.
                 uses_dynamic_shift = getattr(self.model, "USES_DYNAMIC_SHIFT", False)
                 if not uses_dynamic_shift:
-                    scheduler_args["shift"] = self.config.flow_schedule_shift
+                    scheduler_args["shift"] = self.config.flow_schedule_shift or 1.0
             if self.config.validation_noise_scheduler in ["flow_unipc", "unipc"]:
                 scheduler_args["prediction_type"] = "flow_prediction"
                 scheduler_args["use_flow_sigmas"] = True
                 scheduler_args["num_train_timesteps"] = 1000
-                scheduler_args["flow_shift"] = self.config.flow_schedule_shift
+                scheduler_args["flow_shift"] = self.config.flow_schedule_shift or 1.0
 
         if self.config.validation_noise_scheduler is None:
             # if the user or model config has not supplied one, we just allow pipeline to do defaults.

@@ -99,6 +99,23 @@ def register_model_fields(registry: "FieldRegistry") -> None:
         )
     )
 
+    registry._add_field(
+        ConfigField(
+            name="hdit_coarse_loops",
+            arg_name="--hdit_coarse_loops",
+            ui_label="Coarse transformer passes",
+            field_type=FieldType.NUMBER,
+            tab="model",
+            section="model_config",
+            subsection="architecture",
+            model_specific=["hdit_plus"],
+            default_value=None,
+            validation_rules=[ValidationRule(ValidationRuleType.MIN, value=1, message="Use at least one pass.")],
+            help_text="Repeat the shared HDiT+ bottleneck within each denoising step. Defaults to the checkpoint setting.",
+            documentation="OPTIONS.md#--hdit_coarse_loops",
+        )
+    )
+
     # ControlNet toggle
     registry._add_field(
         ConfigField(

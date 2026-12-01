@@ -2954,7 +2954,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
         tokenizer_kwargs = {
             "subfolder": "tokenizer",
-            "revision": self.config.revision,
             "use_fast": False,
         }
         tokenizer_idx = 0
@@ -2970,6 +2969,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 or ""
             )
             tokenizer_kwargs["use_fast"] = text_encoder_config.get("use_fast", False)
+            tokenizer_kwargs["revision"] = text_encoder_config.get("revision", self.config.revision)
             tokenizer_kwargs["pretrained_model_name_or_path"] = self._resolve_text_encoder_path(text_encoder_config)
             logger.info(f"Loading tokenizer {tokenizer_idx}: {tokenizer_cls.__name__} with args: {tokenizer_kwargs}")
             tokenizer = tokenizer_cls.from_pretrained(**tokenizer_kwargs)
@@ -3089,7 +3089,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 text_encoder_kwargs = {
                     "pretrained_model_name_or_path": text_encoder_path,
                     "variant": self.config.variant,
-                    "revision": self.config.revision,
+                    "revision": text_encoder_config.get("revision", self.config.revision),
                     "subfolder": self._resolve_text_encoder_subfolder(
                         text_encoder_config,
                         "subfolder",
@@ -3104,7 +3104,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                     if _get_rank() == 0:
                         snapshot_download(
                             repo_id=text_encoder_path,
-                            revision=self.config.revision,
+                            revision=text_encoder_kwargs["revision"],
                             allow_patterns=[f"{subfolder}/*"] if subfolder else None,
                         )
                     if torch.distributed.is_available() and torch.distributed.is_initialized():
@@ -3113,7 +3113,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                         accelerator.wait_for_everyone()
                     text_encoder_kwargs["pretrained_model_name_or_path"] = snapshot_download(
                         repo_id=text_encoder_path,
-                        revision=self.config.revision,
+                        revision=text_encoder_kwargs["revision"],
                         allow_patterns=[f"{subfolder}/*"] if subfolder else None,
                         local_files_only=True,
                     )
@@ -5256,6 +5256,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         )
         self.nextlat_regularizer.attach_to_model(unwrapped, dtype=self.config.weight_dtype)
 
+    def _crepa_capture_layers(self, crepa) -> Optional[set[int]]:
+        # Models with dynamic teacher taps capture all layers unless they specify the required indices.
+        return None
+
     def _hidden_state_capture_layers(self) -> Optional[set[int]]:
         capture_layers = set()
         internal_guidance = getattr(self, "internal_guidance_regularizer", None)
@@ -5281,8 +5285,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
         crepa = getattr(self, "crepa_regularizer", None)
         if crepa and crepa.wants_hidden_states():
-            # CREPA can request a different block dynamically for its EMA teacher pass.
-            return None
+            crepa_layers = self._crepa_capture_layers(crepa)
+            if crepa_layers is None:
+                return None
+            capture_layers.update(crepa_layers)
         return capture_layers or None
 
     def _needs_hidden_state_buffer(self) -> bool:
@@ -6910,14 +6916,14 @@ class ImageModelFoundation(ImagePromptUpsamplingMixin, PipelineSupportMixin, Vae
         crepa = getattr(self, "crepa_regularizer", None)
         if crepa and crepa.enabled:
             crepa_hidden = model_output.get("crepa_hidden_states")
+            if crepa_hidden is None and hidden_states_buffer is not None:
+                crepa_hidden = hidden_states_buffer.get(f"layer_{crepa.block_index}")
             crepa_frame_features = model_output.get("crepa_frame_features")
             if getattr(crepa, "use_self_flow_features", False):
                 crepa_frame_features = self._run_crepa_teacher_forward(prepared_batch, crepa)
             if getattr(crepa, "use_backbone_features", False):
                 if hidden_states_buffer is None:
                     raise ValueError("CREPA backbone feature mode requested but no hidden state buffer was provided.")
-                if crepa_hidden is None:
-                    crepa_hidden = hidden_states_buffer.get(f"layer_{crepa.block_index}")
                 teacher_idx = crepa.teacher_block_index if crepa.teacher_block_index is not None else crepa.block_index
                 if crepa_frame_features is None and teacher_idx is not None:
                     crepa_frame_features = hidden_states_buffer.get(f"layer_{teacher_idx}")

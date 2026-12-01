@@ -1,0 +1,33 @@
+[
+    {
+        "id": "recap-datacomp-64",
+        "type": "webshart",
+        "source": "s3://datacomp-1b",
+        "metadata_backend": "webshart",
+        "caption_strategy": "webshart",
+        "aws_region_name": "auto",
+        "webshart": {
+            "format": "parquet",
+            "manifest": "combined/dataset.json",
+            "sampling_policy": "shard_local",
+            "cache_dir": "cache/webshart/datacomp-64",
+            "shard_cache_gb": 32
+        },
+        "crop": false,
+        "resolution": 64,
+        "resolution_type": "pixel_area",
+        "minimum_image_size": 56,
+        "minimum_aspect_ratio": 0.5,
+        "maximum_aspect_ratio": 2.0,
+        "max_num_samples": 1000000,
+        "text_embeds": "online-text"
+    },
+    {
+        "id": "online-text",
+        "type": "local",
+        "dataset_type": "text_embeds",
+        "default": true,
+        "cache_dir": "cache/text/hdit-plus",
+        "text_cache_encode_only": true
+    }
+]

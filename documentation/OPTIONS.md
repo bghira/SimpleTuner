@@ -63,11 +63,17 @@ Where `foo` is your config environment - or just use `config/config.json` if you
 
 Select a checkpoint variant within `--model_family`. For `qwen_image`, the default is `v2.1` (`Qwen/Qwen-Image-2.1`). Set `v1.0`, `v2.0`, or an existing `edit-*` flavour explicitly to train an earlier architecture; adapters and embedding/latent caches are not interchangeable with 2.1. See the [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.md).
 
+For `hdit_plus`, select `128px-edit-dca` to enable DeepCrossAttention in the image transformer. Each resolution stage learns separate mixtures of earlier residual updates for its queries, keys, and values. The `128px-edit` flavour uses standard residual connections. Resuming an existing run with DCA requires migrating the model, optimizer, and EMA checkpoint state.
+
 Use `model_family: "flux3_image"` for the 5.6B image transformer. The default `klein-base` flavour loads `black-forest-labs/flux-3-image-klein-base`; `klein` loads the distilled `black-forest-labs/flux-3-image-klein`. Accept access to the selected repository before downloading. See the [FLUX [Kom]munity license](https://huggingface.co/black-forest-labs/flux-3-image-klein-base/blob/main/LICENSE).
 
 For `moss_image`, the default `sft` flavour loads `OpenMOSS-Team/MOSS-Image-SFT`. Set `model_flavour: "base"` for `OpenMOSS-Team/MOSS-Image-Base`. The training examples use 512×512 equivalent image area. See the [MOSS-Image quickstart](quickstart/MOSS_IMAGE.md).
 
 Choose `model_flavour: "sft-edit"` or `"base-edit"` to train with reference images. These flavours start from the corresponding SFT or Base checkpoint and learn reference conditioning through your adapter. Start with `simpletuner/examples/moss_image/sft-edit/default/peft-lora` or `moss_image/base-edit/default/peft-lora`; each uses one target per batch, 512-scale training, REPA, and dataset validation.
+
+### `--hdit_coarse_loops`
+
+Set `hdit_coarse_loops: 2` to run the entire coarse stage twice per denoising step with shared weights. A new model defaults to one pass. Omitting the option retains the checkpoint setting. Multiple passes enable exclusive image self-attention in the bottleneck. Training adds the mean flow loss of the intermediate RGB predictions to the final loss. Sampling decodes only the last pass. Pass `coarse_loops=1` to the pipeline to evaluate an early exit from a loop-trained checkpoint.
 
 ### `--lora_format`
 
@@ -1123,7 +1129,7 @@ A lot of settings are instead set through the [dataloader config](DATALOADER.md)
 
 - **What**: Stream intermediate validation images to configured raw webhooks during sampling.
 - **Default**: False
-- **Why**: DeepFloyd IF stages I and II send the current denoising image. The optional stage III upscaler is excluded.
+- **Why**: HDiT+ sends its guided clean RGB estimate. DeepFloyd IF stages I and II send the current denoising image. The optional stage III upscaler is excluded.
 - **Notes**:
   - Latent models such as Cosmos2, Flux, SDXL, and SD3 use their registered Tiny AutoEncoder.
   - Requires webhook configuration to receive preview images

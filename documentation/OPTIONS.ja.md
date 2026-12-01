@@ -63,11 +63,17 @@ simpletuner configure config/foo/config.json
 
 `--model_family` 内のチェックポイントの種類を選択します。`qwen_image` の既定値は `v2.1`（`Qwen/Qwen-Image-2.1`）です。旧アーキテクチャを学習する場合は `v1.0`、`v2.0`、または既存の `edit-*` を明示してください。アダプター、埋め込みキャッシュ、潜在キャッシュは 2.1 と互換性がありません。[Qwen Image クイックスタート](quickstart/QWEN_IMAGE_2-1.ja.md) を参照してください。
 
+`hdit_plus` で `128px-edit-dca` を選ぶと、画像トランスフォーマーの DeepCrossAttention が有効になります。各解像度のステージでは、過去の残差更新の重み付けをクエリ、キー、値ごとに学習します。`128px-edit` は通常の残差接続を使います。既存の学習を DCA で再開する場合は、チェックポイント内のモデル、オプティマイザー、EMA の状態を移行する必要があります。
+
 56 億パラメータの画像 Transformer には `model_family: "flux3_image"` を使います。既定の `klein-base` は `black-forest-labs/flux-3-image-klein-base`、`klein` は蒸留モデル `black-forest-labs/flux-3-image-klein` を読み込みます。ダウンロード前に対象リポジトリへのアクセスを取得してください。[FLUX [Kom]munity ライセンス](https://huggingface.co/black-forest-labs/flux-3-image-klein-base/blob/main/LICENSE)も確認してください。
 
 `moss_image` の既定の `sft` は `OpenMOSS-Team/MOSS-Image-SFT` を読み込みます。`OpenMOSS-Team/MOSS-Image-Base` には `model_flavour: "base"` を指定します。学習例は 512×512 相当の面積を使います。[MOSS-Image クイックスタート](quickstart/MOSS_IMAGE.ja.md)を参照してください。
 
 参照画像付きで学習するには `model_flavour: "sft-edit"` または `"base-edit"` を選びます。対応するSFTまたはBaseチェックポイントから開始し、アダプターで参照画像による条件付けを学習します。`simpletuner/examples/moss_image/sft-edit/default/peft-lora` または `moss_image/base-edit/default/peft-lora` を使用してください。いずれもバッチあたりターゲット1枚、512相当の学習、REPA、データセットによる検証を設定しています。
+
+### `--hdit_coarse_loops`
+
+`hdit_coarse_loops: 2` を指定すると、各ノイズ除去ステップで重みを共有した低解像度ステージを2回実行します。新規モデルの既定値は1回です。省略するとチェックポイントの設定を使います。複数回の場合、ボトルネックの画像トークンに排他的自己注意を適用します。学習時は中間の RGB 予測に対するフロー損失の平均を最終損失に加えます。サンプリング時は最後の出力だけをデコードします。パイプラインに `coarse_loops=1` を渡すと最初のパスでの予測を評価できます。
 
 ### `--lora_format`
 
@@ -1100,7 +1106,7 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
 
 - **内容**: サンプリング中の中間検証画像を、設定した `raw` Webhook に送信します。
 - **既定**: False
-- **理由**: DeepFloyd IF のステージ I と II はノイズ除去途中の画像を送信します。任意のステージ III のアップスケーラは対象外です。
+- **理由**: HDiT+ はガイダンス適用後のクリーンな RGB 推定画像を送信します。DeepFloyd IF のステージ I と II はノイズ除去途中の画像を送信します。任意のステージ III のアップスケーラは対象外です。
 - **注記**:
   - Cosmos2、Flux、SDXL、SD3 などの潜在空間モデルは、登録済みの Tiny AutoEncoder を使用します。
   - プレビュー画像を受け取る Webhook 設定が必要

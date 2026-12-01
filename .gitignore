@@ -59,6 +59,7 @@ files.tbz
 */config/auth.json
 work
 multidatabackend.json
+!simpletuner/examples/**/multidatabackend.json
 multidatabackend_sd2x.json
 
 config/*.json
