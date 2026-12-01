@@ -2,10 +2,11 @@
 
 import torch
 from diffusers import DiffusionPipeline
+from diffusers.image_processor import VaeImageProcessor
 from diffusers.pipelines.pipeline_utils import ImagePipelineOutput
 from diffusers.utils.torch_utils import randn_tensor
 
-from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, UMT5_LENGTH, encode_stream
+from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, UMT5_LENGTH, encode_stream, siglip_prompt
 
 
 class HDiTPlusPipeline(DiffusionPipeline):
@@ -14,6 +15,7 @@ class HDiTPlusPipeline(DiffusionPipeline):
 
     def __init__(self, transformer, scheduler, text_encoder=None, tokenizer=None, text_encoder_2=None, tokenizer_2=None):
         super().__init__()
+        self.image_processor = VaeImageProcessor(vae_scale_factor=1, do_convert_rgb=True)
         self.register_modules(
             transformer=transformer,
             scheduler=scheduler,
@@ -28,7 +30,13 @@ class HDiTPlusPipeline(DiffusionPipeline):
         penultimate = self.transformer.config.text_attention_interval is None
         return (
             *(
-                encode_stream(self.tokenizer, self.text_encoder, prompts, SIGLIP_LENGTH, penultimate=penultimate)
+                encode_stream(
+                    self.tokenizer,
+                    self.text_encoder,
+                    [siglip_prompt(prompt) for prompt in prompts],
+                    SIGLIP_LENGTH,
+                    penultimate=penultimate,
+                )
                 if self.text_encoder is not None
                 else (None, None)
             ),
@@ -51,9 +59,11 @@ class HDiTPlusPipeline(DiffusionPipeline):
         self,
         prompt=None,
         *,
+        image=None,
         height=64,
         width=64,
         num_inference_steps=30,
+        coarse_loops=None,
         num_images_per_prompt=1,
         guidance_scale=1.0,
         negative_prompt=None,
@@ -98,18 +108,30 @@ class HDiTPlusPipeline(DiffusionPipeline):
 
         positive = self._repeat_conditioning(positive, batch_size, num_images_per_prompt)
         negative = self._repeat_conditioning(negative, batch_size, num_images_per_prompt)
+        reference = None
+        if image is not None:
+            if not self.transformer.config.reference_conditioning:
+                raise ValueError("This HDiT+ checkpoint has no reference-image projection.")
+            reference = self.image_processor.preprocess(image, height=height, width=width)
+            if reference.shape[0] not in (1, batch_size):
+                raise ValueError("Supply one reference image or one per prompt.")
+            reference = reference.expand(batch_size, -1, -1, -1).repeat_interleave(num_images_per_prompt, dim=0)
+            reference = reference.to(device=self._execution_device, dtype=self.transformer.dtype)
         batch_size *= num_images_per_prompt
 
         device = self._execution_device
         dtype = self.transformer.dtype
         image = randn_tensor((batch_size, 3, height, width), generator=generator, device=device, dtype=dtype)
+        transformer_kwargs = {"reference": reference} if reference is not None else {}
+        if coarse_loops is not None:
+            transformer_kwargs["coarse_loops"] = coarse_loops
         self.scheduler.set_timesteps(num_inference_steps, device=device)
         for step, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
             sigma = (timestep.float() / self.scheduler.config.num_train_timesteps).expand(batch_size)
-            clean = self.transformer(image, sigma, *positive)
+            clean = self.transformer(image, sigma, *positive, **transformer_kwargs)
             velocity = self.transformer.velocity(image, clean, sigma)
             if guidance_scale > 1:
-                uncond_clean = self.transformer(image, sigma, *negative)
+                uncond_clean = self.transformer(image, sigma, *negative, **transformer_kwargs)
                 uncond = self.transformer.velocity(image, uncond_clean, sigma)
                 velocity = uncond + guidance_scale * (velocity - uncond)
                 if preview_clean:

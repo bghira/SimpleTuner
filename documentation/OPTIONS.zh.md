@@ -63,11 +63,17 @@ simpletuner configure config/foo/config.json
 
 选择 `--model_family` 中的检查点变体。`qwen_image` 的默认值是 `v2.1`（`Qwen/Qwen-Image-2.1`）。若要训练旧架构，请明确设置 `v1.0`、`v2.0` 或现有的 `edit-*` 版本；适配器、嵌入缓存和潜变量缓存不能与 2.1 互换。参阅 [Qwen Image 快速入门](quickstart/QWEN_IMAGE_2-1.zh.md)。
 
+对于 `hdit_plus`，选择 `128px-edit-dca` 可在图像 Transformer 中启用 DeepCrossAttention。每个分辨率阶段分别为查询、键和值学习如何组合先前的残差更新。`128px-edit` 使用常规残差连接。要在已有训练中启用 DCA 并继续训练，需要迁移检查点中的模型、优化器和 EMA 状态。
+
 使用 `model_family: "flux3_image"` 训练 5.6B 参数的图像 Transformer。默认变体 `klein-base` 加载 `black-forest-labs/flux-3-image-klein-base`；`klein` 加载蒸馏模型 `black-forest-labs/flux-3-image-klein`。下载前请先取得所选仓库的访问权限。参见 [FLUX [Kom]munity 许可证](https://huggingface.co/black-forest-labs/flux-3-image-klein-base/blob/main/LICENSE)。
 
 `moss_image` 默认的 `sft` 变体加载 `OpenMOSS-Team/MOSS-Image-SFT`。使用 `OpenMOSS-Team/MOSS-Image-Base` 时，设置 `model_flavour: "base"`。训练示例采用 512×512 等效面积。参阅 [MOSS-Image 快速入门](quickstart/MOSS_IMAGE.zh.md)。
 
 选择 `model_flavour: "sft-edit"` 或 `"base-edit"`，即可使用参考图像训练。这两个变体从对应的 SFT 或 Base 检查点开始，通过适配器学习参考图像条件。可从 `simpletuner/examples/moss_image/sft-edit/default/peft-lora` 或 `moss_image/base-edit/default/peft-lora` 开始；两者均采用每批一个目标、512 等效分辨率训练、REPA 和数据集验证。
+
+### `--hdit_coarse_loops`
+
+设置 `hdit_coarse_loops: 2` 可在每个去噪步骤中用同一组权重运行两次低分辨率阶段。新模型默认运行一次，省略此项时沿用检查点中的设置。多次循环会在瓶颈层的图像词元之间启用排他自注意力。训练时将各中间 RGB 预测的平均流匹配损失加到最终损失上。采样时仅解码最后一次循环的输出。向管线传入 `coarse_loops=1` 可评估第一次循环的结果。
 
 ### `--lora_format`
 

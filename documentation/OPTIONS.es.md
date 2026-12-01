@@ -63,11 +63,17 @@ Donde `foo` es tu entorno de configuración; o simplemente usa `config/config.js
 
 Selecciona una variante de checkpoint dentro de `--model_family`. Para `qwen_image`, el valor predeterminado es `v2.1` (`Qwen/Qwen-Image-2.1`). Indique explícitamente `v1.0`, `v2.0` o una variante `edit-*` existente para entrenar una arquitectura anterior; los adaptadores y las cachés de embeddings/latentes no son intercambiables con 2.1. Consulte la [guía de Qwen Image](quickstart/QWEN_IMAGE_2-1.es.md).
 
+Para `hdit_plus`, selecciona `128px-edit-dca` para activar DeepCrossAttention en el transformador de imágenes. En cada etapa de resolución se aprenden mezclas independientes de las actualizaciones residuales anteriores para las consultas, las claves y los valores. La variante `128px-edit` usa conexiones residuales estándar. Para reanudar un entrenamiento existente con DCA, hay que migrar los estados del modelo, del optimizador y de la EMA del checkpoint.
+
 Usa `model_family: "flux3_image"` para el transformador de imágenes de 5,6B parámetros. La variante predeterminada `klein-base` carga `black-forest-labs/flux-3-image-klein-base`; `klein` carga el modelo destilado `black-forest-labs/flux-3-image-klein`. Acepta el acceso al repositorio elegido antes de descargarlo. Consulta la [licencia FLUX [Kom]munity](https://huggingface.co/black-forest-labs/flux-3-image-klein-base/blob/main/LICENSE).
 
 Para `moss_image`, la variante predeterminada `sft` carga `OpenMOSS-Team/MOSS-Image-SFT`. Usa `model_flavour: "base"` para `OpenMOSS-Team/MOSS-Image-Base`. Los ejemplos entrenan con un área equivalente a 512×512. Consulta la [guía de MOSS-Image](quickstart/MOSS_IMAGE.es.md).
 
 Elige `model_flavour: "sft-edit"` o `"base-edit"` para entrenar con imágenes de referencia. Estas variantes parten del checkpoint SFT o Base correspondiente y aprenden el condicionamiento mediante tu adaptador. Empieza con `simpletuner/examples/moss_image/sft-edit/default/peft-lora` o `moss_image/base-edit/default/peft-lora`; usan una imagen objetivo por lote, entrenamiento a escala 512, REPA y validación del conjunto de datos.
+
+### `--hdit_coarse_loops`
+
+Con `hdit_coarse_loops: 2`, la etapa de baja resolución se ejecuta dos veces por paso con pesos compartidos. Un modelo nuevo usa una pasada. Al omitir la opción se conserva el valor del checkpoint. Con varias pasadas se activa la autoatención exclusiva entre tokens de imagen. El entrenamiento suma a la pérdida final la media de las pérdidas de flujo de las predicciones RGB intermedias. El muestreo solo decodifica la última pasada. Usa `coarse_loops=1` en el pipeline para evaluar una salida temprana.
 
 ### `--lora_format`
 

@@ -63,11 +63,17 @@ simpletuner configure config/foo/config.json
 
 `--model_family` के भीतर checkpoint का प्रकार चुनता है। `qwen_image` के लिए डिफ़ॉल्ट `v2.1` (`Qwen/Qwen-Image-2.1`) है। पुराने आर्किटेक्चर को प्रशिक्षित करने के लिए `v1.0`, `v2.0` या मौजूदा `edit-*` प्रकार स्पष्ट रूप से सेट करें; adapters और embedding/latent कैश 2.1 के साथ अदला-बदली नहीं किए जा सकते। [Qwen Image quickstart](quickstart/QWEN_IMAGE_2-1.hi.md) देखें।
 
+`hdit_plus` के इमेज ट्रांसफ़ॉर्मर में DeepCrossAttention चालू करने के लिए `128px-edit-dca` चुनें। हर रिज़ॉल्यूशन स्तर पर मॉडल क्वेरी, की और वैल्यू के लिए पिछले रेज़िडुअल अपडेट को अलग-अलग भारों से मिलाना सीखता है। `128px-edit` में सामान्य रेज़िडुअल कनेक्शन होते हैं। मौजूदा प्रशिक्षण को DCA के साथ जारी रखने के लिए चेकपॉइंट में मॉडल, ऑप्टिमाइज़र और EMA की अवस्थाओं को माइग्रेट करना ज़रूरी है।
+
 5.6B पैरामीटर वाले इमेज Transformer के लिए `model_family: "flux3_image"` चुनें। डिफ़ॉल्ट `klein-base`, `black-forest-labs/flux-3-image-klein-base` लोड करता है; `klein`, डिस्टिल्ड `black-forest-labs/flux-3-image-klein` लोड करता है। डाउनलोड से पहले चुने गए रिपॉज़िटरी की एक्सेस स्वीकार करें। [FLUX [Kom]munity लाइसेंस](https://huggingface.co/black-forest-labs/flux-3-image-klein-base/blob/main/LICENSE) देखें।
 
 `moss_image` में डिफ़ॉल्ट `sft` विकल्प `OpenMOSS-Team/MOSS-Image-SFT` लोड करता है। `OpenMOSS-Team/MOSS-Image-Base` के लिए `model_flavour: "base"` चुनें। प्रशिक्षण उदाहरण 512×512 के बराबर क्षेत्र इस्तेमाल करते हैं। [MOSS-Image क्विकस्टार्ट](quickstart/MOSS_IMAGE.hi.md) देखें।
 
 रेफ़रेंस इमेज के साथ ट्रेन करने के लिए `model_flavour: "sft-edit"` या `"base-edit"` चुनें। ये फ़्लेवर संबंधित SFT या Base checkpoint से शुरू होते हैं और आपके adapter के माध्यम से रेफ़रेंस कंडीशनिंग सीखते हैं। `simpletuner/examples/moss_image/sft-edit/default/peft-lora` या `moss_image/base-edit/default/peft-lora` से शुरू करें; इनमें प्रति बैच एक लक्ष्य इमेज, 512-स्केल ट्रेनिंग, REPA और डेटासेट वैलिडेशन शामिल हैं।
+
+### `--hdit_coarse_loops`
+
+हर डीनॉइज़िंग चरण में कम रिज़ॉल्यूशन वाले ब्लॉक उन्हीं वज़नों के साथ दो बार चलाने के लिए `hdit_coarse_loops: 2` सेट करें। नया मॉडल एक पास चलाता है। विकल्प छोड़ने पर चेकपॉइंट का मान लागू होता है। कई पास होने पर बॉटलनेक में इमेज टोकन के लिए एक्सक्लूसिव सेल्फ़-अटेंशन सक्रिय होता है। प्रशिक्षण में अंतिम लॉस में बीच के RGB अनुमानों के फ़्लो लॉस का औसत जोड़ा जाता है। सैंपलिंग में केवल अंतिम पास डिकोड होता है। पहले पास का परिणाम देखने के लिए पाइपलाइन में `coarse_loops=1` दें।
 
 ### `--lora_format`
 

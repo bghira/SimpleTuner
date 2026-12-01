@@ -11,7 +11,14 @@ from transformers import GemmaTokenizer, SiglipTextModel, T5Tokenizer, UMT5Encod
 from simpletuner.helpers.configuration.registry import ConfigRegistry, make_default_rule, make_override_rule
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
-from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, SIGLIP_REPO, UMT5_LENGTH, UMT5_REPO, encode_stream
+from simpletuner.helpers.models.hdit_plus.text import (
+    SIGLIP_LENGTH,
+    SIGLIP_REPO,
+    UMT5_LENGTH,
+    UMT5_REPO,
+    encode_stream,
+    siglip_prompt,
+)
 from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.crepa import SpatialConvProjector
@@ -27,7 +34,7 @@ class HDiTPlus(ImageModelFoundation):
     MODEL_TYPE = ModelTypes.TRANSFORMER
     MODEL_CLASS = HDiTPlusTransformer2DModel
     MODEL_SUBFOLDER = "transformer"
-    PIPELINE_CLASSES = {PipelineTypes.TEXT2IMG: HDiTPlusPipeline}
+    PIPELINE_CLASSES = {PipelineTypes.TEXT2IMG: HDiTPlusPipeline, PipelineTypes.IMG2IMG: HDiTPlusPipeline}
     AUTOENCODER_CLASS = None
     PIXEL_PREVIEW_INPUTS = {HDiTPlusPipeline: "pred_original_sample"}
     LATENT_CHANNEL_COUNT = 3
@@ -35,9 +42,19 @@ class HDiTPlus(ImageModelFoundation):
     SUPPORTS_LORA = False
     SUPPORTS_CONTROLNET = False
     USES_DYNAMIC_SHIFT = False
+    XM_SEQUENCE_LIST_KEYS = frozenset({"hdit_conditioning", "intermediate_predictions"})
     REGIONAL_COMPILE_REPEATED_BLOCKS = True
     DEFAULT_MODEL_FLAVOUR = "64px-all-blocks"
-    HUGGINGFACE_PATHS = {"128px-419m": None, "256px": None, "64px-all-blocks": None, "64px": None, "64px-proxy": None}
+    HUGGINGFACE_PATHS = {
+        "128px": None,
+        "128px-edit": None,
+        "128px-edit-dca": None,
+        "128px-419m": None,
+        "256px": None,
+        "64px-all-blocks": None,
+        "64px": None,
+        "64px-proxy": None,
+    }
     TEXT_ENCODER_CONFIGURATION = {
         "text_encoder": {
             "name": "SigLIP 2 So400m Long",
@@ -77,8 +94,12 @@ class HDiTPlus(ImageModelFoundation):
 
     def check_user_config(self):
         super().check_user_config()
+        if (loops := getattr(self.config, "hdit_coarse_loops", None)) is not None:
+            self.MODEL_CLASS._validate_loops(loops)
         if self.config.model_type != "full" or getattr(self.config, "train_text_encoder", False):
             raise ValueError("HDiT+ uses full-denoiser training with frozen text encoders.")
+        if getattr(self.config, "nextlat_enabled", False):
+            raise ValueError("NextLat is unsupported for HDiT+ bidirectional image patches.")
         if getattr(self.config, "twinflow_enabled", False):
             raise ValueError("The HDiT+ prototype uses the standard RGB flow objective.")
         if getattr(self.config, "crepa_enabled", False) and not getattr(self.config, "irepa_enabled", False):
@@ -88,6 +109,19 @@ class HDiTPlus(ImageModelFoundation):
         self.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=self.config.flow_schedule_shift)
         return self.config, self.noise_schedule
 
+    def supports_conditioning_dataset(self):
+        return self.config.model_flavour in {"128px-edit", "128px-edit-dca"}
+
+    def requires_conditioning_latents(self):
+        # The pixel-space collator returns normalized RGB for strict reference datasets.
+        return self.supports_conditioning_dataset()
+
+    def pretrained_load_args(self, pretrained_load_args):
+        args = super().pretrained_load_args(pretrained_load_args)
+        if (loops := getattr(self.config, "hdit_coarse_loops", None)) is not None:
+            args["coarse_loops"] = loops
+        return args
+
     def load_model(self, move_to_device=True):
         if self.config.pretrained_model_name_or_path or self.config.pretrained_transformer_model_name_or_path:
             return super().load_model(move_to_device=move_to_device)
@@ -95,8 +129,19 @@ class HDiTPlus(ImageModelFoundation):
         layout = {"width_multiplier": width_multiplier}
         if self.config.model_flavour == "256px":
             layout = dict(width_multiplier=3, local_depth=3, coarse_depth=12, window_size=7)
+        elif self.config.model_flavour in {"128px", "128px-edit", "128px-edit-dca"}:
+            layout = dict(
+                width_multiplier=3,
+                base_widths=(128, 256, 256),
+                coarse_depth=11,
+                window_size=7,
+                reference_conditioning=self.supports_conditioning_dataset(),
+                deep_cross_attention=self.config.model_flavour == "128px-edit-dca",
+            )
         elif self.config.model_flavour == "128px-419m":
             layout = dict(width_multiplier=6, coarse_depth=9)
+        if (loops := getattr(self.config, "hdit_coarse_loops", None)) is not None:
+            layout["coarse_loops"] = loops
         self.model = self.MODEL_CLASS(**layout, text_attention_interval=None if self._penultimate_text else 4)
         if move_to_device:
             self.model.to(device=self.accelerator.device, dtype=self.config.weight_dtype)
@@ -150,16 +195,32 @@ class HDiTPlus(ImageModelFoundation):
                 path, subfolder=None if str(subfolder).lower() == "none" else subfolder, revision=self.config.revision
             )
             return config["text_attention_interval"] is None
-        return self.config.model_flavour in ("64px-all-blocks", "128px-419m", "256px")
+        return self.config.model_flavour in (
+            "64px-all-blocks",
+            "128px",
+            "128px-edit",
+            "128px-edit-dca",
+            "128px-419m",
+            "256px",
+        )
 
     def text_embed_cache_namespace(self):
         return "hdit-plus-penultimate" if self._penultimate_text else super().text_embed_cache_namespace()
+
+    def text_embed_cache_context_key(self, metadata, *, prompt=None):
+        if prompt and siglip_prompt(prompt) != prompt:
+            return "siglip-high-level-description"
+        return super().text_embed_cache_context_key(metadata, prompt=prompt)
 
     def _encode_prompts(self, prompts, is_negative_prompt=False):
         if not self.text_encoders:
             self.load_text_encoder()
         siglip, siglip_mask = encode_stream(
-            self.tokenizers[0], self.text_encoders[0], prompts, SIGLIP_LENGTH, penultimate=self._penultimate_text
+            self.tokenizers[0],
+            self.text_encoders[0],
+            [siglip_prompt(prompt) for prompt in prompts],
+            SIGLIP_LENGTH,
+            penultimate=self._penultimate_text,
         )
         umt5, umt5_mask = encode_stream(
             self.tokenizers[1], self.text_encoders[1], prompts, UMT5_LENGTH, penultimate=self._penultimate_text
@@ -210,16 +271,44 @@ class HDiTPlus(ImageModelFoundation):
         )
 
     def model_predict(self, prepared_batch):
+        if self._xm_noise_candidates_enabled(prepared_batch) and self.model.training:
+            self._prepare_xm_noise_candidates(prepared_batch)
         image = prepared_batch["noisy_latents"]
         sigma = prepared_batch["sigmas"].reshape(image.shape[0], -1)[:, 0]
         states = self._new_hidden_state_buffer()
-        clean = self.model(image, sigma, *prepared_batch["hdit_conditioning"], hidden_states_buffer=states)
+        supervise = self.model.training and torch.is_grad_enabled()
+        clean = self.model(
+            image,
+            sigma,
+            *prepared_batch["hdit_conditioning"],
+            hidden_states_buffer=states,
+            reference=prepared_batch.get("conditioning_latents"),
+            return_loop_predictions=supervise,
+        )
         capture = getattr(self.crepa_regularizer, "block_index", None)
-        return {
-            "model_prediction": self.MODEL_CLASS.velocity(image, clean, sigma),
+        output = {
+            "model_prediction": self.MODEL_CLASS.velocity(image, clean[-1] if supervise else clean, sigma),
             "hidden_states_buffer": states,
             "crepa_hidden_states": states.get(f"layer_{capture}") if states is not None and capture is not None else None,
         }
+        if supervise and len(clean) > 1:
+            output["intermediate_predictions"] = tuple(self.MODEL_CLASS.velocity(image, pred, sigma) for pred in clean[:-1])
+        if "xm_candidate_count" in prepared_batch:
+            output["xm_candidate_count"] = prepared_batch["xm_candidate_count"]
+        return output
+
+    def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
+        loss, logs = super().loss_with_logs(prepared_batch, model_output, apply_conditioning_mask)
+        # XM has selected the final prediction's winning noise draw for every exit.
+        if intermediate := model_output.get("intermediate_predictions"):
+            losses = [
+                self.loss(prepared_batch, {"model_prediction": prediction}, apply_conditioning_mask)
+                for prediction in intermediate
+            ]
+            early_loss = torch.stack(losses).mean()
+            loss = loss + early_loss
+            logs = {**(logs or {}), "hdit_intermediate_loss": early_loss.detach()}
+        return loss, logs
 
     def auxiliary_loss(self, model_output, prepared_batch, loss, **kwargs):
         loss, logs = super().auxiliary_loss(model_output, prepared_batch, loss, **kwargs)
@@ -231,7 +320,7 @@ class HDiTPlus(ImageModelFoundation):
 
     def _load_pipeline(self, pipeline_type=PipelineTypes.TEXT2IMG, load_base_model=True):
         if pipeline_type not in self.PIPELINE_CLASSES:
-            raise ValueError("HDiT+ supports text-to-image validation.")
+            raise ValueError(f"Unsupported HDiT+ pipeline type: {pipeline_type}")
         transformer = self.get_trained_component() if load_base_model else None
         text_encoders = self.text_encoders or (None, None)
         tokenizers = self.tokenizers or (None, None)

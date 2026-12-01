@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -16,8 +17,11 @@ from torch import nn
 from simpletuner.helpers.models.hdit_plus.model import TEXT_FIELDS, HDiTPlus
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
 from simpletuner.helpers.models.hdit_plus.text import encode_stream
-from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
+from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
+from simpletuner.helpers.training.ema import EMAModel
+from simpletuner.helpers.training.explorative_modeling import ExplorativeModelingConfig
 from simpletuner.helpers.training.optimizer_param import optimizer_parameters
+from simpletuner.helpers.training.save_hooks import SaveHookManager
 from simpletuner.helpers.training.validation import ValidationPreviewer, _PreviewMetadata
 
 
@@ -58,6 +62,207 @@ class HDiTPlusTests(unittest.TestCase):
             torch.ones(batch, 512, dtype=torch.bool),
         )
 
+    def test_looped_bottleneck_reuses_blocks_with_final_pass_taps_and_shared_decoder(self):
+        base = HDiTPlusTransformer2DModel(width_multiplier=1, coarse_depth=2, local_depth=1, deep_cross_attention=True)
+        with torch.no_grad():
+            base.rgb_out.weight.normal_(std=0.01)
+        model = HDiTPlusTransformer2DModel.from_config(base.config, coarse_loops=3)
+        model.load_state_dict(base.state_dict(), strict=True)
+        image = torch.randn(1, 3, 24, 32)
+        sigma = torch.tensor([0.4])
+        calls = Counter()
+
+        def count(name):
+            def hook(module, args, output):
+                calls[name] += 1
+
+            return hook
+
+        for name in ("encoder", "coarse", "decoder"):
+            for block in getattr(model, name):
+                block.register_forward_hook(count(name))
+        states = {}
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            model.enable_gradient_checkpointing()
+            predictions = model(image, sigma, return_loop_predictions=True, hidden_states_buffer=states)
+            self.assertEqual(calls, {"encoder": 1, "coarse": 6, "decoder": 3})
+            self.assertEqual(set(states), {"layer_0", "layer_1"})
+            for pred in predictions:
+                pred.retain_grad()
+            sum(pred.square().mean() for pred in predictions).backward()
+            self.assertTrue(all(pred.grad.abs().sum() > 0 for pred in predictions))
+            self.assertTrue(torch.isfinite(model.coarse[0].attention.to_v.weight.grad).all())
+            calls.clear()
+            with torch.no_grad(), tempfile.TemporaryDirectory() as path:
+                model.save_pretrained(path)
+                loaded = HDiTPlusTransformer2DModel.from_pretrained(path)
+                self.assertEqual(loaded.config.coarse_loops, 3)
+                for key, weight in model.state_dict().items():
+                    torch.testing.assert_close(loaded.state_dict()[key], weight, atol=0, rtol=0)
+                expected_exits = model(image, sigma, return_loop_predictions=True)
+                calls.clear()
+                for loops, expected in enumerate(expected_exits, 1):
+                    torch.testing.assert_close(model(image, sigma, coarse_loops=loops), expected)
+                self.assertEqual(calls, {"encoder": 3, "coarse": 12, "decoder": 3})
+                for invalid in (0, -1, True, 1.5):
+                    with self.assertRaisesRegex(ValueError, "positive integer"):
+                        loaded(image, sigma, coarse_loops=invalid)
+
+    def test_exclusive_self_attention_removes_each_heads_own_value(self):
+        attention = self.make_model().coarse[0].attention
+        x = torch.randn(2, 5, attention.to_q.in_features)
+        with torch.no_grad():
+            attention.to_out.weight.copy_(torch.eye(attention.to_out.in_features))
+            v = attention._heads(attention.to_v(x))
+            ordinary = attention._heads(attention(x, x))
+            direction = F.normalize(v, dim=-1)
+            exclusive = attention._heads(attention(x, x, exclusive=True))
+            torch.testing.assert_close(exclusive, ordinary - (ordinary * direction).sum(-1, keepdim=True) * direction)
+
+    def test_loop_supervision_uses_same_target_and_xm_winners_for_every_exit(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        for use_xm in (False, True):
+            family.config = SimpleNamespace(xm_enabled=use_xm, xm_candidate_count=2, controlnet=False)
+            family.accelerator = Accelerator(cpu=True)
+            family.model = HDiTPlusTransformer2DModel.from_config(self.make_model().config, coarse_loops=3)
+            family.xm_config = ExplorativeModelingConfig.from_config(family.config)
+            family.crepa_regularizer = None
+            with torch.no_grad():
+                family.model.rgb_out.weight.normal_(std=0.01)
+            rgb = torch.randn(1, 3, 24, 32)
+            sigma = torch.tensor([0.35])
+            batch = dict(
+                latents=rgb,
+                noisy_latents=torch.randn_like(rgb),
+                sigmas=sigma,
+                timesteps=sigma * 1000,
+                hdit_conditioning=self.conditioning(1),
+            )
+            with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+                output = family.model_predict(batch)
+                target = family.get_prediction_target(batch)
+                exits = [*output["intermediate_predictions"], output["model_prediction"]]
+                losses = torch.stack([(pred - target).square().flatten(1).mean(1) for pred in exits])
+                winner = losses[-1].argmin()
+                expected = losses[-1, winner] + losses[:-1, winner].mean()
+                loss, logs = family.loss_with_logs(batch, output)
+                torch.testing.assert_close(loss, expected)
+                torch.testing.assert_close(logs["hdit_intermediate_loss"], losses[:-1, winner].mean())
+                loss.backward()
+                self.assertGreater(family.model.coarse[0].attention.to_q.weight.grad.abs().sum().item(), 0)
+
+    def test_looped_checkpoint_resume_and_ema_export(self):
+        manager = SaveHookManager.__new__(SaveHookManager)
+        manager.denoiser_class = HDiTPlusTransformer2DModel
+        manager.denoiser_subdir = "transformer"
+        args = manager.args = SimpleNamespace(
+            model_family="hdit_plus", model_type="full", hdit_coarse_loops=None, ema_device="cpu"
+        )
+        model = self.make_model()
+        manager.ema_model = EMAModel(
+            args, Accelerator(cpu=True), model.parameters(), model_cls=type(model), model_config=model.config
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "transformer"
+            model.save_pretrained(path)
+            cfg_file = path / "config.json"
+            cfg = json.loads(cfg_file.read_text())
+            del cfg["coarse_loops"]
+            cfg_file.write_text(json.dumps(cfg))
+            for requested, expected in ((None, 1), (3, 3), (None, 3), (2, 2)):
+                args.hdit_coarse_loops = requested
+                manager._load_full_model([model], folder)
+                self.assertEqual(model.config.coarse_loops, expected)
+                model.save_pretrained(path)
+                manager.ema_model.save_pretrained(Path(folder) / "ema")
+                self.assertEqual(type(model).load_config(Path(folder) / "ema")["coarse_loops"], expected)
+
+    def test_pipeline_loop_override_applies_to_both_cfg_passes(self):
+        model = self.make_model().eval()
+        model.register_to_config(coarse_loops=3)
+        pipeline = HDiTPlusPipeline(model, FlowMatchEulerDiscreteScheduler())
+        pipeline.set_progress_bar_config(disable=True)
+        with (
+            patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+            patch.object(model.coarse[0], "forward", wraps=model.coarse[0].forward) as coarse,
+            patch.object(model.decoder[0], "forward", wraps=model.decoder[0].forward) as decoder,
+        ):
+            sample = pipeline(
+                height=24, width=32, coarse_loops=2, num_inference_steps=2, guidance_scale=3, output_type="latent"
+            ).images
+        self.assertEqual(coarse.call_count, 8)
+        self.assertEqual(decoder.call_count, 4)
+        self.assertTrue(torch.isfinite(sample).all())
+
+    def test_reference_projection_preserves_t2i_and_learns_from_paired_rgb(self):
+        base = self.make_model().eval()
+        with torch.no_grad():
+            base.rgb_out.weight.normal_()
+        edit = HDiTPlusTransformer2DModel.from_config(base.config, reference_conditioning=True)
+        missing, unexpected = edit.load_state_dict(base.state_dict(), strict=False)
+        self.assertEqual(missing, ["reference_patch_in.weight"])
+        self.assertFalse(unexpected)
+        image = torch.randn(2, 3, 40, 48)
+        reference = torch.randn_like(image)
+        sigma = torch.ones(2)
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            baseline = base(image, sigma).detach()
+            for source in (None, reference):
+                torch.testing.assert_close(edit(image, sigma, reference=source), baseline, rtol=0, atol=0)
+            edit(image, sigma).mean().backward()
+            self.assertEqual(edit.reference_patch_in.weight.grad.count_nonzero().item(), 0)
+            edit.zero_grad(set_to_none=True)
+            edit(image, sigma, reference=reference).square().mean().backward()
+            gradient = edit.reference_patch_in.weight.grad
+            self.assertTrue(torch.isfinite(gradient).all() and gradient.count_nonzero() > 0)
+            with torch.no_grad():
+                edit.reference_patch_in.weight.copy_(edit.patch_in.weight)
+            predicted = edit(image, sigma, reference=reference)
+            self.assertFalse(torch.equal(predicted, edit(image, sigma, reference=reference.flip(0))))
+            torch.testing.assert_close(edit(image, sigma), baseline, rtol=0, atol=0)
+
+    def test_depth_mixer_matches_three_independent_grn_inputs(self):
+        mixer = DepthResidualMixer(width=8, history_size=4)
+        with torch.no_grad():
+            mixer.feature_offsets.normal_()
+            mixer.token_weights.normal_()
+        history = tuple(torch.randn(2, 6, 8) for _ in range(4))
+        stack = torch.stack(history, dim=-2)
+        for route, correction in enumerate(mixer(history)):
+            feature_weights = 1 + mixer.feature_offsets[:, route]
+            token_weights = (stack @ mixer.token_weights[route]).relu()[..., None]
+            expected = (stack * (feature_weights + token_weights)).sum(dim=-2)
+            torch.testing.assert_close(stack.sum(dim=-2) + correction, expected)
+
+    def test_depth_mixing_preserves_checkpoint_and_learns_independent_routes(self):
+        layout = dict(width_multiplier=1, local_depth=2, coarse_depth=6, window_size=3)
+        plain = HDiTPlusTransformer2DModel(**layout)
+        model = HDiTPlusTransformer2DModel(**layout, deep_cross_attention=True)
+        with torch.no_grad():
+            plain.rgb_out.weight.normal_(std=0.01)
+        missing, unexpected = model.load_state_dict(plain.state_dict(), strict=False)
+        self.assertTrue(missing and all(".depth_mixer." in name for name in missing))
+        self.assertFalse(unexpected)
+        image = torch.randn(1, 3, 16, 24)
+        sigma = torch.tensor([0.5])
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            result = model(image, sigma)
+            torch.testing.assert_close(plain(image, sigma), result, atol=0, rtol=0)
+            result.square().mean().backward()
+            for block in [*model.encoder, *model.coarse, *model.decoder]:
+                for grad in (block.depth_mixer.token_weights.grad, block.depth_mixer.feature_offsets.grad):
+                    self.assertTrue(torch.isfinite(grad).all() and grad.abs().sum() > 0)
+            with torch.no_grad():
+                model.coarse[3].depth_mixer.feature_offsets[0, 2].fill_(0.5)
+            changed = model(image, sigma)
+            self.assertFalse(torch.equal(result, changed))
+            with tempfile.TemporaryDirectory() as tmp:
+                model.save_pretrained(tmp)
+                restored = HDiTPlusTransformer2DModel.from_pretrained(tmp)
+                for key, value in model.state_dict().items():
+                    torch.testing.assert_close(restored.state_dict()[key], value, atol=0, rtol=0)
+                torch.testing.assert_close(restored(image, sigma), changed, atol=1e-3, rtol=1e-3)
+
     def test_both_streams_reach_every_block(self):
         model = self.make_model()
         siglip, siglip_mask, umt5, umt5_mask = self.conditioning(1)
@@ -78,6 +283,41 @@ class HDiTPlusTests(unittest.TestCase):
         for layer in [model.siglip_proj, model.umt5_proj, *(block.text_attention.to_v for block in blocks)]:
             self.assertGreater(layer.weight.grad.abs().sum().item(), 0)
 
+    def test_xm_selects_one_draw_per_image(self):
+        model = HDiTPlus.__new__(HDiTPlus)
+        model.config = SimpleNamespace(
+            xm_enabled=True,
+            xm_candidate_count=2,
+            controlnet=False,
+        )
+        model.accelerator = Accelerator(cpu=True)
+        model.model = self.make_model()
+        model.xm_config = ExplorativeModelingConfig.from_config(model.config)
+        model.crepa_regularizer = None
+        rgb = torch.randn(2, 3, 24, 32)
+        sigma = torch.tensor([0.025, 0.8])
+        conditioning = self.conditioning(2)
+        batch = dict(latents=rgb, noisy_latents=rgb, sigmas=sigma, timesteps=sigma * 1000, hdit_conditioning=conditioning)
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            output = model.model_predict(batch)
+        losses = (model.get_prediction_target(batch) - output["model_prediction"]).square().mean(dim=(1, 2, 3))
+        expected, winners = losses.reshape(2, 2).min(dim=0)
+        loss, logs = model.loss_with_logs(batch, output)
+        torch.testing.assert_close(loss, expected.mean())
+        torch.testing.assert_close(batch["xm_winner_indices"], winners)
+        self.assertEqual(logs["xm_candidate_0_wins"] + logs["xm_candidate_1_wins"], 2)
+        for actual, original in zip(batch["hdit_conditioning"], conditioning, strict=True):
+            torch.testing.assert_close(actual, original)
+        loss.backward()
+        self.assertGreater(model.model.rgb_out.weight.grad.abs().sum().item(), 0)
+
+    def test_rejects_nextlat_for_hdit_plus(self):
+        model = HDiTPlus.__new__(HDiTPlus)
+        model.config = SimpleNamespace(model_type="full", nextlat_enabled=True)
+        with patch("simpletuner.helpers.models.hdit_plus.model.ImageModelFoundation.check_user_config"):
+            with self.assertRaisesRegex(ValueError, "NextLat is unsupported"):
+                model.check_user_config()
+
     def test_encoder_layer_selection_and_padding(self):
         batch = SimpleNamespace(input_ids=torch.ones(2, 2), attention_mask=torch.tensor([[1, 1], [1, 0]]))
         batch.to = lambda device: batch
@@ -90,6 +330,34 @@ class HDiTPlusTests(unittest.TestCase):
             torch.testing.assert_close(actual, F.pad(expected, (0, 0, 0, 2)))
             self.assertEqual(mask.tolist(), [[True, True, False, False], [False] * 4])
             self.assertIs(encoder.call_args.kwargs["output_hidden_states"], penultimate)
+
+    def test_structured_caption_routes_to_each_encoder_in_training_and_sampling(self):
+        caption = json.dumps({"high_level_description": "A blue heron", "style_description": {"medium": "photo"}})
+        prompts = [caption, "plain text", "", "{literal", '{"other": "text"}']
+        foundation = HDiTPlus.__new__(HDiTPlus)
+        foundation.tokenizers, foundation.text_encoders = [Mock(), Mock()], [Mock(), Mock()]
+        foundation._penultimate_text = True
+        pipeline = SimpleNamespace(
+            transformer=SimpleNamespace(config=SimpleNamespace(text_attention_interval=None)),
+            tokenizer=foundation.tokenizers[0],
+            tokenizer_2=foundation.tokenizers[1],
+            text_encoder=foundation.text_encoders[0],
+            text_encoder_2=foundation.text_encoders[1],
+        )
+        for module, encode in (
+            ("model", foundation._encode_prompts),
+            ("pipeline", lambda batch: HDiTPlusPipeline.encode_prompt(pipeline, batch)),
+        ):
+            with (
+                self.subTest(module=module),
+                patch(f"simpletuner.helpers.models.hdit_plus.{module}.encode_stream", return_value=(None, None)) as stream,
+            ):
+                encode(prompts)
+                siglip, umt5 = stream.call_args_list
+                self.assertEqual(siglip.args[2], ["A blue heron", *prompts[1:]])
+                self.assertEqual(umt5.args[2], prompts)
+        self.assertIsNotNone(foundation.text_embed_cache_context_key({}, prompt=caption))
+        self.assertIsNone(foundation.text_embed_cache_context_key({}, prompt="plain text"))
 
     def test_embedding_cache_uses_the_checkpoint_conditioning_before_weight_loading(self):
         for interval, expected in ((None, "hdit-plus-penultimate"), (2, None)):
@@ -191,6 +459,41 @@ class HDiTPlusTests(unittest.TestCase):
         model = foundation.model
         self.assertEqual(sum(parameter.numel() for parameter in model.parameters()), 419_234_177)
         self.assertEqual((model.local_width, model.width), (384, 1536))
+        self.assertTrue(all(block.text_attention is not None for block in [*model.encoder, *model.coarse, *model.decoder]))
+
+    def test_edit_flavour_keeps_penultimate_conditioning_in_every_block(self):
+        foundation = HDiTPlus.__new__(HDiTPlus)
+        foundation.config = SimpleNamespace(
+            model_flavour="128px-edit", pretrained_model_name_or_path=None, pretrained_transformer_model_name_or_path=None
+        )
+        with (
+            torch.device("meta"),
+            patch.object(foundation, "apply_gradient_checkpointing_settings"),
+            patch.object(foundation, "post_model_load_setup"),
+        ):
+            foundation.load_model(move_to_device=False)
+        model = foundation.model
+        self.assertIsNone(model.config.text_attention_interval)
+        self.assertTrue(foundation._penultimate_text)
+        self.assertTrue(foundation.supports_conditioning_dataset())
+        self.assertEqual(model.reference_patch_in.weight.shape, model.patch_in.weight.shape)
+
+    def test_128px_reference_layout_and_mup_shapes(self):
+        foundation = HDiTPlus.__new__(HDiTPlus)
+        foundation.config = SimpleNamespace(
+            model_flavour="128px", pretrained_model_name_or_path=None, pretrained_transformer_model_name_or_path=None
+        )
+        with (
+            torch.device("meta"),
+            patch.object(foundation, "apply_gradient_checkpointing_settings"),
+            patch.object(foundation, "post_model_load_setup"),
+        ):
+            foundation.load_model(move_to_device=False)
+        model = foundation.model
+        model.set_mup_shapes(rescale_params=False)
+        self.assertEqual((model.local_width, model.width, model.time_embed.linear_1.out_features), (384, 768, 768))
+        self.assertEqual((len(model.encoder), len(model.coarse), len(model.decoder)), (2, 11, 2))
+        self.assertEqual((model.config.patch_size, model.config.window_size, model.rgb_out.width_mult()), (4, 7, 3))
         self.assertTrue(all(block.text_attention is not None for block in [*model.encoder, *model.coarse, *model.decoder]))
 
     def test_256px_caption_and_stream_dropout(self):

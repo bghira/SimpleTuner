@@ -60,8 +60,10 @@ class HDiTPlusAttention(nn.Module):
     def _heads(self, value):
         return value.unflatten(-1, (-1, HEAD_DIM)).transpose(1, 2)
 
-    def forward(self, hidden, context, *, rotary=None, mask=None, grid=None, window=None):
-        v = self._heads(self.to_v(context))
+    def forward(
+        self, hidden, context, *, value_context=None, rotary=None, mask=None, grid=None, window=None, exclusive=False
+    ):
+        v = self._heads(self.to_v(context if value_context is None else value_context))
         q = self.q_norm(self._heads(self.to_q(hidden))).to(v.dtype)
         k = self.k_norm(self._heads(self.to_k(context))).to(v.dtype)
         if rotary is not None:
@@ -73,12 +75,36 @@ class HDiTPlusAttention(nn.Module):
             ).to(v.dtype)
         else:
             output = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=HEAD_DIM**-0.5)
+        if exclusive:
+            direction = F.normalize(v.float(), dim=-1, eps=1e-6)
+            projected = output.float() - (output.float() * direction).sum(dim=-1, keepdim=True) * direction
+            output = projected.to(output.dtype)
         return self.to_out(output.transpose(1, 2).flatten(2))
 
 
-class HDiTPlusBlock(nn.Module):
-    def __init__(self, width, time_width, *, window=None, text_width=None):
+class DepthResidualMixer(nn.Module):
+    """GRN-v3 corrections to the unit-weight residual sum for image Q, K and V."""
+
+    def __init__(self, width, history_size):
         super().__init__()
+        self.feature_offsets = nn.Parameter(torch.zeros(history_size, 3, width))
+        self.token_weights = nn.Parameter(torch.zeros(3, width))
+
+    def forward(self, history):
+        # Use the right derivative of ReLU at zero so the initial gate can learn.
+        corrections = 0
+        for index, residual in enumerate(history):
+            scores = F.linear(residual, self.token_weights.to(residual))
+            gates = torch.where(scores >= 0, scores, 0.0)
+            weights = self.feature_offsets[index].to(residual) + gates.unsqueeze(-1)
+            corrections = corrections + residual.unsqueeze(-2) * weights
+        return corrections.unbind(-2)
+
+
+class HDiTPlusBlock(nn.Module):
+    def __init__(self, width, time_width, *, window=None, text_width=None, history_size=0):
+        super().__init__()
+        self.depth_mixer = DepthResidualMixer(width, history_size) if history_size else None
         self.window = window
         self.attention_norm = nn.RMSNorm(width)
         self.attention_modulation = nn.Linear(time_width, width, bias=False)
@@ -90,12 +116,22 @@ class HDiTPlusBlock(nn.Module):
         self.mlp_in = nn.Linear(width, 6 * width, bias=False)
         self.mlp_out = nn.Linear(3 * width, width, bias=False)
 
-    def forward(self, hidden, time, rotary, grid, context=None, mask=None):
-        normalized = self.attention_norm(hidden) * (1 + self.attention_modulation(time)[:, None])
-        hidden = hidden + self.attention(normalized, normalized, rotary=rotary, grid=grid, window=self.window)
+    def forward(self, hidden, time, rotary, grid, context=None, mask=None, history=(), exclusive=False):
+        scale = 1 + self.attention_modulation(time)[:, None]
+        if self.depth_mixer is None:
+            query = key = value = self.attention_norm(hidden) * scale
+            query_offset = 0
+        else:
+            query_offset, key_offset, value_offset = self.depth_mixer(history)
+            query = self.attention_norm(hidden + query_offset) * scale
+            key = self.attention_norm(hidden + key_offset) * scale
+            value = self.attention_norm(hidden + value_offset) * scale
+        hidden = hidden + self.attention(
+            query, key, value_context=value, rotary=rotary, grid=grid, window=self.window, exclusive=exclusive
+        )
         if self.text_attention is not None:
-            hidden = hidden + self.text_attention(self.text_norm(hidden), context, mask=mask)
-        normalized = self.mlp_norm(hidden) * (1 + self.mlp_modulation(time)[:, None])
+            hidden = hidden + self.text_attention(self.text_norm(hidden + query_offset), context, mask=mask)
+        normalized = self.mlp_norm(hidden + query_offset) * (1 + self.mlp_modulation(time)[:, None])
         signal, gate = self.mlp_in(normalized).chunk(2, dim=-1)
         return hidden + self.mlp_out(signal * F.gelu(gate, approximate="tanh"))
 
@@ -114,13 +150,20 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         coarse_depth: int = 8,
         text_attention_interval: int | None = None,
         window_size: int = 5,
+        base_widths: tuple[int, int, int] = (64, 256, 192),
+        reference_conditioning: bool = False,
+        deep_cross_attention: bool = False,
+        coarse_loops: int = 1,
     ):
         super().__init__()
+        self._validate_loops(coarse_loops)
         if width_multiplier < 1 or patch_size < 1 or local_depth < 1 or window_size < 1:
             raise ValueError("HDiT+ width, patch size, local depth and window size must be positive.")
         if text_attention_interval is not None and not 1 <= text_attention_interval <= coarse_depth:
             raise ValueError("HDiT+ text attention interval must be between one and the coarse depth.")
-        local_width, width, time_width = (value * width_multiplier for value in (64, 256, 192))
+        local_width, width, time_width = (value * width_multiplier for value in base_widths)
+        if min(base_widths) < 1 or local_width % HEAD_DIM or width % HEAD_DIM:
+            raise ValueError("HDiT+ attention widths must be positive multiples of the head dimension.")
         self.local_width = local_width
         self.width = width
         rgb_width = 3 * patch_size**2
@@ -130,25 +173,45 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         # An explicit interval identifies the original coarse-only checkpoints.
         local_text_width = width if text_attention_interval is None else None
         self.encoder = nn.ModuleList(
-            HDiTPlusBlock(local_width, time_width, window=window_size, text_width=local_text_width)
-            for _ in range(local_depth)
+            HDiTPlusBlock(
+                local_width,
+                time_width,
+                window=window_size,
+                text_width=local_text_width,
+                history_size=min(index + 1, 4) if deep_cross_attention else 0,
+            )
+            for index in range(local_depth)
         )
         self.merge = nn.Linear(4 * local_width, width, bias=False)
         self.siglip_proj = nn.Linear(SIGLIP_WIDTH, width, bias=False)
         self.umt5_proj = nn.Linear(UMT5_WIDTH, width, bias=False)
         self.null_text = nn.Parameter(torch.zeros(width))
         self.coarse = nn.ModuleList(
-            HDiTPlusBlock(width, time_width, text_width=width if (index + 1) % (text_attention_interval or 1) == 0 else None)
+            HDiTPlusBlock(
+                width,
+                time_width,
+                text_width=width if (index + 1) % (text_attention_interval or 1) == 0 else None,
+                history_size=min(index + 1, 4) if deep_cross_attention else 0,
+            )
             for index in range(coarse_depth)
         )
         self.split = nn.Linear(width, 4 * local_width, bias=False)
         self.skip = nn.Parameter(torch.zeros(()))
         self.decoder = nn.ModuleList(
-            HDiTPlusBlock(local_width, time_width, window=window_size, text_width=local_text_width)
-            for _ in range(local_depth)
+            HDiTPlusBlock(
+                local_width,
+                time_width,
+                window=window_size,
+                text_width=local_text_width,
+                history_size=min(index + 1, 4) if deep_cross_attention else 0,
+            )
+            for index in range(local_depth)
         )
         self.norm_out = nn.RMSNorm(local_width)
         self.rgb_out = MuReadout(local_width, rgb_width, bias=False, readout_zero_init=True)
+        self.reference_patch_in = nn.Linear(rgb_width, local_width, bias=False) if reference_conditioning else None
+        if self.reference_patch_in is not None:
+            nn.init.zeros_(self.reference_patch_in.weight)
         self.gradient_checkpointing = False
         if not self.patch_in.weight.is_meta:
             self.set_mup_shapes(rescale_params=True)
@@ -161,7 +224,16 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         return result
 
     def set_mup_shapes(self, *, rescale_params):
-        shape_keys = ("patch_size", "local_depth", "coarse_depth", "text_attention_interval", "window_size")
+        shape_keys = (
+            "patch_size",
+            "local_depth",
+            "coarse_depth",
+            "text_attention_interval",
+            "window_size",
+            "base_widths",
+            "reference_conditioning",
+            "deep_cross_attention",
+        )
         config = {key: self.config[key] for key in shape_keys}
         with torch.device("meta"):
             base = type(self)(**config, width_multiplier=1)
@@ -190,12 +262,46 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         mask = torch.cat((mask[:, :1] | empty, mask[:, 1:]), dim=1)
         return context, mask[:, None, None, :]
 
+    @staticmethod
+    def _validate_loops(loops):
+        if type(loops) is not int or loops < 1:
+            raise ValueError("HDiT+ coarse_loops must be a positive integer.")
+
     def _block(self, block, *args):
         if self.gradient_checkpointing and torch.is_grad_enabled():
             return self._gradient_checkpointing_func(block, *args)
         return block(*args)
 
-    def forward(self, image, sigma, siglip=None, siglip_mask=None, umt5=None, umt5_mask=None, hidden_states_buffer=None):
+    def _stage(self, blocks, hidden, time, rotary, grid, context, mask, states=None, exclusive=False):
+        history = (hidden,) if self.config.deep_cross_attention else ()
+        for index, block in enumerate(blocks):
+            previous = hidden
+            hidden = self._block(block, hidden, time, rotary, grid, context, mask, history, exclusive)
+            if states is not None:
+                states[f"layer_{index}"] = hidden
+            if history and index + 1 < len(blocks):
+                # Keep the stage input, the sum of older updates, and the last two updates.
+                if len(history) == 4:
+                    history = (history[0], history[1] + history[2], history[3])
+                history = (*history, hidden - previous)
+        return hidden
+
+    def forward(
+        self,
+        image,
+        sigma,
+        siglip=None,
+        siglip_mask=None,
+        umt5=None,
+        umt5_mask=None,
+        hidden_states_buffer=None,
+        *,
+        reference=None,
+        coarse_loops=None,
+        return_loop_predictions=False,
+    ):
+        loops = self.config.coarse_loops if coarse_loops is None else coarse_loops
+        self._validate_loops(loops)
         patch = self.config.patch_size
         height, width = image.shape[-2:]
         if height % (2 * patch) or width % (2 * patch):
@@ -204,27 +310,46 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         if min(height, width) < self.config.window_size:
             raise ValueError("HDiT+ image is too small for its local attention window.")
         hidden = self.patch_in(_patchify(image, patch))
+        if reference is not None:
+            if self.reference_patch_in is None:
+                raise ValueError("This HDiT+ checkpoint has no reference-image projection.")
+            if reference.shape != image.shape:
+                raise ValueError("HDiT+ requires one aligned RGB reference per target.")
+            hidden = hidden + self.reference_patch_in(_patchify(reference.to(image), patch))
+        elif self.reference_patch_in is not None and self.training:
+            # DDP also reduces this parameter on text-only steps.
+            hidden = hidden + self.reference_patch_in.weight[0, 0] * 0
         time = self.time_embed(self.time_proj(sigma.reshape(-1).float() * 1000).to(hidden))
         fine_grid = (height, width)
         fine_rotary = _rotary(*fine_grid, image.device)
         context, mask = self._context(hidden, siglip, siglip_mask, umt5, umt5_mask)
-        for block in self.encoder:
-            hidden = self._block(block, hidden, time, fine_rotary, fine_grid, context, mask)
+        hidden = self._stage(self.encoder, hidden, time, fine_rotary, fine_grid, context, mask)
         skip = hidden
 
         hidden = self.merge(_patchify(hidden.transpose(1, 2).reshape(image.shape[0], self.local_width, height, width), 2))
         coarse_grid = (height // 2, width // 2)
         coarse_rotary = _rotary(*coarse_grid, image.device)
-        for index, block in enumerate(self.coarse):
-            hidden = self._block(block, hidden, time, coarse_rotary, coarse_grid, context, mask)
-            if hidden_states_buffer is not None:
-                hidden_states_buffer[f"layer_{index}"] = hidden
-
-        hidden = _unpatchify(self.split(hidden), *coarse_grid, 2).flatten(2).transpose(1, 2)
-        hidden = torch.lerp(hidden, skip, self.skip.sigmoid().to(hidden.dtype))
-        for block in self.decoder:
-            hidden = self._block(block, hidden, time, fine_rotary, fine_grid, context, mask)
-        return _unpatchify(self.rgb_out(self.norm_out(hidden)), height, width, patch)
+        predictions = []
+        exclusive = self.config.coarse_loops > 1 or loops > 1
+        for iteration in range(loops):
+            final = iteration == loops - 1
+            hidden = self._stage(
+                self.coarse,
+                hidden,
+                time,
+                coarse_rotary,
+                coarse_grid,
+                context,
+                mask,
+                states=hidden_states_buffer if final else None,
+                exclusive=exclusive,
+            )
+            if final or return_loop_predictions:
+                fine = _unpatchify(self.split(hidden), *coarse_grid, 2).flatten(2).transpose(1, 2)
+                fine = torch.lerp(fine, skip, self.skip.sigmoid().to(fine.dtype))
+                fine = self._stage(self.decoder, fine, time, fine_rotary, fine_grid, context, mask)
+                predictions.append(_unpatchify(self.rgb_out(self.norm_out(fine)), height, width, patch))
+        return tuple(predictions) if return_loop_predictions else predictions[-1]
 
     @staticmethod
     def velocity(image, clean, sigma):

@@ -1,5 +1,7 @@
 """Frozen text conditioning shared during training and sampling."""
 
+import json
+
 import torch
 import torch.nn.functional as F
 
@@ -7,6 +9,17 @@ SIGLIP_REPO = "fancyfeast/so400m-long"
 UMT5_REPO = "google/umt5-base"
 SIGLIP_LENGTH = 256
 UMT5_LENGTH = 512
+
+
+def siglip_prompt(prompt: str) -> str:
+    if not prompt.lstrip().startswith("{"):
+        return prompt
+    try:
+        caption = json.loads(prompt)
+    except json.JSONDecodeError:
+        return prompt
+    description = caption.get("high_level_description")
+    return description if isinstance(description, str) else prompt
 
 
 @torch.no_grad()
