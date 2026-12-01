@@ -1446,6 +1446,7 @@ Webshart datasets `webshart` package के जरिए WebDataset-style tar sh
 
 - `source` required है और Webshart-discoverable dataset source को point करता है।
 - `metadata` optional है और captions वाले separate metadata location को point कर सकता है। `webshart/conceptual-captions-12m-webdataset-metadata` जैसे Hugging Face metadata repos के लिए repo id दें; Webshart source shard के `data/` जैसे subfolder layout को follow करता है।
+- इंडेक्स वाले TAR के लिए `metadata` में स्थानीय कैटलॉग JSON फ़ाइल या `hf://datasets/org/catalogues@<commit>/catalogue.json` जैसे पिन किए गए URI का उपयोग करें। ट्रेनिंग, शार्ड प्रीव्यू और कनेक्शन जाँच कैटलॉग में प्रकाशित स्रोत और इंडेक्स रिविज़न का उपयोग करते हैं। इसके लिए TAR कैटलॉग का समर्थन करने वाला Webshart आवश्यक है।
 - `metadata_backend` को `webshart` होना चाहिए; `caption_strategy` `webshart` या `instanceprompt` हो सकता है।
 - `webshart.cache_dir` SimpleTuner metadata और Webshart caches store करता है। `shard_cache_gb` और `parallel_downloads` Webshart shard cache को pass किए जाते हैं; whole-shard caching disable करने और indexed range reads बनाए रखने के लिए `shard_cache_gb` को `0` सेट करें।
 - Hub पर Parquet के लिए स्रोत कमिट को `webshart.revision` और मेटाडेटा इंडेक्स के कमिट को `webshart.metadata_revision` में सेट करें। दोनों में पूरा 40-अक्षर वाला SHA दें। अगर इंडेक्स स्रोत का कमिट तय करता है, तो स्रोत रिविज़न खाली छोड़ें या वही कमिट दें।

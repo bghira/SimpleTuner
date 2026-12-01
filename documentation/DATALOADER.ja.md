@@ -1446,6 +1446,7 @@ Webshart データセットは `webshart` パッケージで WebDataset 形式�
 
 - `source` は必須で、Webshart が discover できる dataset source を指定します。
 - `metadata` は任意で、captions を含む別 metadata location を指定できます。`webshart/conceptual-captions-12m-webdataset-metadata` のような Hugging Face metadata repo では repo id だけを渡します。Webshart は source shard の `data/` などのサブフォルダ構成に従います。
+- インデックス付き TAR では、`metadata` にローカルのカタログ JSON または `hf://datasets/org/catalogues@<commit>/catalogue.json` のようなコミット固定 URI を指定できます。学習、シャードのプレビュー、接続テストにはカタログのデータとインデックスのリビジョンが使われます。TAR カタログに対応した Webshart が必要です。
 - `metadata_backend` は `webshart`、`caption_strategy` は `webshart` または `instanceprompt` にします。
 - `webshart.cache_dir` は SimpleTuner metadata と Webshart caches を保存します。`shard_cache_gb` と `parallel_downloads` は Webshart の shard cache に渡されます。`shard_cache_gb` を `0` にすると、shard 全体の cache を無効にし、index 付き range read を維持します。
 - Hub 上の Parquet では、ソースのコミットを `webshart.revision`、メタデータ索引のコミットを `webshart.metadata_revision` で指定できます。どちらも40文字の完全な SHA を使用します。索引でソースを固定している場合、ソースの指定は省略でき、指定する場合は索引と一致する必要があります。

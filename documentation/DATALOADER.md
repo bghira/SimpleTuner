@@ -1501,6 +1501,7 @@ Webshart datasets load WebDataset-style tar shards through the `webshart` packag
 
 - `source` is required and points to a local dataset, URL-backed dataset, or Hugging Face dataset source discoverable by Webshart.
 - `metadata` is optional and points to a separate metadata location when captions or shard metadata are stored outside the shard source. For Hugging Face metadata repos such as `webshart/conceptual-captions-12m-webdataset-metadata`, pass the repo id; Webshart follows the source shard subfolder layout such as `data/`.
+- For indexed TARs, set `metadata` to a local catalogue JSON file or a pinned `hf://datasets/org/catalogues@<commit>/catalogue.json` URI. Training, shard previews, and connection checks use the published source and index revisions. This requires Webshart with TAR catalogue support.
 - `metadata_backend` must be `webshart`; it reads dimensions and captions from Webshart metadata.
 - `caption_strategy` should be `webshart` to train from metadata captions, or `instanceprompt` to ignore stored captions.
 - `webshart.cache_dir` stores SimpleTuner metadata plus Webshart metadata and shard caches. `shard_cache_gb` and `parallel_downloads` are passed to Webshart's shard cache; set `shard_cache_gb` to `0` to disable whole-shard caching and retain indexed range reads.

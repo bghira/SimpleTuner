@@ -794,6 +794,45 @@ class TestSourceShardListing(unittest.TestCase):
             self.assertEqual(page.samples[0].filename, "sample.png")
             self.assertTrue(page.samples[0].thumbnail.startswith("data:image/jpeg;base64,"))
 
+    def test_pinned_tar_shards_list_probe_and_preview_the_same_revision(self):
+        from types import SimpleNamespace
+
+        from simpletuner.simpletuner_sdk.server.services.dataset_connection_service import DatasetConnectionService
+
+        source, index = "example/images", "example/index"
+        manifest = "hf://datasets/example/catalogues@" + "c" * 40 + "/catalogue.json"
+        config = {"id": "pinned", "type": "webshart", "source": source, "metadata": manifest}
+        paths = ["part/first.tar", "nested/last.tar"]
+        ds = MagicMock()
+        tar_url = f"https://huggingface.co/datasets/{source}/resolve/{'a' * 40}/{paths[0]}"
+        index_url = f"https://huggingface.co/datasets/{index}/resolve/{'b' * 40}/first.json"
+        ds.get_shard_info.side_effect = [
+            {"size": 12, "num_samples": 1},
+            {"size": 34, "num_samples": 3},
+            {"tar_path": tar_url, "json_path": index_url},
+        ]
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(buf, format="PNG")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("webshart.discover_tar_catalogue", create=True, return_value=(ds, paths)) as discover,
+            patch("webshart.TarDataLoader") as loader,
+            patch("huggingface_hub.get_hf_file_metadata") as head,
+            patch("huggingface_hub.HfApi.list_repo_tree", side_effect=AssertionError("Live Hub listing requested")),
+        ):
+            viewer = DatasetViewerService(Path(directory))
+            listing = viewer.list_source_shards(config, {}, limit=10, offset=0)
+            self.assertEqual({s.path: s.rows for s in listing.shards}, dict(zip(paths, (1, 3))))
+            probe = DatasetConnectionService().test_connection(config)
+            self.assertTrue(probe["details"]["manifest_checked"])
+            self.assertEqual([call.args[0] for call in head.call_args_list], [tar_url, index_url])
+            loader.return_value.list_samples_in_shard.return_value = [{"sample_idx": 2, "filename": "x.png"}]
+            loader.return_value.load_sample.return_value = SimpleNamespace(data=buf.getvalue())
+            page = viewer.get_shard_samples(config, {}, paths[1], offset=0, limit=1)
+            self.assertTrue(page.samples[0].thumbnail.startswith("data:image/jpeg;base64,"))
+            loader.return_value.load_sample.assert_called_once_with(1, 2)
+            self.assertEqual(discover.call_args.args, (source, manifest))
+
     def test_s3_capture_reads_the_catalogue_through_the_aws_client(self):
         from hashlib import sha256
 

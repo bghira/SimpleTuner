@@ -125,6 +125,25 @@ def _browse_revision(config, token):
     return {"revision": pins["revision"]} if "revision" in pins else {}
 
 
+def _pinned_tar_catalogue(config, token):
+    location = config.webshart_metadata
+    if (config.webshart or {}).get("format", "tar") != "tar" or not location or Path(config.webshart_source).is_dir():
+        return None
+    import webshart
+
+    discover = getattr(webshart, "discover_tar_catalogue", None)
+    if discover is None:
+        if location.endswith(".json") and (location.startswith("hf://") or Path(location).is_file()):
+            raise ValueError("Install a Webshart build with pinned TAR catalogue support.")
+        return None
+    return discover(
+        _webshart_hub_repo(config.webshart_source),
+        location,
+        subfolder=config.webshart_subfolder,
+        hf_token=token,
+    )
+
+
 def iter_webshart_shards(config: ImageBackendConfig, *, token_names=()) -> Iterator[SourceShard]:
     """Read source catalogue entries without opening shards or preparing sample metadata."""
     source = config.webshart_source
@@ -137,6 +156,13 @@ def iter_webshart_shards(config: ImageBackendConfig, *, token_names=()) -> Itera
         raise ValueError("WebShart format must be Tar or Parquet.")
     token = native_token(token_names, config.webshart_hf_token)
     revision = _browse_revision(config, token)
+    catalogue = _pinned_tar_catalogue(config, token)
+    if catalogue is not None:
+        dataset, paths = catalogue
+        for index, path in enumerate(paths):
+            info = dataset.get_shard_info(index)
+            yield SourceShard(path, info["size"], info["num_samples"])
+        return
     suffix = f".{format}"
     subfolder = (config.webshart_subfolder or "").rstrip("/")
     folder = PurePosixPath(subfolder)
@@ -237,7 +263,30 @@ def read_webshart_shard(
 
 
 def _read_webshart_tar_shard(config, source, path, *, token, offset, limit):
-    from webshart import TarDataLoader, discover_dataset
+    from webshart import TarDataLoader
+
+    dataset, index = _find_tar_shard(config, source, path, token)
+    loader = TarDataLoader(dataset, max_file_size=config.webshart_max_file_size or 50_000_000)
+    entries = loader.list_samples_in_shard(index)
+
+    def samples():
+        for entry in entries[offset : offset + limit]:
+            sample = loader.load_sample(index, entry["sample_idx"])
+            yield SourceShardSample(entry["sample_idx"], entry["filename"], bytes(sample.data) if sample else None)
+
+    return len(entries), samples()
+
+
+def _find_tar_shard(config, source, path, token):
+    from webshart import discover_dataset
+
+    catalogue = _pinned_tar_catalogue(config, token)
+    if catalogue is not None:
+        dataset, paths = catalogue
+        try:
+            return dataset, paths.index(path)
+        except ValueError:
+            raise ValueError("The selected TAR shard is absent from the pinned catalogue.") from None
 
     root = Path(source)
     relative = PurePosixPath(path)
@@ -260,15 +309,7 @@ def _read_webshart_tar_shard(config, source, path, *, token, offset, limit):
         location = unquote(urlsplit(dataset.get_shard_info(index)["tar_path"]).path)
         if location != f"/datasets/{source}/resolve/main/{path}":
             raise ValueError("The selected TAR shard does not have a WebShart index.")
-    loader = TarDataLoader(dataset, max_file_size=config.webshart_max_file_size or 50_000_000)
-    entries = loader.list_samples_in_shard(index)
-
-    def samples():
-        for entry in entries[offset : offset + limit]:
-            sample = loader.load_sample(index, entry["sample_idx"])
-            yield SourceShardSample(entry["sample_idx"], entry["filename"], bytes(sample.data) if sample else None)
-
-    return len(entries), samples()
+    return dataset, index
 
 
 def _iter_s3_capture_records(repo, path: str, storage: dict) -> Iterator[dict]:
@@ -332,8 +373,18 @@ def test_webshart_connection(config: ImageBackendConfig, *, token_names=()) -> d
     from huggingface_hub import HfApi
     from huggingface_hub.errors import HfHubHTTPError, HFValidationError
 
-    hub = HfApi(token=sdk_token(token_names, config.webshart_hf_token))
+    hub_token = sdk_token(token_names, config.webshart_hf_token)
+    hub = HfApi(token=hub_token)
     try:
+        catalogue = _pinned_tar_catalogue(config, native_token(token_names, config.webshart_hf_token))
+        if catalogue is not None:
+            from huggingface_hub import get_hf_file_metadata
+
+            dataset, _ = catalogue
+            info = dataset.get_shard_info(0)
+            for url in (info["tar_path"], info["json_path"]):
+                get_hf_file_metadata(url, token=hub_token, timeout=10)
+            return {"transport": "huggingface", "manifest_checked": True}
         if manifest:
             if not hub.file_exists(repo, manifest, repo_type="dataset", **revision):
                 raise ValueError("The WebShart capture manifest was not found on Hugging Face.")
