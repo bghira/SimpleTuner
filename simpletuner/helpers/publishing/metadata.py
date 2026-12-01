@@ -147,6 +147,8 @@ def _model_imports(args):
         output += "from simpletuner.helpers.models.flux3_image.pipeline import Flux3ImagePipeline as DiffusionPipeline"
     elif args.model_family == "moss_image":
         output += "from simpletuner.helpers.models.moss_image.pipeline import MOSSImagePipeline as DiffusionPipeline"
+    elif args.model_family == "hdit_plus":
+        output += "from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline as DiffusionPipeline"
     else:
         output += "from diffusers import DiffusionPipeline"
     if "lycoris" == args.lora_type.lower() and "lora" in args.model_type:

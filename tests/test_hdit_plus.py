@@ -12,12 +12,17 @@ import torch
 import torch.nn.functional as F
 from accelerate import Accelerator
 from diffusers import FlowMatchEulerDiscreteScheduler
+from skrample.diffusers import SkrampleWrapperScheduler
+from skrample.sampling.models import DataModel
+from skrample.sampling.structured import UniPC
+from skrample.scheduling import Linear
 from torch import nn
 
 from simpletuner.helpers.models.hdit_plus.model import TEXT_FIELDS, HDiTPlus
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
 from simpletuner.helpers.models.hdit_plus.text import encode_stream
 from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
+from simpletuner.helpers.publishing.metadata import _model_imports
 from simpletuner.helpers.training.ema import EMAModel
 from simpletuner.helpers.training.explorative_modeling import ExplorativeModelingConfig
 from simpletuner.helpers.training.optimizer_param import optimizer_parameters
@@ -382,6 +387,27 @@ class HDiTPlusTests(unittest.TestCase):
             [False, False, True, False],
         )
 
+    def test_edit_flavours_warm_start_from_a_text_only_checkpoint(self):
+        base = self.make_model()
+        with tempfile.TemporaryDirectory() as directory:
+            base.save_pretrained(Path(directory) / "transformer")
+            for flavour in ("128px-edit", "128px-edit-dca"):
+                family = HDiTPlus.__new__(HDiTPlus)
+                family.config = SimpleNamespace(
+                    pretrained_model_name_or_path=directory, model_flavour=flavour, revision=None
+                )
+                with self.subTest(flavour=flavour):
+                    model = type(base).from_pretrained(directory, subfolder="transformer", **family.pretrained_load_args({}))
+                    self.assertTrue(family.supports_conditioning_dataset())
+                    self.assertTrue(model.config.reference_conditioning)
+                    self.assertEqual(model.config.deep_cross_attention, flavour == "128px-edit-dca")
+                    original = base.state_dict()
+                    for name, value in model.state_dict().items():
+                        if name in original:
+                            torch.testing.assert_close(value, original[name], rtol=0, atol=0, msg=name)
+                        else:
+                            self.assertEqual(value.count_nonzero().item(), 0, name)
+
     def test_training_drop_modes_and_irepa_backward(self):
         config = SimpleNamespace(
             pretrained_model_name_or_path=None,
@@ -432,6 +458,8 @@ class HDiTPlusTests(unittest.TestCase):
         ):
             output = foundation.model_predict(batch)
         self.assertEqual(output["model_prediction"].shape, rgb.shape)
+        self.assertEqual(set(output["hidden_states_buffer"]), {"layer_0"})
+        self.assertNotIn("crepa_hidden_states", output)
         target = foundation.get_prediction_target(batch)
         torch.testing.assert_close(target, noise - rgb, atol=1e-6, rtol=1e-6)
         loss = F.mse_loss(output["model_prediction"], target)
@@ -444,6 +472,20 @@ class HDiTPlusTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(projected.grad).all())
         optimizer.step()
         self.assertEqual(optimizer.state[projected]["shift"].dtype, torch.bfloat16)
+
+        optimizer.zero_grad(set_to_none=True)
+        foundation.crepa_regularizer.base_weight = 0
+        with (
+            torch.autocast("cpu", dtype=torch.bfloat16),
+            patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+        ):
+            output = foundation.model_predict(batch)
+            loss = F.mse_loss(output["model_prediction"], target)
+            loss, _ = foundation.auxiliary_loss(output, batch, loss)
+        loss.backward()
+        for param in foundation.crepa_regularizer.projector.parameters():
+            self.assertIsNotNone(param.grad)
+            self.assertEqual(param.grad.count_nonzero().item(), 0)
 
     def test_128px_expanded_flavour_builds_419m_conditioned_denoiser(self):
         foundation = HDiTPlus.__new__(HDiTPlus)
@@ -570,6 +612,93 @@ class HDiTPlusTests(unittest.TestCase):
             image = call.kwargs["images"][0]
             self.assertEqual(image.size, (32, 24))
             self.assertEqual(image.getextrema(), ((191, 191),) * 3)
+
+    def test_skrample_follows_shifted_rgb_flow_to_the_guided_clean_endpoint(self):
+        model = self.make_model()
+        seed = 29
+        noise = torch.randn((1, 3, 24, 32), generator=torch.Generator().manual_seed(seed))
+        guided = torch.full_like(noise, 0.5)
+
+        def predict(image, sigma, siglip, *args):
+            return torch.full_like(image, 0.25 if siglip is not None else 0.0)
+
+        with patch.object(model, "forward", side_effect=predict):
+            for shift, steps in ((0.0, 6), (1.0, 50), (3.0, 30)):
+                with self.subTest(shift=shift, steps=steps):
+                    pipe = HDiTPlusPipeline(model, FlowMatchEulerDiscreteScheduler(shift=shift))
+                    pipe.set_progress_bar_config(disable=True)
+                    expected = FlowMatchEulerDiscreteScheduler(shift=shift or 1.0)
+                    expected.set_timesteps(steps)
+                    seen = []
+
+                    def check_step(pipe, step, timestep, values):
+                        seen.append(timestep.item())
+                        want = torch.lerp(guided, noise, expected.sigmas[step + 1])
+                        torch.testing.assert_close(values["latents"], want, atol=2e-6, rtol=2e-6)
+                        return {}
+
+                    result = pipe(
+                        height=24,
+                        width=32,
+                        num_inference_steps=steps,
+                        guidance_scale=2,
+                        prompt_embeds=torch.ones(1, 1, 1152),
+                        generator=torch.Generator().manual_seed(seed),
+                        callback_on_step_end=check_step,
+                        output_type="latent",
+                    ).images
+                    self.assertEqual(seen, expected.timesteps.tolist())
+                    torch.testing.assert_close(result, guided, rtol=0, atol=0)
+
+    def test_explicit_skrample_and_stochastic_flow_schedulers_use_their_own_steps(self):
+        model = self.make_model()
+        with patch.object(model, "forward", side_effect=lambda image, *args: torch.full_like(image, 0.25)):
+            for scheduler in (
+                SkrampleWrapperScheduler(UniPC(), Linear(), DataModel()),
+                FlowMatchEulerDiscreteScheduler(shift=3.0, stochastic_sampling=True),
+            ):
+                with self.subTest(scheduler=type(scheduler).__name__):
+                    pipe = HDiTPlusPipeline(model, scheduler)
+                    pipe.set_progress_bar_config(disable=True)
+                    trajectory = []
+
+                    def record(pipe, step, timestep, values):
+                        trajectory.append(values["latents"])
+                        return {}
+
+                    runs = []
+                    for _ in range(2):
+                        trajectory.clear()
+                        final = pipe(
+                            height=24,
+                            width=32,
+                            num_inference_steps=6,
+                            output_type="latent",
+                            generator=torch.Generator().manual_seed(42),
+                            callback_on_step_end=record,
+                        ).images
+                        torch.testing.assert_close(final, torch.full_like(final, 0.25), atol=1e-6, rtol=0)
+                        runs.append(torch.stack(trajectory))
+                    torch.testing.assert_close(*runs, atol=0, rtol=0)
+
+    def test_encoderless_pipeline_rejects_text_but_allows_unconditional_prompts(self):
+        pipe = HDiTPlusPipeline(self.make_model(), FlowMatchEulerDiscreteScheduler())
+        self.assertEqual(pipe.encode_prompt(""), (None,) * 4)
+        with self.assertRaisesRegex(ValueError, "text encoder or precomputed embeddings"):
+            pipe(prompt=["", "a red bicycle"])
+        with self.assertRaisesRegex(ValueError, "text encoder or precomputed embeddings"):
+            pipe(prompt_embeds=torch.ones(1, 1, 1152), negative_prompt="blue", guidance_scale=2.0)
+
+    def test_model_card_pipeline_import_reopens_the_export(self):
+        pipe = HDiTPlusPipeline(self.make_model(), FlowMatchEulerDiscreteScheduler(shift=3))
+        with tempfile.TemporaryDirectory() as folder:
+            pipe.save_pretrained(folder)
+            namespace = {}
+            args = SimpleNamespace(model_family="hdit_plus", model_type="full", lora_type="standard")
+            exec(_model_imports(args), namespace)
+            restored = namespace["DiffusionPipeline"].from_pretrained(folder, local_files_only=True)
+            self.assertIsInstance(restored, HDiTPlusPipeline)
+            self.assertEqual(restored.scheduler.config.shift, 3)
 
     def test_checkpoint_round_trip_and_rgb_sampling(self):
         model = self.make_model()

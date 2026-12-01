@@ -61,6 +61,7 @@ class HDiTPlus(ImageModelFoundation):
             "model": SiglipTextModel,
             "tokenizer": GemmaTokenizer,
             "path": SIGLIP_REPO,
+            "revision": "main",
             "tokenizer_subfolder": "",
             "subfolder": "",
         },
@@ -69,6 +70,7 @@ class HDiTPlus(ImageModelFoundation):
             "model": UMT5EncoderModel,
             "tokenizer": T5Tokenizer,
             "path": UMT5_REPO,
+            "revision": "main",
             "tokenizer_subfolder": "",
             "subfolder": "",
         },
@@ -106,11 +108,13 @@ class HDiTPlus(ImageModelFoundation):
             raise ValueError("Select iREPA for HDiT+ external representation alignment.")
 
     def setup_training_noise_schedule(self):
-        self.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=self.config.flow_schedule_shift)
+        self.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=self.config.flow_schedule_shift or 1.0)
         return self.config, self.noise_schedule
 
     def supports_conditioning_dataset(self):
-        return self.config.model_flavour in {"128px-edit", "128px-edit-dca"}
+        return self.config.model_flavour in {"128px-edit", "128px-edit-dca"} or self._checkpoint_config.get(
+            "reference_conditioning", False
+        )
 
     def requires_conditioning_latents(self):
         # The pixel-space collator returns normalized RGB for strict reference datasets.
@@ -118,6 +122,15 @@ class HDiTPlus(ImageModelFoundation):
 
     def pretrained_load_args(self, pretrained_load_args):
         args = super().pretrained_load_args(pretrained_load_args)
+        if self.config.model_flavour in {"128px-edit", "128px-edit-dca"}:
+            additions = ["reference_conditioning"]
+            if self.config.model_flavour == "128px-edit-dca":
+                additions.append("deep_cross_attention")
+            for key in additions:
+                if not self._checkpoint_config.get(key, False):
+                    args[key] = True
+                    # Newly added edit parameters need their zero initialization on a real device.
+                    args["low_cpu_mem_usage"] = False
         if (loops := getattr(self.config, "hdit_coarse_loops", None)) is not None:
             args["coarse_loops"] = loops
         return args
@@ -185,16 +198,20 @@ class HDiTPlus(ImageModelFoundation):
         return latents.detach().float().clamp(-1, 1).add(1).mul(0.5).unsqueeze(1)
 
     @cached_property
-    def _penultimate_text(self):
-        # Embedding preparation can run before the denoiser is loaded.
+    def _checkpoint_config(self):
         transformer_path = getattr(self.config, "pretrained_transformer_model_name_or_path", None)
         path = transformer_path or self.config.pretrained_model_name_or_path
         if path:
             subfolder = self.config.pretrained_transformer_subfolder if transformer_path else self.MODEL_SUBFOLDER
-            config = self.MODEL_CLASS.load_config(
+            return self.MODEL_CLASS.load_config(
                 path, subfolder=None if str(subfolder).lower() == "none" else subfolder, revision=self.config.revision
             )
-            return config["text_attention_interval"] is None
+        return {}
+
+    @cached_property
+    def _penultimate_text(self):
+        if self._checkpoint_config:
+            return self._checkpoint_config["text_attention_interval"] is None
         return self.config.model_flavour in (
             "64px-all-blocks",
             "128px",
@@ -270,6 +287,14 @@ class HDiTPlus(ImageModelFoundation):
             prepared_batch["noisy_latents"], prepared_batch["latents"], prepared_batch["sigmas"]
         )
 
+    def _crepa_capture_layers(self, crepa):
+        if getattr(self.config, "distillation_method", None):
+            return None
+        taps = {crepa.block_index}
+        if (crepa.use_backbone_features or crepa.use_self_flow_features) and crepa.teacher_block_index is not None:
+            taps.add(crepa.teacher_block_index)
+        return taps
+
     def model_predict(self, prepared_batch):
         if self._xm_noise_candidates_enabled(prepared_batch) and self.model.training:
             self._prepare_xm_noise_candidates(prepared_batch)
@@ -285,11 +310,9 @@ class HDiTPlus(ImageModelFoundation):
             reference=prepared_batch.get("conditioning_latents"),
             return_loop_predictions=supervise,
         )
-        capture = getattr(self.crepa_regularizer, "block_index", None)
         output = {
             "model_prediction": self.MODEL_CLASS.velocity(image, clean[-1] if supervise else clean, sigma),
             "hidden_states_buffer": states,
-            "crepa_hidden_states": states.get(f"layer_{capture}") if states is not None and capture is not None else None,
         }
         if supervise and len(clean) > 1:
             output["intermediate_predictions"] = tuple(self.MODEL_CLASS.velocity(image, pred, sigma) for pred in clean[:-1])
@@ -312,8 +335,10 @@ class HDiTPlus(ImageModelFoundation):
 
     def auxiliary_loss(self, model_output, prepared_batch, loss, **kwargs):
         loss, logs = super().auxiliary_loss(model_output, prepared_batch, loss, **kwargs)
-        if self.crepa_regularizer is not None and (logs or {}).get("crepa_cutoff"):
-            # Keep projector parameters in DDP's backward graph after the loss cutoff.
+        if self.crepa_regularizer is not None and (
+            self.crepa_regularizer.base_weight == 0 or (logs or {}).get("crepa_cutoff")
+        ):
+            # DDP still reduces the projector when its loss weight is zero.
             for parameter in self.crepa_regularizer.projector.parameters():
                 loss = loss + parameter.flatten()[0] * 0
         return loss, logs

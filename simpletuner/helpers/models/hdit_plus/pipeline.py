@@ -1,10 +1,15 @@
 """RGB flow sampling without an autoencoder."""
 
+import inspect
+
 import torch
-from diffusers import DiffusionPipeline
+from diffusers import DiffusionPipeline, FlowMatchEulerDiscreteScheduler
 from diffusers.image_processor import VaeImageProcessor
 from diffusers.pipelines.pipeline_utils import ImagePipelineOutput
 from diffusers.utils.torch_utils import randn_tensor
+from skrample.sampling.models import DataModel
+from skrample.sampling.structured import Euler
+from skrample.scheduling import Linear
 
 from simpletuner.helpers.models.hdit_plus.text import SIGLIP_LENGTH, UMT5_LENGTH, encode_stream, siglip_prompt
 
@@ -15,6 +20,8 @@ class HDiTPlusPipeline(DiffusionPipeline):
 
     def __init__(self, transformer, scheduler, text_encoder=None, tokenizer=None, text_encoder_2=None, tokenizer_2=None):
         super().__init__()
+        if isinstance(scheduler, FlowMatchEulerDiscreteScheduler) and scheduler.config.shift == 0:
+            scheduler = type(scheduler).from_config(scheduler.config, shift=1.0)
         self.image_processor = VaeImageProcessor(vae_scale_factor=1, do_convert_rgb=True)
         self.register_modules(
             transformer=transformer,
@@ -27,6 +34,8 @@ class HDiTPlusPipeline(DiffusionPipeline):
 
     def encode_prompt(self, prompt):
         prompts = [prompt] if isinstance(prompt, str) else prompt
+        if self.text_encoder is None and self.text_encoder_2 is None and any(text.strip() for text in prompts):
+            raise ValueError("HDiT+ requires a text encoder or precomputed embeddings for a text prompt.")
         penultimate = self.transformer.config.text_attention_interval is None
         return (
             *(
@@ -83,7 +92,6 @@ class HDiTPlusPipeline(DiffusionPipeline):
     ):
         if any(key not in self._callback_tensor_inputs for key in callback_on_step_end_tensor_inputs):
             raise ValueError(f"HDiT+ step callbacks support {self._callback_tensor_inputs}.")
-        preview_clean = callback_on_step_end is not None and "pred_original_sample" in callback_on_step_end_tensor_inputs
         positive = (prompt_embeds, prompt_attention_mask, prompt_embeds_2, prompt_attention_mask_2)
         negative = (
             negative_prompt_embeds,
@@ -126,17 +134,32 @@ class HDiTPlusPipeline(DiffusionPipeline):
         if coarse_loops is not None:
             transformer_kwargs["coarse_loops"] = coarse_loops
         self.scheduler.set_timesteps(num_inference_steps, device=device)
+        sigmas = getattr(self.scheduler, "sigmas", None)
+        if sigmas is None:
+            sigmas = self.scheduler.timesteps / self.scheduler.config.num_train_timesteps
+        model_sigmas = sigmas.to(device=device, dtype=torch.float32)
+        # Keep the checkpoint's shifted grid. Skrample's linear flow coordinates run from 0 (noise) to 1 (data).
+        flow_steps = None
+        if type(self.scheduler) is FlowMatchEulerDiscreteScheduler and not self.scheduler.config.stochastic_sampling:
+            times = [1.0 - sigma for sigma in sigmas.tolist()]
+            flow_steps = list(zip(times, times[1:]))
+            euler, prediction, schedule = Euler(), DataModel(), Linear()
+        else:
+            takes_clean = self.scheduler.config.get("prediction_type") == "sample"
+            step_kwargs = (
+                {"generator": generator} if "generator" in inspect.signature(self.scheduler.step).parameters else {}
+            )
         for step, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
-            sigma = (timestep.float() / self.scheduler.config.num_train_timesteps).expand(batch_size)
+            sigma = model_sigmas[step].expand(batch_size)
             clean = self.transformer(image, sigma, *positive, **transformer_kwargs)
-            velocity = self.transformer.velocity(image, clean, sigma)
             if guidance_scale > 1:
                 uncond_clean = self.transformer(image, sigma, *negative, **transformer_kwargs)
-                uncond = self.transformer.velocity(image, uncond_clean, sigma)
-                velocity = uncond + guidance_scale * (velocity - uncond)
-                if preview_clean:
-                    clean = torch.lerp(uncond_clean.float(), clean.float(), guidance_scale)
-            image = self.scheduler.step(velocity, timestep, image, return_dict=False)[0].to(dtype)
+                clean = torch.lerp(uncond_clean.float(), clean.float(), guidance_scale)
+            if flow_steps is not None:
+                image = euler.sample(image.float(), clean.float(), flow_steps[step], prediction, schedule).final.to(dtype)
+            else:
+                output = clean if takes_clean else (image.float() - clean.float()) / sigma.reshape(-1, 1, 1, 1)
+                image = self.scheduler.step(output, timestep, image, return_dict=False, **step_kwargs)[0].to(dtype)
 
             if callback_on_step_end is not None:
                 tensors = {"latents": image, "pred_original_sample": clean}
