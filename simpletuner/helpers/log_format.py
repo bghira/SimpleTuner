@@ -2,10 +2,9 @@ import logging
 import os
 import sys
 import warnings
+from copy import copy
 
-import torch
-
-from simpletuner.helpers.training.multi_process import should_log
+from simpletuner.helpers.training.multi_process import _get_rank, should_log
 from simpletuner.helpers.utils.log_text import strip_ansi as strip_ansi
 
 # Force colors if requested (e.g., when running in subprocess with piped stdout)
@@ -32,7 +31,21 @@ else:
     COLORAMA_AVAILABLE = False
 
 
-class ColorizedFormatter(logging.Formatter):
+class RankFileFormatter(logging.Formatter):
+    level_colors = {}
+    reset_color = ""
+
+    def format(self, record):
+        prefix = f"[RANK {_get_rank()}] "
+        if isinstance(record.msg, str) and record.msg.startswith(prefix):
+            # Accelerate adds the process rank before passing the message to logging.
+            record = copy(record)
+            record.msg = record.msg[len(prefix) :]
+        message = super().format(record)
+        return f"{prefix}{self.level_colors.get(record.levelno, '')}{message}{self.reset_color}"
+
+
+class ColorizedFormatter(RankFileFormatter):
     def __init__(self, *args, **kwargs):
         if not DISABLE_COLORS and COLORAMA_AVAILABLE:
             self.level_colors = {
@@ -42,28 +55,8 @@ class ColorizedFormatter(logging.Formatter):
                 logging.ERROR: Fore.RED,
                 logging.CRITICAL: Fore.RED + Back.WHITE + Style.BRIGHT,
             }
-        else:
-            self.level_colors = {}
+            self.reset_color = Style.RESET_ALL
         super().__init__(*args, **kwargs)
-
-    def format(self, record):
-        # Try to get torch rank if torch is available
-        try:
-            if torch.distributed.is_available() and torch.distributed.is_initialized():
-                rank = torch.distributed.get_rank()
-            else:
-                rank = 0
-        except Exception:
-            rank = 0
-
-        if not DISABLE_COLORS and COLORAMA_AVAILABLE:
-            level_color = self.level_colors.get(record.levelno, "")
-            reset_color = Style.RESET_ALL
-            message = super().format(record)
-            return f"[RANK {rank}] {level_color}{message}{reset_color}"
-        else:
-            message = super().format(record)
-            return f"[RANK {rank}] {message}"
 
 
 # Initialize colorama only if not disabled
@@ -91,19 +84,6 @@ if os.path.exists("debug.log"):
 
 
 # Create a file handler with rank info in the log format
-class RankFileFormatter(logging.Formatter):
-    def format(self, record):
-        try:
-            if torch.distributed.is_available() and torch.distributed.is_initialized():
-                rank = torch.distributed.get_rank()
-            else:
-                rank = 0
-        except Exception:
-            rank = 0
-        message = super().format(record)
-        return f"[RANK {rank}] {message}"
-
-
 file_handler = logging.FileHandler("debug.log")
 file_handler.setLevel(logging.DEBUG)  # Capture debug and above
 file_handler.setFormatter(RankFileFormatter("%(asctime)s [%(levelname)s] (%(name)s) %(message)s"))

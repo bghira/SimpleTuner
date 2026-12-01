@@ -7,6 +7,31 @@ from unittest.mock import MagicMock, patch
 from simpletuner.helpers.logging import WebhookLogger, flush_webhook_queue, get_logger
 
 
+class RankFormatterTests(unittest.TestCase):
+    def test_formats_accelerate_and_plain_records_with_one_process_label(self):
+        from accelerate.logging import MultiProcessAdapter
+
+        from simpletuner.helpers import log_format
+
+        adapter = MultiProcessAdapter(logging.getLogger("accelerate.checkpointing"), {})
+        with patch("accelerate.logging.PartialState") as state, patch.object(log_format, "_get_rank", return_value=3):
+            state.return_value.process_index = 3
+            checkpoint, _ = adapter.process("Saved %s", {})
+            for message, expected in (
+                (checkpoint, "Saved state"),
+                ("Saved %s", "Saved state"),
+                ("[RANK 2] reported %s", "[RANK 2] reported state"),
+            ):
+                record = adapter.logger.makeRecord(adapter.logger.name, logging.INFO, "", 0, message, ("state",), None)
+                for formatter in (log_format.console_handler.formatter, log_format.file_handler.formatter):
+                    with self.subTest(message=message, formatter=type(formatter).__name__):
+                        line = log_format.strip_ansi(formatter.format(record))
+                        self.assertTrue(line.startswith("[RANK 3] "))
+                        self.assertEqual(line.count("[RANK 3]"), 1)
+                        self.assertTrue(line.endswith(expected))
+                        self.assertEqual(record.msg, message)
+
+
 class WebhookLoggerTests(unittest.TestCase):
     def setUp(self):
         self._level = os.environ.get("SIMPLETUNER_LOG_LEVEL")
