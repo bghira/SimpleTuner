@@ -794,6 +794,7 @@ This is useful for monitoring tools receiving webhooks from multiple training ru
 
 - **What**: When using multiple data backends, sampling can be done using different strategies.
 - **Options**:
+  - `round-robin` - Take one batch from each active dataset in configuration order. The first enabled dataset must stay active and sets the epoch length. Shorter datasets repeat as needed. Use probability 1 to enable a dataset or 0 to skip it. Slider groups and probability decay are unsupported.
   - `uniform` - the previous behaviour from v0.9.8.1 and earlier where dataset length was not considered, only manual probability weightings.
   - `auto-weighting` - the default behaviour where dataset length is used to equally sample all datasets, maintaining a uniform sampling of the entire data distribution.
     - This is required if you have differently-sized datasets that you want the model to learn equally.
@@ -2353,7 +2354,7 @@ usage: train.py [-h] --model_family
                 [--aspect_bucket_disable_rebuild [ASPECT_BUCKET_DISABLE_REBUILD]]
                 [--keep_vae_loaded [KEEP_VAE_LOADED]]
                 [--skip_file_discovery SKIP_FILE_DISCOVERY]
-                [--data_backend_sampling {uniform,auto-weighting}]
+                [--data_backend_sampling {uniform,auto-weighting,round-robin}]
                 [--image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE]
                 [--write_batch_size WRITE_BATCH_SIZE]
                 [--read_batch_size READ_BATCH_SIZE]
@@ -2978,9 +2979,8 @@ options:
                         resumption, but will increase the risk of errors, as
                         missing images or incorrectly bucketed images may not
                         be caught. Valid options: aspect, vae, text, metadata
-  --data_backend_sampling {uniform,auto-weighting}
-                        When using multiple data backends, the sampling
-                        weighting can be set to 'uniform' or 'auto-weighting'
+  --data_backend_sampling {uniform,auto-weighting,round-robin}
+                        Choose how training selects batches across datasets.
   --image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE
                         When resizing and cropping images, we do it in
                         parallel using processes or threads. This defines how

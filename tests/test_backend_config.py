@@ -312,6 +312,10 @@ class TestImageBackendConfig(unittest.TestCase):
         self.assertEqual(config.resolution, 1.0)
         self.assertEqual(config.resolution_type, "area")
 
+    def test_zero_sampling_probability_round_trips(self):
+        config = ImageBackendConfig.from_dict({"id": "disabled", "type": "local", "probability": 0}, self.args)
+        self.assertEqual(config.to_dict()["config"]["probability"], 0.0)
+
     def test_aws_data_prefix_list_round_trips(self):
         backend_dict = {
             "id": "image_aws",

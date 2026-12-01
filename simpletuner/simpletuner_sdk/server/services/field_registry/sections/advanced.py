@@ -1518,9 +1518,10 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
             choices=[
                 {"value": "uniform", "label": "Uniform"},
                 {"value": "auto-weighting", "label": "Auto-Weighting"},
+                {"value": "round-robin", "label": "Round Robin"},
             ],
-            help_text="When using multiple data backends, the sampling weighting can be set to 'uniform' or 'auto-weighting'",
-            tooltip="The default value is 'auto-weighting', which will automatically adjust the sampling weights based on the number of images in each backend. 'uniform' will sample from each backend equally.",
+            help_text="Choose how training selects batches across datasets.",
+            tooltip="Auto-weighting uses dataset sizes. Uniform uses configured probabilities. Round Robin takes one batch from each active dataset in configuration order, repeating shorter datasets until the first enabled dataset finishes.",
             importance=ImportanceLevel.ADVANCED,
             order=57,
         )

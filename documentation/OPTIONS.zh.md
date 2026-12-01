@@ -772,6 +772,7 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 - **内容**：多数据后端时可选择不同采样策略。
 - **选项**：
+  - `round-robin` - 按配置顺序从每个活跃数据集轮流取一个批次。第一个启用的数据集必须始终活跃，其长度决定每轮训练的长度。较短的数据集按需重复。概率设为 1 表示启用，设为 0 表示跳过。不支持滑块分组和概率衰减。
   - `uniform` - v0.9.8.1 及更早版本的行为，不考虑数据集长度，只按手动概率权重采样。
   - `auto-weighting` - 默认行为，使用数据集长度均匀采样各数据集，以保持整体分布均匀。
     - 当数据集大小不同但希望模型均衡学习时必须使用。
@@ -2332,7 +2333,7 @@ usage: train.py [-h] --model_family
                 [--aspect_bucket_disable_rebuild [ASPECT_BUCKET_DISABLE_REBUILD]]
                 [--keep_vae_loaded [KEEP_VAE_LOADED]]
                 [--skip_file_discovery SKIP_FILE_DISCOVERY]
-                [--data_backend_sampling {uniform,auto-weighting}]
+                [--data_backend_sampling {uniform,auto-weighting,round-robin}]
                 [--image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE]
                 [--write_batch_size WRITE_BATCH_SIZE]
                 [--read_batch_size READ_BATCH_SIZE]
@@ -2954,9 +2955,8 @@ options:
                         resumption, but will increase the risk of errors, as
                         missing images or incorrectly bucketed images may not
                         be caught. Valid options: aspect, vae, text, metadata
-  --data_backend_sampling {uniform,auto-weighting}
-                        When using multiple data backends, the sampling
-                        weighting can be set to 'uniform' or 'auto-weighting'
+  --data_backend_sampling {uniform,auto-weighting,round-robin}
+                        Choose how training selects batches across datasets.
   --image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE
                         When resizing and cropping images, we do it in
                         parallel using processes or threads. This defines how

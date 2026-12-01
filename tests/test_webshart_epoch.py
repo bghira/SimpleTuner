@@ -110,6 +110,12 @@ def _run_rank_owned_stream(rank, rendezvous):
                 expected = result
                 if any(key != str(rank) for key, _ in result):
                     raise AssertionError("Rank sampled its peer's shard")
+            backend.sampler.shard_availability.start_pass(1)
+            with closing(opened()) as repeated:
+                while backend.sampler.shard_availability.can_fetch(repeated):
+                    repeated.next_batch()
+                if repeated.position != 4:
+                    raise AssertionError("Auxiliary dataset restarted with stale peer availability")
             readers.stop.set()
     finally:
         dist.destroy_process_group()

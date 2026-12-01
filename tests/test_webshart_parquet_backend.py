@@ -2854,6 +2854,12 @@ class TestWebshartParquetBackend(unittest.TestCase):
             self.assertEqual(metadata.read_page(limit=10), (refs, total))
 
     def test_caption_native_and_local_schedules_resume_one_prefetched_mixer(self):
+        self._assert_prefetched_mixer_resume(round_robin=False)
+
+    def test_round_robin_repeats_native_and_local_auxiliaries_and_restores_consumed_phase(self):
+        self._assert_prefetched_mixer_resume(round_robin=True)
+
+    def _assert_prefetched_mixer_resume(self, round_robin):
         from accelerate import PartialState
         from torch.utils.data import DataLoader
 
@@ -2876,7 +2882,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
             "caption_strategy": "webshart",
             "resolution": 8,
             "resolution_type": "pixel",
-            "slider_strength": -1,
+            "slider_strength": 0 if round_robin else -1,
             "crop": True,
             "crop_style": "random",
             "crop_aspect": "square",
@@ -2888,12 +2894,16 @@ class TestWebshartParquetBackend(unittest.TestCase):
             gradient_accumulation_steps=1,
             max_train_steps=0,
             seed=9,
+            data_backend_sampling="round-robin" if round_robin else "uniform",
             print_sampler_statistics=False,
         )
 
         class SampleBatches:
             def __init__(self, sampler):
                 self.sampler = sampler
+
+            def __len__(self):
+                return len(self.sampler)
 
             def __iter__(self):
                 for (record,) in self.sampler:
@@ -2930,14 +2940,16 @@ class TestWebshartParquetBackend(unittest.TestCase):
             )
             self.addCleanup(metadata.close)
             metadata.compute_aspect_ratio_bucket_indices()
-            captions = DummyCaptionMetadataBackend(count=1)
+            captions = DummyCaptionMetadataBackend(count=5 if round_robin else 1)
 
             def make_runtimes():
                 images = DatasetRuntime(self.backend.id, self.backend, metadata, config)
                 images.sampler = MultiAspectSampler(images, model=None, accelerator=accelerator, batch_size=1)
                 self.addCleanup(images.sampler.close)
                 images.training_dataloader = SampleBatches(images.sampler)
-                text = DatasetRuntime("captions", None, captions, {"dataset_type": "caption", "slider_strength": 1})
+                text = DatasetRuntime(
+                    "captions", None, captions, {"dataset_type": "caption", "slider_strength": 0 if round_robin else 1}
+                )
                 text.sampler = CaptionSampler("captions", captions, accelerator, 1, shuffle=False, track_consumed=True)
                 text.training_dataloader = DataLoader(
                     CaptionDataset("captions", captions),
@@ -2967,7 +2979,8 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 )
                 self.addCleanup(local.sampler.close)
                 local.training_dataloader = SampleBatches(local.sampler)
-                return {dataset.id: dataset for dataset in (images, text, local)}
+                datasets = (text, images, local) if round_robin else (images, text, local)
+                return {dataset.id: dataset for dataset in datasets}
 
             def fetch(runtimes, saved=None):
                 backends = dict(runtimes)
@@ -2975,28 +2988,36 @@ class TestWebshartParquetBackend(unittest.TestCase):
                     dataset.start_epoch(2)
                     self.assertTrue(dataset.supports_consumed_checkpoint)
                 mixer = DatasetMixer(backends, epoch=2, step=0, saved=saved)
-                fetcher = BatchFetcher(step=mixer.step, max_size=8, datasets=backends, mixer=mixer)
+                fetcher = BatchFetcher(step=mixer.step, max_size=20, datasets=backends, mixer=mixer)
                 fetcher.fetch_responses()
                 return fetcher
 
             original = make_runtimes()
             fetcher = fetch(original)
-            consumed = [fetcher.next_response(step) for step in (1, 2, 3)]
-            self.assertEqual([batch["data_backend_id"] for batch in consumed], ["captions", self.backend.id, "local"])
+            cycles = 3 if round_robin else 1
+            consumed = [fetcher.next_response(step) for step in range(1, 3 * cycles + 1)]
+            self.assertEqual(
+                [batch["data_backend_id"] for batch in consumed], ["captions", self.backend.id, "local"] * cycles
+            )
             for batch in consumed:
                 original[batch["data_backend_id"]].acknowledge_batch(batch["dataset_continuation"])
             checkpoint = str(self.root / "mixed-train-state.json")
             for dataset in original.values():
                 dataset.save_checkpoint(checkpoint)
-            expected = [fetcher.next_response(step) for step in (4, 5, 6)]
-            self.assertCountEqual([batch["data_backend_id"] for batch in expected[:-1]], [self.backend.id, "local"])
+            remaining = range(10, 17) if round_robin else range(4, 7)
+            expected = [fetcher.next_response(step) for step in remaining]
+            ids = [batch["data_backend_id"] for batch in expected[:-1]]
+            if round_robin:
+                self.assertEqual(ids, ["captions", self.backend.id, "local"] * 2)
+            else:
+                self.assertCountEqual(ids, [self.backend.id, "local"])
             self.assertIs(expected[-1], False)
 
             resumed = make_runtimes()
             for dataset in resumed.values():
                 dataset.restore_checkpoint(checkpoint)
             replay = fetch(resumed, saved=consumed[-1]["dataset_mixer_state"])
-            self.assertEqual([replay.next_response(step) for step in (4, 5, 6)], expected)
+            self.assertEqual([replay.next_response(step) for step in remaining], expected)
 
     def test_native_scan_partition_sampler_and_consumed_checkpoint(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime

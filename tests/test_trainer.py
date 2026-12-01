@@ -2404,6 +2404,20 @@ class TestTrainer(unittest.TestCase):
                     apply_padding=expected,
                 )
 
+    def test_round_robin_epoch_budget_counts_one_turn_per_enabled_dataset(self):
+        trainer = object.__new__(Trainer)
+        trainer.config = SimpleNamespace(data_backend_sampling="round-robin", max_train_steps=0, strict_epoch_limit=True)
+        datasets = {
+            name: SimpleNamespace(
+                config={"dataset_type": "image", "probability": probability},
+                training_batch_count=Mock(return_value=count),
+                training_dataloader=range(6),
+            )
+            for name, probability, count in (("disabled", 0, 500), ("primary", 1, None), ("small", 1, 1), ("larger", 1, 10))
+        }
+        self.assertEqual(trainer._refresh_training_batch_schedule(datasets), (18, 18))
+        self.assertEqual(trainer.config.epoch_batches_schedule, {1: 18})
+
     def test_epoch_rollover_counts_refreshed_buckets_and_leaves_preview_datasets_alone(self):
         trainer, metadata, _, datasets = self._rollover_fixture({"1.0": [f"image-{i}.jpg" for i in range(32)]})
         training = datasets["train"]
