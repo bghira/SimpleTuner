@@ -6,7 +6,7 @@
 
 ## 存储后端
 
-多节点训练默认需要在节点间共享 `output_dir`。
+多节点 DDP 也支持将检查点保存到节点本地磁盘。rank 0 收集各个 rank 的状态文件，并在自己的 `output_dir` 中生成完整检查点。使用相同拓扑恢复训练前，请将整个检查点目录复制到每个节点的 `output_dir` 中。FSDP 和 DeepSpeed 的分片检查点需要共享存储。
 
 预计算 VAE 潜变量时，每个 rank 都必须能够读取每个数据集的 `cache_dir_vae`。默认路径位于 `output_dir` 下。使用自定义路径时，请使用 NFS 等共享存储，或通过 `image_embeds` 配置 S3 等共享缓存后端。启用 `vae_cache_ondemand` 后，各 rank 会在训练期间按需编码所需的潜变量。
 

@@ -308,6 +308,18 @@ class SaveHookMetadataTests(unittest.TestCase):
         torch.testing.assert_close(manager.ema_model.shadow_params[0], torch.ones(2))
         self.assertEqual(manager.ema_model.optimization_step, 17)
 
+    def test_ema_checkpoint_errors_propagate(self):
+        manager, model, _ = self._make_manager(args_overrides={"use_ema": True, "model_type": "full"})
+        model.fuse_qkv_projections = MagicMock()
+        manager.ema_model = MagicMock()
+        manager.ema_model.save_state_dict.side_effect = OSError("disk full")
+        manager.ema_model.load_state_dict.side_effect = ValueError("invalid shadow weights")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(OSError, "disk full"):
+                manager._save_ema_state(directory, is_main_process=True)
+            with self.assertRaisesRegex(ValueError, "invalid shadow weights"):
+                manager._load_ema_state(directory)
+
     def test_fsdp2_ema_save_uses_distributed_checkpoint(self):
         manager, _, _ = self._make_manager(args_overrides={"use_ema": True, "model_type": "full"})
         manager.accelerator.distributed_type = DistributedType.FSDP

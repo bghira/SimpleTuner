@@ -6,7 +6,7 @@ This document contains notes* on configuring a 4-way 8xH100 cluster for use with
 
 ## Storage backend
 
-Multi-node training requires by default the use of shared storage between nodes for the `output_dir`
+Multi-node DDP can also save checkpoints on node-local disks. Rank 0 collects the rank-specific files and publishes the complete checkpoint in its `output_dir`. Before resuming with the same topology, copy that entire checkpoint directory into the `output_dir` on each node. Sharded checkpoints (FSDP and DeepSpeed) require shared storage.
 
 When VAE latents are precomputed, every rank must be able to read every dataset’s `cache_dir_vae`. The default lives under `output_dir`. For a custom path, use shared storage such as NFS or a shared cache backend such as S3 configured through `image_embeds`. With `vae_cache_ondemand`, ranks encode the latents they need during training.
 

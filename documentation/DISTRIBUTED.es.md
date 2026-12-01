@@ -6,7 +6,7 @@ Este documento contiene notas* sobre cómo configurar un clúster 4-way de 8xH10
 
 ## Backend de almacenamiento
 
-El entrenamiento multi-nodo requiere por defecto el uso de almacenamiento compartido entre nodos para el `output_dir`
+DDP multinodo también puede guardar checkpoints en discos locales. El rango 0 reúne los archivos de cada rango y publica el checkpoint completo en su `output_dir`. Antes de reanudar con la misma topología, copia todo ese directorio de checkpoint al `output_dir` de cada nodo. Los checkpoints fragmentados de FSDP y DeepSpeed requieren almacenamiento compartido.
 
 Cuando los latentes del VAE se precalculan, todos los ranks deben poder leer el `cache_dir_vae` de cada dataset. Por defecto se guarda dentro de `output_dir`. Si usas una ruta personalizada, emplea almacenamiento compartido como NFS o un backend de caché compartido como S3 configurado mediante `image_embeds`. Con `vae_cache_ondemand`, cada rank codifica durante el entrenamiento los latentes que necesita.
 
