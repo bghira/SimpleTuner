@@ -179,7 +179,7 @@ Audio-only training also partitions each duration bucket across data-parallel ra
 
 For an indexed Webshart Parquet capture with native sampling, each rank opens a prepared membership view and reads batches of references. Geometry for supported image crops is cached by shard on disk. Keep this cache on storage available to the ranks that open it. Keep the source objects and manifest stable. A checkpoint resumes with the same dataset rules, seed, sampling policy, world size, batch sizes, and accumulation settings. Prefetch buffers batches, and the checkpoint records which batches training consumed.
 
-With an eligible unindexed Parquet image dataset and `shard_local`, all data-parallel ranks visit the same window of up to four adjacent shards. Each rank receives its slice of each global batch. Samples left in an aspect bucket that cannot fill a complete accumulation group are dropped at the window boundary. Resume reopens the saved window at the last consumed batch.
+With sequential `shard_local`, data-parallel ranks visit the same shard windows and each rank takes its slice of the batch. The native sampler carries unfinished aspect buckets into the next window. Resume reopens the saved window at the last consumed batch.
 
 ### Slow image scan / discovery
 
@@ -187,6 +187,64 @@ The **discovery** backend currently restricts aspect bucket data collection to a
 
 To work-around this problem, the [parquet metadata_backend](DATALOADER.md#parquet-caption-strategy-json-lines-datasets) should be used, allowing you to preprocess your data in any manner accessible to you. As outlined in the linked document section, the parquet table contains the `filename`, `width`, `height`, and `caption` columns to help quickly and efficiently sort the data into its respective buckets.
 
+
+### Webshart cache and startup tuning { #webshart-cache-and-startup }
+
+Keep a fast, persistent cache on each worker's local SSD or NVMe. Put the Webshart catalogue, caption metadata, and geometry cache there along with downloaded shards. Point all ranks on a host at the same directory for each dataset when they can reuse the same physical shards. Keep checkpoints on the shared storage used by your distributed job. The H200 run used sequential shared windows for DataComp and disjoint shard ownership for selected datasets. The single-host L40S run used shared sequential windows for most datasets, including its paired editing data.
+
+#### Load an indexed dataset on demand
+
+Install the same Webshart build on every worker. Start with an index that already has image dimensions and captions. For TAR, point `source` at the image shards and `metadata` at their matching Webshart index. For Parquet with embedded images, use `"format": "parquet"` and point `source` at the Hub dataset or S3 prefix. Supply `webshart.manifest` when the capture has a separate manifest, and map `webshart.columns` if the column names differ. Configure credentials on each worker, for example with `HF_TOKEN` for gated Hub sources or `AWS_PROFILE` for an S3 endpoint. See the [dataloader reference](DATALOADER.md#webshart-datasets) for source options.
+
+Set `WEBSHART_CACHE_ROOT` in each worker's environment to its local cache mount, for example `/mnt/nvme/webshart`. This example `multidatabackend.json` uses a Hub TAR with separately indexed metadata. Replace the repo IDs and size the cache for your shards. Set `webshart.caption_key` if you need a particular indexed field, such as `json_label` for structured prompts.
+
+```json
+[
+  {
+    "id": "training-images",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "your-org/image-shards",
+    "metadata": "your-org/image-shard-index",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "vae_cache_disable": true,
+    "text_embeds": "online-text",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "{env:WEBSHART_CACHE_ROOT}/training-images",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 128,
+      "parallel_downloads": 4
+    }
+  },
+  {
+    "id": "online-text",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "cache_dir": "{env:WEBSHART_CACHE_ROOT}/online-text",
+    "text_cache_encode_only": true
+  }
+]
+```
+
+In the trainer config, use a positive `max_train_steps` and `data_backend_sampling: "uniform"` to allow a cold, eligible image dataset to prepare one shard window at a time. The text backend above encodes only scheduled batches. `vae_cache_disable` does the same for VAE encoding on latent models. Pixel-space models already work on pixels. Online encoding saves startup work and artifact storage at the cost of compute and memory during training.
+
+Look for `Preparing Webshart geometry as training opens shard windows` in the startup log. The trainer still opens the catalogue and reads metadata for the windows it visits. Options that require a complete view, such as automatic dataset weighting, dataset-based validation, strict epoch limits, or some paired datasets, use indexed preparation. A compatible prepared index can be reused. Leave aspect discovery enabled for a cold start. Keep the source snapshot, sampling settings, rank layout and batch sizes stable when resuming. Leave `max_num_samples` unset for windowed preparation. For validation without a full dataset view, use `validation_prompt_library` in place of `validation_using_datasets`.
+
+#### Size the disk cache and read-ahead separately
+
+1. **Estimate demand per host.** Read compressed shard sizes from the manifest or the source object listing. With `shard_local` and sequential order, ranks read slices of the same shard windows. With `rank_shard_local`, count the union of shards owned by the host's data ranks. This policy requires at least one shard per data rank. Start with a shared directory on each host. If you use `{global_rank}` or independent per-rank shard orders, budget each resulting cache separately and account for repeated downloads.
+2. **Size for reuse.** If the assigned inventory fits, keep it warm. H200 Photo Aesthetics used 87–95 GiB per host, so we raised the budget from 48 to 96 GiB. If the dataset is larger, size for the distinct shards needed across the active window, any carried aspect buckets, and the next window. Translate the byte sum into GiB by dividing by `1024^3`. Add up the limits of all distinct cache directories on the node. Reserve extra disk for locked shards, temporary downloads, the catalogue and geometry, any repacked Parquet copies, and checkpoints if they share the device.
+3. **Set the read-ahead budget.** `SIMPLETUNER_WEBSHART_PREFILL_GIB` sets a speculative prefetch limit for each Webshart dataset in that worker's environment, independently of `webshart.shard_cache_gb`. An active window that fits can still be prefetched with a budget of `0`. On the L40S, the three largest DALL·E TARs totaled about 28.2 GiB. A 29 GiB read-ahead allowance covered the active, carried, and upcoming shards within a 128 GiB disk cache. Treat these as measured examples. Tune `parallel_downloads` or the background-only `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` until the next shards finish before they are needed. More concurrent downloads can compete with active reads and take more temporary disk space. The byte limit requires a Webshart build that supports `sequential_prefill(max_bytes=...)`.
+4. **Compare cold and warm reads.** Check per-dataset cache growth or eviction, remote bytes transferred, and the slowest rank's batch time. Use `SIMPLETUNER_LOG_LEVEL=DEBUG` for shard counts, foreground lease waits, and image read timings. Disk cache growth alone omits direct range traffic. If warm runs still refetch the same shards, reduce batch fan-out or speculative prefetch before raising disk limits. On both runs, switching LAION alone to 512 px square center crops reduced the observed batches to one shard apiece. Use that trade-off only where losing the original framing is acceptable.
+
+Whole-shard caching reduces repeated remote reads when batches reuse those shards. It costs a full download on a cold miss and uses local disk. Set `shard_cache_gb: 0` for indexed range reads where reuse is low or shards are too large. Sparse Parquet batches can benefit from range reads even when the whole-shard cache is enabled. To resize one cache for a resumed run, set `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB='{"training-images": 96}'` in the worker environment, using the actual dataset ID. This changes the disk budget while preserving the sampler checkpoint. Changes to crops or sampling policy change the dataset layout and should be tested in a fresh run.
 
 ### Storage space
 

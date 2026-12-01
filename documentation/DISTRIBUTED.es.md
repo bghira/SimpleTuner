@@ -179,7 +179,7 @@ En el entrenamiento solo con audio, cada grupo de duración también se reparte 
 
 En una captura Parquet indexada de Webshart con muestreo nativo, cada rank abre una vista de membresía preparada y lee lotes de referencias. La geometría de los recortes compatibles se guarda en disco por shard. Mantén esta caché en almacenamiento accesible para los ranks que la abren y conserva los objetos de origen y el manifiesto. Para reanudar desde un checkpoint, usa las mismas reglas del dataset, semilla, política de muestreo, número de ranks, tamaños de lote y parámetros de acumulación. La precarga almacena lotes temporalmente y el checkpoint guarda cuáles consumió el entrenamiento.
 
-Con un conjunto de imágenes Parquet sin indexar que admite `shard_local`, todos los ranks de paralelismo de datos recorren la misma ventana de hasta cuatro shards contiguos. Cada rank recibe su parte de cada lote global. Al terminar la ventana se descartan las muestras de cada grupo de aspecto que no alcanzan para completar un ciclo de acumulación. Al reanudar, se abre la ventana guardada y se continúa desde el último lote consumido.
+Con `shard_local` en orden secuencial, los ranks de paralelismo de datos recorren las mismas ventanas y cada rank recibe su parte del lote. El muestreador nativo arrastra los buckets de aspecto incompletos a la siguiente ventana. Al reanudar, se abre la ventana guardada y se continúa desde el último lote consumido.
 
 ### Escaneo/descubrimiento lento de imágenes
 
@@ -187,6 +187,64 @@ El backend **discovery** actualmente restringe la recolección de datos de bucke
 
 Para evitar este problema, debe usarse el [metadata_backend parquet](DATALOADER.md#parquet-caption-strategy-json-lines-datasets), permitiéndote preprocesar tus datos de cualquier forma accesible para ti. Como se describe en la sección enlazada, la tabla parquet contiene las columnas `filename`, `width`, `height` y `caption` para ayudar a ordenar rápidamente y de forma eficiente los datos en sus buckets correspondientes.
 
+
+### Ajuste de caché y arranque de Webshart { #webshart-cache-and-startup }
+
+Mantén una caché persistente en el SSD o NVMe local de cada worker. Guarda ahí el catálogo de Webshart, los metadatos de los textos, la geometría y los shards descargados. Los ranks de un host pueden compartir el directorio de cada dataset si reutilizan los mismos shards físicos. Guarda los checkpoints en el almacenamiento compartido del trabajo distribuido. En H200 se usaron ventanas secuenciales compartidas para DataComp y shards exclusivos por rank para ciertos datasets. En el host L40S se usaron ventanas secuenciales compartidas para la mayoría de los datasets, incluidos los pares de edición.
+
+#### Cargar bajo demanda un dataset indexado
+
+Instala la misma versión de Webshart en cada worker. Parte de un índice con las dimensiones y los textos de las imágenes. En TAR, `source` apunta a los shards de imágenes y `metadata` a su índice Webshart. Para Parquet con imágenes embebidas, usa `"format": "parquet"` y apunta `source` al dataset del Hub o al prefijo S3. Indica `webshart.manifest` si la captura tiene un manifiesto aparte y configura `webshart.columns` si los nombres de las columnas son distintos. Configura las credenciales en cada worker, por ejemplo `HF_TOKEN` para fuentes con acceso restringido del Hub o `AWS_PROFILE` para un endpoint S3. Consulta la [referencia del dataloader](DATALOADER.md#webshart-datasets) para ver las opciones de origen.
+
+Define `WEBSHART_CACHE_ROOT` en el entorno de cada worker con la ruta del disco local, por ejemplo `/mnt/nvme/webshart`. Este `multidatabackend.json` usa TAR del Hub con metadatos en un índice separado. Sustituye los IDs de los repositorios y dimensiona la caché según tus shards. Usa `webshart.caption_key` para seleccionar un campo concreto, por ejemplo `json_label` para prompts estructurados.
+
+```json
+[
+  {
+    "id": "training-images",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "your-org/image-shards",
+    "metadata": "your-org/image-shard-index",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "vae_cache_disable": true,
+    "text_embeds": "online-text",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "{env:WEBSHART_CACHE_ROOT}/training-images",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 128,
+      "parallel_downloads": 4
+    }
+  },
+  {
+    "id": "online-text",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "cache_dir": "{env:WEBSHART_CACHE_ROOT}/online-text",
+    "text_cache_encode_only": true
+  }
+]
+```
+
+En la configuración del entrenador, usa un `max_train_steps` positivo y `data_backend_sampling: "uniform"` para que un dataset de imágenes compatible pueda empezar sin caché y preparar una ventana de shards cada vez. El backend de texto del ejemplo codifica solo los lotes seleccionados. En modelos latentes, `vae_cache_disable` hace lo mismo para la codificación VAE. Los modelos en espacio de píxeles trabajan directamente sobre los píxeles. La codificación en línea reduce el trabajo previo y el espacio para artefactos a cambio de cómputo y memoria durante el entrenamiento.
+
+Busca `Preparing Webshart geometry as training opens shard windows` en el registro de arranque. El entrenador abre el catálogo y lee los metadatos de las ventanas por las que pasa. Las opciones que requieren una vista completa, como la ponderación automática, la validación basada en el dataset, los límites estrictos de épocas o ciertos datasets emparejados, usan preparación indexada. Se puede reutilizar un índice preparado compatible. Mantén activada la detección de relaciones de aspecto durante el arranque en frío. Al reanudar, conserva la revisión de origen, el muestreo, la distribución de los ranks y los tamaños de lote. Deja `max_num_samples` sin configurar para preparar por ventanas. Para validar sin una vista completa del dataset, usa `validation_prompt_library` en lugar de `validation_using_datasets`.
+
+#### Dimensionar por separado la caché de disco y la precarga
+
+1. **Estima la demanda por host.** Obtén del manifiesto o del listado de objetos los tamaños comprimidos de los shards. Con `shard_local` y orden secuencial, los ranks leen partes de las mismas ventanas. Con `rank_shard_local`, cuenta la unión de los shards asignados a los ranks de datos del host. Esta política requiere al menos un shard por rank de datos. Empieza con un directorio compartido por host. Si usas `{global_rank}` u órdenes de shards independientes por rank, dimensiona cada caché y cuenta las descargas duplicadas.
+2. **Dimensiona según la reutilización.** Si cabe el inventario asignado, mantenlo en caché. Photo Aesthetics ocupaba entre 87 y 95 GiB por host H200, así que se asignaron 96 GiB para alojarlo. Si el dataset es mayor, calcula los shards distintos que necesitan la ventana activa, los buckets de aspecto pendientes y la ventana siguiente. Divide el total de bytes entre `1024^3` para obtener GiB. Suma los límites de los distintos directorios del nodo. Reserva espacio extra para shards bloqueados, descargas temporales, catálogo, geometría, copias Parquet reempaquetadas y checkpoints si comparten disco.
+3. **Limita la precarga.** `SIMPLETUNER_WEBSHART_PREFILL_GIB` limita, en el entorno del worker, la precarga especulativa de cada dataset Webshart por separado de `webshart.shard_cache_gb`. La ventana activa aún puede precargarse si cabe, incluso con un presupuesto de `0`. En el L40S, los tres TAR más grandes de DALL·E sumaban unos 28,2 GiB. Un límite de 29 GiB cubrió los shards activos, pendientes y próximos en una caché de 128 GiB. Usa tus propias mediciones para elegir los valores. Ajusta `parallel_downloads` o `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS`, que solo controla las descargas en segundo plano, para que los shards lleguen a tiempo. Las descargas concurrentes pueden competir con las lecturas activas y ocupar más espacio temporal. El límite en bytes requiere una versión de Webshart compatible con `sequential_prefill(max_bytes=...)`.
+4. **Compara las lecturas en frío y en caliente.** Mide el crecimiento o las expulsiones de la caché por dataset, los bytes remotos y el tiempo de lote del rank más lento. Usa `SIMPLETUNER_LOG_LEVEL=DEBUG` para registrar el número de shards, la espera para adquirirlos y los tiempos de lectura de imágenes. El tamaño en disco omite el tráfico directo por rangos. Si se siguen descargando los mismos shards, reduce la cantidad de shards por lote o la precarga especulativa antes de ampliar la caché. En ambos entrenamientos, aplicar solo a LAION un recorte cuadrado centrado de 512 px redujo los lotes observados a un shard. Úsalo cuando sea aceptable perder el encuadre original.
+
+La caché de shards completos reduce las lecturas remotas repetidas cuando los lotes los reutilizan. Cada fallo en frío cuesta una descarga completa y espacio local. Configura `shard_cache_gb: 0` para leer rangos indexados si la reutilización es baja o los shards son demasiado grandes. Los lotes dispersos de Parquet pueden usar lecturas por rango aun con la caché de shards activa. Para ajustar una sola caché al reanudar, configura `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB='{"training-images": 96}'` en el entorno del worker con el ID real del dataset. El límite cambia y el checkpoint del muestreador se conserva. Los cambios de recorte o de política de muestreo alteran la distribución del dataset y deben probarse en un entrenamiento nuevo.
 
 ### Espacio de almacenamiento
 

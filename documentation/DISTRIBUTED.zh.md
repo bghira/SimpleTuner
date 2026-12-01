@@ -177,7 +177,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 对于已建立索引且采用原生采样的 Webshart Parquet 采集数据集，每个进程打开预处理成员视图并按批读取样本引用。支持的图像裁剪几何信息按分片缓存在磁盘上。请将该缓存放在相应进程都可访问的存储上，并保持源对象和清单固定。从检查点恢复时请保持数据集规则、随机种子、采样策略、进程数、批大小和梯度累积设置一致。预取会缓冲批次，检查点记录训练已消耗的批次。
 
-对符合 `shard_local` 条件且尚未建立索引的 Parquet 图像数据集，所有数据并行进程都访问同一窗口，每个窗口最多包含四个相邻分片。每个进程读取全局批次中分配给自己的部分。窗口结束时，各宽高比桶中不足一个梯度累积周期的剩余样本会被丢弃。恢复训练时会重新打开保存的窗口，从上次实际消耗的批次之后继续读取。
+使用顺序 `shard_local` 时，各数据并行 rank 访问相同的分片窗口，各自读取批次中分配到的样本。原生采样器会将未填满的宽高比分桶保留到下一窗口。恢复时会重新打开保存的窗口，从上次实际消耗的批次之后继续读取。
 
 ### 图像扫描/发现过慢
 
@@ -185,6 +185,64 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 为规避该问题，建议使用 [parquet metadata_backend](DATALOADER.md#parquet-caption-strategy-json-lines-datasets)。这样可按你的方式预处理数据。正如链接文档所示，parquet 表包含 `filename`、`width`、`height`、`caption` 列，可高效完成分桶。
 
+
+### Webshart 缓存与启动调优 { #webshart-cache-and-startup }
+
+在每个工作节点的本地 SSD 或 NVMe 上保留持久缓存，用来存放 Webshart 目录、提示词元数据、几何信息和已下载的分片。同一主机上的 rank 如果会复用相同的物理分片，就共享该数据集的缓存目录。检查点仍放在分布式作业的共享存储中。H200 训练的 DataComp 使用共享的顺序窗口，部分数据集则由各 rank 独占分片。单机 L40S 训练的大多数数据集使用共享的顺序窗口，包括配对的图像编辑数据。
+
+#### 按需加载已建立索引的数据集
+
+在所有工作节点上安装相同的 Webshart 版本。使用已包含图像尺寸和提示词的索引。对于 TAR，将 `source` 指向图像分片，`metadata` 指向对应的 Webshart 索引。对于内嵌图像的 Parquet，使用 `"format": "parquet"`，并将 `source` 指向 Hub 数据集或 S3 前缀。采集数据若有独立清单，请设置 `webshart.manifest`。列名不同时，请配置 `webshart.columns`。在各工作节点上配置凭据，例如用 `HF_TOKEN` 访问受限的 Hub 数据源，用 `AWS_PROFILE` 访问 S3 端点。数据源选项见[数据加载器参考](DATALOADER.md#webshart-datasets)。
+
+在每个工作节点的环境中将 `WEBSHART_CACHE_ROOT` 设置为本地缓存路径，例如 `/mnt/nvme/webshart`。下面的 `multidatabackend.json` 示例使用 Hub 上的 TAR 数据和单独的元数据索引。请替换仓库 ID，并按实际分片大小设置缓存。需要指定索引字段时，可设置 `webshart.caption_key`，例如用 `json_label` 读取结构化提示词。
+
+```json
+[
+  {
+    "id": "training-images",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "your-org/image-shards",
+    "metadata": "your-org/image-shard-index",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "vae_cache_disable": true,
+    "text_embeds": "online-text",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "{env:WEBSHART_CACHE_ROOT}/training-images",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 128,
+      "parallel_downloads": 4
+    }
+  },
+  {
+    "id": "online-text",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "cache_dir": "{env:WEBSHART_CACHE_ROOT}/online-text",
+    "text_cache_encode_only": true
+  }
+]
+```
+
+在训练配置中设置正数 `max_train_steps` 和 `data_backend_sampling: "uniform"`，让符合条件的图像数据集在冷启动时逐个准备分片窗口。示例中的文本后端只对当前选中的批次进行编码。潜空间模型可用 `vae_cache_disable` 按需进行 VAE 编码。像素空间模型直接使用图像像素。在线编码能减少启动准备和编码产物的存储开销，但训练时会占用额外算力和内存。
+
+启动时，在日志中查找 `Preparing Webshart geometry as training opens shard windows`。训练器仍会打开目录并读取经过的分片窗口的元数据。自动数据集加权、基于数据集的验证、严格的轮数限制以及部分配对数据集需要完整视图，会使用索引准备流程。兼容的已有索引可以复用。冷启动时保留宽高比发现功能。从检查点恢复时，请保持源快照、采样设置、rank 布局及批量大小一致。按窗口准备时请留空 `max_num_samples`。如果希望验证时无需打开完整的数据集视图，可使用 `validation_prompt_library` 代替 `validation_using_datasets`。
+
+#### 分别计算磁盘缓存容量和预读额度
+
+1. **估算每台主机的需求。** 从清单或源对象列表获取压缩后的分片大小。使用顺序 `shard_local` 时，各 rank 读取同一批分片窗口的不同样本。使用 `rank_shard_local` 时，计算该主机所有数据并行 rank 所拥有的分片并集。此策略要求每个数据并行 rank 至少分到一个分片。优先从每台主机共享一个目录开始。使用 `{global_rank}` 或各 rank 独立的分片顺序时，应分别计算每个缓存的预算，并计入重复下载。
+2. **按复用范围确定容量。** 如果分配到的分片全部放得下，就将它们保留在缓存里。H200 每台主机的 Photo Aesthetics 分片占 87–95 GiB，因此预留了 96 GiB。更大的数据集可以按当前窗口、跨窗口保留的宽高比分桶和下一窗口所需的不同分片计量。字节数除以 `1024^3` 即为 GiB。将节点上各独立缓存目录的上限相加，并为锁定中的分片、临时下载、目录与几何数据、重新打包的 Parquet 副本，以及同盘上的检查点预留空间。
+3. **设置预读额度。** 工作进程环境中的 `SIMPLETUNER_WEBSHART_PREFILL_GIB` 对每个 Webshart 数据集的推测性预取设限，与 `webshart.shard_cache_gb` 分开。即使设为 `0`，当前窗口只要放得下仍可预取。L40S 上最大的三个 DALL·E TAR 共约 28.2 GiB。29 GiB 的预读额度配合 128 GiB 的磁盘缓存，覆盖了当前、跨窗口保留和下一批分片。这些是实际测量值。请调整 `parallel_downloads` 或只控制后台下载的 `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS`，让下一批分片提前到达。并发下载过多会与前台读取争抢资源，并占用更多临时磁盘空间。字节额度需要支持 `sequential_prefill(max_bytes=...)` 的 Webshart 版本。
+4. **比较冷缓存与热缓存。** 检查各数据集的缓存增长或淘汰情况、远程传输字节数，以及最慢 rank 的批次耗时。设 `SIMPLETUNER_LOG_LEVEL=DEBUG` 可查看分片数、前台获取分片租约的等待时间和图像读取时间。缓存文件增长量不包含直接的范围读取流量。如果热缓存仍在反复下载同一批分片，先减少每批触及的分片数或降低推测性预取。两个训练作业都只对 LAION 使用 512 像素的正方形中心裁剪，改动后观测到的批次各只访问一个分片。能接受原始构图损失时才采用此方法。
+
+整分片缓存可以在分片被反复使用时减少远程读取。冷缓存未命中需要下载整个分片，并占用本地磁盘。当复用率低或分片过大时，设 `shard_cache_gb: 0` 可使用带索引的范围读取。即使启用了整分片缓存，稀疏的 Parquet 批次也可以使用范围读取。恢复训练时若只需调整一个缓存的容量，可在工作节点环境中设置 `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB='{"training-images": 96}'`，并使用实际的数据集 ID。磁盘额度会改变，采样器检查点会保留。裁剪和采样策略会改变数据集布局，应在新的训练作业中测试。
 
 ### 存储空间
 
