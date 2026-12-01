@@ -565,15 +565,18 @@ class HDiTPlusTests(unittest.TestCase):
         self.assertEqual(second_mask.any(-1).tolist(), [False, True, False, True])
 
     def test_masked_stream_and_absent_stream_agree(self):
-        model = self.make_model().eval()
-        rgb = torch.randn(2, 3, 24, 32)
+        # Padded and unpadded text attention can use different reduction orders before BF16 image attention.
+        model = self.make_model().double().eval()
+        rgb = torch.randn(2, 3, 24, 32, dtype=torch.float64)
         sigma = torch.full((2,), 0.5)
         embeddings, mask, second_embeddings, second_mask = self.conditioning(2)
+        mask[1] = False
         with (
             torch.no_grad(),
             patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
         ):
             model.rgb_out.weight.normal_(std=0.01)
+            model.null_text.normal_()
             actual = model(rgb, sigma, embeddings, mask, second_embeddings, torch.zeros_like(second_mask))
             expected = model(rgb, sigma, embeddings, mask)
             blank = model(rgb, sigma, embeddings, torch.zeros_like(mask), second_embeddings, torch.zeros_like(second_mask))
