@@ -92,7 +92,8 @@ class NativeSamplerSummaryTests(unittest.TestCase):
         sampler.current_epoch = 1
         sampler.epoch_provider = Mock()
         sampler.epoch_provider.epoch_spec.return_value = SimpleNamespace(accumulation=2)
-        sampler.metadata_backend = SimpleNamespace(runtime_args=SimpleNamespace(max_train_steps=5))
+        sampler.epoch_provider.deferred_batch_budget.return_value = 10
+        sampler.metadata_backend = SimpleNamespace()
         sampler.dataset_runtime = Mock()
         for samples, batches, expected in (
             (None, None, "Dataset stream: accepted sample count unknown, batch budget of 10 per rank."),
