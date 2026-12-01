@@ -35,7 +35,7 @@ simpletuner server --host 0.0.0.0 --port 8001
 simpletuner server --host 0.0.0.0 --port 8001 --ssl
 ```
 
-**可选的公网主机名。** 在编排器上安装 `cloudflared`，并使用管理员账户登录。在 **GPU Workers → Cloudflare Remote Access** 中输入 Cloudflare 配置令牌，点击 **Find zones and check access**。选择 DNS 区域，输入一个未使用的主机名并连接。将令牌限制在目标账户和区域，授予 Cloudflare Tunnel Edit 和 DNS Edit 权限。连接器令牌会加密保存在凭据库中。是否保存配置令牌由你决定。
+**可选的公网主机名。** 在 **Manage Users** 中创建管理员账户并登录。在 Remote Access 中使用 Homebrew 或 APT 安装 `cloudflared`，或打开手动安装链接。在 **GPU Workers → Cloudflare Remote Access** 中输入 Cloudflare 配置令牌，点击 **Find zones and check access**。选择 DNS 区域，输入一个未使用的主机名并连接。将令牌限制在目标账户和区域，授予 Cloudflare Tunnel Edit 和 DNS Edit 权限。连接器令牌会加密保存在凭据库中。是否保存配置令牌由你决定。
 
 连接后，你可以用手机打开公网 WebUI，也可以复制新工作节点的注册命令。该 URL 提供 WebUI 和工作节点 API，包括事件流。分布式训练仍使用 GPU 主机之间的网络。断开连接会停止本地连接器，并保留隧道和 DNS 记录以供下次使用。
 

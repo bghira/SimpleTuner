@@ -56,6 +56,19 @@ async def _remote_access_admin(request: Request):
     return auth
 
 
+@router.post("/remote-access/install")
+async def install_connector(request: Request, auth: AuthContext = Depends(_remote_access_admin)):
+    from ..services.external_dependency import InstallError
+
+    service = request.app.state.remote_access
+    try:
+        await service.cloudflared.install()
+    except (InstallError, OSError) as exc:
+        message = str(exc) if isinstance(exc, InstallError) else "Could not run the package manager."
+        raise HTTPException(409, message) from None
+    return service.status()
+
+
 class CloudflareReadOptions(BaseModel):
     token: Optional[SecretStr] = None
 

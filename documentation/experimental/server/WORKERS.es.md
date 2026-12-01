@@ -35,7 +35,7 @@ Para producción, habilita SSL:
 simpletuner server --host 0.0.0.0 --port 8001 --ssl
 ```
 
-**Nombre de host público opcional.** Instala `cloudflared` en el orquestador e inicia sesión con una cuenta de administrador. En **GPU Workers → Cloudflare Remote Access**, introduce un token de aprovisionamiento de Cloudflare y selecciona **Find zones and check access**. Elige la zona DNS, introduce un nombre de host libre y conecta el túnel. Limita el token a la cuenta y zona de destino con los permisos Cloudflare Tunnel Edit y DNS Edit. El token del conector se guarda cifrado. Guardar el token de aprovisionamiento es opcional.
+**Nombre de host público opcional.** Crea una cuenta de administrador en **Manage Users** e inicia sesión. Instala `cloudflared` desde Remote Access con Homebrew o APT, o sigue el enlace de instalación manual. En **GPU Workers → Cloudflare Remote Access**, introduce un token de aprovisionamiento de Cloudflare y selecciona **Find zones and check access**. Elige la zona DNS, introduce un nombre de host libre y conecta el túnel. Limita el token a la cuenta y zona de destino con los permisos Cloudflare Tunnel Edit y DNS Edit. El token del conector se guarda cifrado. Guardar el token de aprovisionamiento es opcional.
 
 Una vez conectado, abre la WebUI desde el teléfono o copia el comando de registro de un nuevo worker. La URL sirve la WebUI y la API de workers, incluido el flujo de eventos. El entrenamiento distribuido sigue usando la red entre los equipos con GPU. Al desconectar, se detiene el conector local y se conservan el túnel y el registro DNS.
 

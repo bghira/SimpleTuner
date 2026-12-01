@@ -7433,9 +7433,13 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
             driver.execute_script(
                 """
                 const original = window.fetch.bind(window);
-                const status = {phase:'disabled', installed:true, enabled:false, hostname:''};
+                const status = {phase:'disabled', installed:false, install_manager:'Homebrew', enabled:false, hostname:''};
                 window.fetch = async (url, opts = {}) => {
                     if (url === '/api/users/meta/auth-status') return Response.json({in_use:true});
+                    if (url === '/api/system/remote-access/install') {
+                        status.installed = true;
+                        return Response.json(status);
+                    }
                     if (url === '/api/system/remote-access/inspect') {
                         const zone = JSON.parse(opts.body).zone;
                         return Response.json({zones:['example.org','example.net'],selected:zone,read_access:{}});
@@ -7457,6 +7461,10 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
             page.wait_for_tab("ui_settings")
             wait = WebDriverWait(driver, 10)
             card = wait.until(EC.visibility_of_element_located((By.ID, "remote-access-settings")))
+            install = card.find_element(By.XPATH, ".//button[contains(., 'Install cloudflared with Homebrew')]")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", install)
+            install.click()
+            wait.until(EC.invisibility_of_element(install))
             card.find_element(By.ID, "remote-access-token").send_keys("fixture")
             button = card.find_element(By.XPATH, ".//button[contains(., 'Find zones')]")
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)

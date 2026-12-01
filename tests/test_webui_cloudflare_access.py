@@ -18,6 +18,12 @@ class AccessCheckBrowserTest(WebUITestCase):
             self.dismiss_onboarding(driver)
             toggle.click()
             self.assertTrue(driver.find_element(By.ID, "remote-access-hostname").is_displayed())
+            driver.find_element(By.LINK_TEXT, "Manage Users").click()
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#admin-tab-content")))
+            driver.back()
+            toggle = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#remote-access-settings > summary")))
+            if not driver.find_element(By.ID, "remote-access-settings").get_property("open"):
+                toggle.click()
             driver.execute_script(
                 """
                 const original=window.fetch.bind(window);

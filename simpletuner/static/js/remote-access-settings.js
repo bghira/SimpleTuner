@@ -25,6 +25,23 @@ window.remoteAccessSettings = function() {
                 this.error = 'Unable to read remote access status.';
             }
         },
+        installing: false,
+        async installConnector() {
+            this.installing = true;
+            this.busy = true;
+            this.error = '';
+            try {
+                const response = await fetch('/api/system/remote-access/install', {method: 'POST'});
+                const result = await response.json();
+                if (response.ok) this.status = result;
+                else this.error = result.detail;
+            } catch {
+                this.error = 'Unable to reach the orchestrator.';
+            } finally {
+                this.installing = false;
+                this.busy = false;
+            }
+        },
         async inspect() {
             this.busy = true;
             this.error = '';

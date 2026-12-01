@@ -4,8 +4,14 @@
             <span class="ms-2 badge bg-secondary text-capitalize" role="status" x-text="status.phase"></span>
         </summary>
         <p class="text-muted small mt-2">Publish this WebUI and the worker API at a Cloudflare hostname. Users sign in with their SimpleTuner account and workers use their enrollment token.</p>
-        <p class="small" x-show="!$store.cloudAuth.authStatus.inUse">Set up your first administrator in the Administration tab to enable remote access.</p>
-        <p class="small" x-show="!status.installed">Install <a href="https://developers.cloudflare.com/tunnel/downloads/" target="_blank" rel="noopener noreferrer">cloudflared</a> on the orchestrator.</p>
+        <p class="small" x-show="!$store.cloudAuth.authStatus.inUse">Set up your first administrator in <a href="#users">Manage Users</a> to enable remote access.</p>
+        <div class="small mb-2" x-show="!status.installed">
+            <button type="button" class="btn btn-sm btn-outline-secondary" x-show="status.install_manager"
+                    :disabled="busy || !$store.cloudAuth.authStatus.inUse" @click="installConnector()"
+                    x-text="installing ? 'Installing cloudflared…' : 'Install cloudflared with ' + status.install_manager"></button>
+            <a href="https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/"
+               target="_blank" rel="noopener noreferrer">Manual cloudflared installation</a>
+        </div>
         <div x-show="!status.enabled">
             <label for="remote-access-hostname" class="form-label">Public hostname</label>
             <input class="form-control mb-2" id="remote-access-hostname" type="text" placeholder="training.example.com" x-model.trim="hostname">

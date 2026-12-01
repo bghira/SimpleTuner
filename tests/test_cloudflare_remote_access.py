@@ -136,7 +136,7 @@ class ConnectorTests(unittest.IsolatedAsyncioTestCase):
             stored[name] = value
 
         self.vault.set_provider_credential.side_effect = write
-        self.enterContext(patch.object(remote_access.shutil, "which", return_value="cloudflared"))
+        self.enterContext(patch.object(remote_access.ExternalDependencyInstaller, "executable", return_value="cloudflared"))
         self.enterContext(
             patch.object(
                 remote_access,
