@@ -872,10 +872,15 @@ function trainerComponent() {
             this.localGpuDraft = {environment: this.activeEnvironment, selection};
             this.markFormDirty();
         },
+        get selectedWorkerIds() {
+            return (this.workerGroupDraft?.environment === this.activeEnvironment
+                ? this.workerGroupDraft.ids : this.activeEnvironmentMetadata?.default_worker_ids) || [];
+        },
+        get hasRemoteWorkers() {
+            return this.selectedWorkerIds.length > 0;
+        },
         get usesWorkerGroup() {
-            const ids = this.workerGroupDraft?.environment === this.activeEnvironment
-                ? this.workerGroupDraft.ids : this.activeEnvironmentMetadata?.default_worker_ids;
-            return (ids?.length || 0) >= 2;
+            return this.selectedWorkerIds.length >= 2;
         },
         configValues: {},
         showConfigJsonModal: false,

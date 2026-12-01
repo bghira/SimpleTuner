@@ -231,6 +231,8 @@ Atualize o agente em cada host. Os hosts devem conseguir se comunicar e resolver
 
 Em **GPU Workers**, abra **Configure Worker** no host que pretende usar como rank 0. Informe um nome de host ou endereço IP acessível aos outros workers. O orquestrador salva esse endereço para os próximos testes de grupo e execuções em vários nós. Limpe o campo para voltar a usar o endereço informado pelo agente.
 
+Em **Training GPU IDs**, selecione os dispositivos na ordem em que o worker deve usá-los. Os IDs correspondem aos dispositivos CUDA visíveis para esse agente. Limpe a seleção para restaurar os padrões do worker. O grupo usa o mesmo número de processos em cada host, usando as primeiras GPUs atribuídas até a menor contagem disponível no grupo. Ao selecionar workers remotos em **Hardware**, edite as atribuições em **GPU Workers**.
+
 ## Monitorar outro nó de um trabalho distribuído
 
 Após a atribuição do trabalho, crie um token de par para cada nó adicional. Use o ID do trabalho exibido na fila do orquestrador. Execute o comando de conexão retornado nesse nó. Cada par aparece em Workers e envia suas próprias métricas de GPU. O worker original controla o trabalho e informa o progresso do treinamento. Remover um par encerra o monitoramento desse nó.

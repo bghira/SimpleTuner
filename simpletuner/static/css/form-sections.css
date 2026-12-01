@@ -1097,7 +1097,7 @@
     color: var(--text-primary);
 }
 
-.local-gpu-options {
+.gpu-id-options {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     gap: 0.5rem 1rem;

@@ -397,7 +397,14 @@ class WorkerManager:
                 "master_port": event["config"].get("main_process_port") or 29500,
             }
             delivered = push_group_commands(
-                {worker_id: {**event, "distributed": {**topology, "node_rank": rank}} for rank, worker_id in enumerate(ids)}
+                {
+                    worker.worker_id: {
+                        **event,
+                        **({"gpu_ids": worker.gpu_ids[: topology["nproc_per_node"]]} if worker.gpu_ids else {}),
+                        "distributed": {**topology, "node_rank": rank},
+                    }
+                    for rank, worker in enumerate(workers)
+                }
             )
             if not delivered:
                 await self.job_store.update_job(
@@ -496,6 +503,16 @@ class WorkerManager:
         from datetime import datetime, timezone
 
         event = await self._submit_event(job)
+
+        if worker.gpu_ids:
+            try:
+                worker.validate_gpu_ids(worker.gpu_ids)
+            except ValueError as exc:
+                await self.job_store.update_job(
+                    job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status=job.status
+                )
+                return False
+            event["gpu_ids"] = worker.gpu_ids
 
         # Update job with worker assignment in metadata for status check validation
         updated_metadata = dict(job.metadata or {})

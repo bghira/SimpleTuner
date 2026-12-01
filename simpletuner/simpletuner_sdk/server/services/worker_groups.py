@@ -30,6 +30,8 @@ def resolve_worker_group(ids, inventory):
         worker = by_id.get(worker_id)
         if worker is None:
             raise ValueError(f"The selected worker is unavailable at rank {rank}. Retry or change workers for this run.")
+        if worker.gpu_ids:
+            worker.validate_gpu_ids(worker.gpu_ids)
         if len(ids) > 1 and (
             not worker.multinode_gpus or (workers and worker.gpu_info["name"] != workers[0].gpu_info["name"])
         ):

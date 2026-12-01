@@ -158,8 +158,21 @@ window.adminWorkerMethods = {
     },
 
     showConfigureWorkerModal(worker) {
-        this.workerConfig = { worker, address: worker.distributed_address_override || '', saving: false, error: '' };
+        this.workerConfig = {
+            worker, address: worker.distributed_address_override || '',
+            ids: [...(worker.gpu_ids || [])], saving: false, error: '',
+        };
         this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
+    },
+
+    workerConfigChanges() {
+        const {worker, address, ids} = this.workerConfig;
+        const changes = {};
+        if (address.trim() !== (worker.distributed_address_override || '')) {
+            changes.distributed_address_override = address.trim() || null;
+        }
+        if (JSON.stringify(ids) !== JSON.stringify(worker.gpu_ids || [])) changes.gpu_ids = ids.length ? ids : null;
+        return changes;
     },
 
     async saveWorkerConfiguration() {
@@ -171,7 +184,7 @@ window.adminWorkerMethods = {
             const response = await fetch('/api/admin/workers/' + encodeURIComponent(form.worker.worker_id), {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ distributed_address_override: form.address.trim() || null }),
+                body: JSON.stringify(this.workerConfigChanges()),
             });
             if (!response.ok) {
                 const data = await response.json();

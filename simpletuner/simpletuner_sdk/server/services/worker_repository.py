@@ -20,7 +20,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -56,7 +56,8 @@ class WorkerRepository(BaseSQLiteStore):
                     connected_at TEXT,
                     created_at TEXT NOT NULL,
                     system_sample TEXT,
-                    distributed_address_override TEXT
+                    distributed_address_override TEXT,
+                    gpu_ids TEXT
                 )
             """
             )
@@ -120,6 +121,9 @@ class WorkerRepository(BaseSQLiteStore):
         if from_version < 4 <= to_version:
             cursor.execute("ALTER TABLE workers ADD COLUMN distributed_address_override TEXT")
 
+        if from_version < 5 <= to_version:
+            cursor.execute("ALTER TABLE workers ADD COLUMN gpu_ids TEXT")
+
     async def create_worker(self, worker: Worker) -> Worker:
         """Create a new worker.
 
@@ -143,8 +147,8 @@ class WorkerRepository(BaseSQLiteStore):
                     INSERT INTO workers (
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
-                        distributed_address_override
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        distributed_address_override, gpu_ids
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -161,6 +165,7 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.connected_at.isoformat() if worker.connected_at else None,
                         worker.created_at.isoformat(),
                         worker.distributed_address_override,
+                        json.dumps(worker.gpu_ids) if worker.gpu_ids else None,
                     ),
                 )
                 conn.commit()
@@ -293,7 +298,7 @@ class WorkerRepository(BaseSQLiteStore):
                 values = []
                 for key, value in updates.items():
                     # Handle special types
-                    if key in ("gpu_info", "labels", "system_sample") and isinstance(value, dict):
+                    if key in ("gpu_info", "labels", "system_sample", "gpu_ids") and isinstance(value, (dict, list)):
                         set_clauses.append(f"{key} = ?")
                         values.append(json.dumps(value))
                     elif key == "last_heartbeat" and isinstance(value, datetime):
@@ -532,6 +537,7 @@ class WorkerRepository(BaseSQLiteStore):
             user_id=row["user_id"],
             gpu_info=gpu_info,
             distributed_address_override=row["distributed_address_override"],
+            gpu_ids=json.loads(row["gpu_ids"]) if row["gpu_ids"] else None,
             provider=row["provider"],
             labels=labels,
             current_job_id=row["current_job_id"],

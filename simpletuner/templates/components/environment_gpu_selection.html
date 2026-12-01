@@ -1,4 +1,5 @@
 <div x-data="{
+        get devices() { return this.$store.trainer.gpuInventory.devices; },
         get selection() { return this.$store.trainer.localGpuSelection; },
         get defaults() { return this.$store.trainer.defaults?.accelerate_overrides || {}; },
         get visibleIds() {
@@ -18,27 +19,23 @@
             this.edit({device_ids: ids, count: ids.length || this.selection.count});
         }
     }" x-init="$store.trainer.ensureGpuInventory()">
-    <label class="form-check">
-        <input id="use-global-gpu-defaults" type="checkbox" class="form-check-input"
-               :checked="selection.use_global" @change="edit({use_global: $event.target.checked})">
-        Use global defaults
-    </label>
-    <div class="form-text mb-2">Local runs inherit the GPU selection from <a href="#ui_settings">UI Settings</a>.
-        Worker groups use the GPUs reported by their nodes.</div>
-    <input type="number" class="form-control w-auto mw-100" id="{{ field_id }}" min="1" step="1"
-           :value="count" placeholder="From UI Settings"
-           :disabled="selection.use_global || selection.device_ids.length > 0"
-           @input="edit({count: $event.target.value === '' ? null : $event.target.valueAsNumber})">
-    <fieldset class="mt-2" :disabled="selection.use_global" x-show="$store.trainer.gpuInventory.devices.length || visibleIds.length">
-        <legend class="form-label small float-none">Local GPU IDs</legend>
-        <div class="local-gpu-options">
-            <template x-for="id in [...new Set([...$store.trainer.gpuInventory.devices.map(d => d.index), ...visibleIds])]" :key="id">
-                <label class="d-flex align-items-start gap-2">
-                    <input type="checkbox" class="form-check-input flex-shrink-0" :checked="visibleIds.includes(id)"
-                           @change="selectDevice(id, $event.target.checked)">
-                    <span class="text-break" x-text="'GPU ' + id + ' · ' + ($store.trainer.gpuInventory.devices.find(d => d.index === id)?.name || 'Unavailable')"></span>
-                </label>
-            </template>
-        </div>
+    <p class="form-text" x-show="$store.trainer.hasRemoteWorkers" x-cloak>
+        Configure GPU assignments for each selected worker in <a href="#workers">GPU Workers</a>.
+    </p>
+    <fieldset :disabled="$store.trainer.hasRemoteWorkers">
+        <label class="form-check">
+            <input id="use-global-gpu-defaults" type="checkbox" class="form-check-input"
+                   :checked="selection.use_global" @change="edit({use_global: $event.target.checked})">
+            Use global defaults
+        </label>
+        <div class="form-text mb-2" x-show="!$store.trainer.hasRemoteWorkers">Local runs inherit the GPU selection from <a href="#ui_settings">UI Settings</a>.</div>
+        <input type="number" class="form-control w-auto mw-100" id="{{ field_id }}" min="1" step="1"
+               :value="count" placeholder="From UI Settings"
+               :disabled="selection.use_global || selection.device_ids.length > 0"
+               @input="edit({count: $event.target.value === '' ? null : $event.target.valueAsNumber})">
+        <fieldset class="mt-2" :disabled="selection.use_global" x-show="devices.length || visibleIds.length">
+            <legend class="form-label small float-none">Local GPU IDs</legend>
+            {% include 'components/gpu_id_options.html' %}
+        </fieldset>
     </fieldset>
 </div>

@@ -49,6 +49,12 @@ class Worker:
 
     system_sample: Optional[Dict[str, Any]] = None
     distributed_address_override: str | None = None
+    gpu_ids: list[int] | None = None
+
+    def validate_gpu_ids(self, ids: list[int]) -> None:
+        available = {device["index"] for device in self.gpu_info.get("devices", [])}
+        if not set(ids) <= available:
+            raise ValueError(f"Review the GPU assignment for {self.name} in GPU Workers. Some IDs are unavailable.")
 
     @property
     def distributed_address(self) -> str | None:
@@ -80,7 +86,7 @@ class Worker:
             and isinstance(count, int)
             and count > 0
         ):
-            return count
+            return len(self.gpu_ids) if self.gpu_ids else count
         return 0
 
     def to_dict(self) -> Dict[str, Any]:
@@ -92,6 +98,7 @@ class Worker:
             "status": self.status.value,
             "user_id": self.user_id,
             "gpu_info": self.gpu_info,
+            "gpu_ids": self.gpu_ids,
             "distributed_address_override": self.distributed_address_override,
             "provider": self.provider,
             "labels": self.labels,
@@ -136,6 +143,7 @@ class Worker:
             token_hash=data["token_hash"],
             user_id=data["user_id"],
             gpu_info=data.get("gpu_info", {}),
+            gpu_ids=data.get("gpu_ids"),
             distributed_address_override=data.get("distributed_address_override"),
             provider=data.get("provider"),
             labels=data.get("labels", {}),

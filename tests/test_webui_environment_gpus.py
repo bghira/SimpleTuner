@@ -61,7 +61,7 @@ class EnvironmentGPUSelectionTest(WebUITestCase):
                 "({index, name: 'Fixture GPU with a long device name'}))"
             )
             picker = driver.find_element(By.CSS_SELECTOR, "[data-field-name='num_processes']")
-            devices = wait.until(lambda d: picker.find_elements(By.CSS_SELECTOR, "fieldset label input"))
+            devices = wait.until(lambda d: picker.find_elements(By.CSS_SELECTOR, ".gpu-id-options label input"))
             self.assertEqual(len(devices), 8)
             window = driver.get_window_size()
             for width in (window["width"], 700):
@@ -70,7 +70,9 @@ class EnvironmentGPUSelectionTest(WebUITestCase):
                     machines = driver.find_element(By.CSS_SELECTOR, "[data-field-name='num_machines']").rect
                     bounds = picker.rect
                     self.assertLessEqual(machines["y"] + machines["height"], bounds["y"] + 1)
-                    for element in picker.find_elements(By.CSS_SELECTOR, "fieldset label input, fieldset label span"):
+                    for element in picker.find_elements(
+                        By.CSS_SELECTOR, ".gpu-id-options label input, .gpu-id-options label span"
+                    ):
                         rect = element.rect
                         self.assertGreater(rect["width"], 0)
                         self.assertGreaterEqual(rect["x"], bounds["x"] - 1)

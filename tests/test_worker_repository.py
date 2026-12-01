@@ -810,13 +810,14 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 4)
+            self.assertEqual(version["version"], 5)
         finally:
             conn.close()
 
     def test_worker_system_sample_round_trips_and_v2_database_migrates(self) -> None:
         asyncio.run(self.repo.create_worker(self.test_worker))
         with self.repo.transaction() as conn:
+            conn.execute("ALTER TABLE workers DROP COLUMN gpu_ids")
             conn.execute("ALTER TABLE workers DROP COLUMN system_sample")
             conn.execute("ALTER TABLE workers DROP COLUMN distributed_address_override")
             conn.execute("UPDATE schema_version SET version = 2")
@@ -824,6 +825,7 @@ class TestWorkerRepository(unittest.TestCase):
 
         updated = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertIsNone(updated.distributed_address_override)
+        self.assertIsNone(updated.gpu_ids)
         self.assertIsNone(updated.system_sample)
         snapshot = {"sampled_at": datetime.now(timezone.utc).isoformat(), "metrics": {"system/cpu_percent": 20.0}}
         asyncio.run(self.repo.update_worker(self.test_worker.worker_id, {"system_sample": snapshot}))

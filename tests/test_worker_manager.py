@@ -547,6 +547,8 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         )
         worker = self._create_worker(worker_id="worker-1", status=WorkerStatus.IDLE)
 
+        worker.gpu_ids = [2]
+        worker.gpu_info = {"devices": [{"index": 2, "name": "GPU"}]}
         with patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True):
             with patch(
                 "simpletuner.simpletuner_sdk.server.routes.workers.push_to_worker", new_callable=AsyncMock
@@ -570,7 +572,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertIn("started_at", updates)
         self.assertIn("metadata", updates)
         self.assertEqual(updates["metadata"]["worker_id"], "worker-1")
-        mock_push.assert_called_once()
+        self.assertEqual(mock_push.call_args.args[1]["gpu_ids"], [2])
 
     async def test_dispatch_skips_job_reclaimed_by_original_worker(self) -> None:
         job = self._create_job(job_id="job-1", status="pending")

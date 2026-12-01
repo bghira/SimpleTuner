@@ -76,6 +76,7 @@ def detect_gpu_info() -> Dict[str, Any]:
             names = [torch.cuda.get_device_name(index) for index in range(torch.cuda.device_count())]
             return {
                 "name": names[0],
+                "devices": [{"index": i, "name": name} for i, name in enumerate(names)],
                 "nccl_group_check": torch.distributed.is_available() and torch.distributed.is_nccl_available(),
                 "distributed_address": (
                     (os.environ.get("SIMPLETUNER_WORKER_ADDRESS") or socket.gethostname()) if len(set(names)) == 1 else None
@@ -424,6 +425,11 @@ class WorkerAgent:
             with dataloader_path.open("w", encoding="utf-8") as handle:
                 yaml.safe_dump(dataloader, handle)
 
+        gpu_ids = event.get("gpu_ids")
+        if gpu_ids:
+            for key in ("num_processes", "num_machines"):
+                job_config.pop("--" + key, None)
+            job_config.update(num_processes=len(gpu_ids), num_machines=1)
         if distributed:
             job_config["num_machines"] = distributed["nnodes"]
             job_config["num_processes"] = distributed["nproc_per_node"] * distributed["nnodes"]
@@ -450,6 +456,10 @@ class WorkerAgent:
                 "SIMPLETUNER_CONFIG_BACKEND": "json",
             }
         )
+        if gpu_ids:
+            mask = env.get("CUDA_VISIBLE_DEVICES")
+            visible = mask.split(",") if mask is not None else None
+            env["CUDA_VISIBLE_DEVICES"] = ",".join(visible[i].strip() if visible is not None else str(i) for i in gpu_ids)
         if credentials:
             from simpletuner.helpers.data_backend.hub_credentials import config_names, token_env
 
@@ -467,26 +477,21 @@ class WorkerAgent:
 
         # Launch training subprocess
         # Use the same Python interpreter
-        cmd = [
-            sys.executable,
-            "-m",
-            "simpletuner.train",
-        ]
-
-        if distributed:
+        cmd = [sys.executable, "-m", "simpletuner.train"]
+        if distributed or (gpu_ids and len(gpu_ids) > 1):
             env["SIMPLETUNER_DISTRIBUTED_WORKER"] = "1"
-            cmd = [
-                sys.executable,
-                "-m",
-                "torch.distributed.run",
-                f"--nnodes={distributed['nnodes']}",
-                f"--nproc-per-node={distributed['nproc_per_node']}",
-                f"--node-rank={distributed['node_rank']}",
-                f"--master-addr={distributed['master_addr']}",
-                f"--master-port={distributed['master_port']}",
-                "--module",
-                "simpletuner.worker_group_check" if event.get("group_check") else "simpletuner.train",
-            ]
+            if distributed:
+                launch_args = [
+                    f"--nnodes={distributed['nnodes']}",
+                    f"--nproc-per-node={distributed['nproc_per_node']}",
+                    f"--node-rank={distributed['node_rank']}",
+                    f"--master-addr={distributed['master_addr']}",
+                    f"--master-port={distributed['master_port']}",
+                ]
+            else:
+                launch_args = ["--standalone", "--local-addr=127.0.0.1", f"--nproc-per-node={len(gpu_ids)}"]
+            module = "simpletuner.worker_group_check" if event.get("group_check") else "simpletuner.train"
+            cmd = [sys.executable, "-m", "torch.distributed.run", *launch_args, "--module", module]
 
         logger.info(f"Launching training: {' '.join(cmd)}")
         if is_kubeflow_job or event.get("group_check"):
