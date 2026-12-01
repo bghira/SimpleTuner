@@ -655,6 +655,97 @@ class TestWebshartParquetBackend(unittest.TestCase):
         self.assertTrue(samples[0].isdisjoint(samples[1]))
         self.assertEqual([len(s) for s in samples], [2, 4])
 
+    def test_aligned_reference_uses_target_window_without_publishing_membership(self):
+        from accelerate import Accelerator
+
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.data_backend.factory import FactoryRegistry
+        from simpletuner.helpers.multiaspect.sampler import MultiAspectSampler
+        from simpletuner.helpers.training.state_tracker import StateTracker
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheArgsNamespace
+
+        self._publish_capture_manifest()
+        args = _CacheArgsNamespace(
+            dict(
+                output_dir=str(self.root),
+                seed=19,
+                max_train_steps=20,
+                skip_file_discovery="",
+                delete_problematic_images=True,
+            )
+        )
+        accelerator = Accelerator(cpu=True)
+        config = dict(
+            id="edits",
+            type="webshart",
+            source=str(self.source),
+            resolution=64,
+            resolution_type="pixel",
+            crop=False,
+            caption_strategy="webshart",
+            conditioning_data=["input"],
+            delete_problematic_images=True,
+            webshart=dict(format="parquet", manifest="capture.json", sampling_policy="shard_local"),
+        )
+        reference = {
+            **config,
+            "id": "input",
+            "conditioning_type": "reference_strict",
+            "dataset_type": "conditioning",
+            "source_dataset_id": "edits",
+        }
+        del reference["conditioning_data"]
+        factory = object.__new__(FactoryRegistry)
+        factory.args, factory.accelerator = args, accelerator
+        factory.model = SimpleNamespace(AUTOENCODER_CLASS=None, requires_conditioning_image_embeds=lambda: False)
+        with closing(DatasetRuntime.from_config(config, args, accelerator)) as runtime:
+            runtime.text_embed_cache = SimpleNamespace(text_cache_ondemand=True)
+            factory.text_embed_backends = {"online": {"text_embed_cache": runtime.text_embed_cache}}
+            factory.default_text_embed_backend_id = "online"
+            with patch.object(runtime.metadata_backend, "_scan_rows", side_effect=AssertionError("eager scan")):
+                for override in ({"scan_for_errors": True}, {"s2v_datasets": ["other"]}):
+                    request = factory._training_preparation({**config, **override}, [reference], runtime, True)
+                    self.assertTrue(request.requires_complete_view)
+                request = factory._training_preparation(config, [reference], runtime, True)
+                self.assertFalse(request.requires_complete_view)
+                self.assertTrue(runtime.prepare_for_training(request))
+                paired_backend = WebshartDataBackend(
+                    None,
+                    "input",
+                    str(self.source),
+                    format="parquet",
+                    manifest="capture.json",
+                    cache_dir=str(self.root / "input"),
+                )
+                entry = dict(
+                    id="input", data_backend=paired_backend, instance_data_dir=paired_backend.cache_dir, config=reference
+                )
+                with (
+                    patch.object(StateTracker, "get_datasets", return_value={runtime.id: runtime}),
+                    patch.object(StateTracker, "set_data_backend_config"),
+                ):
+                    factory._configure_metadata_backend(reference, entry)
+                paired = entry["metadata_backend"]
+                self.addCleanup(paired.close)
+                self.assertFalse(paired.training_count_is_exact)
+                self.assertIsNone(paired.describe().accepted_samples)
+            with closing(runtime.open_epoch(runtime.metadata_backend.epoch_spec(1, 1))) as cursor:
+                _, refs = cursor.next_batch()
+                ref = refs[0]
+                self.assertEqual(paired.conditioning_ref(ref), ref)
+                self.assertEqual(paired.get_metadata_by_filepath(ref)["training_sample_path"], ref)
+            input_runtime = DatasetRuntime("input", paired_backend, paired, reference)
+            runtime.conditioning_datasets = (input_runtime,)
+            with (
+                patch.object(StateTracker, "get_args", return_value=args),
+                patch.object(paired_backend, "read_image", side_effect=AssertionError("decoded twice")),
+                closing(MultiAspectSampler(runtime, model=None, accelerator=accelerator, batch_size=1)) as sampler,
+            ):
+                edit, conditioning = next(iter(sampler))
+                self.assertEqual(conditioning.image_path(), edit["image_path"])
+                self.assertEqual(conditioning.image.size, edit["decoded_training_image"].size)
+            self.assertFalse(runtime.metadata_backend.membership_path.exists())
+
     def test_online_training_opens_one_shard_window_and_resumes_the_consumed_batch(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
         from simpletuner.helpers.metadata.preparation import DatasetReadView, TrainingPreparation

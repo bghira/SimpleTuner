@@ -951,6 +951,10 @@ class WebshartMetadataBackend(MetadataBackend):
         """Check the target view's membership before a related sample can be read."""
         if not self.native_policy:
             return True
+        if self._window_recipe is not None and self.on_demand_pair_id is not None:
+            key = self.data_backend.normalize_sample_id(ref)
+            window = self._open_training_partition(self.data_backend.shard_of(key) // self.window_shards)
+            return key in window.records and key not in window.excluded
         if self._published is None:
             raise ValueError("Scan this Webshart dataset before resolving related samples.")
         if self._published.get("geometry_format") != "sqlite-v1":
@@ -989,7 +993,7 @@ class WebshartMetadataBackend(MetadataBackend):
         self.validate_read_view(view)
         refs = [self.data_backend.normalize_sample_id(ref) for ref in refs]
         if self._window_recipe is not None:
-            if view.partition is None:
+            if view.partition is None and self.on_demand_pair_id is None:
                 raise ValueError("A Webshart training shard window is required to read geometry.")
             by_partition = defaultdict(list)
             for ref in refs:

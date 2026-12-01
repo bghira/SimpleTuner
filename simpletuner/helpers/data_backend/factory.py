@@ -3159,12 +3159,12 @@ class FactoryRegistry:
 
         dataset_type = init_backend.get("dataset_type")
         metadata = init_backend["metadata_backend"]
-        if dataset_type == "conditioning" and getattr(metadata, "requires_complete_preparation", False) is True:
+        if getattr(metadata, "training_count_is_exact", True) is False:
+            sample_count = None
+        elif dataset_type == "conditioning" and getattr(metadata, "requires_complete_preparation", False) is True:
             sample_count = metadata.describe().accepted_samples
             if sample_count is None:
                 raise ValueError(f"Scan conditioning dataset {init_backend['id']!r} to establish accepted membership.")
-        elif getattr(metadata, "training_count_is_exact", True) is False:
-            sample_count = None
         else:
             sample_count = len(metadata)
         dataset_empty = sample_count == 0
@@ -3919,6 +3919,77 @@ class FactoryRegistry:
         backend_skip = str(backend.get("skip_file_discovery", "") or "")
         return ("caption" in global_skip) or ("caption" in backend_skip)
 
+    def _training_preparation(
+        self, backend, data_backend_config, runtime, requires_conditioning_dataset
+    ) -> TrainingPreparation:
+        webshart = backend.get("webshart") or {}
+        _, ondemand_latents = _normalise_vae_cache_config(runtime.config)
+        text_cache = runtime.text_embed_cache
+        online_text = text_cache is not None and text_cache.text_cache_ondemand
+        ondemand_latents = ondemand_latents or getattr(self.model, "AUTOENCODER_CLASS", None) is None
+        links = backend.get("conditioning_data") or []
+        if isinstance(links, str):
+            links = [links]
+        windowed_reference = None
+        if (
+            len(links) == 1
+            and backend["type"] == "webshart"
+            and webshart.get("format") == "parquet"
+            and webshart.get("sampling_policy")
+            and online_text
+            and ondemand_latents
+            and runtime.metadata_backend.delete_problematic_images
+        ):
+            for ref in data_backend_config:
+                options = ref.get("webshart") or {}
+                if (
+                    ref["id"] == links[0]
+                    and ref.get("type") == "webshart"
+                    and ref.get("conditioning_type") == "reference_strict"
+                    and not (ref.get("disabled") or ref.get("disable"))
+                    and options.get("format") == "parquet"
+                    and ref.get("source_dataset_id", runtime.id) == runtime.id
+                    and options.get("manifest") == webshart.get("manifest")
+                    and all(
+                        ref.get(key, options.get(key)) == backend.get(key, webshart.get(key))
+                        for key in ("source", "metadata", "subfolder")
+                    )
+                ):
+                    runtime.metadata_backend.on_demand_pair_id = ref["id"]
+                    if (
+                        not ref.get("scan_for_errors")
+                        and not ref.get("metadata_clone_source_id")
+                        and not ref.get("auto_generated")
+                        and select_text_embed_backend(ref, self.text_embed_backends, self.default_text_embed_backend_id)[
+                            "text_embed_cache"
+                        ].text_cache_ondemand
+                        and (
+                            getattr(self.model, "AUTOENCODER_CLASS", None) is None
+                            or _normalise_vae_cache_config(dict(ref))[1]
+                        )
+                    ):
+                        windowed_reference = ref["id"]
+                    break
+        needs_complete_view = bool(
+            "aspect" in self.args.skip_file_discovery
+            or "aspect" in backend.get("skip_file_discovery", "")
+            or backend.get("scan_for_errors")
+            or getattr(self.args, "validation_using_datasets", False)
+            or getattr(self.args, "eval_dataset_id", None)
+            or getattr(self.args, "enable_nsfw_check", False)
+            or ((requires_conditioning_dataset or links) and windowed_reference is None)
+            or backend.get("s2v_datasets")
+            or backend.get("metadata_clone_source_id")
+            or any(
+                (candidate.get("source_dataset_id") == runtime.id and candidate["id"] != windowed_reference)
+                or candidate.get("metadata_clone_source_id") == runtime.id
+                for candidate in data_backend_config
+                if not (candidate.get("disabled") or candidate.get("disable"))
+            )
+            or self.model.requires_conditioning_image_embeds()
+        )
+        return TrainingPreparation(online_text, ondemand_latents, needs_complete_view)
+
     def _configure_single_data_backend(
         self,
         backend: Dict[str, Any],
@@ -3988,60 +4059,7 @@ class FactoryRegistry:
             runtime = init_backend["dataset_runtime"]
             StateTracker.own_dataset_resource(runtime)
 
-        _, ondemand_latents = _normalise_vae_cache_config(init_backend["config"])
-        text_cache = runtime.text_embed_cache
-        needs_complete_view = bool(
-            "aspect" in self.args.skip_file_discovery
-            or "aspect" in backend.get("skip_file_discovery", "")
-            or backend.get("scan_for_errors")
-            or getattr(self.args, "validation_using_datasets", False)
-            or getattr(self.args, "eval_dataset_id", None)
-            or getattr(self.args, "enable_nsfw_check", False)
-            or requires_conditioning_dataset
-            or backend.get("conditioning_data")
-            or backend.get("s2v_datasets")
-            or backend.get("metadata_clone_source_id")
-            or any(
-                candidate.get("source_dataset_id") == runtime.id or candidate.get("metadata_clone_source_id") == runtime.id
-                for candidate in data_backend_config
-                if not (candidate.get("disabled") or candidate.get("disable"))
-            )
-            or self.model.requires_conditioning_image_embeds()
-        )
-        preparation = TrainingPreparation(
-            online_text=text_cache is not None and text_cache.text_cache_ondemand,
-            ondemand_latents=ondemand_latents or getattr(self.model, "AUTOENCODER_CLASS", None) is None,
-            requires_complete_view=needs_complete_view,
-        )
-        links = backend.get("conditioning_data") or []
-        if isinstance(links, str):
-            links = [links]
-        if (
-            len(links) == 1
-            and backend["type"] == "webshart"
-            and webshart.get("format") == "parquet"
-            and webshart.get("sampling_policy")
-            and preparation.online_text
-            and preparation.ondemand_latents
-            and runtime.metadata_backend.delete_problematic_images
-        ):
-            for ref in data_backend_config:
-                options = ref.get("webshart") or {}
-                if (
-                    ref["id"] == links[0]
-                    and ref.get("type") == "webshart"
-                    and ref.get("conditioning_type") == "reference_strict"
-                    and not (ref.get("disabled") or ref.get("disable"))
-                    and options.get("format") == "parquet"
-                    and ref.get("source_dataset_id", runtime.id) == runtime.id
-                    and options.get("manifest") == webshart.get("manifest")
-                    and all(
-                        ref.get(key, options.get(key)) == backend.get(key, webshart.get(key))
-                        for key in ("source", "metadata", "subfolder")
-                    )
-                ):
-                    runtime.metadata_backend.on_demand_pair_id = ref["id"]
-                    break
+        preparation = self._training_preparation(backend, data_backend_config, runtime, requires_conditioning_dataset)
         self._handle_bucket_operations(backend, init_backend, conditioning_type, preparation=preparation)
 
         self._create_dataset_and_sampler(backend, init_backend, conditioning_type)
