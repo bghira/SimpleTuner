@@ -1,5 +1,5 @@
 // Event handling system with improved CORS and connection management
-const workerLogPrefix = /^(?<rank>\[RANK \d+\]\s+)?(?:(?<timestamp>(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})[ T]\d{2}:\d{2}:\d{2}(?:[,.]\d+)?)\s+)?(?:\[(?<bracketLevel>[A-Z]+)\]|-\s+(?<dashLevel>[A-Z]+)\s+-)\s*/;
+const workerLogPrefix = /^(?:(?<rank>\[RANK \d+\])\s+)?(?:(?<timestamp>(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})[ T]\d{2}:\d{2}:\d{2}(?:[,.]\d+)?)\s+)?(?:\[(?<bracketLevel>[A-Z]+)\]|-\s+(?<dashLevel>[A-Z]+)\s+-)\s*/;
 
 class EventHandler {
     constructor() {
@@ -531,9 +531,12 @@ class EventHandler {
         const level = this.normalizeSeverity(prefix?.groups.bracketLevel || prefix?.groups.dashLevel, null);
         let timestamp;
         if (level) {
-            const {rank = ''} = prefix.groups;
+            const {rank} = prefix.groups;
             timestamp = prefix.groups.timestamp;
-            message = rank + message.slice(prefix[0].length);
+            message = message.slice(prefix[0].length);
+            if (rank && message !== rank && !message.startsWith(rank + ' ')) {
+                message = rank + ' ' + message;
+            }
             severity = level;
         }
         return this.createEventItem({

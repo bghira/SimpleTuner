@@ -347,8 +347,9 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.register_job("dock-peer", "Silent worker", "L40S")
             self.register_job("dock-c", "Validation worker", "H200")
             a_log = (
-                "[INFO] Dock A info\n"
-                "[RANK 0] 2026-11-29 14:16:01,921 [WARNING] Dock A warning\n"
+                "[RANK 3] [INFO] Dock A info\n"
+                "[RANK 2] [INFO] [RANK 5] Peer status\n"
+                "[RANK 0] 2026-11-29 14:16:01,921 [WARNING] [RANK 0] Dock A warning\n"
                 "11/29/2026 14:16:02 - CRITICAL - Dock A error\n"
                 "Plain output with <em> and [ERROR] in its message\n"
             )
@@ -368,6 +369,9 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
                 ["All", "Local", "Worker A", "Worker B", "Validation worker"],
             )
             worker_rows = '#eventList .event-item[data-worker-id="worker-dock-a"]'
+            messages = [item.text for item in driver.find_elements(By.CSS_SELECTOR, f"{worker_rows} .event-message")]
+            self.assertIn("[RANK 3] Dock A info", messages)
+            self.assertIn("[RANK 2] [RANK 5] Peer status", messages)
             warning = driver.find_element(By.CSS_SELECTOR, f"{worker_rows}.event-item-warning")
             error = driver.find_element(By.CSS_SELECTOR, f"{worker_rows}.event-item-error")
             for row, level, timestamp, message in (
