@@ -770,6 +770,7 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
 
 - **内容**: 複数のデータバックエンドを使う場合、異なるサンプリング戦略を選べます。
 - **オプション**:
+  - `round-robin` - 設定順に、有効な各データセットから 1 バッチずつ取得します。最初に有効なデータセットは常に有効である必要があり、その長さでエポックが決まります。短いデータセットは必要に応じて繰り返します。確率 1 で有効、0 でスキップします。スライダーグループと確率の減衰は使用できません。
   - `uniform` - v0.9.8.1 以前の挙動で、データセット長は考慮せず、手動の確率ウェイトのみを使用します。
   - `auto-weighting` - 既定の挙動。データセット長を使って全データセットを均等にサンプリングし、全体分布を均一に保ちます。
     - サイズが異なるデータセットを均等に学習させたい場合に必須です。
@@ -2330,7 +2331,7 @@ usage: train.py [-h] --model_family
                 [--aspect_bucket_disable_rebuild [ASPECT_BUCKET_DISABLE_REBUILD]]
                 [--keep_vae_loaded [KEEP_VAE_LOADED]]
                 [--skip_file_discovery SKIP_FILE_DISCOVERY]
-                [--data_backend_sampling {uniform,auto-weighting}]
+                [--data_backend_sampling {uniform,auto-weighting,round-robin}]
                 [--image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE]
                 [--write_batch_size WRITE_BATCH_SIZE]
                 [--read_batch_size READ_BATCH_SIZE]
@@ -2953,9 +2954,8 @@ options:
                         resumption, but will increase the risk of errors, as
                         missing images or incorrectly bucketed images may not
                         be caught. Valid options: aspect, vae, text, metadata
-  --data_backend_sampling {uniform,auto-weighting}
-                        When using multiple data backends, the sampling
-                        weighting can be set to 'uniform' or 'auto-weighting'
+  --data_backend_sampling {uniform,auto-weighting,round-robin}
+                        Choose how training selects batches across datasets.
   --image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE
                         When resizing and cropping images, we do it in
                         parallel using processes or threads. This defines how

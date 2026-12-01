@@ -3812,6 +3812,7 @@ class Trainer:
         batch_counts, _ = agree_training_batch_counts(
             {name: dataset.training_batch_count() for name, dataset in datasets.items()}
         )
+        primary_batches = None
         for dataset_id, dataset in datasets.items():
             config = dataset.config
             if config["dataset_type"] == DatasetType.CAPTION and not caption_batches_supported:
@@ -3829,7 +3830,7 @@ class Trainer:
             end_step = normalize_end_step(config.get("end_step"))
             if (end_epoch is not None and end_epoch < start_epoch) or (end_step is not None and end_step < start_step):
                 continue
-            dataset_batches = batch_counts[dataset_id]
+            dataset_batches = batch_counts[dataset_id] if primary_batches is None else primary_batches
             if dataset_batches is None:
                 budget = self.config.max_train_steps
                 if not budget or self.config.strict_epoch_limit:
@@ -3837,6 +3838,8 @@ class Trainer:
                 else:
                     budget = max(0, min(end_step or budget, budget) - start_step + 1)
                     dataset_batches = budget * max(self.config.gradient_accumulation_steps or 1, 1)
+            if getattr(self.config, "data_backend_sampling", None) == "round-robin" and primary_batches is None:
+                primary_batches = dataset_batches
             if dataset_batches:
                 batch_windows.append((start_epoch, end_epoch, start_step, end_step, dataset_batches))
             total_num_batches += dataset_batches
@@ -7012,6 +7015,8 @@ class Trainer:
             resumable = bool(train_backends) and all(
                 dataset.supports_consumed_checkpoint for dataset in train_backends.values()
             )
+            if getattr(self.config, "data_backend_sampling", None) == "round-robin" and not resumable:
+                raise ValueError("Round-robin mixing requires resumable training datasets.")
             if saved_mix and not resumable:
                 raise ValueError("A dataset mixer checkpoint requires the same resumable training datasets.")
             if (

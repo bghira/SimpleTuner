@@ -770,6 +770,7 @@ Esto es útil para herramientas de monitoreo que reciben webhooks de múltiples 
 
 - **Qué**: Al usar múltiples backends de datos, el muestreo puede hacerse con distintas estrategias.
 - **Opciones**:
+  - `round-robin` - Toma un lote de cada conjunto activo en el orden de configuración. El primero habilitado debe permanecer activo y determina la duración de la época. Los conjuntos más cortos se repiten según sea necesario. Usa probabilidad 1 para activar un conjunto o 0 para omitirlo. No se admiten grupos de sliders ni decaimiento de probabilidad.
   - `uniform` - el comportamiento anterior de v0.9.8.1 y versiones previas donde la longitud del dataset no se consideraba, solo los pesos de probabilidad manuales.
   - `auto-weighting` - el comportamiento predeterminado donde se usa la longitud del dataset para muestrear equitativamente todos los datasets, manteniendo un muestreo uniforme de toda la distribución de datos.
     - Esto es necesario si tienes datasets de distintos tamaños y quieres que el modelo aprenda por igual.
@@ -2330,7 +2331,7 @@ usage: train.py [-h] --model_family
                 [--aspect_bucket_disable_rebuild [ASPECT_BUCKET_DISABLE_REBUILD]]
                 [--keep_vae_loaded [KEEP_VAE_LOADED]]
                 [--skip_file_discovery SKIP_FILE_DISCOVERY]
-                [--data_backend_sampling {uniform,auto-weighting}]
+                [--data_backend_sampling {uniform,auto-weighting,round-robin}]
                 [--image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE]
                 [--write_batch_size WRITE_BATCH_SIZE]
                 [--read_batch_size READ_BATCH_SIZE]
@@ -2954,9 +2955,8 @@ options:
                         resumption, but will increase the risk of errors, as
                         missing images or incorrectly bucketed images may not
                         be caught. Valid options: aspect, vae, text, metadata
-  --data_backend_sampling {uniform,auto-weighting}
-                        When using multiple data backends, the sampling
-                        weighting can be set to 'uniform' or 'auto-weighting'
+  --data_backend_sampling {uniform,auto-weighting,round-robin}
+                        Choose how training selects batches across datasets.
   --image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE
                         When resizing and cropping images, we do it in
                         parallel using processes or threads. This defines how

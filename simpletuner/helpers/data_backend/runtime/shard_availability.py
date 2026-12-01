@@ -14,13 +14,19 @@ class ShardAvailability:
         self.stop = stop
         self.limit = 0
         self.published = None
+        self.mixing_pass = 0
+
+    def start_pass(self, number):
+        self.mixing_pass = number
+        self.limit = 0
+        self.published = None
 
     def can_fetch(self, cursor):
         if cursor.position < self.limit:
             return True
         ready = cursor.ready_in_window()
         horizon = cursor.position + ready
-        keys = [f"{self.name}/{rank}" for rank in range(cursor.spec.dp_size)]
+        keys = [f"{self.name}/{self.mixing_pass}/{rank}" for rank in range(cursor.spec.dp_size)]
         # A negative value encodes a final length, including a zero-length rank.
         value = horizon if ready else -1 - horizon
         if value != self.published:
