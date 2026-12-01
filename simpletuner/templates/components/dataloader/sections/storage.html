@@ -85,6 +85,7 @@
                                        x-model="dataset.aws_bucket_name"
                                        @input="touchConnectionField(dataset)"
                                        placeholder="my-training-bucket">
+                {% with storage_dataset='dataset' %}{% include 'components/dataloader/r2_picker.html' %}{% endwith %}
                             </div>
                             <div class="col-md-4">
                                 <label class="form-label">Object Prefix</label>

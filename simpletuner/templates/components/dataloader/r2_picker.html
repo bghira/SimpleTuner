@@ -1,0 +1,19 @@
+<details class="r2-picker mt-2" x-data="r2BucketPicker()" x-show="!datasetConfigReadOnly && $store.cloudAuth.authStatus.inUse && $store.cloudAuth.isAdmin">
+    <summary class="small">Browse Cloudflare R2 buckets</summary>
+    <label class="form-label small mt-2">Jurisdiction
+        <select class="form-select form-select-sm" x-model="jurisdiction" :disabled="busy" @change="result = null; error = ''">
+            <option value="default">Default</option><option value="eu">EU</option><option value="us">US</option><option value="fedramp">FedRAMP</option>
+        </select>
+    </label>
+    <label class="form-label small">Cloudflare API token
+        <input type="password" class="form-control form-control-sm" x-ref="r2Token" autocomplete="off" placeholder="Use saved Remote Access token">
+    </label>
+    <button type="button" class="btn btn-sm btn-outline-secondary" @click="load()" :disabled="busy">List buckets</button>
+    <label class="form-label small" x-show="result?.buckets.length">R2 bucket
+        <select class="form-select form-select-sm r2-buckets" @change="choose({{ storage_dataset }}, $event.target.value)">
+            <option value="">Choose a bucket</option>
+            <template x-for="bucket in result?.buckets || []" :key="bucket"><option :value="bucket" x-text="bucket"></option></template>
+        </select>
+    </label>
+    <p class="form-text mb-0" role="status" x-text="error || (result?.buckets.length === 0 ? 'No buckets in this jurisdiction.' : '')"></p>
+</details>

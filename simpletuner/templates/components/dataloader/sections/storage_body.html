@@ -89,6 +89,7 @@
                        x-model="editingDataset.aws_bucket_name"
                        @input="touchConnectionField(editingDataset)"
                        placeholder="my-bucket">
+                {% with storage_dataset='editingDataset' %}{% include 'components/dataloader/r2_picker.html' %}{% endwith %}
             </div>
             <div class="col-md-4">
                 <label class="form-label small">Object Prefix <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#instance_data_dir--aws_data_prefix') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>

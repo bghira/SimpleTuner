@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 import signal
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, SecretStr
@@ -54,6 +54,35 @@ async def _remote_access_admin(request: Request):
     if not auth.user.is_active or not (auth.session_id or auth.api_key) or auth.user.username == "local":
         raise HTTPException(403, "Complete first-admin setup and sign in to manage remote access.")
     return auth
+
+
+class CloudflareReadOptions(BaseModel):
+    token: Optional[SecretStr] = None
+
+
+async def cloudflare_account(
+    request: Request, options: CloudflareReadOptions, auth: AuthContext = Depends(_remote_access_admin)
+):
+    from ..services.cloudflare_tunnel import CloudflareDenied, TunnelError
+
+    try:
+        async with request.app.state.remote_access.account_api(
+            options.token.get_secret_value() if options.token else None
+        ) as account:
+            yield account
+    except CloudflareDenied as error:
+        raise HTTPException(403, str(error)) from None
+    except TunnelError as error:
+        raise HTTPException(409, str(error)) from None
+
+
+@router.post("/remote-access/r2-buckets")
+async def r2_buckets(
+    account=Depends(cloudflare_account), jurisdiction: Literal["default", "eu", "us", "fedramp"] = "default"
+):
+    from ..services.cloudflare_r2 import list_buckets
+
+    return await list_buckets(*account, jurisdiction)
 
 
 @router.post("/remote-access/inspect")

@@ -3,6 +3,42 @@
 if (window.dataloaderSectionComponent) {
     return;
 }
+window.r2BucketPicker = () => ({
+    jurisdiction: 'default', result: null, busy: false, error: '',
+    async load() {
+        this.busy = true;
+        this.result = null;
+        this.error = '';
+        const input = this.$refs.r2Token;
+        try {
+            const response = await fetch('/api/system/remote-access/r2-buckets?jurisdiction=' + this.jurisdiction, {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({token: input.value || null}),
+            });
+            const data = await response.json();
+            if (response.ok) this.result = data;
+            else this.error = data.detail;
+        } catch {
+            this.error = 'Unable to load R2 buckets.';
+        } finally {
+            input.value = '';
+            this.busy = false;
+        }
+    },
+    choose(dataset, bucket) {
+        if (!this.result?.buckets.includes(bucket) || this.datasetConfigReadOnly) return;
+        if (dataset.type === 'webshart') {
+            const source = dataset.source || dataset.webshart?.source || '';
+            const match = source.match(/^s3:\/\/+[^/]+(\/.*)?$/);
+            dataset.source = 's3://' + bucket + (match?.[1] || '');
+        } else {
+            dataset.aws_bucket_name = bucket;
+        }
+        dataset.aws_endpoint_url = this.result.endpoint;
+        dataset.aws_region_name = 'auto';
+        this.touchConnectionField(dataset);
+    },
+});
 const CONDITIONING_GENERATOR_TYPES = [
     { value: 'canny', label: 'Canny Edges', description: 'Detect edge maps using the Canny operator.' },
     { value: 'edges', label: 'Edges (OpenCV)', description: 'Generic edge detector (alias for Canny).' },

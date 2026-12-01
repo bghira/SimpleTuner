@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from dataclasses import dataclass, field
 from uuid import UUID
 
 import httpx
@@ -9,6 +10,17 @@ import httpx
 
 class TunnelError(Exception):
     """An operator-facing error that never includes credentials or upstream bodies."""
+
+
+class CloudflareDenied(TunnelError):
+    """The token cannot access the requested Cloudflare resource."""
+
+
+@dataclass(frozen=True)
+class ProvisionedTunnel:
+    account: str
+    tunnel_id: str
+    connector_token: str = field(repr=False)
 
 
 def normalize_hostname(value: str) -> str:
@@ -38,7 +50,8 @@ async def api_request(client, method, path, **kwargs):
         hint = "Check the token permissions and connection."
         if status == 403 and "cfd_tunnel" in path:
             hint = "Grant Cloudflare Tunnel Edit for the account that owns this zone."
-        raise TunnelError(f"Cloudflare {method} {path.split('/')[-1]} failed ({status}). {hint}") from None
+        error_type = CloudflareDenied if status in (401, 403) else TunnelError
+        raise error_type(f"Cloudflare {method} {path.split('/')[-1]} failed ({status}). {hint}") from None
 
 
 async def inspect_token(client, selected_zone):
@@ -76,19 +89,20 @@ async def inspect_token(client, selected_zone):
     return {"zones": names, "selected": selected if account else None, "read_access": capabilities}
 
 
-async def provision(client: httpx.AsyncClient, hostname: str, name: str, origin: str) -> str:
+async def hostname_zone(client, hostname):
+    labels = hostname.split(".")
+    for index in range(len(labels) - 1):
+        page = await api_request(client, "GET", "zones", params={"name": ".".join(labels[index:]), "status": "active"})
+        if page["result"]:
+            return page["result"][0]
+    raise TunnelError("No active DNS zone for this hostname is visible to the token.")
+
+
+async def provision(client: httpx.AsyncClient, hostname: str, name: str, origin: str) -> ProvisionedTunnel:
     async def call(method, path, **kwargs):
         return (await api_request(client, method, path, **kwargs))["result"]
 
-    labels = hostname.split(".")
-    for index in range(len(labels) - 1):
-        zones = await call("GET", "zones", params={"name": ".".join(labels[index:]), "status": "active"})
-        if zones:
-            zone = zones[0]
-            break
-    else:
-        raise TunnelError("No active DNS zone for this hostname is visible to the provisioning token.")
-
+    zone = await hostname_zone(client, hostname)
     tunnels = f"accounts/{zone['account']['id']}/cfd_tunnel"
     records = f"zones/{zone['id']}/dns_records"
     matches = await call("GET", tunnels, params={"name": name, "is_deleted": "false"})
@@ -116,4 +130,4 @@ async def provision(client: httpx.AsyncClient, hostname: str, name: str, origin:
             records,
             json={"type": "CNAME", "name": hostname, "content": f"{tunnel_id}.cfargotunnel.com", "proxied": True},
         )
-    return await call("GET", f"{path}/token")
+    return ProvisionedTunnel(zone["account"]["id"], tunnel_id, await call("GET", f"{path}/token"))

@@ -7,6 +7,7 @@ import shutil
 import socket
 import sys
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -16,7 +17,7 @@ from filelock import FileLock, Timeout
 
 from .cloud.auth.credential_encryption import decrypt_credential, encrypt_credential
 from .cloud.auth.user_store import UserStore
-from .cloudflare_tunnel import TunnelError, api_client, normalize_hostname, provision
+from .cloudflare_tunnel import TunnelError, api_client, hostname_zone, normalize_hostname, provision
 from .webui_state import WebUIStateStore
 
 PROVIDER = "cloudflare_tunnel"
@@ -95,6 +96,21 @@ class RemoteAccess:
         encrypted = await self.vault.get_provider_credential(self.config["owner"], PROVIDER, name)
         return decrypt_credential(encrypted) if encrypted else None
 
+    @asynccontextmanager
+    async def account_api(self, token=None):
+        config = self.config.copy()
+        if not config.get("hostname"):
+            raise TunnelError("Configure a hostname in Remote Access first.")
+        token = token or await self._credential("api_token")
+        if not token:
+            raise TunnelError("Enter a Cloudflare API token or remember the provisioning token in Remote Access.")
+        async with api_client(token) as client:
+            account = config.get("account")
+            if not account:
+                # Installations configured before account IDs were recorded.
+                account = (await hostname_zone(client, config["hostname"]))["account"]["id"]
+            yield client, account
+
     async def _store_token(self, name, token):
         await self.vault.set_provider_credential(self.config["owner"], PROVIDER, name, encrypt_credential(token))
 
@@ -126,13 +142,19 @@ class RemoteAccess:
                     if not token:
                         raise TunnelError("Provide a Cloudflare provisioning token for this hostname.")
                     async with api_client(token) as client:
-                        connector = await provision(client, hostname, self.config["name"], origin)
-                    await self._store_token("connector", connector)
+                        tunnel = await provision(client, hostname, self.config["name"], origin)
+                    await self._store_token("connector", tunnel.connector_token)
                     if remember:
                         await self._store_token("api_token", token)
                     else:
                         await self.vault.delete_provider_credential(self.config["owner"], PROVIDER, "api_token")
-                    self.save(hostname=hostname, origin=origin, remembered=remember)
+                    self.save(
+                        hostname=hostname,
+                        origin=origin,
+                        remembered=remember,
+                        account=tunnel.account,
+                        tunnel_id=tunnel.tunnel_id,
+                    )
                 if self.config.get("remembered") and not remember:
                     await self.vault.delete_provider_credential(self.config["owner"], PROVIDER, "api_token")
                     self.save(remembered=False)
