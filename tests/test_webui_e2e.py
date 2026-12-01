@@ -6376,6 +6376,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 [
                     {
                         "id": "repacked",
+                        "metadata": "example/index",
                         "type": "webshart",
                         "dataset_type": "image",
                         "source": "org/images",
@@ -6409,8 +6410,15 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 )
             )
             field.send_keys("64", Keys.TAB)
+            for selector, commit in (("revision", "a" * 40), ("metadata-revision", "b" * 40)):
+                driver.find_element(By.CSS_SELECTOR, f".dataset-list-item-expanded .webshart-{selector}").send_keys(
+                    commit, Keys.TAB
+                )
             DatasetsTab(driver, base_url=self.base_url).save_datasets()
-            self.assertEqual(json.loads(config_path.read_text())[0]["webshart"]["repacked_cache_gb"], 64)
+            saved = json.loads(config_path.read_text())[0]["webshart"]
+            self.assertEqual(saved["repacked_cache_gb"], 64)
+            self.assertEqual(saved["revision"], "a" * 40)
+            self.assertEqual(saved["metadata_revision"], "b" * 40)
 
         self.for_each_browser("test_webshart_repacked_cache_edit_and_save", scenario)
 

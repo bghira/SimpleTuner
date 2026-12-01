@@ -611,6 +611,8 @@ class ImageBackendConfig(BaseBackendConfig):
             webshart_config = config.setdefault("webshart", {})
             for key in (
                 "format",
+                "revision",
+                "metadata_revision",
                 "manifest",
                 "columns",
                 "sampling_policy",

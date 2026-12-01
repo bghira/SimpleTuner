@@ -3332,6 +3332,25 @@ class TestWebshartParquetBackend(unittest.TestCase):
                         self.assertEqual(prepared[-1], records[rank])
                     self.assertEqual(prepared, records)
 
+    def test_hub_pins_are_preserved_by_worker_reconstruction(self):
+        with patch("webshart.discover_dataset", return_value=self.backend.dataset) as discover:
+            backend = WebshartDataBackend(
+                None,
+                "pinned",
+                "example/images",
+                metadata="example/index",
+                format="parquet",
+                shard_cache_gb=0,
+                cache_dir=str(self.root / "pins"),
+                revision="a" * 40,
+                metadata_revision="b" * 40,
+            )
+            backend.from_instance_representation(backend.get_instance_representation())
+        self.assertEqual(discover.call_count, 2)
+        for call in discover.call_args_list:
+            self.assertEqual(call.kwargs["revision"], "a" * 40)
+            self.assertEqual(call.kwargs["metadata_revision"], "b" * 40)
+
     def test_catalog_changes_reject_old_sample_refs_and_worker_state(self):
         old_path = self.backend.list_files()[0][2][0]
         representation = self.backend.get_instance_representation()
