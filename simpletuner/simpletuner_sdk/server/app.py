@@ -563,6 +563,10 @@ def create_app(
 
         setup_security_middleware(app)
 
+    from .middleware.remote_access import RemoteAccessGate
+
+    app.add_middleware(RemoteAccessGate)
+
     # Mount avatars directory FIRST (more specific path must come before /static)
     # User-uploaded content stored in SimpleTuner home dir, not package static dir
     avatars_dir = get_avatars_directory()

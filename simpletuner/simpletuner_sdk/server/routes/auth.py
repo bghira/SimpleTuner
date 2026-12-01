@@ -155,7 +155,7 @@ async def create_first_admin(
 
     This endpoint is only available when no real users exist.
     If only the auto-created 'local' placeholder user exists, it will be
-    replaced with the new admin user.
+    promoted to the new admin account, preserving ownership.
     """
     async with _first_admin_lock:
         store = _get_store()
@@ -168,21 +168,31 @@ async def create_first_admin(
             )
 
         try:
-            # Remove auto-created local user if it exists
-            local_user = await store.get_user_by_username("local")
-            if local_user and local_user.email == "local@localhost":
-                await store.delete_user(local_user.id)
-                invalidate_single_user_mode()
-
-            # Create the admin user
-            user = await store.create_user(
-                email=data.email,
-                username=data.username,
-                password=data.password,
-                display_name=data.display_name,
-                is_admin=True,
-                level_names=["admin"],
-            )
+            placeholder = await store.get_user_by_username("local")
+            if data.username == "local":
+                raise ValueError("Choose a username other than the reserved local account.")
+            if placeholder and placeholder.email == "local@localhost":
+                await store.delete_user_sessions(placeholder.id)
+                await store.update_user(
+                    placeholder.id,
+                    {
+                        "username": data.username,
+                        "email": data.email,
+                        "password": data.password,
+                        "display_name": data.display_name or data.username,
+                    },
+                )
+                user = await store.get_user(placeholder.id)
+            else:
+                user = await store.create_user(
+                    email=data.email,
+                    username=data.username,
+                    password=data.password,
+                    display_name=data.display_name,
+                    is_admin=True,
+                    level_names=["admin"],
+                )
+            invalidate_single_user_mode()
 
             # Create session and log in
             client_ip = get_client_ip(request)
