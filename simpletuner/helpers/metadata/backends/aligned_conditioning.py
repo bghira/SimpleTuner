@@ -54,6 +54,15 @@ class AlignedConditioningMetadata(MetadataBackend):
         self.image_metadata_loaded = True
         self.set_readonly()
 
+    @property
+    def training_count_is_exact(self):
+        return not (
+            self.shared_parquet_rows
+            and self.id == self.source_metadata.on_demand_pair_id
+            and not self.source_metadata.training_count_is_exact
+            and self._filtered is None
+        )
+
     def refresh_epoch_geometry(self, epoch, *, rebuild_random_aspect, gradient_accumulation_steps, apply_padding):
         return False
 
