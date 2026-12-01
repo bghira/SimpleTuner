@@ -3,6 +3,7 @@ import contextvars
 import importlib
 import logging
 import os
+import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -11,6 +12,13 @@ import torch
 logger = logging.getLogger(__name__)
 
 _REGIONAL_CHECKPOINT_PATCHES = contextvars.ContextVar("regional_checkpoint_dynamo_patches", default=None)
+
+_PREFETCH_ENCODER_LOCK = contextvars.ContextVar("prefetch_encoder_lock", default=None)
+
+
+def prefetch_encoding_context():
+    return _PREFETCH_ENCODER_LOCK.get() or contextlib.nullcontext()
+
 
 _PEFT_LORA_CUDAGRAPH_PATCHED = False
 _PEFT_TE_LORA_CUDAGRAPH_PATCHED = False
@@ -51,6 +59,27 @@ def dynamo_config_context(config: Any) -> Iterator[None]:
         InterpreterShim._dummy_gm()
 
     with contextlib.ExitStack() as stack:
+        if (
+            backend != "no"
+            and getattr(config, "model_family", None) == "hdit_plus"
+            and _coerce_flag(getattr(config, "dataloader_prefetch", False))
+            and _PREFETCH_ENCODER_LOCK.get() is None
+        ):
+            # FX patches nn.Module process-wide, including during deferred backward compilation.
+            lock = threading.RLock()
+            token = _PREFETCH_ENCODER_LOCK.set(lock)
+            stack.callback(_PREFETCH_ENCODER_LOCK.reset, token)
+
+            def start_trace(*_args):
+                lock.acquire()
+
+            def end_trace(*_args):
+                lock.release()
+
+            torch._dynamo.on_compile_start(start_trace)
+            torch._dynamo.on_compile_end(end_trace)
+            stack.callback(torch._dynamo.callback_handler.remove_start_callback, start_trace)
+            stack.callback(torch._dynamo.callback_handler.remove_end_callback, end_trace)
         if patches:
             stack.enter_context(torch._dynamo.config.patch(patches))
             if _coerce_flag(getattr(config, "dynamo_use_regional_compilation", False)) and backend != "no":

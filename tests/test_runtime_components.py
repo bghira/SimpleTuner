@@ -11,6 +11,7 @@ import random
 import threading
 import time
 import unittest
+from contextvars import ContextVar
 from types import SimpleNamespace
 from typing import Any, Dict
 from unittest.mock import MagicMock, Mock, patch
@@ -371,39 +372,21 @@ class TestBatchFetcher(unittest.TestCase):
         # Should no longer be running
         self.assertFalse(fetcher.keep_running)
 
-    @patch("threading.Thread")
-    def test_start_fetching_creates_thread(self, mock_thread_class):
-        """Test that start_fetching creates and starts a thread correctly"""
-        mock_thread = Mock()
-        mock_thread_class.return_value = mock_thread
-
+    def test_start_fetching_runs_in_callers_context(self):
         fetcher = BatchFetcher(step=100, max_size=5, datasets=self.datasets)
-
-        # Start fetching
-        result_thread = fetcher.start_fetching()
-
-        # Verify thread was created with correct target
-        mock_thread_class.assert_called_once_with(target=fetcher.fetch_responses)
-
-        # Verify thread was started
-        mock_thread.start.assert_called_once()
-
-        # Verify correct thread was returned
-        self.assertEqual(result_thread, mock_thread)
-
-    @patch("threading.Thread")
-    def test_start_fetching_thread_properties(self, mock_thread_class):
-        """Test that start_fetching sets thread as daemon"""
-        mock_thread = Mock()
-        mock_thread_class.return_value = mock_thread
-
-        fetcher = BatchFetcher(step=100, max_size=5, datasets=self.datasets)
-
-        # Start fetching
-        fetcher.start_fetching()
-
-        # Verify thread daemon property was set
-        self.assertTrue(mock_thread.daemon)
+        active_run = ContextVar("active_run", default=None)
+        observed = []
+        token = active_run.set("training")
+        try:
+            with patch.object(fetcher, "fetch_responses", side_effect=lambda: observed.append(active_run.get())):
+                thread = fetcher.start_fetching()
+                thread.join(timeout=5)
+        finally:
+            active_run.reset(token)
+        self.assertFalse(thread.is_alive())
+        self.assertIs(fetcher._thread, thread)
+        self.assertTrue(thread.daemon)
+        self.assertEqual(observed, ["training"])
 
     @patch("simpletuner.helpers.data_backend.runtime.batch_fetcher.random_dataloader_iterator")
     def test_fetch_responses_exception_handling(self, mock_iterator):

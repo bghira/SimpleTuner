@@ -26,6 +26,8 @@ simpletuner train example=hdit_plus/256px/default/public-webshart-full
 
 示例使用按分片顺序采样和在线文本编码。训练按步数限制，让符合条件的数据集按窗口准备元数据。它启用两轮循环、iREPA 与 EMA，每 1,000 步验证，每 10,000 步保存检查点。要尝试 XM，请设置 `xm_enabled: true`、`xm_training_target: "noise"` 和 `xm_candidate_count: 2`，并为额外计算调整批量大小。示例的每台主机分片缓存预算共 576 GiB，请将缓存放在本地磁盘并按实际分片大小调整。只有 LAION Aesthetics 使用正方形中心裁剪。
 
+启用 `dataloader_prefetch` 后，HDiT+ 会在 CPU 线程上准备未经裁剪的 RGB 像素，同时在加速器上编码图像描述。这要求数据集按批次在线编码文本，且不使用条件图像。
+
 ## 数据集
 
 示例中的独立数据集在 Hugging Face 上公开提供图像字节和匹配的 Webshart 元数据。使用前请查看各数据集的条款。

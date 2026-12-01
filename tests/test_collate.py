@@ -1,6 +1,8 @@
 import copy
 import unittest
 from contextlib import ExitStack
+from contextvars import ContextVar
+from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -207,6 +209,67 @@ class CollateFunctionTests(unittest.TestCase):
         self.assertTrue(torch.equal(result["add_text_embeds"], text_outputs["pooled_prompt_embeds"]))
         backend_mock = active_mocks[5]
         backend_mock.assert_called()
+
+    def test_encode_only_pixel_overlap_preserves_caption_requests_and_views(self):
+        from simpletuner.helpers.models.hdit_plus.model import HDiTPlus
+
+        model = _StubModel()
+        model.AUTOENCODER_CLASS = None
+        model.SUPPORTS_PARALLEL_PIXEL_PREPARATION = HDiTPlus.SUPPORTS_PARALLEL_PIXEL_PREPARATION
+        dataset = DatasetRuntime("backend-1", None, None, {"dataset_type": "image"})
+        dataset.text_embed_cache = SimpleNamespace(disabled=False, text_cache_encode_only=True)
+        self.base_args.caption_dropout_probability = 1
+        collator_thread = get_ident()
+        job = ContextVar("job")
+        job.set("training")
+        patchers, _ = self._patch_state_tracker(model=model, data_backend={}, text_outputs={})
+        outputs = {"prompt_embeds": torch.tensor([2.0])}
+        image = torch.ones(1, 3, 2, 2)
+        view = object()
+
+        for prefetch, crop, encode_only in [
+            (True, False, True),
+            (False, False, True),
+            (True, True, True),
+            (True, False, False),
+        ]:
+            with self.subTest(prefetch=prefetch, crop=crop, encode_only=encode_only), ExitStack() as stack:
+                for patcher in patchers:
+                    stack.enter_context(patcher)
+                self.base_args.dataloader_prefetch = prefetch
+                dataset.config["crop"] = crop
+                dataset.text_embed_cache.text_cache_encode_only = encode_only
+                batch = copy.deepcopy(self.base_batch)
+                example = batch[0]["training_samples"][0]
+                example.update(dataset_read_view=view, decoded_training_image=image)
+                overlap = prefetch and not crop and encode_only
+                pixel_started, encoding = Event(), Event()
+
+                def prepare(paths, backend_id, actual_model, **kwargs):
+                    self.assertIs(kwargs["view"], view)
+                    self.assertIs(kwargs["decoded_images"][paths[0]], image)
+                    self.assertEqual(get_ident() != collator_thread, overlap)
+                    self.assertEqual(job.get(), "training")
+                    pixel_started.set()
+                    if overlap:
+                        self.assertTrue(encoding.wait(timeout=5))
+                    return image
+
+                def encode(requests, cache, actual_model):
+                    self.assertTrue(pixel_started.wait(timeout=5))
+                    self.assertEqual(get_ident(), collator_thread)
+                    self.assertEqual(requests[0]["prompt"], "")
+                    self.assertEqual(requests[0]["metadata"]["image_path"], example["image_path"])
+                    encoding.set()
+                    return outputs
+
+                stack.enter_context(patch("simpletuner.helpers.training.collate.compute_latents", side_effect=prepare))
+                stack.enter_context(
+                    patch("simpletuner.helpers.training.collate.compute_prompt_embeddings", side_effect=encode)
+                )
+                result = collate_fn(batch, dataset=dataset)
+                self.assertIs(result["latent_batch"], image)
+                self.assertIs(result["text_encoder_output"], outputs)
 
     def test_collate_returns_selected_s2v_audio_reference_and_dataset(self):
         dataset = DatasetRuntime("backend-1", _make_stub_data_backend(), None, {"dataset_type": "video"})
