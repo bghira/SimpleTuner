@@ -2143,6 +2143,7 @@ JPEG XL requires the `simpletuner[jxl]` extra and a browser that supports `image
 The above options apply for the most part, to `config.json` - but some entries must be set inside `config.env` instead.
 
 - `TRAINING_NUM_PROCESSES` should be set to the number of GPUs in the system. For most use-cases, this is enough to enable DistributedDataParallel (DDP) training. Use `num_processes` inside `config.json` if you prefer to not use `config.env`.
+- In the WebUI, **Hardware → Training GPUs (process count)** controls how many GPUs a single host uses. Keep **Use global defaults** selected to inherit the local GPU selection from UI Settings. Clear it to set this environment’s count or pin specific local GPU IDs. A worker group derives its topology from its workers. An explicit Accelerate config file takes precedence.
 - `TRAINING_DYNAMO_BACKEND` defaults to `no` but can be set to any supported torch.compile backend (e.g. `inductor`, `aot_eager`, `cudagraphs`) and combined with `--dynamo_mode`, `--dynamo_fullgraph`, or `--dynamo_use_regional_compilation` for finer tuning
 - `SIMPLETUNER_LOG_LEVEL` defaults to `INFO` but can be set to `DEBUG` to add more information for issue reports into `debug.log`
 - `SIMPLETUNER_ALLOW_MODIFYING_BSZ=1` bypasses the sampler batch-size mismatch check when resuming from a checkpoint. Use this only if you intentionally changed `train_batch_size` between runs and accept the risk of inconsistent sampler state. Equivalent to passing `--i_know_what_i_am_doing`.

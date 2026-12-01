@@ -35,7 +35,7 @@ For production, enable SSL:
 simpletuner server --host 0.0.0.0 --port 8001 --ssl
 ```
 
-**Optional public hostname.** Install `cloudflared` on the orchestrator and sign in as a named administrator. In **WebUI Preferences → Remote Access**, enter a Cloudflare provisioning token and choose **Find zones and check access**. Select the DNS zone, enter an unused hostname, and connect. Scope the token to the target account and zone with Cloudflare Tunnel Edit and DNS Edit. The connector token is encrypted in the credential vault. Remembering the provisioning token is optional.
+**Optional public hostname.** Create an administrator in **Manage Users** and sign in. Install `cloudflared` from Remote Access using Homebrew or APT, or follow the manual installation link. In **GPU Workers → Cloudflare Remote Access**, enter a Cloudflare provisioning token and choose **Find zones and check access**. Select the DNS zone, enter an unused hostname, and connect. Scope the token to the target account and zone with Cloudflare Tunnel Edit and DNS Edit. The connector token is encrypted in the credential vault. Remembering the provisioning token is optional.
 
 Once connected, open the public WebUI from your phone or copy a new worker enrollment command. The URL carries the WebUI and worker API traffic, including the event stream. Distributed training still uses the network between the GPU hosts. Disconnecting stops the local connector and preserves the tunnel and DNS record for reuse.
 

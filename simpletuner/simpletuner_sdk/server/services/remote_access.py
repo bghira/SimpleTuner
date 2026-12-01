@@ -18,6 +18,7 @@ from filelock import FileLock, Timeout
 from .cloud.auth.credential_encryption import decrypt_credential, encrypt_credential
 from .cloud.auth.user_store import UserStore
 from .cloudflare_tunnel import TunnelError, api_client, hostname_zone, normalize_hostname, provision
+from .external_dependency import ExternalDependencyInstaller
 from .webui_state import WebUIStateStore
 
 PROVIDER = "cloudflare_tunnel"
@@ -57,6 +58,9 @@ class RemoteAccess:
         self.lock = asyncio.Lock()
         self.ownership = FileLock(self.store.base_dir / "remote_access.lock", thread_local=False)
         self.task = None
+        self.cloudflared = ExternalDependencyInstaller(
+            "cloudflared", "https://pkg.cloudflare.com/cloudflared", "https://pkg.cloudflare.com/cloudflare-main.gpg"
+        )
         self.metrics_address = None
         self.phase = "disabled"
         self.detail = ""
@@ -82,7 +86,8 @@ class RemoteAccess:
             "phase": self.phase,
             "detail": self.detail,
             "url": self.advertised_url,
-            "installed": bool(shutil.which("cloudflared")),
+            "installed": bool(self.cloudflared.executable()),
+            "install_manager": self.cloudflared.manager(),
             "remembered": bool(self.config.get("remembered")),
         }
 
@@ -154,7 +159,7 @@ class RemoteAccess:
                 origin = getattr(self.app.state, "remote_access_origin", None)
                 if not origin:
                     raise TunnelError("Start the orchestrator with simpletuner server to publish its listener.")
-                if not shutil.which("cloudflared"):
+                if not self.cloudflared.executable():
                     raise TunnelError("Install cloudflared on the orchestrator and try again.")
                 if self.config.get("enabled") and self.task:
                     if self.config["hostname"] != hostname or token:
@@ -224,7 +229,7 @@ class RemoteAccess:
         while True:
             try:
                 token = await self._credential("connector")
-                if not token or not shutil.which("cloudflared"):
+                if not token or not self.cloudflared.executable():
                     raise TunnelError("Install cloudflared and configure a connector token.")
                 with TemporaryDirectory(prefix="simpletuner-connector-") as directory:
                     if self.config["origin"].startswith("https://"):
@@ -255,7 +260,7 @@ class RemoteAccess:
         child = await asyncio.create_subprocess_exec(
             sys.executable,
             str(Path(__file__).with_name("tunnel_connector.py")),
-            shutil.which("cloudflared"),
+            self.cloudflared.executable(),
             "tunnel",
             "--no-autoupdate",
             "--metrics",

@@ -52,6 +52,7 @@
                 hx-trigger="launch-selected"
                 hx-sync="this:drop"
                 hx-on::config-request="event.detail.headers['X-Training-Destination'] = this.dataset.destination; event.detail.headers['X-Training-Environment'] = this.dataset.environment"
+                hx-vals="js:{...Alpine.store('trainer').localGpuFormFields}"
                 hx-post="/api/training/start"
                 hx-include="#trainer-form"
                 hx-target="#training-status"

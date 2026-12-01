@@ -2,7 +2,6 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
-from tests.pages.trainer_page import TrainerPage
 from tests.webui_test_base import WebUITestCase
 
 
@@ -11,10 +10,20 @@ class AccessCheckBrowserTest(WebUITestCase):
 
     def test_access_and_worker_results(self):
         def scenario(driver, _browser):
-            page = TrainerPage(driver, base_url=self.base_url)
-            page.navigate_to_trainer()
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 10)
+            toggle = wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, "#workers-tab-content #remote-access-settings > summary"))
+            )
             self.dismiss_onboarding(driver)
-            page.wait_for_tab("basic")
+            toggle.click()
+            self.assertTrue(driver.find_element(By.ID, "remote-access-hostname").is_displayed())
+            driver.find_element(By.LINK_TEXT, "Manage Users").click()
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#admin-tab-content")))
+            driver.back()
+            toggle = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#remote-access-settings > summary")))
+            if not driver.find_element(By.ID, "remote-access-settings").get_property("open"):
+                toggle.click()
             driver.execute_script(
                 """
                 const original=window.fetch.bind(window);
@@ -30,9 +39,7 @@ class AccessCheckBrowserTest(WebUITestCase):
                 };
             """
             )
-            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='ui_settings']").click()
-            page.wait_for_tab("ui_settings")
-            wait = WebDriverWait(driver, 10)
+            driver.execute_async_script("Alpine.store('cloudAuth').loadAuthStatus().then(arguments[0])")
             details = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#remote-access-settings details")))
             for selector in ("summary", "button"):
                 elem = details.find_element(By.CSS_SELECTOR, selector)

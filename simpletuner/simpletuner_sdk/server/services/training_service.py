@@ -24,7 +24,7 @@ from simpletuner.helpers.training.trainer import run_trainer_job
 from simpletuner.simpletuner_sdk import process_keeper
 from simpletuner.simpletuner_sdk.api_state import APIState
 from simpletuner.simpletuner_sdk.server.dependencies.common import _load_active_config_cached
-from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore, LocalGPUSelection
 from simpletuner.simpletuner_sdk.server.services.configs_service import ConfigsService
 from simpletuner.simpletuner_sdk.server.services.field_registry.types import FieldType, ValidationRuleType
 from simpletuner.simpletuner_sdk.server.services.field_registry_wrapper import lazy_field_registry
@@ -223,7 +223,9 @@ class TrainingConfigBundle:
     config_dict: Dict[str, Any]
     save_config: Dict[str, Any]
     merge_environment_defaults: bool = False
+    saved_worker_ids: list[str] = field(default_factory=list)
     default_worker_ids: list[str] | None = None
+    local_gpu_selection: LocalGPUSelection | None = None
 
 
 @dataclass
@@ -279,7 +281,58 @@ def get_all_field_defaults() -> Dict[str, Any]:
     return defaults
 
 
-def build_config_bundle(form_data: Dict[str, Any]) -> TrainingConfigBundle:
+def _local_accelerate_settings(overrides: dict, selection: LocalGPUSelection | None) -> dict:
+    """Resolve local launch options without copying the orchestrator's inventory into worker jobs."""
+    if selection is not None and not selection.use_global:
+        devices = selection.device_ids
+        launch = {"accelerate_strategy": "hardware"}
+        if devices:
+            launch["--num_processes"] = len(devices)
+            launch["accelerate_visible_devices"] = devices
+        return launch
+    if not overrides:
+        return {}
+    launch = {k: v for k, v in overrides.items() if k.startswith("--") and v not in (None, "")}
+    mode = overrides.get("mode")
+    if mode == "hardware":
+        launch.pop("--num_processes", None)
+    elif mode == "disabled":
+        launch["--num_processes"] = 1
+    elif mode == "manual":
+        ids = overrides.get("device_ids") or []
+        if ids:
+            launch["accelerate_visible_devices"] = ids
+        launch["--num_processes"] = len(ids) or overrides.get("manual_count") or launch.get("--num_processes") or 1
+    else:
+        count = launch.get("--num_processes")
+        if mode == "auto" or not count:
+            inventory = detect_gpu_inventory()
+            count = inventory.get("optimal_processes") or inventory.get("count") or 1
+        launch["--num_processes"] = count
+        mode = mode or ("disabled" if count == 1 else "manual")
+    launch["accelerate_strategy"] = mode
+    return launch
+
+
+def apply_local_accelerate(
+    config: dict, overrides: dict, selection: LocalGPUSelection | None, explicit: set | None = None
+) -> None:
+    if config.get("--accelerate_config") or config.get("accelerate_config"):
+        return
+    if explicit is None:
+        explicit = set(config)
+    launch = _local_accelerate_settings(overrides, selection)
+    for key, value in launch.items():
+        alias = key.removeprefix("--")
+        if key in {"--num_processes", "accelerate_strategy", "accelerate_visible_devices"} or not (
+            key in explicit or alias in explicit
+        ):
+            config.pop(alias, None)
+            config.pop("--" + alias, None)
+            config[key] = value
+
+
+def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local") -> TrainingConfigBundle:
     """Process raw form data into a complete training configuration bundle."""
 
     state_store, webui_defaults = get_webui_state()
@@ -301,6 +354,13 @@ def build_config_bundle(form_data: Dict[str, Any]) -> TrainingConfigBundle:
         form_dict = dict(form_data)
 
     expected_environment = form_dict.pop("__worker_environment", None)
+    gpu_environment = form_dict.pop("__gpu_environment", None)
+    gpu_form = form_dict.pop("__local_gpu_selection", None)
+    gpu_selection = LocalGPUSelection.model_validate_json(gpu_form) if gpu_form is not None else None
+    if gpu_selection is not None and not gpu_selection.use_global:
+        count = form_dict.get("--num_processes", form_dict.get("num_processes"))
+        if count is not None and (not str(count).isdigit() or int(count) < 1):
+            raise ValueError("Choose at least one training GPU.")
     worker_selection = form_dict.pop("__default_worker_ids", None)
     worker_ids = None
     if worker_selection is not None:
@@ -468,13 +528,14 @@ def build_config_bundle(form_data: Dict[str, Any]) -> TrainingConfigBundle:
 
     store = get_config_store()
     active_config = store.get_active_config() or "default"
-    if expected_environment and expected_environment != active_config:
+    if any(name and name != active_config for name in (expected_environment, gpu_environment)):
         raise ValueError("The active environment changed. Reload before saving or launching.")
 
+    metadata = None
     existing_config_cli: Dict[str, Any] = {}
     if active_config:
         try:
-            existing_config_data, _ = store.load_config(active_config)
+            existing_config_data, metadata = store.load_config(active_config)
             if isinstance(existing_config_data, dict):
                 for key, value in existing_config_data.items():
                     cli_key = key if key.startswith("--") else f"--{key}"
@@ -609,102 +670,8 @@ def build_config_bundle(form_data: Dict[str, Any]) -> TrainingConfigBundle:
 
     all_defaults = get_all_field_defaults()
 
-    def _has_accelerate_config(*sources: Dict[str, Any]) -> bool:
-        for source in sources:
-            if not isinstance(source, dict):
-                continue
-            for candidate in ("--accelerate_config", "accelerate_config"):
-                value = source.get(candidate)
-                if isinstance(value, str) and value.strip():
-                    return True
-        return False
-
-    accelerate_config_present = _has_accelerate_config(existing_config_cli, config_dict)
-
-    onboarding_accelerate_raw = getattr(webui_defaults, "accelerate_overrides", None)
-    onboarding_accelerate = onboarding_accelerate_raw if isinstance(onboarding_accelerate_raw, dict) else {}
-    accelerate_mode = onboarding_accelerate.get("mode") if isinstance(onboarding_accelerate, dict) else None
-    manual_count_value = onboarding_accelerate.get("manual_count") if isinstance(onboarding_accelerate, dict) else None
-
-    def _coerce_device_ids(value: Any) -> List[int]:
-        if not isinstance(value, (list, tuple, set)):
-            return []
-        result: List[int] = []
-        for item in value:
-            try:
-                result.append(int(item))
-            except (TypeError, ValueError):
-                continue
-        return result
-
-    accelerate_device_ids = (
-        _coerce_device_ids(onboarding_accelerate.get("device_ids")) if isinstance(onboarding_accelerate, dict) else []
-    )
-    cleaned_onboarding: Dict[str, Any] = {}
-    meta_keys = {"mode", "device_ids", "manual_count"}
-    for override_key, override_value in onboarding_accelerate.items():
-        if override_value in (None, ""):
-            continue
-        if isinstance(override_key, str) and override_key.strip() in meta_keys:
-            continue
-        cli_key = override_key if str(override_key).startswith("--") else f"--{str(override_key).lstrip('-')}"
-        cleaned_onboarding[cli_key] = override_value
-
-    accelerate_visible_devices: Optional[List[int]] = None
-
-    if onboarding_accelerate and not accelerate_config_present:
-        process_count: Optional[int] = cleaned_onboarding.get("--num_processes")
-
-        if not isinstance(process_count, int) or process_count <= 0:
-            process_count = None
-
-        normalized_mode = str(accelerate_mode).strip().lower() if accelerate_mode else None
-        if normalized_mode not in {"auto", "manual", "disabled", "hardware"}:
-            normalized_mode = None
-
-        write_process_count = True
-        if normalized_mode == "auto":
-            gpu_inventory = detect_gpu_inventory()
-            process_count = gpu_inventory.get("optimal_processes") or gpu_inventory.get("count") or 1
-            accelerate_visible_devices = None
-        elif normalized_mode == "manual":
-            if accelerate_device_ids:
-                accelerate_visible_devices = accelerate_device_ids
-                process_count = max(len(accelerate_device_ids), 1)
-            elif isinstance(manual_count_value, int) and manual_count_value > 0:
-                process_count = manual_count_value
-            elif isinstance(process_count, int) and process_count > 0:
-                process_count = process_count
-            else:
-                process_count = 1
-        elif normalized_mode == "disabled":
-            process_count = 1
-            accelerate_visible_devices = []
-        elif normalized_mode == "hardware":
-            cleaned_onboarding.pop("--num_processes", None)
-            write_process_count = False
-        else:
-            # Fallback to previously stored value or default to auto-detect count if available
-            if not isinstance(process_count, int) or process_count <= 0:
-                gpu_inventory = detect_gpu_inventory()
-                process_count = gpu_inventory.get("optimal_processes") or 1
-            if process_count <= 1:
-                normalized_mode = "disabled"
-            else:
-                normalized_mode = "manual"
-
-        if normalized_mode in {"auto", "manual", "disabled"}:
-            for key in ("--num_processes", "num_processes"):
-                existing_config_cli.pop(key, None)
-                config_dict.pop(key, None)
-
-        if write_process_count:
-            cleaned_onboarding["--num_processes"] = max(int(process_count or 1), 1)
-        else:
-            cleaned_onboarding.pop("--num_processes", None)
-        accelerate_mode = normalized_mode
-
-        all_defaults.update({k: v for k, v in cleaned_onboarding.items() if k.startswith("--")})
+    selection = gpu_selection or getattr(metadata, "local_gpu_selection", None)
+    explicit_launch_fields = set(existing_config_cli) | set(config_dict)
 
     if merge_environment_defaults and not replace_config:
         base_config = {**all_defaults, **existing_config_cli}
@@ -777,15 +744,6 @@ def build_config_bundle(form_data: Dict[str, Any]) -> TrainingConfigBundle:
             fallback_complete,
             DS_DEFAULT_OPTIMIZER,
         )
-
-    if not accelerate_config_present:
-        if accelerate_visible_devices:
-            device_list = [int(device_id) for device_id in accelerate_visible_devices]
-            complete_config["accelerate_visible_devices"] = device_list
-            config_dict["accelerate_visible_devices"] = device_list
-        if accelerate_mode:
-            complete_config["accelerate_strategy"] = accelerate_mode
-            config_dict["accelerate_strategy"] = accelerate_mode
 
     # Ensure required core fields survive modal toggles even when not explicitly submitted
     def _get_with_alias(source: Dict[str, Any], arg: str) -> Any:
@@ -923,6 +881,14 @@ def build_config_bundle(form_data: Dict[str, Any]) -> TrainingConfigBundle:
     if user_webhooks_for_save:
         save_config["webhook_config"] = user_webhooks_for_save
 
+    saved_worker_ids = getattr(metadata, "default_worker_ids", [])
+    local_launch = destination in ("local", "local-only") or (destination == "environment" and not saved_worker_ids)
+    if local_launch:
+        apply_local_accelerate(complete_config, webui_defaults.accelerate_overrides, selection, explicit_launch_fields)
+        for key in ("accelerate_strategy", "accelerate_visible_devices"):
+            if key in complete_config:
+                config_dict[key] = complete_config[key]
+
     return TrainingConfigBundle(
         store=store,
         state_store=state_store,
@@ -934,7 +900,9 @@ def build_config_bundle(form_data: Dict[str, Any]) -> TrainingConfigBundle:
         config_dict=config_dict,
         save_config=save_config,
         merge_environment_defaults=merge_environment_defaults,
+        saved_worker_ids=saved_worker_ids,
         default_worker_ids=worker_ids,
+        local_gpu_selection=gpu_selection,
     )
 
 
@@ -959,6 +927,8 @@ def persist_config_bundle(bundle: TrainingConfigBundle) -> None:
             logger.info("Created backup at %s", backup_path)
 
     store.save_trainer_config(bundle.active_config, bundle.save_config, overwrite=True)
+    if bundle.local_gpu_selection is not None:
+        store.save_local_gpu_selection(bundle.active_config, bundle.local_gpu_selection)
     if bundle.default_worker_ids is not None:
         store.save_worker_defaults(bundle.active_config, bundle.default_worker_ids)
 

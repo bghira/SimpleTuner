@@ -715,7 +715,7 @@ async def submit_local_job(
     from pathlib import Path
 
     from ..services.config_store import ConfigStore
-    from ..services.training_service import start_training_job
+    from ..services.training_service import apply_local_accelerate, start_training_job
     from ..services.webui_state import WebUIStateStore
 
     try:
@@ -816,6 +816,9 @@ async def submit_local_job(
 
         # Get user's org_id for quota checks
         user_org_id = user.org_id if user else None
+
+        config = dict(config)
+        apply_local_accelerate(config, defaults.accelerate_overrides, metadata.local_gpu_selection)
 
         # Start the training job locally
         result = start_training_job(

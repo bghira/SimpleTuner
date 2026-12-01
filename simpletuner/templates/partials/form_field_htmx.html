@@ -924,6 +924,8 @@
                   hx-on::after-request="window.handleFieldValidation(event, this)"
                   data-feedback-id="field-feedback-{{ field_id }}">{{ field_value | tojson(indent=2) if field_value is not none else '' }}</textarea>
 
+    {% elif field_name == 'num_processes' %}
+        {% include 'components/environment_gpu_selection.html' %}
     {% elif field_type == 'number' %}
         <input type="number"
                class="form-control"
