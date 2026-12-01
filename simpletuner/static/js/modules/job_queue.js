@@ -17,10 +17,12 @@ window.jobQueueManager = function jobQueueManager() {
         selectedJob: null,
         loading: false,
         jobsRequest: 0,
+        pageSize: 100,
+        preparingClear: false,
         clearIds: [],
         clearing: false,
-        get clearableJobs() {
-            return this.jobs.filter(job => this.canDelete(job));
+        get canClearHistory() {
+            return this.jobs.some(job => this.canDelete(job)) || (!this.statusFilter && this.jobs.length === this.pageSize);
         },
         canDelete(job) {
             return ['completed', 'failed', 'cancelled'].includes(job.status);
@@ -86,6 +88,25 @@ window.jobQueueManager = function jobQueueManager() {
             }
         },
 
+        jobFilters() {
+            const params = new URLSearchParams();
+
+            if (this.typeFilter !== 'all') {
+                params.set('job_type', this.typeFilter);
+            }
+            if (this.typeFilter === 'cloud' && this.providerFilter) {
+                params.set('provider', this.providerFilter);
+            }
+            if (this.statusFilter) {
+                params.set('status', this.statusFilter);
+            }
+
+            if (this.isAdmin && this.adminUserFilter.trim()) {
+                params.set('user_id', this.adminUserFilter.trim());
+            }
+            return params;
+        },
+
         async loadJobs(silent = false) {
             const request = ++this.jobsRequest;
             if (!silent) {
@@ -93,23 +114,8 @@ window.jobQueueManager = function jobQueueManager() {
             }
 
             try {
-                const params = new URLSearchParams();
-                params.set('limit', '100');
-
-                if (this.typeFilter !== 'all') {
-                    params.set('job_type', this.typeFilter);
-                }
-                if (this.typeFilter === 'cloud' && this.providerFilter) {
-                    params.set('provider', this.providerFilter);
-                }
-                if (this.statusFilter) {
-                    params.set('status', this.statusFilter);
-                }
-
-                if (this.isAdmin && this.adminUserFilter.trim()) {
-                    params.set('user_id', this.adminUserFilter.trim());
-                }
-
+                const params = this.jobFilters();
+                params.set('limit', this.pageSize);
                 const response = await fetch(`/api/cloud/jobs?${params}`);
                 if (!response.ok) throw new Error('Failed to load filtered jobs');
                 const data = await response.json();
@@ -165,41 +171,53 @@ window.jobQueueManager = function jobQueueManager() {
             }
         },
 
-        openClearDialog() {
-            this.clearIds = this.clearableJobs.map(job => job.job_id);
-            if (this.clearIds.length) this.$refs.clearDialog.showModal();
-        },
-
-        async removeJobRecord(jobId, clearLogs = false) {
-            const url = '/api/cloud/jobs/' + encodeURIComponent(jobId) + (clearLogs ? '?clear_logs=true' : '');
-            const response = await fetch(url, {method: 'DELETE'});
-            if (!response.ok && response.status !== 404) {
-                const data = await response.json();
-                throw new Error(data.detail || 'Failed to delete job');
+        async openClearDialog() {
+            if (this.preparingClear || this.clearing) return;
+            const filters = this.jobFilters().toString();
+            this.preparingClear = true;
+            try {
+                const response = await fetch('/api/cloud/jobs/clearable-ids?' + filters, {cache: 'no-store'});
+                if (!response.ok) throw new Error('Could not load matching jobs.');
+                const ids = await response.json();
+                if (filters !== this.jobFilters().toString()) return;
+                if (!ids.length) {
+                    window.showToast?.('No finished jobs to clear for these filters.', 'info');
+                    return;
+                }
+                this.clearIds = ids;
+                this.$refs.clearDialog.showModal();
+            } catch (error) {
+                window.showToast?.(error.message, 'error');
+            } finally {
+                this.preparingClear = false;
             }
-            if (this.selectedJob?.job_id === jobId) this.selectedJob = null;
         },
 
         async clearVisibleJobs() {
             if (this.clearing || !this.clearIds.length) return;
             this.clearing = true;
-            const ids = [...this.clearIds];
-            let failures = 0;
+            const ids = this.clearIds;
+            let cleared = 0;
             let firstError;
+            const batchSize = 200;
             try {
-                for (const id of ids) {
-                    try {
-                        await this.removeJobRecord(id, true);
-                    } catch (error) {
-                        failures++;
-                        firstError ??= error.message;
-                    }
+                for (let offset = 0; offset < ids.length; offset += batchSize) {
+                    const response = await fetch('/api/cloud/jobs/clear-history', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify(ids.slice(offset, offset + batchSize)),
+                    });
+                    if (!response.ok) throw new Error('Could not finish clearing the queue. Refresh and retry.');
+                    const result = await response.json();
+                    cleared += result.cleared;
+                    firstError ||= result.error;
                 }
-                await this.loadJobs();
-                const count = ids.length - failures;
-                const result = `Cleared ${count} of ${ids.length} jobs.`;
-                window.showToast?.(failures ? `${result} ${firstError}` : result, failures ? 'error' : 'success');
+            } catch (error) {
+                firstError ||= error.message;
             } finally {
+                await this.loadJobs();
+                const result = `Cleared ${cleared} of ${ids.length} jobs.`;
+                window.showToast?.(firstError ? `${result} ${firstError}` : result, firstError ? 'error' : 'success');
                 this.clearing = false;
                 this.$refs.clearDialog.close();
             }
@@ -208,7 +226,11 @@ window.jobQueueManager = function jobQueueManager() {
         async deleteJob(jobId) {
             if (!confirm('Are you sure you want to delete this job from history?')) return;
             try {
-                await this.removeJobRecord(jobId);
+                const response = await fetch('/api/cloud/jobs/' + encodeURIComponent(jobId), {method: 'DELETE'});
+                if (!response.ok && response.status !== 404) {
+                    const data = await response.json();
+                    throw new Error(data.detail || 'Failed to delete job');
+                }
                 await this.loadJobs();
                 window.showToast?.('Job deleted', 'success');
             } catch (error) {

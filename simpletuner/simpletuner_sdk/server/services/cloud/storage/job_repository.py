@@ -601,6 +601,41 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_list)
 
+    @staticmethod
+    def _list_filters(
+        job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> tuple[str, list[Any]]:
+        query = "WHERE 1=1"
+        params = []
+        if job_type:
+            query += " AND job_type = ?"
+            params.append(job_type.value)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        if user_id is not None:
+            query += " AND user_id = ?"
+            params.append(user_id)
+        if provider:
+            query += " AND provider = ?"
+            params.append(provider)
+        return query, params
+
+    async def finished_job_ids(
+        self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> list[str]:
+        """Snapshot matching IDs without fetching job metadata or limiting the result to one page."""
+        where, params = self._list_filters(job_type, status, user_id, provider)
+        terminal = sorted(CloudJobStatus.terminal_values())
+        placeholders = ", ".join("?" for _ in terminal)
+
+        def read(conn):
+            rows = conn.execute(f"SELECT job_id FROM jobs {where} AND status IN ({placeholders})", [*params, *terminal])
+            return [row["job_id"] for row in rows]
+
+        (ids,) = await self.execute_in_transaction([read])
+        return ids
+
     async def list(
         self,
         limit: int = 100,
@@ -634,21 +669,8 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                query = "SELECT * FROM jobs WHERE 1=1"
-                params: List[Any] = []
-
-                if job_type:
-                    query += " AND job_type = ?"
-                    params.append(job_type.value)
-                if status:
-                    query += " AND status = ?"
-                    params.append(status)
-                if user_id is not None:
-                    query += " AND user_id = ?"
-                    params.append(user_id)
-                if provider:
-                    query += " AND provider = ?"
-                    params.append(provider)
+                where, params = self._list_filters(job_type, status, user_id, provider)
+                query = "SELECT * FROM jobs " + where
 
                 if job_ids:
                     placeholders = ", ".join("?" for _ in job_ids)

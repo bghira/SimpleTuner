@@ -110,6 +110,35 @@ class TestJobStore(unittest.IsolatedAsyncioTestCase):
                 await self.store.clear_job_history(job, clear_logs=True)
         self.assertIsNotNone(await self.store.get_job(job.job_id))
 
+    async def test_bulk_clear_respects_ownership_and_active_jobs(self):
+        from unittest.mock import Mock, patch
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud import jobs
+
+        for job_id, owner, status in (("owned", 1, "failed"), ("other", 2, "completed"), ("active", 1, "running")):
+            await self.store.add_job(
+                UnifiedJob(
+                    job_id,
+                    JobType.LOCAL,
+                    "worker",
+                    status,
+                    "training",
+                    datetime.now(timezone.utc).isoformat(),
+                    user_id=owner,
+                )
+            )
+        user = Mock(id=1)
+        user.has_permission.side_effect = {"job.view.all", "job.delete.own"}.__contains__
+        with patch.object(jobs, "get_job_store", return_value=self.store):
+            self.assertEqual(await jobs.clearable_job_ids(JobType.LOCAL, None, "worker", None, user), ["owned"])
+            self.assertEqual(await jobs.clearable_job_ids(JobType.LOCAL, None, "worker", 2, user), [])
+            result = await jobs.clear_job_history_batch(["other", "active", "owned"], Mock(headers={}, client=None), user)
+        self.assertEqual(result["cleared"], 1)
+        self.assertIn("Permission denied", result["error"])
+        self.assertIsNone(await self.store.get_job("owned"))
+        self.assertIsNotNone(await self.store.get_job("other"))
+        self.assertIsNotNone(await self.store.get_job("active"))
+
     async def test_list_jobs(self) -> None:
         """Test listing jobs."""
         for i in range(3):

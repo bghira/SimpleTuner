@@ -5856,6 +5856,8 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             )
             asyncio.run(repo.add(job))
 
+        for index in range(203):
+            add(f"older-{index}", "cancelled", "worker")
         add("finished-local", "completed")
         add("failed-worker", "failed", "worker")
         asyncio.run(repo.update("failed-worker", {"status": "failed"}, worker_log_tail="worker output"))
@@ -5878,7 +5880,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             driver.execute_script("arguments[0].scrollIntoView({block:'center'})", local)
             local.click()
             rows = (By.CSS_SELECTOR, ".job-queue-item")
-            wait.until(lambda _: len(queue.find_elements(*rows)) == 3)
+            wait.until(lambda _: len(queue.find_elements(*rows)) == 100)
             filtered = requests.get(
                 f"{self.base_url}/api/cloud/jobs", params={"user_id": 2, "status": "completed"}, timeout=5
             )
@@ -5887,16 +5889,17 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             clear = queue.find_element(By.XPATH, ".//button[normalize-space()='Clear visible jobs']")
             clear.click()
             dialog = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog[open]")))
-            self.assertIn("2 finished jobs", " ".join(dialog.text.split()))
+            self.assertIn("205 finished jobs", " ".join(dialog.text.split()))
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
             wait.until(EC.invisibility_of_element(dialog))
             self.assertTrue(owned.exists())
             self.assertEqual(asyncio.run(repo.get_worker_log_tail("failed-worker")), "worker output")
 
             clear.click()
+            wait.until(EC.visibility_of(dialog))
             add("new-arrival", "cancelled")
             driver.execute_async_script("Alpine.$data(arguments[0]).loadJobs(true).then(arguments[1])", queue)
-            self.assertEqual(len(queue.find_elements(*rows)), 4)
+            self.assertEqual(len(queue.find_elements(*rows)), 100)
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Clear records and logs']").click()
             wait.until(EC.invisibility_of_element(dialog))
             wait.until(

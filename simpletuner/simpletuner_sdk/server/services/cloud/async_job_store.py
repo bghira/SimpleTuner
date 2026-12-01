@@ -231,6 +231,11 @@ class AsyncJobStore:
         """List jobs with filtering."""
         return await self._jobs.list(limit, offset, job_type, status, user_id, provider)
 
+    async def finished_job_ids(
+        self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> list[str]:
+        return await self._jobs.finished_job_ids(job_type, status, user_id, provider)
+
     async def delete_job(self, job_id: str) -> bool:
         """Delete a job."""
         return await self._jobs.delete(job_id)

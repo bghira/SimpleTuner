@@ -37,7 +37,7 @@
             </h5>
             <div class="d-flex gap-2">
                 <button type="button" class="btn btn-sm btn-outline-danger"
-                        :disabled="loading || clearing || !clearableJobs.length" @click="openClearDialog()">
+                        :disabled="loading || preparingClear || clearing || !canClearHistory" @click="openClearDialog()">
                     Clear visible jobs
                 </button>
                 <button type="button"
@@ -160,7 +160,7 @@
         <h2 id="clear-jobs-title" class="h5">Clear visible jobs?</h2>
         <p id="clear-jobs-description">Permanently delete the queue records and job-specific logs for
             <strong x-text="clearIds.length"></strong> finished <span x-text="clearIds.length === 1 ? 'job' : 'jobs'"></span>
-            on this page? Shared training logs, provider-hosted logs, and checkpoints are kept.</p>
+            matching the current filters across all pages? Shared training logs, provider-hosted logs, and checkpoints are kept.</p>
         <div class="d-flex justify-content-end gap-2">
             <button type="button" class="btn btn-sm btn-secondary" autofocus :disabled="clearing"
                     @click="$refs.clearDialog.close()">Cancel</button>
