@@ -496,17 +496,19 @@ class EventHandler {
                 const rank = prefix?.[1] || '';
                 const content = prefix ? message.slice(prefix[0].length) : message;
                 const header = content === 'Traceback (most recent call last):';
+                // The rolling tail can start after the first traceback header.
+                const frame = /^ {2}File ".+", line \d+(?:, in .+)?$/.test(content);
                 const chain = content === 'During handling of the above exception, another exception occurred:' ||
                     content === 'The above exception was the direct cause of the following exception:';
                 const trace = tracebacks.get(rank);
                 const exception = /^[a-z_][\w.]*(?::\s.*|:)?$/i.test(content);
                 const continues = trace && (
+                    chain ||
                     (trace.phase === 'frames' && (/^\s/.test(content) || exception)) ||
-                    (trace.phase === 'ended' && chain) ||
                     (trace.phase === 'chained' && header)
                 );
 
-                if (header || continues) {
+                if (header || frame || chain || continues) {
                     let item = continues ? trace.item : null;
                     if (item && (item.parentElement === this.eventList || items.includes(item))) {
                         item.lastElementChild.append('\n', message);
