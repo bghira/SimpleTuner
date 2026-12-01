@@ -46,6 +46,12 @@
                 <div x-text="'WebUI login · ' + (accessCheck?.browser || '')"></div>
                 <div x-text="'Worker stream authentication · ' + (accessCheck?.worker || '')"></div>
             </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="runCheck('diagnostics', 'diagnostics')">Run connector diagnostics</button>
+            <dl class="small mt-2" aria-live="polite" x-show="diagnostics">
+                <template x-for="[label, value] in Object.entries(diagnostics || {})" :key="label">
+                    <div><dt x-text="label"></dt><dd x-text="value"></dd></div>
+                </template>
+            </dl>
         </details>
         <p class="small mt-2 mb-0" aria-live="polite" x-text="error || status.detail"></p>
     </div>

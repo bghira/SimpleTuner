@@ -21,6 +21,8 @@ class AccessCheckBrowserTest(WebUITestCase):
                 window.fetch=(url,opts)=>{
                     if (url === '/api/system/remote-access') return Promise.resolve(Response.json({enabled:true,hostname:'training.example.org',remembered:true,installed:true}));
                     if (url === '/api/users/meta/auth-status') return Promise.resolve(Response.json({in_use:true}));
+                    if (url === '/api/system/remote-access/diagnostics') return Promise.resolve(Response.json({
+                        'Local connector':'Ready','Cloudflare connections':'Disconnected','DNS route':'DNS record missing','Logpush':'Permission denied'}));
                     if (url === '/api/system/remote-access/access-check') return Promise.resolve(Response.json({
                         hostname:'training.example.org',coverage:'Matching destinations',applications:[{application:'Trainer',destination:'training.example.org/web'}],
                         browser:'Cloudflare Access sign-in required',worker:'Reached SimpleTuner'}));
@@ -39,5 +41,11 @@ class AccessCheckBrowserTest(WebUITestCase):
             wait.until(lambda d: "Trainer — training.example.org/web" in details.text)
             self.assertIn("WebUI login · Cloudflare Access sign-in required", details.text)
             self.assertIn("Worker stream authentication · Reached SimpleTuner", details.text)
+            button = details.find_element(By.XPATH, ".//button[contains(., 'Run connector diagnostics')]")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+            button.click()
+            wait.until(lambda d: "DNS record missing" in details.text)
+            self.assertIn("Permission denied", details.text)
+            self.assertIn("Disconnected", details.text)
 
         self.for_each_browser("cloudflare_access", scenario)

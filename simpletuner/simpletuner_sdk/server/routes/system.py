@@ -111,6 +111,19 @@ async def remote_access_check(
         raise HTTPException(409, str(error)) from None
 
 
+@router.post("/remote-access/diagnostics")
+async def remote_access_diagnostics(
+    request: Request, options: CloudflareReadOptions, auth: AuthContext = Depends(_remote_access_admin)
+):
+    from ..services.cloudflare_diagnostics import diagnose
+    from ..services.cloudflare_tunnel import TunnelError
+
+    try:
+        return await diagnose(request.app.state.remote_access, options.token.get_secret_value() if options.token else None)
+    except TunnelError as error:
+        raise HTTPException(409, str(error)) from None
+
+
 @router.put("/remote-access")
 async def configure_remote_access(
     options: RemoteAccessOptions, request: Request, auth: AuthContext = Depends(_remote_access_admin)

@@ -24,6 +24,30 @@ PROVIDER = "cloudflare_tunnel"
 PROBE_PATH = "/api/system/remote-access/probe"
 
 
+async def connector_readiness(client, metrics):
+    if not metrics:
+        return "Stopped"
+    try:
+        response = await client.get(f"http://{metrics}/ready")
+        return "Ready" if response.status_code == 200 else f"Not ready (HTTP {response.status_code})"
+    except httpx.RequestError:
+        return "Unreachable"
+
+
+async def instance_probe(client, url, nonce):
+    try:
+        response = await client.get(url + PROBE_PATH)
+        if response.status_code != 200:
+            return f"HTTP {response.status_code}"
+        if response.json() == {"instance": nonce}:
+            return "Verified"
+    except httpx.RequestError:
+        return "Unreachable"
+    except ValueError:
+        pass
+    return "Unexpected response"
+
+
 class RemoteAccess:
     def __init__(self, app, store=None, vault=None):
         self.app = app
@@ -33,6 +57,7 @@ class RemoteAccess:
         self.lock = asyncio.Lock()
         self.ownership = FileLock(self.store.base_dir / "remote_access.lock", thread_local=False)
         self.task = None
+        self.metrics_address = None
         self.phase = "disabled"
         self.detail = ""
         self.nonce = secrets.token_urlsafe(24)
@@ -243,6 +268,7 @@ class RemoteAccess:
             env={**env, "TUNNEL_TOKEN": token},
             start_new_session=os.name == "posix",
         )
+        self.metrics_address = metrics
         try:
             async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
                 while child.returncode is None:
@@ -254,16 +280,12 @@ class RemoteAccess:
                         self.phase, self.detail = "connecting", "Waiting for connector readiness and the public hostname."
                     await asyncio.sleep(5)
         finally:
+            self.metrics_address = None
             child.stdin.close()
             await child.wait()
         self.detail = f"Connector exited ({child.returncode}). Retrying."
 
     async def _probe(self, client, metrics):
-        try:
-            local = await client.get(f"http://{metrics}/ready")
-            if local.status_code != 200:
-                return False
-            public = await client.get(f"https://{self.config['hostname']}{PROBE_PATH}")
-            return public.status_code == 200 and public.json() == {"instance": self.nonce}
-        except (httpx.RequestError, ValueError):
+        if await connector_readiness(client, metrics) != "Ready":
             return False
+        return await instance_probe(client, "https://" + self.config["hostname"], self.nonce) == "Verified"
