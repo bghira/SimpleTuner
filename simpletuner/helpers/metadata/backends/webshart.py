@@ -190,7 +190,13 @@ class WebshartMetadataBackend(MetadataBackend):
         if self.dataset_type not in {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.CONDITIONING, DatasetType.EVAL}:
             raise ValueError("WebshartMetadataBackend supports image, video, conditioning, and eval datasets only.")
 
-        if self.dataset_filter and self.dataset_filter.fraction_limits:
+        self._row_filter_kwargs = {}
+        if self.dataset_filter and self.dataset_filter.parquet_options:
+            filter_class = getattr(data_backend.webshart, "ParquetRowFilter", None)
+            if filter_class is None:
+                raise ImportError("Install a Webshart build with ParquetRowFilter to filter scores or captions.")
+            self._row_filter_kwargs["row_filter"] = filter_class(**self.dataset_filter.parquet_options)
+        if self.dataset_filter and (self.dataset_filter.fraction_limits or self._row_filter_kwargs):
             digest = sha256(json.dumps(self.dataset_filter.config, sort_keys=True).encode()).hexdigest()[:16]
             self.cache_file = self.cache_file.with_stem(f"{self.cache_file.stem}_filter_{digest}")
             self.metadata_file = self.metadata_file.with_stem(f"{self.metadata_file.stem}_filter_{digest}")
@@ -1433,6 +1439,7 @@ class WebshartMetadataBackend(MetadataBackend):
             shard_bucket_results = self.data_backend.list_shard_sample_aspect_buckets(
                 [shard_idx],
                 dataset_filter=self.dataset_filter,
+                **self._row_filter_kwargs,
                 **({"metadata_fields": fields} if fields is not None else {}),
             )
             if not shard_bucket_results:
@@ -1441,7 +1448,9 @@ class WebshartMetadataBackend(MetadataBackend):
             return [entry for entries in shard_bucket_data.get("buckets", {}).values() for entry in entries]
 
         entries = []
-        for sample in self.data_backend.list_samples_in_shard(shard_idx, dataset_filter=self.dataset_filter):
+        for sample in self.data_backend.list_samples_in_shard(
+            shard_idx, dataset_filter=self.dataset_filter, **self._row_filter_kwargs
+        ):
             sample_idx = int(sample["sample_idx"])
             filename = str(sample["filename"])
             if WebshartDataBackend.filename_suffix(filename).strip(".") not in video_file_extensions:
@@ -1585,7 +1594,7 @@ class WebshartMetadataBackend(MetadataBackend):
                         raise ImportError("Native Parquet sampling requires Webshart projected sample iteration.")
                     shard_entries = (
                         row
-                        for row in projection(shard_idx, metadata_fields=fields, batch_size=128)
+                        for row in projection(shard_idx, metadata_fields=fields, batch_size=128, **self._row_filter_kwargs)
                         if (row.get("width") or 0) > 0
                         and (row.get("height") or 0) > 0
                         and (

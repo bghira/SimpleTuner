@@ -9,7 +9,7 @@
             Maximum {{ color }} pixel fraction
             <input type="number" min="0" max="1" step="any" class="form-control form-control-sm webshart-max-{{ color }}"
                    :value="{{ storage_dataset }}.filter_func?.max_{{ color }}_fraction ?? ''"
-                   @change="setWebshartFractionLimit({{ storage_dataset }}, 'max_{{ color }}_fraction', $event.target)"
+                   @change="setWebshartFilter({{ storage_dataset }}, 'max_{{ color }}_fraction', $event.target.valueAsNumber)"
                    @input="markAsUnsaved()">
         </label>
         {% endfor %}
@@ -37,6 +37,17 @@
         <div class="form-text small">Optional. Each data rank visits shards in its own reproducible order.</div>
     </div>
     <div x-show="{{ storage_dataset }}.webshart.format === 'parquet'" class="mt-2">
+        <label class="form-label small">Maximum watermark probability
+            <input type="number" min="0" max="1" step="any" class="form-control form-control-sm webshart-max-watermark"
+                   :value="{{ storage_dataset }}.filter_func?.max_p_watermark ?? ''"
+                   @change="setWebshartFilter({{ storage_dataset }}, 'max_p_watermark', $event.target.valueAsNumber)">
+        </label>
+        <div class="form-text small">Setting a limit excludes rows with a missing or invalid p_watermark score.</div>
+        <label class="form-label small mt-2">Exclude captions containing (one phrase per line)
+            <textarea class="form-control form-control-sm webshart-caption-exclusions"
+                      :value="({{ storage_dataset }}.filter_func?.caption_exclude_substrings || []).join('\n')"
+                      @change="setWebshartFilter({{ storage_dataset }}, 'caption_exclude_substrings', $event.target.value.split('\n').map(s => s.trim()).filter(Boolean))"></textarea>
+        </label>
         <label class="form-label small">Capture Manifest</label>
         <input class="form-control form-control-sm webshart-manifest" x-model="{{ storage_dataset }}.webshart.manifest" @input="touchConnectionField({{ storage_dataset }})" placeholder="combined/dataset.json">
         <div class="form-text small">Optional descriptor relative to the dataset source. Captured image bytes are read directly from Parquet.</div>

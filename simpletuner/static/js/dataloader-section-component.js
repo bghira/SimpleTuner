@@ -1359,10 +1359,10 @@ function dataloaderSectionComponent() {
             trainer.markDatasetsDirty();
         }
     },
-    setWebshartFractionLimit(dataset, key, input) {
-        if (input.value !== '') {
+    setWebshartFilter(dataset, key, value) {
+        if (Array.isArray(value) ? value.length : Number.isFinite(value)) {
             dataset.filter_func ||= {};
-            dataset.filter_func[key] = input.valueAsNumber;
+            dataset.filter_func[key] = value;
         } else if (dataset.filter_func) {
             delete dataset.filter_func[key];
             if (!Object.keys(dataset.filter_func).length) delete dataset.filter_func;

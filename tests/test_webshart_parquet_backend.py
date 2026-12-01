@@ -59,6 +59,18 @@ class TestWebshartParquetBackend(unittest.TestCase):
         )
 
     def test_fraction_limits_select_physical_rows_in_projected_and_windowed_scans(self):
+        self._check_filter_membership({"max_white_fraction": 0.75})
+
+    def test_caption_and_watermark_filters_in_projected_and_windowed_scans(self):
+        import webshart
+
+        if not hasattr(webshart, "ParquetRowFilter"):
+            self.skipTest("Installed Webshart lacks ParquetRowFilter")
+        self.rows[0]["captions"] = "A STOCK photo"
+        self.rows[0]["p_watermark"] = self.rows[2]["p_watermark"] = 0.1
+        self._check_filter_membership({"max_p_watermark": 0.1, "caption_exclude_substrings": ["stock photo"]})
+
+    def _check_filter_membership(self, filters):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
         from simpletuner.helpers.metadata.preparation import TrainingPreparation
         from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
@@ -77,7 +89,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 "resolution_type": "pixel",
                 "caption_strategy": "webshart",
                 "webshart": {"format": "parquet", "manifest": "capture.json", "cache_dir": str(self.root / str(policy))},
-                "filter_func": {"max_white_fraction": 0.75},
+                "filter_func": filters,
             }
             if policy:
                 config["webshart"]["sampling_policy"] = policy

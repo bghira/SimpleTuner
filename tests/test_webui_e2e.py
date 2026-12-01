@@ -6248,6 +6248,11 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 EC.visibility_of_element_located((By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-manifest"))
             )
             manifest.send_keys("combined/dataset.json", Keys.TAB)
+            expanded = ".dataset-list-item-expanded "
+            driver.find_element(By.CSS_SELECTOR, expanded + ".webshart-max-watermark").send_keys("0.3", Keys.TAB)
+            driver.find_element(By.CSS_SELECTOR, expanded + ".webshart-caption-exclusions").send_keys(
+                "watermark", Keys.ENTER, "stock photo", Keys.TAB
+            )
             new_cache_paths = {
                 "metadata_cache_dir": "cache/shared-catalogue",
                 "shard_cache_dir": "cache/local-shards",
@@ -6288,6 +6293,10 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertEqual(persisted["webshart"]["shuffle_seed"], 0)
             self.assertEqual(persisted["webshart"]["manifest"], "combined/dataset.json")
             self.assertEqual(persisted["webshart"]["columns"], {"captions": "caption_text"})
+            self.assertEqual(
+                persisted["filter_func"],
+                {"max_p_watermark": 0.3, "caption_exclude_substrings": ["watermark", "stock photo"]},
+            )
             for key, value in expected_cache_options.items():
                 self.assertEqual(persisted["webshart"][key], value)
             self.assertEqual(persisted["aws_endpoint_url"], "https://storage.example")
@@ -6357,6 +6366,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertEqual(saved["webshart"]["sampling_order"], "shuffled")
             self.assertEqual(saved["webshart"]["shuffle_seed"], 0)
             self.assertNotIn("columns", saved["webshart"])
+            self.assertNotIn("filter_func", saved)
 
         self.for_each_browser("test_webshart_parquet_settings_edit_and_save", scenario)
 

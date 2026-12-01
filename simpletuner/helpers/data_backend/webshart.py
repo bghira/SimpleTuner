@@ -1265,6 +1265,7 @@ class WebshartDataBackend(BaseDataBackend):
         round_to: Optional[int] = 2,
         dataset_filter: Optional[DatasetFilter] = None,
         metadata_fields=None,
+        row_filter=None,
     ) -> list[dict]:
         if self.format == "parquet":
             results = self.loader.list_shard_sample_aspect_buckets(
@@ -1273,6 +1274,7 @@ class WebshartDataBackend(BaseDataBackend):
                 target_pixel_area=target_pixel_area,
                 target_resolution_multiple=target_resolution_multiple,
                 round_to=round_to,
+                **({"row_filter": row_filter} if row_filter is not None else {}),
                 **({"metadata_fields": metadata_fields} if metadata_fields is not None else {}),
             )
             if dataset_filter is not None and dataset_filter.path_active():
@@ -1308,9 +1310,12 @@ class WebshartDataBackend(BaseDataBackend):
         self,
         shard_idx: int,
         dataset_filter: Optional[DatasetFilter] = None,
+        row_filter=None,
     ) -> list[dict]:
         if self.format == "parquet":
-            samples = self.loader.list_samples_in_shard(shard_idx)
+            samples = self.loader.list_samples_in_shard(
+                shard_idx, **({"row_filter": row_filter} if row_filter is not None else {})
+            )
             return [entry for entry in samples if dataset_filter is None or dataset_filter.matches_path(entry["filename"])]
         if dataset_filter is not None and dataset_filter.path_active():
             if not hasattr(self.loader, "list_samples_in_shard_filtered"):

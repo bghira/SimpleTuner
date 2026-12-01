@@ -167,6 +167,12 @@ class MetadataBackend:
         self._runtime_args = runtime_args
         self.dataset_config = self.active_dataset_config
         self.dataset_filter = build_dataset_filter(self.dataset_config)
+        if (
+            self.dataset_filter
+            and self.dataset_filter.parquet_options
+            and (data_backend.type != "webshart" or data_backend.format != "parquet")
+        ):
+            raise ValueError("max_p_watermark and caption_exclude_substrings require a Webshart Parquet dataset.")
         dataset_type_value = self.dataset_config.get("dataset_type")
         try:
             self.dataset_type = ensure_dataset_type(dataset_type_value, default=DatasetType.IMAGE)
