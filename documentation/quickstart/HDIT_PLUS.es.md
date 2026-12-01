@@ -26,6 +26,8 @@ Para editar primero `config.json` y `multidatabackend.json`, ejecuta `simpletune
 
 El ejemplo usa muestreo secuencial por shard y codifica texto en línea. Con un límite de pasos, los datasets compatibles preparan metadatos por ventanas. Activa dos bucles, iREPA y EMA. Valida cada 1.000 pasos y guarda cada 10.000. Para probar XM, configura `xm_enabled: true`, `xm_training_target: "noise"` y `xm_candidate_count: 2`, y ajusta el lote al coste adicional. Reserva 576 GiB de caché de shards por host y ajusta ese límite según tus shards. Solo LAION Aesthetics usa recorte cuadrado centrado.
 
+Con `dataloader_prefetch` activado, HDiT+ prepara los píxeles RGB sin recorte en un hilo de CPU mientras el acelerador codifica los textos. Esto se aplica a conjuntos de imágenes que codifican los textos en cada lote y no usan imágenes de condicionamiento.
+
 ## Datasets
 
 Las imágenes y los índices Webshart del ejemplo son públicos en Hugging Face. Consulta las condiciones de cada fuente.

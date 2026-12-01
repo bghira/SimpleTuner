@@ -4,6 +4,7 @@ import logging
 import os
 import queue
 import threading
+from contextvars import copy_context
 from functools import partial
 from typing import Any, Dict, Optional
 
@@ -74,7 +75,7 @@ class BatchFetcher:
             )
 
     def start_fetching(self) -> threading.Thread:
-        thread = threading.Thread(target=self.fetch_responses)
+        thread = threading.Thread(target=copy_context().run, args=(self.fetch_responses,))
         self._thread = thread
         thread.start()
         return thread

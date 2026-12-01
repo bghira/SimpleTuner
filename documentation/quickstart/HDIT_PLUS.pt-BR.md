@@ -26,6 +26,8 @@ Use `simpletuner examples copy hdit_plus/256px/default/public-webshart-full --de
 
 A receita usa amostragem sequencial por shard e computa os embeddings de texto durante o treinamento. Os datasets compatíveis preparam metadados por janelas, com duração definida em passos. Ela usa dois loops, iREPA e EMA, valida a cada 1.000 passos e salva checkpoints a cada 10.000. Para testar XM, use `xm_enabled: true`, `xm_training_target: "noise"` e `xm_candidate_count: 2`, ajustando o lote ao custo extra. O cache de shards dispõe de 576 GiB por host no exemplo. Ajuste o espaço de acordo com os shards. Só o LAION Aesthetics usa recorte quadrado central.
 
+Com `dataloader_prefetch` ativado, o HDiT+ prepara os pixels RGB sem recorte em uma thread da CPU enquanto o acelerador codifica as legendas. Isso se aplica a conjuntos de imagens que codificam as legendas a cada lote e não usam imagens de condicionamento.
+
 ## Datasets
 
 As imagens e os índices Webshart do exemplo são públicos no Hugging Face. Confira os termos de cada fonte.

@@ -26,6 +26,8 @@ Use `simpletuner examples copy hdit_plus/256px/default/public-webshart-full --de
 
 The public recipe uses sequential shard-local sampling, online text encoding, and a step budget so eligible datasets prepare metadata window by window. It uses two coarse loops, iREPA, EMA, validation every 1,000 steps, and checkpoints every 10,000 steps. XM is optional. To try it, set `xm_enabled: true`, `xm_training_target: "noise"`, and `xm_candidate_count: 2` and adjust the batch size for the extra work. The configured shard budgets total 576 GiB per host. Place the cache directories on local SSD or NVMe and tune budgets from actual shard sizes. The example center crops only LAION Aesthetics to limit how many shards a batch touches.
 
+With `dataloader_prefetch` enabled, HDiT+ prepares uncropped RGB pixels on a CPU thread while the accelerator encodes captions. This applies to image datasets with encode-only text embeddings and no conditioning images.
+
 ## Datasets
 
 The example's standalone datasets have public image bytes and matching Webshart metadata on Hugging Face. Check the upstream dataset terms for your use.

@@ -2,7 +2,10 @@ import concurrent.futures
 import logging
 import os
 from collections import Counter, defaultdict
+from contextlib import nullcontext
+from contextvars import copy_context
 from copy import copy
+from functools import partial
 from itertools import repeat
 from os import environ
 
@@ -14,6 +17,7 @@ from simpletuner.helpers.data_backend.dataset_runtime import text_embed_request
 from simpletuner.helpers.image_manipulation.training_sample import TrainingSample
 from simpletuner.helpers.metadata.preparation import DatasetViewChangedError
 from simpletuner.helpers.models.common import TextEmbedCacheKey
+from simpletuner.helpers.training.dynamo import prefetch_encoding_context
 from simpletuner.helpers.training.multi_process import _get_rank, rank_info
 from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.utils.pathing import normalize_data_path
@@ -599,11 +603,32 @@ def collate_fn(batch, *, dataset=None):
     inputs = {}
     if "decoded_training_image" in examples[0]:
         inputs["decoded_images"] = {record["image_path"]: record.pop("decoded_training_image") for record in examples}
-    batch_data = compute_latents(
-        filepaths, batch_backend_id, model, vae_cache=dataset.vae_cache, dataset=dataset, view=view, **inputs
+    prepare_latents = partial(
+        compute_latents,
+        filepaths,
+        batch_backend_id,
+        model,
+        vae_cache=dataset.vae_cache,
+        dataset=dataset,
+        view=view,
+        **inputs,
     )
+    text_embed_cache = dataset.text_embed_cache if uses_text_embeddings_cache else None
+    overlap_pixels = (
+        getattr(model, "SUPPORTS_PARALLEL_PIXEL_PREPARATION", False) is True
+        and getattr(StateTracker.get_args(), "dataloader_prefetch", False)
+        and dataset_type == "image"
+        and not source_config.get("crop", False)
+        and not conditioning_examples
+        and not references
+        and not model.requires_text_embed_image_context()
+        and text_embed_cache is not None
+        and not text_embed_cache.disabled
+        and text_embed_cache.text_cache_encode_only
+    )
+    batch_data = None if overlap_pixels else prepare_latents()
     latent_metadata = None
-    if isinstance(batch_data[0], dict):
+    if batch_data is not None and isinstance(batch_data[0], dict):
         latent_metadata = []
         for idx, entry in enumerate(batch_data):
             metadata_entry = {k: v for k, v in entry.items() if k != "latents"}
@@ -978,7 +1003,6 @@ def collate_fn(batch, *, dataset=None):
         # Use training captions (default behavior)
         captions = [example["instance_prompt_text"] for example in examples]
         debug_log(f"Pull cached text embeds. Using training set captions: {captions}")
-    text_embed_cache = dataset.text_embed_cache if uses_text_embeddings_cache else None
     prompt_requests = []
     unconditional_prompt_requests = []
     load_unconditional_embeddings = "unconditional_text_embeddings" in _distillation_training_batch_requirements()
@@ -1023,7 +1047,7 @@ def collate_fn(batch, *, dataset=None):
                     prompt_metadata.update(
                         metadata_builder(
                             example=example,
-                            latent=latent_batch[idx],
+                            latent=None if overlap_pixels else latent_batch[idx],
                             prompt=prompt,
                             data_backend_id=example_backend_id,
                             dataset_relative_path=normalized_identifier,
@@ -1065,15 +1089,20 @@ def collate_fn(batch, *, dataset=None):
                 )
 
     if text_embed_cache is not None and not text_embed_cache.disabled:
-        all_text_encoder_outputs = compute_prompt_embeddings(prompt_requests, text_embed_cache, StateTracker.get_model())
-        if unconditional_prompt_requests:
-            unconditional_text_encoder_outputs = compute_prompt_embeddings(
-                unconditional_prompt_requests,
-                text_embed_cache,
-                StateTracker.get_model(),
+        # Keep the encoders on the collation thread and its active accelerator stream.
+        with (
+            prefetch_encoding_context(),
+            concurrent.futures.ThreadPoolExecutor(max_workers=1) if overlap_pixels else nullcontext() as worker,
+        ):
+            pixels = worker.submit(copy_context().run, prepare_latents) if worker is not None else None
+            all_text_encoder_outputs = compute_prompt_embeddings(prompt_requests, text_embed_cache, model)
+            unconditional_text_encoder_outputs = (
+                compute_prompt_embeddings(unconditional_prompt_requests, text_embed_cache, model)
+                if unconditional_prompt_requests
+                else {}
             )
-        else:
-            unconditional_text_encoder_outputs = {}
+            if pixels is not None:
+                latent_batch = pixels.result()
     else:
         all_text_encoder_outputs = {}
         unconditional_text_encoder_outputs = {}

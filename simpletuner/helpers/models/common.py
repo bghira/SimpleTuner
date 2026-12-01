@@ -500,6 +500,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
     VALIDATION_USE_AUTOCAST = True
     # RGB callback tensor name for each pipeline that denoises directly in pixel space.
     PIXEL_PREVIEW_INPUTS = {}
+    # CPU pixel preparation can overlap caption encoding when prompt metadata is independent of pixels.
+    SUPPORTS_PARALLEL_PIXEL_PREPARATION = False
     AUTO_LORA_FORMAT_DETECTION = False
     SUPPORTS_MUON_CLIP = False
     DDP_FIND_UNUSED_PARAMETERS = False

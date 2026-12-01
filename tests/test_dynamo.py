@@ -63,6 +63,41 @@ class DynamoCudagraphWorkaroundTests(unittest.TestCase):
                 start_encoding.set()
             torch.testing.assert_close(encoding.result(timeout=10), expected)
 
+    def test_prefetched_caption_forward_waits_for_dynamo_and_lazy_backward(self):
+        from torch._dynamo.callback import CallbackTrigger, callback_handler
+
+        from simpletuner.helpers.data_backend.runtime.batch_fetcher import BatchFetcher
+        from simpletuner.helpers.training.dynamo import dynamo_config_context, prefetch_encoding_context
+
+        config = SimpleNamespace(model_family="hdit_plus", dynamo_backend="eager", dataloader_prefetch=True)
+        callbacks_before = (list(callback_handler.start_callbacks), list(callback_handler.end_callbacks))
+        encoder = torch.nn.Linear(2, 2)
+        x = torch.ones(1, 2)
+        expected = encoder(x)
+        with dynamo_config_context(config), dynamo_config_context(config):
+            for trigger in (CallbackTrigger.DYNAMO, CallbackTrigger.LAZY_BACKWARD):
+                with self.subTest(trigger=trigger):
+                    fetcher = BatchFetcher(0)
+                    attempting, completed = Event(), Event()
+                    outputs = []
+
+                    def fetch():
+                        guard = prefetch_encoding_context()
+                        attempting.set()
+                        with guard:
+                            outputs.append(encoder(x))
+                        completed.set()
+
+                    with patch.object(fetcher, "fetch_responses", fetch):
+                        with callback_handler.install_callbacks(trigger, "0/0"):
+                            thread = fetcher.start_fetching()
+                            self.assertTrue(attempting.wait(timeout=5))
+                            self.assertFalse(completed.wait(timeout=0.1))
+                        thread.join(timeout=5)
+                    self.assertTrue(completed.is_set())
+                    torch.testing.assert_close(outputs[0], expected)
+        self.assertEqual((callback_handler.start_callbacks, callback_handler.end_callbacks), callbacks_before)
+
     def test_distillation_compile_cache_budget_is_scoped_and_preserves_larger_limits(self):
         from simpletuner.helpers.training.dynamo import dynamo_config_context
 
