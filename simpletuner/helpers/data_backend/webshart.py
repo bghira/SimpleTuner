@@ -954,6 +954,8 @@ class WebshartDataBackend(BaseDataBackend):
             groups.setdefault(ref.shard_idx, []).append((position, ref))
         result = [None] * len(paths)
         fields = self.caption_fields()
+        if self.metadata and self.caption_key is None:
+            fields.add("caption_present")
         for shard_idx, selected in groups.items():
             rows = self.dataset.read_metadata_rows(shard_idx, [ref.sample_idx for _, ref in selected], fields=fields)
             for (position, ref), row in zip(selected, rows, strict=True):
@@ -962,7 +964,12 @@ class WebshartDataBackend(BaseDataBackend):
                 suffix = ".jxl" if row.get("stored_format") == "jxl" else ".jpg"
                 if self.filename_suffix(ref.filename) == suffix:
                     row.update(sample_idx=ref.sample_idx, shard_idx=shard_idx, filename=ref.filename)
-                    result[position] = self._caption_from_metadata(row)
+                    caption = self._caption_from_metadata(row)
+                    if row.get("caption_present") is True and not caption:
+                        raise ValueError(
+                            f"Webshart metadata marks {ref.filename} as captioned but its configured caption column is empty."
+                        )
+                    result[position] = caption
         return result
 
     def _caption_from_metadata(self, metadata):

@@ -107,6 +107,105 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 with runtime.metadata_backend.open_preparation_view() as view:
                     self.assertEqual([runtime.data_backend.parse_sample_id(ref).sample_idx for ref in view], [2])
 
+    def test_caption_presence_companion_projects_only_unmarked_rows_until_consumption(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.metadata.preparation import TrainingPreparation
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        rows = [
+            {**self.rows[0], "captions": text, "alternate": alt}
+            for text, alt in (("zero", ""), ("hidden", "one"), ("two", "two"), ("filtered", "three"), ("bad", "four"))
+        ]
+        rows[4]["url_status"] = "http_error"
+        source = self.source / "part.parquet"
+        pq.write_table(pa.Table.from_pylist(rows), source, row_group_size=2)
+        companion = self.root / "index"
+        companion.mkdir()
+        hints = companion / "metadata.json"
+        hints.write_text(
+            json.dumps(
+                [
+                    {"source_row": index, "caption_present": present}
+                    for index, present in ((0, True), (1, False), (2, None), (3, True), (4, True))
+                ]
+            )
+        )
+        (companion / "webshart-parquet.json").write_text(
+            json.dumps(
+                {
+                    "format": "webshart-parquet",
+                    "version": 1,
+                    "metadata_mode": "overlay",
+                    "shards": [
+                        {
+                            "path": source.name,
+                            "size": source.stat().st_size,
+                            "num_rows": len(rows),
+                            "metadata_path": hints.name,
+                            "metadata_sha256": sha256(hints.read_bytes()).hexdigest(),
+                        }
+                    ],
+                }
+            )
+        )
+        for selector, exclusions, expected in [
+            (None, [], {0, 2, 3}),
+            (None, ["filtered"], {0, 2}),
+            ("alternate", [], {1, 2, 3}),
+        ]:
+            config = {
+                "id": "presence",
+                "type": "webshart",
+                "source": str(self.source),
+                "metadata": str(companion),
+                "resolution": 64,
+                "resolution_type": "pixel",
+                "caption_strategy": "webshart",
+                "webshart": {"format": "parquet", "sampling_policy": "shard_local", "caption_key": selector},
+            }
+            if exclusions:
+                config["filter_func"] = {"caption_exclude_substrings": exclusions}
+            args = _CacheArgsNamespace({"output_dir": str(self.root), "seed": 3, "max_train_steps": 10})
+            with (
+                self.subTest(selector=selector, exclusions=exclusions),
+                closing(DatasetRuntime.from_config(config, args, _CacheAcceleratorStub(device="cpu"))) as runtime,
+            ):
+                self.assertTrue(
+                    runtime.prepare_for_training(
+                        TrainingPreparation(online_text=True, ondemand_latents=True, requires_complete_view=False)
+                    )
+                )
+                backend = runtime.data_backend
+                metadata = runtime.metadata_backend
+                with (
+                    patch.object(backend.dataset, "read_metadata_rows", wraps=backend.dataset.read_metadata_rows) as reads,
+                    closing(runtime.open_epoch(metadata.epoch_spec(1, 1))) as cursor,
+                ):
+                    refs = [ref for _, batch in iter(cursor.next_batch, None) for ref in batch]
+                    by_row = {backend.parse_sample_id(ref).sample_idx: ref for ref in refs}
+                    self.assertEqual(set(by_row), expected)
+                    if selector is None and not exclusions:
+                        text_reads = [
+                            list(call.args[1]) for call in reads.call_args_list if "captions" in call.kwargs["fields"]
+                        ]
+                        self.assertEqual(text_reads, [[2]])
+                        self.assertEqual(
+                            runtime.resolve_captions([by_row[2], by_row[0], by_row[0]]), ["two", "zero", "zero"]
+                        )
+                    elif selector:
+                        self.assertEqual(runtime.resolve_captions([by_row[1], by_row[2]]), ["one", "two"])
+
+                runtime.prepare_view()
+                with metadata.open_preparation_view() as view:
+                    self.assertEqual({backend.parse_sample_id(ref).sample_idx for ref in view}, expected)
+
+    def test_caption_presence_cannot_substitute_for_missing_text_in_a_training_batch(self):
+        self.backend.metadata = "companion"
+        ref = self.backend.sample_id(0, 0, "part.parquet/000000000000.jpg")
+        with patch.object(self.backend.dataset, "read_metadata_rows", return_value=[{"caption_present": True}]):
+            with self.assertRaisesRegex(ValueError, "caption column is empty"):
+                self.backend.read_caption_batch([ref])
+
     def test_seeded_shards_keep_rank_rows_disjoint_and_resume_in_prefetch_order(self):
         from webshart.parquet import _shuffled_shard_order
 
