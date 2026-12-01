@@ -17,6 +17,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | **Flux.1** | 12B | [BFL Non-Commercial](https://bfl.ai/legal/non-commercial-license-terms) / [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | 条件付き<sup>3</sup> | [Flux.1 ガイド](FLUX.md) |
 | **Flux.2** | 32B | [BFL Non-Commercial](https://bfl.ai/legal/non-commercial-license-terms) / [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | 条件付き<sup>4</sup> | [Flux.2 ガイド](FLUX2.md) |
 | **FLUX.3 Image Klein** | 5.6B | [FLUX [Kom]munity](https://huggingface.co/black-forest-labs/flux-3-image-klein-base/blob/main/LICENSE) | ライセンス条件あり | [FLUX.3 Image Klein](FLUX3_IMAGE.ja.md) |
+| **HDiT+** | 141M (`256px`) | Hub の条件を参照 | モデルカードを参照 | [HDiT+](HDIT_PLUS.ja.md) |
 | **MOSS-Image** | 5B | [Apache-2.0](https://huggingface.co/OpenMOSS-Team/MOSS-Image-Base/blob/main/LICENSE) | はい | [MOSS-Image](MOSS_IMAGE.ja.md) |
 | **Flux Kontext** | 12B | [BFL Non-Commercial](https://bfl.ai/legal/non-commercial-license-terms) | いいえ<sup>5</sup> | [Kontext ガイド](FLUX_KONTEXT.md) |
 | **Chroma** | 8.9B | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | はい | [Chroma ガイド](CHROMA.md) |
