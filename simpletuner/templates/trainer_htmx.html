@@ -3278,6 +3278,11 @@ function trainerComponent() {
                     } else {
                         delete webshart.shuffle_seed;
                     }
+                    for (const key of ['revision', 'metadata_revision']) {
+                        const value = this._coerceString(options[key]);
+                        if (format === 'parquet' && value) webshart[key] = value;
+                        else delete webshart[key];
+                    }
                     delete webshart.manifest;
                     delete webshart.columns;
                     if (format === 'parquet') {

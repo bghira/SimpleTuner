@@ -465,6 +465,8 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
         webshart_output = {}
         for field in (
             "format",
+            "revision",
+            "metadata_revision",
             "manifest",
             "columns",
             "cache_dir",
@@ -2825,7 +2827,7 @@ class FactoryRegistry:
                     target_backend.format == "parquet"
                     and all(
                         getattr(source.data_backend, key) == getattr(target_backend, key)
-                        for key in ("source", "metadata", "subfolder", "manifest")
+                        for key in ("source", "metadata", "subfolder", "manifest", "revision", "metadata_revision")
                     )
                 ):
                     revision = source.describe().view_revision
@@ -3949,7 +3951,7 @@ class FactoryRegistry:
                     and not (ref.get("disabled") or ref.get("disable"))
                     and options.get("format") == "parquet"
                     and ref.get("source_dataset_id", runtime.id) == runtime.id
-                    and options.get("manifest") == webshart.get("manifest")
+                    and all(options.get(key) == webshart.get(key) for key in ("manifest", "revision", "metadata_revision"))
                     and all(
                         ref.get(key, options.get(key)) == backend.get(key, webshart.get(key))
                         for key in ("source", "metadata", "subfolder")

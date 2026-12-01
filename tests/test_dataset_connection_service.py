@@ -25,6 +25,28 @@ class DatasetConnectionServiceTestCase(unittest.TestCase):
         csv_path.write_text(content, encoding="utf-8")
         return csv_path
 
+    @patch("huggingface_hub.HfApi")
+    @patch("webshart.parquet._Repository")
+    def test_webshart_uses_pinned_companion_source_for_hub_probe(self, repository, hub):
+        metadata_commit, source_commit = "b" * 40, "a" * 40
+        repository.return_value.read_json.return_value = {
+            "format": "webshart-parquet",
+            "version": 1,
+            "source": {"repo_id": "sample/data", "revision": source_commit},
+        }
+        config = dict(
+            type="webshart",
+            source="sample/data",
+            metadata="sample/index",
+            webshart={"format": "parquet", "metadata_revision": metadata_commit},
+        )
+        self.assertEqual(self.service.test_connection(config)["status"], "ok")
+        self.assertEqual(repository.call_args.kwargs["revision"], metadata_commit)
+        self.assertEqual(hub.return_value.dataset_info.call_args.kwargs["revision"], source_commit)
+        config["webshart"]["revision"] = "c" * 40
+        with self.assertRaises(DatasetConnectionError):
+            self.service.test_connection(config)
+
     def test_csv_connection_success(self) -> None:
         csv_path = self._write_csv("data.csv", "url,caption\nfoo,bar\n")
 

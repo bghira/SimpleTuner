@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -78,6 +79,52 @@ def _webshart_storage_options(config: ImageBackendConfig) -> dict:
     }
 
 
+def _revision_options(source, metadata, format, revision, metadata_revision):
+    pins = {}
+    for key, value, repository in (("revision", revision, source), ("metadata_revision", metadata_revision, metadata)):
+        if value is None:
+            continue
+        if format != "parquet" or not repository or Path(repository).is_dir() or str(repository).startswith("s3://"):
+            raise ValueError(f"webshart.{key} requires a Hugging Face Parquet repository.")
+        _webshart_hub_repo(str(repository))
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+            raise ValueError(f"webshart.{key} requires a full Hub commit SHA.")
+        pins[key] = value
+    return pins
+
+
+def _browse_revision(config, token):
+    source, metadata = config.webshart_source, config.webshart_metadata
+    opts = config.webshart or {}
+    pins = _revision_options(
+        source, metadata, opts.get("format", "tar"), opts.get("revision"), opts.get("metadata_revision")
+    )
+    if not pins or not metadata:
+        return pins
+    from webshart.parquet import MANIFEST, _Repository
+
+    # The viewer reads source shards directly. Use the same source commit as the indexed trainer.
+    repo = _Repository(metadata, token, revision=pins.get("metadata_revision"))
+    manifest = repo.read_json(MANIFEST)
+    if manifest.get("format") != "webshart-parquet" or manifest.get("version") != 1:
+        raise ValueError("Unsupported Webshart Parquet metadata manifest.")
+    pinned = manifest.get("source", {})
+    if source.startswith("s3://"):
+        if pinned.get("uri") != source.rstrip("/"):
+            raise ValueError("The Parquet metadata manifest belongs to a different S3 source.")
+    elif not Path(source).is_dir():
+        commit = pinned.get("revision")
+        if (
+            pinned.get("repo_id") != _webshart_hub_repo(source)
+            or not isinstance(commit, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", commit)
+            or pins.get("revision", commit) != commit
+        ):
+            raise ValueError("The Parquet metadata manifest does not match the selected source revision.")
+        return {"revision": commit}
+    return {"revision": pins["revision"]} if "revision" in pins else {}
+
+
 def iter_webshart_shards(config: ImageBackendConfig, *, token_names=()) -> Iterator[SourceShard]:
     """Read source catalogue entries without opening shards or preparing sample metadata."""
     source = config.webshart_source
@@ -88,6 +135,8 @@ def iter_webshart_shards(config: ImageBackendConfig, *, token_names=()) -> Itera
     format = settings.get("format", "tar")
     if format not in {"tar", "parquet"}:
         raise ValueError("WebShart format must be Tar or Parquet.")
+    token = native_token(token_names, config.webshart_hf_token)
+    revision = _browse_revision(config, token)
     suffix = f".{format}"
     subfolder = (config.webshart_subfolder or "").rstrip("/")
     folder = PurePosixPath(subfolder)
@@ -104,7 +153,7 @@ def iter_webshart_shards(config: ImageBackendConfig, *, token_names=()) -> Itera
         options = _webshart_storage_options(config)
         options = {key: value for key, value in options.items() if value is not None}
         storage = resolve_s3_options(options) if source.startswith("s3://") else None
-        repo = _Repository(source, native_token(token_names, config.webshart_hf_token), s3_options=storage)
+        repo = _Repository(source, token, s3_options=storage, **revision)
         if manifest:
             try:
                 path = repo.capture_manifest_path(manifest)
@@ -139,7 +188,7 @@ def iter_webshart_shards(config: ImageBackendConfig, *, token_names=()) -> Itera
     hub = HfApi(token=sdk_token(token_names, config.webshart_hf_token))
     try:
         for entry in hub.list_repo_tree(
-            _webshart_hub_repo(source), path_in_repo=subfolder or None, recursive=True, repo_type="dataset"
+            _webshart_hub_repo(source), path_in_repo=subfolder or None, recursive=True, repo_type="dataset", **revision
         ):
             if isinstance(entry, RepoFile) and entry.path.endswith(suffix):
                 yield SourceShard(entry.path, entry.size)
@@ -166,7 +215,7 @@ def read_webshart_shard(
     storage = None
     if source.startswith("s3://"):
         storage = resolve_s3_options({k: v for k, v in _webshart_storage_options(config).items() if v is not None})
-    repo = _Repository(source, token, s3_options=storage)
+    repo = _Repository(source, token, s3_options=storage, **_browse_revision(config, token))
     reader = _ParquetFile(repo.location(shard.path), size=shard.size_bytes, s3=repo.s3, hf_token=repo.token)
     info = reader.info()
     total = info["num_rows"]
@@ -257,6 +306,7 @@ def test_webshart_connection(config: ImageBackendConfig, *, token_names=()) -> d
     format = options.get("format", "tar")
     if format not in {"tar", "parquet"}:
         raise ValueError("WebShart format must be Tar or Parquet.")
+    revision = _browse_revision(config, native_token(token_names, config.webshart_hf_token))
     manifest = options.get("manifest")
     if manifest:
         if format != "parquet":
@@ -285,12 +335,12 @@ def test_webshart_connection(config: ImageBackendConfig, *, token_names=()) -> d
     hub = HfApi(token=sdk_token(token_names, config.webshart_hf_token))
     try:
         if manifest:
-            if not hub.file_exists(repo, manifest, repo_type="dataset"):
+            if not hub.file_exists(repo, manifest, repo_type="dataset", **revision):
                 raise ValueError("The WebShart capture manifest was not found on Hugging Face.")
         elif config.webshart_subfolder:
-            next(iter(hub.list_repo_tree(repo, config.webshart_subfolder, repo_type="dataset")), None)
+            next(iter(hub.list_repo_tree(repo, config.webshart_subfolder, repo_type="dataset", **revision)), None)
         else:
-            hub.dataset_info(repo, expand=["id"], timeout=10)
+            hub.dataset_info(repo, expand=["id"], timeout=10, **revision)
     except (HfHubHTTPError, RequestError, requests.RequestException, HFValidationError) as exc:
         raise ValueError(
             "Unable to access the WebShart source on Hugging Face. Check the repository, path and token."
@@ -370,6 +420,8 @@ class WebshartDataBackend(BaseDataBackend):
         shuffle_seed: Optional[int] = None,
         repacked_cache_gb: float = 0,
         hf_dataset_token_names=(),
+        revision: str | None = None,
+        metadata_revision: str | None = None,
     ):
         if not source:
             raise ValueError("source is required for Webshart data backends.")
@@ -403,6 +455,8 @@ class WebshartDataBackend(BaseDataBackend):
         self.type = "webshart"
         self.source = str(source)
         self.metadata = str(metadata) if metadata else None
+        self.revision, self.metadata_revision = revision, metadata_revision
+        pins = _revision_options(self.source, self.metadata, format, revision, metadata_revision)
         self.hf_dataset_token_names = tuple(hf_dataset_token_names)
         self._configured_hf_token = hf_token
         self.hf_token = sdk_token(self.hf_dataset_token_names, hf_token)
@@ -455,6 +509,7 @@ class WebshartDataBackend(BaseDataBackend):
             discovery = {
                 "format": "parquet",
                 "manifest": self.manifest,
+                **pins,
                 "metadata_cache_size": 1 if cache_remote_shards else self._shard_metadata_cache_limit,
             }
             if (
@@ -1147,6 +1202,8 @@ class WebshartDataBackend(BaseDataBackend):
             "id": self.id,
             "source": self.source,
             "format": self.format,
+            "revision": self.revision,
+            "metadata_revision": self.metadata_revision,
             "dataset_fingerprint": self.dataset.fingerprint if self.format == "parquet" else None,
             "manifest": self.manifest,
             "shuffle_seed": self.shuffle_seed,
@@ -1181,6 +1238,8 @@ class WebshartDataBackend(BaseDataBackend):
             source=representation["source"],
             format=representation.get("format", "tar"),
             manifest=representation.get("manifest"),
+            revision=representation.get("revision"),
+            metadata_revision=representation.get("metadata_revision"),
             shuffle_seed=representation.get("shuffle_seed"),
             columns=representation.get("columns"),
             aws_region_name=representation.get("aws_region_name"),

@@ -958,6 +958,18 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "advanced": True,
                 },
                 {
+                    "id": "webshart.revision",
+                    "label": "Hub source revision",
+                    "type": "text",
+                    "advanced": True,
+                },
+                {
+                    "id": "webshart.metadata_revision",
+                    "label": "Hub metadata revision",
+                    "type": "text",
+                    "advanced": True,
+                },
+                {
                     "id": "webshart.manifest",
                     "label": "capture manifest",
                     "description": "optional source-relative image capture descriptor, such as combined/dataset.json",
