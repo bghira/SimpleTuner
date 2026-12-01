@@ -418,6 +418,23 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
             Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("all")
             self.assertCountEqual(messages(), [complete, "\n".join(rank7), warning])
 
+            # Reopening the dock can start inside a traceback, with no earlier heartbeat in memory.
+            Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("error")
+            for first_visible_line in (1, 4):
+                with self.subTest(first_visible_line=first_visible_line):
+                    trailing_logs = [
+                        f"[INFO] Worker exit log {index}" for index in range(50 + first_visible_line - len(rank11))
+                    ]
+                    report_log(rank11 + trailing_logs)
+                    driver.refresh()
+                    clipped_trace = "\n".join(rank11[first_visible_line:])
+                    wait.until(lambda _: any(rank11[-1] in message for message in messages()))
+                    self.assertEqual(messages(), [clipped_trace])
+
+                    worker_rows = driver.find_elements(By.CSS_SELECTOR, f'#eventList [data-worker-id="worker-{job_id}"]')
+                    self.assertEqual(len(worker_rows), len(trailing_logs) + 1)
+            Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("all")
+
         self.for_each_browser("training_events_worker_traceback", scenario)
 
 
