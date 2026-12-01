@@ -1447,6 +1447,7 @@ Los datasets Webshart cargan shards tar estilo WebDataset mediante el paquete `w
 
 - `source` es obligatorio y apunta a una fuente que Webshart pueda descubrir.
 - `metadata` es opcional y puede apuntar a metadatos separados con captions. Para repositorios Hugging Face de metadata como `webshart/conceptual-captions-12m-webdataset-metadata`, pasa el repo id; Webshart sigue el layout de subcarpetas del source, como `data/`.
+- Para TAR indexados, configura `metadata` con un catálogo JSON local o una URI fijada como `hf://datasets/org/catalogues@<commit>/catalogue.json`. El entrenamiento, las vistas previas y las pruebas de conexión usan las revisiones publicadas de los datos y del índice. Requiere Webshart con soporte para catálogos TAR.
 - `metadata_backend` debe ser `webshart`; `caption_strategy` debe ser `webshart` o `instanceprompt`.
 - `webshart.cache_dir` almacena la metadata de SimpleTuner y las caches de Webshart. `shard_cache_gb` y `parallel_downloads` se pasan a la cache de shards de Webshart; define `shard_cache_gb` como `0` para desactivar la cache de shards completos y mantener lecturas por rango indexadas.
 - Para Parquet en el Hub, usa `webshart.revision` para el commit de origen y `webshart.metadata_revision` para el commit del índice. Ambos aceptan un SHA completo de 40 caracteres. Si el índice fija el origen, puedes omitir la revisión de origen o indicar la misma.

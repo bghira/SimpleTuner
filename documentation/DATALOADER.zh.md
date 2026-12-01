@@ -1444,6 +1444,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 
 - `source` 必填，指向 Webshart 可 discover 的 dataset source。
 - `metadata` 可选，可指向包含 captions 的独立 metadata location。对于 `webshart/conceptual-captions-12m-webdataset-metadata` 这样的 Hugging Face metadata repo，传 repo id 即可；Webshart 会跟随 source shard 的 `data/` 等子目录布局。
+- 对于已索引的 TAR，可将 `metadata` 设为本地目录清单 JSON 文件或固定提交的 URI，例如 `hf://datasets/org/catalogues@<commit>/catalogue.json`。训练、分片预览和连接检查均使用清单中的数据和索引版本。需要支持 TAR 目录清单的 Webshart。
 - `metadata_backend` 必须为 `webshart`；`caption_strategy` 应为 `webshart` 或 `instanceprompt`。
 - `webshart.cache_dir` 存储 SimpleTuner metadata 与 Webshart caches。`shard_cache_gb` 和 `parallel_downloads` 会传给 Webshart 的 shard cache；将 `shard_cache_gb` 设为 `0` 可禁用整 shard cache，并保留基于索引的 range reads。
 - 使用 Hub 上的 Parquet 时，可用 `webshart.revision` 指定数据源提交，用 `webshart.metadata_revision` 指定配套索引提交。两者均使用完整的 40 位 SHA。如果索引已固定数据源提交，可省略数据源版本；如填写则必须一致。
