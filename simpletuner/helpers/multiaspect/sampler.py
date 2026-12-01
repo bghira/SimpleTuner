@@ -1206,7 +1206,7 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             else:
                 count = self.epoch_provider.scheduled_batches(spec)
             if count is None:
-                return self.metadata_backend.runtime_args.max_train_steps * spec.accumulation
+                return self.epoch_provider.deferred_batch_budget(spec)
             return count
         batches_per_pass = sum(
             (len(indices) + self.batch_size - 1) // self.batch_size

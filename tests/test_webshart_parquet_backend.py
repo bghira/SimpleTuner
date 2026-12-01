@@ -655,6 +655,77 @@ class TestWebshartParquetBackend(unittest.TestCase):
         self.assertTrue(samples[0].isdisjoint(samples[1]))
         self.assertEqual([len(s) for s in samples], [2, 4])
 
+    def test_strict_epochs_budget_manifest_rows_and_stop_at_filtered_exhaustion(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.metadata.preparation import TrainingPreparation
+        from simpletuner.helpers.multiaspect.sampler import MultiAspectSampler
+        from simpletuner.helpers.training.trainer import Trainer
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        rows = [self.rows[0], self.rows[1], self.rows[2], self.rows[1]]
+        for index in range(3):
+            pq.write_table(pa.Table.from_pylist(rows), self.source / f"{index}.parquet")
+        (self.source / "part.parquet").unlink()
+        self._publish_capture_manifest()
+        online = TrainingPreparation(online_text=True, ondemand_latents=True, requires_complete_view=False)
+        for policy in ("shard_local", "rank_shard_local"):
+            with self.subTest(policy=policy):
+                args = _CacheArgsNamespace(
+                    dict(
+                        output_dir=str(self.root),
+                        num_train_epochs=4,
+                        max_train_steps=0,
+                        strict_epoch_limit=False,
+                        seed=0,
+                        gradient_accumulation_steps=1,
+                    )
+                )
+                config = dict(
+                    id="capture",
+                    type="webshart",
+                    source=str(self.source),
+                    resolution=64,
+                    resolution_type="pixel",
+                    dataset_type="image",
+                    caption_strategy="webshart",
+                    webshart=dict(format="parquet", manifest="capture.json", sampling_policy=policy),
+                )
+                accelerator = _CacheAcceleratorStub(device="cpu")
+                accelerator.num_processes = 2
+                with closing(DatasetRuntime.from_config(config, args, accelerator)) as runtime:
+                    metadata = runtime.metadata_backend
+                    sampler = object.__new__(MultiAspectSampler)
+                    sampler.epoch_provider = sampler.metadata_backend = metadata
+                    sampler.current_epoch = sampler.batch_size = 1
+                    runtime.training_dataloader = sampler
+                    with patch.object(runtime.data_backend.dataset, "_file", side_effect=AssertionError("opened a shard")):
+                        with patch.object(type(runtime.data_backend.dataset), "physical_row_count", None):
+                            self.assertFalse(runtime.prepare_for_training(online))
+                        self.assertTrue(runtime.prepare_for_training(online))
+                        self.assertIsNone(runtime.training_batch_count())
+                        self.assertEqual(len(sampler), 6)
+                        trainer = object.__new__(Trainer)
+                        trainer.config, trainer.accelerator, trainer.lr_scheduler = args, accelerator, None
+                        trainer._training_datasets = lambda: {runtime.id: runtime}
+                        trainer._recalculate_training_steps()
+                        self.assertTrue(args.strict_epoch_limit)
+                        self.assertEqual(args.max_train_steps, 24)
+                        self.assertEqual(len(metadata), 6)
+                    meta_spec = metadata.epoch_spec(1, 1)
+                    self.assertFalse(meta_spec.pad)
+                    self.assertEqual(metadata.deferred_batch_budget(replace(meta_spec, repeats=2, accumulation=4)), 18)
+                    for rank in (0, 1):
+                        spec = replace(meta_spec, dp_rank=rank)
+                        with closing(metadata.open_epoch(spec)) as cursor:
+                            first = cursor.next_batch()
+                            saved = cursor.state_dict()
+                            rest = list(iter(cursor.next_batch, None))
+                        with closing(metadata.open_epoch(spec)) as resumed:
+                            resumed.load_state_dict(saved)
+                            self.assertEqual(list(iter(resumed.next_batch, None)), rest)
+                        self.assertEqual(len([first, *rest]), 3 if policy == "shard_local" else (4, 2)[rank])
+                    self.assertFalse(metadata.membership_path.exists())
+
     def test_online_training_opens_one_shard_window_and_resumes_the_consumed_batch(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
         from simpletuner.helpers.metadata.preparation import DatasetReadView, TrainingPreparation

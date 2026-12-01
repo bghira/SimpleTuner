@@ -215,6 +215,7 @@ class WebshartMetadataBackend(MetadataBackend):
         self._transforms = None
         self._writing_transforms = None
         self._window_recipe = None
+        self._window_epoch_rows = None
         self._window_revision = None
         self._window_transforms = None
         if self.native_policy and self.data_backend.format == "parquet":
@@ -423,7 +424,8 @@ class WebshartMetadataBackend(MetadataBackend):
             dp_rank,
             args.gradient_accumulation_steps,
             self.repeats,
-            (
+            self._window_epoch_rows is None
+            and (
                 self._schedule_padding
                 if self._schedule_padding is not None
                 else (not args.max_train_steps or args.allow_dataset_oversubscription)
@@ -471,8 +473,7 @@ class WebshartMetadataBackend(MetadataBackend):
             and request.online_text
             and request.ondemand_latents
             and not request.requires_complete_view
-            and args.max_train_steps
-            and not getattr(args, "strict_epoch_limit", False)
+            and (args.max_train_steps or getattr(args, "num_train_epochs", 0))
             and not getattr(args, "allow_dataset_oversubscription", False)
             and getattr(args, "data_backend_sampling", "uniform") != "auto-weighting"
             and self.max_num_samples is None
@@ -480,6 +481,12 @@ class WebshartMetadataBackend(MetadataBackend):
             and not self.delete_unwanted_images
         ):
             return False
+
+        epoch_rows = None
+        if not args.max_train_steps or getattr(args, "strict_epoch_limit", False):
+            epoch_rows = getattr(self.data_backend.dataset, "physical_row_count", None)
+            if epoch_rows is None:
+                return False
 
         recipe = self._geometry_recipe(config)
         settings = recipe.cache_settings()
@@ -505,6 +512,7 @@ class WebshartMetadataBackend(MetadataBackend):
             json.dumps(make_public_config_serializable(rules), sort_keys=True).encode()
         ).hexdigest()
         self._window_recipe = recipe
+        self._window_epoch_rows = epoch_rows
         logger.info("(id=%s) Preparing Webshart geometry as training opens shard windows.", self.id)
         return True
 
@@ -845,6 +853,12 @@ class WebshartMetadataBackend(MetadataBackend):
         except BaseException:
             source.close()
             raise
+
+    def deferred_batch_budget(self, spec):
+        if self._window_epoch_rows is None:
+            return self.runtime_args.max_train_steps * spec.accumulation
+        # Filtering, incomplete aspect buckets and the shortest data rank can only reduce this ceiling.
+        return self._window_epoch_rows * (1 + spec.repeats) // (spec.batch_size * spec.dp_size)
 
     def scheduled_batches(self, spec, *, checkpoint_cursor=None):
         if isinstance(checkpoint_cursor, WebshartEpoch) and spec.shuffle_seed is not None:
@@ -2048,7 +2062,7 @@ class WebshartMetadataBackend(MetadataBackend):
             spec = self.epoch_spec(1, self.batch_size)
             count = self.scheduled_batches(spec)
             if count is None:
-                return self.runtime_args.max_train_steps * spec.accumulation
+                return self.deferred_batch_budget(spec)
             return count
 
         def repeat_len(bucket):
