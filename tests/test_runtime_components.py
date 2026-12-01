@@ -385,21 +385,8 @@ class TestBatchFetcher(unittest.TestCase):
             active_run.reset(token)
         self.assertFalse(thread.is_alive())
         self.assertIs(fetcher._thread, thread)
+        self.assertTrue(thread.daemon)
         self.assertEqual(observed, ["training"])
-
-    @patch("threading.Thread")
-    def test_start_fetching_thread_properties(self, mock_thread_class):
-        """Test that start_fetching sets thread as daemon"""
-        mock_thread = Mock()
-        mock_thread_class.return_value = mock_thread
-
-        fetcher = BatchFetcher(step=100, max_size=5, datasets=self.datasets)
-
-        # Start fetching
-        fetcher.start_fetching()
-
-        # Verify thread daemon property was set
-        self.assertTrue(mock_thread.daemon)
 
     @patch("simpletuner.helpers.data_backend.runtime.batch_fetcher.random_dataloader_iterator")
     def test_fetch_responses_exception_handling(self, mock_iterator):

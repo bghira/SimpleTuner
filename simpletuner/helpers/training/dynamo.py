@@ -66,7 +66,7 @@ def dynamo_config_context(config: Any) -> Iterator[None]:
             and _PREFETCH_ENCODER_LOCK.get() is None
         ):
             # FX patches nn.Module process-wide, including during deferred backward compilation.
-            lock = threading.Lock()
+            lock = threading.RLock()
             token = _PREFETCH_ENCODER_LOCK.set(lock)
             stack.callback(_PREFETCH_ENCODER_LOCK.reset, token)
 

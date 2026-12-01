@@ -63,6 +63,30 @@ class DynamoCudagraphWorkaroundTests(unittest.TestCase):
                 start_encoding.set()
             torch.testing.assert_close(encoding.result(timeout=10), expected)
 
+    def test_prefetched_encoder_can_compile_on_the_collation_thread(self):
+        from simpletuner.helpers.training.dynamo import dynamo_config_context, prefetch_encoding_context
+
+        config = SimpleNamespace(model_family="hdit_plus", dynamo_backend="eager", dataloader_prefetch=True)
+        compiled = []
+
+        def backend(graph, inputs):
+            compiled.append(graph)
+            return graph.forward
+
+        @torch.compile(backend=backend, fullgraph=True)
+        def encode(x):
+            return x.sin()
+
+        x = torch.tensor([0.5])
+        with dynamo_config_context(config):
+            guard = prefetch_encoding_context()
+            with guard:
+                # Fail immediately if a compile callback on this thread would deadlock.
+                self.assertTrue(guard.acquire(blocking=False))
+                guard.release()
+                torch.testing.assert_close(encode(x), x.sin())
+        self.assertTrue(compiled)
+
     def test_prefetched_caption_forward_waits_for_dynamo_and_lazy_backward(self):
         from torch._dynamo.callback import CallbackTrigger, callback_handler
 

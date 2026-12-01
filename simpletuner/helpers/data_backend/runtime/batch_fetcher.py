@@ -75,7 +75,7 @@ class BatchFetcher:
             )
 
     def start_fetching(self) -> threading.Thread:
-        thread = threading.Thread(target=copy_context().run, args=(self.fetch_responses,))
+        thread = threading.Thread(target=copy_context().run, args=(self.fetch_responses,), daemon=True)
         self._thread = thread
         thread.start()
         return thread
