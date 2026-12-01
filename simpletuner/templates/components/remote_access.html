@@ -33,6 +33,20 @@
             <a x-show="status.url" :href="status.url + '/web'" target="_blank" rel="noopener noreferrer">Open remote WebUI</a>
             <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="apply(false)">Disconnect tunnel</button>
         </div>
+        <details class="mt-3" x-show="status.hostname && authStatus.inUse">
+            <summary>Check remote access</summary>
+            <label class="form-label small mt-2">Cloudflare API token
+                <input type="password" class="form-control form-control-sm" autocomplete="off" x-model="checkToken" placeholder="Use saved token">
+            </label>
+            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="runCheck('access-check', 'accessCheck')">Check Access and routes</button>
+            <div class="small mt-2" x-show="accessCheck" aria-live="polite">
+                <strong x-text="accessCheck?.hostname"></strong>
+                <p class="mb-1" x-text="accessCheck?.coverage"></p>
+                <ul><template x-for="app in accessCheck?.applications || []"><li x-text="app.application + ' — ' + app.destination"></li></template></ul>
+                <div x-text="'WebUI login · ' + (accessCheck?.browser || '')"></div>
+                <div x-text="'Worker stream authentication · ' + (accessCheck?.worker || '')"></div>
+            </div>
+        </details>
         <p class="small mt-2 mb-0" aria-live="polite" x-text="error || status.detail"></p>
     </div>
 </div>

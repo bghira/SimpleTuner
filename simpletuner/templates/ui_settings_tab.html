@@ -52,6 +52,27 @@ window.remoteAccessSettings = function() {
                 this.busy = false;
             }
         },
+        accessCheck: null,
+        async runCheck(endpoint, field) {
+            this.busy = true;
+            this.error = '';
+            this[field] = null;
+            try {
+                const response = await fetch('/api/system/remote-access/' + endpoint, {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({token: this.checkToken || null}),
+                });
+                const result = await response.json();
+                if (response.ok) this[field] = result;
+                else this.error = result.detail;
+            } catch {
+                this.error = 'Unable to reach the orchestrator.';
+            } finally {
+                this.checkToken = '';
+                this.busy = false;
+            }
+        },
+        checkToken: '',
         async apply(enabled) {
             this.busy = true;
             this.error = '';
