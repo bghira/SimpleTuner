@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -233,6 +234,16 @@ class AsyncJobStore:
     async def delete_job(self, job_id: str) -> bool:
         """Delete a job."""
         return await self._jobs.delete(job_id)
+
+    async def clear_job_history(self, job: UnifiedJob, *, clear_logs: bool) -> bool:
+        """Delete the observed job only if it still has the same terminal status."""
+        if not job.is_terminal:
+            return False
+        from .job_logs import clear_local_job_logs
+
+        return await self._jobs.delete(
+            job.job_id, expected_status=job.status, on_delete=partial(clear_local_job_logs, job) if clear_logs else None
+        )
 
     async def cleanup_old_jobs(self, retention_days: int = 90) -> int:
         """Remove old jobs."""

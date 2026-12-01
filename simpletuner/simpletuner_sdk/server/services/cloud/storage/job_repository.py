@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -665,29 +666,24 @@ class JobRepository(BaseSQLiteStore):
 
         return await loop.run_in_executor(None, _list)
 
-    async def delete(self, job_id: str) -> bool:
-        """Delete a job from the repository.
+    async def delete(
+        self, job_id: str, *, expected_status: str | None = None, on_delete: Callable[[], None] | None = None
+    ) -> bool:
+        """Delete a matching row and its associated logs in the same write transaction."""
 
-        Args:
-            job_id: The job ID to delete.
+        def remove(conn):
+            query = "DELETE FROM jobs WHERE job_id = ?"
+            params = [job_id]
+            if expected_status is not None:
+                query += " AND status = ?"
+                params.append(expected_status)
+            deleted = conn.execute(query, params).rowcount > 0
+            if deleted and on_delete:
+                on_delete()
+            return deleted
 
-        Returns:
-            True if deleted, False if not found.
-        """
-        loop = asyncio.get_running_loop()
-
-        def _delete():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
-                conn.commit()
-                return cursor.rowcount > 0
-            finally:
-                conn.close()
-
-        async with self._lock:
-            return await loop.run_in_executor(None, _delete)
+        (deleted,) = await self.execute_in_transaction([remove])
+        return deleted
 
     async def cleanup_old(self, retention_days: int = 90) -> int:
         """Remove jobs older than retention_days.

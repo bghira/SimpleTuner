@@ -6,10 +6,13 @@ and parsing training progress from log content.
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
 from simpletuner.helpers.utils.log_text import strip_ansi
@@ -165,30 +168,44 @@ async def _fetch_cloud_logs(job: "UnifiedJob") -> str:
         return f"(Error fetching logs: {exc})"
 
 
-def _find_log_path(output_dir: str, job_id: str) -> Optional[str]:
-    """Find the log file path for a local job.
+def _runtime_log_paths(runtime: Path, job_id: str) -> list[Path]:
+    if not runtime.is_dir() or runtime.is_symlink() or Path(job_id).name != job_id:
+        return []
+    return [
+        directory / "stdout.log"
+        for directory in runtime.glob(glob.escape(f"trainer_{job_id}_") + "*")
+        if not directory.is_symlink() and (directory / "stdout.log").is_file()
+    ]
 
-    Checks in order:
-    1. debug.log in output_dir (legacy)
-    2. stdout.log in .simpletuner_runtime/trainer_<job_id>_*/
-    """
-    # Legacy path
+
+def clear_local_job_logs(job: UnifiedJob) -> None:
+    """Unlink per-job trainer stdout. Worker log tails cascade with the job row."""
+    if job.job_type != JobType.LOCAL or job.provider not in (None, "local"):
+        return
+    from simpletuner.simpletuner_sdk import process_keeper
+
+    directories = {Path(tempfile.gettempdir())}
+    if job.output_url:
+        directories.add(Path(job.output_url) / ".simpletuner_runtime")
+    if runtime := os.environ.get("SIMPLETUNER_RUNTIME_DIR"):
+        directories.add(Path(runtime).expanduser())
+    for directory in directories:
+        for path in _runtime_log_paths(directory, job.job_id):
+            # mkdtemp appends eight characters. A longer suffix can belong to a different job with the same prefix.
+            suffix = path.parent.name.removeprefix(f"trainer_{job.job_id}_")
+            if re.fullmatch(r"[a-z0-9_]{8}", suffix):
+                path.unlink(missing_ok=True)
+    if tracked := process_keeper.get_process_log_file(job.job_id):
+        Path(tracked).unlink(missing_ok=True)
+
+
+def _find_log_path(output_dir: str, job_id: str) -> Optional[str]:
+    """Prefer the legacy output log, then the most recent trainer stdout."""
     legacy_path = os.path.join(output_dir, "debug.log")
     if os.path.exists(legacy_path):
         return legacy_path
-
-    # Runtime directory path - look for trainer_<job_id>_* directories
-    runtime_dir = os.path.join(output_dir, ".simpletuner_runtime")
-    if os.path.isdir(runtime_dir):
-        import glob
-
-        pattern = os.path.join(runtime_dir, f"trainer_{job_id}_*", "stdout.log")
-        matches = glob.glob(pattern)
-        if matches:
-            # Return the most recently modified one
-            return max(matches, key=os.path.getmtime)
-
-    return None
+    matches = _runtime_log_paths(Path(output_dir) / ".simpletuner_runtime", job_id)
+    return str(max(matches, key=os.path.getmtime)) if matches else None
 
 
 def _is_captionflow_job(job: "UnifiedJob") -> bool:
@@ -205,8 +222,6 @@ def _captionflow_log_paths(output_dir: str) -> List[str]:
     orchestrator = os.path.join(logs_dir, "orchestrator.log")
     if os.path.exists(orchestrator):
         paths.append(orchestrator)
-
-    import glob
 
     paths.extend(sorted(glob.glob(os.path.join(logs_dir, "worker-*.log"))))
     return paths

@@ -105,6 +105,7 @@ async def list_jobs(
     offset: int = Query(0, ge=0, description="Number of jobs to skip for pagination"),
     sync_active: bool = Query(False, description="Sync status of active cloud jobs from provider"),
     user: Optional[User] = Depends(get_optional_user),
+    user_id: int | None = None,
 ) -> JobListResponse:
     """List jobs with optional filtering."""
     store = get_job_store()
@@ -122,10 +123,11 @@ async def list_jobs(
                 detail=f"Invalid job_type: {job_type}. Must be 'local' or 'cloud'.",
             )
 
-    filter_user_id = None
-    if user:
-        if not user.has_permission("job.view.all"):
-            filter_user_id = user.id
+    filter_user_id = user_id
+    if user and not user.has_permission("job.view.all"):
+        if user_id is not None and user_id != user.id:
+            raise PermissionDeniedError("job.view.all")
+        filter_user_id = user.id
 
     jobs = await store.list_jobs(
         limit=limit,
@@ -354,6 +356,7 @@ async def delete_job(
     job_id: str,
     http_request: Request,
     user: Optional[User] = Depends(get_optional_user),
+    clear_logs: bool = False,
 ) -> Dict[str, Any]:
     """Delete a job from the local job history."""
     store = get_job_store()
@@ -373,12 +376,7 @@ async def delete_job(
         if not is_own_job and not can_delete_all:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied: job.delete.all")
 
-    terminal_states = {
-        CloudJobStatus.COMPLETED.value,
-        CloudJobStatus.FAILED.value,
-        CloudJobStatus.CANCELLED.value,
-    }
-    if job.status not in terminal_states:
+    if not job.is_terminal:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot delete job in state '{job.status}'. Cancel it first.",
@@ -387,14 +385,15 @@ async def delete_job(
     job_provider = job.provider
     job_config_name = job.config_name
 
-    success = await store.delete_job(job_id)
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete job",
-        )
-
-    # With unified JobRepository, no separate queue store to sync
+    try:
+        deleted = await store.clear_job_history(job, clear_logs=clear_logs)
+    except OSError as exc:
+        logger.warning("Could not clear logs for job %s", job_id, exc_info=True)
+        raise HTTPException(500, "Could not remove the job logs. The queue record was kept.") from exc
+    if not deleted:
+        if await store.get_job(job_id) is None:
+            raise HTTPException(404, "Job already deleted")
+        raise HTTPException(409, "The job status changed. Refresh the queue and try again.")
 
     await store.log_audit_event(
         action="job.deleted",

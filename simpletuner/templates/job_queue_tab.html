@@ -30,12 +30,16 @@
 
     <!-- Header with filters -->
     <div class="job-queue-header" x-show="!showHeroCTA || loaded" x-cloak>
-        <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
             <h5 class="mb-0">
                 <i class="fas fa-tasks me-2"></i>Job Queue
                 <span class="badge bg-secondary ms-2" x-show="jobs.length > 0" x-text="jobs.length"></span>
             </h5>
             <div class="d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-outline-danger"
+                        :disabled="loading || clearing || !clearableJobs.length" @click="openClearDialog()">
+                    Clear visible jobs
+                </button>
                 <button type="button"
                         class="btn btn-sm btn-outline-secondary"
                         x-show="!showHeroCTA"
@@ -149,6 +153,21 @@
             </div>
         </div>
     </div>
+
+    <dialog x-ref="clearDialog" class="training-launch-dialog border border-secondary rounded bg-dark text-light p-3"
+            aria-labelledby="clear-jobs-title" aria-describedby="clear-jobs-description"
+            @cancel="if (clearing) $event.preventDefault()" @close="clearIds = []">
+        <h2 id="clear-jobs-title" class="h5">Clear visible jobs?</h2>
+        <p id="clear-jobs-description">Permanently delete the queue records and job-specific logs for
+            <strong x-text="clearIds.length"></strong> finished <span x-text="clearIds.length === 1 ? 'job' : 'jobs'"></span>
+            on this page? Shared training logs, provider-hosted logs, and checkpoints are kept.</p>
+        <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-sm btn-secondary" autofocus :disabled="clearing"
+                    @click="$refs.clearDialog.close()">Cancel</button>
+            <button type="button" class="btn btn-sm btn-danger" :disabled="clearing" @click="clearVisibleJobs()"
+                    x-text="clearing ? 'Clearing…' : 'Clear records and logs'"></button>
+        </div>
+    </dialog>
 
     <!-- Main Content: Job List + Details -->
     <div class="job-queue-content" x-show="!showHeroCTA || loaded" x-cloak>
@@ -366,7 +385,7 @@
                                         <i class="fas fa-stop me-1"></i>Cancel
                                     </button>
                                 </template>
-                                <template x-if="['completed', 'failed', 'cancelled'].includes(selectedJob.status)">
+                                <template x-if="canDelete(selectedJob)">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-danger"
                                             @click="deleteJob(selectedJob.job_id)">
