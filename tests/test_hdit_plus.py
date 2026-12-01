@@ -433,7 +433,8 @@ class HDiTPlusTests(unittest.TestCase):
         self.assertTrue(hasattr(projected, "infshape"))
         foundation.model.bfloat16()
         preset = (
-            Path(__file__).resolve().parents[1] / "simpletuner/examples/hdit_plus/64px/default/webshart-irepa/config.json"
+            Path(__file__).resolve().parents[1]
+            / "simpletuner/examples/hdit_plus/64px-all-blocks/default/webshart-irepa/config.json"
         )
         args = SimpleNamespace(**json.loads(preset.read_text()), optimizer_release_gradients=False)
         cls, details = optimizer_parameters(args.optimizer, args)
