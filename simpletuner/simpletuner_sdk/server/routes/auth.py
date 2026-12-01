@@ -261,7 +261,7 @@ async def login(
 
     client_ip = get_client_ip(request)
     user = await store.authenticate_local(data.username, data.password)
-    if not user:
+    if not user or (user.username == "local" and user.email == "local@localhost"):
         logger.warning("Failed login attempt for: %s", data.username)
         # Audit failed login
         await audit_log(

@@ -96,6 +96,7 @@ class WorkerManager:
         self.job_store = job_store
         self.sse_manager = sse_manager
         self.check_interval = check_interval
+        self.remote_access = None
         self.heartbeat_timeout = timedelta(seconds=heartbeat_timeout)
         self.connecting_timeout = timedelta(seconds=connecting_timeout)
         self.ephemeral_cleanup_timeout = timedelta(seconds=ephemeral_cleanup_timeout)
@@ -171,6 +172,12 @@ class WorkerManager:
                 await self._handle_failed_launch(worker)
 
         elif worker.status in (WorkerStatus.IDLE, WorkerStatus.BUSY):
+            if (
+                worker.current_job_id
+                and self.remote_access
+                and self.remote_access.awaiting_reconnect(worker.worker_id, self.heartbeat_timeout.total_seconds())
+            ):
+                return
             if self._heartbeat_grace_until and now < self._heartbeat_grace_until:
                 return
             if worker.last_heartbeat:
@@ -559,7 +566,10 @@ class WorkerManager:
                     if (
                         assigned
                         and not assigned.is_terminal
-                        and worker.worker_id in (assigned.metadata or {}).get("worker_ids", [])
+                        and (
+                            worker.worker_id == (assigned.metadata or {}).get("worker_id")
+                            or worker.worker_id in ((assigned.metadata or {}).get("worker_ids") or [])
+                        )
                     ):
                         # Give all hosts a heartbeat interval to reconnect after an orchestrator restart.
                         await self.worker_repository.update_worker(
@@ -607,6 +617,7 @@ async def initialize_worker_manager(
     worker_repository,
     job_store,
     sse_manager,
+    remote_access=None,
 ) -> WorkerManager:
     """Initialize the global worker manager instance.
 
@@ -626,6 +637,7 @@ async def initialize_worker_manager(
             job_store=job_store,
             sse_manager=sse_manager,
         )
+        _worker_manager_instance.remote_access = remote_access
         await _worker_manager_instance.reconcile_on_startup()
         await _worker_manager_instance.start()
         logger.info("Worker manager initialized and started")

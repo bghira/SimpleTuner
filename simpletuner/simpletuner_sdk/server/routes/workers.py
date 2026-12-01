@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import secrets
+import shlex
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Dict, Literal, Optional
 from uuid import UUID
@@ -184,6 +185,13 @@ class TokenRotationResponse(BaseModel):
 # Helper Functions
 
 
+def _enrollment_command(request: Request, token: str) -> str:
+    remote_access = getattr(request.app.state, "remote_access", None)
+    public_url = remote_access.advertised_url if remote_access else None
+    url = public_url or str(request.base_url).rstrip("/")
+    return shlex.join(["simpletuner", "worker", "--orchestrator-url", url, "--worker-token", token])
+
+
 async def validate_worker_token(token: str) -> Any:
     """Validate X-Worker-Token header and return worker.
 
@@ -335,6 +343,9 @@ async def register_worker(
     from ..services.worker_repository import get_worker_repository
 
     worker = await validate_worker_token(x_worker_token)
+    remote_access = getattr(http_request.app.state, "remote_access", None)
+    if remote_access:
+        remote_access.observe_worker(worker.worker_id, http_request.url.hostname)
     worker_repo = get_worker_repository()
     client_ip = get_client_ip(http_request)
 
@@ -476,6 +487,9 @@ async def worker_stream(
 
     # Create queue for this worker
     queue = asyncio.Queue()
+    previous = worker_streams.get(worker_id)
+    if previous is not None:
+        previous.put_nowait(None)
     worker_streams[worker_id] = queue
     if manual_controls and worker.worker_type != WorkerType.PEER:
         manual_control_workers.add(worker_id)
@@ -503,6 +517,9 @@ async def worker_stream(
                 # Wait for events with timeout to allow cleanup check
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=30.0)
+
+                    if event is None or worker_streams.get(worker_id) is not queue:
+                        return
 
                     # Format as SSE - send full event payload as JSON
                     event_type = event.get("type", "message")
@@ -1068,14 +1085,10 @@ async def create_worker(
         details={"name": body.name, "worker_type": body.worker_type},
     )
 
-    # Build connection command with actual server URL
-    server_url = str(http_request.base_url).rstrip("/")
-    connection_command = f"simpletuner worker --orchestrator-url {server_url} --worker-token {token}"
-
     return CreateWorkerResponse(
         worker_id=worker_id,
         token=token,
-        connection_command=connection_command,
+        connection_command=_enrollment_command(http_request, token),
     )
 
 
@@ -1278,6 +1291,11 @@ async def rotate_worker_token(
 
     # Update token
     await worker_repo.update_worker(worker_id, {"token_hash": token_hash})
+    stream = worker_streams.pop(worker_id, None)
+    if stream is not None:
+        manual_control_workers.discard(worker_id)
+        dataset_config_workers.discard(worker_id)
+        stream.put_nowait(None)
 
     logger.info(
         "Worker %s token rotated by user %s from IP %s",
@@ -1300,12 +1318,8 @@ async def rotate_worker_token(
         details={"name": worker.name},
     )
 
-    # Build connection command with actual server URL
-    server_url = str(http_request.base_url).rstrip("/")
-    connection_command = f"simpletuner worker --orchestrator-url {server_url} --worker-token {token}"
-
     return TokenRotationResponse(
         worker_id=worker_id,
         token=token,
-        connection_command=connection_command,
+        connection_command=_enrollment_command(http_request, token),
     )

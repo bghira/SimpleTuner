@@ -37,10 +37,11 @@ class RemoteAccessGate:
             if (
                 method == "GET"
                 and (
-                    path.startswith("/static/")
+                    (path.startswith("/static/") and not path.startswith("/static/avatars/"))
                     or path
                     in {
                         "/favicon.ico",
+                        "/api/system/remote-access/probe",
                         "/api/users/meta/auth-status",
                         "/api/auth/external/available",
                         "/api/auth/external/oidc/start",

@@ -6,10 +6,10 @@ import os
 import signal
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, SecretStr
 
-from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import AuthContext, get_auth_context, get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.maintenance_service import MAINTENANCE_SERVICE, MaintenanceServiceError
 from simpletuner.simpletuner_sdk.server.services.system_status_service import SystemStatusService
@@ -20,6 +20,72 @@ logger = logging.getLogger("SimpleTunerSystemRoutes")
 
 _SHUTDOWN_IN_PROGRESS = False
 _SHUTDOWN_DELAY_SECONDS = 0.75
+
+
+class RemoteAccessOptions(BaseModel):
+    enabled: bool
+    hostname: str = ""
+    zone: Optional[str] = None
+    token: Optional[SecretStr] = None
+    remember: bool = False
+
+
+@router.get("/remote-access/probe")
+async def probe_remote_access(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"instance": request.app.state.remote_access.nonce}
+
+
+@router.get("/remote-access")
+async def remote_access_status(request: Request, auth: AuthContext = Depends(get_auth_context)):
+    auth.require_permission("admin.config")
+    return request.app.state.remote_access.status()
+
+
+class CloudflareInspection(BaseModel):
+    token: SecretStr
+    zone: Optional[str] = None
+
+
+async def _remote_access_admin(request: Request):
+    request.scope["remote_access_auth_required"] = True
+    auth = await get_auth_context(request)
+    auth.require_permission("admin.config")
+    if not auth.user.is_active or not (auth.session_id or auth.api_key) or auth.user.username == "local":
+        raise HTTPException(403, "Complete first-admin setup and sign in to manage remote access.")
+    return auth
+
+
+@router.post("/remote-access/inspect")
+async def inspect_cloudflare_token(options: CloudflareInspection, auth: AuthContext = Depends(_remote_access_admin)):
+    from ..services.cloudflare_tunnel import TunnelError, api_client, inspect_token
+
+    try:
+        async with api_client(options.token.get_secret_value()) as client:
+            return await inspect_token(client, options.zone)
+    except TunnelError as error:
+        raise HTTPException(409, str(error)) from None
+
+
+@router.put("/remote-access")
+async def configure_remote_access(
+    options: RemoteAccessOptions, request: Request, auth: AuthContext = Depends(_remote_access_admin)
+):
+    from ..services.cloudflare_tunnel import TunnelError
+
+    service = request.app.state.remote_access
+    try:
+        await service.configure(
+            enabled=options.enabled,
+            hostname=options.hostname,
+            zone=options.zone,
+            token=options.token.get_secret_value() if options.token else None,
+            remember=options.remember,
+            user_id=auth.user.id,
+        )
+    except TunnelError as error:
+        raise HTTPException(409, str(error)) from None
+    return service.status()
 
 
 class ShutdownOptions(BaseModel):

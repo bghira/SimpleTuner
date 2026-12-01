@@ -420,6 +420,12 @@ async def lifespan(app: FastAPI):
 
     # Initialize the shared Worker manager used by both ordinary Workers and
     # one-shot Kubeflow Workers.
+    remote_access = None
+    if app.state.mode in (ServerMode.TRAINER, ServerMode.UNIFIED):
+        from .services.remote_access import RemoteAccess
+
+        remote_access = app.state.remote_access = RemoteAccess(app)
+
     worker_manager = None
     try:
         from simpletuner.simpletuner_sdk.server.services.cloud.container import get_job_store
@@ -431,6 +437,7 @@ async def lifespan(app: FastAPI):
             worker_repository=get_worker_repository(),
             job_store=get_job_store(),
             sse_manager=get_sse_manager(),
+            remote_access=remote_access,
         )
     except Exception as e:
         logger.warning("Failed to start worker manager: %s", e)
@@ -445,6 +452,9 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Kubeflow scheduling requires an initialized WorkerManager")
         logger.info("Kubeflow single-GPU job service started")
 
+    if remote_access:
+        remote_access.start()
+
     try:
         yield
     except asyncio.CancelledError:
@@ -452,6 +462,9 @@ async def lifespan(app: FastAPI):
     finally:
         # Shutdown
         logger.info("SimpleTuner server shutting down...")
+
+        if remote_access:
+            await remote_access.close()
 
         # Stop background tasks
         if stop_background_tasks:

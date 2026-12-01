@@ -653,6 +653,17 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             job_id, updates = call[0]
             self.assertTrue(updates["metadata"]["needs_reconciliation"])
 
+    async def test_primary_worker_keeps_running_assignment_on_restart(self):
+        worker = self._create_worker(worker_id="solo", status=WorkerStatus.BUSY, current_job_id="job")
+        self.mock_worker_repository.list_workers.return_value = [worker]
+        self.mock_job_store.get_job.return_value = self._create_job(
+            job_id="job", status="running", provider="worker", metadata={"worker_id": "solo"}
+        )
+        await self.worker_manager.reconcile_on_startup()
+        worker_id, update = self.mock_worker_repository.update_worker.await_args.args
+        self.assertEqual(worker_id, "solo")
+        self.assertEqual(set(update), {"last_heartbeat"})
+
     async def test_reconcile_on_startup_provider_filter_fallback(self) -> None:
         """Test reconciliation fallback when provider param not supported."""
         worker1 = self._create_worker(worker_id="worker-1", status=WorkerStatus.IDLE)
