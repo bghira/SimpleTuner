@@ -13,7 +13,7 @@
 No tar extraction, per-image caption files, or metadata compilation is required. Use a SimpleTuner revision with the [Webshart Parquet backend](../DATALOADER.md#webshart-datasets), including [PR #3325](https://github.com/bghira/SimpleTuner/pull/3325), and install the released Hub integration:
 
 ```bash
-python -m pip install --upgrade "webshart[hub]>=0.8.0"
+python -m pip install --upgrade "webshart[hub]>=0.9.9"
 ```
 
 Public Hub access works without a token. Set `HF_TOKEN` if you use authenticated access. The companion manifest pins the upstream revision to `05d2eea7b80ba72c077d39be43b7aca1a7857e6a` and verifies metadata checksums.

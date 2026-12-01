@@ -13,7 +13,7 @@
 无需解压 tar、生成逐图描述文件或编译元数据。请使用包含 [PR #3325](https://github.com/bghira/SimpleTuner/pull/3325) 的 SimpleTuner [Webshart Parquet 后端](../DATALOADER.md#webshart-datasets)，并安装已发布的 Hub 集成：
 
 ```bash
-python -m pip install --upgrade "webshart[hub]>=0.8.0"
+python -m pip install --upgrade "webshart[hub]>=0.9.9"
 ```
 
 公开 Hub 访问不需要令牌；如需身份验证，可设置 `HF_TOKEN`。配套清单将上游版本固定为 `05d2eea7b80ba72c077d39be43b7aca1a7857e6a`，并校验元数据校验和。

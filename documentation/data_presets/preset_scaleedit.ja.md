@@ -13,7 +13,7 @@
 tar 展開、画像ごとのキャプションファイル作成、メタデータ生成は不要です。[PR #3325](https://github.com/bghira/SimpleTuner/pull/3325) を含む SimpleTuner の [Webshart Parquet バックエンド](../DATALOADER.md#webshart-datasets)を使い、公開済み Hub 連携をインストールします。
 
 ```bash
-python -m pip install --upgrade "webshart[hub]>=0.8.0"
+python -m pip install --upgrade "webshart[hub]>=0.9.9"
 ```
 
 公開 Hub へのアクセスにトークンは不要です。認証する場合は `HF_TOKEN` を設定できます。補助マニフェストは上流を `05d2eea7b80ba72c077d39be43b7aca1a7857e6a` に固定し、メタデータのチェックサムを検証します。
