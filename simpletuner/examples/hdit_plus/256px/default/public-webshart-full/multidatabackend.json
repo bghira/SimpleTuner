@@ -1,0 +1,174 @@
+[
+  {
+    "id": "midjourney-v6-512",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "Photoroom/midjourney-v6-recap",
+    "metadata": "webshart/midjourney-v6-recap-metadata",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "text_embeds": "online-text",
+    "webshart": {
+      "format": "parquet",
+      "cache_dir": "cache/hdit-plus-public/webshart/midjourney-v6-512",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 128,
+      "parallel_downloads": 4,
+      "columns": {
+        "captions": "llava"
+      }
+    }
+  },
+  {
+    "id": "dalle3-512",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "ProGamerGov/synthetic-dataset-1m-dalle3-high-quality-captions",
+    "metadata": "webshart/synthetic-dataset-1m-dalle3-high-quality-captions-metadata",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "text_embeds": "online-text",
+    "subfolder": "data",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "cache/hdit-plus-public/webshart/dalle3-512",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 128,
+      "parallel_downloads": 4,
+      "caption_key": "long_caption"
+    }
+  },
+  {
+    "id": "cc12m-json-512",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "laion/conceptual-captions-12m-webdataset",
+    "metadata": "webshart/cc12m-structured-captions",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "text_embeds": "online-text",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "cache/hdit-plus-public/webshart/cc12m-json-512",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 80,
+      "parallel_downloads": 4,
+      "caption_key": "json_label"
+    }
+  },
+  {
+    "id": "e621-2024",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "NebulaeWis/e621-2024-webp-4Mpixel",
+    "metadata": "webshart/e621-2024-webp-4Mpixel-webshart-indices",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "text_embeds": "online-text",
+    "subfolder": "original",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "cache/hdit-plus-public/webshart/e621-2024",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 48,
+      "parallel_downloads": 4
+    }
+  },
+  {
+    "id": "photo-aesthetics",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "webshart/terminusresearch-photo-aesthetics",
+    "metadata": "webshart/terminusresearch-photo-aesthetics",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "text_embeds": "online-text",
+    "subfolder": "webshart",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "cache/hdit-plus-public/webshart/photo-aesthetics",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 96,
+      "parallel_downloads": 4
+    }
+  },
+  {
+    "id": "photo-anatomy",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "webshart/terminusresearch-photo-anatomy",
+    "metadata": "webshart/terminusresearch-photo-anatomy",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": false,
+    "text_embeds": "online-text",
+    "subfolder": "webshart",
+    "webshart": {
+      "format": "tar",
+      "cache_dir": "cache/hdit-plus-public/webshart/photo-anatomy",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 48,
+      "parallel_downloads": 4
+    }
+  },
+  {
+    "id": "laion-aesthetics-512",
+    "type": "webshart",
+    "dataset_type": "image",
+    "source": "limingcv/LAION_Aesthetics_512",
+    "metadata": "webshart/LAION_Aesthetics_512-metadata",
+    "metadata_backend": "webshart",
+    "caption_strategy": "webshart",
+    "resolution": 512,
+    "resolution_type": "pixel_area",
+    "crop": true,
+    "text_embeds": "online-text",
+    "crop_aspect": "square",
+    "crop_style": "center",
+    "webshart": {
+      "format": "parquet",
+      "cache_dir": "cache/hdit-plus-public/webshart/laion-aesthetics-512",
+      "sampling_policy": "shard_local",
+      "sampling_order": "sequential",
+      "shard_cache_gb": 48,
+      "parallel_downloads": 4,
+      "columns": {
+        "image": "image",
+        "captions": "prompt",
+        "width": "width",
+        "height": "height"
+      }
+    }
+  },
+  {
+    "id": "online-text",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "cache_dir": "cache/hdit-plus-public/text",
+    "text_cache_encode_only": true
+  }
+]
