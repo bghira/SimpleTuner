@@ -74,6 +74,7 @@ from simpletuner.helpers.training.deepspeed import prepare_model_for_deepspeed
 from simpletuner.helpers.training.deepspeed_optimizers import DEFAULT_OPTIMIZER as DS_DEFAULT_OPTIMIZER
 from simpletuner.helpers.training.deepspeed_optimizers import sanitize_optimizer_block
 from simpletuner.helpers.training.default_settings.safety_check import safety_check
+from simpletuner.helpers.training.distributed_checkpoint import checkpoint_workspace, is_multinode_ddp
 from simpletuner.helpers.training.dynamo import (
     apply_checkpointing_cudagraph_compatibility,
     configure_inductor_wrapper,
@@ -5082,6 +5083,14 @@ class Trainer:
                 path = self.checkpoint_state_latest(self.config.output_dir)
                 logger.info(f"Checking {path} for latest checkpoint.")
 
+            if is_multinode_ddp(self.accelerator):
+                published = broadcast_object_from_main(path)
+                with agree_process_failure("Locating resume checkpoint", self.accelerator.process_index):
+                    if published != path:
+                        raise ValueError(
+                            f"All nodes must stage the same checkpoint. Expected {published!r}, found {path!r}."
+                        )
+
             if path is None:
                 logger.info(
                     f"Checkpoint '{self.config.resume_from_checkpoint}' does not exist. Starting a new training run."
@@ -5103,6 +5112,11 @@ class Trainer:
 
             if checkpoint_dir is None:
                 checkpoint_dir = os.path.join(self.config.output_dir, path)
+
+            if is_multinode_ddp(self.accelerator):
+                with agree_process_failure("Verifying resume checkpoint", self.accelerator.process_index):
+                    manager = self.checkpoint_manager or CheckpointManager(self.config.output_dir)
+                    manager.verify_staged_checkpoint(checkpoint_dir, self.accelerator.process_index)
 
             if (
                 delete_invalid_checkpoints
@@ -6606,6 +6620,44 @@ class Trainer:
 
         check_disk_space_for_config(self.config, self.config.output_dir)
 
+    def _save_checkpoint_components(self, save_path_tmp, next_epoch):
+        self.accelerator.save_state(save_path_tmp)
+        if next_epoch is not None:
+            with agree_process_failure("Writing epoch checkpoint boundary", self.accelerator.process_index):
+                self._write_checkpoint_epoch(save_path_tmp, next_epoch)
+        if hasattr(self.model, "save_flow_custom_timestep_state"):
+            self.model.save_flow_custom_timestep_state(save_path_tmp)
+        AttentionBackendController.on_save_checkpoint(
+            save_path_tmp,
+            is_main_process=getattr(self.accelerator, "is_main_process", True),
+        )
+        if getattr(self, "distiller", None) is not None:
+            event = lifecycle_stage_event(
+                key="checkpoint_save_distiller",
+                label="Saving Distillation States",
+                status="running",
+                message=f"Saving distillation states to {save_path_tmp}",
+                job_id=self.job_id,
+            )
+            self._emit_event(event)
+            self.distiller.on_save_checkpoint(self.state["global_step"], save_path_tmp)
+            event = lifecycle_stage_event(
+                key="checkpoint_save_distiller",
+                label="Saving Distillation States",
+                status="completed",
+                message=f"Saved distillation states to {save_path_tmp}",
+                job_id=self.job_id,
+            )
+            self._emit_event(event)
+        if getattr(self, "distillation_artifacts", None) is not None:
+            self.distillation_artifacts.save_checkpoint(
+                save_path_tmp, self.accelerator.process_index, self.accelerator.num_processes
+            )
+        self.mark_optimizer_train()
+        with agree_process_failure("Saving dataset checkpoint state", self.accelerator.process_index):
+            for dataset in self._registered_training_datasets().values():
+                dataset.save_checkpoint(os.path.join(save_path_tmp, self.model_hooks.training_state_path))
+
     def checkpoint_state_save(self, output_dir, suffix=None, *, next_epoch: int | None = None):
         self._check_disk_space_before_checkpoint()
         print("\n")
@@ -6656,16 +6708,22 @@ class Trainer:
                         shutil.rmtree(path)
         if distributed_type != DistributedType.NO:
             self.accelerator.wait_for_everyone()
-        self.accelerator.save_state(save_path_tmp)
-        if next_epoch is not None:
-            with agree_process_failure("Writing epoch checkpoint boundary", self.accelerator.process_index):
-                self._write_checkpoint_epoch(save_path_tmp, next_epoch)
-        if hasattr(self.model, "save_flow_custom_timestep_state"):
-            self.model.save_flow_custom_timestep_state(save_path_tmp)
-        AttentionBackendController.on_save_checkpoint(
-            save_path_tmp,
-            is_main_process=getattr(self.accelerator, "is_main_process", True),
-        )
+        with checkpoint_workspace(save_path_tmp, self.accelerator) as workspace:
+            self._save_checkpoint_components(workspace, next_epoch)
+        if distributed_type != DistributedType.NO:
+            self.accelerator.wait_for_everyone()
+        with agree_process_failure("Publishing checkpoint", self.accelerator.process_index):
+            if is_main_process:
+                checkpoint_manager = self.checkpoint_manager or CheckpointManager(output_dir)
+                checkpoint_manager.write_manifest(save_path_tmp, metadata=self._build_checkpoint_manifest_metadata())
+                checkpoint_manager.write_guard(save_path_tmp)
+        if distributed_type != DistributedType.NO:
+            self.accelerator.wait_for_everyone()
+        with agree_process_failure("Finalizing checkpoint directory", self.accelerator.process_index):
+            if save_path != save_path_tmp and is_main_process:
+                os.rename(save_path_tmp, save_path)
+        if distributed_type != DistributedType.NO:
+            self.accelerator.wait_for_everyone()
         event = lifecycle_stage_event(
             key="checkpoint_save",
             label="Saving Checkpoint",
@@ -6674,46 +6732,6 @@ class Trainer:
             job_id=self.job_id,
         )
         self._emit_event(event)
-        if getattr(self, "distiller", None) is not None:
-            event = lifecycle_stage_event(
-                key="checkpoint_save_distiller",
-                label="Saving Distillation States",
-                status="running",
-                message=f"Saving distillation states to {save_path_tmp}",
-                job_id=self.job_id,
-            )
-            self._emit_event(event)
-            self.distiller.on_save_checkpoint(self.state["global_step"], save_path_tmp)
-            event = lifecycle_stage_event(
-                key="checkpoint_save_distiller",
-                label="Saving Distillation States",
-                status="completed",
-                message=f"Saved distillation states to {save_path_tmp}",
-                job_id=self.job_id,
-            )
-            self._emit_event(event)
-        if getattr(self, "distillation_artifacts", None) is not None:
-            self.distillation_artifacts.save_checkpoint(
-                save_path_tmp, self.accelerator.process_index, self.accelerator.num_processes
-            )
-        self.mark_optimizer_train()
-        for dataset in self._registered_training_datasets().values():
-            dataset.save_checkpoint(os.path.join(save_path_tmp, self.model_hooks.training_state_path))
-        if distributed_type != DistributedType.NO:
-            self.accelerator.wait_for_everyone()
-        if is_main_process:
-            checkpoint_manager = self.checkpoint_manager or CheckpointManager(output_dir)
-            checkpoint_manager.write_manifest(
-                save_path_tmp,
-                metadata=self._build_checkpoint_manifest_metadata(),
-            )
-            checkpoint_manager.write_guard(save_path_tmp)
-        if distributed_type != DistributedType.NO:
-            self.accelerator.wait_for_everyone()
-        if save_path != save_path_tmp and is_main_process:
-            os.rename(save_path_tmp, save_path)
-        if distributed_type != DistributedType.NO:
-            self.accelerator.wait_for_everyone()
         event = checkpoint_event(
             path=save_path,
             label=f"Checkpoint saved to {save_path}",

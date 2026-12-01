@@ -30,7 +30,7 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 from simpletuner.helpers.training.wrappers import strip_compile_wrapper, unwrap_model
 
 logger = logging.getLogger("SaveHookManager")
-from simpletuner.helpers.training.multi_process import should_log
+from simpletuner.helpers.training.multi_process import agree_process_failure, should_log
 
 if should_log():
     logger.setLevel(os.environ.get("SIMPLETUNER_LOG_LEVEL", "INFO"))
@@ -431,10 +431,7 @@ class SaveHookManager:
 
         ema_model_path = self._ema_checkpoint_path(checkpoint_dir)
         logger.info(f"Saving EMA model to {ema_model_path}")
-        try:
-            self.ema_model.save_state_dict(ema_model_path)
-        except Exception as e:
-            logger.error(f"Error saving EMA model: {e}")
+        self.ema_model.save_state_dict(ema_model_path)
 
     def _save_fsdp2_ema_state(self, checkpoint_dir: str, *, is_main_process: bool) -> None:
         ema_checkpoint_dir = self._ema_checkpoint_dir(checkpoint_dir)
@@ -452,12 +449,8 @@ class SaveHookManager:
             self._load_fsdp2_ema_state(checkpoint_dir)
             return
 
-        try:
-            self.model.fuse_qkv_projections()  # if we don't fuse first, we might never load.
-            self.ema_model.load_state_dict(self._ema_checkpoint_path(checkpoint_dir))
-            # self.ema_model.to(self.accelerator.device)
-        except Exception as e:
-            logger.error(f"Could not load EMA model: {e}")
+        self.model.fuse_qkv_projections()
+        self.ema_model.load_state_dict(self._ema_checkpoint_path(checkpoint_dir))
 
     def _load_fsdp2_ema_state(self, checkpoint_dir: str) -> None:
         ema_checkpoint_dir = self._ema_checkpoint_dir(checkpoint_dir)
@@ -1083,7 +1076,8 @@ class SaveHookManager:
             StateTracker.save_ramtorch_prefetch_orders(output_dir)
 
         with self._offload_models_during_save(is_main_process):
-            self._save_ema_state(output_dir, is_main_process=is_main_process)
+            with agree_process_failure("Saving EMA state", get_rank()):
+                self._save_ema_state(output_dir, is_main_process=is_main_process)
 
             # For Accelerate-managed FSDP v2 checkpoints, rely on Accelerate's native sharded save.
             if self._is_fsdp2():
@@ -1220,7 +1214,8 @@ class SaveHookManager:
         else:
             logger.warning(f"Could not find {training_state_path} in checkpoint dir {input_dir}")
         StateTracker.load_ramtorch_prefetch_orders(input_dir)
-        self._load_ema_state(input_dir)
+        with agree_process_failure("Restoring EMA state", get_rank()):
+            self._load_ema_state(input_dir)
         is_fsdp2_run = self._is_fsdp2()
 
         logger.info(

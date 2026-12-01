@@ -91,7 +91,7 @@ def _configure_faulthandler() -> None:
         )
 
 
-def _run_training(trainer: Trainer) -> None:
+def _configure_manual_triggers(trainer: Trainer) -> None:
     signal_file = environ.get("SIMPLETUNER_ACCELERATE_SIGNAL_FILE")
     validation_consumer = _build_signal_consumer(signal_file, "manual_validation")
     checkpoint_consumer = _build_signal_consumer(signal_file, "manual_checkpoint")
@@ -120,6 +120,10 @@ def _run_training(trainer: Trainer) -> None:
         trainer.register_manual_validation_trigger(validation_consumer)
     if callable(checkpoint_consumer):
         trainer.register_manual_checkpoint_trigger(checkpoint_consumer)
+
+
+def _run_training(trainer: Trainer) -> None:
+    _configure_manual_triggers(trainer)
     trainer.configure_webhook()
     trainer.init_noise_schedule()
     trainer.init_seed()

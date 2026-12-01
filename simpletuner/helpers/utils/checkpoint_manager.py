@@ -187,6 +187,17 @@ class CheckpointManager:
             return None
         return data
 
+    def verify_staged_checkpoint(self, checkpoint_path: str, rank: int) -> None:
+        """Check the local copy before a multi-node DDP rank begins restoring state."""
+        root = Path(checkpoint_path)
+        manifest = self.load_manifest(checkpoint_path)
+        required = {f"random_states_{rank}.pkl"}
+        if manifest is not None:
+            required.update(manifest["files"])
+        missing = sorted(name for name in required if not (root / name).is_file())
+        if missing:
+            raise FileNotFoundError(f"Checkpoint {root.name} is missing files on rank {rank}: {', '.join(missing)}")
+
     def cleanup_checkpoints(
         self,
         limit: int,

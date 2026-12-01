@@ -1,6 +1,8 @@
+import json
 import logging
 import os
 import random
+import shutil
 import socket
 import tempfile
 import time
@@ -24,6 +26,7 @@ def _checkpoint_worker(rank, port, output_dir):
         WORLD_SIZE="2",
         OMP_NUM_THREADS="1",
     )
+    os.environ.pop("SIMPLETUNER_SKIP_TORCH", None)
     from accelerate import Accelerator
 
     from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
@@ -65,6 +68,14 @@ def _checkpoint_worker(rank, port, output_dir):
     trainer.hub_manager = None
     trainer._hub_upload_futures = []
     trainer.checkpoint_manager = CheckpointManager(output_dir)
+    from simpletuner.train import _configure_manual_triggers
+
+    signal_path = Path(output_dir, f"signals-{rank}.json")
+    signal_path.write_text(json.dumps({"manual_validation": int(rank == 0), "manual_checkpoint": int(rank == 0)}))
+    with patch.dict(os.environ, SIMPLETUNER_ACCELERATE_SIGNAL_FILE=str(signal_path), SIMPLETUNER_DISTRIBUTED_WORKER="1"):
+        _configure_manual_triggers(trainer)
+        assert trainer._consume_manual_checkpoint_request() and trainer._consume_manual_validation_request()
+        assert not trainer._consume_manual_checkpoint_request() and not trainer._consume_manual_validation_request()
     for name in [
         "mark_optimizer_eval",
         "mark_optimizer_train",
@@ -106,7 +117,11 @@ def _checkpoint_worker(rank, port, output_dir):
     dataset.sampler = sampler
     StateTracker.set_args(trainer.config)
     original_parameters = [p.detach().clone() for p in model.parameters()]
-    for tempdir, rolling in [(True, False), (False, True), (True, True)]:
+    for tempdir, rolling, private in [(True, False, False), (False, True, False), (True, True, False), (True, False, True)]:
+        os.environ["LOCAL_WORLD_SIZE"] = "1"
+        trainer.config.output_dir = str(Path(output_dir, f"node-{rank}")) if private else output_dir
+        Path(trainer.config.output_dir).mkdir(exist_ok=True)
+        trainer.checkpoint_manager = CheckpointManager(trainer.config.output_dir)
         trainer.config.checkpointing_use_tempdir = tempdir
         trainer.state["global_step"] += 1
         random.seed(100 + rank)
@@ -115,6 +130,17 @@ def _checkpoint_worker(rank, port, output_dir):
         with patch.object(StateTracker, "get_datasets", return_value={dataset.id: dataset}):
             path = trainer._save_rolling_checkpoint() if rolling else trainer._run_standard_checkpoint(None, None, 0)
         expected = (random.random(), np.random.random(), torch.rand(4))
+        if private and rank == 1:
+            # An operator can stage the publisher's complete checkpoint on this node for resume.
+            assert not list(Path(trainer.config.output_dir).iterdir())
+            shutil.copytree(Path(output_dir, "node-0", Path(path).name), path)
+            rank_rng = Path(path, "random_states_1.pkl")
+            staged_rng = rank_rng.read_bytes()
+            rank_rng.unlink()
+            with unittest.TestCase().assertRaisesRegex(FileNotFoundError, "random_states_1.pkl"):
+                trainer.checkpoint_manager.verify_staged_checkpoint(path, rank)
+            rank_rng.write_bytes(staged_rng)
+        trainer.checkpoint_manager.verify_staged_checkpoint(path, rank)
         manifest = trainer.checkpoint_manager.load_manifest(path)
         for saved_rank in range(2):
             assert f"random_states_{saved_rank}.pkl" in manifest["files"]
@@ -132,7 +158,15 @@ def _checkpoint_worker(rank, port, output_dir):
         random.seed(0)
         np.random.seed(0)
         torch.manual_seed(0)
+        original_optimizer = [value["exp_avg"].clone() for value in optimizer.state.values()]
+        for value in optimizer.state.values():
+            value["exp_avg"].fill_(99)
         accelerator.load_state(path)
+        assert all(
+            torch.equal(value["exp_avg"], saved)
+            for value, saved in zip(optimizer.state.values(), original_optimizer, strict=True)
+        )
+
         actual = (random.random(), np.random.random(), torch.rand(4))
         assert expected[:2] == actual[:2]
         assert torch.equal(expected[2], actual[2])
