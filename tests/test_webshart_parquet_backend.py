@@ -655,6 +655,76 @@ class TestWebshartParquetBackend(unittest.TestCase):
         self.assertTrue(samples[0].isdisjoint(samples[1]))
         self.assertEqual([len(s) for s in samples], [2, 4])
 
+    def test_strict_epochs_budget_manifest_rows_and_stop_at_filtered_exhaustion(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.metadata.preparation import TrainingPreparation
+        from simpletuner.helpers.multiaspect.sampler import MultiAspectSampler
+        from simpletuner.helpers.training.trainer import Trainer
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        rows = [self.rows[0], self.rows[1], self.rows[2], self.rows[1]]
+        for index in range(3):
+            pq.write_table(pa.Table.from_pylist(rows), self.source / f"{index}.parquet")
+        (self.source / "part.parquet").unlink()
+        self._publish_capture_manifest()
+        online = TrainingPreparation(online_text=True, ondemand_latents=True, requires_complete_view=False)
+        for policy in ("shard_local", "rank_shard_local"):
+            with self.subTest(policy=policy):
+                args = _CacheArgsNamespace(
+                    dict(
+                        output_dir=str(self.root),
+                        num_train_epochs=4,
+                        max_train_steps=0,
+                        strict_epoch_limit=False,
+                        seed=0,
+                        gradient_accumulation_steps=1,
+                    )
+                )
+                config = dict(
+                    id="capture",
+                    type="webshart",
+                    source=str(self.source),
+                    resolution=64,
+                    resolution_type="pixel",
+                    dataset_type="image",
+                    caption_strategy="webshart",
+                    webshart=dict(format="parquet", manifest="capture.json", sampling_policy=policy),
+                )
+                accelerator = _CacheAcceleratorStub(device="cpu")
+                accelerator.num_processes = 2
+                with closing(DatasetRuntime.from_config(config, args, accelerator)) as runtime:
+                    metadata = runtime.metadata_backend
+                    sampler = object.__new__(MultiAspectSampler)
+                    sampler.epoch_provider = sampler.metadata_backend = metadata
+                    sampler.current_epoch = sampler.batch_size = 1
+                    runtime.training_dataloader = sampler
+                    with patch.object(runtime.data_backend.dataset, "_file", side_effect=AssertionError("opened a shard")):
+                        with patch.object(type(runtime.data_backend.dataset), "physical_row_count", None):
+                            self.assertFalse(runtime.prepare_for_training(online))
+                        self.assertTrue(runtime.prepare_for_training(online))
+                        self.assertIsNone(runtime.training_batch_count())
+                        self.assertEqual(len(sampler), 6)
+                        trainer = object.__new__(Trainer)
+                        trainer.config, trainer.accelerator, trainer.lr_scheduler = args, accelerator, None
+                        trainer._training_datasets = lambda: {runtime.id: runtime}
+                        trainer._recalculate_training_steps()
+                        self.assertTrue(args.strict_epoch_limit)
+                        self.assertEqual(args.max_train_steps, 24)
+                        self.assertEqual(len(metadata), 6)
+                    meta_spec = metadata.epoch_spec(1, 1)
+                    self.assertFalse(meta_spec.pad)
+                    self.assertEqual(metadata.deferred_batch_budget(replace(meta_spec, repeats=2, accumulation=4)), 18)
+                    for rank in (0, 1):
+                        spec = replace(meta_spec, dp_rank=rank)
+                        with closing(metadata.open_epoch(spec)) as cursor:
+                            first = cursor.next_batch()
+                            saved = cursor.state_dict()
+                            rest = list(iter(cursor.next_batch, None))
+                        with closing(metadata.open_epoch(spec)) as resumed:
+                            resumed.load_state_dict(saved)
+                            self.assertEqual(list(iter(resumed.next_batch, None)), rest)
+                        self.assertEqual(len([first, *rest]), 3 if policy == "shard_local" else (4, 2)[rank])
+                    self.assertFalse(metadata.membership_path.exists())
     def test_aligned_reference_uses_target_window_without_publishing_membership(self):
         from accelerate import Accelerator
 
@@ -2784,6 +2854,12 @@ class TestWebshartParquetBackend(unittest.TestCase):
             self.assertEqual(metadata.read_page(limit=10), (refs, total))
 
     def test_caption_native_and_local_schedules_resume_one_prefetched_mixer(self):
+        self._assert_prefetched_mixer_resume(round_robin=False)
+
+    def test_round_robin_repeats_native_and_local_auxiliaries_and_restores_consumed_phase(self):
+        self._assert_prefetched_mixer_resume(round_robin=True)
+
+    def _assert_prefetched_mixer_resume(self, round_robin):
         from accelerate import PartialState
         from torch.utils.data import DataLoader
 
@@ -2806,7 +2882,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
             "caption_strategy": "webshart",
             "resolution": 8,
             "resolution_type": "pixel",
-            "slider_strength": -1,
+            "slider_strength": 0 if round_robin else -1,
             "crop": True,
             "crop_style": "random",
             "crop_aspect": "square",
@@ -2818,12 +2894,16 @@ class TestWebshartParquetBackend(unittest.TestCase):
             gradient_accumulation_steps=1,
             max_train_steps=0,
             seed=9,
+            data_backend_sampling="round-robin" if round_robin else "uniform",
             print_sampler_statistics=False,
         )
 
         class SampleBatches:
             def __init__(self, sampler):
                 self.sampler = sampler
+
+            def __len__(self):
+                return len(self.sampler)
 
             def __iter__(self):
                 for (record,) in self.sampler:
@@ -2860,14 +2940,16 @@ class TestWebshartParquetBackend(unittest.TestCase):
             )
             self.addCleanup(metadata.close)
             metadata.compute_aspect_ratio_bucket_indices()
-            captions = DummyCaptionMetadataBackend(count=1)
+            captions = DummyCaptionMetadataBackend(count=5 if round_robin else 1)
 
             def make_runtimes():
                 images = DatasetRuntime(self.backend.id, self.backend, metadata, config)
                 images.sampler = MultiAspectSampler(images, model=None, accelerator=accelerator, batch_size=1)
                 self.addCleanup(images.sampler.close)
                 images.training_dataloader = SampleBatches(images.sampler)
-                text = DatasetRuntime("captions", None, captions, {"dataset_type": "caption", "slider_strength": 1})
+                text = DatasetRuntime(
+                    "captions", None, captions, {"dataset_type": "caption", "slider_strength": 0 if round_robin else 1}
+                )
                 text.sampler = CaptionSampler("captions", captions, accelerator, 1, shuffle=False, track_consumed=True)
                 text.training_dataloader = DataLoader(
                     CaptionDataset("captions", captions),
@@ -2897,7 +2979,8 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 )
                 self.addCleanup(local.sampler.close)
                 local.training_dataloader = SampleBatches(local.sampler)
-                return {dataset.id: dataset for dataset in (images, text, local)}
+                datasets = (text, images, local) if round_robin else (images, text, local)
+                return {dataset.id: dataset for dataset in datasets}
 
             def fetch(runtimes, saved=None):
                 backends = dict(runtimes)
@@ -2905,28 +2988,36 @@ class TestWebshartParquetBackend(unittest.TestCase):
                     dataset.start_epoch(2)
                     self.assertTrue(dataset.supports_consumed_checkpoint)
                 mixer = DatasetMixer(backends, epoch=2, step=0, saved=saved)
-                fetcher = BatchFetcher(step=mixer.step, max_size=8, datasets=backends, mixer=mixer)
+                fetcher = BatchFetcher(step=mixer.step, max_size=20, datasets=backends, mixer=mixer)
                 fetcher.fetch_responses()
                 return fetcher
 
             original = make_runtimes()
             fetcher = fetch(original)
-            consumed = [fetcher.next_response(step) for step in (1, 2, 3)]
-            self.assertEqual([batch["data_backend_id"] for batch in consumed], ["captions", self.backend.id, "local"])
+            cycles = 3 if round_robin else 1
+            consumed = [fetcher.next_response(step) for step in range(1, 3 * cycles + 1)]
+            self.assertEqual(
+                [batch["data_backend_id"] for batch in consumed], ["captions", self.backend.id, "local"] * cycles
+            )
             for batch in consumed:
                 original[batch["data_backend_id"]].acknowledge_batch(batch["dataset_continuation"])
             checkpoint = str(self.root / "mixed-train-state.json")
             for dataset in original.values():
                 dataset.save_checkpoint(checkpoint)
-            expected = [fetcher.next_response(step) for step in (4, 5, 6)]
-            self.assertCountEqual([batch["data_backend_id"] for batch in expected[:-1]], [self.backend.id, "local"])
+            remaining = range(10, 17) if round_robin else range(4, 7)
+            expected = [fetcher.next_response(step) for step in remaining]
+            ids = [batch["data_backend_id"] for batch in expected[:-1]]
+            if round_robin:
+                self.assertEqual(ids, ["captions", self.backend.id, "local"] * 2)
+            else:
+                self.assertCountEqual(ids, [self.backend.id, "local"])
             self.assertIs(expected[-1], False)
 
             resumed = make_runtimes()
             for dataset in resumed.values():
                 dataset.restore_checkpoint(checkpoint)
             replay = fetch(resumed, saved=consumed[-1]["dataset_mixer_state"])
-            self.assertEqual([replay.next_response(step) for step in (4, 5, 6)], expected)
+            self.assertEqual([replay.next_response(step) for step in remaining], expected)
 
     def test_native_scan_partition_sampler_and_consumed_checkpoint(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime

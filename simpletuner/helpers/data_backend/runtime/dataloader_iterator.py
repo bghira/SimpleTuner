@@ -304,6 +304,64 @@ def agree_training_batch_counts(local_counts):
     return agreed, uneven
 
 
+class RoundRobinSchedule:
+    """The first enabled dataset sets epoch length. Each eligible dataset supplies one batch per turn."""
+
+    def __init__(self, backends):
+        self.order = []
+        for name, backend in backends.items():
+            probability = backend.config.get("probability", 1)
+            if probability == 0:
+                continue
+            if (
+                probability not in (None, 1)
+                or _read_slider_strength(name, backend) not in (None, 0)
+                or backend.config.get("disable_after_epoch_step")
+            ):
+                raise ValueError("Round-robin mixing requires equal weights without slider groups or weight decay.")
+            self.order.append(name)
+        if not self.order:
+            raise ValueError("Round-robin mixing requires an enabled primary dataset.")
+        self.primary = self.order[0]
+        active, schedule = dataset_is_active(
+            self.primary, backends[self.primary], epoch_hint=1, step_hint=0, update_state=False
+        )
+        if not active or schedule["end_epoch"] is not None or schedule["end_step"] is not None:
+            raise ValueError("The first round-robin dataset must stay active throughout training.")
+        if any(order != self.order for order in gather_across_processes(self.order)):
+            raise ValueError("Round-robin mixing requires the same dataset order on every rank.")
+        self.phase = 0
+
+    def select(self, mixer):
+        for offset in range(len(self.order)):
+            index = (self.phase + offset) % len(self.order)
+            name = self.order[index]
+            backend = mixer.active_backends.get(name)
+            if backend is None and name == self.primary:
+                return None
+            if (
+                backend is not None
+                and dataset_is_active(
+                    name, backend, epoch_hint=mixer.epoch, step_hint=mixer.optimizer_step, update_state=False
+                )[0]
+            ):
+                self.phase = (index + 1) % len(self.order)
+                return name
+        return None
+
+    def fetch(self, name, backend, epoch):
+        try:
+            return next(iter(backend))
+        except MultiDatasetExhausted:
+            if name == self.primary:
+                return False
+        backend.sampler.restart_mixing_pass(epoch)
+        try:
+            return next(iter(backend))
+        except MultiDatasetExhausted as exc:
+            raise ValueError(f"Round-robin dataset {name!r} has no complete batch.") from exc
+
+
 class DatasetMixer:
     """Keep the fetched selection phase separate from the trainer's acknowledged frontier."""
 
@@ -324,15 +382,23 @@ class DatasetMixer:
         self.sampling_method = getattr(args, "data_backend_sampling", "uniform")
         self.gradient_accumulation_steps = max(1, int(getattr(args, "gradient_accumulation_steps", 1)))
         counts, limits = {}, {}
-        if self.sampling_method == "auto-weighting" or torch.distributed.is_initialized():
+        if self.sampling_method in ("auto-weighting", "round-robin") or torch.distributed.is_initialized():
             counts, limits = agree_training_batch_counts(
                 {name: dataset.training_batch_count() for name, dataset in backends.items()}
             )
         self.dataset_batches = counts if self.sampling_method == "auto-weighting" else {}
         if None in self.dataset_batches.values():
             raise ValueError("Automatic dataset weighting requires exact training batch counts.")
+        self.round_robin = RoundRobinSchedule(backends) if self.sampling_method == "round-robin" else None
+        if self.round_robin:
+            if any(counts[name] == 0 for name in self.round_robin.order):
+                raise ValueError("Each enabled round-robin dataset must provide a complete batch on every rank.")
+            # Auxiliary datasets start another pass when they run out of batches.
+            limits = {name: limit for name, limit in limits.items() if name == self.round_robin.primary}
         self.remaining_batches = limits.copy()
         identity = [settings, self.seed, self.sampling_method, self.gradient_accumulation_steps]
+        if self.round_robin:
+            identity.append(self.round_robin.order)
         if self.dataset_batches:
             identity.append(self.dataset_batches)
         if limits:
@@ -355,7 +421,12 @@ class DatasetMixer:
             if limits:
                 self.remaining_batches = saved["remaining_batches"].copy()
             self.sampler.rebuild(self.active_backends)
-            self.sampler._phase_index = saved["phase"]
+            if self.round_robin:
+                if not 0 <= saved["phase"] < len(self.round_robin.order):
+                    raise ValueError("Invalid round-robin checkpoint phase.")
+                self.round_robin.phase = saved["phase"]
+            else:
+                self.sampler._phase_index = saved["phase"]
         else:
             for name, limit in limits.items():
                 if limit == 0:
@@ -381,7 +452,7 @@ class DatasetMixer:
             "step": self.step,
             "optimizer_step": self.optimizer_step,
             "accumulated_microbatches": self.accumulated_microbatches,
-            "phase": self.sampler._phase_index,
+            "phase": self.round_robin.phase if self.round_robin else self.sampler._phase_index,
             "exhausted_backends": sorted(self.dataset_ids.difference(self.active_backends)),
         }
         if self.remaining_batches:
@@ -407,16 +478,17 @@ def random_dataloader_iterator(
         if update_epoch_step:
             _set_epoch_step_for_training_step(step)
 
-        if mixer is None:
-            sampler = _get_scaled_sampler(backends)
+        sampler = mixer.sampler if mixer is not None else _get_scaled_sampler(backends)
+        if mixer is not None and mixer.round_robin:
+            chosen_backend_id = mixer.round_robin.select(mixer)
         else:
-            sampler = mixer.sampler
-            sampler.rebuild(backends)
-        chosen_backend_id = None
-        if sampler and sampler.has_scaled_groups():
-            chosen_backend_id = sampler.next_backend_id(step, backends, mixer=mixer)
-        if chosen_backend_id is None:
-            chosen_backend_id = select_dataloader_index(step, backends, mixer=mixer)
+            if mixer is not None:
+                sampler.rebuild(backends)
+            chosen_backend_id = None
+            if sampler and sampler.has_scaled_groups():
+                chosen_backend_id = sampler.next_backend_id(step, backends, mixer=mixer)
+            if chosen_backend_id is None:
+                chosen_backend_id = select_dataloader_index(step, backends, mixer=mixer)
         if chosen_backend_id is None:
             # No active backends available - signal epoch end
             logger.info(
@@ -433,10 +505,12 @@ def random_dataloader_iterator(
             raise KeyError(f"Selected backend {chosen_backend_id} not found.")
 
         try:
-            if hasattr(backend, "get_data_loader"):
-                batch = backend.get_data_loader()
+            if mixer is not None and mixer.round_robin:
+                batch = mixer.round_robin.fetch(chosen_backend_id, backend, mixer.epoch)
+                if batch is False:
+                    return False
             else:
-                batch = next(iter(backend))
+                batch = backend.get_data_loader() if hasattr(backend, "get_data_loader") else next(iter(backend))
             if mixer is not None:
                 mixer.advance(chosen_backend_id)
                 batch["dataset_mixer_state"] = mixer.state_dict()

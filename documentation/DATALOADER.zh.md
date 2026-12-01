@@ -1463,6 +1463,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - Webshart Parquet 的 `filter_func` 也支持 `caption_exclude_substrings` 和 `max_p_watermark`。前者会排除任一描述包含指定短语的行，不区分大小写。后者仅适用于提供数值列 `p_watermark` 的数据源，缺失或无效的分数会被排除。缓存文本时在准备阶段过滤；按分片在线训练时在打开各分片窗口时过滤。 `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - 在 `shard_local` 模式下设置 `webshart.shuffle_seed` 后，各数据并行进程按独立顺序访问分片，并从每个分桶中读取互不重叠的行。分片内行数少于进程数的桶会被跳过。预取在各进程的缓存子目录中遵循同一顺序。
 - 对于尚无索引的 Parquet 图像数据集，使用 `shard_local`、固定的 `max_train_steps`、`data_backend_sampling=uniform` 以及按需文本和潜变量编码时，训练会在访问每个小分片组时准备图像几何信息。文本编码仅对已调度的批次执行。每个分片组末尾不足一个全局批次的样本将被丢弃。已有索引、全局打乱、自动加权和离线缓存准备均使用已建立索引的样本集合。
+- 如果分片目录提供物理行数，严格按轮次训练（包括同时设置 `max_train_steps=0` 和 `num_train_epochs`）也可以逐窗口准备数据。物理行数决定学习率调度和进度显示所用的上限。筛选和未满的宽高比分桶可能缩短每一轮。按分片采样会丢弃不完整的批次，所有可用批次耗尽后该轮结束。
 - 使用 Webshart 原生采样策略时，`scan_for_errors` 会按有界批次检查已准备视图中的 VAE 缓存条目。设置 `vae_cache_scan_behaviour: recreate` 可从制品存储中删除已读取且数值或空间尺寸无效的潜变量。已准备视图不可变。
 - 采用索引的预处理会将已接受样本的索引写入磁盘。请为几何信息和索引预留空间。原生 VAE 和条件图像缓存键包含源内容、预处理几何信息和编码器设置。更换模型权重或从旧采样器切换时可能需要重新生成这些图像缓存。文本嵌入键仍沿用原有格式。
 - `webshart.caption_key` 可用于选择字幕字段：单个键使用 `"long_caption"`，多个键使用 `["long_caption", "short_caption"]`，按列表顺序收集。键按字面名称匹配，依次检查样本的 JSON 元数据、索引元数据及两者 `captions` 字典中的命名条目；采用第一个包含该键的位置。字符串和列表值作为字幕候选，不会拼接成一个提示词。缺失或空值会被忽略；使用 `caption_strategy: "webshart"` 时，没有选中字幕的样本将被跳过，即使它有默认字幕或 `.txt` 伴随文件。省略此选项将保留默认查找方式。如果索引未包含 JSON 内容，则读取 JSON 伴随文件。字幕和分桶缓存按配置的键分别保存。在 WebUI 的 Webshart 设置中，每行输入一个键。 JSON 边车读取使用配置的 Webshart 分片缓存；字幕查询不会解码或实例化图像数据。

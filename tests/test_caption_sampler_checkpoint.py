@@ -209,6 +209,42 @@ class CaptionSamplerCheckpointTests(unittest.TestCase):
                 self.assertTrue(bundle["sampler"].tracks_consumed_batches)
                 self.assertEqual(next(iter(bundle["train_dataloader"]))["metadata_ids"], ["meta-0", "meta-1"])
 
+    def test_round_robin_weights_and_scheduling(self):
+        self.args.data_backend_sampling = "round-robin"
+
+        def runtime(name, size, **config):
+            metadata = DummyCaptionMetadataBackend(size)
+            dataset = DatasetRuntime(name, None, metadata, config)
+            dataset.sampler = CaptionSampler(name, metadata, self.accelerator, 1, seed=42, track_consumed=True)
+            dataset.training_dataloader = DataLoader(
+                CaptionDataset(name, metadata), batch_size=1, sampler=dataset.sampler, collate_fn=collate_caption_batch
+            )
+            dataset.start_epoch(1)
+            return dataset
+
+        datasets = {
+            dataset.id: dataset
+            for dataset in (runtime("disabled", 1, probability=0), runtime("primary", 4), runtime("short", 1, start_step=3))
+        }
+        mixer = DatasetMixer(datasets, 1, 0)
+        batches = []
+        while batch := random_dataloader_iterator(0, datasets, mixer=mixer):
+            batches.append(batch)
+        self.assertEqual(
+            [batch["data_backend_id"] for batch in batches],
+            ["primary", "primary", "short", "primary", "short", "primary", "short"],
+        )
+        self.assertEqual(batches[-1]["dataset_continuation"]["mixing_pass"], 2)
+        datasets["short"].config.pop("start_step")
+        frontier = DatasetMixer(datasets, 1, 0).state_dict()
+        with self.assertRaisesRegex(ValueError, "same datasets"):
+            DatasetMixer(dict(reversed(datasets.items())), 1, 0, saved=frontier)
+        for setting in ({"probability": 0.5}, {"slider_strength": -1}, {"disable_after_epoch_step": 3}):
+            with self.subTest(setting=setting), self.assertRaisesRegex(ValueError, "equal weights"):
+                DatasetMixer({"primary": datasets["primary"], "aux": runtime("aux", 1, **setting)}, 1, 0)
+        with self.assertRaisesRegex(ValueError, "stay active"):
+            DatasetMixer({"primary": runtime("primary", 3, end_epoch=2)}, 1, 0)
+
     def test_prefetched_caption_checkpoint_resumes_at_the_consumed_frontier(self):
         def runtime():
             dataset = DatasetRuntime("caption", None, self.metadata, {"dataset_type": "caption", "repeats": 1})

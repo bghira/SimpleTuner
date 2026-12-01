@@ -41,6 +41,7 @@ class CaptionSampler(Sampler):
         self.repeats = max(int(repeats or 0), 0)
         self.epoch = 0
         self._cursor = 0
+        self.mixing_pass = 0
         self._epoch_entries = None
         self.tracks_consumed_batches = track_consumed
         self._consumed_state = self.fetched_state()
@@ -50,6 +51,7 @@ class CaptionSampler(Sampler):
         """Mirror DistributedSampler API so Accelerate can drive determinism."""
         if self.epoch != int(epoch):
             self.epoch = int(epoch)
+            self.mixing_pass = 0
             self._cursor = 0
             self._epoch_entries = None
             self._consumed_state = self.fetched_state()
@@ -57,8 +59,16 @@ class CaptionSampler(Sampler):
     def start_training_epoch(self, epoch):
         self.set_epoch(epoch - 1)
 
+    def restart_mixing_pass(self, epoch):
+        self.mixing_pass += 1
+        self._cursor = 0
+        self._epoch_entries = None
+
     def fetched_state(self):
-        return {"epoch": self.epoch, "cursor": self._cursor}
+        state = {"epoch": self.epoch, "cursor": self._cursor}
+        if self.mixing_pass:
+            state["mixing_pass"] = self.mixing_pass
+        return state
 
     def acknowledge_batch(self, continuation):
         self._consumed_state = continuation
@@ -95,6 +105,9 @@ class CaptionSampler(Sampler):
                 f"Caption sampler resume requires unchanged dataset and topology; changed: {', '.join(changed)}."
             )
         epoch, cursor = state["epoch"], state["cursor"]
+        mixing_pass = state.get("mixing_pass", 0)
+        if type(mixing_pass) is not int or mixing_pass < 0:
+            raise ValueError("Invalid caption dataset mixing pass.")
         if (
             not isinstance(epoch, int)
             or epoch < 0
@@ -109,6 +122,7 @@ class CaptionSampler(Sampler):
             if epoch != completed_epoch and (self.tracks_consumed_batches or epoch != completed_epoch + 1):
                 raise ValueError("Caption sampler checkpoint does not match the completed epoch.")
             epoch, cursor = completed_epoch + 1, 0
+        self.mixing_pass = 0 if next_epoch is not None else mixing_pass
         self.epoch = epoch
         self._cursor = cursor
         self._epoch_entries = None
@@ -160,7 +174,9 @@ class CaptionSampler(Sampler):
             return []
 
         if self.shuffle:
-            rng = random.Random(self.seed + self.epoch)
+            rng = random.Random(
+                self.seed + self.epoch if not self.mixing_pass else f"{self.seed}:{self.epoch}:{self.mixing_pass}"
+            )
             rng.shuffle(entries)
 
         total_size = self._total_size(len(entries))

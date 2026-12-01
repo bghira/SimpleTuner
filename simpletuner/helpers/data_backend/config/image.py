@@ -234,7 +234,8 @@ class ImageBackendConfig(BaseBackendConfig):
 
         config.vae_cache_clear_each_epoch = backend_dict.get("vae_cache_clear_each_epoch")
         config.delete_problematic_images = backend_dict.get("delete_problematic_images")
-        config.probability = float(backend_dict.get("probability", 1.0)) if backend_dict.get("probability") else 1.0
+        probability = backend_dict.get("probability")
+        config.probability = 1.0 if probability in (None, "") else float(probability)
         config.timestep_sampling_offset = (
             float(backend_dict.get("timestep_sampling_offset", 0.0)) if backend_dict.get("timestep_sampling_offset") else 0.0
         )

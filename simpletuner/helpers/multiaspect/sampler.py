@@ -3,6 +3,7 @@ import logging
 import os
 import random
 from collections import Counter
+from dataclasses import replace
 from time import perf_counter
 
 import torch
@@ -61,6 +62,7 @@ class _UnseenOccurrenceIndex:
 
 class MultiAspectSampler(torch.utils.data.Sampler):
     shard_availability = None
+    mixing_pass = 0
     epoch_provider = None
     _legacy_progress = None
 
@@ -191,6 +193,17 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 self.training_cursor = None
             self.consumed_state = None
             self.current_epoch = epoch
+            self.mixing_pass = 0
+
+    def restart_mixing_pass(self, epoch):
+        if self.epoch_provider is None:
+            # The resumable sampler already reset its buckets on exhaustion.
+            self._legacy_repeat += 1
+            return
+        self.current_epoch = epoch
+        self.mixing_pass += 1
+        if self.shard_availability is not None:
+            self.shard_availability.start_pass(self.mixing_pass)
 
     def _open_training_cursor(self, checkpoint_version=None):
         if self.training_cursor is None:
@@ -199,6 +212,8 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 self.batch_size,
                 occurrence_revision=self.dataset_runtime.occurrence_revision(StateTracker.get_args()),
             )
+            if self.mixing_pass:
+                spec = replace(spec, seed=(spec.seed + self.mixing_pass) % (1 << 64))
             self.training_cursor = (
                 self.epoch_provider.open_checkpoint_epoch(spec, checkpoint_version)
                 if checkpoint_version is not None
@@ -227,6 +242,8 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             if trace:
                 selected = perf_counter()
             state = cursor.state_dict()
+            if self.mixing_pass:
+                state["mixing_pass"] = self.mixing_pass
             spec = cursor.spec
             rng = random.Random(f"{self.id}:{spec.seed}:{spec.epoch}:{spec.dp_rank}:{cursor.position}")
             partition = (
@@ -405,6 +422,9 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             saved = previous_state.get("native_epoch")
             if not isinstance(saved, dict):
                 raise ValueError("Provider-managed sampling requires a matching native checkpoint.")
+            self.mixing_pass = saved.get("mixing_pass", 0)
+            if type(self.mixing_pass) is not int or self.mixing_pass < 0:
+                raise ValueError("Invalid native dataset mixing pass.")
             self.current_epoch = saved["layout"]["epoch"]
             if next_epoch is not None and self.current_epoch != next_epoch - 1:
                 raise ValueError("Native epoch checkpoint does not match the completed epoch.")
@@ -440,7 +460,11 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 type(position) is not int
                 or position < 0
                 or type(repeat) is not int
-                or not 0 <= repeat <= self._legacy_repeats()
+                or repeat < 0
+                or (
+                    repeat > self._legacy_repeats()
+                    and getattr(StateTracker.get_args(), "data_backend_sampling", None) != "round-robin"
+                )
             ):
                 raise ValueError("Invalid legacy consumed checkpoint position or repeat.")
         saved_batch_size = previous_state.get("batch_size")
@@ -1206,7 +1230,7 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             else:
                 count = self.epoch_provider.scheduled_batches(spec)
             if count is None:
-                return self.metadata_backend.runtime_args.max_train_steps * spec.accumulation
+                return self.epoch_provider.deferred_batch_budget(spec)
             return count
         batches_per_pass = sum(
             (len(indices) + self.batch_size - 1) // self.batch_size
