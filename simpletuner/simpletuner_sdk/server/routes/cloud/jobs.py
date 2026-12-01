@@ -10,10 +10,11 @@ import os
 import signal
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from pydantic import Field
 
 from ...services.cloud import CloudJobStatus, JobType, UnifiedJob
 from ...services.cloud.auth import get_optional_user
@@ -96,6 +97,14 @@ async def sync_jobs() -> Dict[str, Any]:
     return {"synced": new_count, "message": f"Discovered {new_count} new jobs from Replicate"}
 
 
+def _history_user_id(user: User | None, user_id: int | None) -> int | None:
+    if user and not user.has_permission("job.view.all"):
+        if user_id is not None and user_id != user.id:
+            raise PermissionDeniedError("job.view.all")
+        return user.id
+    return user_id
+
+
 @router.get("/jobs", response_model=JobListResponse)
 async def list_jobs(
     job_type: Optional[str] = Query(None, description="Filter by job type (local/cloud)"),
@@ -105,6 +114,7 @@ async def list_jobs(
     offset: int = Query(0, ge=0, description="Number of jobs to skip for pagination"),
     sync_active: bool = Query(False, description="Sync status of active cloud jobs from provider"),
     user: Optional[User] = Depends(get_optional_user),
+    user_id: int | None = None,
 ) -> JobListResponse:
     """List jobs with optional filtering."""
     store = get_job_store()
@@ -122,10 +132,7 @@ async def list_jobs(
                 detail=f"Invalid job_type: {job_type}. Must be 'local' or 'cloud'.",
             )
 
-    filter_user_id = None
-    if user:
-        if not user.has_permission("job.view.all"):
-            filter_user_id = user.id
+    filter_user_id = _history_user_id(user, user_id)
 
     jobs = await store.list_jobs(
         limit=limit,
@@ -138,6 +145,22 @@ async def list_jobs(
 
     job_dicts = await enrich_jobs_with_queue_info(jobs)
     return JobListResponse(jobs=job_dicts, total=len(jobs))
+
+
+@router.get("/jobs/clearable-ids")
+async def clearable_job_ids(
+    job_type: JobType | None = None,
+    status_filter: str | None = Query(None, alias="status"),
+    provider: str | None = None,
+    user_id: int | None = None,
+    user: Optional[User] = Depends(get_optional_user),
+) -> list[str]:
+    owner = _history_user_id(user, user_id)
+    if user and not user.has_permission("job.delete.all"):
+        if not user.has_permission("job.delete.own") or owner not in (None, user.id):
+            return []
+        owner = user.id
+    return await get_job_store().finished_job_ids(job_type, status_filter, owner, provider)
 
 
 @router.get("/jobs/{job_id}", response_model=JobResponse)
@@ -354,10 +377,34 @@ async def delete_job(
     job_id: str,
     http_request: Request,
     user: Optional[User] = Depends(get_optional_user),
+    clear_logs: bool = False,
 ) -> Dict[str, Any]:
     """Delete a job from the local job history."""
-    store = get_job_store()
+    return await _delete_history_record(job_id, user, get_client_ip(http_request), clear_logs)
+
+
+@router.post("/jobs/clear-history")
+async def clear_job_history_batch(
+    job_ids: Annotated[list[str], Field(min_length=1, max_length=200)],
+    http_request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+) -> Dict[str, Any]:
+    cleared = 0
+    first_error = None
     client_ip = get_client_ip(http_request)
+    for job_id in dict.fromkeys(job_ids):
+        try:
+            await _delete_history_record(job_id, user, client_ip, True)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                first_error = first_error or exc.detail
+                continue
+        cleared += 1
+    return {"cleared": cleared, "error": first_error}
+
+
+async def _delete_history_record(job_id: str, user: User | None, client_ip: str, clear_logs: bool) -> Dict[str, Any]:
+    store = get_job_store()
     job = await store.get_job(job_id)
 
     if job is None:
@@ -373,12 +420,7 @@ async def delete_job(
         if not is_own_job and not can_delete_all:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied: job.delete.all")
 
-    terminal_states = {
-        CloudJobStatus.COMPLETED.value,
-        CloudJobStatus.FAILED.value,
-        CloudJobStatus.CANCELLED.value,
-    }
-    if job.status not in terminal_states:
+    if not job.is_terminal:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot delete job in state '{job.status}'. Cancel it first.",
@@ -387,14 +429,15 @@ async def delete_job(
     job_provider = job.provider
     job_config_name = job.config_name
 
-    success = await store.delete_job(job_id)
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete job",
-        )
-
-    # With unified JobRepository, no separate queue store to sync
+    try:
+        deleted = await store.clear_job_history(job, clear_logs=clear_logs)
+    except OSError as exc:
+        logger.warning("Could not clear logs for job %s", job_id, exc_info=True)
+        raise HTTPException(500, "Could not remove the job logs. The queue record was kept.") from exc
+    if not deleted:
+        if await store.get_job(job_id) is None:
+            raise HTTPException(404, "Job already deleted")
+        raise HTTPException(409, "The job status changed. Refresh the queue and try again.")
 
     await store.log_audit_event(
         action="job.deleted",

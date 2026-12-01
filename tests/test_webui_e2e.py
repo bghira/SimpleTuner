@@ -5828,6 +5828,98 @@ class JobQueueHeroTestCase(WebUITestCase):
         self.for_each_browser("job_queue_hero_dismissal", scenario)
 
 
+class ClearVisibleJobsTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_clear_confirms_snapshot_and_removes_only_job_owned_logs(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        with patch.dict(JobRepository._instances, clear=True):
+            repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        output = self.home_path / "runs"
+
+        def add(job_id, status, provider="local", user_id=1):
+            job = UnifiedJob(
+                job_id,
+                JobType.CLOUD if provider == "replicate" else JobType.LOCAL,
+                provider,
+                status,
+                job_id,
+                datetime.now(timezone.utc).isoformat(),
+                user_id=user_id,
+                output_url=str(output),
+            )
+            asyncio.run(repo.add(job))
+
+        for index in range(203):
+            add(f"older-{index}", "cancelled", "worker")
+        add("finished-local", "completed")
+        add("failed-worker", "failed", "worker")
+        asyncio.run(repo.update("failed-worker", {"status": "failed"}, worker_log_tail="worker output"))
+        add("hidden-cloud", "completed", "replicate", user_id=2)
+        add("active-worker", "running", "worker")
+        runtime = output / ".simpletuner_runtime"
+        owned = runtime / "trainer_finished-local_12345678" / "stdout.log"
+        other = runtime / "trainer_finished-local_other_12345678" / "stdout.log"
+        shared = output / "debug.log"
+        for path in (owned, other, shared):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("training output")
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            queue = wait.until(EC.visibility_of_element_located((By.ID, "job-queue-tab-content")))
+            self.dismiss_onboarding(driver)
+            local = wait.until(lambda _: queue.find_element(By.XPATH, ".//button[normalize-space()='Local']"))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", local)
+            local.click()
+            rows = (By.CSS_SELECTOR, ".job-queue-item")
+            wait.until(lambda _: len(queue.find_elements(*rows)) == 100)
+            filtered = requests.get(
+                f"{self.base_url}/api/cloud/jobs", params={"user_id": 2, "status": "completed"}, timeout=5
+            )
+            filtered.raise_for_status()
+            self.assertEqual([job["job_id"] for job in filtered.json()["jobs"]], ["hidden-cloud"])
+            clear = queue.find_element(By.XPATH, ".//button[normalize-space()='Clear visible jobs']")
+            clear.click()
+            dialog = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog[open]")))
+            self.assertIn("205 finished jobs", " ".join(dialog.text.split()))
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertTrue(owned.exists())
+            self.assertEqual(asyncio.run(repo.get_worker_log_tail("failed-worker")), "worker output")
+
+            clear.click()
+            wait.until(EC.visibility_of(dialog))
+            add("new-arrival", "cancelled")
+            driver.execute_async_script("Alpine.$data(arguments[0]).loadJobs(true).then(arguments[1])", queue)
+            self.assertEqual(len(queue.find_elements(*rows)), 100)
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Clear records and logs']").click()
+            wait.until(EC.invisibility_of_element(dialog))
+            wait.until(
+                lambda _: {r.find_element(By.CLASS_NAME, "job-name").text for r in queue.find_elements(*rows)}
+                == {"new-arrival", "active-worker"}
+            )
+            self.assertIsNotNone(asyncio.run(repo.get("hidden-cloud")))
+            self.assertIsNone(asyncio.run(repo.get("finished-local")))
+            self.assertIsNone(asyncio.run(repo.get("failed-worker")))
+            self.assertIsNone(asyncio.run(repo.get_worker_log_tail("failed-worker")))
+            self.assertFalse(owned.exists())
+            self.assertTrue(other.is_file())
+            self.assertTrue(shared.is_file())
+            queue.find_element(By.XPATH, ".//button[normalize-space()='Running']").click()
+            wait.until(lambda _: len(queue.find_elements(*rows)) == 1)
+            self.assertFalse(clear.is_enabled())
+
+        self.for_each_browser("clear_visible_jobs", scenario)
+
+
 class DatasetCredentialPublishingTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 

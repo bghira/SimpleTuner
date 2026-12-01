@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -600,6 +601,41 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_list)
 
+    @staticmethod
+    def _list_filters(
+        job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> tuple[str, list[Any]]:
+        query = "WHERE 1=1"
+        params = []
+        if job_type:
+            query += " AND job_type = ?"
+            params.append(job_type.value)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        if user_id is not None:
+            query += " AND user_id = ?"
+            params.append(user_id)
+        if provider:
+            query += " AND provider = ?"
+            params.append(provider)
+        return query, params
+
+    async def finished_job_ids(
+        self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> list[str]:
+        """Snapshot matching IDs without fetching job metadata or limiting the result to one page."""
+        where, params = self._list_filters(job_type, status, user_id, provider)
+        terminal = sorted(CloudJobStatus.terminal_values())
+        placeholders = ", ".join("?" for _ in terminal)
+
+        def read(conn):
+            rows = conn.execute(f"SELECT job_id FROM jobs {where} AND status IN ({placeholders})", [*params, *terminal])
+            return [row["job_id"] for row in rows]
+
+        (ids,) = await self.execute_in_transaction([read])
+        return ids
+
     async def list(
         self,
         limit: int = 100,
@@ -633,21 +669,8 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                query = "SELECT * FROM jobs WHERE 1=1"
-                params: List[Any] = []
-
-                if job_type:
-                    query += " AND job_type = ?"
-                    params.append(job_type.value)
-                if status:
-                    query += " AND status = ?"
-                    params.append(status)
-                if user_id is not None:
-                    query += " AND user_id = ?"
-                    params.append(user_id)
-                if provider:
-                    query += " AND provider = ?"
-                    params.append(provider)
+                where, params = self._list_filters(job_type, status, user_id, provider)
+                query = "SELECT * FROM jobs " + where
 
                 if job_ids:
                     placeholders = ", ".join("?" for _ in job_ids)
@@ -665,29 +688,24 @@ class JobRepository(BaseSQLiteStore):
 
         return await loop.run_in_executor(None, _list)
 
-    async def delete(self, job_id: str) -> bool:
-        """Delete a job from the repository.
+    async def delete(
+        self, job_id: str, *, expected_status: str | None = None, on_delete: Callable[[], None] | None = None
+    ) -> bool:
+        """Delete a matching row and its associated logs in the same write transaction."""
 
-        Args:
-            job_id: The job ID to delete.
+        def remove(conn):
+            query = "DELETE FROM jobs WHERE job_id = ?"
+            params = [job_id]
+            if expected_status is not None:
+                query += " AND status = ?"
+                params.append(expected_status)
+            deleted = conn.execute(query, params).rowcount > 0
+            if deleted and on_delete:
+                on_delete()
+            return deleted
 
-        Returns:
-            True if deleted, False if not found.
-        """
-        loop = asyncio.get_running_loop()
-
-        def _delete():
-            conn = self._get_connection()
-            try:
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
-                conn.commit()
-                return cursor.rowcount > 0
-            finally:
-                conn.close()
-
-        async with self._lock:
-            return await loop.run_in_executor(None, _delete)
+        (deleted,) = await self.execute_in_transaction([remove])
+        return deleted
 
     async def cleanup_old(self, retention_days: int = 90) -> int:
         """Remove jobs older than retention_days.
