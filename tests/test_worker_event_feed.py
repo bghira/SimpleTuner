@@ -13,7 +13,7 @@ from simpletuner.simpletuner_sdk.server.services.worker_repository import Worker
 
 
 class WorkerEventFeedTestCase(unittest.IsolatedAsyncioTestCase):
-    async def test_only_visible_jobs_and_workers_are_streamed_with_the_actual_log_source(self):
+    async def test_streams_visible_logs_with_the_reporting_worker(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         jobs = JobRepository(directory / "jobs.db")
         workers = WorkerRepository(directory / "workers.db")
@@ -29,6 +29,9 @@ class WorkerEventFeedTestCase(unittest.IsolatedAsyncioTestCase):
             await workers.create_worker(
                 Worker(worker_id, worker_id.upper(), WorkerType.PERSISTENT, WorkerStatus.BUSY, worker_id, owner)
             )
+
+        feed = WorkerEventFeed(User(id=1, email="trainer@example.com", username="trainer"))
+        self.assertIsNone(await feed.poll())
 
         for job_id, worker_id, owner, members in (
             ("visible", "lead", 1, ["lead", "peer"]),
@@ -48,11 +51,14 @@ class WorkerEventFeedTestCase(unittest.IsolatedAsyncioTestCase):
             )
             await jobs.record_worker_heartbeat(job_id, worker_id, f"\x1b[32m{job_id}\x1b[0m\n")
 
-        feed = WorkerEventFeed(User(id=1, email="trainer@example.com", username="trainer"))
         first = await feed.poll()
-        self.assertCountEqual(first["workers"], [{"id": "lead", "name": "LEAD"}, {"id": "peer", "name": "PEER"}])
         self.assertEqual(
-            first["logs"], [{"job_id": "visible", "worker_id": "lead", "worker_name": "LEAD", "lines": ["visible"]}]
+            first,
+            {
+                "type": "training.worker_logs",
+                "workers": [{"id": "lead", "name": "LEAD"}],
+                "logs": [{"job_id": "visible", "worker_id": "lead", "worker_name": "LEAD", "lines": ["visible"]}],
+            },
         )
         self.assertIsNone(await feed.poll())
 

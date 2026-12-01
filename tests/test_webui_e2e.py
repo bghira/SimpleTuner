@@ -237,7 +237,13 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer")
             wait = WebDriverWait(driver, 25)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.eventHandler?.sseRegistered && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
             self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
 
             def visible_events():
                 return driver.find_elements(By.CSS_SELECTOR, "#eventList .event-item:not([hidden])")
@@ -259,8 +265,10 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
             wait.until(lambda _: "Dock local message" in visible_text())
             self.assertFalse(driver.find_element(By.ID, worker_filter).is_displayed())
 
-            self.register_job("dock-a", "Worker A", "L40S")
+            self.register_job("dock-a", "Worker A", "L40S", group={"worker_ids": ["worker-dock-a", "worker-dock-peer"]})
             self.register_job("dock-b", "Worker B", "H200")
+            self.register_job("dock-peer", "Silent worker", "L40S")
+            self.register_job("dock-c", "Validation worker", "H200")
             a_log = (
                 "[INFO] Dock A info\n"
                 "[RANK 0] 2026-11-29 14:16:01,921 [WARNING] Dock A warning\n"
@@ -271,13 +279,17 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
             report_log("dock-b", "[WARNING] Dock B warning\n")
             report_validation("dock-a", "Dock A validation")
             report_validation("dock-b", "Dock B validation")
+            report_validation("dock-c", "Dock C validation")
 
             wait.until(lambda _: driver.find_element(By.ID, worker_filter).is_displayed())
             self.assertEqual(select(worker_filter).first_selected_option.text, "All")
             wait.until(
-                lambda _: all(text in visible_text() for text in ("Dock A warning", "Dock B warning", "Dock B validation"))
+                lambda _: all(text in visible_text() for text in ("Dock A warning", "Dock B warning", "Dock C validation"))
             )
-
+            self.assertCountEqual(
+                [option.text for option in select(worker_filter).options],
+                ["All", "Local", "Worker A", "Worker B", "Validation worker"],
+            )
             worker_rows = '#eventList .event-item[data-worker-id="worker-dock-a"]'
             warning = driver.find_element(By.CSS_SELECTOR, f"{worker_rows}.event-item-warning")
             error = driver.find_element(By.CSS_SELECTOR, f"{worker_rows}.event-item-error")
@@ -502,7 +514,6 @@ class TrainingEventsClearTestCase(WebUITestCase):
                 driver.execute_script(
                     """
                     eventHandler.updateWorkerLogs({
-                        workers: [{id: 'clear-worker', name: 'Clear worker'}],
                         logs: [{
                             job_id: 'clear-job', worker_id: 'clear-worker',
                             worker_name: 'Clear worker', lines: arguments[0],

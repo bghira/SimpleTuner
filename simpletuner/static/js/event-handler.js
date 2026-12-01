@@ -49,7 +49,6 @@ class EventHandler {
         this.severityFilter = localStorage.getItem('eventSeverityFilter') || 'all';
         this.includeLowerLevels = localStorage.getItem('eventIncludeLowerLevels') === 'true';
         this.workerPreference = localStorage.getItem('eventWorkerFilter') || 'all';
-        this.workerInventory = [];
         this.workerLogTails = new Map();
         this.severityRanks = {
             debug: 0,
@@ -473,8 +472,7 @@ class EventHandler {
         if (nearTop) this.eventList.scrollTop = 0;
     }
 
-    updateWorkerLogs({workers, logs}) {
-        this.workerInventory = workers;
+    updateWorkerLogs({logs}) {
         const items = [];
         for (const {job_id, worker_id, worker_name, lines} of logs) {
             const key = JSON.stringify([job_id, worker_id]);
@@ -525,11 +523,7 @@ class EventHandler {
                 }
             }
         }
-        if (items.length) {
-            this.addEventItems(items);
-        } else {
-            this.applyEventFilters();
-        }
+        this.addEventItems(items);
     }
 
     createWorkerLogItem(workerId, workerName, message, severity = 'info') {
@@ -588,14 +582,18 @@ class EventHandler {
         const {worker, workerField} = this.filterControls;
         if (!worker) return 'all';
 
-        const sources = new Map(this.workerInventory.map(({id, name}) => ['worker:' + id, name]));
+        const sources = new Map();
         for (const {dataset} of items) {
             if (dataset.workerId) {
                 const key = 'worker:' + dataset.workerId;
-                if (!sources.has(key)) sources.set(key, dataset.workerName || dataset.workerId);
+                if (!sources.has(key) || sources.get(key) === dataset.workerId) {
+                    sources.set(key, dataset.workerName || dataset.workerId);
+                }
             }
         }
-        const options = [['all', 'All'], ['local', 'Local'], ...sources];
+        const workerOptions = [...sources].sort(([leftId, leftName], [rightId, rightName]) =>
+            leftName.localeCompare(rightName) || leftId.localeCompare(rightId));
+        const options = [['all', 'All'], ['local', 'Local'], ...workerOptions];
         if (worker.options.length !== options.length || options.some(([id, name], index) => {
             const option = worker.options[index];
             return option.value !== id || option.text !== name;
