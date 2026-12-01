@@ -1466,6 +1466,12 @@ class WebshartMetadataBackend(MetadataBackend):
         self, shard_metadata: dict, entry: dict, sample_path: str, *, window_captions: dict[str, CaptionValue] | None = None
     ) -> bool:
         file_metadata = shard_metadata.get(str(entry["filename"]), {}) or {}
+        if (
+            self.data_backend.format == "parquet"
+            and self.data_backend.caption_key is None
+            and isinstance(file_metadata.get("caption_present"), bool)
+        ):
+            return file_metadata["caption_present"]
         # A JSON member can override indexed caption fields. Read it only when its
         # contents are absent from the index and this sample passed geometry filters.
         indexed_caption = self.data_backend.caption_key is not None and (
@@ -1590,8 +1596,17 @@ class WebshartMetadataBackend(MetadataBackend):
                 fields = {"width", "height", "json_path", "json_metadata", "offset", "size"}
                 if fraction_filter:
                     fields.update(fraction_filter.fraction_limits)
-                if require_captions:
-                    fields.update(self.data_backend.caption_fields() if projected or native_rows else ())
+                caption_presence = (
+                    require_captions
+                    and projected
+                    and self.data_backend.metadata is not None
+                    and self.data_backend.caption_key is None
+                    and "metadata_path" in self.data_backend.dataset.get_shard_info(shard_idx)
+                )
+                if caption_presence:
+                    fields.add("caption_present")
+                elif require_captions and (projected or native_rows):
+                    fields.update(self.data_backend.caption_fields())
                 if native_rows:
                     projection = getattr(self.data_backend.loader, "iter_samples_in_shard", None)
                     if projection is None:
@@ -1649,6 +1664,20 @@ class WebshartMetadataBackend(MetadataBackend):
                         if not accepted:
                             continue
                         chunk = accepted
+                    if caption_presence:
+                        missing = [
+                            entry
+                            for entry, _ in chunk
+                            if not isinstance(shard_metadata[entry["filename"]].get("caption_present"), bool)
+                        ]
+                        if missing:
+                            rows = self.data_backend.dataset.read_metadata_rows(
+                                shard_idx,
+                                [entry["sample_idx"] for entry in missing],
+                                fields=self.data_backend.caption_fields(),
+                            )
+                            for entry, row in zip(missing, rows, strict=True):
+                                shard_metadata[entry["filename"]].update(row)
                     if transforms is not None:
                         cached = transforms.read_cached_batch([ref for _, ref in chunk])
                         results = [
