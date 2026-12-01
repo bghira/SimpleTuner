@@ -236,11 +236,7 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             )
             images = None
             reference_images = None
-            if partition is not None and self.epoch_provider.delete_problematic_images:
-                partition, bucket, refs, images = self.epoch_provider.resolve_window_batch(cursor, bucket, refs)
-                if not refs:
-                    continue
-            elif isinstance(getattr(self.epoch_provider, "on_demand_pair_id", None), str):
+            if isinstance(getattr(self.epoch_provider, "on_demand_pair_id", None), str):
                 (reference,) = self.dataset_runtime.conditioning_datasets
                 if (
                     reference.id != self.epoch_provider.on_demand_pair_id
@@ -250,6 +246,10 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 bucket, refs, images, reference_images = self.epoch_provider.read_paired_batch(
                     cursor, bucket, refs, reference
                 )
+            elif partition is not None and self.epoch_provider.delete_problematic_images:
+                partition, bucket, refs, images = self.epoch_provider.resolve_window_batch(cursor, bucket, refs)
+                if not refs:
+                    continue
             if trace:
                 decoded = perf_counter()
             view = DatasetReadView(state["view"], spec.epoch, spec.seed, partition)
