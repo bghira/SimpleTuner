@@ -7448,8 +7448,9 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
                         if (opts.method === 'PUT') {
                             const data = JSON.parse(opts.body);
                             window.submittedTunnel = data;
-                            Object.assign(status, {enabled:data.enabled,hostname:data.hostname,phase:data.enabled?'connected':'disabled'});
+                            Object.assign(status, {enabled:data.enabled,hostname:data.hostname,phase:data.enabled?'connecting':'disabled'});
                         }
+                        if (opts.method !== 'PUT' && status.enabled) status.phase = 'connected';
                         return Response.json(status);
                     }
                     return original(url,opts);
@@ -7461,6 +7462,8 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
             page.wait_for_tab("ui_settings")
             wait = WebDriverWait(driver, 10)
             card = wait.until(EC.visibility_of_element_located((By.ID, "remote-access-settings")))
+            self.assertEqual(card.find_element(By.TAG_NAME, "h6").text, "Remote WebUI Access")
+            self.assertFalse(card.find_elements(By.CSS_SELECTOR, ":scope > summary"))
             install = card.find_element(By.XPATH, ".//button[contains(., 'Install cloudflared with Homebrew')]")
             driver.execute_script("arguments[0].scrollIntoView({block:'center'})", install)
             install.click()
@@ -7479,6 +7482,7 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
             button.click()
             wait.until(lambda d: d.execute_script("return window.submittedTunnel?.enabled"))
             wait.until(lambda d: card.find_element(By.ID, "remote-access-token").get_property("value") == "")
+            wait.until(lambda d: card.find_element(By.CSS_SELECTOR, ".badge[role='status']").text.lower() == "connected")
             button = card.find_element(By.XPATH, ".//button[contains(., 'Disconnect tunnel')]")
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
             button.click()

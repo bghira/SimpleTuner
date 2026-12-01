@@ -976,7 +976,15 @@ if (!window.uiSettingsTabComponent) {
                     </div>
                 </div>
 
-                {% include "components/remote_access.html" %}
+                <div class="col-xl-6" x-data="remoteAccessSettings()" x-show="visible" x-cloak>
+                    <div x-ref="panel" class="preference-card" id="remote-access-settings">
+                        <div class="d-flex align-items-center justify-content-between mb-3">
+                            <h6 class="mb-0">Remote WebUI Access</h6>
+                            <span class="badge bg-secondary text-capitalize" role="status" x-text="status.phase"></span>
+                        </div>
+                        {% include "components/remote_access.html" %}
+                    </div>
+                </div>
 
                 <div class="col-xl-6">
                     <div class="preference-card">
