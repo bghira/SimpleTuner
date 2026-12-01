@@ -57,12 +57,24 @@
             </label>
             <p class="small text-muted" :id="$id('worker-address-help')">Choose an address the other workers can reach when this worker is rank 0.
                 Leave it blank to use the agent-reported address. Changes apply to future launches.</p>
+            <fieldset class="mb-3" x-data="{
+                get devices() { return this.workerConfig.worker.gpu_info?.devices || []; },
+                get visibleIds() { return this.workerConfig.ids; },
+                selectDevice(id, checked) {
+                    this.workerConfig.ids = checked ? [...this.visibleIds, id] : this.visibleIds.filter(value => value !== id);
+                }
+            }">
+                <legend class="form-label float-none">Training GPU IDs</legend>
+                {% include 'components/gpu_id_options.html' %}
+                <div class="form-text" x-show="devices.length">Select the GPUs for future launches. Clear the selection to use the worker defaults.</div>
+                <div class="form-text" x-show="!devices.length">GPU selection requires a CUDA worker reporting individual devices. Update and reconnect its agent to refresh the list.</div>
+            </fieldset>
             <p role="alert" class="text-danger small" x-show="workerConfig.error" x-text="workerConfig.error"></p>
             <div class="d-flex gap-2 justify-content-end">
                 <button type="button" class="btn btn-sm btn-secondary" :disabled="workerConfig.saving"
                         @click="$refs.workerConfigDialog.close()">Cancel</button>
                 <button type="submit" class="btn btn-sm btn-primary"
-                        :disabled="workerConfig.saving || workerConfig.address.trim() === (workerConfig.worker.distributed_address_override || '')">
+                        :disabled="workerConfig.saving || !Object.keys(workerConfigChanges()).length">
                     Save
                 </button>
             </div>

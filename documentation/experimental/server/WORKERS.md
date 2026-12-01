@@ -231,6 +231,8 @@ Run an up-to-date worker agent on each host. The hosts must be able to reach eac
 
 In **GPU Workers**, open **Configure Worker** on the host you plan to use as rank 0. Enter a hostname or IP address reachable from the other workers. The orchestrator saves that address for subsequent group checks and multi-node launches. Clear the field to use the address reported by the agent again.
 
+Under **Training GPU IDs**, select devices in the order you want the worker to use them. IDs refer to the CUDA devices visible to that agent. Clear all selections to restore worker defaults. A group uses the same process count on every host, taking the first assigned GPUs up to the smallest available count. When you select remote workers in **Hardware**, use **GPU Workers** to edit their assignments.
+
 ## Monitor another node in a distributed job
 
 Create a peer token for each additional node after the job is assigned. Use the orchestrator job ID shown in the Job Queue. Run the returned connection command on that node. Each peer appears in Workers and reports its own GPU metrics. The original worker controls the job and reports training progress. Removing a peer stops monitoring that node.

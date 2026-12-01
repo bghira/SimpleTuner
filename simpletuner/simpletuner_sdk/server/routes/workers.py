@@ -154,7 +154,15 @@ class CreateWorkerResponse(BaseModel):
 class ConfigureWorkerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    distributed_address_override: Annotated[str, StringConstraints(strip_whitespace=True, max_length=253)] | None
+    distributed_address_override: Annotated[str, StringConstraints(strip_whitespace=True, max_length=253)] | None = None
+    gpu_ids: Annotated[list[Annotated[int, Field(strict=True, ge=0)]], Field(min_length=1)] | None = None
+
+    @field_validator("gpu_ids")
+    @classmethod
+    def unique_ids(cls, value: list[int] | None) -> list[int] | None:
+        if value and len(set(value)) != len(value):
+            raise ValueError("Select each GPU only once.")
+        return value
 
     @field_validator("distributed_address_override")
     @classmethod
@@ -190,6 +198,7 @@ class WorkerListItem(BaseModel):
     connected_at: Optional[str]
     created_at: str
     connected: bool
+    gpu_ids: list[int] | None = None
     uptime_seconds: Optional[float] = None
     distributed_address_override: str | None = None
 
@@ -1011,6 +1020,7 @@ async def list_workers(
                 worker_type=worker.worker_type.value,
                 status=worker.status.value,
                 gpu_info=worker.gpu_info,
+                gpu_ids=worker.gpu_ids,
                 provider=worker.provider,
                 labels=worker.labels,
                 current_job_id=worker.current_job_id,
@@ -1127,7 +1137,7 @@ async def configure_worker(
     http_request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Set the rendezvous host for subsequent multi-node launches."""
+    """Configure the GPUs and rendezvous host for future worker launches."""
     from ..services.cloud.audit import AuditEventType, audit_log
     from ..services.worker_repository import get_worker_repository
 
@@ -1139,19 +1149,28 @@ async def configure_worker(
         raise HTTPException(404, "Worker not found")
     if worker.worker_type == WorkerType.PEER or worker.is_job_bound:
         raise HTTPException(409, "This worker cannot be selected for multi-node launches.")
-    if await repo.update_worker(worker_id, body.model_dump()) is None:
+    changes = body.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Provide a worker setting to update.")
+    if body.gpu_ids:
+        try:
+            worker.validate_gpu_ids(body.gpu_ids)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    updated = await repo.update_worker(worker_id, changes)
+    if updated is None:
         raise HTTPException(404, "Worker not found")
     await audit_log(
         AuditEventType.CONFIG_CHANGED,
-        f"Worker '{worker_id}' rendezvous address updated",
+        f"Worker '{worker_id}' launch settings updated",
         actor_id=user.id,
         actor_username=user.username,
         actor_ip=get_client_ip(http_request),
         target_type="worker",
         target_id=worker_id,
-        details=body.model_dump(),
+        details=changes,
     )
-    return body
+    return ConfigureWorkerRequest(distributed_address_override=updated.distributed_address_override, gpu_ids=updated.gpu_ids)
 
 
 @admin_router.delete("/{worker_id}")

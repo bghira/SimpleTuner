@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -227,6 +228,27 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(agent._read_dataset_config(agent._job_config_path), event["dataloader"])
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
+
+    async def test_worker_gpu_ids_limit_visibility_and_single_node_processes(self):
+        for ids in ([1], [2, 0]):
+            with self.subTest(ids=ids):
+                agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker"))
+                job_id = f"test-{uuid.uuid4().hex}"
+                self.addCleanup(shutil.rmtree, Path(f"/tmp/simpletuner_job_{job_id}"), ignore_errors=True)
+                event = {"job_id": job_id, "gpu_ids": ids, "config": {"--num_processes": 8}, "upload_endpoint": "/upload"}
+                with (
+                    patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "GPU-first,GPU-second,GPU-third"}),
+                    patch.object(agent, "_report_job_status", new=AsyncMock()),
+                    patch("simpletuner.worker_agent.subprocess.Popen") as popen,
+                    patch("simpletuner.worker_agent.asyncio.create_task", side_effect=lambda coro: coro.close()),
+                ):
+                    await agent._start_job(event)
+                env = popen.call_args.kwargs["env"]
+                self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "GPU-second" if len(ids) == 1 else "GPU-third,GPU-first")
+                self.assertEqual("--standalone" in popen.call_args.args[0], len(ids) > 1)
+                config = json.loads(Path(env["CONFIG_PATH"]).read_text())
+                self.assertEqual(config["num_processes"], len(ids))
+                self.assertNotIn("--num_processes", config)
 
     async def test_group_dispatch_launches_assigned_machine_rank(self):
         job_id = f"test-{uuid.uuid4().hex}"

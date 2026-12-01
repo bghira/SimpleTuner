@@ -1,0 +1,9 @@
+<div class="gpu-id-options">
+    <template x-for="id in [...new Set([...devices.map(d => d.index), ...visibleIds])]" :key="id">
+        <label class="d-flex align-items-start gap-2">
+            <input type="checkbox" class="form-check-input flex-shrink-0" :checked="visibleIds.includes(id)"
+                   @change="selectDevice(id, $event.target.checked)">
+            <span class="text-break" x-text="'GPU ' + id + ' · ' + (devices.find(d => d.index === id)?.name || 'Unavailable')"></span>
+        </label>
+    </template>
+</div>

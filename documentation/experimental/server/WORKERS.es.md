@@ -231,6 +231,8 @@ Actualiza el agente en cada host. Los hosts deben poder comunicarse entre sí y 
 
 En **GPU Workers**, abre **Configure Worker** en el host que piensas usar como rango 0. Introduce un nombre de host o una dirección IP accesible desde los demás workers. El orquestador guarda esa dirección para las siguientes pruebas de grupo y ejecuciones multinodo. Vacía el campo para volver a usar la dirección que comunica el agente.
 
+En **Training GPU IDs**, selecciona los dispositivos en el orden en que quieres que el worker los use. Los ID corresponden a los dispositivos CUDA visibles para ese agente. Borra la selección para restablecer los valores predeterminados. El grupo usa el mismo número de procesos en cada host y toma las primeras GPU asignadas hasta el mínimo disponible en el grupo. Si seleccionas workers remotos en **Hardware**, edita sus asignaciones en **GPU Workers**.
+
 ## Monitorizar otro nodo de un trabajo distribuido
 
 Una vez asignado el trabajo, crea un token de par para cada nodo adicional. Usa el ID del trabajo que aparece en la cola del orquestador. Ejecuta el comando de conexión devuelto en ese nodo. Cada par aparece en Workers y envía sus propias métricas de GPU. El worker original controla el trabajo e informa del progreso. Eliminar un par detiene la monitorización de ese nodo.

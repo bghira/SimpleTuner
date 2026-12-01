@@ -1244,6 +1244,20 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.assertEqual(self.client.patch(self.url, json={"distributed_address_override": None}).status_code, 200)
         self.assertEqual(run_async(self.repo.get_worker("node")).distributed_address, "node-new")
 
+    def test_gpu_assignment_round_trip_and_partial_updates(self):
+        info = {"devices": [{"index": i, "name": "GPU"} for i in range(4)]}
+        run_async(self.repo.update_worker("node", {"gpu_info": info}))
+        for ids in ([True], ["1"], [-1], [4], [1, 1], []):
+            with self.subTest(ids=ids):
+                self.assertEqual(self.client.patch(self.url, json={"gpu_ids": ids}).status_code, 422)
+        self.assertEqual(self.client.patch(self.url, json={"gpu_ids": [3, 1]}).status_code, 200)
+        response = self.client.patch(self.url, json={"distributed_address_override": "leader"})
+        self.assertEqual(response.json()["gpu_ids"], [3, 1])
+        run_async(self.repo.update_worker("node", {"gpu_info": {}}))
+        self.assertEqual(self.client.get("/api/admin/workers").json()["workers"][0]["gpu_ids"], [3, 1])
+        response = self.client.patch(self.url, json={"gpu_ids": None})
+        self.assertEqual(response.json(), {"gpu_ids": None, "distributed_address_override": "leader"})
+
     def test_invalid_address_permissions_and_unavailable_worker(self):
         for value in ("https://node", "node:1234", "node/path", "999.0.0.1", "a..b"):
             with self.subTest(value=value):

@@ -160,7 +160,13 @@ class ConfigureWorkerTestCase(WebUITestCase):
             json={
                 "name": name,
                 "persistent": True,
-                "gpu_info": {"name": "H200", "count": 8, "accelerator": "cuda", "distributed_address": reported},
+                "gpu_info": {
+                    "name": "H200",
+                    "count": 8,
+                    "accelerator": "cuda",
+                    "distributed_address": reported,
+                    "devices": [{"index": i, "name": "H200"} for i in range(8)],
+                },
             },
             timeout=10,
         ).raise_for_status()
@@ -186,13 +192,17 @@ class ConfigureWorkerTestCase(WebUITestCase):
             driver.get(f"{self.base_url}/web/trainer#workers")
             dialog, address = open_settings()
             self.assertEqual(address.get_property("value"), "")
+            gpu = "fieldset label:nth-of-type(4) input"
+            dialog.find_element(By.CSS_SELECTOR, gpu).click()
             address.send_keys(override)
             dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
             wait.until(EC.invisibility_of_element_located(dialog_locator))
             self.assertEqual(launch_address(), override)
 
+            self.assertEqual(requests.get(worker_url, timeout=5).json()["workers"][0]["gpu_ids"], [3])
             driver.refresh()
             dialog, address = open_settings()
+            self.assertTrue(dialog.find_element(By.CSS_SELECTOR, gpu).is_selected())
             self.assertEqual(address.get_property("value"), override)
             address.send_keys(Keys.END, Keys.BACKSPACE * len(override))
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
@@ -926,8 +936,17 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                         job,
                         name,
                         gpu,
-                        gpu_info={"accelerator": "cuda", "distributed_address": name, "count": 4 if name == "H200-a" else 8},
+                        gpu_info={
+                            "accelerator": "cuda",
+                            "distributed_address": name,
+                            "count": 4 if name == "H200-a" else 8,
+                            **({"devices": [{"index": i, "name": gpu} for i in range(8)]} if name == "H200-b" else {}),
+                        },
                     )
+                    if name == "H200-b":
+                        requests.patch(
+                            f"{self.base_url}/api/admin/workers/worker-{job}", json={"gpu_ids": [7, 3, 5, 1, 6]}, timeout=5
+                        ).raise_for_status()
                     response = connections.enter_context(
                         requests.get(
                             f"{self.base_url}/api/workers/stream",
@@ -1015,6 +1034,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     next(line[6:] for line in streams[2].iter_lines(chunk_size=1) if line.startswith(b"data: "))
                 )
                 self.assertEqual(leader["distributed"], {**event["distributed"], "node_rank": 0})
+                self.assertEqual(leader["gpu_ids"], [7, 3, 5, 1])
+                self.assertNotIn("gpu_ids", event)
                 self.assertEqual(leader["job_id"], new_id)
                 requests.post(
                     f"{self.base_url}/api/workers/job/{new_id}/status",
@@ -1022,6 +1043,11 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     json={"progress": {"current": 1, "total": 10}},
                     timeout=5,
                 ).raise_for_status()
+                card = wait.until(
+                    EC.visibility_of_element_located((By.CSS_SELECTOR, f'.training-run[aria-label="{new_id}"]'))
+                )
+                self.assertEqual(card.find_element(By.CSS_SELECTOR, ".training-run-worker dd").text, "2")
+                self.assertEqual(card.find_element(By.CSS_SELECTOR, ".training-run-env dd").text, "test-config")
                 for idx in (2, 1):
                     requests.post(
                         f"{self.base_url}/api/workers/job/{new_id}/status",
@@ -1031,16 +1057,11 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     ).raise_for_status()
                     reported = requests.get(f"{self.base_url}/api/cloud/jobs/{new_id}", timeout=5).json()["job"]
                     self.assertEqual(reported["status"], "running" if idx == 2 else "completed")
-                card = wait.until(
-                    EC.visibility_of_element_located((By.CSS_SELECTOR, f'.training-run[aria-label="{new_id}"]'))
-                )
-                self.assertIn("2 workers", card.text.lower())
-                self.assertIn("H200-b, H200-a", card.text)
                 self.assertEqual(event["job_id"], new_id)
                 self.assertEqual(event["config"]["model_family"], "flux")
                 self.assertEqual(event["config"]["tracker_project_name"], "edited-project")
                 self.assertEqual(event["dataloader"], [])
-                self.assertTrue(run.is_enabled())
+                wait.until(lambda _: run.is_enabled())
 
                 # Observe local submissions without launching a GPU process in the browser suite.
                 driver.execute_script(
@@ -1127,8 +1148,22 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
                 row = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{section} label.list-group-item")))
                 self.assert_worker_row_uses_theme(driver, row)
+                local = driver.find_element(By.ID, "use-global-gpu-defaults")
+                collapse = driver.execute_script("return arguments[0].closest('.collapse').id", local)
+                header = f"#hardware-tab-content button[data-bs-target='#{collapse}']"
+                if driver.find_element(By.CSS_SELECTOR, header).get_attribute("aria-expanded") == "false":
+                    click(header)
+                wait.until(EC.visibility_of(local))
+                self.assertTrue(local.is_enabled())
                 for worker in ids:
                     click(f"{section} input[value='{worker}']")
+                    wait.until(lambda _: not local.is_enabled())
+                    wait.until(
+                        EC.visibility_of_element_located(
+                            (By.CSS_SELECTOR, "[data-field-name='num_processes'] a[href='#workers']")
+                        )
+                    )
+
                 click(f"{section} ol li:last-child button:first-of-type")
                 wait.until(lambda d: "16 GPUs total" in d.find_element(By.CSS_SELECTOR, section).text)
                 click(
@@ -1155,6 +1190,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                         "Alpine.store('trainer').switchEnvironment(arguments[0]).then(arguments[1])", environment
                     )
                     wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, section + " input:checked")) == count)
+                    wait.until(lambda d: d.find_element(By.ID, "use-global-gpu-defaults").is_enabled() == (count == 0))
 
                 def show_run_picker():
                     click("#runBtn")
