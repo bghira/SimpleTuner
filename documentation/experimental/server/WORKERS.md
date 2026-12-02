@@ -237,7 +237,7 @@ In **GPU Workers**, open **Configure Worker** on the host you plan to use as ran
 
 Under **Training GPU IDs**, select devices in the order you want the worker to use them. IDs refer to the CUDA devices visible to that agent. Clear all selections to restore worker defaults. A group uses the same process count on every host, taking the first assigned GPUs up to the smallest available count. When you select remote workers in **Hardware**, use **GPU Workers** to edit their assignments.
 
-In **Checkpoints**, select a run under **Remote Worker Checkpoints** to see checkpoint paths, sizes, and filenames in its worker-side output directory. Multi-node runs use rank 0. Browsing requires an up-to-date, connected lead agent and works after the run finishes as long as the worker retains the job configuration and output directory.
+The **Checkpoints** tab follows the active training environment automatically. For a remote run, its cards show checkpoints from the lead worker’s output directory (rank 0 for multi-node jobs). The tab uses the active run when available, or the most recent run that started in that environment. The lead agent must be connected. Finished remote runs can be browsed while the worker retains the job config and output directory.
 
 ## Monitor another node in a distributed job
 

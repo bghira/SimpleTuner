@@ -817,7 +817,9 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         run_async(scenario())
 
     @patch.dict(BaseSQLiteStore._instances, clear=True)
-    def test_checkpoint_browsing_is_scoped_to_owned_runs_and_accepts_only_the_lead(self):
+    def test_environment_checkpoints_follow_visible_training_and_accept_only_the_lead(self):
+        from dataclasses import replace
+
         import httpx
 
         from simpletuner.simpletuner_sdk.server.routes.checkpoints import router as checkpoints_router
@@ -838,10 +840,10 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             self.enterContext(
                 patch(f"simpletuner.simpletuner_sdk.server.services.{module}.get_job_repository", return_value=jobs)
             )
-        self.enterContext(
+        local_list = self.enterContext(
             patch(
-                "simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service.get_worker_repository",
-                return_value=Mock(list_workers=AsyncMock(return_value=[])),
+                "simpletuner.simpletuner_sdk.server.routes.checkpoints.CHECKPOINTS_SERVICE.list_checkpoints",
+                return_value={"checkpoints": []},
             )
         )
         now = datetime.now(timezone.utc).isoformat()
@@ -861,16 +863,16 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             await jobs.add(job)
             transport = httpx.ASGITransport(app=self.client.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                list_path = "/api/checkpoints/worker-jobs"
-                path = f"{list_path}/{job.job_id}"
+                path = "/api/checkpoints?environment=remote"
                 user.id = 2
-                self.assertEqual((await client.get(list_path)).json(), {"jobs": []})
-                self.assertEqual((await client.get(path)).status_code, 404)
+                self.assertEqual((await client.get(path)).json(), {"checkpoints": []})
+                local_list.assert_called_once_with("remote", "step-desc")
 
                 user.id = 1
-                [listed] = (await client.get(list_path)).json()["jobs"]
-                self.assertEqual(listed["job_id"], job.job_id)
-                self.assertEqual(listed["status"], "completed")
+                local = replace(job, job_id="local-run", provider="local", status="running", metadata={})
+                await jobs.add(local)
+                self.assertEqual((await client.get(path)).json(), {"checkpoints": []})
+                await jobs.delete(local.job_id)
                 self.assertIn("disconnected", (await client.get(path)).json()["detail"])
 
                 self.enterContext(patch.dict(worker_streams, {"lead": asyncio.Queue()}))
@@ -903,7 +905,9 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                     return_value=Mock(worker_id="lead"),
                 ):
                     (await client.post(route, json=payload, headers=headers)).raise_for_status()
-                    self.assertEqual((await request).json(), {"checkpoints": checkpoints})
+                    listed = (await request).json()
+                    self.assertEqual(listed["source"], "worker")
+                    self.assertEqual(listed["checkpoints"], checkpoints)
                     self.assertEqual((await client.post(route, json=payload, headers=headers)).status_code, 404)
 
                 with patch("simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service._REQUEST_TIMEOUT", 0.01):

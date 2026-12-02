@@ -237,7 +237,7 @@ Em **GPU Workers**, abra **Configure Worker** no host que pretende usar como ran
 
 Em **Training GPU IDs**, selecione os dispositivos na ordem em que o worker deve usá-los. Os IDs correspondem aos dispositivos CUDA visíveis para esse agente. Limpe a seleção para restaurar os padrões do worker. O grupo usa o mesmo número de processos em cada host, usando as primeiras GPUs atribuídas até a menor contagem disponível no grupo. Ao selecionar workers remotos em **Hardware**, edite as atribuições em **GPU Workers**.
 
-Em **Checkpoints**, selecione uma execução em **Remote Worker Checkpoints** para ver os caminhos, os tamanhos e os nomes dos arquivos dos checkpoints no diretório de saída do worker. Execuções com vários nós usam o rank 0. Para consultar os checkpoints, o agente líder precisa estar atualizado e conectado. A consulta continua disponível após o fim da execução, desde que o worker mantenha a configuração do job e o diretório de saída.
+A aba **Checkpoints** acompanha automaticamente o ambiente de treinamento ativo. Em uma execução remota, os cartões mostram os checkpoints do diretório de saída do worker líder (rank 0 em jobs com vários nós). A aba usa a execução ativa, quando disponível, ou a última execução iniciada naquele ambiente. O agente líder precisa estar conectado. A consulta continua disponível após o fim da execução remota enquanto o worker mantiver a configuração do job e o diretório de saída.
 
 ## Monitorar outro nó de um trabalho distribuído
 

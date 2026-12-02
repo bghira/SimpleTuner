@@ -26,7 +26,8 @@ class CheckpointsServiceError(Exception):
 class CheckpointsService:
     """Coordinator for checkpoint-related operations."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, preview_byte_budget: int | None = None) -> None:
+        self._preview_byte_budget = preview_byte_budget
         self._managers: Dict[str, CheckpointManager] = {}
         self._preview_cache: Dict[str, Dict[str, Any]] = {}
 
@@ -132,7 +133,7 @@ class CheckpointsService:
             elif sort_by == "size-desc":
                 checkpoints.sort(key=lambda x: x.get("size_bytes", 0), reverse=True)
 
-            previews = [self._build_checkpoint_preview(environment_id, manager, ckpt) for ckpt in checkpoints]
+            previews = [self.build_checkpoint_preview(environment_id, manager, ckpt) for ckpt in checkpoints]
 
             return {
                 "environment": environment_id,
@@ -211,7 +212,7 @@ class CheckpointsService:
                 num_to_remove = len(checkpoints) - limit
                 to_remove = checkpoints[:num_to_remove]
 
-            removal_previews = [self._build_checkpoint_preview(environment_id, manager, ckpt) for ckpt in to_remove]
+            removal_previews = [self.build_checkpoint_preview(environment_id, manager, ckpt) for ckpt in to_remove]
 
             return {
                 "environment": environment_id,
@@ -342,7 +343,7 @@ class CheckpointsService:
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
             ) from e
 
-    def _build_checkpoint_preview(
+    def build_checkpoint_preview(
         self,
         environment_id: str,
         manager: CheckpointManager,
@@ -374,6 +375,13 @@ class CheckpointsService:
         error_message: Optional[str] = None
         if name:
             try:
+                state_path = Path(manager.output_dir) / name / "training_state.json"
+                if (
+                    self._preview_byte_budget is not None
+                    and state_path.exists()
+                    and (state_path.is_symlink() or not state_path.is_file() or state_path.stat().st_size > 1024 * 1024)
+                ):
+                    raise ValueError("Invalid training state file")
                 is_valid, error_message = manager.validate_checkpoint(name)
             except Exception:
                 is_valid = False
@@ -416,7 +424,7 @@ class CheckpointsService:
             return assets
 
         assets_dir = Path(checkpoint_path) / "assets"
-        if not assets_dir.exists() or not assets_dir.is_dir():
+        if not assets_dir.is_dir() or (self._preview_byte_budget is not None and assets_dir.is_symlink()):
             return assets
 
         supported_suffixes = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".avi", ".mov", ".webm"}
@@ -434,7 +442,9 @@ class CheckpointsService:
 
     def _encode_asset(self, asset_path: Path) -> Optional[Dict[str, Any]]:
         try:
-            data = asset_path.read_bytes()
+            data = self._read_preview_bytes(asset_path)
+            if not data and self._preview_byte_budget is not None:
+                return None
             mime = self._guess_mime(asset_path.suffix)
             encoded = base64.b64encode(data).decode("utf-8")
             return {
@@ -445,6 +455,22 @@ class CheckpointsService:
             }
         except Exception:
             return None
+
+    def _read_preview_bytes(self, path: Path, *, limit: int | None = None) -> bytes:
+        if self._preview_byte_budget is None:
+            return path.read_bytes()
+
+        remaining = self._preview_byte_budget
+        if limit is not None:
+            remaining = min(remaining, limit)
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > remaining:
+            raise OSError("Preview file is unavailable within the response budget")
+        with path.open("rb") as handle:
+            data = handle.read(remaining + 1)
+        if len(data) > remaining:
+            raise OSError("Preview file exceeded the response budget")
+        self._preview_byte_budget -= len(data)
+        return data
 
     @staticmethod
     def _guess_mime(suffix: str) -> str:
@@ -478,12 +504,15 @@ class CheckpointsService:
             return None
 
         try:
-            raw_content = readme_path.read_text(encoding="utf-8")
+            if self._preview_byte_budget is None:
+                raw_content = readme_path.read_text(encoding="utf-8")
+            else:
+                raw_content = self._read_preview_bytes(readme_path, limit=64 * 1024).decode("utf-8")
         except Exception:
             return None
 
         front_matter, body = self._split_front_matter(raw_content)
-        if body and asset_map:
+        if body and asset_map and self._preview_byte_budget is None:
             body = self._replace_asset_paths(body, asset_map)
 
         return {

@@ -108,6 +108,16 @@ class WorkerDatasets(BaseModel):
     dataloader: list[dict[str, Any]] | None
 
 
+class WorkerCheckpointAsset(BaseModel):
+    name: str
+    mime: str
+    data: str = Field(
+        max_length=12 * 1024 * 1024,
+        pattern=r"^data:(image|video)/[a-z0-9.+-]+;base64,[A-Za-z0-9+/]+={0,2}$",
+    )
+    size: int = Field(ge=0)
+
+
 class WorkerCheckpoint(BaseModel):
     name: str
     path: str
@@ -116,6 +126,9 @@ class WorkerCheckpoint(BaseModel):
     size_bytes: int = Field(ge=0)
     files: list[str] = Field(max_length=25)
     file_count: int = Field(ge=0)
+    assets: list[WorkerCheckpointAsset] | None = Field(None, max_length=4)
+    readme: dict[str, str | None] | None = None
+    validation: dict[str, bool | str | None] | None = None
 
 
 class WorkerCheckpoints(BaseModel):
@@ -825,7 +838,11 @@ async def return_job_checkpoints(
     if lead_checkpoint_worker(job) != worker.worker_id:
         raise HTTPException(status_code=403, detail="Only the lead worker can return job checkpoints")
 
-    checkpoints = None if request.checkpoints is None else [checkpoint.model_dump() for checkpoint in request.checkpoints]
+    checkpoints = (
+        None
+        if request.checkpoints is None
+        else [checkpoint.model_dump(exclude_unset=True) for checkpoint in request.checkpoints]
+    )
     if not complete_checkpoint_request(job, worker.worker_id, request.request_id, checkpoints):
         raise HTTPException(status_code=404, detail="No matching checkpoint request")
     return {"success": True}
