@@ -189,7 +189,7 @@ class WorkerAgent:
                 logger.error(f"Worker error: {e}, reconnecting in 10s...")
                 await asyncio.sleep(10)
 
-        await self._cleanup()
+        await self._stop_current_job()
         logger.info("Worker agent stopped")
 
     def _handle_shutdown_signal(self):
@@ -691,23 +691,6 @@ class WorkerAgent:
         except Exception as e:
             logger.warning(f"Queue check failed: {e}")
         return False
-
-    async def _cleanup(self):
-        """Cleanup on shutdown"""
-        await self._stop_current_job()
-
-        # Notify orchestrator we're shutting down
-        if self.worker_id:
-            try:
-                async with httpx.AsyncClient() as client:
-                    await client.post(
-                        f"{self.config.orchestrator_url}/api/workers/disconnect",
-                        headers={"X-Worker-Token": self.config.worker_token},
-                        json={"worker_id": self.worker_id},
-                        timeout=5,
-                    )
-            except Exception as e:
-                logger.warning(f"Failed to notify disconnect: {e}")
 
 
 def main():
