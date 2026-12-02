@@ -225,6 +225,7 @@ class TrainingConfigBundle:
     merge_environment_defaults: bool = False
     saved_worker_ids: list[str] = field(default_factory=list)
     default_worker_ids: list[str] | None = None
+    allow_mixed_gpu_models: bool = False
     local_gpu_selection: LocalGPUSelection | None = None
 
 
@@ -362,6 +363,9 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
         if count is not None and (not str(count).isdigit() or int(count) < 1):
             raise ValueError("Choose at least one training GPU.")
     worker_selection = form_dict.pop("__default_worker_ids", None)
+    mixed_models = form_dict.pop("__allow_mixed_gpu_models", None)
+    if mixed_models is not None and mixed_models not in ("true", "false"):
+        raise ValueError("Invalid mixed GPU model setting.")
     worker_ids = None
     if worker_selection is not None:
         worker_ids = json.loads(worker_selection)
@@ -902,6 +906,11 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
         merge_environment_defaults=merge_environment_defaults,
         saved_worker_ids=saved_worker_ids,
         default_worker_ids=worker_ids,
+        allow_mixed_gpu_models=(
+            mixed_models == "true"
+            if mixed_models is not None
+            else getattr(metadata, "allow_mixed_gpu_models", False) is True
+        ),
         local_gpu_selection=gpu_selection,
     )
 
@@ -930,7 +939,9 @@ def persist_config_bundle(bundle: TrainingConfigBundle) -> None:
     if bundle.local_gpu_selection is not None:
         store.save_local_gpu_selection(bundle.active_config, bundle.local_gpu_selection)
     if bundle.default_worker_ids is not None:
-        store.save_worker_defaults(bundle.active_config, bundle.default_worker_ids)
+        store.save_worker_defaults(
+            bundle.active_config, bundle.default_worker_ids, allow_mixed_gpu_models=bundle.allow_mixed_gpu_models
+        )
 
     literal_scientific_keys = {
         key: value

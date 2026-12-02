@@ -229,7 +229,9 @@ Para reutilizar um grupo, abra **Hardware** no ambiente. Feche a introdução se
 
 Com todos os workers livres, **Test group** executa uma redução coletiva NCCL nas GPUs selecionadas e exibe o resultado por host e rank. O teste usa o endereço e a porta indicados sem carregar um modelo.
 
-Em **Run**, marque os hosts com o mesmo modelo de GPU CUDA na ordem de rank desejada. O primeiro recebe o rank 0. O trabalho aguarda até que todos estejam livres. Cada host usa a mesma quantidade de GPUs do host com menos GPUs no grupo. Training Progress lista os workers juntos em ordem de rank.
+Em **Run**, selecione os hosts na ordem dos ranks das máquinas. O primeiro recebe o rank 0. O trabalho aguarda até que todos estejam livres. Cada host usa a mesma quantidade de GPUs do host com menos GPUs no grupo. Training Progress lista os workers juntos em ordem de rank.
+
+Por padrão, os workers devem ter o mesmo modelo de GPU. Para combinar modelos CUDA como H100 e H200, marque **Allow mixed GPU models**. Salve a opção em **Hardware** para o ambiente ou selecione-a em **Run** para uma única execução. Escolha um tamanho de lote por GPU que caiba na placa com menos memória e use **Test group** para verificar a conectividade NCCL.
 
 Atualize o agente em cada host. Os hosts devem conseguir se comunicar e resolver o nome do host de rank 0. Antes de iniciar o agente, você pode definir `SIMPLETUNER_WORKER_ADDRESS` com um nome ou IP acessível. Libere o tráfego do backend distribuído e a porta `main_process_port` (padrão 29500) no rank 0. Os caminhos dos dados devem funcionar em todos os hosts. Com saída local por nó, o DDP reúne o checkpoint completo no rank 0. Copie-o para o `output_dir` de cada nó antes de retomar com a mesma topologia. Checkpoints fragmentados de FSDP e DeepSpeed exigem armazenamento compartilhado. [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.pt-BR.md)
 

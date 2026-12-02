@@ -352,7 +352,9 @@ class WorkerManager:
         user = await UserStore().get_user(job.user_id)
         inventory = await launch_inventory(user, include_offline=True, repository=self.worker_repository)
         try:
-            workers = resolve_worker_group(ids, inventory)
+            workers = resolve_worker_group(
+                ids, inventory, allow_mixed_gpu_models=job.metadata.get("allow_mixed_gpu_models") is True
+            )
         except ValueError as exc:
             await self.job_store.update_job(
                 job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"

@@ -229,7 +229,9 @@ To reuse a group, open **Hardware** for the environment. Dismiss the introductio
 
 With the selected workers idle, **Test group** runs a short NCCL all-reduce across the GPUs in the selection. The result lists each host by machine rank. The test uses the displayed rendezvous address and port and does not load a model.
 
-In **Run**, check hosts with the same CUDA GPU model in machine-rank order. The first checked host is rank 0. The job waits until every selected host is idle. Each host uses as many GPUs as the smallest host in the group. Training Progress lists the workers together in rank order.
+In **Run**, select hosts in machine-rank order. The first checked host is rank 0. The job waits until every selected host is idle. Each host uses as many GPUs as the smallest host in the group. Training Progress lists the workers together in rank order.
+
+By default, the workers must have the same GPU model. To combine CUDA models such as H100 and H200, select **Allow mixed GPU models**. Save the setting in **Hardware** for this environment, or select it in **Run** for one launch. Choose a per-GPU batch size that fits the smallest device and use **Test group** to check NCCL connectivity.
 
 Run an up-to-date worker agent on each host. The hosts must be able to reach each other and resolve rank 0’s hostname. Set `SIMPLETUNER_WORKER_ADDRESS` on a worker before starting its agent to advertise a reachable hostname or IP. Allow the configured `main_process_port` (default 29500) on rank 0 and the traffic required by your distributed backend. Dataset paths must work on every host. With node-local DDP output, rank 0 collects the complete checkpoint. Copy it to each node’s `output_dir` before resuming with the same topology. Sharded FSDP and DeepSpeed checkpoints require shared storage. [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.md)
 

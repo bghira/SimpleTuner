@@ -1099,11 +1099,11 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             hosts = [f"hardware-{browser}-{i}" for i in range(2)]
             ids = ["worker-" + host for host in hosts]
             with ExitStack() as streams:
-                for name in hosts:
+                for name, gpu_model in zip(hosts, ("H200", "H100")):
                     self.register_job(
                         name,
                         name,
-                        "H200",
+                        gpu_model,
                         gpu_info={
                             "count": 8,
                             "accelerator": "cuda",
@@ -1160,6 +1160,11 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 wait.until(EC.visibility_of(local))
                 self.assertTrue(local.is_enabled())
                 for worker in ids:
+                    if worker == ids[1]:
+                        self.assertFalse(
+                            driver.find_element(By.CSS_SELECTOR, f"{section} input[value='{worker}']").is_enabled()
+                        )
+                        click(f"{section} input.form-check-input")
                     click(f"{section} input[value='{worker}']")
                     wait.until(lambda _: not local.is_enabled())
                     wait.until(
@@ -1193,7 +1198,10 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     driver.execute_async_script(
                         "Alpine.store('trainer').switchEnvironment(arguments[0]).then(arguments[1])", environment
                     )
-                    wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, section + " input:checked")) == count)
+                    wait.until(
+                        lambda d: len(d.find_elements(By.CSS_SELECTOR, section + " .worker-group-list input:checked"))
+                        == count
+                    )
                     wait.until(lambda d: d.find_element(By.ID, "use-global-gpu-defaults").is_enabled() == (count == 0))
 
                 def show_run_picker():
@@ -1201,7 +1209,10 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog[open]")))
 
                 def checked_workers(dialog):
-                    return [box.get_attribute("value") for box in dialog.find_elements(By.CSS_SELECTOR, "input:checked")]
+                    return [
+                        box.get_attribute("value")
+                        for box in dialog.find_elements(By.CSS_SELECTOR, ".worker-group-list input:checked")
+                    ]
 
                 stop_and_shutdown = [driver.find_element(By.ID, button) for button in ("cancelBtn", "shutdownBtn")]
                 size = driver.get_window_size()
@@ -1224,6 +1235,14 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
                 dialog = show_run_picker()
                 self.assertEqual(checked_workers(dialog), ids[::-1])
+                mixed = dialog.find_element(By.CSS_SELECTOR, "input.form-check-input")
+                self.assertTrue(mixed.is_selected())
+                mixed.click()
+                self.assertEqual(checked_workers(dialog), [ids[1]])
+                peer = dialog.find_element(By.CSS_SELECTOR, f"input[value='{ids[0]}']")
+                self.assertFalse(peer.is_enabled())
+                mixed.click()
+                peer.click()
                 self.assertFalse(driver.find_element(By.ID, "training-status").text.strip())
                 run_selected = (By.XPATH, ".//button[normalize-space()='Run on selected workers']")
                 dialog.find_element(*run_selected).click()
@@ -1258,13 +1277,13 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             hosts = [f"check-{browser}-{rank}" for rank in range(2)]
             with ExitStack() as context:
                 streams = []
-                for host in hosts:
+                for host, gpu_model in zip(hosts, ("H200", "H100")):
                     worker_id = "worker-" + host
                     headers = {"X-Worker-Token": host + "-token"}
                     self.register_job(
                         host,
                         host,
-                        "H200",
+                        gpu_model,
                         gpu_info={
                             "count": 1,
                             "accelerator": "cuda",
@@ -1292,6 +1311,9 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     timeout=5,
                 ).raise_for_status()
                 response = requests.post(f"{self.base_url}/api/training/worker-group-checks", json=body, timeout=5)
+                self.assertEqual(response.status_code, 422)
+                body["allow_mixed_gpu_models"] = True
+                response = requests.post(f"{self.base_url}/api/training/worker-group-checks", json=body, timeout=5)
                 self.assertEqual(response.status_code, 409)
                 for host in hosts:
                     headers = {"X-Worker-Token": host + "-token"}
@@ -1315,6 +1337,9 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 if not panel_visible(driver):
                     driver.find_element(*dismiss).click()
                 panel = wait.until(panel_visible)
+                mixed = panel.find_element(By.CSS_SELECTOR, "input.form-check-input")
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", mixed)
+                mixed.click()
                 for host in hosts:
                     box = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"input[value='worker-{host}']")))
                     wait.until(

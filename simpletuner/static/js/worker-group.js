@@ -3,6 +3,7 @@ window.workerGroupSelection = function () {
         workers: [],
         selected: [],
         requireMultinode: false,
+        allowMixedGpuModels: false,
         loading: false,
         error: '',
         lookup(id) {
@@ -11,11 +12,27 @@ window.workerGroupSelection = function () {
         isAvailable(worker) {
             return worker?.status === 'idle' || worker?.status === 'busy';
         },
+        modelsMatch(first, second) {
+            return this.allowMixedGpuModels || first.gpu === second.gpu;
+        },
+        get hasCompatiblePair() {
+            const hosts = this.workers.filter(worker => this.isAvailable(worker) && worker.multinode_gpus);
+            return hosts.some((first, i) => hosts.slice(i + 1).some(second => this.modelsMatch(first, second)));
+        },
+        setMixedGpuModels(enabled) {
+            this.allowMixedGpuModels = enabled;
+            const leader = this.lookup(this.selected[0]);
+            const ids = enabled || !leader ? this.selected : this.selected.filter(id => {
+                const worker = this.lookup(id);
+                return !worker || this.modelsMatch(leader, worker);
+            });
+            this.setSelection(ids);
+        },
         compatible(worker) {
             if (!this.isAvailable(worker) || (this.requireMultinode && !worker.multinode_gpus)) return false;
             if (!this.selected.length) return true;
             const leader = this.lookup(this.selected[0]);
-            return Boolean(leader?.multinode_gpus && worker.multinode_gpus && leader.gpu === worker.gpu);
+            return Boolean(leader?.multinode_gpus && worker.multinode_gpus && this.modelsMatch(leader, worker));
         },
         toggle(id, checked) {
             this.setSelection(checked ? [...this.selected, id] : this.selected.filter(item => item !== id));
@@ -64,7 +81,7 @@ window.hardwareWorkerGroup = function () {
         get canCheck() {
             return this.selected.length >= 2 && this.selected.every(id => {
                 const w = this.lookup(id);
-                return w?.status === 'idle' && w.group_check && w.gpu === this.lookup(this.selected[0])?.gpu;
+                return w?.status === 'idle' && w.group_check && this.compatible(w);
             });
         },
         rendezvousEndpoint() {
@@ -81,7 +98,7 @@ window.hardwareWorkerGroup = function () {
             try {
                 const response = await ApiClient.fetch('/api/training/worker-group-checks', {
                     method: 'POST', headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({worker_ids: this.selected, port: Number(this.setting('main_process_port') || 29500)}),
+                    body: JSON.stringify({worker_ids: this.selected, allow_mixed_gpu_models: this.allowMixedGpuModels, port: Number(this.setting('main_process_port') || 29500)}),
                 });
                 const data = await response.json();
                 if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Invalid group check settings.');
@@ -109,13 +126,15 @@ window.hardwareWorkerGroup = function () {
             const group = await this.loadWorkers(environment, true);
             if (!group) return;
             const draft = this.$store.trainer.workerGroupDraft;
-            this.selected = draft?.environment === environment ? [...draft.ids] : [...group.default_worker_ids];
+            const currentDraft = draft?.environment === environment ? draft : null;
+            this.selected = [...(currentDraft?.ids ?? group.default_worker_ids)];
+            this.allowMixedGpuModels = currentDraft?.allowMixedGpuModels ?? group.allow_mixed_gpu_models ?? false;
         },
         requireMultinode: true,
         setSelection(ids) {
             this.selected = ids;
             const trainer = this.$store.trainer;
-            trainer.workerGroupDraft = {environment: trainer.activeEnvironment || 'default', ids: [...ids]};
+            trainer.workerGroupDraft = {environment: trainer.activeEnvironment || 'default', ids: [...ids], allowMixedGpuModels: this.allowMixedGpuModels};
             trainer.markFormDirty();
         },
         move(index, direction) {
