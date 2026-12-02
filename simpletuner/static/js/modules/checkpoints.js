@@ -18,6 +18,14 @@ if (!window.checkpointsManager) {
 
             // State
             checkpoints: [],
+            workerJobs: [],
+            workerJobId: '',
+            workerCheckpoints: [],
+            workerJobsLoading: false,
+            workerCheckpointsLoading: false,
+            workerJobsError: null,
+            workerCheckpointsError: null,
+            workerCheckpointRequest: 0,
             selectedCheckpoint: null,
             environment: null,
             sortBy: 'step-desc',
@@ -122,6 +130,7 @@ if (!window.checkpointsManager) {
 
                 // Load hint state first (non-blocking)
                 this.loadHints();
+                this.loadWorkerJobs();
 
                 try {
                     await this.ensureEnvironment();
@@ -286,6 +295,62 @@ if (!window.checkpointsManager) {
                 } finally {
                     this.loading.checkpoints = false;
                 }
+            },
+
+            async loadWorkerJobs() {
+                this.workerJobsLoading = true;
+                this.workerJobsError = null;
+                try {
+                    const response = await ApiClient.fetch('/api/checkpoints/worker-jobs');
+                    if (!response.ok) {
+                        throw new Error('Could not load remote worker runs.');
+                    }
+                    const data = await response.json();
+                    this.workerJobs = data.jobs;
+                } catch (error) {
+                    this.workerJobsError = error.message;
+                } finally {
+                    this.workerJobsLoading = false;
+                }
+            },
+
+            async loadWorkerCheckpoints(jobId) {
+                const request = ++this.workerCheckpointRequest;
+                this.workerJobId = jobId;
+                this.workerCheckpoints = [];
+                this.workerCheckpointsError = null;
+                this.workerCheckpointsLoading = Boolean(jobId);
+                if (!jobId) return;
+
+                try {
+                    const response = await ApiClient.fetch(`/api/checkpoints/worker-jobs/${encodeURIComponent(jobId)}`);
+                    const data = await response.json();
+                    if (!response.ok) {
+                        throw new Error(data.detail || 'Could not load worker checkpoints.');
+                    }
+                    if (request === this.workerCheckpointRequest) {
+                        this.workerCheckpoints = data.checkpoints;
+                    }
+                } catch (error) {
+                    if (request === this.workerCheckpointRequest) {
+                        this.workerCheckpointsError = error.message;
+                    }
+                } finally {
+                    if (request === this.workerCheckpointRequest) {
+                        this.workerCheckpointsLoading = false;
+                    }
+                }
+            },
+
+            async refreshWorkerCheckpoints() {
+                await this.loadWorkerJobs();
+                const selected = this.workerJobs.some(job => job.job_id === this.workerJobId);
+                await this.loadWorkerCheckpoints(selected ? this.workerJobId : '');
+            },
+
+            workerJobLabel(job) {
+                const date = this.formatDateTime(job.started_at || job.created_at);
+                return `${job.config_name || job.job_id} · ${job.worker_name} · ${date} · ${job.status}`;
             },
 
             async loadRetentionConfig() {

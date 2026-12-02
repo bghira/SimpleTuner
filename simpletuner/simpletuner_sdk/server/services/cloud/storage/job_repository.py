@@ -473,13 +473,35 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_read)
 
-    _ACTIVE_WORKER_ASSIGNMENT = """
+    _WORKER_ASSIGNMENT = """
         provider IN ('worker', 'kubeflow')
-        AND status IN ('starting', 'running', 'training')
         AND (? IS NULL OR user_id = ?)
         AND json_extract(metadata, '$.worker_id') IS NOT NULL
         AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
     """
+
+    _ACTIVE_WORKER_ASSIGNMENT = _WORKER_ASSIGNMENT + " AND status IN ('starting', 'running', 'training')"
+
+    async def list_worker_checkpoint_jobs(self, user_id: int | None) -> list[dict]:
+        def _list():
+            conn = self._get_connection()
+            try:
+                return [
+                    dict(row)
+                    for row in conn.execute(
+                        f"""
+                        SELECT job_id, config_name, status, created_at, started_at,
+                               json_extract(metadata, '$.worker_id') AS worker_id
+                        FROM jobs WHERE {self._WORKER_ASSIGNMENT}
+                        ORDER BY COALESCE(started_at, created_at) DESC, job_id DESC
+                        """,
+                        (user_id, user_id),
+                    )
+                ]
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(_list)
 
     async def list_active_worker_environments(self, user_id: int | None) -> set[str]:
         def _list():

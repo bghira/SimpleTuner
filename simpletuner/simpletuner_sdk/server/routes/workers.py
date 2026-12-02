@@ -41,6 +41,7 @@ admin_router = APIRouter(prefix="/api/admin/workers", tags=["admin-workers"])
 worker_streams: Dict[str, asyncio.Queue] = {}
 manual_control_workers: set[str] = set()
 dataset_config_workers: set[str] = set()
+checkpoint_browsing_workers: set[str] = set()
 
 
 # Request/Response Models
@@ -105,6 +106,21 @@ class JobStatusUpdate(BaseModel):
 class WorkerDatasets(BaseModel):
     request_id: UUID
     dataloader: list[dict[str, Any]] | None
+
+
+class WorkerCheckpoint(BaseModel):
+    name: str
+    path: str
+    step: int = Field(ge=0)
+    modified_at: FiniteFloat
+    size_bytes: int = Field(ge=0)
+    files: list[str] = Field(max_length=25)
+    file_count: int = Field(ge=0)
+
+
+class WorkerCheckpoints(BaseModel):
+    request_id: UUID
+    checkpoints: list[WorkerCheckpoint] | None
 
 
 class WorkerValidationVideo(BaseModel):
@@ -498,6 +514,7 @@ async def worker_stream(
     x_worker_token: str = Header(..., alias="X-Worker-Token"),
     manual_controls: bool = False,
     dataset_config: bool = False,
+    checkpoint_browsing: bool = False,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -536,6 +553,11 @@ async def worker_stream(
         dataset_config_workers.add(worker_id)
     else:
         dataset_config_workers.discard(worker_id)
+
+    if checkpoint_browsing and worker.worker_type != WorkerType.PEER:
+        checkpoint_browsing_workers.add(worker_id)
+    else:
+        checkpoint_browsing_workers.discard(worker_id)
 
     from ..services.worker_manager import get_worker_manager
 
@@ -577,6 +599,7 @@ async def worker_stream(
                 del worker_streams[worker_id]
                 manual_control_workers.discard(worker_id)
                 dataset_config_workers.discard(worker_id)
+                checkpoint_browsing_workers.discard(worker_id)
             logger.info("Worker %s disconnected from SSE stream", worker_id)
 
     return StreamingResponse(
@@ -783,6 +806,28 @@ async def return_job_datasets(
 
     if not complete_dataset_request(job, worker.worker_id, request.request_id, request.dataloader):
         raise HTTPException(status_code=404, detail="No matching dataset request")
+    return {"success": True}
+
+
+@router.post("/job/{job_id}/checkpoints")
+async def return_job_checkpoints(
+    job_id: str,
+    request: WorkerCheckpoints,
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+) -> dict:
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.worker_checkpoint_service import complete_checkpoint_request, lead_checkpoint_worker
+
+    worker = await validate_worker_token(x_worker_token)
+    job = await get_job_repository().get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if lead_checkpoint_worker(job) != worker.worker_id:
+        raise HTTPException(status_code=403, detail="Only the lead worker can return job checkpoints")
+
+    checkpoints = None if request.checkpoints is None else [checkpoint.model_dump() for checkpoint in request.checkpoints]
+    if not complete_checkpoint_request(job, worker.worker_id, request.request_id, checkpoints):
+        raise HTTPException(status_code=404, detail="No matching checkpoint request")
     return {"success": True}
 
 
@@ -1376,6 +1421,7 @@ async def rotate_worker_token(
     if stream is not None:
         manual_control_workers.discard(worker_id)
         dataset_config_workers.discard(worker_id)
+        checkpoint_browsing_workers.discard(worker_id)
         stream.put_nowait(None)
 
     logger.info(

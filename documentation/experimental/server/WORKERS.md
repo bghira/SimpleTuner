@@ -233,6 +233,8 @@ In **GPU Workers**, open **Configure Worker** on the host you plan to use as ran
 
 Under **Training GPU IDs**, select devices in the order you want the worker to use them. IDs refer to the CUDA devices visible to that agent. Clear all selections to restore worker defaults. A group uses the same process count on every host, taking the first assigned GPUs up to the smallest available count. When you select remote workers in **Hardware**, use **GPU Workers** to edit their assignments.
 
+In **Checkpoints**, select a run under **Remote Worker Checkpoints** to see checkpoint paths, sizes, and filenames in its worker-side output directory. Multi-node runs use rank 0. Browsing requires an up-to-date, connected lead agent and works after the run finishes as long as the worker retains the job configuration and output directory.
+
 ## Monitor another node in a distributed job
 
 Create a peer token for each additional node after the job is assigned. Use the orchestrator job ID shown in the Job Queue. Run the returned connection command on that node. Each peer appears in Workers and reports its own GPU metrics. The original worker controls the job and reports training progress. Removing a peer stops monitoring that node.
