@@ -496,6 +496,28 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(post.await_args.kwargs["json"]["system_metrics"], sample)
             self.assertEqual(post.await_args.kwargs["json"]["status"], "idle")
 
+    async def test_shutdown_reports_only_the_active_job_cancellation(self) -> None:
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "test-token", "test-worker"))
+        agent.worker_id = "worker-1"
+        agent.current_job = {"job_id": "job-1"}
+        await agent._handle_sse_line('data: {"type": "shutdown"}')
+
+        with (
+            patch("simpletuner.worker_agent.asyncio.get_event_loop"),
+            patch("simpletuner.worker_agent.httpx.AsyncClient") as client,
+        ):
+            post = client.return_value.__aenter__.return_value.post
+            post.return_value = Mock()
+            await agent.run()
+
+        post.assert_awaited_once_with(
+            "https://orchestrator.example.com/api/workers/job/job-1/status",
+            headers={"X-Worker-Token": "test-token"},
+            json={"status": "cancelled", "error": None},
+            timeout=10,
+        )
+        self.assertIsNone(agent.current_job)
+
     async def test_stop_current_job_awaits_async_subprocess(self) -> None:
         """Verify Kubeflow cancellation awaits the asyncio subprocess API."""
         agent = WorkerAgent(
