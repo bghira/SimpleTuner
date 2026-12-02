@@ -443,6 +443,8 @@ class WorkerManager:
 
         from simpletuner.helpers.data_backend.hub_credentials import config_names
 
+        from ..routes.workers import is_worker_connected
+
         owner = {"user_id": job.user_id} if config_names(metadata.get("config", {})) else {}
         required_gpu = metadata.get("required_gpu", {})
         required_labels = metadata.get("required_labels", {})
@@ -450,6 +452,7 @@ class WorkerManager:
         return await self.worker_repository.get_idle_worker_for_job(
             gpu_requirements=required_gpu,
             labels=required_labels,
+            is_connected=is_worker_connected,
             **owner,
         )
 

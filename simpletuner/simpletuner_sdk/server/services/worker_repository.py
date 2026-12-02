@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from types import EllipsisType
@@ -394,12 +395,15 @@ class WorkerRepository(BaseSQLiteStore):
         labels: Optional[Dict[str, str]] = None,
         *,
         user_id: Optional[int] = None,
+        is_connected: Callable[[str], bool] | None = None,
     ) -> Optional[Worker]:
         """Get an idle worker that matches job requirements.
 
         Args:
             gpu_requirements: GPU requirements (e.g., {"vram_gb": 40})
             labels: Required labels that worker must have
+            user_id: Restrict selection to workers owned by this user.
+            is_connected: Check live command-stream availability when selecting a worker.
 
         Returns:
             An idle worker that matches requirements, or None if no match found.
@@ -416,32 +420,21 @@ class WorkerRepository(BaseSQLiteStore):
                     query += " AND user_id = ?"
                     params.append(user_id)
                 cursor.execute(query, params)
-                rows = cursor.fetchall()
-
-                for row in rows:
-                    worker = self._row_to_worker(row)
-
-                    # Check GPU VRAM requirement
-                    if gpu_requirements and "vram_gb" in gpu_requirements:
-                        required_vram = gpu_requirements["vram_gb"]
-                        worker_vram = worker.gpu_info.get("vram_gb", 0)
-                        if worker_vram < required_vram:
-                            continue
-
-                    # Check labels - worker must have all required labels
-                    if labels:
-                        worker_labels = worker.labels or {}
-                        if not all(worker_labels.get(k) == v for k, v in labels.items()):
-                            continue
-
-                    # Found a match
-                    return worker
-
-                return None
+                return cursor.fetchall()
             finally:
                 conn.close()
 
-        return await loop.run_in_executor(None, _get)
+        for row in await loop.run_in_executor(None, _get):
+            if is_connected is not None and not is_connected(row["worker_id"]):
+                continue
+            worker = self._row_to_worker(row)
+            if gpu_requirements and "vram_gb" in gpu_requirements:
+                if worker.gpu_info.get("vram_gb", 0) < gpu_requirements["vram_gb"]:
+                    continue
+            if labels and not all((worker.labels or {}).get(key) == value for key, value in labels.items()):
+                continue
+            return worker
+        return None
 
     async def update_heartbeat(self, worker_id: str) -> bool:
         """Update the last heartbeat timestamp for a worker.

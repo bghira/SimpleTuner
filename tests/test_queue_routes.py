@@ -346,9 +346,11 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.success)
         self.assertEqual(result.job_id, "test-job-123")
 
-    async def test_submit_auto_without_workers_falls_through_to_local(self) -> None:
-        """Test that target=auto falls through to local when no workers available."""
+    async def test_disconnected_idle_worker_keeps_auto_local_and_explicit_worker_queued(self) -> None:
+        from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
         from simpletuner.simpletuner_sdk.server.routes.queue import LocalJobSubmitRequest, submit_local_job
+        from simpletuner.simpletuner_sdk.server.routes.workers import worker_streams
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository, get_worker_repository
 
         mock_config = {"model_family": "flux", "output_dir": "/output"}
         mock_config_store = MagicMock()
@@ -370,9 +372,6 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
         mock_training_result.queue_position = None
         mock_training_result.reason = None
 
-        mock_worker_repo = MagicMock()
-        mock_worker_repo.get_idle_worker_for_job = AsyncMock(return_value=None)
-
         with (
             patch(
                 "simpletuner.simpletuner_sdk.server.services.webui_state.WebUIStateStore",
@@ -386,14 +385,26 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
                 "simpletuner.simpletuner_sdk.server.services.training_service.start_training_job",
                 return_value=mock_training_result,
             ),
-            patch(
-                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
-                return_value=mock_worker_repo,
-            ),
+            patch("simpletuner.simpletuner_sdk.server.routes.queue.submit_worker_job") as submit_remote,
+            patch.dict(WorkerRepository._instances, clear=True),
+            patch.dict(worker_streams, clear=True),
         ):
-            # Submit with target=auto (no workers available)
+            repository = get_worker_repository()
+            await repository.create_worker(
+                Worker(
+                    worker_id="disconnected",
+                    name="worker",
+                    worker_type=WorkerType.PERSISTENT,
+                    status=WorkerStatus.IDLE,
+                    token_hash=repository.hash_token("token"),
+                    user_id=1,
+                )
+            )
             request = LocalJobSubmitRequest(config_name="test-config", target="auto")
             result = await submit_local_job(request, user=None)
+            submit_remote.assert_not_awaited()
+            await submit_local_job(LocalJobSubmitRequest(config_name="test-config", target="worker"), user=None)
+            submit_remote.assert_awaited_once_with("test-config", mock_config, None)
 
         # Should fall through to local execution
         self.assertTrue(result.success)
