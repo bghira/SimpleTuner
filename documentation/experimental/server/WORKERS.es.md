@@ -229,7 +229,9 @@ Para reutilizar un grupo, abre **Hardware** en el entorno. Cierra la introducci�
 
 Con todos los workers libres, **Test group** ejecuta una reducción colectiva NCCL en las GPU seleccionadas y muestra el resultado por host y rango. Usa la dirección y el puerto indicados sin cargar un modelo.
 
-En **Run**, marca los hosts con el mismo modelo de GPU CUDA en el orden de rango deseado. El primero tendrá el rango 0. El trabajo espera hasta que todos estén libres. Cada host usa tantas GPU como el host del grupo que tenga menos. Training Progress muestra los workers juntos en orden de rango.
+En **Run**, selecciona los hosts en orden de rango de máquina. El primero tendrá el rango 0. El trabajo espera hasta que todos estén libres. Cada host usa tantas GPU como el host del grupo que tenga menos. Training Progress muestra los workers juntos en orden de rango.
+
+Por defecto, los workers deben tener el mismo modelo de GPU. Para combinar modelos CUDA como H100 y H200, activa **Allow mixed GPU models**. Guarda la opción en **Hardware** para este entorno o selecciónala en **Run** para un solo lanzamiento. Elige un tamaño de lote por GPU que quepa en el dispositivo de menor memoria y usa **Test group** para comprobar la conectividad NCCL.
 
 Actualiza el agente en cada host. Los hosts deben poder comunicarse entre sí y resolver el nombre del host de rango 0. Antes de iniciar el agente, puedes definir `SIMPLETUNER_WORKER_ADDRESS` con un nombre o una IP accesible. Permite el tráfico del backend distribuido y el puerto `main_process_port` (29500 por defecto) en el rango 0. Las rutas de los datos deben ser accesibles desde todos los hosts. Con almacenamiento local por nodo, DDP reúne el checkpoint completo en el rango 0. Cópialo al `output_dir` de cada nodo antes de reanudar con la misma topología. FSDP y DeepSpeed requieren almacenamiento compartido para checkpoints fragmentados. [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.es.md)
 

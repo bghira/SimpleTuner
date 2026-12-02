@@ -229,7 +229,9 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 当所有选中的节点均空闲时，点击 **Test group**，即可使用显示的地址和端口在所选 GPU 上执行 NCCL 全归约，并按节点排名查看结果。测试无需加载模型。
 
-在 **Run** 中，按所需的节点排名顺序勾选 CUDA GPU 型号相同的主机。第一个勾选的主机为 rank 0。所有选中的主机都空闲后，任务才会启动。每台主机使用的 GPU 数量与组内 GPU 最少的主机相同。Training Progress 按排名顺序显示同一任务的所有节点。
+在 **Run** 中按机器排名顺序选择主机。第一个勾选的主机为 rank 0。所有选中的主机都空闲后，任务才会启动。每台主机使用的 GPU 数量与组内 GPU 最少的主机相同。Training Progress 按排名顺序显示同一任务的所有节点。
+
+默认情况下，各工作节点须使用相同型号的 GPU。要混用 H100 和 H200 等 CUDA GPU，请勾选 **Allow mixed GPU models**。在 **Hardware** 中保存此环境的设置，或在 **Run** 中仅为本次运行勾选。每张 GPU 的批量大小应能放入显存最小的设备，并可使用 **Test group** 检查 NCCL 连接。
 
 在每台主机上运行最新版工作节点代理。各主机需要能够互相通信，并解析 rank 0 的主机名。可在启动代理前通过 `SIMPLETUNER_WORKER_ADDRESS` 指定可访问的主机名或 IP。允许分布式后端所需的通信，并在 rank 0 开放 `main_process_port`（默认 29500）。确保所有主机都能访问数据集路径。DDP 使用节点本地存储时，rank 0 会收集完整检查点。以相同拓扑恢复前，请将其复制到每个节点的 `output_dir`。FSDP 和 DeepSpeed 的分片检查点需要共享存储。 [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.zh.md)
 

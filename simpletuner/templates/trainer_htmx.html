@@ -5801,6 +5801,7 @@ function trainerComponent() {
                 if (this.workerGroupDraft?.environment === this.activeEnvironment) {
                     formData.set('__worker_environment', this.activeEnvironment);
                     formData.set('__default_worker_ids', JSON.stringify(this.workerGroupDraft.ids));
+                    formData.set('__allow_mixed_gpu_models', String(this.workerGroupDraft.allowMixedGpuModels));
                 }
                 const params = {};
                 formData.forEach((value, key) => {

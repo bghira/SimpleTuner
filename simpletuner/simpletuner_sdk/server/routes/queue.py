@@ -624,7 +624,7 @@ class LocalJobSubmitResponse(BaseModel):
     reason: Optional[str] = None
 
 
-async def submit_selected_worker_job(name, config, store, user, ids):
+async def submit_selected_worker_job(name, config, store, user, ids, *, allow_mixed_gpu_models=False):
     """Send the same environment and managed dataset snapshot through either submission API."""
     import json
 
@@ -639,7 +639,13 @@ async def submit_selected_worker_job(name, config, store, user, ids):
             if not isinstance(dataloader, list):
                 raise ValueError("The selected dataset configuration must contain a list of datasets.")
     return await submit_worker_job(
-        name, config, user, target_worker_id=ids[0], target_worker_ids=ids if len(ids) > 1 else None, dataloader=dataloader
+        name,
+        config,
+        user,
+        target_worker_id=ids[0],
+        target_worker_ids=ids if len(ids) > 1 else None,
+        dataloader=dataloader,
+        allow_mixed_gpu_models=allow_mixed_gpu_models,
     )
 
 
@@ -651,6 +657,7 @@ async def submit_worker_job(
     target_worker_id: Optional[str] = None,
     target_worker_ids: Optional[list[str]] = None,
     group_check: bool = False,
+    allow_mixed_gpu_models: bool = False,
     dataloader: Optional[list] = None,
 ) -> LocalJobSubmitResponse:
     """Queue a configuration snapshot and let the worker scheduler assign it."""
@@ -671,6 +678,8 @@ async def submit_worker_job(
         metadata["group_check"] = True
     if target_worker_ids:
         metadata["target_worker_ids"] = target_worker_ids
+        if allow_mixed_gpu_models:
+            metadata["allow_mixed_gpu_models"] = True
     if target_worker_id:
         metadata["target_worker_id"] = target_worker_id
     if dataloader is not None:
@@ -769,8 +778,10 @@ async def submit_local_job(
             from ..services.worker_groups import launch_inventory, resolve_worker_group
 
             ids = metadata.default_worker_ids
-            resolve_worker_group(ids, await launch_inventory(user))
-            return await submit_selected_worker_job(request.config_name, config, config_store, user, ids)
+            resolve_worker_group(ids, await launch_inventory(user), allow_mixed_gpu_models=metadata.allow_mixed_gpu_models)
+            return await submit_selected_worker_job(
+                request.config_name, config, config_store, user, ids, allow_mixed_gpu_models=metadata.allow_mixed_gpu_models
+            )
 
         # Always initialize worker repository to ensure consistent state
         # This fixes an issue where target=local would fail but target=auto would work

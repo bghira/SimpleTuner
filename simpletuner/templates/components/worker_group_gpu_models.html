@@ -1,0 +1,5 @@
+<label class="form-check mb-2" x-show="requireMultinode || workers.filter(w => w.multinode_gpus).length > 1">
+    <input type="checkbox" class="form-check-input" :checked="allowMixedGpuModels"
+           @change="setMixedGpuModels($event.target.checked)">
+    <span class="form-check-label">Allow mixed GPU models</span>
+</label>

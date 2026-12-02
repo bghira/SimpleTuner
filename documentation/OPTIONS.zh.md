@@ -2127,7 +2127,7 @@ JPEG XL 需要安装 `simpletuner[jxl]` 可选依赖，并使用支持 `image/jx
 上述选项大多适用于 `config.json`，但有些条目必须在 `config.env` 中设置。
 
 - `TRAINING_NUM_PROCESSES` 应设置为系统中的 GPU 数量。多数场景下已足够启用 DistributedDataParallel（DDP）。如果不想使用 `config.env`，可在 `config.json` 中设置 `num_processes`。
-- 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 UI Settings 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。
+- 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 UI Settings 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。 要在同一组中使用不同型号的 CUDA GPU，请启用 [Allow mixed GPU models](experimental/server/WORKERS.zh.md)。
 - `TRAINING_DYNAMO_BACKEND` 默认 `no`，但可设置为任意支持的 torch.compile 后端（例如 `inductor`, `aot_eager`, `cudagraphs`），并与 `--dynamo_mode`、`--dynamo_fullgraph` 或 `--dynamo_use_regional_compilation` 配合微调。
 - 在每台主机上设置 `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT`，即可让每个本地训练进程在 `rank-<LOCAL_RANK>` 下使用独立的 TorchInductor 缓存。
 - `SIMPLETUNER_LOG_LEVEL` 默认 `INFO`，设置为 `DEBUG` 可在 `debug.log` 中记录更多问题报告信息。

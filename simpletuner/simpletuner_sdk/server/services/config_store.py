@@ -132,6 +132,7 @@ class ConfigMetadata(BaseModel):
     is_template: bool = False
     parent_template: Optional[str] = None
     default_worker_ids: list[str] = Field(default_factory=list)
+    allow_mixed_gpu_models: bool = False
     local_gpu_selection: Optional[LocalGPUSelection] = None
 
 
@@ -397,6 +398,7 @@ class ConfigStore:
         # Treat the special "default" configuration as virtual; avoid creating sidecar files
         if (
             not metadata.default_worker_ids
+            and not metadata.allow_mixed_gpu_models
             and metadata.local_gpu_selection is None
             and not self._metadata_file_path(config_path).exists()
             and config_path.suffix == ".json"
@@ -1084,9 +1086,11 @@ class ConfigStore:
         metadata.local_gpu_selection = selection
         self._save_metadata_sidecar(self._get_config_path(name), metadata)
 
-    def save_worker_defaults(self, name: str, worker_ids: list[str]) -> None:
+    def save_worker_defaults(self, name: str, worker_ids: list[str], *, allow_mixed_gpu_models: bool | None = None) -> None:
         _, metadata = self.load_config(name)
         metadata.default_worker_ids = worker_ids
+        if allow_mixed_gpu_models is not None:
+            metadata.allow_mixed_gpu_models = allow_mixed_gpu_models
         self._save_metadata_sidecar(self._get_config_path(name), metadata)
 
     def delete_config(self, name: str) -> bool:
@@ -1215,6 +1219,7 @@ class ConfigStore:
         new_metadata.tags = old_metadata.tags.copy()
         new_metadata.parent_template = old_metadata.parent_template
         new_metadata.default_worker_ids = list(old_metadata.default_worker_ids)
+        new_metadata.allow_mixed_gpu_models = old_metadata.allow_mixed_gpu_models
         new_metadata.local_gpu_selection = old_metadata.local_gpu_selection
 
         def _translate_relative_paths(payload: Any) -> Any:
@@ -1529,7 +1534,9 @@ class ConfigStore:
 
         if include_metadata:
             return {
-                "_metadata": metadata.model_dump(exclude={"default_worker_ids", "local_gpu_selection"}),
+                "_metadata": metadata.model_dump(
+                    exclude={"default_worker_ids", "allow_mixed_gpu_models", "local_gpu_selection"}
+                ),
                 "config": config,
             }
 
@@ -1552,7 +1559,7 @@ class ConfigStore:
                 **{
                     key: value
                     for key, value in data["_metadata"].items()
-                    if key not in {"default_worker_ids", "local_gpu_selection"}
+                    if key not in {"default_worker_ids", "allow_mixed_gpu_models", "local_gpu_selection"}
                 }
             )
             config = data.get("config", {})

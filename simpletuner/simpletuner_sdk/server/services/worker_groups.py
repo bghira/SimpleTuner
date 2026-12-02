@@ -21,7 +21,7 @@ async def launch_inventory(user, *, include_offline=False, repository=None):
     ]
 
 
-def resolve_worker_group(ids, inventory):
+def resolve_worker_group(ids, inventory, *, allow_mixed_gpu_models=False):
     by_id = {worker.worker_id: worker for worker in inventory}
     if len(set(ids)) != len(ids):
         raise ValueError("Select each worker only once.")
@@ -32,9 +32,11 @@ def resolve_worker_group(ids, inventory):
             raise ValueError(f"The selected worker is unavailable at rank {rank}. Retry or change workers for this run.")
         if worker.gpu_ids:
             worker.validate_gpu_ids(worker.gpu_ids)
-        if len(ids) > 1 and (
-            not worker.multinode_gpus or (workers and worker.gpu_info["name"] != workers[0].gpu_info["name"])
-        ):
-            raise ValueError(f"Rank {rank} ({worker.name}) needs a multi-node agent with the same CUDA GPU model as rank 0.")
+        if len(ids) > 1 and not worker.multinode_gpus:
+            raise ValueError(f"Rank {rank} ({worker.name}) needs a multi-node CUDA worker.")
+        if workers and not allow_mixed_gpu_models and worker.gpu_info["name"] != workers[0].gpu_info["name"]:
+            raise ValueError(
+                f"Rank {rank} ({worker.name}) uses a different GPU model. Enable mixed GPU models for this group."
+            )
         workers.append(worker)
     return workers

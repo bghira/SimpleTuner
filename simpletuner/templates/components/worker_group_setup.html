@@ -5,9 +5,10 @@
        The first host is machine rank 0.</p>
     <button type="button" class="btn btn-sm btn-outline-secondary mb-2" :disabled="loading"
             @click="refresh()">Refresh workers</button>
+    {% include 'components/worker_group_gpu_models.html' %}
     <p role="alert" x-show="error" x-text="error"></p>
-    <p x-show="!loading && !workers.some(w => w.multinode_gpus && workers.some(other => other.id !== w.id && other.multinode_gpus && other.gpu === w.gpu && ['idle','busy'].includes(other.status)) && ['idle','busy'].includes(w.status))">
-        Connect at least two worker agents with matching CUDA GPUs.
+    <p x-show="!loading && !hasCompatiblePair">
+        Connect at least two compatible CUDA workers.
         <a href="{{ docs_url('experimental/server/WORKERS.md') }}" target="_blank" rel="noopener">Worker setup</a>
     </p>
     <div class="list-group worker-group-list mb-2">{% include 'components/worker_group_choices.html' %}</div>
