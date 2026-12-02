@@ -135,6 +135,23 @@ async def list_checkpoints(
     return _call_service(CHECKPOINTS_SERVICE.list_checkpoints, environment, sort_by)
 
 
+@router.get("/worker-jobs")
+async def list_worker_jobs(user: User = Depends(get_current_user)) -> dict:
+    from ..services.worker_checkpoint_service import list_worker_checkpoint_jobs
+
+    return {"jobs": await list_worker_checkpoint_jobs(user)}
+
+
+@router.get("/worker-jobs/{job_id}")
+async def list_worker_checkpoints(job_id: str, user: User = Depends(get_current_user)) -> dict:
+    from ..services.worker_checkpoint_service import get_worker_checkpoints
+
+    try:
+        return {"checkpoints": await get_worker_checkpoints(job_id, user)}
+    except CheckpointsServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
 @router.get("/inference/prompt-sources")
 async def inference_prompt_sources(
     environment: str = Query(...),

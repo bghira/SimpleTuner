@@ -19,8 +19,10 @@ import copy
 import json
 import logging
 import os
+import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -133,7 +135,7 @@ class WorkerAgent:
         self._heartbeat_task: Optional[asyncio.Task] = None
         self._log_tail = ""
         self._job_config_path: Path | None = None
-        self._dataset_config_tasks: set[asyncio.Task] = set()
+        self._response_tasks: set[asyncio.Task] = set()
         self._system_metrics = SystemMetricsSampler(output_dir=Path.cwd())
 
     @staticmethod
@@ -242,7 +244,12 @@ class WorkerAgent:
                     "GET",
                     f"{self.config.orchestrator_url}/api/workers/stream",
                     headers={"X-Worker-Token": self.config.worker_token},
-                    params={"worker_id": self.worker_id, "manual_controls": "true", "dataset_config": "true"},
+                    params={
+                        "worker_id": self.worker_id,
+                        "manual_controls": "true",
+                        "dataset_config": "true",
+                        "checkpoint_browsing": "true",
+                    },
                 ) as response:
                     response.raise_for_status()
                     logger.info("Connected to SSE stream")
@@ -286,6 +293,8 @@ class WorkerAgent:
             self._signal_manual_action(event)
         elif event_type == "job_dataset_config":
             self._start_dataset_config_response(event)
+        elif event_type == "job_checkpoints":
+            self._start_response(self._send_job_checkpoints(event))
         elif event_type == "job_cancel" and self.current_job and self.current_job["job_id"] == event.get("job_id"):
             await self._stop_current_job()
         elif event_type == "shutdown":
@@ -304,9 +313,12 @@ class WorkerAgent:
             or config_path is None
         ):
             return
-        task = asyncio.create_task(self._send_dataset_config(job, config_path, event["request_id"]))
-        self._dataset_config_tasks.add(task)
-        task.add_done_callback(self._dataset_config_tasks.discard)
+        self._start_response(self._send_dataset_config(job, config_path, event["request_id"]))
+
+    def _start_response(self, response) -> None:
+        task = asyncio.create_task(response)
+        self._response_tasks.add(task)
+        task.add_done_callback(self._response_tasks.discard)
 
     @staticmethod
     def _read_dataset_config(config_path: Path) -> list[dict]:
@@ -367,6 +379,81 @@ class WorkerAgent:
         except httpx.HTTPError as exc:
             logger.warning("Could not return the worker dataset configuration: %s", type(exc).__name__)
 
+    @staticmethod
+    def _job_directory(job_id: str, node_rank: int | None = None) -> Path:
+        directory = Path(f"/tmp/simpletuner_job_{job_id}")
+        return directory if node_rank is None else directory / f"node-{node_rank}"
+
+    @staticmethod
+    def _read_job_checkpoints(config_path: Path) -> list[dict]:
+        from simpletuner.helpers.configuration.json_file import normalize_args
+        from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
+        from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
+
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        output_args = {key: value for key, value in config.items() if key.lstrip("-") == "output_dir"}
+        prefix = "--output_dir="
+        output_dir = next(
+            (arg.removeprefix(prefix) for arg in reversed(normalize_args(output_args)) if arg.startswith(prefix)),
+            field_registry.get_field("output_dir").default_value,
+        )
+        if not output_dir:
+            raise ValueError("The training output directory is empty")
+        manager = CheckpointManager(str(Path(output_dir).resolve()))
+        checkpoints = []
+        for checkpoint in manager.list_checkpoints(include_metadata=False):
+            path = Path(checkpoint["path"])
+            try:
+                info = path.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+
+            files = []
+            file_count = size = 0
+            for directory, children, names in os.walk(path):
+                children.sort()
+                for name in sorted(names):
+                    file = Path(directory) / name
+                    try:
+                        entry = file.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(entry.st_mode):
+                        file_count += 1
+                        size += entry.st_size
+                        if len(files) < 25:
+                            files.append(file.relative_to(path).as_posix())
+            checkpoints.append(
+                {**checkpoint, "modified_at": info.st_mtime, "size_bytes": size, "files": files, "file_count": file_count}
+            )
+        return checkpoints
+
+    async def _send_job_checkpoints(self, event: dict) -> None:
+        job_id = event["job_id"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
+            return
+        directory = self._job_directory(job_id, 0 if event["distributed"] else None)
+        try:
+            checkpoints = await asyncio.to_thread(self._read_job_checkpoints, directory / "config.json")
+        except (OSError, ValueError) as exc:
+            logger.warning("Could not list checkpoints for job %s: %s", job_id, type(exc).__name__)
+            checkpoints = None
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.config.orchestrator_url}/api/workers/job/{job_id}/checkpoints",
+                    headers={"X-Worker-Token": self.config.worker_token},
+                    json={"request_id": event["request_id"], "checkpoints": checkpoints},
+                    timeout=5,
+                )
+                if response.status_code != 404:
+                    response.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("Could not return checkpoints for job %s: %s", job_id, type(exc).__name__)
+
     def _signal_manual_action(self, event: Dict[str, Any]) -> None:
         action = event.get("action")
         if action not in ("validation", "checkpoint") or not self.current_job:
@@ -403,10 +490,8 @@ class WorkerAgent:
         logger.info(f"Starting job: {job_id}")
 
         # Write config files to temp directory
-        job_dir = Path(f"/tmp/simpletuner_job_{job_id}")
         distributed = event.get("distributed")
-        if distributed:
-            job_dir = job_dir / f"node-{distributed['node_rank']}"
+        job_dir = self._job_directory(job_id, distributed["node_rank"] if distributed else None)
         job_dir.mkdir(parents=True, exist_ok=True)
 
         config_path = job_dir / "config.json"

@@ -233,6 +233,8 @@ En **GPU Workers**, abre **Configure Worker** en el host que piensas usar como r
 
 En **Training GPU IDs**, selecciona los dispositivos en el orden en que quieres que el worker los use. Los ID corresponden a los dispositivos CUDA visibles para ese agente. Borra la selección para restablecer los valores predeterminados. El grupo usa el mismo número de procesos en cada host y toma las primeras GPU asignadas hasta el mínimo disponible en el grupo. Si seleccionas workers remotos en **Hardware**, edita sus asignaciones en **GPU Workers**.
 
+En **Checkpoints**, selecciona una ejecución en **Remote Worker Checkpoints** para ver las rutas, los tamaños y los nombres de archivo de los checkpoints en el directorio de salida del worker. Las ejecuciones con varios nodos usan el rango 0. Para consultar los checkpoints, el agente principal debe estar actualizado y conectado. También puedes consultarlos después de finalizar la ejecución si el worker conserva la configuración del trabajo y el directorio de salida.
+
 ## Monitorizar otro nodo de un trabajo distribuido
 
 Una vez asignado el trabajo, crea un token de par para cada nodo adicional. Usa el ID del trabajo que aparece en la cola del orquestador. Ejecuta el comando de conexión devuelto en ese nodo. Cada par aparece en Workers y envía sus propias métricas de GPU. El worker original controla el trabajo e informa del progreso. Eliminar un par detiene la monitorización de ese nodo.

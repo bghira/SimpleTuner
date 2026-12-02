@@ -2985,6 +2985,103 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_config_json_modal_reflects_blank_fields", scenario)
 
 
+class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_browse_and_refresh_rank_zero_checkpoints_from_direct_tab_load(self):
+        import asyncio
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        from simpletuner.worker_agent import WorkerAgent, WorkerConfig
+
+        job_id = "remote-checkpoints-group"
+        worker_id = f"worker-{job_id}"
+        token = f"{job_id}-token"
+        self.register_job(
+            job_id,
+            "Checkpoint Lead",
+            "Test GPU",
+            config_name="remote-training",
+            group={"worker_ids": [worker_id, "unused-rank-1"]},
+        )
+        local_output = self.home_path / "local-checkpoint-output"
+        (local_output / "checkpoint-10").mkdir(parents=True)
+        env = self.config_dir / "default" / "config.json"
+        config = json.loads(env.read_text())
+        config["--output_dir"] = str(local_output)
+        env.write_text(json.dumps(config))
+        self.seed_defaults(output_dir=str(local_output))
+
+        worker_root = self.home_path / "worker-files"
+        worker_output = worker_root / "output"
+        (worker_output / "checkpoint-20").mkdir(parents=True)
+        (worker_output / "checkpoint-20" / "adapter_model.safetensors").write_bytes(b"adapter")
+        config_dir = worker_root / "node-0"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(json.dumps({"output_dir": str(worker_output)}))
+        agent = WorkerAgent(WorkerConfig(self.base_url, token, "Checkpoint Lead", persistent=True))
+
+        async def respond(line):
+            await agent._handle_sse_line(line)
+            await asyncio.gather(*agent._response_tasks)
+
+        def serve(stream):
+            handled = 0
+            for line in stream.iter_lines(decode_unicode=True):
+                if not line.startswith("data: ") or json.loads(line[6:]).get("type") != "job_checkpoints":
+                    continue
+                asyncio.run(respond(line))
+                handled += 1
+                if handled == 2:
+                    return
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#checkpoints")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.presence_of_element_located((By.ID, "checkpoints-tab-content")))
+            self.dismiss_onboarding(driver)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#checkpoints-tab-content .hero-dismiss-btn"))).click()
+            run_picker = wait.until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, f"#checkpoint-worker-job option[value='{job_id}']"))
+            )
+            self.assertIn("Checkpoint Lead", run_picker.get_attribute("textContent"))
+            self.assertIn("remote-training", run_picker.get_attribute("textContent"))
+            wait.until(lambda d: "checkpoint-10" in d.find_element(By.CSS_SELECTOR, ".checkpoint-grid").text)
+
+            params = {"worker_id": worker_id, "checkpoint_browsing": "true"}
+            headers = {"X-Worker-Token": token}
+            with (
+                patch.object(agent, "_job_directory", return_value=config_dir) as job_directory,
+                requests.get(
+                    f"{self.base_url}/api/workers/stream", params=params, headers=headers, stream=True, timeout=(5, 20)
+                ) as stream,
+                ThreadPoolExecutor(max_workers=1) as executor,
+            ):
+                stream.raise_for_status()
+                server = executor.submit(serve, stream)
+                Select(driver.find_element(By.ID, "checkpoint-worker-job")).select_by_value(job_id)
+                rows = (By.CSS_SELECTOR, "#worker-checkpoints tbody")
+                wait.until(lambda d: "checkpoint-20" in d.find_element(*rows).text)
+                driver.find_element(By.CSS_SELECTOR, "#worker-checkpoints summary").click()
+                self.assertIn("adapter_model.safetensors", driver.find_element(*rows).text)
+                self.assertNotIn("checkpoint-10", driver.find_element(*rows).text)
+
+                (worker_output / "checkpoint-40").mkdir()
+                refresh = (By.CSS_SELECTOR, "#worker-checkpoints button")
+                wait.until(EC.element_to_be_clickable(refresh)).click()
+                wait.until(lambda d: "checkpoint-40" in d.find_element(*rows).text)
+                server.result(timeout=5)
+                self.assertTrue(all(call.args == (job_id, 0) for call in job_directory.call_args_list))
+
+            wait.until(EC.element_to_be_clickable(refresh)).click()
+            alert = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#worker-checkpoints [role='alert']")))
+            self.assertIn("disconnected", alert.text)
+            self.assertIn("checkpoint-10", driver.find_element(By.CSS_SELECTOR, ".checkpoint-grid").text)
+
+        self.for_each_browser("remote-worker-checkpoints", scenario)
+
+
 class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
@@ -3234,10 +3331,9 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 EC.element_to_be_clickable((By.CSS_SELECTOR, ".inference-history-select input"))
             )
             history_checkbox.click()
-            delete_button = WebDriverWait(driver, 5).until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, "button[title='Delete selected generations']"))
-            )
-            self.assertIn("Delete (1)", delete_button.text)
+            delete_control = (By.CSS_SELECTOR, "button[title='Delete selected generations']")
+            WebDriverWait(driver, 5).until(EC.text_to_be_present_in_element(delete_control, "Delete (1)"))
+            delete_button = WebDriverWait(driver, 5).until(EC.element_to_be_clickable(delete_control))
             driver.execute_script("window.confirm = () => true;")
             delete_button.click()
             WebDriverWait(driver, 10).until(lambda _driver: not history_media.exists())

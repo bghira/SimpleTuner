@@ -70,6 +70,42 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(json.loads(dataloader.read_text()), datasets)
 
+    async def test_browse_completed_job_uses_rank_zero_config_and_skips_temporary_files(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        job_id = "completed-group"
+        job_dir = root / f"simpletuner_job_{job_id}"
+        output_dir = root / "worker-output"
+        checkpoint = output_dir / "checkpoint-100"
+        shard = checkpoint / "shards"
+        shard.mkdir(parents=True)
+        (shard / "state.bin").write_bytes(b"shard")
+        (checkpoint / "adapter_model.safetensors").write_bytes(b"adapter")
+        (checkpoint / "outside").symlink_to(root)
+        (output_dir / "checkpoint-200-tmp").mkdir()
+        (output_dir / "checkpoint-300").symlink_to(checkpoint, target_is_directory=True)
+        (job_dir / "node-0").mkdir(parents=True)
+        (job_dir / "node-0" / "config.json").write_text(json.dumps({"--output_dir": str(output_dir)}))
+        (job_dir / "config.json").write_text(json.dumps({"output_dir": str(root / "wrong-output")}))
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "test-token", "lead"))
+        response = Mock(status_code=200)
+        client = AsyncMock()
+        client.__aenter__.return_value.post.return_value = response
+        with (
+            patch.object(agent, "_job_directory", side_effect=lambda job, rank: root / f"simpletuner_job_{job}/node-{rank}"),
+            patch("simpletuner.worker_agent.httpx.AsyncClient", return_value=client),
+        ):
+            await agent._send_job_checkpoints({"job_id": job_id, "request_id": "request", "distributed": True})
+
+        post = client.__aenter__.return_value.post
+        self.assertTrue(post.call_args.args[0].endswith(f"/api/workers/job/{job_id}/checkpoints"))
+        self.assertEqual(post.call_args.kwargs["headers"], {"X-Worker-Token": "test-token"})
+        [result] = post.call_args.kwargs["json"]["checkpoints"]
+        self.assertEqual(result["path"], str(checkpoint.resolve()))
+        self.assertEqual(result["step"], 100)
+        self.assertEqual(result["size_bytes"], 12)
+        self.assertEqual(result["files"], ["adapter_model.safetensors", "shards/state.bin"])
+        self.assertEqual(result["file_count"], 2)
+
     def test_worker_config_has_no_kubeflow_runtime_fields(self) -> None:
         """Verify Kubernetes integration does not change Worker configuration."""
         self.assertNotIn("provider", WorkerConfig.__dataclass_fields__)

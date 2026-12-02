@@ -8,8 +8,7 @@
 <div class="tab-fragment"
      id="checkpoints-tab-content"
      data-tab-name="checkpoints"
-     x-data="checkpointsManager()"
-     x-init="init()">
+     x-data="checkpointsManager()">
 
     <!-- Hero CTA - Introduction to checkpoints -->
     {% call hero_cta(
@@ -430,6 +429,81 @@
             </template>
         </div>
     </div>
+
+    <section id="worker-checkpoints" class="card mb-4" aria-labelledby="worker-checkpoints-heading">
+        <div class="card-header">
+            <h5 class="mb-0" id="worker-checkpoints-heading">
+                <i class="fas fa-server me-2"></i>Remote Worker Checkpoints
+            </h5>
+        </div>
+        <div class="card-body">
+            <label for="checkpoint-worker-job" class="form-label">Remote training run</label>
+            <div class="d-flex flex-wrap gap-2 mb-2">
+                <select id="checkpoint-worker-job" class="form-select form-select-sm w-auto flex-grow-1"
+                        x-model="workerJobId"
+                        :disabled="workerJobsLoading || workerJobs.length === 0"
+                        @change="loadWorkerCheckpoints($event.target.value)">
+                    <option value="">Select a remote run</option>
+                    <template x-for="job in workerJobs" :key="job.job_id">
+                        <option :value="job.job_id" x-text="workerJobLabel(job)"></option>
+                    </template>
+                </select>
+                <button type="button" class="btn btn-sm btn-outline-primary"
+                        @click="refreshWorkerCheckpoints()" :disabled="workerJobsLoading || workerCheckpointsLoading">
+                    <i class="fas fa-sync-alt me-1"></i>Refresh
+                </button>
+            </div>
+            <p class="small text-muted mb-0">Browse the output directory on the run's lead worker (rank 0).</p>
+            <p class="small mt-2 mb-0 text-muted" role="status"
+               x-show="workerJobsLoading || workerCheckpointsLoading"
+               x-text="workerJobsLoading ? 'Loading remote runs…' : 'Loading remote checkpoints…'"></p>
+            <p class="small mt-2 mb-0 text-danger" role="alert" x-show="workerJobsError || workerCheckpointsError"
+               x-text="workerJobsError || workerCheckpointsError"></p>
+            <p class="small mt-2 mb-0 text-muted"
+               x-show="!workerJobsLoading && !workerJobsError && workerJobs.length === 0">No remote worker runs found.</p>
+            <p class="small mt-2 mb-0 text-muted"
+               x-show="workerJobId && !workerCheckpointsLoading && !workerCheckpointsError && workerCheckpoints.length === 0">
+                No checkpoints found in this run's output directory.
+            </p>
+            <div class="table-responsive mt-3" x-show="workerCheckpoints.length">
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Checkpoint</th>
+                            <th scope="col">Modified</th>
+                            <th scope="col">Size</th>
+                            <th scope="col">Files</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template x-for="checkpoint in workerCheckpoints" :key="checkpoint.name">
+                            <tr>
+                                <th scope="row">
+                                    <span x-text="checkpoint.name"></span>
+                                    <code class="small d-block fw-normal text-break" x-text="checkpoint.path"></code>
+                                </th>
+                                <td x-text="formatDateTime(checkpoint.modified_at * 1000)"></td>
+                                <td x-text="formatSize(checkpoint.size_bytes)"></td>
+                                <td>
+                                    <details x-show="checkpoint.files.length">
+                                        <summary x-text="`${checkpoint.file_count} files`"></summary>
+                                        <ul class="small mb-1">
+                                            <template x-for="filename in checkpoint.files" :key="filename">
+                                                <li x-text="filename"></li>
+                                            </template>
+                                        </ul>
+                                        <small x-show="checkpoint.file_count > checkpoint.files.length"
+                                               x-text="`Showing ${checkpoint.files.length} of ${checkpoint.file_count} files.`"></small>
+                                    </details>
+                                    <span x-show="!checkpoint.files.length">0 files</span>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
 
     <!-- Cleanup Configuration -->
     <div class="card mb-4">
