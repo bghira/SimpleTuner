@@ -19,7 +19,7 @@ El modelo base sigue siendo de **20 B parámetros**:
 | Precisión   | `mixed_precision=bf16`, `base_model_precision=int8-quanto` (o `nf4-bnb`) |
 | Tamaño de lote  | Debe permanecer en `train_batch_size=1`; usa acumulación de gradiente para el lote efectivo |
 
-Se aplican todos los demás requisitos de entrenamiento de la [guía de Qwen Image](./QWEN_IMAGE.md) (Python ≥ 3.10, imagen CUDA 12.x, etc.).
+Se aplican todos los demás requisitos de entrenamiento de la [guía de Qwen Image](./QWEN_IMAGE.md) (Python 3.12–3.13, imagen CUDA 13.2, etc.).
 
 ---
 

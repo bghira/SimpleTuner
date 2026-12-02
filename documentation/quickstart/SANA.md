@@ -2,6 +2,8 @@
 
 In this example, we'll be full-rank training the NVLabs Sana model.
 
+
+Sana caches raw DC-AE latents. The trainer applies the autoencoder’s scale when it prepares a batch, so a 4.12 Sana cache can be reused without rescaling its files.
 ### Hardware requirements
 
 Sana is very lightweight and might not even need full gradient checkpointing enabled on a 24G card, which means it trains very quickly!
@@ -27,7 +29,7 @@ SimpleTuner's Sana modeling code allows the specification of `--gradient_checkpo
 
 ### Prerequisites
 
-Make sure that you have python installed; SimpleTuner does well with 3.10 through 3.13.
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 You can check this by running:
 
@@ -196,7 +198,7 @@ To enable:
 - Webhook configuration
 - Validation enabled
 
-Set `validation_preview_steps` to a higher value (e.g., 3 or 5) to reduce Tiny AutoEncoder overhead. With `validation_num_inference_steps=20` and `validation_preview_steps=5`, you'll receive preview images at steps 5, 10, 15, and 20.
+Set `validation_preview_steps` to a higher value (e.g., 3 or 5) to reduce Tiny AutoEncoder overhead. With `validation_num_inference_steps=20` and `validation_preview_steps=5`, you'll receive preview images at steps 1, 5, 10, 15, and 20.
 
 #### Sana time schedule shifting
 

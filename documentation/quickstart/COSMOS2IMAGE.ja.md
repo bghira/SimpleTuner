@@ -12,7 +12,7 @@ Cosmos2 Predict (Image) はフローマッチングを使用する Vision Transf
 
 ### 前提条件
 
-Python がインストールされていることを確認してください。SimpleTuner は 3.10 から 3.12 でうまく動作します。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 以下を実行して確認できます:
 
@@ -77,7 +77,7 @@ cp config/config.json.example config/config.json
 
 - `model_type` - `lora` に設定します。
 - `lora_type` - `lycoris` に設定します。
-- `model_family` - `cosmos2image` に設定します。
+- `model_family` - `cosmos` に設定します。
 - `base_model_precision` - **重要**: `no_change` に設定します。Cosmos2 は量子化しないでください。
 - `output_dir` - チェックポイントと検証画像を保存するディレクトリに設定します。フルパスの使用を推奨します。
 - `train_batch_size` - 1 から開始し、VRAM に余裕があれば増やします。
@@ -111,7 +111,7 @@ cp config/config.json.example config/config.json
     "lr_scheduler": "constant",
     "lr_warmup_steps": 100,
     "max_train_steps": 10000,
-    "model_family": "cosmos2image",
+    "model_family": "cosmos",
     "model_type": "lora",
     "num_train_epochs": 0,
     "optimizer": "adamw_bf16",
@@ -244,7 +244,7 @@ SimpleTuner は Tiny AutoEncoder モデルを使用して生成中の中間検�
 - Webhook 設定
 - 検証が有効
 
-Tiny AutoEncoder のオーバーヘッドを削減するには、`validation_preview_steps` をより高い値（例: 3 または 5）に設定してください。`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、ステップ 5、10、15、20 でプレビュー画像を受け取ります。
+Tiny AutoEncoder のオーバーヘッドを削減するには、`validation_preview_steps` をより高い値（例: 3 または 5）に設定してください。`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、ステップ 1、5、10、15、20 でプレビュー画像を受け取ります。
 
 #### Flow スケジュールシフト
 

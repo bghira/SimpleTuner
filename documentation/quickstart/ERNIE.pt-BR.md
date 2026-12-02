@@ -1,5 +1,7 @@
 # ERNIE-Image [base / turbo] Guia Rápido
 
+Use Python 3.12 ou 3.13 com o SimpleTuner.
+
 Este guia mostra como treinar uma LoRA para ERNIE-Image. ERNIE-Image é a família single-stream flow-matching da Baidu, e o SimpleTuner suporta os sabores `base` e `turbo`.
 
 ## Requisitos de hardware

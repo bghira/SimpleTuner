@@ -12,7 +12,7 @@ Se recomienda una GPU de 24GB como mínimo para un entrenamiento cómodo sin opt
 
 ### Requisitos previos
 
-Asegúrate de tener python instalado; SimpleTuner funciona bien con 3.10 a 3.12.
+Usa Python 3.12 o 3.13 con SimpleTuner.
 
 Puedes comprobarlo ejecutando:
 
@@ -77,7 +77,7 @@ Allí, probablemente necesitarás modificar las siguientes variables:
 
 - `model_type` - Configúralo en `lora`.
 - `lora_type` - Configúralo en `lycoris`.
-- `model_family` - Configúralo en `cosmos2image`.
+- `model_family` - Configúralo en `cosmos`.
 - `base_model_precision` - **Importante**: Configúralo en `no_change` - Cosmos2 no debe cuantizarse.
 - `output_dir` - Configúralo al directorio donde quieres guardar tus checkpoints y las imágenes de validación. Se recomienda usar una ruta completa aquí.
 - `train_batch_size` - Comienza con 1 y aumenta si tienes VRAM suficiente.
@@ -111,7 +111,7 @@ Tu config.json se verá algo así:
     "lr_scheduler": "constant",
     "lr_warmup_steps": 100,
     "max_train_steps": 10000,
-    "model_family": "cosmos2image",
+    "model_family": "cosmos",
     "model_type": "lora",
     "num_train_epochs": 0,
     "optimizer": "adamw_bf16",
@@ -244,7 +244,7 @@ Para habilitarlo:
 - Configuración de webhook
 - Validación habilitada
 
-Configura `validation_preview_steps` en un valor más alto (p. ej., 3 o 5) para reducir la sobrecarga del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás imágenes de vista previa en los pasos 5, 10, 15 y 20.
+Configura `validation_preview_steps` en un valor más alto (p. ej., 3 o 5) para reducir la sobrecarga del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás imágenes de vista previa en los pasos 1, 5, 10, 15 y 20.
 
 #### Desplazamiento del calendario de flujo
 

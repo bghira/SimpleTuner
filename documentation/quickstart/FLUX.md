@@ -29,7 +29,7 @@ Luckily, these are readily available through providers such as [LambdaLabs](http
 
 ## Prerequisites
 
-Make sure that you have python installed; SimpleTuner does well with 3.10 through 3.13.
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 You can check this by running:
 
@@ -245,7 +245,7 @@ To enable:
 - Webhook configuration
 - Validation enabled
 
-Set `validation_preview_steps` to a higher value (e.g., 3 or 5) to reduce Tiny AutoEncoder overhead. With `validation_num_inference_steps=20` and `validation_preview_steps=5`, you'll receive preview images at steps 5, 10, 15, and 20.
+Set `validation_preview_steps` to a higher value (e.g., 3 or 5) to reduce Tiny AutoEncoder overhead. With `validation_num_inference_steps=20` and `validation_preview_steps=5`, you'll receive preview images at steps 1, 5, 10, 15, and 20.
 
 #### Flux time schedule shifting
 

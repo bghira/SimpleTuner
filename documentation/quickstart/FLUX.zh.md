@@ -29,7 +29,7 @@ Flux 除了需要 GPU 显存外，还需要大量的**系统内存**。仅在启
 
 ## 前提条件
 
-确保您已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 
@@ -245,7 +245,7 @@ SimpleTuner 支持使用 Tiny AutoEncoder 模型在生成过程中流式传输�
 - Webhook 配置
 - 启用验证
 
-将 `validation_preview_steps` 设置为更高的值（例如 3 或 5）以减少 Tiny AutoEncoder 开销。使用 `validation_num_inference_steps=20` 和 `validation_preview_steps=5`，您将在步骤 5、10、15 和 20 收到预览图像。
+将 `validation_preview_steps` 设置为更高的值（例如 3 或 5）以减少 Tiny AutoEncoder 开销。使用 `validation_num_inference_steps=20` 和 `validation_preview_steps=5`，您将在步骤 1、5、10、15 和 20 收到预览图像。
 
 #### Flux 时间调度偏移
 

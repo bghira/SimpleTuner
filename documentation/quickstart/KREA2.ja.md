@@ -1,5 +1,7 @@
 # Krea2 クイックスタート
 
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
+
 このガイドでは、SimpleTuner で Krea2 の LoRA をトレーニングする方法を扱います。Krea2 は Qwen 系のテキスト条件付けと Qwen Image VAE を使う、大規模な flow matching 画像 transformer です。高メモリの NVIDIA GPU で使うのが現実的です。
 
 スターター例:

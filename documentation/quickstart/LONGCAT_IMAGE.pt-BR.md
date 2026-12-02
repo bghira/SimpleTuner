@@ -14,7 +14,7 @@ LongCat-Image é um modelo bilíngue (zh/en) de texto-para-imagem com 6B que usa
 
 ## 2) Pré-requisitos (passo a passo)
 
-1. Python 3.10–3.13 verificado:
+1. Python 3.12–3.13 verificado:
    ```bash
    python --version
    ```

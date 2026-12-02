@@ -55,7 +55,6 @@ git clone --branch=release https://github.com/bghira/SimpleTuner.git
 
 cd SimpleTuner
 
-# python --version が 3.11 または 3.12 を示す場合は 3.13 にアップグレードすることをお勧めします。
 python3.13 -m venv .venv
 
 source .venv/bin/activate

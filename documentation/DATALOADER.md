@@ -150,8 +150,7 @@ On an AWS `text_embeds` backend, set `text_cache_use_listing` to `true` to index
 
 ### `text_embeds`
 
-- **Only applies to `dataset_type=image`**
-- If unset, the `default` text_embeds dataset will be used. If set to an existing `id` of a `text_embeds` dataset, it will use that instead. Allows specific text embed datasets to be associated with a given image dataset.
+Set this on a source dataset to the `id` of its `text_embeds` store. Omitting the field selects the default store. Image, video, audio, caption and conditioning datasets can use this binding when their model encodes text.
 
 ### `image_embeds`
 
@@ -819,12 +818,12 @@ This will deterministically select 1000 samples from the dataset, with the same 
     "type": "local",
     "dataset_type": "image",
     "instance_data_dir": "/data/1024",
-    "start_step": 300
+    "start_step": 301
   }
 ]
 ```
 
-In this example, the 512px dataset is used for steps 1-300, then the 1024px dataset takes over from step 300 onward.
+In this example, the 512px dataset is used for steps 1-300, then the 1024px dataset takes over from step 301 onward.
 
 ### `is_regularisation_data`
 
@@ -1521,7 +1520,8 @@ Webshart datasets load WebDataset-style tar shards through the `webshart` packag
 - Set either or both limits in the dataset’s top-level `filter_func`, for example `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`. Webshart reads `white_fraction` and `black_fraction` from the index during bucket preparation. Values range from 0 to 1. A sample passes when every configured measurement exists and is at or below its limit. A missing or invalid measurement is skipped only if its limit is set. Omit both limits to include unscanned images.
 - Webshart Parquet also accepts `caption_exclude_substrings` and `max_p_watermark` in `filter_func`. The former rejects a row if any caption contains a listed phrase (case-insensitive). Set the latter only on sources with a numeric `p_watermark` column. Missing or invalid scores are excluded. Cached text uses filtered membership during preparation. Online shard-local training applies the same rules as each shard window opens. `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - With `shard_local`, set `webshart.shuffle_seed` to give each data rank an independent physical shard order each epoch. Ranks take disjoint strided rows within each shard and bucket. Shard buckets smaller than the rank count are ineligible in this mode. Repeats and padding use rank-owned rows. A remote cache uses a separate rank subdirectory and the same order for prefill.
-- For a cold Parquet image dataset with `shard_local`, a fixed `max_train_steps`, `data_backend_sampling=uniform`, and on-demand text and latents, SimpleTuner prepares geometry from small shard windows as training reaches them. Text encoding runs on scheduled batches. Incomplete global batches are dropped at each window boundary. Existing prepared indexes, global shuffle, automatic weighting, and offline cache preparation use indexed membership.
+- Cold TAR and Parquet image datasets can prepare aspect buckets as each shard window opens. Use `shard_local` or `rank_shard_local`, `uniform` or `round-robin` dataset mixing, and on-demand text and latents (or a pixel-space model). Partial buckets carry into the next window. Automatic weighting, offline cache preparation, and dataset-based validation require indexed membership.
+- A Parquet edit dataset can stream one `reference_strict` conditioning image from the same physical row as its target. Both entries must use the same source, metadata, subfolder, manifest and revision pins. Enable `delete_problematic_images` on the target and use on-demand text and latents for both entries. Scanning for errors or another feature requiring a complete view selects indexed preparation.
 - Strict epoch runs (including `max_train_steps=0` with `num_train_epochs`) can also prepare windows when the shard catalogue publishes a physical row count. That count sets an upper bound for the learning-rate schedule and progress display. Filtering and incomplete aspect buckets can shorten an epoch. Shard-local streaming drops incomplete batches and ends when the available batches are exhausted.
 - With a native Webshart sampling policy, `scan_for_errors` checks VAE entries belonging to the prepared view in bounded batches. Set `vae_cache_scan_behaviour` to `recreate` to remove loaded latents with invalid values or spatial dimensions from the configured artifact store. The prepared view is immutable.
 - Indexed preparation writes the accepted membership to disk. Reserve space for the accepted geometry and index. Native VAE and conditioning-image cache keys include source content, prepared geometry and encoder settings. Changing model weights or switching from the legacy sampler can require rebuilding these image artifacts. Caption embedding keys retain their existing format.
@@ -1531,7 +1531,7 @@ Webshart datasets load WebDataset-style tar shards through the `webshart` packag
 
 #### Parquet image bytes on S3
 
-Set `webshart.format` to `parquet` to read embedded image bytes from local, Hub, or S3-compatible Parquet shards. S3 sources use `s3://bucket` or `s3://bucket/prefix`; `webshart.manifest` optionally selects a capture descriptor relative to that source. SimpleTuner requires Webshart 0.9.6 or later.
+Set `webshart.format` to `parquet` to read embedded image bytes from local, Hub, or S3-compatible Parquet shards. S3 sources use `s3://bucket` or `s3://bucket/prefix`; `webshart.manifest` optionally selects a capture descriptor relative to that source. SimpleTuner requires Webshart 0.9.10 or later.
 
 `webshart.columns` maps `image`, `captions`, `width`, and `height` to source column names; omitted names use those defaults. Images can be binary columns or structs containing `bytes`. Captured `url_status != "ok"` and empty `stored_bytes` rows are excluded without changing physical row IDs. Missing dimensions are excluded from bucketing. Original URLs are not fetched. SimpleTuner can repair some truncated JPEGs by restoring their end marker. Enable `delete_problematic_images` to exclude samples that still fail to decode during indexed native preparation. Without that option, a decode failure during batch loading stops training and identifies the sample.
 

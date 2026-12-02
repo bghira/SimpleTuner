@@ -10,6 +10,10 @@ When you submit a cloud training job, it's added to the queue and processed base
 - **Concurrency limits** - Global and per-user limits prevent resource exhaustion
 - **FIFO within priority** - Jobs at the same priority level run in submission order
 
+In **Job Queue**, **Clear visible jobs** selects finished jobs matching the current filters across all pages. The confirmation shows how many queue records and job-specific logs will be permanently deleted. Shared training logs, provider-hosted logs and checkpoints are retained.
+
+API clients can list matching IDs with `GET /api/cloud/jobs/clearable-ids` and submit a JSON array of 1–200 selected IDs to `POST /api/cloud/jobs/clear-history`. Check both `cleared` and `error` in the response because a batch can succeed partially.
+
 ## Queue Status
 
 Access the queue panel by clicking the **queue icon** in the Cloud tab action bar. The panel shows:

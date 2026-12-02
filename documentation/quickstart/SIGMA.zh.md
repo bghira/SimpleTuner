@@ -4,7 +4,7 @@
 
 ### 前提条件
 
-确保已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 
@@ -86,7 +86,7 @@ cp config/config.json.example config/config.json
   "model_type": "full",
   "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
-  "model_family": "pixart_sigma",
+  "model_family": "pixart",
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.5
@@ -97,7 +97,7 @@ cp config/config.json.example config/config.json
 - `pretrained_model_name_or_path` - 设置为 `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`。
 - `MODEL_TYPE` - 设置为 `full`。
 - `USE_BITFIT` - 设置为 `false`。
-- `MODEL_FAMILY` - 设置为 `pixart_sigma`。
+- `MODEL_FAMILY` - 设置为 `pixart`。
 - `OUTPUT_DIR` - 设置为您想要存储检查点和验证图像的目录。建议使用完整路径。
 - `VALIDATION_RESOLUTION` - PixArt Sigma 有 1024px 或 2048px 模型，应在此示例中设置为 `1024x1024`。
   - PixArt 也在多宽高比桶上微调，可用逗号分隔指定其他分辨率：`1024x1024,1280x768`
@@ -228,7 +228,7 @@ SimpleTuner 支持使用 Tiny AutoEncoder 在生成过程中流式输出中间�
 - Webhook 配置
 - 验证已启用
 
-将 `validation_preview_steps` 提高（例如 3 或 5）可降低 Tiny AutoEncoder 开销。若 `validation_num_inference_steps=20` 且 `validation_preview_steps=5`，你会在第 5、10、15、20 步收到预览图。
+将 `validation_preview_steps` 提高（例如 3 或 5）可降低 Tiny AutoEncoder 开销。若 `validation_num_inference_steps=20` 且 `validation_preview_steps=5`，你会在第 1、5、10、15、20 步收到预览图。
 
 ### SageAttention
 

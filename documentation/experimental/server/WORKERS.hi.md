@@ -18,6 +18,7 @@ Orchestrator/worker आर्किटेक्चर सक्षम करत�
 |------|-----------|----------|
 | **Ephemeral** | Job पूरा होने के बाद shutdown | Cloud spot instances (RunPod, Vast.ai) |
 | **Persistent** | Jobs के बीच online रहता है | On-prem GPUs, reserved instances |
+| **Peer** | चल रहे जॉब से जुड़ा | बाहर से शुरू किए गए वितरित रन के दूसरे नोड की निगरानी |
 
 ## Quick Start
 
@@ -38,6 +39,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 **वैकल्पिक सार्वजनिक होस्टनाम।** **Manage Users** में व्यवस्थापक खाता बनाकर साइन इन करें। Remote Access में Homebrew या APT से `cloudflared` इंस्टॉल करें या मैन्युअल इंस्टॉलेशन लिंक खोलें। **GPU Workers → Remote access** में Cloudflare का प्रोविज़निंग टोकन डालें और **Find zones and check access** चुनें। DNS ज़ोन चुनें, एक अप्रयुक्त होस्टनाम डालें और कनेक्ट करें। टोकन को लक्ष्य खाते और ज़ोन तक सीमित रखें और Cloudflare Tunnel Edit तथा DNS Edit अनुमतियाँ दें। कनेक्टर टोकन क्रेडेंशियल वॉल्ट में एन्क्रिप्ट करके रखा जाता है। प्रोविज़निंग टोकन सहेजना वैकल्पिक है।
 
 कनेक्ट होने पर फ़ोन से सार्वजनिक WebUI खोलें या नए वर्कर के पंजीकरण का कमांड कॉपी करें। यह URL WebUI और वर्कर API के लिए है, जिसमें इवेंट स्ट्रीम भी शामिल है। वितरित प्रशिक्षण GPU होस्ट के बीच के नेटवर्क का उपयोग करता रहता है। डिस्कनेक्ट करने पर स्थानीय कनेक्टर बंद हो जाता है। अगली बार के लिए टनल और DNS रिकॉर्ड बने रहते हैं।
+
+**Check remote access** में **Check Access and routes** ब्राउज़र लॉगिन और वर्कर स्ट्रीम पर Cloudflare Access का कवरेज दिखाता है। **Run connector diagnostics** टनल और लोकल ओरिजिन की जाँच करता है।
 
 ### 2. Worker Token बनाएँ
 
@@ -62,7 +65,7 @@ Response में token मिलता है (केवल एक बार �
 {
   "worker_id": "w_abc123",
   "token": "wt_xxxxxxxxxxxx",
-  "name": "gpu-worker-1"
+  "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
 ```
 
@@ -135,7 +138,7 @@ OPTIONS:
 ### Ephemeral बनाम Persistent मोड
 
 **Ephemeral (default):**
-- एक job पूरा होने के बाद worker shutdown हो जाता है
+- ट्रेनिंग के बाद worker कतार की जाँच करता है। अगर उसके लिए कोई job लंबित नहीं है, तो वह बंद हो जाता है।
 - प्रति मिनट बिलिंग वाले cloud spot instances के लिए आदर्श
 - Orchestrator offline ephemeral workers को 1 घंटे के बाद साफ़ करता है
 
@@ -163,7 +166,7 @@ OPTIONS:
 | `CONNECTING` | Worker कनेक्शन स्थापित कर रहा है |
 | `IDLE` | Jobs प्राप्त करने के लिए तैयार |
 | `BUSY` | वर्तमान में job चला रहा है |
-| `DRAINING` | वर्तमान job समाप्त कर रहा है, फिर shutdown करेगा |
+| `DRAINING` | ऑर्केस्ट्रेटर ने worker को draining के रूप में चिह्नित किया है |
 | `OFFLINE` | Disconnected (heartbeat timeout) |
 
 ## Health Monitoring
@@ -178,9 +181,7 @@ Orchestrator worker health मॉनिटर करता है:
 
 **Job के दौरान worker offline हो जाए:**
 
-1. Heartbeat timeout के बाद job failed मार्क
-2. यदि retries शेष हैं (डिफ़ॉल्ट: 3), job requeue
-3. अगला उपलब्ध worker job उठाता है
+ऑर्केस्ट्रेटर के सस्पेंड से लौटने पर वर्कर को दोबारा जुड़ने के लिए एक हार्टबीट टाइमआउट मिलता है। एकल वर्कर के ऑफ़लाइन होने पर उसका जॉब डिफ़ॉल्ट रूप से एक बार फिर कतार में लग सकता है। अगर वही वर्कर अभी भी ट्रेनिंग कर रहा है और लंबित जॉब उसी को असाइन है, तो वह लौटकर जॉब पुनः संभाल सकता है। प्रबंधित मल्टी-नोड ग्रुप में ट्रेनिंग के दौरान एक सदस्य ऑफ़लाइन होने पर जॉब विफल होता है और बाकी वर्कर को रद्द करने का अनुरोध मिलता है।
 
 **Orchestrator restart:**
 
@@ -194,10 +195,13 @@ Workers रजिस्ट्रेशन पर अपनी GPU क्षम�
 
 ```json
 {
-  "gpu_count": 2,
-  "gpu_name": "NVIDIA A100-SXM4-80GB",
-  "gpu_vram_gb": 80,
-  "accelerator_type": "cuda"
+  "name": "gpu-worker-1",
+  "gpu_info": {
+    "count": 2,
+    "name": "NVIDIA A100-SXM4-80GB",
+    "vram_gb": 80,
+    "accelerator": "cuda"
+  }
 }
 ```
 
@@ -227,7 +231,7 @@ Scheduler jobs को workers से निम्न आधार पर match �
 
 **Run** में एक ही मॉडल के CUDA GPU वाले होस्ट को मशीन रैंक के इच्छित क्रम में चुनें। पहले चुने गए होस्ट की रैंक 0 होगी। सभी चुने गए होस्ट खाली होने पर जॉब शुरू होती है। हर होस्ट पर उतने ही GPU इस्तेमाल होते हैं जितने समूह के सबसे कम GPU वाले होस्ट पर हैं। Training Progress में जॉब के सभी वर्कर रैंक के क्रम में दिखते हैं।
 
-हर होस्ट पर अद्यतन वर्कर एजेंट चलाएँ। होस्ट आपस में संचार कर सकें और रैंक 0 का होस्टनाम हल कर सकें। एजेंट शुरू करने से पहले `SIMPLETUNER_WORKER_ADDRESS` में पहुँच योग्य होस्टनाम या IP दे सकते हैं। रैंक 0 पर `main_process_port` (डिफ़ॉल्ट 29500) और वितरित बैकएंड के लिए आवश्यक नेटवर्क ट्रैफ़िक की अनुमति दें। डेटासेट के पथ सभी होस्ट पर उपलब्ध होने चाहिए। चेकपॉइंट और आउटपुट के लिए साझा स्टोरेज का उपयोग करें।
+हर होस्ट पर अद्यतन वर्कर एजेंट चलाएँ। होस्ट आपस में संचार कर सकें और रैंक 0 का होस्टनाम हल कर सकें। एजेंट शुरू करने से पहले `SIMPLETUNER_WORKER_ADDRESS` में पहुँच योग्य होस्टनाम या IP दे सकते हैं। रैंक 0 पर `main_process_port` (डिफ़ॉल्ट 29500) और वितरित बैकएंड के लिए आवश्यक नेटवर्क ट्रैफ़िक की अनुमति दें। डेटासेट के पथ सभी होस्ट पर उपलब्ध होने चाहिए। DDP में नोड-लोकल आउटपुट होने पर रैंक 0 पूरा चेकपॉइंट इकट्ठा करता है। उसी टोपोलॉजी पर दोबारा शुरू करने से पहले इसे हर नोड के `output_dir` में कॉपी करें। FSDP और DeepSpeed के शार्डेड चेकपॉइंट के लिए साझा स्टोरेज चाहिए। [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.hi.md)
 
 **GPU Workers** में उस होस्ट के लिए **Configure Worker** खोलें जिसे आप रैंक 0 के रूप में इस्तेमाल करना चाहते हैं। ऐसा होस्टनाम या IP पता दर्ज करें जिस तक दूसरे वर्कर पहुँच सकें। ऑर्केस्ट्रेटर इस पते को सहेजता है और अगली समूह जाँचों तथा मल्टी-नोड रन में इस्तेमाल करता है। एजेंट द्वारा बताए गए पते का फिर से इस्तेमाल करने के लिए फ़ील्ड खाली करके सहेजें।
 
@@ -288,33 +292,33 @@ Response:
 {
   "workers": [
     {
-      "id": "w_abc123",
+      "worker_id": "w_abc123",
       "name": "gpu-worker-1",
       "status": "idle",
       "worker_type": "persistent",
-      "gpu_count": 2,
-      "gpu_name": "A100",
+      "gpu_info": {"count": 2, "name": "A100"},
       "labels": {"location": "datacenter-a"},
+      "provider": null,
+      "current_job_id": null,
+      "created_at": "2024-01-15T10:00:00Z",
+      "connected_at": "2024-01-15T10:01:00Z",
+      "connected": true,
       "last_heartbeat": "2024-01-15T10:30:00Z"
     }
-  ]
+  ],
+  "total": 1
 }
 ```
 
 ### Worker Drain करें
 
-Current job को gracefully पूरा करें और नए dispatch रोकें:
+इस worker के लिए drain का अनुरोध करें।
 
 ```bash
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-Worker:
-
-1. कोई भी running job पूरा करता है
-2. DRAINING status में जाता है
-3. नए jobs को अस्वीकार करता है
-4. Job पूरा होने के बाद disconnect (ephemeral) या draining state में रहता है (persistent)
+ऑर्केस्ट्रेटर `DRAINING` दर्ज करता है और जुड़े हुए worker को `drain` इवेंट भेजता है। मौजूदा worker agent इस इवेंट को अनदेखा करके अपना वर्तमान काम जारी रखता है। बाद के heartbeat से स्थिति फिर से `BUSY` या `IDLE` हो सकती है। `IDLE` होने पर worker को नए jobs मिल सकते हैं।
 
 ### Token Rotate करें
 
@@ -332,7 +336,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/token
 curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 ```
 
-यह केवल तब काम करता है जब worker offline हो।
+ट्रेनिंग जॉब वाले वर्कर को हटाने से पहले जॉब पूरा होने दें, जब तक कि फ़ोर्स डिलीट न किया जाए। मॉनिटरिंग पीयर को जॉब के दौरान भी हटा सकते हैं।
 
 ## Security
 
@@ -340,7 +344,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 
 - Workers `X-Worker-Token` header के जरिए authenticate करते हैं
 - Tokens स्टोरेज से पहले SHA-256 hashed होते हैं
-- Tokens creation के बाद orchestrator से बाहर नहीं जाते
+- बनाने और रोटेट करने पर जवाब में एजेंट के रजिस्ट्रेशन के लिए सादा टोकन मिलता है।
 - सुरक्षा के लिए tokens समय-समय पर rotate करें
 
 ### Network Security
@@ -377,15 +381,13 @@ Log access के लिए [Audit Guide](AUDIT.md) देखें।
 - Token string में whitespace जांचें
 
 **"SSL certificate verify failed"**
-- self-signed certs के लिए `--ssl-no-verify` उपयोग करें (केवल development)
-- या CA certificate को system trust store में जोड़ें
+- वर्कर पर `SSL_CERT_FILE` को ऐसा CA बंडल दें जो ऑर्केस्ट्रेटर के प्रमाणपत्र को सत्यापित कर सके।
 
 ### Worker अप्रत्याशित रूप से offline हो जाता है
 
 **Heartbeat timeout (120s)**
 - worker और orchestrator के बीच network stability जांचें
 - worker पर resource exhaustion (CPU/memory) देखें
-- unreliable network पर `SIMPLETUNER_HEARTBEAT_TIMEOUT` बढ़ाएँ
 
 **Process crash**
 - worker logs में Python exceptions देखें
@@ -412,8 +414,10 @@ Log access के लिए [Audit Guide](AUDIT.md) देखें।
 | `/api/workers/register` | POST | Register करें और capabilities रिपोर्ट करें |
 | `/api/workers/stream` | GET | Job dispatch के लिए SSE stream |
 | `/api/workers/heartbeat` | POST | Periodic keepalive |
+| `/api/workers/queue?worker_id={id}` | GET | जाँचें कि कतार में मौजूद jobs के लिए अस्थायी worker को ऑनलाइन रहना चाहिए या नहीं |
 | `/api/workers/job/{id}/status` | POST | Job progress रिपोर्ट करें |
-| `/api/workers/disconnect` | POST | Graceful shutdown notification |
+| `/api/workers/job/{id}/validation` | POST | वैलिडेशन आउटपुट भेजें |
+| `/api/workers/job/{id}/datasets` | POST | जॉब का डेटासेट कॉन्फ़िग भेजें |
 
 ### Admin Endpoints (`admin.workers` permission आवश्यक)
 
@@ -421,6 +425,7 @@ Log access के लिए [Audit Guide](AUDIT.md) देखें।
 |----------|--------|-------------|
 | `/api/admin/workers` | GET | सभी workers सूचीबद्ध करें |
 | `/api/admin/workers` | POST | worker token बनाएं |
+| `/api/admin/workers/{id}` | PATCH | `gpu_ids` या `distributed_address_override` सेट करें |
 | `/api/admin/workers/{id}` | DELETE | worker हटाएँ |
 | `/api/admin/workers/{id}/drain` | POST | worker drain करें |
 | `/api/admin/workers/{id}/token` | POST | token rotate करें |

@@ -14,7 +14,7 @@ LongCat‑Image is a 6B bilingual (zh/en) text‑to‑image model that uses flow
 
 ## 2) Prerequisites (step‑by‑step)
 
-1. Python 3.10–3.13 verified:
+1. Python 3.12–3.13 verified:
    ```bash
    python --version
    ```

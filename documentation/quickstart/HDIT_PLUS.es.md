@@ -15,10 +15,10 @@ El objetivo era ofrecer un modo abierto de entrenar desde cero un generador por 
 
 ## Iniciar un entrenamiento completo
 
-Usa una versión de SimpleTuner con HDiT+, un entorno CUDA compatible con la atención de vecindad KohakuFA-CuTe y Webshart 0.9.9 o posterior en cada worker. El ejemplo inicializa el denoiser desde cero y descarga los codificadores y DINOv2. Entrena la arquitectura `256px` a un área objetivo de 512 px. Ajusta `train_batch_size` y el número de procesos según el hardware. [Instalación](../INSTALL.md) · [Entrenamiento distribuido](../DISTRIBUTED.es.md#webshart-cache-and-startup)
+Usa una versión de SimpleTuner con HDiT+, un entorno CUDA compatible con la atención de vecindad KohakuFA-CuTe y Webshart 0.9.10 o posterior en cada worker. El ejemplo inicializa el denoiser desde cero y descarga los codificadores y DINOv2. Entrena la arquitectura `256px` a un área objetivo de 512 px. Ajusta `train_batch_size` y el número de procesos según el hardware. [Instalación](../INSTALL.md) · [Entrenamiento distribuido](../DISTRIBUTED.es.md#webshart-cache-and-startup)
 
 ```bash
-python -m pip install "webshart[hub]>=0.9.9"
+python -m pip install "webshart[hub]>=0.9.10"
 simpletuner train example=hdit_plus/256px/default/public-webshart-full
 ```
 

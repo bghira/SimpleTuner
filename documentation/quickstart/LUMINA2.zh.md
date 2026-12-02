@@ -18,7 +18,7 @@ Lumina2 是一个 2B 参数模型，比 Flux 或 SD3 等大型模型更易用。
 
 ### 前提条件
 
-确保已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 

@@ -91,10 +91,10 @@ Multi-GPU distributed training (FSDP2 or DeepSpeed) is essentially required for 
 
 ### Python Version
 
-FLUX.2 requires Python 3.10 or later with recent transformers:
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 ```bash
-python --version  # Should be 3.10+
+python --version  # 3.12 / 3.13
 pip install transformers>=4.45.0
 ```
 

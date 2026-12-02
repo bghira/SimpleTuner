@@ -8,7 +8,7 @@ Sana Video usa o autoencoder Wan e processa sequências de 81 frames em 480p por
 
 ### Pré-requisitos
 
-Certifique-se de que você tem Python instalado; o SimpleTuner funciona bem com 3.10 até 3.12.
+Use Python 3.12 ou 3.13 com o SimpleTuner.
 
 Você pode verificar executando:
 
@@ -245,7 +245,7 @@ Para habilitar:
 - Configuração de webhook
 - Validação habilitada
 
-Defina `validation_preview_steps` para um valor maior (por exemplo, 3 ou 5) para reduzir o overhead do Tiny AutoEncoder. Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, você receberá frames de prévia nos steps 5, 10, 15 e 20.
+Defina `validation_preview_steps` para um valor maior (por exemplo, 3 ou 5) para reduzir o overhead do Tiny AutoEncoder. Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, você receberá frames de prévia nos steps 1, 5, 10, 15 e 20.
 
 #### Schedule de flow-matching
 

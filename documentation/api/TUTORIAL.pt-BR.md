@@ -12,7 +12,7 @@ Este guia mostra como rodar jobs de treinamento do SimpleTuner **inteiramente vi
 
 ## Pre-requisitos
 
-- Python 3.10–3.13, Git e `pip`
+- Python 3.12–3.13, Git e `pip`
 - SimpleTuner instalado em um virtualenv (`pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/whl/cu132` ou a variante que corresponda a sua plataforma)
   - CUDA 13 / Blackwell users (NVIDIA B-series GPUs): `pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132`
 - Acesso aos repositorios Hugging Face necessarios (`huggingface-cli login` antes de baixar modelos gated)
@@ -62,13 +62,19 @@ server {
     ssl_certificate /etc/letsencrypt/live/training.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/training.example.com/privkey.pem;
 
-    # WebSocket support for SSE streaming (Critical for real-time logs)
-    location /api/training/stream {
+    location /api/training/events/stream {
         proxy_pass http://127.0.0.1:8001;
         proxy_http_version 1.1;
-        proxy_set_header Connection "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
-        # SSE-specific settings
+        proxy_read_timeout 86400s;
+    }
+
+    location = /api/events {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
         proxy_buffering off;
         proxy_read_timeout 86400s;
     }
@@ -262,7 +268,7 @@ Se voce prefere **pular o gerenciamento de config/ambiente**, pode enviar um tre
    ```bash
    curl -s -X POST http://localhost:8001/api/training/validate \
      -F __active_tab__=model \
-     -F --model_family=pixart_sigma \
+     -F --model_family=pixart \
      -F --model_type=full \
      -F --model_flavour=900M-1024-v0.6 \
      -F --pretrained_model_name_or_path=terminusresearch/pixart-900m-1024-ft-v0.6 \
@@ -281,7 +287,7 @@ Se voce prefere **pular o gerenciamento de config/ambiente**, pode enviar um tre
    ```bash
    curl -s -X POST http://localhost:8001/api/training/start \
      -F __active_tab__=model \
-     -F --model_family=pixart_sigma \
+     -F --model_family=pixart \
      -F --model_type=full \
      -F --model_flavour=900M-1024-v0.6 \
      -F --pretrained_model_name_or_path=terminusresearch/pixart-900m-1024-ft-v0.6 \
@@ -308,7 +314,7 @@ Para updates push, forneca configuracoes de webhook junto aos campos do formular
 ```bash
 curl -s -X POST http://localhost:8001/api/training/start \
   -F __active_tab__=model \
-  -F --model_family=pixart_sigma \
+  -F --model_family=pixart \
   ... \
   -F --webhook_config='[{"webhook_type":"raw","callback_url":"https://example.com/simpletuner","log_level":"info","ssl_no_verify":false}]' \
   -F --webhook_reporting_interval=10
@@ -321,13 +327,10 @@ O payload deve ser serializado como JSON em string; o servidor envia atualizacoe
 
 Ao usar reverse proxy com HTTPS, sua URL de webhook deve ser o endpoint publico:
 
-1.  **Servidor publico:** Use `https://training.example.com/webhook/callback`
+1.  **Servidor publico:** Use `https://training.example.com/callback`
 2.  **Tunel:** Use ngrok ou cloudflared para dev local.
 
-**Troubleshooting de logs em tempo real (SSE):**
-Se `GET /api/training/events` funciona mas o stream trava:
-*   **Nginx:** Garanta `proxy_buffering off;` e `proxy_read_timeout` alto (ex.: 86400s).
-*   **CloudFlare:** Encerra conexoes longas; use CloudFlare Tunnel ou bypass do proxy para o endpoint de stream.
+Para os logs de treinamento, o proxy deve encaminhar o upgrade para WebSocket em `/api/training/events/stream`. Para os eventos de callback, desative o buffering na rota SSE `/api/events`.
 </details>
 
 ### Disparar validacao manual
@@ -351,7 +354,12 @@ curl -s -X POST http://localhost:8001/api/training/validation/run
     - `simpletuner/examples/_shared/external-validation/fal_post_upload.py` dispara inferencia Flux LoRA no fal.ai (requer `FAL_KEY` e `model_family` contendo `flux`).
     - `simpletuner/examples/_shared/external-validation/use_second_gpu.py` roda inferencia Flux LoRA em outra GPU sem exigir uploads.
 
-Se nenhum job estiver ativo o endpoint retorna HTTP 400, entao verifique `/api/training/status` antes ao fazer retries por script.
+Para escolher uma execução, consulte `GET /api/training/control-targets` e selecione uma entrada com `available: true`. Passe o `job_id` como parâmetro de consulta para qualquer uma das duas ações. Para um job remoto, inclua também o `worker_id`. Omitir ambos seleciona o job local atual. HTTP 400 indica que nenhum job foi selecionado. Em caso de HTTP 409, atualize a lista antes de tentar novamente.
+
+```bash
+curl -s http://localhost:8001/api/training/control-targets
+curl -s -X POST "http://localhost:8001/api/training/validation/run?job_id=$JOB_ID&worker_id=$WORKER_ID"
+```
 
 ### Disparar checkpoint manual
 
@@ -365,11 +373,11 @@ curl -s -X POST http://localhost:8001/api/training/checkpoint/run
 - O trainer salva um checkpoint apos a proxima sincronizacao de gradiente usando as mesmas configuracoes de checkpoints agendados (regras de upload, retencao, etc.).
 - Limpeza de rolling e notificacoes de webhook se comportam exatamente como um checkpoint agendado.
 
-Assim como na validacao, o endpoint retorna HTTP 400 se nenhum job estiver rodando.
+Para um checkpoint remoto, passe os mesmos parâmetros `job_id` e `worker_id`. A resposta confirma que o pedido entrou na fila. Antes de parar o job, aguarde o fim da gravação e verifique se a próxima execução pode ler o checkpoint.
 
 ### Stream de previews de validacao
 
-Modelos que expõem hooks Tiny AutoEncoder (ou equivalente) podem emitir **previews de validacao por passo** enquanto uma imagem/video ainda esta sendo amostrada. Habilite o recurso adicionando as flags CLI ao seu payload:
+HDiT+ e os estágios I e II do DeepFloyd IF podem enviar prévias RGB durante a amostragem. Os modelos latentes compatíveis decodificam as prévias com seu Tiny AutoEncoder. Ative as prévias na solicitação de treinamento.
 
 ```bash
 curl -s -X POST http://localhost:8001/api/training/start \
@@ -381,22 +389,22 @@ curl -s -X POST http://localhost:8001/api/training/start \
 ```
 
 - `--validation_preview` (padrao `false`) destrava o decoder de preview.
-- `--validation_preview_steps` determina com que frequencia emitir frames intermediarios. Com o exemplo acima, voce recebe eventos nos passos 1,5,9,13,17,20 (o primeiro passo sempre e emitido, depois a cada 4 passos).
+- `--validation_preview_steps` determina com que frequencia emitir frames intermediarios. Com o exemplo acima, voce recebe eventos nos passos 1,4,8,12,16,20 (o primeiro passo sempre e emitido, depois a cada 4 passos).
 
-Cada preview e publicado como evento `validation.image` (veja `simpletuner/helpers/training/validation.py:899-929`). Voce pode consumi-los via webhooks raw, `GET /api/training/events` ou stream SSE em `/api/training/events/stream`. Um payload tipico se parece com:
+Cada prévia é enviada ao webhook raw configurado como evento `validation.image`. Se o webhook apontar para `/callback` do servidor, assine `/api/events` com um cliente SSE para recebê-la.
 
 ```json
 {
   "type": "validation.image",
-  "title": "Validation (step 5/20): night bench",
+  "title": "Validation (step 4/20): night bench",
   "body": "night bench shot of <token>",
   "data": {
-    "step": 5,
+    "step": 4,
     "timestep": 563.0,
     "resolution": [1024, 1024],
     "validation_type": "intermediary",
     "prompt": "night bench shot of <token>",
-    "step_label": "5/20"
+    "step_label": "4/20"
   },
   "images": [
     {"src": "data:image/png;base64,...", "mime_type": "image/png"}
@@ -457,16 +465,13 @@ Apos o upload terminar, aponte a entrada do `multidatabackend.json` para a nova 
 ```bash
 curl -s -X POST http://localhost:8001/api/configs/environments \
   -H 'Content-Type: application/json' \
-  -d
-```
-```json
-{
-        "name": "pixart-api-demo",
-        "model_family": "pixart_sigma",
-        "model_flavour": "900M-1024-v0.6",
-        "model_type": "full",
-        "description": "PixArt 900M API-driven training"
-      }
+  -d '{
+  "name": "pixart-api-demo",
+  "model_family": "pixart",
+  "model_flavour": "900M-1024-v0.6",
+  "model_type": "full",
+  "description": "PixArt 900M API-driven training"
+}'
 ```
 
 Isso cria `config/pixart-api-demo/` e um `multidatabackend.json` inicial.
@@ -607,17 +612,14 @@ Kontext compartilha grande parte do pipeline com Flux Dev, mas exige imagens edi
 ```bash
 curl -s -X POST http://localhost:8001/api/configs/environments \
   -H 'Content-Type: application/json' \
-  -d
-```
-```json
-{
-        "name": "kontext-api-demo",
-        "model_family": "flux",
-        "model_flavour": "kontext",
-        "model_type": "lora",
-        "lora_type": "lycoris",
-        "description": "Flux Kontext LoRA via API"
-      }
+  -d '{
+  "name": "kontext-api-demo",
+  "model_family": "flux",
+  "model_flavour": "kontext",
+  "model_type": "lora",
+  "lora_type": "lycoris",
+  "description": "Flux Kontext LoRA via API"
+}'
 ```
 
 ### 2. Descreva o dataloader pareado
@@ -844,7 +846,7 @@ Se voce tiver maquinas GPU remotas registradas como workers (veja [Worker Orches
 ### Verificar workers disponiveis
 
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name, gpu_count}'
+curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
 ```
 
 ### Enviar para um target especifico

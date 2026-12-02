@@ -18,7 +18,7 @@ The source provider reads files or objects. The metadata provider publishes acce
 
 Use `iter_preparation_batches()` and `iter_preparation_text_records()` for preprocessing. Providers divide accepted samples into worker partitions independently of training repeats and padding. Artifact bindings can point at a different store from the source. Online text encoding uses the current batch.
 
-Local discovery, AWS, and CSV use shared legacy metadata and scheduling code. Hugging Face can partition prepared transforms by Arrow shard. Native Webshart Parquet uses an indexed membership view, per-shard transforms for supported image crops, and a reconstructible epoch cursor.
+Local discovery, AWS, and CSV use shared legacy metadata and scheduling code. Hugging Face can partition prepared transforms by Arrow shard. Native Webshart Parquet uses an indexed membership view, per-shard transforms for supported image crops, and a reconstructible epoch cursor. For eligible cold TAR and Parquet image datasets, `prepare_for_training()` opens shard windows during training. Only the visited windows need geometry. For strict epochs, the catalogue’s physical row count gives a scheduling upper bound.
 
 ## Training and resume
 

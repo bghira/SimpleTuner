@@ -14,7 +14,7 @@ LongCat‑Image は、フローマッチングと Qwen‑2.5‑VL テキスト�
 
 ## 2) 前提条件（手順）
 
-1. Python 3.10〜3.13 を確認:
+1. Python 3.12〜3.13 を確認:
    ```bash
    python --version
    ```

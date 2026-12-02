@@ -19,7 +19,7 @@
 | 精度        | `mixed_precision=bf16`, `base_model_precision=int8-quanto`（または `nf4-bnb`） |
 | バッチサイズ | `train_batch_size=1` 固定。実効バッチは gradient accumulation で稼ぐ |
 
-その他の前提条件は [Qwen Image ガイド](./QWEN_IMAGE.md) に従ってください（Python ≥ 3.10、CUDA 12.x イメージなど）。
+その他の前提条件は [Qwen Image ガイド](./QWEN_IMAGE.md) に従ってください（Python 3.12–3.13、CUDA 13.2 イメージなど）。
 
 ---
 

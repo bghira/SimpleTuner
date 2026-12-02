@@ -11,7 +11,7 @@ The Hugging Face datasets backend allows you to:
 - Handle composite/grid images
 - Cache only the processed embeddings locally
 
-**Important**: SimpleTuner requires full dataset access to build aspect ratio buckets and calculate batch sizes. While Hugging Face supports streaming datasets, this feature is not compatible with SimpleTuner's architecture. Use filtering to reduce very large datasets to manageable sizes.
+The `huggingface` backend needs local access to the selected Arrow data to build aspect buckets and calculate batch counts. For indexed TAR or Parquet image shards on the Hub, the [Webshart backend](DATALOADER.md#webshart-datasets) can prepare eligible datasets one shard window at a time.
 
 When a downloaded dataset exposes stable Arrow shards, SimpleTuner writes prepared crop and resize geometry to a local transform cache partitioned by those shards. Text and latent preparation can divide work by Arrow shard. A warm run reopens the geometry generation that belongs to the same prepared membership. The training sampler still uses the legacy bucket lists. Datasets without a compatible Arrow layout retain the JSON geometry cache.
 

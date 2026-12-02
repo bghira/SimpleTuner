@@ -4,7 +4,7 @@
 
 ### 前提条件
 
-Python がインストールされていることを確認してください。SimpleTuner は 3.10 から 3.12 でうまく動作します。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 以下を実行して確認できます:
 
@@ -86,7 +86,7 @@ cp config/config.json.example config/config.json
   "model_type": "full",
   "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
-  "model_family": "pixart_sigma",
+  "model_family": "pixart",
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.5
@@ -97,7 +97,7 @@ cp config/config.json.example config/config.json
 - `pretrained_model_name_or_path` - `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS` に設定します。
 - `MODEL_TYPE` - `full` に設定します。
 - `USE_BITFIT` - `false` に設定します。
-- `MODEL_FAMILY` - `pixart_sigma` に設定します。
+- `MODEL_FAMILY` - `pixart` に設定します。
 - `OUTPUT_DIR` - チェックポイントと検証画像を保存するディレクトリに設定します。フルパスの使用を推奨します。
 - `VALIDATION_RESOLUTION` - PixArt Sigma は 1024px または 2048px のモデル形式なので、この例では `1024x1024` に慎重に設定してください。
   - PixArt はマルチアスペクトバケットでファインチューニングされているため、カンマ区切りで他の解像度を指定できます: `1024x1024,1280x768`
@@ -228,7 +228,7 @@ SimpleTuner は Tiny AutoEncoder モデルを使用して生成中の中間検�
 - Webhook 設定
 - 検証が有効
 
-Tiny AutoEncoder のオーバーヘッドを削減するには、`validation_preview_steps` をより高い値（例: 3 または 5）に設定してください。`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、ステップ 5、10、15、20 でプレビュー画像を受け取ります。
+Tiny AutoEncoder のオーバーヘッドを削減するには、`validation_preview_steps` をより高い値（例: 3 または 5）に設定してください。`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、ステップ 1、5、10、15、20 でプレビュー画像を受け取ります。
 
 ### SageAttention
 

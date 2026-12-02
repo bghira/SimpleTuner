@@ -23,6 +23,7 @@
 | Flux.1 | 8B-12B | [FLUX.zh.md](quickstart/FLUX.zh.md)<br>[FLUX_KONTEXT.zh.md](quickstart/FLUX_KONTEXT.zh.md) |
 | Flux.2 | 4B-32B | [FLUX2.zh.md](quickstart/FLUX2.zh.md) |
 | Flux.3 Image Klein | 5.6B | [FLUX3_IMAGE.zh.md](quickstart/FLUX3_IMAGE.zh.md) |
+| HDiT+ | 141M (`256px`) | [HDiT+](quickstart/HDIT_PLUS.zh.md) |
 | HeartMuLa | 3B | [HEARTMULA.zh.md](quickstart/HEARTMULA.zh.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.zh.md](quickstart/HIDREAM.zh.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.zh.md](quickstart/HUNYUANVIDEO.zh.md) |
@@ -75,6 +76,7 @@
 | ERNIE-Image | ✓ | ✓ | ✓* | ✗ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓* | ✓ | ✓ opt (Kontext) |
 | Flux.2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
+| HDiT+ | ✗ | ✗ | ✓ | ✗ | ✓ (edit) |
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
@@ -125,6 +127,7 @@
 | ERNIE-Image | int8 optional | bf16 |
 | Flux.1 | int8/fp8/nf4 optional | bf16 |
 | Flux.2 | int8/fp8/nf4 optional | bf16 |
+| HDiT+ | — | bf16 |
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
@@ -175,6 +178,7 @@
 | ERNIE-Image | ✓ | ✓ | ✓ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | ✓ | — | — | — |
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
@@ -227,6 +231,7 @@
 | ERNIE-Image | flow matching | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | Flux.1 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | flow matching | ✓ | ✗ | — | — | ✗ | ✓ | — | — |
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -277,6 +282,7 @@
 | ERNIE-Image | ERNIE text encoder | not specified | Flux.2 VAE |
 | Flux.1 | CLIP-L/14 + T5 XXL v1.1 | 123M + 11B | AutoencoderKL |
 | Flux.2 | Mistral-Small-3.1-24B | 24B | Flux.2 VAE |
+| HDiT+ | SigLIP 2 So400m Long + UMT5 Base | — | RGB |
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
@@ -310,6 +316,8 @@
 | ZLab I1 | T5Gemma 2B | 2B | AutoencoderKL |
 
 </details>
+
+破折号（—）表示尚未验证。
 
 *✓ = 支持，✓* = 支持但 full-rank training 通常需要 DeepSpeed/FSDP2，✗ = 不支持。Ref Inputs 标记现有 reference/edit/I2V conditioning paths；`opt` 表示可选，`req` 表示 edit/I2V flavour 必需。*
 *TwinFlow 在 `twinflow_enabled=true` 时为原生支持；diffusion models 仍需要 `diff2flow_enabled=true` 和 `twinflow_allow_diff2flow=true`。Self-Flow 指 CREPA self-flow support。Internal Guidance 在 diffusion transformer 上使用 auxiliary head。LayerSync 标记公开 hidden states 用于 alignment 的 backbones。NextLat 使用捕获的 hidden states 作为辅助 next-latent 目标。XM 标记 Explorative Modeling support：diffusion models 使用 noise-candidate selection，autoregressive token models 使用 route selection。*

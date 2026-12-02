@@ -96,6 +96,7 @@ SimpleTuner suporta as seguintes familias de modelos. O suporte detalhado a recu
 | **ERNIE-Image** | Nao especificado | Apache-2.0 | Sim |
 | **Flux.1** | 8B-12B | Apache-2.0 (schnell); FLUX.1 [dev] Non-Commercial License (dev/Kontext) | Misto por checkpoint |
 | **Flux.2** | 4B-32B | Apache-2.0 (klein 4B); FLUX Non-Commercial License (dev/klein 9B) | Misto por checkpoint |
+| **HDiT+** | 141M (`256px`) | Consulte o Hub | Consulte o cartão |
 | **HeartMuLa** | 3B | Nao especificada no SimpleTuner | Ver termos upstream |
 | **HiDream** | 17B (8.5B MoE) | MIT | Sim |
 | **Hunyuan Video** | 8.3B | AGPL-3.0 | Sim (copyleft) |
@@ -163,6 +164,7 @@ Guias detalhados estao disponiveis para todos os modelos suportados:
 - **[Guia Z-Image](/documentation/quickstart/ZIMAGE.pt-BR.md)** - Base/Turbo LoRA com adaptador assistente + aceleracao TREAD
 - **[Guia Ideogram 4](/documentation/quickstart/IDEOGRAM4.pt-BR.md)** - **NOVO!** Treinamento LoRA com FP8 primeiro e captions JSON estruturadas
 - **[Guia ACE-Step](/documentation/quickstart/ACE_STEP.pt-BR.md)** - **NOVO!** Treinamento de modelo de geracao de audio (texto-para-musica)
+- **[HDiT+](documentation/quickstart/HDIT_PLUS.pt-BR.md)** - Treinamento do modelo completo e edição de imagens em RGB
 - **[Guia HeartMuLa](/documentation/quickstart/HEARTMULA.pt-BR.md)** - **NOVO!** Treinamento de modelo de audio autoregressivo (texto-para-audio)
 - **[Guia Chroma](/documentation/quickstart/CHROMA.pt-BR.md)** - Transformer flow-matching da Lodestone com schedules especificos
 - **[Guia Stable Diffusion 3](/documentation/quickstart/SD3.pt-BR.md)** - Treino full e LoRA com ControlNet

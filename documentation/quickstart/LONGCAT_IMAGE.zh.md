@@ -14,7 +14,7 @@ LongCat‑Image 是一个 6B 双语（zh/en）文生图模型，使用流匹配�
 
 ## 2) 前提条件（逐步）
 
-1. 确认 Python 3.10–3.13：
+1. 确认 Python 3.12–3.13：
    ```bash
    python --version
    ```

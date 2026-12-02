@@ -22,7 +22,7 @@ HeartMuLa e um modelo de 3B parametros, tornando-o relativamente leve comparado 
 
 ## Pre-requisitos
 
-Garanta um ambiente Python 3.10+ funcional.
+Use Python 3.12 ou 3.13 com o SimpleTuner.
 
 ```bash
 pip install simpletuner

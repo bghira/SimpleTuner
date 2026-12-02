@@ -29,7 +29,7 @@ Flux को GPU मेमोरी के अलावा बहुत अधि
 
 ## प्रीरिक्विज़िट्स
 
-सुनिश्चित करें कि Python इंस्टॉल है; SimpleTuner 3.10 से 3.12 तक अच्छा काम करता है।
+SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल करें।
 
 आप इसे चलाकर जांच सकते हैं:
 
@@ -239,7 +239,7 @@ SimpleTuner Tiny AutoEncoder मॉडल्स का उपयोग करक
 - Webhook कॉन्फ़िगरेशन
 - Validation सक्षम होना
 
-`validation_preview_steps` को अधिक मान (जैसे 3 या 5) पर सेट करें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ आपको steps 5, 10, 15, और 20 पर preview images मिलेंगी।
+`validation_preview_steps` को अधिक मान (जैसे 3 या 5) पर सेट करें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ आपको steps 1, 5, 10, 15, और 20 पर preview images मिलेंगी।
 
 #### Flux time schedule shifting
 

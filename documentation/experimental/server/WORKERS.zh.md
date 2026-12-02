@@ -18,6 +18,7 @@ SimpleTuner 的 Worker 编排允许将训练任务分发到多台 GPU 机器。W
 |------|-----------|----------|
 | **Ephemeral** | 任务完成后关闭 | 云端抢占式实例（RunPod、Vast.ai） |
 | **Persistent** | 任务之间保持在线 | 本地 GPU、预留实例 |
+| **Peer** | 绑定到运行中的任务 | 监控外部启动的分布式训练中的其他节点 |
 
 ## 快速开始
 
@@ -38,6 +39,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 **可选的公网主机名。** 在 **Manage Users** 中创建管理员账户并登录。在 Remote Access 中使用 Homebrew 或 APT 安装 `cloudflared`，或打开手动安装链接。在 **GPU Workers → Remote access** 中输入 Cloudflare 配置令牌，点击 **Find zones and check access**。选择 DNS 区域，输入一个未使用的主机名并连接。将令牌限制在目标账户和区域，授予 Cloudflare Tunnel Edit 和 DNS Edit 权限。连接器令牌会加密保存在凭据库中。是否保存配置令牌由你决定。
 
 连接后，你可以用手机打开公网 WebUI，也可以复制新工作节点的注册命令。该 URL 提供 WebUI 和工作节点 API，包括事件流。分布式训练仍使用 GPU 主机之间的网络。断开连接会停止本地连接器，并保留隧道和 DNS 记录以供下次使用。
+
+在 **Check remote access** 中，**Check Access and routes** 显示 Cloudflare Access 对浏览器登录和工作节点事件流的覆盖情况。**Run connector diagnostics** 检查隧道和本地源站。
 
 ### 2. 创建 Worker Token
 
@@ -62,7 +65,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 {
   "worker_id": "w_abc123",
   "token": "wt_xxxxxxxxxxxx",
-  "name": "gpu-worker-1"
+  "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
 ```
 
@@ -135,7 +138,7 @@ OPTIONS:
 ### Ephemeral 与 Persistent
 
 **Ephemeral（默认）：**
-- 完成一个任务后关闭
+- 训练结束后，Worker 会检查队列。如果没有等待它执行的任务，就会关闭。
 - 适合按分钟计费的云端实例
 - 编排器会在 1 小时后清理离线的 ephemeral Worker
 
@@ -163,7 +166,7 @@ OPTIONS:
 | `CONNECTING` | Worker 正在建立连接 |
 | `IDLE` | 已就绪等待任务 |
 | `BUSY` | 正在运行任务 |
-| `DRAINING` | 完成当前任务后关闭 |
+| `DRAINING` | 编排器已将 Worker 标记为排空中 |
 | `OFFLINE` | 断开连接（心跳超时） |
 
 ## 健康监控
@@ -178,9 +181,7 @@ OPTIONS:
 
 **Worker 在任务中掉线：**
 
-1. 心跳超时后任务标记失败
-2. 如仍有重试次数（默认 3 次）则重新入队
-3. 下一个可用 Worker 接管任务
+编排器从挂起状态恢复后，会给工作节点一个心跳超时周期来重新连接。单节点任务掉线后默认可重新排队一次。如果原节点仍在训练，且任务仍在等待并分配给它，重连时可以恢复运行状态。托管多节点训练中有一个节点掉线时，任务会失败，其余节点会收到取消请求。
 
 **编排器重启：**
 
@@ -194,10 +195,13 @@ Worker 在注册时上报 GPU 能力：
 
 ```json
 {
-  "gpu_count": 2,
-  "gpu_name": "NVIDIA A100-SXM4-80GB",
-  "gpu_vram_gb": 80,
-  "accelerator_type": "cuda"
+  "name": "gpu-worker-1",
+  "gpu_info": {
+    "count": 2,
+    "name": "NVIDIA A100-SXM4-80GB",
+    "vram_gb": 80,
+    "accelerator": "cuda"
+  }
 }
 ```
 
@@ -227,7 +231,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 在 **Run** 中，按所需的节点排名顺序勾选 CUDA GPU 型号相同的主机。第一个勾选的主机为 rank 0。所有选中的主机都空闲后，任务才会启动。每台主机使用的 GPU 数量与组内 GPU 最少的主机相同。Training Progress 按排名顺序显示同一任务的所有节点。
 
-在每台主机上运行最新版工作节点代理。各主机需要能够互相通信，并解析 rank 0 的主机名。可在启动代理前通过 `SIMPLETUNER_WORKER_ADDRESS` 指定可访问的主机名或 IP。允许分布式后端所需的通信，并在 rank 0 开放 `main_process_port`（默认 29500）。确保所有主机都能访问配置的数据集路径，并使用共享存储保存检查点和输出。
+在每台主机上运行最新版工作节点代理。各主机需要能够互相通信，并解析 rank 0 的主机名。可在启动代理前通过 `SIMPLETUNER_WORKER_ADDRESS` 指定可访问的主机名或 IP。允许分布式后端所需的通信，并在 rank 0 开放 `main_process_port`（默认 29500）。确保所有主机都能访问数据集路径。DDP 使用节点本地存储时，rank 0 会收集完整检查点。以相同拓扑恢复前，请将其复制到每个节点的 `output_dir`。FSDP 和 DeepSpeed 的分片检查点需要共享存储。 [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.zh.md)
 
 在 **GPU Workers** 中，找到要用作 rank 0 的主机，打开 **Configure Worker**。输入其他工作节点可以访问的主机名或 IP 地址。编排器会保存这个地址，供后续的组测试和多节点训练使用。清空该字段即可恢复使用代理上报的地址。
 
@@ -288,33 +292,33 @@ curl -s http://localhost:8001/api/admin/workers | jq
 {
   "workers": [
     {
-      "id": "w_abc123",
+      "worker_id": "w_abc123",
       "name": "gpu-worker-1",
       "status": "idle",
       "worker_type": "persistent",
-      "gpu_count": 2,
-      "gpu_name": "A100",
+      "gpu_info": {"count": 2, "name": "A100"},
       "labels": {"location": "datacenter-a"},
+      "provider": null,
+      "current_job_id": null,
+      "created_at": "2024-01-15T10:00:00Z",
+      "connected_at": "2024-01-15T10:01:00Z",
+      "connected": true,
       "last_heartbeat": "2024-01-15T10:30:00Z"
     }
-  ]
+  ],
+  "total": 1
 }
 ```
 
 ### Drain Worker
 
-优雅完成当前任务并停止接收新任务：
+请求排空此 Worker。
 
 ```bash
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-Worker 将：
-
-1. 完成当前任务
-2. 进入 DRAINING 状态
-3. 拒绝新任务
-4. 任务完成后断开连接（ephemeral）或保持 draining（persistent）
+编排器将状态设为 `DRAINING`。如果 Worker 已连接，编排器还会发送 `drain` 事件。当前版本的 Worker 代理会忽略该事件并继续执行当前任务。后续心跳可能会将状态恢复为 `BUSY` 或 `IDLE`。恢复为空闲状态后，Worker 可以接收新任务。
 
 ### 轮换 Token
 
@@ -332,7 +336,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/token
 curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 ```
 
-仅在 Worker 离线时可删除。
+有活动训练任务的工作节点须等到任务结束后才能删除，除非强制删除。监控用的对等节点可在任务运行时移除。
 
 ## 安全性
 
@@ -340,7 +344,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 
 - Worker 通过 `X-Worker-Token` 头认证
 - Token 存储前会进行 SHA-256 哈希
-- Token 创建后不会离开编排器
+- 创建或轮换令牌时，响应会返回明文令牌供代理注册。
 - 建议定期轮换 token
 
 ### 网络安全
@@ -377,15 +381,13 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 - 检查 Token 字符串是否有空白
 
 **“SSL certificate verify failed”**
-- 自签名证书可使用 `--ssl-no-verify`（仅开发环境）
-- 或将 CA 证书加入系统信任
+- 将工作节点的 `SSL_CERT_FILE` 指向能够验证编排器证书的 CA 证书包。
 
 ### Worker 意外离线
 
 **心跳超时（120 秒）**
 - 检查 Worker 与编排器之间的网络稳定性
 - 检查 Worker 机器资源耗尽（CPU/内存）
-- 网络不稳定时可增大 `SIMPLETUNER_HEARTBEAT_TIMEOUT`
 
 **进程崩溃**
 - 查看 Worker 日志中的 Python 异常
@@ -412,8 +414,10 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/workers/register` | POST | 注册并上报能力 |
 | `/api/workers/stream` | GET | 任务分发 SSE 流 |
 | `/api/workers/heartbeat` | POST | 周期性心跳 |
+| `/api/workers/queue?worker_id={id}` | GET | 检查临时 Worker 是否应保持在线，以接收队列中的任务 |
 | `/api/workers/job/{id}/status` | POST | 上报任务进度 |
-| `/api/workers/disconnect` | POST | 优雅断开通知 |
+| `/api/workers/job/{id}/validation` | POST | 发布验证结果 |
+| `/api/workers/job/{id}/datasets` | POST | 上报任务的数据集配置 |
 
 ### 管理端点（需要 `admin.workers` 权限）
 
@@ -421,6 +425,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 |----------|--------|-------------|
 | `/api/admin/workers` | GET | 列出所有 Worker |
 | `/api/admin/workers` | POST | 创建 Worker Token |
+| `/api/admin/workers/{id}` | PATCH | 设置 `gpu_ids` 或 `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | 删除 Worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain Worker |
 | `/api/admin/workers/{id}/token` | POST | 轮换 Token |

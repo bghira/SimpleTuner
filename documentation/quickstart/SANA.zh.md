@@ -2,6 +2,8 @@
 
 在本示例中，我们将对 NVLabs Sana 模型进行全量训练。
 
+
+Sana 缓存原始 DC-AE 潜变量。训练器在准备批次时才应用自编码器的缩放系数，因此可以直接复用 4.12 的 Sana 缓存。
 ### 硬件要求
 
 Sana 非常轻量，在 24G 卡上甚至可能不需要启用完整的梯度检查点，因此训练速度非常快！
@@ -27,7 +29,7 @@ SimpleTuner 的 Sana 建模代码允许使用 `--gradient_checkpointing_interval
 
 ### 前提条件
 
-确保您已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 
@@ -196,7 +198,7 @@ SimpleTuner 支持使用 Tiny AutoEncoder 模型在生成过程中流式传输�
 - Webhook 配置
 - 启用验证
 
-将 `validation_preview_steps` 设置为更高的值（例如 3 或 5）以减少 Tiny AutoEncoder 开销。使用 `validation_num_inference_steps=20` 和 `validation_preview_steps=5`，您将在步骤 5、10、15 和 20 收到预览图像。
+将 `validation_preview_steps` 设置为更高的值（例如 3 或 5）以减少 Tiny AutoEncoder 开销。使用 `validation_num_inference_steps=20` 和 `validation_preview_steps=5`，您将在步骤 1、5、10、15 和 20 收到预览图像。
 
 #### Sana 时间调度偏移
 

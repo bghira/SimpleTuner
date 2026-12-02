@@ -4,7 +4,7 @@ In this example, we'll be training a PixArt Sigma model using the SimpleTuner to
 
 ### Prerequisites
 
-Make sure that you have python installed; SimpleTuner does well with 3.10 through 3.13.
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 You can check this by running:
 
@@ -86,7 +86,7 @@ There, you will need to modify the following variables:
   "model_type": "full",
   "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
-  "model_family": "pixart_sigma",
+  "model_family": "pixart",
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.5
@@ -97,7 +97,7 @@ There, you will need to modify the following variables:
 - `pretrained_model_name_or_path` - Set this to `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`.
 - `MODEL_TYPE` - Set this to `full`.
 - `USE_BITFIT` - Set this to `false`.
-- `MODEL_FAMILY` - Set this to `pixart_sigma`.
+- `MODEL_FAMILY` - Set this to `pixart`.
 - `OUTPUT_DIR` - Set this to the directory where you want to store your checkpoints and validation images. It's recommended to use a full path here.
 - `VALIDATION_RESOLUTION` - As PixArt Sigma comes in a 1024px or 2048xp model format, you should carefully set this to `1024x1024` for this example.
   - Additionally, PixArt was fine-tuned on multi-aspect buckets, and other resolutions may be specified using commas to separate them: `1024x1024,1280x768`
@@ -228,7 +228,7 @@ To enable:
 - Webhook configuration
 - Validation enabled
 
-Set `validation_preview_steps` to a higher value (e.g., 3 or 5) to reduce Tiny AutoEncoder overhead. With `validation_num_inference_steps=20` and `validation_preview_steps=5`, you'll receive preview images at steps 5, 10, 15, and 20.
+Set `validation_preview_steps` to a higher value (e.g., 3 or 5) to reduce Tiny AutoEncoder overhead. With `validation_num_inference_steps=20` and `validation_preview_steps=5`, you'll receive preview images at steps 1, 5, 10, 15, and 20.
 
 ### SageAttention
 

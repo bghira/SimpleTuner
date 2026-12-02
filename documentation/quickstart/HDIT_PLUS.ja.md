@@ -15,10 +15,10 @@ HDiT+ は、テキストからピクセル空間で画像を生成するオー�
 
 ## モデル全体を学習する
 
-HDiT+ を含む SimpleTuner、KohakuFA-CuTe の近傍アテンションに対応する CUDA 環境、各ワーカーの Webshart 0.9.9 以降を使います。例はデノイザをゼロから初期化し、凍結したテキストエンコーダと DINOv2 を取得します。`256px` の構成を 512 px 相当の面積で学習します。`train_batch_size` とプロセス数を環境に合わせて調整してください。[インストール](../INSTALL.md) · [分散学習](../DISTRIBUTED.ja.md#webshart-cache-and-startup)
+HDiT+ を含む SimpleTuner、KohakuFA-CuTe の近傍アテンションに対応する CUDA 環境、各ワーカーの Webshart 0.9.10 以降を使います。例はデノイザをゼロから初期化し、凍結したテキストエンコーダと DINOv2 を取得します。`256px` の構成を 512 px 相当の面積で学習します。`train_batch_size` とプロセス数を環境に合わせて調整してください。[インストール](../INSTALL.md) · [分散学習](../DISTRIBUTED.ja.md#webshart-cache-and-startup)
 
 ```bash
-python -m pip install "webshart[hub]>=0.9.9"
+python -m pip install "webshart[hub]>=0.9.10"
 simpletuner train example=hdit_plus/256px/default/public-webshart-full
 ```
 

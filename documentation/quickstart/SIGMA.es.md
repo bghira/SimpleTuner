@@ -4,7 +4,7 @@ En este ejemplo, entrenaremos un modelo PixArt Sigma usando el toolkit SimpleTun
 
 ### Requisitos previos
 
-Asegúrate de tener Python instalado; SimpleTuner funciona bien con 3.10 a 3.12.
+Usa Python 3.12 o 3.13 con SimpleTuner.
 
 Puedes comprobarlo ejecutando:
 
@@ -86,7 +86,7 @@ Ahí, necesitarás modificar las siguientes variables:
   "model_type": "full",
   "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
-  "model_family": "pixart_sigma",
+  "model_family": "pixart",
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.5
@@ -97,7 +97,7 @@ Ahí, necesitarás modificar las siguientes variables:
 - `pretrained_model_name_or_path` - Configura esto en `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`.
 - `MODEL_TYPE` - Configura esto en `full`.
 - `USE_BITFIT` - Configura esto en `false`.
-- `MODEL_FAMILY` - Configura esto en `pixart_sigma`.
+- `MODEL_FAMILY` - Configura esto en `pixart`.
 - `OUTPUT_DIR` - Configura esto en el directorio donde quieres guardar tus checkpoints e imágenes de validación. Se recomienda usar una ruta completa.
 - `VALIDATION_RESOLUTION` - Como PixArt Sigma viene en formato 1024px o 2048xp, deberías configurar esto con cuidado en `1024x1024` para este ejemplo.
   - Además, PixArt fue afinado con buckets multi-aspect, y se pueden especificar otras resoluciones separándolas con comas: `1024x1024,1280x768`
@@ -228,7 +228,7 @@ Para habilitarlo:
 - Configuración de webhook
 - Validación habilitada
 
-Configura `validation_preview_steps` a un valor más alto (p. ej., 3 o 5) para reducir el overhead del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás vistas previas en los pasos 5, 10, 15 y 20.
+Configura `validation_preview_steps` a un valor más alto (p. ej., 3 o 5) para reducir el overhead del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás vistas previas en los pasos 1, 5, 10, 15 y 20.
 
 ### SageAttention
 

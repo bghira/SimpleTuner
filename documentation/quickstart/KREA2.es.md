@@ -1,5 +1,7 @@
 # Guía rápida de Krea2
 
+Usa Python 3.12 o 3.13 con SimpleTuner.
+
 Esta guía cubre el entrenamiento LoRA de Krea2 en SimpleTuner. Krea2 es un transformer de imágenes grande con flow matching, acondicionamiento de texto estilo Qwen y el VAE de Qwen Image. Funciona mejor en GPUs NVIDIA con mucha memoria.
 
 El ejemplo inicial está en:

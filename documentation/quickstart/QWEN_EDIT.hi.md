@@ -19,7 +19,7 @@
 | Precision   | `mixed_precision=bf16`, `base_model_precision=int8-quanto` (या `nf4-bnb`) |
 | Batch size  | `train_batch_size=1` रखना आवश्यक; effective batch के लिए gradient accumulation उपयोग करें |
 
-[Qwen Image guide](./QWEN_IMAGE.md) से अन्य सभी प्रशिक्षण पूर्वापेक्षाएँ लागू रहती हैं (Python ≥ 3.10, CUDA 12.x image, आदि)।
+[Qwen Image guide](./QWEN_IMAGE.md) से अन्य सभी प्रशिक्षण पूर्वापेक्षाएँ लागू रहती हैं (Python 3.12–3.13, CUDA 13.2 image, आदि)।
 
 ---
 

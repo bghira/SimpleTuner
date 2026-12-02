@@ -10,6 +10,10 @@
 - **并发限制** - 全局与用户级限制避免资源耗尽
 - **同优先级 FIFO** - 同一优先级按提交顺序执行
 
+在 **Job Queue** 中，**Clear visible jobs** 会从所有页面选出符合当前筛选条件的已结束任务。确认框显示将永久删除队列记录和任务专属日志的任务数。共享训练日志、提供商托管的日志和检查点都会保留。
+
+API 客户端可用 `GET /api/cloud/jobs/clearable-ids` 列出匹配的 ID，再将选定的 1 至 200 个 ID 作为 JSON 数组提交到 `POST /api/cloud/jobs/clear-history`。批次可能部分成功，请同时检查响应中的 `cleared` 和 `error`。
+
 ## 队列状态
 
 在 Cloud 标签页操作栏点击 **队列图标** 可打开队列面板，包含：

@@ -9,6 +9,8 @@ ACE-Step は高品質な音声合成向けの transformer ベースのフロー�
 - `base`: 元の ACE-Step v1 3.5B の学習経路
 - `v15-turbo`、`v15-base`、`v15-sft`: `ACE-Step/Ace-Step1.5` から読み込む ACE-Step v1.5 バンドルの各バリアント
 
+v1.5 のキャプションのキャッシュキーには、Qwen エンコーダーの取得元、トークン数上限、プロンプトの BPM、拍子、調、長さが含まれます。これらを変更すると再エンコードが必要になる場合があります。
+
 ## ハードウェア要件
 
 ACE-Step は 3.5B パラメータのモデルで、Flux のような大型画像生成モデルと比べると比較的軽量です。
@@ -27,7 +29,7 @@ ACE-Step は 3.5B パラメータのモデルで、Flux のような大型画像
 
 ## 前提条件
 
-Python 3.10+ の環境を用意してください。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 ```bash
 pip install simpletuner

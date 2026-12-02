@@ -96,6 +96,7 @@ SimpleTuner supports the following model families. Detailed training feature sup
 | **ERNIE-Image** | Not specified | Apache-2.0 | Yes |
 | **Flux.1** | 8B-12B | Apache-2.0 (schnell); FLUX.1 [dev] Non-Commercial License (dev/Kontext) | Mixed by checkpoint |
 | **Flux.2** | 4B-32B | Apache-2.0 (klein 4B); FLUX Non-Commercial License (dev/klein 9B) | Mixed by checkpoint |
+| **HDiT+** | 141M (`256px`) | See Hub terms | See model card |
 | **HeartMuLa** | 3B | Not specified in SimpleTuner | See upstream terms |
 | **HiDream** | 17B (8.5B MoE) | MIT | Yes |
 | **Hunyuan Video** | 8.3B | AGPL-3.0 | Yes (copyleft) |
@@ -164,6 +165,7 @@ Detailed quickstart guides are available for all supported models:
 - **[Z-Image Guide](/documentation/quickstart/ZIMAGE.md)** - Base/Turbo LoRA with assistant adapter + TREAD acceleration
 - **[Ideogram 4 Guide](/documentation/quickstart/IDEOGRAM4.md)** - **NEW!** FP8-first LoRA training with structured JSON captions
 - **[ACE-Step Guide](/documentation/quickstart/ACE_STEP.md)** - **NEW!** Audio generation model training (text-to-music)
+- **[HDiT+](documentation/quickstart/HDIT_PLUS.md)** - Full-denoiser training and image editing in RGB space
 - **[HeartMuLa Guide](/documentation/quickstart/HEARTMULA.md)** - **NEW!** Autoregressive audio generation model training (text-to-audio)
 - **[Chroma Guide](/documentation/quickstart/CHROMA.md)** - Lodestone's flow-matching transformer with Chroma-specific schedules
 - **[Stable Diffusion 3 Guide](/documentation/quickstart/SD3.md)** - Full and LoRA training with ControlNet

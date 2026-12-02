@@ -18,7 +18,7 @@ El proveedor de origen lee archivos u objetos. El proveedor de metadatos publica
 
 Usa `iter_preparation_batches()` e `iter_preparation_text_records()` para preparar artefactos. Los proveedores asignan muestras aceptadas a los trabajadores con independencia de las repeticiones y del relleno del entrenamiento. Los artefactos pueden usar otro almacén. La codificación de texto en línea procesa el lote actual.
 
-El descubrimiento Local, AWS y CSV comparten metadatos y planificación heredados. Hugging Face puede dividir las transformaciones preparadas por shard de Arrow. Parquet nativo de Webshart utiliza una vista de membresía indexada, transformaciones por shard para los recortes compatibles y un cursor de época reconstruible.
+El descubrimiento Local, AWS y CSV comparten metadatos y planificación heredados. Hugging Face puede dividir las transformaciones preparadas por shard de Arrow. Parquet nativo de Webshart utiliza una vista de membresía indexada, transformaciones por shard para los recortes compatibles y un cursor de época reconstruible. Para datasets de imágenes TAR y Parquet sin preparar que cumplen las condiciones, `prepare_for_training()` abre ventanas de shards durante el entrenamiento. Solo las ventanas visitadas necesitan geometría. En épocas estrictas, el número de filas físicas del catálogo da una cota superior al planificador.
 
 ## Entrenamiento y reanudación
 

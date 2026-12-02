@@ -12,7 +12,7 @@ Cosmos2 Predict（Image）是基于视觉 Transformer 的流匹配模型。
 
 ### 前提条件
 
-确保已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 
@@ -77,7 +77,7 @@ cp config/config.json.example config/config.json
 
 - `model_type` - 设置为 `lora`。
 - `lora_type` - 设置为 `lycoris`。
-- `model_family` - 设置为 `cosmos2image`。
+- `model_family` - 设置为 `cosmos`。
 - `base_model_precision` - **重要**：设为 `no_change`，Cosmos2 不应量化。
 - `output_dir` - 设置为您想要存储检查点和验证图像的目录。建议使用完整路径。
 - `train_batch_size` - 从 1 开始，VRAM 足够时可增加。
@@ -111,7 +111,7 @@ cp config/config.json.example config/config.json
     "lr_scheduler": "constant",
     "lr_warmup_steps": 100,
     "max_train_steps": 10000,
-    "model_family": "cosmos2image",
+    "model_family": "cosmos",
     "model_type": "lora",
     "num_train_epochs": 0,
     "optimizer": "adamw_bf16",
@@ -244,7 +244,7 @@ SimpleTuner 支持使用 Tiny AutoEncoder 在生成过程中流式输出中间�
 - Webhook 配置
 - 验证已启用
 
-将 `validation_preview_steps` 提高（例如 3 或 5）可降低 Tiny AutoEncoder 开销。若 `validation_num_inference_steps=20` 且 `validation_preview_steps=5`，你会在第 5、10、15、20 步收到预览图。
+将 `validation_preview_steps` 提高（例如 3 或 5）可降低 Tiny AutoEncoder 开销。若 `validation_num_inference_steps=20` 且 `validation_preview_steps=5`，你会在第 1、5、10、15、20 步收到预览图。
 
 #### Flow schedule shifting
 

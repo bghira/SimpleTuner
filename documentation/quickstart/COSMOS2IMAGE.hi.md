@@ -12,7 +12,7 @@ Cosmos2 Predict (Image) एक vision transformer‑आधारित मॉड
 
 ### पूर्वापेक्षाएँ
 
-सुनिश्चित करें कि Python इंस्टॉल है; SimpleTuner 3.10 से 3.12 के साथ अच्छा काम करता है।
+SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल करें।
 
 आप इसे चलाकर जांच सकते हैं:
 
@@ -77,7 +77,7 @@ cp config/config.json.example config/config.json
 
 - `model_type` - इसे `lora` पर सेट करें।
 - `lora_type` - इसे `lycoris` पर सेट करें।
-- `model_family` - इसे `cosmos2image` पर सेट करें।
+- `model_family` - इसे `cosmos` पर सेट करें।
 - `base_model_precision` - **महत्वपूर्ण**: इसे `no_change` पर सेट करें — Cosmos2 को quantize नहीं करना चाहिए।
 - `output_dir` - इसे उस डायरेक्टरी पर सेट करें जहाँ आप अपने checkpoints और validation images रखना चाहते हैं। यहाँ full path उपयोग करने की सलाह है।
 - `train_batch_size` - 1 से शुरू करें और पर्याप्त VRAM होने पर बढ़ाएँ।
@@ -111,7 +111,7 @@ cp config/config.json.example config/config.json
     "lr_scheduler": "constant",
     "lr_warmup_steps": 100,
     "max_train_steps": 10000,
-    "model_family": "cosmos2image",
+    "model_family": "cosmos",
     "model_type": "lora",
     "num_train_epochs": 0,
     "optimizer": "adamw_bf16",
@@ -244,7 +244,7 @@ SimpleTuner Tiny AutoEncoder मॉडलों का उपयोग करक
 - Webhook configuration
 - Validation सक्षम होना
 
-`validation_preview_steps` को ऊँचा मान (जैसे 3 या 5) रखें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, आपको steps 5, 10, 15, और 20 पर preview images मिलेंगी।
+`validation_preview_steps` को ऊँचा मान (जैसे 3 या 5) रखें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, आपको steps 1, 5, 10, 15, और 20 पर preview images मिलेंगी।
 
 #### Flow schedule shifting
 

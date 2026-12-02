@@ -14,7 +14,7 @@ Apple GPUs are not recommended for training.
 
 ## Prerequisites
 
-SimpleTuner works well with Python 3.10 through 3.13.
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 ```bash
 python --version

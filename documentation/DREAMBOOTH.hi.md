@@ -290,7 +290,7 @@ Validation previews सक्षम करने के लिए अपने `
 
 ## उदाहरण
 
-`validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, हर validation generation के दौरान steps 5, 10, 15, और 20 पर preview images मिलेंगी।
+`validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, हर validation generation के दौरान steps 1, 5, 10, 15, और 20 पर preview images मिलेंगी।
 
 # Refiner tuning
 

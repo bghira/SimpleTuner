@@ -33,7 +33,7 @@ Warm-cache L40S comparison में current path train-loop wall time से 10
 
 ## पूर्वापेक्षाएँ
 
-सुनिश्चित करें कि Python इंस्टॉल है; SimpleTuner 3.10 से 3.12 के साथ अच्छा काम करता है।
+SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल करें।
 
 आप इसे चलाकर जांच सकते हैं:
 
@@ -121,7 +121,7 @@ cp config/config.json.example config/config.json
 फिर, आपको संभवतः निम्न वेरिएबल्स बदलने होंगे:
 
 - `model_type` - इसे `lora` पर सेट करें।
-- `model_family` - इसे `z-image` पर सेट करें।
+- `model_family` - इसे `z_image` पर सेट करें।
 - `model_flavour` - `turbo` पर सेट करें (या v2 assistant adapter के लिए `turbo-ostris-v2`); base flavour वर्तमान में उपलब्ध नहीं checkpoint पर इंगित करता है।
 - `pretrained_model_name_or_path` - इसे `TONGYI-MAI/Z-Image-Turbo` पर सेट करें।
 - `output_dir` - इसे उस डायरेक्टरी पर सेट करें जहाँ आप अपने checkpoints और validation images रखना चाहते हैं। यहाँ full path उपयोग करने की सलाह है।
@@ -476,7 +476,7 @@ Z‑Image खराब image artifacts को जल्दी absorb कर ल�
 
 ```json
 {
-    "model_family": "z-image",
+    "model_family": "z_image",
     "pretrained_model_name_or_path": "TONGYI-MAI/Z-Image-Base",
     "pretrained_transformer_model_name_or_path": "your-custom-transformer",
     "pretrained_vae_model_name_or_path": "TONGYI-MAI/Z-Image-Base",

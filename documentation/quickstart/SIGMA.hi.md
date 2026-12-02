@@ -4,7 +4,7 @@
 
 ### पूर्वापेक्षाएँ
 
-सुनिश्चित करें कि Python इंस्टॉल है; SimpleTuner 3.10 से 3.12 के साथ अच्छा काम करता है।
+SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल करें।
 
 आप इसे चलाकर जांच सकते हैं:
 
@@ -86,7 +86,7 @@ cp config/config.json.example config/config.json
   "model_type": "full",
   "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
-  "model_family": "pixart_sigma",
+  "model_family": "pixart",
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.5
@@ -97,7 +97,7 @@ cp config/config.json.example config/config.json
 - `pretrained_model_name_or_path` - इसे `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS` पर सेट करें।
 - `MODEL_TYPE` - इसे `full` पर सेट करें।
 - `USE_BITFIT` - इसे `false` पर सेट करें।
-- `MODEL_FAMILY` - इसे `pixart_sigma` पर सेट करें।
+- `MODEL_FAMILY` - इसे `pixart` पर सेट करें।
 - `OUTPUT_DIR` - इसे उस डायरेक्टरी पर सेट करें जहाँ आप अपने checkpoints और validation images रखना चाहते हैं। यहाँ full path उपयोग करने की सलाह है।
 - `VALIDATION_RESOLUTION` - PixArt Sigma 1024px या 2048px मॉडल फॉर्मैट में आता है, इसलिए इस उदाहरण के लिए इसे सावधानी से `1024x1024` रखें।
   - साथ ही, PixArt को multi‑aspect buckets पर fine‑tune किया गया था, और अन्य resolutions को कॉमा से अलग कर के दिया जा सकता है: `1024x1024,1280x768`

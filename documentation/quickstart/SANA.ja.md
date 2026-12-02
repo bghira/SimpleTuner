@@ -2,6 +2,8 @@
 
 この例では、NVLabs Sanaモデルをフルランクでトレーニングします。
 
+
+Sana は DC-AE の潜在表現をスケーリングせずに保存します。バッチ準備時にオートエンコーダーのスケールを適用するため、4.12 の Sana キャッシュはファイルを変換せずに再利用できます。
 ### ハードウェア要件
 
 Sanaは非常に軽量で、24GカードではフルGradient Checkpointingを有効にする必要すらないかもしれません。これは非常に高速にトレーニングできることを意味します！
@@ -27,7 +29,7 @@ SimpleTunerのSanaモデリングコードでは、`--gradient_checkpointing_int
 
 ### 前提条件
 
-Pythonがインストールされていることを確認してください。SimpleTunerは3.10から3.12で正常に動作します。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 以下のコマンドを実行して確認できます:
 
@@ -196,7 +198,7 @@ SimpleTunerは、Tiny AutoEncoderモデルを使用した生成中の中間検�
 - Webhook設定
 - 検証が有効
 
-Tiny AutoEncoderのオーバーヘッドを削減するには、`validation_preview_steps`をより高い値（3または5など）に設定します。`validation_num_inference_steps=20`および`validation_preview_steps=5`の場合、ステップ5、10、15、20でプレビュー画像を受け取ります。
+Tiny AutoEncoderのオーバーヘッドを削減するには、`validation_preview_steps`をより高い値（3または5など）に設定します。`validation_num_inference_steps=20`および`validation_preview_steps=5`の場合、ステップ1、5、10、15、20でプレビュー画像を受け取ります。
 
 #### Sanaタイムスケジュールシフト
 

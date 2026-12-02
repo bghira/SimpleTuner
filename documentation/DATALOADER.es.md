@@ -150,8 +150,7 @@ En un backend AWS `text_embeds`, establece `text_cache_use_listing` en `true` pa
 
 ### `text_embeds`
 
-- **Solo aplica a `dataset_type=image`**
-- Si no se configura, se usará el dataset `text_embeds` marcado como `default`. Si se configura con el `id` existente de un dataset `text_embeds`, se usará ese en su lugar. Permite asociar datasets de text embeds específicos a un dataset de imagen.
+En el dataset de origen, indica el `id` del almacén `text_embeds`. Si se omite, se usa el predeterminado. Los datasets de imagen, vídeo, audio, texto y condicionamiento pueden elegir el almacén cuando su modelo codifica texto.
 
 ### `image_embeds`
 
@@ -817,12 +816,12 @@ Esto seleccionará de forma determinista 1000 muestras del dataset, con la misma
     "type": "local",
     "dataset_type": "image",
     "instance_data_dir": "/data/1024",
-    "start_step": 300
+    "start_step": 301
   }
 ]
 ```
 
-En este ejemplo, el dataset de 512px se usa para los pasos 1-300, luego el dataset de 1024px toma el control desde el paso 300 en adelante.
+En este ejemplo, el dataset de 512px se usa para los pasos 1-300, luego el dataset de 1024px toma el control desde el paso 301 en adelante.
 
 ### `is_regularisation_data`
 
@@ -1406,7 +1405,7 @@ Para un ejemplo básico de cómo usar un dataset de Hugging Face, configura `"ty
 }
 ```
 
-### Datasets Webshart
+### Datasets Webshart { #webshart-datasets }
 
 Las consultas de captions usan la caché de metadatos por shard de Webshart en lugar de un mapa de captions de todo el dataset en SimpleTuner. Los archivos JSON de captions antiguos de SimpleTuner permanecen en disco y se ignoran. Los entrenamientos con captions nativos de Webshart omiten las estadísticas inferidas de palabras de activación en los metadatos de los checkpoints.
 
@@ -1466,7 +1465,8 @@ Los datasets Webshart cargan shards tar estilo WebDataset mediante el paquete `w
 - Configura uno o ambos límites en el campo `filter_func` del conjunto de datos, por ejemplo `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`. Al preparar los grupos, Webshart lee del índice las fracciones `white_fraction` y `black_fraction`, entre 0 y 1. Se acepta una imagen si cada medida solicitada existe y es menor o igual que su límite. Si una medida falta o no es válida, la imagen se omite solo cuando se ha configurado ese límite. Omite ambos límites para incluir imágenes sin analizar.
 - Webshart Parquet también admite `caption_exclude_substrings` y `max_p_watermark` en `filter_func`. El primero descarta filas si algún texto contiene una frase indicada, sin distinguir mayúsculas. Use el segundo solo en fuentes con una columna numérica `p_watermark`. Se excluyen valores ausentes o inválidos. El filtrado se realiza durante la preparación de la caché de texto o al abrir cada ventana de fragmentos en el entrenamiento en línea. `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - Con `shard_local` y `webshart.shuffle_seed` cada rango recorre los shards en su propio orden y usa filas disjuntas. Un grupo con menos filas que rangos no participa en ese shard. La precarga sigue el mismo orden en un subdirectorio por rango.
-- Si un conjunto Parquet de imágenes aún carece de índice, `shard_local`, un `max_train_steps` fijo, `data_backend_sampling=uniform` y la codificación de texto y latentes bajo demanda permiten preparar la geometría en pequeños grupos de shards durante el entrenamiento. El texto se codifica para los lotes programados. Los lotes globales incompletos se descartan al terminar cada grupo. Los índices existentes, la mezcla global, la ponderación automática y la preparación de caché sin conexión usan la pertenencia indexada.
+- Los datasets de imágenes TAR y Parquet sin índice preparado pueden formar buckets al abrir cada ventana de shards. Usa `shard_local` o `rank_shard_local`, mezcla `uniform` o `round-robin` y codificación de texto y latentes bajo demanda (o un modelo en espacio de píxeles). Los buckets incompletos pasan a la ventana siguiente. La ponderación automática, la preparación previa de cachés y la validación con el dataset requieren un índice.
+- Un dataset Parquet de edición puede leer una imagen `reference_strict` de la misma fila física que la imagen objetivo. Ambas entradas deben compartir origen, metadatos, subcarpeta, manifiesto y revisiones. Activa `delete_problematic_images` en el objetivo y codifica texto y latentes bajo demanda en ambas entradas. El escaneo de errores y otras funciones que requieren una vista completa usan un índice.
 - Los entrenamientos con épocas estrictas (incluido `max_train_steps=0` con `num_train_epochs`) también pueden preparar ventanas si el catálogo publica el número de filas físicas. Ese número establece el límite superior para el plan de tasa de aprendizaje y el indicador de progreso. Los filtros y los grupos de relación de aspecto incompletos pueden acortar una época. El muestreo por shards descarta los lotes incompletos y termina cuando se agotan los lotes disponibles.
 - Con una política nativa de muestreo de Webshart, `scan_for_errors` comprueba las entradas VAE de la vista preparada en lotes acotados. Usa `vae_cache_scan_behaviour: recreate` para eliminar del almacén de artefactos los latentes leídos con valores o dimensiones espaciales inválidos. La vista preparada es inmutable.
 - La preparación indexada guarda en disco el índice de muestras aceptadas. Reserva espacio para el índice y la geometría de las muestras aceptadas. Las claves de caché del VAE y de las imágenes de condicionamiento incluyen el contenido de origen, la geometría preparada y los ajustes del codificador. Cambiar los pesos o migrar desde el muestreador anterior puede exigir regenerar estos archivos. Las claves de los embeddings de texto conservan su formato.
@@ -1476,7 +1476,7 @@ Los datasets Webshart cargan shards tar estilo WebDataset mediante el paquete `w
 
 #### Bytes de imágenes Parquet en S3
 
-Usa `webshart.format: "parquet"` con shards locales, del Hub o de S3. `source` admite `s3://bucket` o `s3://bucket/prefix`; `webshart.manifest` selecciona un descriptor de captura relativo al origen. SimpleTuner requiere Webshart 0.9.6 o posterior.
+Usa `webshart.format: "parquet"` con shards locales, del Hub o de S3. `source` admite `s3://bucket` o `s3://bucket/prefix`; `webshart.manifest` selecciona un descriptor de captura relativo al origen. SimpleTuner requiere Webshart 0.9.10 o posterior.
 
 `webshart.columns` asigna `image`, `captions`, `width` y `height` a columnas del origen; los nombres omitidos usan esos valores. La imagen puede ser binaria o una estructura con `bytes`. Se excluyen capturas con `url_status != "ok"` o `stored_bytes` vacío conservando los índices físicos. Sin dimensiones no hay bucketing. No se descargan las URL originales. SimpleTuner puede reparar algunos JPEG truncados restaurando el marcador de fin de imagen. Activa `delete_problematic_images` para excluir las muestras que sigan sin decodificarse durante la preparación nativa indexada. Sin esa opción, un fallo de decodificación al cargar un lote detiene el entrenamiento e identifica la muestra.
 

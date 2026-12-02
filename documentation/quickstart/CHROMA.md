@@ -22,7 +22,7 @@ Despite the smaller parameter count, memory usage is close to Flux Schnell:
 
 Chroma shares the same runtime expectations as the Flux guide:
 
-- Python **3.10 – 3.12**
+- Python **3.12 – 3.13**
 - A supported accelerator backend (CUDA, ROCm, or MPS)
 
 Check your Python version:

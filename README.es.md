@@ -96,6 +96,7 @@ SimpleTuner es compatible con las siguientes familias de modelos. El soporte det
 | **ERNIE-Image** | No especificado | Apache-2.0 | Sí |
 | **Flux.1** | 8B-12B | Apache-2.0 (schnell); FLUX.1 [dev] Non-Commercial License (dev/Kontext) | Mixto por checkpoint |
 | **Flux.2** | 4B-32B | Apache-2.0 (klein 4B); FLUX Non-Commercial License (dev/klein 9B) | Mixto por checkpoint |
+| **HDiT+** | 141M (`256px`) | Consulta Hugging Face | Consulta la ficha |
 | **HeartMuLa** | 3B | No especificada en SimpleTuner | Ver términos upstream |
 | **HiDream** | 17B (8.5B MoE) | MIT | Sí |
 | **Hunyuan Video** | 8.3B | AGPL-3.0 | Sí (copyleft) |
@@ -163,6 +164,7 @@ Hay guías detalladas de inicio rápido disponibles para todos los modelos sopor
 - **[Guía de Z-Image](/documentation/quickstart/ZIMAGE.md)** - LoRA Base/Turbo con adaptador asistente + aceleración TREAD
 - **[Guía de Ideogram 4](/documentation/quickstart/IDEOGRAM4.es.md)** - **NUEVO**. Entrenamiento LoRA con FP8 primero y captions JSON estructuradas
 - **[Guía de ACE-Step](/documentation/quickstart/ACE_STEP.md)** - **NUEVO**. Entrenamiento de modelo de generación de audio (text-to-music)
+- **[HDiT+](documentation/quickstart/HDIT_PLUS.es.md)** - Entrenamiento del modelo completo y edición de imágenes en RGB
 - **[Guía de HeartMuLa](/documentation/quickstart/HEARTMULA.md)** - **NUEVO**. Entrenamiento de modelo de audio autoregresivo (text-to-audio)
 - **[Guía de Chroma](/documentation/quickstart/CHROMA.md)** - Transformer de flow-matching de Lodestone con schedules específicos de Chroma
 - **[Guía de Stable Diffusion 3](/documentation/quickstart/SD3.md)** - Entrenamiento full y LoRA con ControlNet

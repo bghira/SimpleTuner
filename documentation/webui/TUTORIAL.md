@@ -276,6 +276,8 @@ At this point, you can decide whether to keep any existing dataset, or create a 
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
 
+In **Datasets**, a configuration retrieved from a worker is read-only. Choose **Pull locally**, then **Enable local copy** to edit it. Scans use the server’s storage credentials and training uses the worker’s. Saved dataset changes take effect on the next run. For Cloudflare R2, signed-in administrators can use **Browse Cloudflare R2 buckets** to select a bucket in its jurisdiction.
+
 ##### Dataset Wizard
 
 If you elected to create a new dataset, you'll see the following wizard, which will walk you through the adding of a local or cloud dataset.
@@ -365,6 +367,8 @@ On the **Environment** page, you'll see the newly-configured training job, and b
 **NOTE**: The **Default** environment is special, and not recommended for use as a general training environment; its settings can be automatically merged into any environment that enables the option to do so, **Use environment defaults**:
 
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+
+In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
 
 ## Local training metrics
 

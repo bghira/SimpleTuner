@@ -12,7 +12,7 @@ HiDream は合計 17B パラメータで、学習済み MoE ゲートにより�
 
 ### 前提条件
 
-Python がインストールされていることを確認してください。SimpleTuner は 3.10 から 3.12 でうまく動作します。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 以下を実行して確認できます:
 
@@ -315,7 +315,7 @@ SimpleTuner は Tiny AutoEncoder モデルを使用して生成中の中間検�
 - Webhook 設定
 - 検証が有効
 
-Tiny AutoEncoder のオーバーヘッドを削減するには、`validation_preview_steps` をより高い値（例: 3 または 5）に設定してください。`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、ステップ 5、10、15、20 でプレビュー画像を受け取ります。
+Tiny AutoEncoder のオーバーヘッドを削減するには、`validation_preview_steps` をより高い値（例: 3 または 5）に設定してください。`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、ステップ 1、5、10、15、20 でプレビュー画像を受け取ります。
 
 #### Flow-matching スケジュールシフト
 

@@ -233,7 +233,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 在训练配置中设置正数 `max_train_steps` 和 `data_backend_sampling: "uniform"`，让符合条件的图像数据集在冷启动时逐个准备分片窗口。示例中的文本后端只对当前选中的批次进行编码。潜空间模型可用 `vae_cache_disable` 按需进行 VAE 编码。像素空间模型直接使用图像像素。在线编码能减少启动准备和编码产物的存储开销，但训练时会占用额外算力和内存。
 
-启动时，在日志中查找 `Preparing Webshart geometry as training opens shard windows`。训练器仍会打开目录并读取经过的分片窗口的元数据。自动数据集加权、基于数据集的验证、严格的轮数限制以及部分配对数据集需要完整视图，会使用索引准备流程。兼容的已有索引可以复用。冷启动时保留宽高比发现功能。从检查点恢复时，请保持源快照、采样设置、rank 布局及批量大小一致。按窗口准备时请留空 `max_num_samples`。如果希望验证时无需打开完整的数据集视图，可使用 `validation_prompt_library` 代替 `validation_using_datasets`。
+启动时，在日志中查找 `Preparing Webshart geometry as training opens shard windows`。训练器仍会打开目录并读取经过的分片窗口的元数据。自动数据集加权、基于数据集的验证以及部分配对数据集需要完整视图，会使用索引准备流程。兼容的已有索引可以复用。冷启动时保留宽高比发现功能。从检查点恢复时，请保持源快照、采样设置、rank 布局及批量大小一致。按窗口准备时请留空 `max_num_samples`。如果希望验证时无需打开完整的数据集视图，可使用 `validation_prompt_library` 代替 `validation_using_datasets`。 若目录提供物理行数，严格限制轮数时也可按窗口读取。参见[采样条件](DATALOADER.zh.md#webshart-datasets)。
 
 #### 分别计算磁盘缓存容量和预读额度
 

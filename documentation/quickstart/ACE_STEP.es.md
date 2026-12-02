@@ -9,6 +9,8 @@ ACE-Step es un modelo de audio basado en transformer y flow-matching diseñado p
 - `base` apunta a la ruta de entrenamiento original de ACE-Step v1 3.5B.
 - `v15-turbo`, `v15-base` y `v15-sft` apuntan a las variantes del bundle ACE-Step v1.5 cargadas desde `ACE-Step/Ace-Step1.5`.
 
+En v1.5, la clave de caché del texto incluye el origen del codificador Qwen, el límite de tokens y los metadatos del prompt (BPM, compás, tonalidad y duración). Cambiar estos datos puede requerir volver a codificar el texto.
+
 ## Requisitos de hardware
 
 ACE-Step es un modelo de 3.5B parámetros, lo que lo hace relativamente liviano comparado con modelos grandes de generación de imágenes como Flux.
@@ -27,7 +29,7 @@ ACE-Step es un modelo de 3.5B parámetros, lo que lo hace relativamente liviano 
 
 ## Requisitos previos
 
-Asegúrate de tener un entorno Python 3.10+ funcional.
+Usa Python 3.12 o 3.13 con SimpleTuner.
 
 ```bash
 pip install simpletuner
