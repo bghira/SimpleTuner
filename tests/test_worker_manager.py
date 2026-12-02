@@ -1,9 +1,12 @@
 import asyncio
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
 from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
+from simpletuner.simpletuner_sdk.server.routes.workers import is_worker_connected, worker_streams
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.worker_manager import WorkerManager
 
@@ -447,13 +450,38 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.mock_job_store.list_jobs.assert_called_once()
         self.mock_worker_repository.get_idle_worker_for_job.assert_called_once()
 
+    async def test_dispatch_skips_disconnected_idle_worker(self):
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+
+        with TemporaryDirectory() as directory, patch.dict(WorkerRepository._instances, clear=True):
+            repository = WorkerRepository(Path(directory) / "workers.db")
+            self.worker_manager.worker_repository = repository
+            for worker_id in ("first", "second"):
+                worker = self._create_worker(worker_id=worker_id)
+                worker.token_hash = repository.hash_token(worker_id)
+                await repository.create_worker(worker)
+
+            first = await repository.get_idle_worker_for_job()
+            connected_id = "second" if first.worker_id == "first" else "first"
+            stream = asyncio.Queue()
+            job = self._create_job()
+            self.mock_job_store.list_jobs.return_value = [job]
+
+            with patch.dict(worker_streams, {connected_id: stream}, clear=True):
+                await self.worker_manager.dispatch_pending_jobs()
+
+            self.assertFalse(stream.empty(), "The connected worker should receive the job on the first dispatch")
+            self.assertEqual(stream.get_nowait()["job_id"], job.job_id)
+            self.assertEqual((await repository.get_worker(connected_id)).current_job_id, job.job_id)
+            self.assertEqual((await repository.get_worker(first.worker_id)).status, WorkerStatus.IDLE)
+
     async def test_dataset_credentials_limit_automatic_dispatch_to_job_owner(self):
         job = self._create_job()
         job.user_id = 17
         job.metadata = {"config": {"hf_dataset_token_names": ["seat"]}}
         await self.worker_manager._find_available_worker(job)
         self.mock_worker_repository.get_idle_worker_for_job.assert_awaited_once_with(
-            gpu_requirements={}, labels={}, user_id=17
+            gpu_requirements={}, labels={}, user_id=17, is_connected=is_worker_connected
         )
 
     async def test_dispatch_pending_jobs_no_workers(self) -> None:
@@ -522,6 +550,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.mock_worker_repository.get_idle_worker_for_job.assert_called_once_with(
             gpu_requirements={"vram_gb": 40},
             labels={"env": "prod"},
+            is_connected=is_worker_connected,
         )
 
     async def test_find_available_worker_no_metadata(self) -> None:
@@ -536,6 +565,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.mock_worker_repository.get_idle_worker_for_job.assert_called_once_with(
             gpu_requirements={},
             labels={},
+            is_connected=is_worker_connected,
         )
 
     async def test_dispatch_job_to_worker_success(self) -> None:
