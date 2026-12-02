@@ -91,10 +91,10 @@ Klein 模型更易于访问：
 
 ### Python 版本
 
-FLUX.2 需要 Python 3.10 或更高版本，以及较新版本的 transformers：
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 ```bash
-python --version  # 应为 3.10+
+python --version  # 3.12 / 3.13
 pip install transformers>=4.45.0
 ```
 

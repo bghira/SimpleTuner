@@ -274,6 +274,8 @@ Neste ponto, voce pode decidir manter algum dataset existente ou criar uma nova 
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
 
+Em **Datasets**, a configuração obtida de um worker é somente leitura. Para editá-la, escolha **Pull locally** e depois **Enable local copy**. As varreduras usam as credenciais do servidor e o treino usa as do worker. As alterações se aplicam à próxima execução. Para Cloudflare R2, administradores autenticados podem selecionar um bucket por jurisdição em **Browse Cloudflare R2 buckets**.
+
 ##### Dataset Wizard
 
 Se voce optou por criar um novo dataset, vera o wizard a seguir, que guia a adicao de um dataset local ou em nuvem.
@@ -363,6 +365,8 @@ Na pagina **Environment**, voce vera o job configurado e botoes para baixar ou d
 **NOTA**: O ambiente **Default** e especial e nao e recomendado como ambiente de treinamento geral; suas configuracoes podem ser mescladas automaticamente a qualquer ambiente que habilite a opcao **Use environment defaults**:
 
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+
+Em **Training Events**, filtre os logs por worker ou abra uma imagem de validação concluída na galeria. Ao desligar o servidor, **Stop local jobs** vem marcado e **Stop worker jobs** é opcional. Desmarque **Stop local jobs** para manter os treinos locais em execução e reconectá-los após reiniciar o servidor.
 
 ## Métricas locais de treinamento
 

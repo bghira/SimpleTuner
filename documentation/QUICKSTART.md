@@ -23,6 +23,7 @@ In the WebUI environment creator and setup wizard, select the model family first
 | Flux.1 | 8B-12B | [FLUX.md](/documentation/quickstart/FLUX.md)<br>[FLUX_KONTEXT.md](/documentation/quickstart/FLUX_KONTEXT.md) |
 | Flux.2 | 4B-32B | [FLUX2.md](/documentation/quickstart/FLUX2.md) |
 | Flux.3 Image Klein | 5.6B | [FLUX3_IMAGE.md](quickstart/FLUX3_IMAGE.md) |
+| HDiT+ | 141M (`256px`) | [HDiT+](quickstart/HDIT_PLUS.md) |
 | HeartMuLa | 3B | [HEARTMULA.md](/documentation/quickstart/HEARTMULA.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.md](/documentation/quickstart/HIDREAM.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.md](/documentation/quickstart/HUNYUANVIDEO.md) |
@@ -75,6 +76,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | ERNIE-Image | ✓ | ✓ | ✓* | ✗ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓* | ✓ | ✓ opt (Kontext) |
 | Flux.2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
+| HDiT+ | ✗ | ✗ | ✓ | ✗ | ✓ (edit) |
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
@@ -125,6 +127,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | ERNIE-Image | int8 optional | bf16 |
 | Flux.1 | int8/fp8/nf4 optional | bf16 |
 | Flux.2 | int8/fp8/nf4 optional | bf16 |
+| HDiT+ | — | bf16 |
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
@@ -175,6 +178,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | ERNIE-Image | ✓ | ✓ | ✓ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | ✓ | — | — | — |
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
@@ -227,6 +231,7 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | ERNIE-Image | flow matching | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | Flux.1 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | flow matching | ✓ | ✗ | — | — | ✗ | ✓ | — | — |
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -277,6 +282,7 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | ERNIE-Image | ERNIE text encoder | not specified | Flux.2 VAE |
 | Flux.1 | CLIP-L/14 + T5 XXL v1.1 | 123M + 11B | AutoencoderKL |
 | Flux.2 | Mistral-Small-3.1-24B | 24B | Flux.2 VAE |
+| HDiT+ | SigLIP 2 So400m Long + UMT5 Base | — | RGB |
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
@@ -310,6 +316,8 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | ZLab I1 | T5Gemma 2B | 2B | AutoencoderKL |
 
 </details>
+
+An em dash (—) marks an unverified entry.
 
 *✓ = supported, ✓* = supported but usually requires DeepSpeed/FSDP2 for full-rank training, ✗ = not supported. Ref Inputs marks existing reference/edit/I2V conditioning paths; `opt` means optional and `req` means the edit/I2V flavour requires it.*
 *TwinFlow support is native when `twinflow_enabled=true`; diffusion models still require `diff2flow_enabled=true` plus `twinflow_allow_diff2flow=true`. Self-Flow refers to CREPA self-flow support. Internal Guidance covers diffusion transformers with an auxiliary denoising head. LayerSync marks backbones that expose hidden states for alignment. NextLat uses captured hidden states for the auxiliary next-latent objective. XM marks Explorative Modeling support: noise-candidate selection for diffusion models and route selection for autoregressive token models.*

@@ -22,7 +22,7 @@ Chroma 1, Lodestone Labs द्वारा रिलीज़ किया ग�
 
 Chroma का रनटाइम Flux गाइड के समान है:
 
-- Python **3.10 – 3.12**
+- Python **3.12 – 3.13**
 - समर्थित accelerator backend (CUDA, ROCm, या MPS)
 
 Python संस्करण जांचें:

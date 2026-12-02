@@ -4,7 +4,7 @@ Neste exemplo, vamos treinar um modelo PixArt Sigma usando o SimpleTuner e o tip
 
 ### Pré-requisitos
 
-Certifique-se de que você tem Python instalado; o SimpleTuner funciona bem com 3.10 até 3.12.
+Use Python 3.12 ou 3.13 com o SimpleTuner.
 
 Você pode verificar executando:
 
@@ -86,7 +86,7 @@ Lá, você precisará modificar as seguintes variáveis:
   "model_type": "full",
   "use_bitfit": false,
   "pretrained_model_name_or_path": "pixart-alpha/pixart-sigma-xl-2-1024-ms",
-  "model_family": "pixart_sigma",
+  "model_family": "pixart",
   "output_dir": "output/models",
   "validation_resolution": "1024x1024,1280x768",
   "validation_guidance": 3.5
@@ -97,7 +97,7 @@ Lá, você precisará modificar as seguintes variáveis:
 - `pretrained_model_name_or_path` - Defina como `PixArt-alpha/PixArt-Sigma-XL-2-1024-MS`.
 - `MODEL_TYPE` - Defina como `full`.
 - `USE_BITFIT` - Defina como `false`.
-- `MODEL_FAMILY` - Defina como `pixart_sigma`.
+- `MODEL_FAMILY` - Defina como `pixart`.
 - `OUTPUT_DIR` - Defina como o diretório onde você quer armazenar seus checkpoints e imagens de validação. É recomendado usar um caminho completo aqui.
 - `VALIDATION_RESOLUTION` - Como PixArt Sigma vem em formato 1024px ou 2048px, você deve definir com cuidado para `1024x1024` neste exemplo.
   - Além disso, o PixArt foi fine-tuned em buckets multi-aspect, e outras resoluções podem ser especificadas usando vírgulas: `1024x1024,1280x768`
@@ -228,7 +228,7 @@ Para habilitar:
 - Configuração de webhook
 - Validação habilitada
 
-Defina `validation_preview_steps` para um valor maior (por exemplo, 3 ou 5) para reduzir o overhead do Tiny AutoEncoder. Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, você receberá imagens de prévia nos steps 5, 10, 15 e 20.
+Defina `validation_preview_steps` para um valor maior (por exemplo, 3 ou 5) para reduzir o overhead do Tiny AutoEncoder. Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, você receberá imagens de prévia nos steps 1, 5, 10, 15 e 20.
 
 ### SageAttention
 

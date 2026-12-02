@@ -12,7 +12,7 @@ Este modelo es algo lento para inferencia, pero entrena a una velocidad decente.
 
 ### Requisitos previos
 
-Asegúrate de tener python instalado; SimpleTuner funciona bien con 3.10 a 3.12.
+Usa Python 3.12 o 3.13 con SimpleTuner.
 
 Puedes comprobarlo ejecutando:
 
@@ -268,7 +268,7 @@ Para habilitarlo:
 - Configuración de webhook
 - Validación habilitada
 
-Configura `validation_preview_steps` en un valor más alto (p. ej., 3 o 5) para reducir la sobrecarga del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás imágenes de vista previa en los pasos 5, 10, 15 y 20.
+Configura `validation_preview_steps` en un valor más alto (p. ej., 3 o 5) para reducir la sobrecarga del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás imágenes de vista previa en los pasos 1, 5, 10, 15 y 20.
 
 #### Desplazamiento del calendario de flujo
 

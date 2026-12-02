@@ -216,7 +216,7 @@ SimpleTuner Tiny AutoEncoder मॉडलों का उपयोग करक
 - Webhook configuration
 - Validation सक्षम होना
 
-`validation_preview_steps` को ऊँचा मान (जैसे 3 या 5) रखें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, आपको steps 5, 10, 15, और 20 पर preview images मिलेंगी।
+`validation_preview_steps` को ऊँचा मान (जैसे 3 या 5) रखें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, आपको steps 1, 5, 10, 15, और 20 पर preview images मिलेंगी।
 
 #### Flow schedule shifting
 

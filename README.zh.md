@@ -96,6 +96,7 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 | **ERNIE-Image** | 未指定 | Apache-2.0 | 是 |
 | **Flux.1** | 8B-12B | Apache-2.0 (schnell)；FLUX.1 [dev] Non-Commercial License (dev/Kontext) | 按 checkpoint 不同 |
 | **Flux.2** | 4B-32B | Apache-2.0 (klein 4B)；FLUX Non-Commercial License (dev/klein 9B) | 按 checkpoint 不同 |
+| **HDiT+** | 141M (`256px`) | 参见 Hub 条款 | 参见模型卡 |
 | **HeartMuLa** | 3B | SimpleTuner 中未指定 | 查看上游条款 |
 | **HiDream** | 17B (8.5B MoE) | MIT | 是 |
 | **Hunyuan Video** | 8.3B | AGPL-3.0 | 是（copyleft） |
@@ -163,6 +164,7 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 - **[Z-Image 指南](/documentation/quickstart/ZIMAGE.md)** - 带助手适配器的 Base/Turbo LoRA + TREAD 加速
 - **[Ideogram 4 指南](/documentation/quickstart/IDEOGRAM4.zh.md)** - **新！** FP8 优先的 LoRA 训练，使用结构化 JSON caption
 - **[ACE-Step 指南](/documentation/quickstart/ACE_STEP.md)** - **新！** 音频生成模型训练（文本到音乐）
+- **[HDiT+](documentation/quickstart/HDIT_PLUS.zh.md)** - 在 RGB 空间训练完整去噪器及编辑图像
 - **[HeartMuLa 指南](/documentation/quickstart/HEARTMULA.md)** - **新！** 自回归音频生成模型训练（文本到音频）
 - **[Chroma 指南](/documentation/quickstart/CHROMA.md)** - Lodestone 的 flow-matching transformer，带 Chroma 特定调度
 - **[Stable Diffusion 3 指南](/documentation/quickstart/SD3.md)** - 全秩和 LoRA 训练，支持 ControlNet

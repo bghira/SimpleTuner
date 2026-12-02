@@ -91,10 +91,10 @@ Mistral-3 टेक्स्ट एन्कोडर और transformer के 
 
 ### Python वर्ज़न
 
-FLUX.2 को Python 3.10 या उससे नया और हाल के transformers चाहिए:
+SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल करें।
 
 ```bash
-python --version  # Should be 3.10+
+python --version  # 3.12 / 3.13
 pip install transformers>=4.45.0
 ```
 

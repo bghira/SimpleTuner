@@ -275,6 +275,8 @@ SimpleTuner は、トレーニング統計を送信したい場合、複数の�
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
 
+**Datasets** に表示されるワーカーの設定は読み取り専用です。編集には **Pull locally**、**Enable local copy** の順に選びます。スキャンにはサーバー、学習にはワーカーのストレージ認証情報が使われます。保存した変更は次回の実行で反映されます。Cloudflare R2 では、ログイン中の管理者が **Browse Cloudflare R2 buckets** で管轄区域別にバケットを選択できます。
+
 ##### データセットウィザード
 
 新しいデータセットを作成することを選択した場合、次のウィザードが表示され、ローカルまたはクラウドのデータセットの追加を案内されます。
@@ -364,6 +366,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 **注意**: **デフォルト**環境は特別であり、一般的なトレーニング環境として使用することは推奨されません。その設定は、そのオプションを有効にする任意の環境に自動的にマージできます、**環境のデフォルトを使用**:
 
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+
+**Training Events** ではワーカー別にログを絞り込み、検証後の画像をギャラリーで開けます。サーバー終了時は **Stop local jobs** が既定でオン、**Stop worker jobs** は任意です。**Stop local jobs** をオフにするとローカル学習を継続し、サーバーの再起動後に再接続できます。
 
 ## ローカル学習メトリクス
 

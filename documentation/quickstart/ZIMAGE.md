@@ -33,7 +33,7 @@ On the warmed L40S comparison, the current path was 10.3% faster by train-loop w
 
 ## Prerequisites
 
-Make sure that you have python installed; SimpleTuner does well with 3.10 through 3.13.
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 You can check this by running:
 
@@ -121,7 +121,7 @@ cp config/config.json.example config/config.json
 There, you will possibly need to modify the following variables:
 
 - `model_type` - Set this to `lora`.
-- `model_family` - Set this to `z-image`.
+- `model_family` - Set this to `z_image`.
 - `model_flavour` - set to `turbo` (or `turbo-ostris-v2` for the v2 assistant adapter); the base flavour points to a currently-unavailable checkpoint.
 - `pretrained_model_name_or_path` - Set this to `TONGYI-MAI/Z-Image-Turbo`.
 - `output_dir` - Set this to the directory where you want to store your checkpoints and validation images. It's recommended to use a full path here.
@@ -477,7 +477,7 @@ Some fine-tuned checkpoints may lack full directory structure. Set these fields 
 
 ```json
 {
-    "model_family": "z-image",
+    "model_family": "z_image",
     "pretrained_model_name_or_path": "TONGYI-MAI/Z-Image-Base",
     "pretrained_transformer_model_name_or_path": "your-custom-transformer",
     "pretrained_vae_model_name_or_path": "TONGYI-MAI/Z-Image-Base",

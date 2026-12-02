@@ -20,7 +20,7 @@ Apple 芯片系统目前与 Wan 2.2 的兼容性不太好，单个训练步骤�
 
 ### 前提条件
 
-确保你已安装 Python；SimpleTuner 适用于 3.10 到 3.12 版本。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 你可以通过运行以下命令检查：
 
@@ -328,7 +328,7 @@ SimpleTuner 支持在生成过程中使用 Tiny AutoEncoder 模型流式传输�
 - Webhook 配置
 - 已启用验证
 
-将 `validation_preview_steps` 设置为较高的值（例如 3 或 5）可以减少 Tiny AutoEncoder 的开销。使用 `validation_num_inference_steps=20` 和 `validation_preview_steps=5`，你将在第 5、10、15 和 20 步收到预览图像。
+将 `validation_preview_steps` 设置为较高的值（例如 3 或 5）可以减少 Tiny AutoEncoder 的开销。使用 `validation_num_inference_steps=20` 和 `validation_preview_steps=5`，你将在第 1、5、10、15 和 20 步收到预览图像。
 
 #### 流匹配调度偏移
 

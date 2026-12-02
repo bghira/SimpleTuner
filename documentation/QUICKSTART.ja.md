@@ -23,6 +23,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | Flux.1 | 8B-12B | [FLUX.ja.md](quickstart/FLUX.ja.md)<br>[FLUX_KONTEXT.ja.md](quickstart/FLUX_KONTEXT.ja.md) |
 | Flux.2 | 4B-32B | [FLUX2.ja.md](quickstart/FLUX2.ja.md) |
 | Flux.3 Image Klein | 5.6B | [FLUX3_IMAGE.ja.md](quickstart/FLUX3_IMAGE.ja.md) |
+| HDiT+ | 141M (`256px`) | [HDiT+](quickstart/HDIT_PLUS.ja.md) |
 | HeartMuLa | 3B | [HEARTMULA.ja.md](quickstart/HEARTMULA.ja.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.ja.md](quickstart/HIDREAM.ja.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.ja.md](quickstart/HUNYUANVIDEO.ja.md) |
@@ -75,6 +76,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | ERNIE-Image | ✓ | ✓ | ✓* | ✗ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓* | ✓ | ✓ opt (Kontext) |
 | Flux.2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
+| HDiT+ | ✗ | ✗ | ✓ | ✗ | ✓ (edit) |
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
@@ -125,6 +127,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | ERNIE-Image | int8 optional | bf16 |
 | Flux.1 | int8/fp8/nf4 optional | bf16 |
 | Flux.2 | int8/fp8/nf4 optional | bf16 |
+| HDiT+ | — | bf16 |
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
@@ -175,6 +178,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | ERNIE-Image | ✓ | ✓ | ✓ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | ✓ | — | — | — |
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
@@ -227,6 +231,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | ERNIE-Image | flow matching | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | Flux.1 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | flow matching | ✓ | ✗ | — | — | ✗ | ✓ | — | — |
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -277,6 +282,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | ERNIE-Image | ERNIE text encoder | not specified | Flux.2 VAE |
 | Flux.1 | CLIP-L/14 + T5 XXL v1.1 | 123M + 11B | AutoencoderKL |
 | Flux.2 | Mistral-Small-3.1-24B | 24B | Flux.2 VAE |
+| HDiT+ | SigLIP 2 So400m Long + UMT5 Base | — | RGB |
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
@@ -310,6 +316,8 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | ZLab I1 | T5Gemma 2B | 2B | AutoencoderKL |
 
 </details>
+
+ダッシュ（—）は未確認の項目です。
 
 *✓ = サポート、✓* = サポートされていますが、full-rank training では通常 DeepSpeed/FSDP2 が必要、✗ = 未サポート。Ref Inputs は既存の reference/edit/I2V conditioning path を示します。`opt` は任意、`req` は edit/I2V flavour で必須です。*
 *TwinFlow は `twinflow_enabled=true` のとき native support です。diffusion models では `diff2flow_enabled=true` と `twinflow_allow_diff2flow=true` も必要です。Self-Flow は CREPA self-flow support です。Internal Guidance は diffusion transformer に auxiliary head を追加します。LayerSync は alignment 用 hidden states を公開する backbone を示します。NextLat はキャプチャした hidden states を auxiliary next-latent objective に使用します。XM は Explorative Modeling support を示し、diffusion models では noise-candidate selection、autoregressive token models では route selection を使います。*

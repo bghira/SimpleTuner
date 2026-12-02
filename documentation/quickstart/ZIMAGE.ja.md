@@ -33,7 +33,7 @@ warm cache の L40S 比較では、現行 path は baseline SDNQ Hadamard path �
 
 ## 前提条件
 
-Python がインストールされていることを確認してください。SimpleTuner は 3.10 から 3.12 でうまく動作します。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 以下を実行して確認できます:
 
@@ -121,7 +121,7 @@ cp config/config.json.example config/config.json
 そこで、以下の変数を変更する必要があります:
 
 - `model_type` - `lora` に設定します。
-- `model_family` - `z-image` に設定します。
+- `model_family` - `z_image` に設定します。
 - `model_flavour` - `turbo` に設定（v2 アシスタントは `turbo-ostris-v2`）。base は現在未公開チェックポイントを指します。
 - `pretrained_model_name_or_path` - `TONGYI-MAI/Z-Image-Turbo` に設定します。
 - `output_dir` - チェックポイントと検証画像を保存するディレクトリに設定します。フルパスの使用を推奨します。
@@ -476,7 +476,7 @@ Z-Image は悪いアーティファクトを早期に吸収します。最終的
 
 ```json
 {
-    "model_family": "z-image",
+    "model_family": "z_image",
     "pretrained_model_name_or_path": "TONGYI-MAI/Z-Image-Base",
     "pretrained_transformer_model_name_or_path": "your-custom-transformer",
     "pretrained_vae_model_name_or_path": "TONGYI-MAI/Z-Image-Base",

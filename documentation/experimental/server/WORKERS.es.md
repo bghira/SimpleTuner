@@ -18,6 +18,7 @@ La arquitectura orquestador/worker permite:
 |------|-----------|----------|
 | **Ephemeral** | Se apaga tras completar el trabajo | Instancias spot en la nube (RunPod, Vast.ai) |
 | **Persistent** | Permanece en línea entre trabajos | GPUs on-prem, instancias reservadas |
+| **Peer** | Vinculado a un trabajo activo | Monitorizar otro nodo de una ejecución distribuida lanzada externamente |
 
 ## Inicio rápido
 
@@ -38,6 +39,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 **Nombre de host público opcional.** Crea una cuenta de administrador en **Manage Users** e inicia sesión. Instala `cloudflared` desde Remote Access con Homebrew o APT, o sigue el enlace de instalación manual. En **GPU Workers → Remote access**, introduce un token de aprovisionamiento de Cloudflare y selecciona **Find zones and check access**. Elige la zona DNS, introduce un nombre de host libre y conecta el túnel. Limita el token a la cuenta y zona de destino con los permisos Cloudflare Tunnel Edit y DNS Edit. El token del conector se guarda cifrado. Guardar el token de aprovisionamiento es opcional.
 
 Una vez conectado, abre la WebUI desde el teléfono o copia el comando de registro de un nuevo worker. La URL sirve la WebUI y la API de workers, incluido el flujo de eventos. El entrenamiento distribuido sigue usando la red entre los equipos con GPU. Al desconectar, se detiene el conector local y se conservan el túnel y el registro DNS.
+
+En **Check remote access**, **Check Access and routes** muestra la cobertura de Cloudflare Access para el inicio de sesión del navegador y el stream del worker. **Run connector diagnostics** comprueba el túnel y el origen local.
 
 ### 2. Crear un token de worker
 
@@ -62,7 +65,7 @@ La respuesta incluye el token (solo se muestra una vez):
 {
   "worker_id": "w_abc123",
   "token": "wt_xxxxxxxxxxxx",
-  "name": "gpu-worker-1"
+  "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
 ```
 
@@ -135,7 +138,7 @@ OPTIONS:
 ### Modo efímero vs persistente
 
 **Ephemeral (default):**
-- El worker se apaga después de completar un trabajo
+- Al terminar el entrenamiento, el worker consulta la cola y se apaga si no hay más trabajos pendientes para él.
 - Ideal para instancias spot en la nube que facturan por minuto
 - El orquestador limpia workers efímeros offline tras 1 hora
 
@@ -163,7 +166,7 @@ OPTIONS:
 | `CONNECTING` | El worker establece conexión |
 | `IDLE` | Listo para recibir trabajos |
 | `BUSY` | Ejecutando un trabajo actualmente |
-| `DRAINING` | Termina el trabajo actual y luego se apaga |
+| `DRAINING` | El orquestador ha marcado el worker como en proceso de drenaje |
 | `OFFLINE` | Desconectado (timeout de heartbeat) |
 
 ## Monitoreo de salud
@@ -178,9 +181,7 @@ El orquestador monitorea la salud de los workers:
 
 **Worker se va offline durante un trabajo:**
 
-1. El trabajo se marca como fallido tras el timeout
-2. Si quedan reintentos (default: 3), el trabajo se reencola
-3. El siguiente worker disponible toma el trabajo
+Tras una suspensión del orquestador, los workers disponen de un plazo de heartbeat para reconectarse. Si se desconecta un worker individual, su trabajo puede volver a la cola una vez por defecto. Al regresar, puede recuperar un trabajo que siga ejecutando si continúa pendiente y asignado a él. Si se desconecta un miembro de un grupo multinodo durante el entrenamiento, el trabajo falla y se solicita la cancelación en los demás workers.
 
 **Reinicio del orquestador:**
 
@@ -194,10 +195,13 @@ Los workers reportan capacidades de GPU al registrarse:
 
 ```json
 {
-  "gpu_count": 2,
-  "gpu_name": "NVIDIA A100-SXM4-80GB",
-  "gpu_vram_gb": 80,
-  "accelerator_type": "cuda"
+  "name": "gpu-worker-1",
+  "gpu_info": {
+    "count": 2,
+    "name": "NVIDIA A100-SXM4-80GB",
+    "vram_gb": 80,
+    "accelerator": "cuda"
+  }
 }
 ```
 
@@ -227,7 +231,7 @@ Con todos los workers libres, **Test group** ejecuta una reducción colectiva NC
 
 En **Run**, marca los hosts con el mismo modelo de GPU CUDA en el orden de rango deseado. El primero tendrá el rango 0. El trabajo espera hasta que todos estén libres. Cada host usa tantas GPU como el host del grupo que tenga menos. Training Progress muestra los workers juntos en orden de rango.
 
-Actualiza el agente en cada host. Los hosts deben poder comunicarse entre sí y resolver el nombre del host de rango 0. Antes de iniciar el agente, puedes definir `SIMPLETUNER_WORKER_ADDRESS` con un nombre o una IP accesible. Permite el tráfico del backend distribuido y el puerto `main_process_port` (29500 por defecto) en el rango 0. Las rutas de los datos deben ser accesibles desde todos los hosts. Usa almacenamiento compartido para los checkpoints y la salida.
+Actualiza el agente en cada host. Los hosts deben poder comunicarse entre sí y resolver el nombre del host de rango 0. Antes de iniciar el agente, puedes definir `SIMPLETUNER_WORKER_ADDRESS` con un nombre o una IP accesible. Permite el tráfico del backend distribuido y el puerto `main_process_port` (29500 por defecto) en el rango 0. Las rutas de los datos deben ser accesibles desde todos los hosts. Con almacenamiento local por nodo, DDP reúne el checkpoint completo en el rango 0. Cópialo al `output_dir` de cada nodo antes de reanudar con la misma topología. FSDP y DeepSpeed requieren almacenamiento compartido para checkpoints fragmentados. [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.es.md)
 
 En **GPU Workers**, abre **Configure Worker** en el host que piensas usar como rango 0. Introduce un nombre de host o una dirección IP accesible desde los demás workers. El orquestador guarda esa dirección para las siguientes pruebas de grupo y ejecuciones multinodo. Vacía el campo para volver a usar la dirección que comunica el agente.
 
@@ -290,33 +294,33 @@ Respuesta:
 {
   "workers": [
     {
-      "id": "w_abc123",
+      "worker_id": "w_abc123",
       "name": "gpu-worker-1",
       "status": "idle",
       "worker_type": "persistent",
-      "gpu_count": 2,
-      "gpu_name": "A100",
+      "gpu_info": {"count": 2, "name": "A100"},
       "labels": {"location": "datacenter-a"},
+      "provider": null,
+      "current_job_id": null,
+      "created_at": "2024-01-15T10:00:00Z",
+      "connected_at": "2024-01-15T10:01:00Z",
+      "connected": true,
       "last_heartbeat": "2024-01-15T10:30:00Z"
     }
-  ]
+  ],
+  "total": 1
 }
 ```
 
 ### Drenar un worker
 
-Finaliza el trabajo actual de forma elegante y evita nuevos despachos:
+Solicita el drenaje de este worker.
 
 ```bash
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-El worker:
-
-1. Completa cualquier trabajo en ejecución
-2. Entra en estado DRAINING
-3. Rechaza nuevos trabajos
-4. Se desconecta al completar el trabajo (ephemeral) o permanece en estado draining (persistent)
+El orquestador registra `DRAINING` y envía un evento `drain` si el worker está conectado. El agente actual ignora este evento y continúa con su trabajo. Un heartbeat posterior puede restablecer `BUSY` o `IDLE`. Cuando vuelve a estar disponible, el worker puede recibir nuevos trabajos.
 
 ### Rotar token
 
@@ -334,7 +338,7 @@ El token anterior se invalida de inmediato. Actualiza el worker con el nuevo tok
 curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 ```
 
-Solo funciona si el worker está offline.
+Un worker con entrenamiento asignado debe terminar primero, salvo que se fuerce el borrado. Un peer de monitorización puede eliminarse durante el trabajo.
 
 ## Seguridad
 
@@ -342,7 +346,7 @@ Solo funciona si el worker está offline.
 
 - Los workers se autentican vía el header `X-Worker-Token`
 - Los tokens se hashean con SHA-256 antes de almacenarse
-- Los tokens nunca salen del orquestador después de su creación
+- Las respuestas de creación y rotación devuelven el token en texto plano para registrar el agente.
 - Rota tokens periódicamente por seguridad
 
 ### Seguridad de red
@@ -379,15 +383,13 @@ Consulta [Audit Guide](AUDIT.md) para acceso a logs.
 - Revisa espacios en blanco en la cadena del token
 
 **"SSL certificate verify failed"**
-- Usa `--ssl-no-verify` para certificados autofirmados (solo desarrollo)
-- O agrega el certificado CA al trust store del sistema
+- Configura `SSL_CERT_FILE` en el worker con la ruta a un paquete de CA que valide el certificado del orquestador.
 
 ### Worker se va offline inesperadamente
 
 **Timeout de heartbeat (120s)**
 - Revisa estabilidad de red entre worker y orquestador
 - Busca agotamiento de recursos (CPU/memoria) en el worker
-- Incrementa `SIMPLETUNER_HEARTBEAT_TIMEOUT` si estás en una red poco confiable
 
 **Crash de proceso**
 - Revisa logs del worker por excepciones de Python
@@ -414,8 +416,10 @@ Consulta [Audit Guide](AUDIT.md) para acceso a logs.
 | `/api/workers/register` | POST | Registrar y reportar capacidades |
 | `/api/workers/stream` | GET | Stream SSE para despacho de trabajos |
 | `/api/workers/heartbeat` | POST | Keepalive periódico |
+| `/api/workers/queue?worker_id={id}` | GET | Comprobar si un worker efímero debe seguir conectado para recibir trabajos en cola |
 | `/api/workers/job/{id}/status` | POST | Reportar progreso de trabajo |
-| `/api/workers/disconnect` | POST | Notificación de shutdown elegante |
+| `/api/workers/job/{id}/validation` | POST | Publicar resultados de validación |
+| `/api/workers/job/{id}/datasets` | POST | Enviar la configuración de datasets del trabajo |
 
 ### Endpoints de admin (requiere permiso `admin.workers`)
 
@@ -423,6 +427,7 @@ Consulta [Audit Guide](AUDIT.md) para acceso a logs.
 |----------|--------|-------------|
 | `/api/admin/workers` | GET | Listar todos los workers |
 | `/api/admin/workers` | POST | Crear token de worker |
+| `/api/admin/workers/{id}` | PATCH | Configurar `gpu_ids` o `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | Eliminar worker |
 | `/api/admin/workers/{id}/drain` | POST | Drenar worker |
 | `/api/admin/workers/{id}/token` | POST | Rotar token |

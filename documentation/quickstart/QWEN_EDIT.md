@@ -19,7 +19,7 @@ The base model is still **20 B parameters**:
 | Precision   | `mixed_precision=bf16`, `base_model_precision=int8-quanto` (or `nf4-bnb`) |
 | Batch size  | Must remain `train_batch_size=1`; use gradient accumulation for the effective batch |
 
-All other training prerequisites from the [Qwen Image guide](./QWEN_IMAGE.md) apply (Python ≥ 3.10, CUDA 12.x image, etc.).
+All other training prerequisites from the [Qwen Image guide](./QWEN_IMAGE.md) apply (Python 3.12–3.13, CUDA 13.2 image, etc.).
 
 ---
 

@@ -1,5 +1,7 @@
 # Krea2 快速开始
 
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
+
 本指南介绍在 SimpleTuner 中训练 Krea2 LoRA。Krea2 是大型 flow-matching 图像 transformer，使用 Qwen 风格文本条件和 Qwen Image VAE。它更适合高显存 NVIDIA GPU。
 
 起始示例位于：

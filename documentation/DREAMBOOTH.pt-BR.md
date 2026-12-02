@@ -290,7 +290,7 @@ Para habilitar previews de validacao, adicione o seguinte ao seu `config.json`:
 
 ## Exemplo
 
-Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, voce recebera imagens de preview nos passos 5, 10, 15 e 20 durante cada geracao de validacao.
+Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, voce recebera imagens de preview nos passos 1, 5, 10, 15 e 20 durante cada geracao de validacao.
 
 # Ajuste do refiner
 

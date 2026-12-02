@@ -34,7 +34,7 @@ Z-Image 比 Flux 省显存，但仍受益于高性能 GPU。训练 rank-16 LoRA 
 
 ## 前提条件
 
-确保已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 
@@ -122,7 +122,7 @@ cp config/config.json.example config/config.json
 您可能需要修改以下变量：
 
 - `model_type` - 设置为 `lora`。
-- `model_family` - 设置为 `z-image`。
+- `model_family` - 设置为 `z_image`。
 - `model_flavour` - 设为 `turbo`（或 `turbo-ostris-v2` 用于 v2 assistant adapter）；base 版本指向当前不可用的检查点。
 - `pretrained_model_name_or_path` - 设置为 `TONGYI-MAI/Z-Image-Turbo`。
 - `output_dir` - 设置为您想要存储检查点和验证图像的目录。建议使用完整路径。
@@ -478,7 +478,7 @@ Z-Image 会很快吸收图像伪影。可能需要用高质量数据做最终清
 
 ```json
 {
-    "model_family": "z-image",
+    "model_family": "z_image",
     "pretrained_model_name_or_path": "TONGYI-MAI/Z-Image-Base",
     "pretrained_transformer_model_name_or_path": "your-custom-transformer",
     "pretrained_vae_model_name_or_path": "TONGYI-MAI/Z-Image-Base",

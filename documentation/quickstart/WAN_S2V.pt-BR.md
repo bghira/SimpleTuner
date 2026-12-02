@@ -20,7 +20,7 @@ Sistemas Apple silicon não funcionam tão bem com Wan 2.2 até agora; algo como
 
 ### Pré-requisitos
 
-Certifique-se de ter o Python instalado; o SimpleTuner funciona bem do 3.10 ao 3.12.
+Use Python 3.12 ou 3.13 com o SimpleTuner.
 
 Você pode verificar isso executando:
 
@@ -328,7 +328,7 @@ Para habilitar:
 - Configuração de webhook
 - Validação habilitada
 
-Defina `validation_preview_steps` para um valor maior (por exemplo, 3 ou 5) para reduzir o overhead do Tiny AutoEncoder. Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, você receberá imagens de preview nos passos 5, 10, 15 e 20.
+Defina `validation_preview_steps` para um valor maior (por exemplo, 3 ou 5) para reduzir o overhead do Tiny AutoEncoder. Com `validation_num_inference_steps=20` e `validation_preview_steps=5`, você receberá imagens de preview nos passos 1, 5, 10, 15 e 20.
 
 #### Deslocamento de cronograma de flow-matching
 

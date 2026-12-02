@@ -31,7 +31,7 @@ Apple GPUs are not currently a recommended target for Krea2 training.
 
 ## Prerequisites
 
-Make sure Python is installed. SimpleTuner supports Python 3.10 through 3.13.
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 ```bash
 python --version

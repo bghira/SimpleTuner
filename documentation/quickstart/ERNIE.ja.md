@@ -1,5 +1,7 @@
 # ERNIE-Image [base / turbo] クイックスタート
 
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
+
 このガイドでは ERNIE-Image の LoRA 学習を扱います。ERNIE-Image は Baidu の single-stream flow-matching transformer 系列で、SimpleTuner では `base` と `turbo` をサポートします。
 
 ## ハードウェア要件

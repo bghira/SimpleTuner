@@ -15,10 +15,10 @@ O objetivo foi abrir um caminho para treinar um gerador por texto do zero com um
 
 ## Iniciar o treinamento completo
 
-Use uma versão do SimpleTuner com HDiT+, um ambiente CUDA compatível com a atenção de vizinhança KohakuFA-CuTe e Webshart 0.9.9 ou posterior em cada worker. O exemplo inicializa o denoiser do zero e carrega os codificadores e o DINOv2. Ele treina a arquitetura `256px` com área alvo de 512 px. Ajuste `train_batch_size` e os processos ao hardware disponível. [Instalação](../INSTALL.md) · [Treinamento distribuído](../DISTRIBUTED.pt-BR.md#webshart-cache-and-startup)
+Use uma versão do SimpleTuner com HDiT+, um ambiente CUDA compatível com a atenção de vizinhança KohakuFA-CuTe e Webshart 0.9.10 ou posterior em cada worker. O exemplo inicializa o denoiser do zero e carrega os codificadores e o DINOv2. Ele treina a arquitetura `256px` com área alvo de 512 px. Ajuste `train_batch_size` e os processos ao hardware disponível. [Instalação](../INSTALL.md) · [Treinamento distribuído](../DISTRIBUTED.pt-BR.md#webshart-cache-and-startup)
 
 ```bash
-python -m pip install "webshart[hub]>=0.9.9"
+python -m pip install "webshart[hub]>=0.9.10"
 simpletuner train example=hdit_plus/256px/default/public-webshart-full
 ```
 

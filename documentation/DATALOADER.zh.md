@@ -150,8 +150,7 @@
 
 ### `text_embeds`
 
-- **仅适用于 `dataset_type=image`**
-- 未设置时将使用 `default` 的 text_embeds 数据集。若设置为某个现有 `text_embeds` 数据集的 `id`，则会使用该数据集。用于将特定文本嵌入数据集与图像数据集关联。
+在源数据集中填写其 `text_embeds` 存储的 `id`。省略时使用默认存储。模型需要编码文本时，图像、视频、音频、字幕和条件数据集均可指定该字段。
 
 ### `image_embeds`
 
@@ -816,12 +815,12 @@ effective_batch_size = 数据集 train_batch_size × num_gpus × gradient_accumu
     "type": "local",
     "dataset_type": "image",
     "instance_data_dir": "/data/1024",
-    "start_step": 300
+    "start_step": 301
   }
 ]
 ```
 
-在此示例中，512px 数据集用于步骤 1-300，然后 1024px 数据集从步骤 300 开始接管。
+在此示例中，512px 数据集用于步骤 1-300，然后 1024px 数据集从步骤 301 开始接管。
 
 ### `is_regularisation_data`
 
@@ -1406,7 +1405,7 @@ SimpleTuner 现在支持直接从 Hugging Face Hub 加载数据集，无需完�
 }
 ```
 
-### Webshart 数据集
+### Webshart 数据集 { #webshart-datasets }
 
 字幕查询使用 Webshart 的分片元数据缓存，而不是 SimpleTuner 中覆盖整个数据集的字幕映射。旧版 SimpleTuner 字幕 JSON 文件保留在磁盘上，但不再读取。使用 Webshart 原生字幕的训练运行不会在检查点元数据中包含推断的触发词统计信息。
 
@@ -1463,7 +1462,8 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - 在数据集顶层的 `filter_func` 中设置一个或两个上限，例如 `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`。Webshart 在准备分桶时从索引读取 `white_fraction` 和 `black_fraction`，取值范围为 0 到 1。只有每个设置了上限的测量值都存在且小于或等于对应上限时，才会保留图像。未测量或无效的值仅在该项设置了上限时导致图像被跳过。省略两个上限可保留未经扫描的图像。
 - Webshart Parquet 的 `filter_func` 也支持 `caption_exclude_substrings` 和 `max_p_watermark`。前者会排除任一描述包含指定短语的行，不区分大小写。后者仅适用于提供数值列 `p_watermark` 的数据源，缺失或无效的分数会被排除。缓存文本时在准备阶段过滤；按分片在线训练时在打开各分片窗口时过滤。 `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - 在 `shard_local` 模式下设置 `webshart.shuffle_seed` 后，各数据并行进程按独立顺序访问分片，并从每个分桶中读取互不重叠的行。分片内行数少于进程数的桶会被跳过。预取在各进程的缓存子目录中遵循同一顺序。
-- 对于尚无索引的 Parquet 图像数据集，使用 `shard_local`、固定的 `max_train_steps`、`data_backend_sampling=uniform` 以及按需文本和潜变量编码时，训练会在访问每个小分片组时准备图像几何信息。文本编码仅对已调度的批次执行。每个分片组末尾不足一个全局批次的样本将被丢弃。已有索引、全局打乱、自动加权和离线缓存准备均使用已建立索引的样本集合。
+- 尚无预建索引的 TAR 和 Parquet 图像数据集可在打开每个分片窗口时建立宽高比分桶。使用 `shard_local` 或 `rank_shard_local`，以 `uniform` 或 `round-robin` 混合数据集，并按需编码文本和潜变量（像素空间模型无需潜变量）。未满的桶会保留到下一窗口。自动加权、离线缓存准备和基于数据集的验证需要索引。
+- Parquet 编辑数据集可以从目标图像所在的物理行读取一张 `reference_strict` 条件图像。两项配置须使用相同的数据源、元数据、子目录、清单和固定版本。在目标条目上启用 `delete_problematic_images`，两项均按需编码文本和潜变量。错误扫描等需要完整视图的功能使用索引。
 - 如果分片目录提供物理行数，严格按轮次训练（包括同时设置 `max_train_steps=0` 和 `num_train_epochs`）也可以逐窗口准备数据。物理行数决定学习率调度和进度显示所用的上限。筛选和未满的宽高比分桶可能缩短每一轮。按分片采样会丢弃不完整的批次，所有可用批次耗尽后该轮结束。
 - 使用 Webshart 原生采样策略时，`scan_for_errors` 会按有界批次检查已准备视图中的 VAE 缓存条目。设置 `vae_cache_scan_behaviour: recreate` 可从制品存储中删除已读取且数值或空间尺寸无效的潜变量。已准备视图不可变。
 - 采用索引的预处理会将已接受样本的索引写入磁盘。请为几何信息和索引预留空间。原生 VAE 和条件图像缓存键包含源内容、预处理几何信息和编码器设置。更换模型权重或从旧采样器切换时可能需要重新生成这些图像缓存。文本嵌入键仍沿用原有格式。
@@ -1473,7 +1473,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 
 #### S3 上的 Parquet 图像字节
 
-设置 `webshart.format: "parquet"` 可读取本地、Hub 或 S3 兼容存储中 Parquet 分片内的图像字节。S3 地址为 `s3://bucket` 或 `s3://bucket/prefix`；可选的 `webshart.manifest` 是相对于数据源的捕获描述文件路径。SimpleTuner 需要 Webshart 0.9.6 或更高版本。
+设置 `webshart.format: "parquet"` 可读取本地、Hub 或 S3 兼容存储中 Parquet 分片内的图像字节。S3 地址为 `s3://bucket` 或 `s3://bucket/prefix`；可选的 `webshart.manifest` 是相对于数据源的捕获描述文件路径。SimpleTuner 需要 Webshart 0.9.10 或更高版本。
 
 `webshart.columns` 将 `image`、`captions`、`width`、`height` 映射到源列名；省略时使用这些默认名称。图像列可以是二进制数据或包含 `bytes` 的结构体。`url_status != "ok"` 或 `stored_bytes` 为空的捕获行会被排除，物理行号保持不变。缺少尺寸的行不参与分桶。不会请求原始 URL；SimpleTuner 可以通过恢复结束标记来修复部分截断的 JPEG。启用 `delete_problematic_images` 可在原生索引准备期间排除仍无法解码的样本。未启用时，批次加载中的解码失败会停止训练并指出对应样本。
 

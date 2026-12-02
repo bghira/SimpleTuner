@@ -15,10 +15,10 @@ HDiT+ टेक्स्ट से पिक्सेल स्पेस मे�
 
 ## पूरा मॉडल ट्रेन करें
 
-HDiT+ वाला SimpleTuner चेकआउट, KohakuFA-CuTe नेबरहुड अटेंशन समर्थित CUDA एनवायरनमेंट और हर वर्कर पर Webshart 0.9.9 या बाद का संस्करण इस्तेमाल करें। उदाहरण डीनॉइज़र को शुरू से इनिशियलाइज़ करता है और फ़्रीज़ किए टेक्स्ट एन्कोडर व DINOv2 डाउनलोड करता है। यह `256px` आर्किटेक्चर को 512 px के लक्ष्य पिक्सेल एरिया पर ट्रेन करता है। हार्डवेयर के अनुसार `train_batch_size` और प्रोसेस की संख्या तय करें। [इंस्टॉलेशन](../INSTALL.md) · [वितरित प्रशिक्षण](../DISTRIBUTED.hi.md#webshart-cache-and-startup)
+HDiT+ वाला SimpleTuner चेकआउट, KohakuFA-CuTe नेबरहुड अटेंशन समर्थित CUDA एनवायरनमेंट और हर वर्कर पर Webshart 0.9.10 या बाद का संस्करण इस्तेमाल करें। उदाहरण डीनॉइज़र को शुरू से इनिशियलाइज़ करता है और फ़्रीज़ किए टेक्स्ट एन्कोडर व DINOv2 डाउनलोड करता है। यह `256px` आर्किटेक्चर को 512 px के लक्ष्य पिक्सेल एरिया पर ट्रेन करता है। हार्डवेयर के अनुसार `train_batch_size` और प्रोसेस की संख्या तय करें। [इंस्टॉलेशन](../INSTALL.md) · [वितरित प्रशिक्षण](../DISTRIBUTED.hi.md#webshart-cache-and-startup)
 
 ```bash
-python -m pip install "webshart[hub]>=0.9.9"
+python -m pip install "webshart[hub]>=0.9.10"
 simpletuner train example=hdit_plus/256px/default/public-webshart-full
 ```
 

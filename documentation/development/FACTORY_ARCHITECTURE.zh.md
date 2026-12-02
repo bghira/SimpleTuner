@@ -18,7 +18,7 @@ FactoryRegistry → builders → DatasetRuntime
 
 使用 `iter_preparation_batches()` 和 `iter_preparation_text_records()` 进行预处理。提供方独立于训练重复与填充，将已接受样本分配给工作进程。产物可存放在独立存储中。在线文本编码使用当前批次。
 
-本地发现、AWS 和 CSV 共用旧版元数据和调度实现。Hugging Face 可按 Arrow 分片存储预处理变换。Webshart 原生 Parquet 使用索引化成员视图、按分片保存的受支持裁剪变换，以及可重建的训练轮次游标。
+本地发现、AWS 和 CSV 共用旧版元数据和调度实现。Hugging Face 可按 Arrow 分片存储预处理变换。Webshart 原生 Parquet 使用索引化成员视图、按分片保存的受支持裁剪变换，以及可重建的训练轮次游标。 对于符合条件、尚未准备的 TAR 和 Parquet 图像数据集，`prepare_for_training()` 在训练期间打开分片窗口，只需准备已访问窗口的几何信息。严格限制轮数时，目录中的物理行数给出了调度上限。
 
 ## 训练与恢复
 

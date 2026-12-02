@@ -22,7 +22,7 @@ A pesar del menor número de parámetros, el uso de memoria es cercano a Flux Sc
 
 Chroma comparte las mismas expectativas de runtime que la guía de Flux:
 
-- Python **3.10 – 3.12**
+- Python **3.12 – 3.13**
 - Un backend de aceleración compatible (CUDA, ROCm o MPS)
 
 Comprueba tu versión de Python:

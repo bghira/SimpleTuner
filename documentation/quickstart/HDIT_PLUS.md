@@ -15,10 +15,10 @@ We wanted an openly inspectable route to training a prompt-conditioned model fro
 
 ## Start a full training run
 
-Use a SimpleTuner checkout with HDiT+, a CUDA environment supporting KohakuFA-CuTe neighborhood attention, and Webshart 0.9.9 or later on each worker. The example initializes the denoiser from scratch and downloads the frozen text encoders and DINOv2 teacher. It trains the full denoiser with the `256px` architecture flavour at a 512 px area target. Start with a lower `train_batch_size` if needed and configure the launch topology for your hardware. [Installation](../INSTALL.md) · [Distributed training](../DISTRIBUTED.md#webshart-cache-and-startup)
+Use a SimpleTuner checkout with HDiT+, a CUDA environment supporting KohakuFA-CuTe neighborhood attention, and Webshart 0.9.10 or later on each worker. The example initializes the denoiser from scratch and downloads the frozen text encoders and DINOv2 teacher. It trains the full denoiser with the `256px` architecture flavour at a 512 px area target. Start with a lower `train_batch_size` if needed and configure the launch topology for your hardware. [Installation](../INSTALL.md) · [Distributed training](../DISTRIBUTED.md#webshart-cache-and-startup)
 
 ```bash
-python -m pip install "webshart[hub]>=0.9.9"
+python -m pip install "webshart[hub]>=0.9.10"
 simpletuner train example=hdit_plus/256px/default/public-webshart-full
 ```
 

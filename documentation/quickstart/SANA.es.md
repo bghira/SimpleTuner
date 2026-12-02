@@ -2,6 +2,8 @@
 
 En este ejemplo, haremos entrenamiento de rango completo del modelo NVLabs Sana.
 
+
+Sana guarda los latentes sin escalar del DC-AE. El entrenador aplica la escala del autoencoder al preparar cada lote, por lo que puedes reutilizar la caché de Sana de 4.12 sin modificar sus archivos.
 ### Requisitos de hardware
 
 Sana es muy liviano y quizá ni siquiera necesite gradient checkpointing completo en una tarjeta de 24G, ¡lo que significa que entrena muy rápido!
@@ -27,7 +29,7 @@ El código de modelado de Sana en SimpleTuner permite especificar `--gradient_ch
 
 ### Requisitos previos
 
-Asegúrate de tener python instalado; SimpleTuner funciona bien con 3.10 a 3.12.
+Usa Python 3.12 o 3.13 con SimpleTuner.
 
 Puedes comprobarlo ejecutando:
 
@@ -196,7 +198,7 @@ Para habilitarlo:
 - Configuración de webhook
 - Validación habilitada
 
-Configura `validation_preview_steps` en un valor más alto (p. ej., 3 o 5) para reducir la sobrecarga del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás imágenes de vista previa en los pasos 5, 10, 15 y 20.
+Configura `validation_preview_steps` en un valor más alto (p. ej., 3 o 5) para reducir la sobrecarga del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás imágenes de vista previa en los pasos 1, 5, 10, 15 y 20.
 
 #### Desplazamiento del calendario temporal de Sana
 

@@ -2,6 +2,8 @@
 
 LongCat‑Video es un modelo bilingüe (zh/en) de 13.6B para texto‑a‑video e imagen‑a‑video que usa flow matching, el codificador de texto UMT5-XXL y el VAE de Wan. Esta guía te lleva por la configuración, preparación de datos y una primera ejecución de entrenamiento/validación con SimpleTuner.
 
+Al actualizar desde 4.12, deja que se preparen de nuevo los embeddings de texto. LongCat Video guarda los de UMT5 en el espacio `longcat-video-umt5`. El entrenador normaliza los canales al leer los latentes del VAE Wan, por lo que puede reutilizar los existentes.
+
 ---
 
 ## 1) Requisitos de hardware (qué esperar)

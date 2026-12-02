@@ -275,6 +275,8 @@ Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_g
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
 
+**Datasets** में वर्कर से लिया गया कॉन्फ़िग केवल पढ़ने के लिए होता है। संपादन के लिए **Pull locally** और फिर **Enable local copy** चुनें। स्कैन सर्वर के और ट्रेनिंग वर्कर के स्टोरेज क्रेडेंशियल इस्तेमाल करती है। बदलाव अगले रन पर लागू होते हैं। Cloudflare R2 के लिए साइन इन किया हुआ एडमिन **Browse Cloudflare R2 buckets** से क्षेत्र के अनुसार बकेट चुन सकता है।
+
 ##### Dataset Wizard
 
 यदि आपने नया dataset बनाने का विकल्प चुना, तो आपको यह wizard दिखेगा, जो local या cloud dataset जोड़ने की प्रक्रिया बताएगा।
@@ -364,6 +366,8 @@ consumer हार्डवेयर पर सेटअप आसान बन�
 **नोट**: **Default** environment विशेष है, और इसे सामान्य training environment के रूप में उपयोग करने की सलाह नहीं है; इसकी settings को किसी भी environment में स्वचालित रूप से merge किया जा सकता है जो **Use environment defaults** विकल्प सक्षम करता है:
 
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+
+**Training Events** में वर्कर के अनुसार लॉग फ़िल्टर करें या पूरी हुई वैलिडेशन इमेज गैलरी में खोलें। सर्वर बंद करते समय **Stop local jobs** डिफ़ॉल्ट रूप से चुना होता है और **Stop worker jobs** वैकल्पिक है। लोकल ट्रेनर चालू रखने और सर्वर रीस्टार्ट के बाद उनसे फिर जुड़ने के लिए **Stop local jobs** का चयन हटाएँ।
 
 ## स्थानीय प्रशिक्षण मेट्रिक्स
 

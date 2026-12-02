@@ -108,7 +108,7 @@
 
 | Type | Models |
 |------|--------|
-| **Image** | [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.md), [MOSS-Image](quickstart/MOSS_IMAGE.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream, and more |
+| **Image** | [HDiT+](quickstart/HDIT_PLUS.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.md), [MOSS-Image](quickstart/MOSS_IMAGE.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream, and more |
 | **Video** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, LongCat |
 | **Audio** | ACE-Step |
 

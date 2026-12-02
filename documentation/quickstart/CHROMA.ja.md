@@ -22,7 +22,7 @@ Chroma 1は8.9BパラメータのFlux.1 Schnellのトリミングバリアント
 
 ChromaはFluxガイドと同じランタイム要件を共有しています:
 
-- Python **3.10 – 3.12**
+- Python **3.12 – 3.13**
 - サポートされているアクセラレータバックエンド（CUDA、ROCm、またはMPS）
 
 Pythonバージョンを確認:

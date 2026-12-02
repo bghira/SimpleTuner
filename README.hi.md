@@ -96,6 +96,7 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 | **ERNIE-Image** | निर्दिष्ट नहीं | Apache-2.0 | हाँ |
 | **Flux.1** | 8B-12B | Apache-2.0 (schnell); FLUX.1 [dev] Non-Commercial License (dev/Kontext) | checkpoint के अनुसार mixed |
 | **Flux.2** | 4B-32B | Apache-2.0 (klein 4B); FLUX Non-Commercial License (dev/klein 9B) | checkpoint के अनुसार mixed |
+| **HDiT+** | 141M (`256px`) | Hub की शर्तें देखें | मॉडल कार्ड देखें |
 | **HeartMuLa** | 3B | SimpleTuner में निर्दिष्ट नहीं | upstream शर्तें देखें |
 | **HiDream** | 17B (8.5B MoE) | MIT | हाँ |
 | **Hunyuan Video** | 8.3B | AGPL-3.0 | हाँ (copyleft) |
@@ -163,6 +164,7 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 - **[Z-Image Guide](/documentation/quickstart/ZIMAGE.md)** - Base/Turbo LoRA with assistant adapter + TREAD acceleration
 - **[Ideogram 4 Guide](/documentation/quickstart/IDEOGRAM4.hi.md)** - **NEW!** FP8-first LoRA training with structured JSON captions
 - **[ACE-Step Guide](/documentation/quickstart/ACE_STEP.md)** - **NEW!** ऑडियो जनरेशन मॉडल प्रशिक्षण (text‑to‑music)
+- **[HDiT+](documentation/quickstart/HDIT_PLUS.hi.md)** - RGB स्पेस में पूरे डीनॉइज़र की ट्रेनिंग और इमेज एडिटिंग
 - **[HeartMuLa Guide](/documentation/quickstart/HEARTMULA.md)** - **NEW!** ऑटोरिग्रेसिव ऑडियो जनरेशन मॉडल प्रशिक्षण (text‑to‑audio)
 - **[Chroma Guide](/documentation/quickstart/CHROMA.md)** - Lodestone का flow‑matching transformer, Chroma‑specific schedules के साथ
 - **[Stable Diffusion 3 Guide](/documentation/quickstart/SD3.md)** - ControlNet के साथ full और LoRA प्रशिक्षण

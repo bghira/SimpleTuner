@@ -4,9 +4,9 @@
 
 ## 容器特性
 
-- **CUDA 基础镜像**：基于 `nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04` 构建，支持 GPU 加速。
+- **CUDA 基础镜像**：基于 `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` 构建，支持 GPU 加速。
 - **开发工具**：包含 Git、SSH，以及 `tmux`、`vim`、`htop` 等常用工具。
-- **Python 与库**：内置 Python 3.10，并通过 pip 预装 SimpleTuner。
+- **Python 与库**：内置 Python 3.12，并通过 pip 预装 SimpleTuner。
 - **Huggingface 与 WandB 集成**：预配置 Huggingface Hub 与 WandB，便于模型共享与实验跟踪。
 
 ## 快速开始
@@ -29,17 +29,17 @@ docker build -t simpletuner .
 以 GPU 支持运行容器：
 
 ```bash
-docker run --gpus all -it -p 22:22 simpletuner
+docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-该命令启用 GPU 并映射 SSH 端口以便外部访问。
+容器启动时会在端口 8001 运行 WebUI。在 Docker 主机上打开 `http://localhost:8001`。SSH 使用端口 22。
 
 ### 3. 环境变量
 
 为便于与外部工具集成，容器支持 Huggingface 与 WandB 的 token 环境变量，运行时传入：
 
 ```bash
-docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 simpletuner
+docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 4. 数据卷
@@ -47,7 +47,7 @@ docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it
 为实现持久化存储与宿主机/容器数据共享，可挂载数据卷：
 
 ```bash
-docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 simpletuner
+docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 5. SSH 访问
@@ -75,39 +75,11 @@ simpletuner train
 
 ### Docker Compose
 
-若偏好 `docker-compose.yaml`，此处提供可扩展模板。
-
-部署完成后，可按上面的步骤连接容器并开始操作。
+仓库中的 `docker-compose.yml` 在端口 8001 启动 WebUI，并通过主机端口 2222 提供 SSH。它将 `./config`、`./datasets` 和 `./output` 挂载到 `/workspace/simpletuner` 下。请在仓库根目录运行以下命令。
 
 ```bash
 docker compose up -d
-
-docker exec -it simpletuner /bin/bash
-```
-
-```docker-compose.yaml
-services:
-  simpletuner:
-    container_name: simpletuner
-    build:
-      context: [Path to the repository]/SimpleTuner
-      dockerfile: Dockerfile
-    ports:
-      - "[port to connect to the container]:22"
-    volumes:
-      - "[path to your datasets]:/datasets"
-      - "[path to your configs]:/workspace/config"
-    environment:
-      HF_TOKEN: [your hugging face token]
-      WANDB_API_KEY: [your wanddb token]
-    command: ["tail", "-f", "/dev/null"]
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+docker compose exec simpletuner /bin/bash
 ```
 
 > ⚠️ 请谨慎处理 WandB 与 Hugging Face token！建议不要将其提交到版本库，即便是私有库也不安全。生产环境应使用密钥管理存储，但超出本指南范围。
@@ -130,12 +102,6 @@ services:
 
 2. **匹配容器 CUDA 版本**：确保 Docker 镜像中的 CUDA 工具包版本与宿主机驱动兼容。NVIDIA 通常支持前向兼容，但应查看 NVIDIA 官方兼容矩阵。
 
-3. **重新构建镜像**：必要时修改 Dockerfile 的基础镜像，使其与宿主机 CUDA 版本匹配。例如宿主机为 CUDA 11.2，而容器为 CUDA 11.8，可更换基础镜像：
-   ```Dockerfile
-   FROM nvidia/cuda:11.2.0-runtime-ubuntu22.04
-   ```
-   修改后重新构建镜像。
-
 ### SSH 连接问题
 
 **症状**：无法通过 SSH 连接容器。
@@ -149,7 +115,7 @@ services:
    ```
 2. **端口映射**：确认 SSH 端口（22）已正确暴露并映射，启动命令如：
    ```bash
-   docker run --gpus all -it -p 22:22 simpletuner
+   docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
    ```
 
 ### 通用建议

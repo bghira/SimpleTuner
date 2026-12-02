@@ -1,5 +1,7 @@
 # ERNIE-Image [base / turbo] 快速开始
 
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
+
 本指南介绍如何训练 ERNIE-Image LoRA。ERNIE-Image 是百度的单流 flow-matching transformer 系列，SimpleTuner 当前支持 `base` 与 `turbo` 两种 flavour。
 
 ## 硬件要求

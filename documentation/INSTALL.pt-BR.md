@@ -55,7 +55,6 @@ git clone --branch=release https://github.com/bghira/SimpleTuner.git
 
 cd SimpleTuner
 
-# if python --version shows 3.11 or 3.12, you may want to upgrade to 3.13.
 python3.13 -m venv .venv
 
 source .venv/bin/activate

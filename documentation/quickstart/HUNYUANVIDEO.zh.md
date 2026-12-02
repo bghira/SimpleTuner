@@ -12,7 +12,7 @@ Hunyuan Video 1.5 是大型模型（8.3B 参数）。
 
 ## 前提条件
 
-确保已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 

@@ -9,6 +9,8 @@ ACE-Step 是一个面向高质量音频合成的 transformer 流匹配音频模�
 - `base` 对应原始 ACE-Step v1 3.5B 训练路径。
 - `v15-turbo`、`v15-base`、`v15-sft` 对应从 `ACE-Step/Ace-Step1.5` 加载的 ACE-Step v1.5 bundle 变体。
 
+v1.5 的字幕缓存键包含 Qwen 编码器来源、词元上限和提示词元数据（BPM、拍号、调性、时长）。更改这些输入可能需要重新编码字幕。
+
 ## 硬件要求
 
 ACE-Step 为 3.5B 参数，相比 Flux 等大型图像模型更轻量。
@@ -27,7 +29,7 @@ ACE-Step 为 3.5B 参数，相比 Flux 等大型图像模型更轻量。
 
 ## 前提条件
 
-确保已有可用的 Python 3.10+ 环境。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 ```bash
 pip install simpletuner

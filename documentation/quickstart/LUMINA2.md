@@ -18,7 +18,7 @@ You'll need:
 
 ### Prerequisites
 
-Make sure that you have python installed; SimpleTuner does well with 3.10 through 3.13.
+Use Python 3.12 or 3.13 with SimpleTuner.
 
 You can check this by running:
 

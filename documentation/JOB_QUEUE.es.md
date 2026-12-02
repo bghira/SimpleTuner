@@ -10,6 +10,10 @@ Cuando envías un trabajo de entrenamiento en la nube, se agrega a la cola y se 
 - **Límites de concurrencia** - Límites globales y por usuario evitan agotamiento de recursos
 - **FIFO dentro de la prioridad** - Trabajos al mismo nivel de prioridad se ejecutan en orden de envío
 
+En **Job Queue**, **Clear visible jobs** selecciona los trabajos finalizados que coinciden con los filtros en todas las páginas. La confirmación indica cuántos trabajos perderán de forma permanente su registro y sus logs propios. Se conservan los logs compartidos, los del proveedor y los checkpoints.
+
+Los clientes de la API pueden consultar los ID con `GET /api/cloud/jobs/clearable-ids` y enviar un array JSON de 1 a 200 ID seleccionados a `POST /api/cloud/jobs/clear-history`. Revisa `cleared` y `error` porque el lote puede completarse solo en parte.
+
 ## Estado de la cola
 
 Accede al panel de cola haciendo clic en el **icono de cola** en la barra de acciones de la pestaña Cloud. El panel muestra:

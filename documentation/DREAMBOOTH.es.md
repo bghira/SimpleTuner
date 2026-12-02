@@ -290,7 +290,7 @@ Para habilitar previsualizaciones de validación, añade lo siguiente a tu `conf
 
 ## Ejemplo
 
-Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás previsualizaciones en los pasos 5, 10, 15 y 20 durante cada generación de validación.
+Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás previsualizaciones en los pasos 1, 5, 10, 15 y 20 durante cada generación de validación.
 
 # Ajuste de refiner
 

@@ -290,7 +290,7 @@ SimpleTuner は Tiny AutoEncoder モデルを使い、生成中の検証プレ�
 
 ## 例
 
-`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、検証生成の各ステップ 5、10、15、20 でプレビュー画像を受け取ります。
+`validation_num_inference_steps=20` と `validation_preview_steps=5` の場合、検証生成の各ステップ 1、5、10、15、20 でプレビュー画像を受け取ります。
 
 # Refiner のチューニング
 

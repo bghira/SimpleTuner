@@ -290,7 +290,7 @@ SimpleTuner 支持在生成时使用 Tiny AutoEncoder 模型流式输出验证�
 
 ## 示例
 
-当 `validation_num_inference_steps=20` 且 `validation_preview_steps=5` 时，每次验证生成将在第 5、10、15、20 步收到预览图像。
+当 `validation_num_inference_steps=20` 且 `validation_preview_steps=5` 时，每次验证生成将在第 1、5、10、15、20 步收到预览图像。
 
 # Refiner 调优
 

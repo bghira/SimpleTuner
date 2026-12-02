@@ -22,7 +22,7 @@ HeartMuLa 是 3B 参数模型，相比 Flux 等大型图像生成模型要轻量
 
 ## 前置条件
 
-请确保你有可用的 Python 3.10+ 环境。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 ```bash
 pip install simpletuner

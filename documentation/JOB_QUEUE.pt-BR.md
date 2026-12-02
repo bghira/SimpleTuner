@@ -10,6 +10,10 @@ Quando voce envia um job de treinamento na nuvem, ele e adicionado a fila e proc
 - **Limites de concorrencia** - Limites globais e por usuario evitam exaustao de recursos
 - **FIFO dentro da prioridade** - Jobs no mesmo nivel de prioridade rodam na ordem de envio
 
+Em **Job Queue**, **Clear visible jobs** seleciona em todas as páginas os jobs finalizados que correspondem aos filtros. A confirmação indica quantos terão seu registro e seus logs específicos excluídos permanentemente. Logs compartilhados, logs do provedor e checkpoints são preservados.
+
+Clientes da API podem listar os IDs com `GET /api/cloud/jobs/clearable-ids` e enviar um array JSON de 1 a 200 IDs selecionados a `POST /api/cloud/jobs/clear-history`. Verifique `cleared` e `error` porque o lote pode ter êxito parcial.
+
 ## Status da fila
 
 Acesse o painel da fila clicando no **icone de fila** na barra de acoes da aba Cloud. O painel mostra:

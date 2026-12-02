@@ -15,10 +15,10 @@ HDiT+ 是一个在像素空间进行文本条件图像生成的开源研究实�
 
 ## 开始全模型训练
 
-使用包含 HDiT+ 的 SimpleTuner、支持 KohakuFA-CuTe 邻域注意力的 CUDA 环境，以及每台工作节点上的 Webshart 0.9.9 或更高版本。示例从零初始化去噪器，并下载冻结的文本编码器和 DINOv2 教师模型。它用 `256px` 架构在 512 px 的目标像素面积下训练。根据硬件调整 `train_batch_size` 和启动进程数。[安装](../INSTALL.md) · [分布式训练](../DISTRIBUTED.zh.md#webshart-cache-and-startup)
+使用包含 HDiT+ 的 SimpleTuner、支持 KohakuFA-CuTe 邻域注意力的 CUDA 环境，以及每台工作节点上的 Webshart 0.9.10 或更高版本。示例从零初始化去噪器，并下载冻结的文本编码器和 DINOv2 教师模型。它用 `256px` 架构在 512 px 的目标像素面积下训练。根据硬件调整 `train_batch_size` 和启动进程数。[安装](../INSTALL.md) · [分布式训练](../DISTRIBUTED.zh.md#webshart-cache-and-startup)
 
 ```bash
-python -m pip install "webshart[hub]>=0.9.9"
+python -m pip install "webshart[hub]>=0.9.10"
 simpletuner train example=hdit_plus/256px/default/public-webshart-full
 ```
 

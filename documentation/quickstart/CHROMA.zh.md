@@ -22,7 +22,7 @@ Chroma 1 是 Lodestone Labs 发布的 Flux.1 Schnell 的 8.9B 参数精简变体
 
 Chroma 与 Flux 指南具有相同的运行环境要求：
 
-- Python **3.10 – 3.12**
+- Python **3.12 – 3.13**
 - 支持的加速后端（CUDA、ROCm 或 MPS）
 
 检查 Python 版本：

@@ -18,6 +18,7 @@ SimpleTuner のワーカーオーケストレーションにより、学習ジ�
 |------|-----------|----------|
 | **Ephemeral** | ジョブ完了後に停止 | クラウドのスポットインスタンス（RunPod, Vast.ai） |
 | **Persistent** | ジョブ間もオンライン | オンプレ GPU、予約インスタンス |
+| **Peer** | 実行中のジョブに紐付け | 外部で起動した分散学習の別ノードを監視 |
 
 ## クイックスタート
 
@@ -38,6 +39,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 **公開ホスト名を使う場合。** **Manage Users** で管理者アカウントを作成してログインします。Remote Access から Homebrew または APT で `cloudflared` をインストールするか、手動インストールのリンクを開きます。**GPU Workers → Remote access** で Cloudflare のプロビジョニングトークンを入力し、**Find zones and check access** を選択します。DNS ゾーンを選び、未使用のホスト名を入力して接続します。トークンの対象を該当アカウントとゾーンに限定し、Cloudflare Tunnel Edit と DNS Edit を付与します。コネクタートークンは暗号化して保存されます。プロビジョニングトークンの保存は任意です。
 
 接続後は、スマートフォンで公開 WebUI を開いたり、新しいワーカーの登録コマンドをコピーしたりできます。この URL で WebUI とイベントストリームを含むワーカー API にアクセスできます。分散学習には引き続き GPU ホスト間のネットワークを使用します。切断するとローカルのコネクターが停止し、トンネルと DNS レコードは再接続用に残ります。
+
+**Check remote access** の **Check Access and routes** で、ブラウザーログインとワーカーストリームへの Cloudflare Access の適用状況を確認できます。**Run connector diagnostics** でトンネルとローカルの接続先を診断します。
 
 ### 2. ワーカートークンを作成
 
@@ -62,7 +65,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 {
   "worker_id": "w_abc123",
   "token": "wt_xxxxxxxxxxxx",
-  "name": "gpu-worker-1"
+  "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
 ```
 
@@ -135,7 +138,7 @@ OPTIONS:
 ### Ephemeral と Persistent
 
 **Ephemeral（デフォルト）：**
-- 1 ジョブ完了後に停止
+- 学習終了後にキューを確認し、このワーカー向けのジョブがなければ停止します。
 - 分単位課金のスポットインスタンスに最適
 - オーケストレーターは 1 時間後にオフラインの ephemeral ワーカーをクリーンアップ
 
@@ -163,7 +166,7 @@ OPTIONS:
 | `CONNECTING` | 接続中 |
 | `IDLE` | ジョブ待機中 |
 | `BUSY` | ジョブ実行中 |
-| `DRAINING` | 現ジョブを完了して停止準備 |
+| `DRAINING` | オーケストレーターがドレインを要求済み |
 | `OFFLINE` | 切断（ハートビートタイムアウト） |
 
 ## ヘルスモニタリング
@@ -178,9 +181,7 @@ OPTIONS:
 
 **ジョブ実行中にワーカーがオフライン：**
 
-1. ハートビートタイムアウト後にジョブを失敗扱い
-2. リトライが残っていれば（デフォルト: 3）再キュー
-3. 次の空きワーカーがジョブを取得
+オーケストレーターのサスペンド後、ワーカーにはハートビートのタイムアウト1回分の再接続猶予があります。単一ワーカーがオフラインになると、既定ではジョブを1回再投入できます。同じワーカーが学習を続けており、ジョブが保留中で割り当ても変わっていなければ、再接続時に実行中に戻せます。管理対象のマルチノードグループでは、学習中に1台がオフラインになるとジョブは失敗し、残りのワーカーにキャンセル要求が届きます。
 
 **オーケストレーター再起動：**
 
@@ -194,10 +195,13 @@ OPTIONS:
 
 ```json
 {
-  "gpu_count": 2,
-  "gpu_name": "NVIDIA A100-SXM4-80GB",
-  "gpu_vram_gb": 80,
-  "accelerator_type": "cuda"
+  "name": "gpu-worker-1",
+  "gpu_info": {
+    "count": 2,
+    "name": "NVIDIA A100-SXM4-80GB",
+    "vram_gb": 80,
+    "accelerator": "cuda"
+  }
 }
 ```
 
@@ -227,7 +231,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 **Run** で、同じ型の CUDA GPU を搭載したホストをマシンランクの順に選択します。最初のホストがランク 0 になります。すべてのホストが空くとジョブが開始されます。各ホストで使用する GPU 数は、グループ内で最も少ないホストに合わせます。Training Progress には同じジョブのワーカーがランク順に表示されます。
 
-各ホストで最新版のワーカーエージェントを使用してください。ホスト間で通信でき、ランク 0 のホスト名を解決できる必要があります。エージェントを起動する前に `SIMPLETUNER_WORKER_ADDRESS` で到達可能なホスト名または IP を指定できます。分散バックエンドに必要な通信と、ランク 0 の `main_process_port`（既定値 29500）を許可します。全ホストからデータセットのパスにアクセスできることを確認し、チェックポイントと出力には共有ストレージを使用してください。
+各ホストで最新版のワーカーエージェントを使用してください。ホスト間で通信でき、ランク 0 のホスト名を解決できる必要があります。エージェントを起動する前に `SIMPLETUNER_WORKER_ADDRESS` で到達可能なホスト名または IP を指定できます。分散バックエンドに必要な通信と、ランク 0 の `main_process_port`（既定値 29500）を許可します。全ホストからデータセットのパスにアクセスできることを確認してください。DDP でノードローカルに保存すると、ランク0が完全なチェックポイントを集約します。同じ構成で再開する前に各ノードの `output_dir` にコピーしてください。FSDP と DeepSpeed の分割チェックポイントには共有ストレージが必要です。 [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.ja.md)
 
 **GPU Workers** でランク 0 に使うホストの **Configure Worker** を開き、ほかのワーカーから到達できるホスト名または IP アドレスを入力します。オーケストレーターはこのアドレスを保存し、次回以降のグループテストやマルチノード実行で使用します。欄を空にして保存すると、エージェントが報告するアドレスに戻ります。
 
@@ -290,33 +294,33 @@ curl -s http://localhost:8001/api/admin/workers | jq
 {
   "workers": [
     {
-      "id": "w_abc123",
+      "worker_id": "w_abc123",
       "name": "gpu-worker-1",
       "status": "idle",
       "worker_type": "persistent",
-      "gpu_count": 2,
-      "gpu_name": "A100",
+      "gpu_info": {"count": 2, "name": "A100"},
       "labels": {"location": "datacenter-a"},
+      "provider": null,
+      "current_job_id": null,
+      "created_at": "2024-01-15T10:00:00Z",
+      "connected_at": "2024-01-15T10:01:00Z",
+      "connected": true,
       "last_heartbeat": "2024-01-15T10:30:00Z"
     }
-  ]
+  ],
+  "total": 1
 }
 ```
 
 ### ワーカーのドレイン
 
-実行中ジョブを完了して、新規配布を停止します：
+このワーカーにドレインを要求します。
 
 ```bash
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-ワーカーの挙動：
-
-1. 実行中ジョブを完了
-2. DRAINING 状態へ
-3. 新規ジョブを拒否
-4. ジョブ完了後に切断（ephemeral）または draining 状態のまま（persistent）
+オーケストレーターは状態を `DRAINING` に更新し、ワーカーが接続中であれば `drain` イベントを送信します。現在のワーカーエージェントはこのイベントを無視し、実行中のジョブを続行します。その後のハートビートで状態が `BUSY` または `IDLE` に戻る場合があります。`IDLE` に戻ると新しいジョブを受信できます。
 
 ### トークンのローテーション
 
@@ -334,7 +338,7 @@ curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/token
 curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 ```
 
-オフライン状態のワーカーのみ削除できます。
+学習ジョブを割り当てたワーカーは、強制削除する場合を除き、完了を待って削除します。監視用ピアはジョブ中でも削除できます。
 
 ## セキュリティ
 
@@ -342,7 +346,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 
 - ワーカーは `X-Worker-Token` ヘッダーで認証
 - トークンは保存前に SHA-256 ハッシュ化
-- トークンは作成後にオーケストレーター外へ出ません
+- 作成・ローテーション時の応答にエージェント登録用の平文トークンが含まれます。
 - 定期的にトークンをローテーション
 
 ### ネットワークセキュリティ
@@ -379,15 +383,13 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 - トークン文字列の空白を確認
 
 **"SSL certificate verify failed"**
-- 自己署名証明書では `--ssl-no-verify` を使用（開発用）
-- もしくは CA 証明書を信頼ストアに追加
+- ワーカーの `SSL_CERT_FILE` にオーケストレーターの証明書を検証できる CA バンドルのパスを設定します。
 
 ### ワーカーが予期せずオフラインになる
 
 **ハートビートタイムアウト（120 秒）**
 - ワーカーとオーケストレーターのネットワーク安定性を確認
 - ワーカーのリソース枯渇（CPU/メモリ）を確認
-- 不安定なネットワークなら `SIMPLETUNER_HEARTBEAT_TIMEOUT` を増やす
 
 **プロセスクラッシュ**
 - ワーカーログに Python 例外がないか確認
@@ -414,8 +416,10 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/workers/register` | POST | 登録と能力報告 |
 | `/api/workers/stream` | GET | ジョブ配信の SSE ストリーム |
 | `/api/workers/heartbeat` | POST | 定期 keepalive |
+| `/api/workers/queue?worker_id={id}` | GET | 一時ワーカーがキュー内のジョブを待つ必要があるかを確認 |
 | `/api/workers/job/{id}/status` | POST | ジョブ進捗の報告 |
-| `/api/workers/disconnect` | POST | 正常終了通知 |
+| `/api/workers/job/{id}/validation` | POST | 検証結果を送信 |
+| `/api/workers/job/{id}/datasets` | POST | ジョブのデータセット設定を報告 |
 
 ### 管理エンドポイント（`admin.workers` 権限が必要）
 
@@ -423,6 +427,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 |----------|--------|-------------|
 | `/api/admin/workers` | GET | 全ワーカー一覧 |
 | `/api/admin/workers` | POST | ワーカートークン作成 |
+| `/api/admin/workers/{id}` | PATCH | `gpu_ids` または `distributed_address_override` を設定 |
 | `/api/admin/workers/{id}` | DELETE | ワーカー削除 |
 | `/api/admin/workers/{id}/drain` | POST | ワーカーをドレイン |
 | `/api/admin/workers/{id}/token` | POST | トークンローテーション |

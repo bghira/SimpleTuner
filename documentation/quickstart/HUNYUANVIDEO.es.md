@@ -12,7 +12,7 @@ Hunyuan Video 1.5 es un modelo grande (8.3B parámetros).
 
 ## Requisitos previos
 
-Asegúrate de tener python instalado; SimpleTuner funciona bien con 3.10 a 3.12.
+Usa Python 3.12 o 3.13 con SimpleTuner.
 
 Puedes comprobarlo ejecutando:
 

@@ -19,7 +19,7 @@
 | 精度        | `mixed_precision=bf16`, `base_model_precision=int8-quanto`（或 `nf4-bnb`） |
 | 批大小      | 必须保持 `train_batch_size=1`；使用梯度累积模拟有效 batch |
 
-其他训练前置条件与 [Qwen Image 指南](./QWEN_IMAGE.md) 相同（Python ≥ 3.10、CUDA 12.x 镜像等）。
+其他训练前置条件与 [Qwen Image 指南](./QWEN_IMAGE.md) 相同（Python 3.12–3.13、CUDA 13.2 镜像等）。
 
 ---
 

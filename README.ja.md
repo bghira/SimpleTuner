@@ -96,6 +96,7 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 | **ERNIE-Image** | 未指定 | Apache-2.0 | 可 |
 | **Flux.1** | 8B-12B | Apache-2.0 (schnell); FLUX.1 [dev] Non-Commercial License (dev/Kontext) | checkpointごとに異なる |
 | **Flux.2** | 4B-32B | Apache-2.0 (klein 4B); FLUX Non-Commercial License (dev/klein 9B) | checkpointごとに異なる |
+| **HDiT+** | 141M (`256px`) | Hub の条件を参照 | モデルカードを参照 |
 | **HeartMuLa** | 3B | SimpleTunerでは未指定 | 上流の条件を確認 |
 | **HiDream** | 17B (8.5B MoE) | MIT | 可 |
 | **Hunyuan Video** | 8.3B | AGPL-3.0 | 可（copyleft） |
@@ -163,6 +164,7 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 - **[Z-Imageガイド](/documentation/quickstart/ZIMAGE.md)** - アシスタントアダプター + TREAD高速化を備えたBase/Turbo LoRA
 - **[Ideogram 4ガイド](/documentation/quickstart/IDEOGRAM4.ja.md)** - **NEW!** 構造化JSON captionを使うFP8優先のLoRAトレーニング
 - **[ACE-Stepガイド](/documentation/quickstart/ACE_STEP.md)** - **NEW!** 音声生成モデルトレーニング（text-to-music）
+- **[HDiT+](documentation/quickstart/HDIT_PLUS.ja.md)** - RGB 空間でのデノイザー全体の学習と画像編集
 - **[HeartMuLaガイド](/documentation/quickstart/HEARTMULA.md)** - **NEW!** 自己回帰の音声生成モデルトレーニング（text-to-audio）
 - **[Chromaガイド](/documentation/quickstart/CHROMA.md)** - ChromaSpecificスケジュールを持つLodestoneのflow-matching transformer
 - **[Stable Diffusion 3ガイド](/documentation/quickstart/SD3.md)** - ControlNet付きのFullおよびLoRAトレーニング

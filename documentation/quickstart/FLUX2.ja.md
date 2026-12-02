@@ -91,10 +91,10 @@ Mistral-3テキストエンコーダーとトランスフォーマーの合計�
 
 ### Pythonバージョン
 
-FLUX.2にはPython 3.10以降と最新のtransformersが必要です:
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 ```bash
-python --version  # 3.10以上である必要があります
+python --version  # 3.12 / 3.13
 pip install transformers>=4.45.0
 ```
 

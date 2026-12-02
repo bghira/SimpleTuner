@@ -20,7 +20,7 @@ Apple silicon सिस्टम अभी Wan 2.2 के साथ बहुत
 
 ### पूर्व-आवश्यकताएँ
 
-सुनिश्चित करें कि आपके पास Python इंस्टॉल है; SimpleTuner 3.10 से 3.12 तक ठीक चलता है।
+SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल करें।
 
 आप इसे इस कमांड से जांच सकते हैं:
 
@@ -336,7 +336,7 @@ SimpleTuner जेनरेशन के दौरान Tiny AutoEncoder मॉ
 - वेबहुक कॉन्फ़िगरेशन
 - वैलिडेशन सक्षम होना चाहिए
 
-Tiny AutoEncoder ओवरहेड घटाने के लिए `validation_preview_steps` को ज्यादा (जैसे 3 या 5) सेट करें। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ आपको स्टेप 5, 10, 15, और 20 पर प्रीव्यू इमेजेस मिलेंगी।
+Tiny AutoEncoder ओवरहेड घटाने के लिए `validation_preview_steps` को ज्यादा (जैसे 3 या 5) सेट करें। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ आपको स्टेप 1, 5, 10, 15, और 20 पर प्रीव्यू इमेजेस मिलेंगी।
 
 #### फ्लो-मैचिंग शेड्यूल शिफ्ट
 

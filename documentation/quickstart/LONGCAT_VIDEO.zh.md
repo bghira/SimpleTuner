@@ -2,6 +2,8 @@
 
 LongCat‑Video 是一个 13.6B 双语（zh/en）文生视频/图生视频模型，使用流匹配、UMT5-XXL 文本编码器和 Wan VAE。本指南带你完成 SimpleTuner 的设置、数据准备，以及首次训练/验证。
 
+从 4.12 升级时，请允许重新准备文本嵌入。LongCat Video 使用 `longcat-video-umt5` 命名空间缓存 UMT5 文本。训练器读取 Wan VAE 潜变量时才按检查点参数逐通道归一化，因此可以复用已有潜变量。
+
 ---
 
 ## 1) 硬件要求（参考）

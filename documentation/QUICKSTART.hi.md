@@ -23,6 +23,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | Flux.1 | 8B-12B | [FLUX.hi.md](quickstart/FLUX.hi.md)<br>[FLUX_KONTEXT.hi.md](quickstart/FLUX_KONTEXT.hi.md) |
 | Flux.2 | 4B-32B | [FLUX2.hi.md](quickstart/FLUX2.hi.md) |
 | Flux.3 Image Klein | 5.6B | [FLUX3_IMAGE.hi.md](quickstart/FLUX3_IMAGE.hi.md) |
+| HDiT+ | 141M (`256px`) | [HDiT+](quickstart/HDIT_PLUS.hi.md) |
 | HeartMuLa | 3B | [HEARTMULA.hi.md](quickstart/HEARTMULA.hi.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.hi.md](quickstart/HIDREAM.hi.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.hi.md](quickstart/HUNYUANVIDEO.hi.md) |
@@ -75,6 +76,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | ERNIE-Image | ✓ | ✓ | ✓* | ✗ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓* | ✓ | ✓ opt (Kontext) |
 | Flux.2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
+| HDiT+ | ✗ | ✗ | ✓ | ✗ | ✓ (edit) |
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
@@ -125,6 +127,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | ERNIE-Image | int8 optional | bf16 |
 | Flux.1 | int8/fp8/nf4 optional | bf16 |
 | Flux.2 | int8/fp8/nf4 optional | bf16 |
+| HDiT+ | — | bf16 |
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
@@ -175,6 +178,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | ERNIE-Image | ✓ | ✓ | ✓ | ✗ |
 | Flux.1 | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | ✓ | — | — | — |
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
@@ -227,6 +231,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | ERNIE-Image | flow matching | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✓ | ✓ |
 | Flux.1 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Flux.2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| HDiT+ | flow matching | ✓ | ✗ | — | — | ✗ | ✓ | — | — |
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -277,6 +282,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | ERNIE-Image | ERNIE text encoder | not specified | Flux.2 VAE |
 | Flux.1 | CLIP-L/14 + T5 XXL v1.1 | 123M + 11B | AutoencoderKL |
 | Flux.2 | Mistral-Small-3.1-24B | 24B | Flux.2 VAE |
+| HDiT+ | SigLIP 2 So400m Long + UMT5 Base | — | RGB |
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
@@ -310,6 +316,8 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | ZLab I1 | T5Gemma 2B | 2B | AutoencoderKL |
 
 </details>
+
+डैश (—) ऐसी एंट्री बताता है जिसकी पुष्टि नहीं हुई है।
 
 *✓ = supported, ✓* = supported लेकिन full-rank training के लिए आम तौर पर DeepSpeed/FSDP2 चाहिए, ✗ = not supported. Ref Inputs मौजूदा reference/edit/I2V conditioning paths को दिखाता है; `opt` optional और `req` edit/I2V flavour में required है.*
 *TwinFlow native है जब `twinflow_enabled=true`; diffusion models को अभी भी `diff2flow_enabled=true` और `twinflow_allow_diff2flow=true` चाहिए। Self-Flow CREPA self-flow support है। Internal Guidance diffusion transformers पर auxiliary head उपयोग करता है। LayerSync alignment के लिए hidden states expose करने वाले backbones को दिखाता है। NextLat captured hidden states को auxiliary next-latent objective के लिए उपयोग करता है। XM Explorative Modeling support दिखाता है: diffusion models के लिए noise-candidate selection और autoregressive token models के लिए route selection।*

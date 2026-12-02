@@ -18,6 +18,7 @@ The orchestrator/worker architecture enables:
 |------|-----------|----------|
 | **Ephemeral** | Shuts down after job completion | Cloud spot instances (RunPod, Vast.ai) |
 | **Persistent** | Stays online between jobs | On-prem GPUs, reserved instances |
+| **Peer** | Bound to a live job | Monitor another node in an externally launched distributed run |
 
 ## Quick Start
 
@@ -38,6 +39,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 **Optional public hostname.** Create an administrator in **Manage Users** and sign in. Install `cloudflared` from Remote Access using Homebrew or APT, or follow the manual installation link. In **GPU Workers → Remote access**, enter a Cloudflare provisioning token and choose **Find zones and check access**. Select the DNS zone, enter an unused hostname, and connect. Scope the token to the target account and zone with Cloudflare Tunnel Edit and DNS Edit. The connector token is encrypted in the credential vault. Remembering the provisioning token is optional.
 
 Once connected, open the public WebUI from your phone or copy a new worker enrollment command. The URL carries the WebUI and worker API traffic, including the event stream. Distributed training still uses the network between the GPU hosts. Disconnecting stops the local connector and preserves the tunnel and DNS record for reuse.
+
+Under **Check remote access**, **Check Access and routes** shows Cloudflare Access coverage for the browser login and worker stream. **Run connector diagnostics** checks the tunnel and the local origin.
 
 ### 2. Create a Worker Token
 
@@ -62,7 +65,7 @@ Response includes the token (shown only once):
 {
   "worker_id": "w_abc123",
   "token": "wt_xxxxxxxxxxxx",
-  "name": "gpu-worker-1"
+  "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
 ```
 
@@ -135,7 +138,7 @@ OPTIONS:
 ### Ephemeral vs Persistent Mode
 
 **Ephemeral (default):**
-- Worker shuts down after completing one job
+- After training ends, the worker checks the queue and shuts down if no jobs are waiting for it.
 - Ideal for cloud spot instances that bill per minute
 - Orchestrator cleans up offline ephemeral workers after 1 hour
 
@@ -163,7 +166,7 @@ OPTIONS:
 | `CONNECTING` | Worker establishing connection |
 | `IDLE` | Ready to receive jobs |
 | `BUSY` | Currently running a job |
-| `DRAINING` | Finishing current job, then shutting down |
+| `DRAINING` | The orchestrator has marked the worker as draining |
 | `OFFLINE` | Disconnected (heartbeat timeout) |
 
 ## Health Monitoring
@@ -178,9 +181,7 @@ The orchestrator monitors worker health:
 
 **Worker goes offline during a job:**
 
-1. Job marked as failed after heartbeat timeout
-2. If retries remaining (default: 3), job requeued
-3. Next available worker picks up the job
+After an orchestrator suspend, workers have one heartbeat timeout to reconnect. If a single worker goes offline, its job can be requeued once by default. A returning worker still running that job can reclaim it while it is pending and still assigned to that worker. If a member of a managed multi-node group goes offline during training, the job fails and the remaining workers receive cancellation requests.
 
 **Orchestrator restarts:**
 
@@ -194,10 +195,13 @@ Workers report their GPU capabilities on registration:
 
 ```json
 {
-  "gpu_count": 2,
-  "gpu_name": "NVIDIA A100-SXM4-80GB",
-  "gpu_vram_gb": 80,
-  "accelerator_type": "cuda"
+  "name": "gpu-worker-1",
+  "gpu_info": {
+    "count": 2,
+    "name": "NVIDIA A100-SXM4-80GB",
+    "vram_gb": 80,
+    "accelerator": "cuda"
+  }
 }
 ```
 
@@ -227,7 +231,7 @@ With the selected workers idle, **Test group** runs a short NCCL all-reduce acro
 
 In **Run**, check hosts with the same CUDA GPU model in machine-rank order. The first checked host is rank 0. The job waits until every selected host is idle. Each host uses as many GPUs as the smallest host in the group. Training Progress lists the workers together in rank order.
 
-Run an up-to-date worker agent on each host. The hosts must be able to reach each other and resolve rank 0’s hostname. Set `SIMPLETUNER_WORKER_ADDRESS` on a worker before starting its agent to advertise a reachable hostname or IP. Allow the configured `main_process_port` (default 29500) on rank 0 and the traffic required by your distributed backend. Dataset paths must work on every host. Use shared storage for checkpoints and output.
+Run an up-to-date worker agent on each host. The hosts must be able to reach each other and resolve rank 0’s hostname. Set `SIMPLETUNER_WORKER_ADDRESS` on a worker before starting its agent to advertise a reachable hostname or IP. Allow the configured `main_process_port` (default 29500) on rank 0 and the traffic required by your distributed backend. Dataset paths must work on every host. With node-local DDP output, rank 0 collects the complete checkpoint. Copy it to each node’s `output_dir` before resuming with the same topology. Sharded FSDP and DeepSpeed checkpoints require shared storage. [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.md)
 
 In **GPU Workers**, open **Configure Worker** on the host you plan to use as rank 0. Enter a hostname or IP address reachable from the other workers. The orchestrator saves that address for subsequent group checks and multi-node launches. Clear the field to use the address reported by the agent again.
 
@@ -290,33 +294,33 @@ Response:
 {
   "workers": [
     {
-      "id": "w_abc123",
+      "worker_id": "w_abc123",
       "name": "gpu-worker-1",
       "status": "idle",
       "worker_type": "persistent",
-      "gpu_count": 2,
-      "gpu_name": "A100",
+      "gpu_info": {"count": 2, "name": "A100"},
       "labels": {"location": "datacenter-a"},
+      "provider": null,
+      "current_job_id": null,
+      "created_at": "2024-01-15T10:00:00Z",
+      "connected_at": "2024-01-15T10:01:00Z",
+      "connected": true,
       "last_heartbeat": "2024-01-15T10:30:00Z"
     }
-  ]
+  ],
+  "total": 1
 }
 ```
 
 ### Drain a Worker
 
-Gracefully finish current job and prevent new dispatch:
+Request a drain for this worker.
 
 ```bash
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-The worker will:
-
-1. Complete any running job
-2. Enter DRAINING status
-3. Refuse new jobs
-4. Disconnect after job completion (ephemeral) or remain in draining state (persistent)
+The orchestrator records `DRAINING` and sends a `drain` event if the worker is connected. The current worker agent ignores this event and continues its current job. A later heartbeat can restore `BUSY` or `IDLE`. Once idle again, the worker can receive new jobs.
 
 ### Rotate Token
 
@@ -334,7 +338,7 @@ The old token is immediately invalidated. Update the worker with the new token.
 curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 ```
 
-Only works if the worker is offline.
+A worker with an active training assignment must finish first unless deletion is forced. A monitoring peer can be removed during the job.
 
 ## Security
 
@@ -342,7 +346,7 @@ Only works if the worker is offline.
 
 - Workers authenticate via `X-Worker-Token` header
 - Tokens are SHA-256 hashed before storage
-- Tokens never leave the orchestrator after creation
+- The creation and rotation responses return the plaintext token for enrolling the agent.
 - Rotate tokens periodically for security
 
 ### Network Security
@@ -379,15 +383,13 @@ See [Audit Guide](AUDIT.md) for log access.
 - Check for whitespace in token string
 
 **"SSL certificate verify failed"**
-- Use `--ssl-no-verify` for self-signed certs (development only)
-- Or add the CA certificate to the system trust store
+- Configure `SSL_CERT_FILE` on the worker to point to a CA bundle that trusts the orchestrator’s certificate.
 
 ### Worker Goes Offline Unexpectedly
 
 **Heartbeat timeout (120s)**
 - Check network stability between worker and orchestrator
 - Look for resource exhaustion (CPU/memory) on worker
-- Increase `SIMPLETUNER_HEARTBEAT_TIMEOUT` if on unreliable network
 
 **Process crash**
 - Check worker logs for Python exceptions
@@ -414,8 +416,10 @@ See [Audit Guide](AUDIT.md) for log access.
 | `/api/workers/register` | POST | Register and report capabilities |
 | `/api/workers/stream` | GET | SSE stream for job dispatch |
 | `/api/workers/heartbeat` | POST | Periodic keepalive |
+| `/api/workers/queue?worker_id={id}` | GET | Check whether an ephemeral worker should stay online for queued jobs |
 | `/api/workers/job/{id}/status` | POST | Report job progress |
-| `/api/workers/disconnect` | POST | Graceful shutdown notification |
+| `/api/workers/job/{id}/validation` | POST | Publish validation output |
+| `/api/workers/job/{id}/datasets` | POST | Report the job’s dataset configuration |
 
 ### Admin Endpoints (Requires `admin.workers` permission)
 
@@ -423,6 +427,7 @@ See [Audit Guide](AUDIT.md) for log access.
 |----------|--------|-------------|
 | `/api/admin/workers` | GET | List all workers |
 | `/api/admin/workers` | POST | Create worker token |
+| `/api/admin/workers/{id}` | PATCH | Set `gpu_ids` or `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | Remove worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain worker |
 | `/api/admin/workers/{id}/token` | POST | Rotate token |

@@ -22,7 +22,7 @@ HeartMuLa は 3B パラメータのモデルで、Flux のような大型画像�
 
 ## 前提条件
 
-Python 3.10+ の環境を用意してください。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 ```bash
 pip install simpletuner

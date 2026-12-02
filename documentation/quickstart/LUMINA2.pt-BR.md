@@ -18,7 +18,7 @@ Você vai precisar:
 
 ### Pré-requisitos
 
-Certifique-se de que você tenha Python instalado; o SimpleTuner funciona bem com 3.10 até 3.12.
+Use Python 3.12 ou 3.13 com o SimpleTuner.
 
 Você pode verificar executando:
 

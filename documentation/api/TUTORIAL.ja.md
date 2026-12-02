@@ -12,7 +12,7 @@
 
 ## 前提条件
 
-- Python 3.10–3.13、Git、および`pip`
+- Python 3.12–3.13、Git、および`pip`
 - 仮想環境にインストールされたSimpleTuner（`pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/whl/cu132`またはプラットフォームに合わせたバリアント）
   - CUDA 13 / Blackwell users (NVIDIA B-series GPUs): `pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132`
 - 必要なHugging Faceリポジトリへのアクセス（ゲート付きモデルをプルする前に`huggingface-cli login`）
@@ -62,13 +62,19 @@ server {
     ssl_certificate /etc/letsencrypt/live/training.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/training.example.com/privkey.pem;
 
-    # WebSocket support for SSE streaming (Critical for real-time logs)
-    location /api/training/stream {
+    location /api/training/events/stream {
         proxy_pass http://127.0.0.1:8001;
         proxy_http_version 1.1;
-        proxy_set_header Connection "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
-        # SSE-specific settings
+        proxy_read_timeout 86400s;
+    }
+
+    location = /api/events {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
         proxy_buffering off;
         proxy_read_timeout 86400s;
     }
@@ -262,7 +268,7 @@ jq '.info' openapi.json
    ```bash
    curl -s -X POST http://localhost:8001/api/training/validate \
      -F __active_tab__=model \
-     -F --model_family=pixart_sigma \
+     -F --model_family=pixart \
      -F --model_type=full \
      -F --model_flavour=900M-1024-v0.6 \
      -F --pretrained_model_name_or_path=terminusresearch/pixart-900m-1024-ft-v0.6 \
@@ -281,7 +287,7 @@ jq '.info' openapi.json
    ```bash
    curl -s -X POST http://localhost:8001/api/training/start \
      -F __active_tab__=model \
-     -F --model_family=pixart_sigma \
+     -F --model_family=pixart \
      -F --model_type=full \
      -F --model_flavour=900M-1024-v0.6 \
      -F --pretrained_model_name_or_path=terminusresearch/pixart-900m-1024-ft-v0.6 \
@@ -308,7 +314,7 @@ jq '.info' openapi.json
 ```bash
 curl -s -X POST http://localhost:8001/api/training/start \
   -F __active_tab__=model \
-  -F --model_family=pixart_sigma \
+  -F --model_family=pixart \
   ... \
   -F --webhook_config='[{"webhook_type":"raw","callback_url":"https://example.com/simpletuner","log_level":"info","ssl_no_verify":false}]' \
   -F --webhook_reporting_interval=10
@@ -321,13 +327,10 @@ curl -s -X POST http://localhost:8001/api/training/start \
 
 HTTPSを使用したリバースプロキシを使用する場合、Webhook URLはパブリックエンドポイントである必要があります:
 
-1.  **パブリックサーバー:** `https://training.example.com/webhook/callback`を使用
+1.  **パブリックサーバー:** `https://training.example.com/callback`を使用
 2.  **トンネリング:** ローカル開発にはngrokまたはcloudflaredを使用
 
-**リアルタイムログ（SSE）のトラブルシューティング:**
-`GET /api/training/events`は機能するがストリームがハングする場合:
-*   **Nginx:** `proxy_buffering off;`を確認し、`proxy_read_timeout`を高く設定（例: 86400s）。
-*   **CloudFlare:** 長時間接続を終了します。CloudFlare Tunnelを使用するか、ストリームエンドポイントのプロキシをバイパスします。
+学習ログ用の `/api/training/events/stream` では WebSocket の Upgrade ヘッダーを転送します。コールバックイベント用の SSE エンドポイント `/api/events` ではバッファリングを無効にしてください。
 </details>
 
 ### 手動検証のトリガー
@@ -351,7 +354,12 @@ curl -s -X POST http://localhost:8001/api/training/validation/run
     - `simpletuner/examples/_shared/external-validation/fal_post_upload.py`はfal.ai Flux LoRA推論をトリガーします（`FAL_KEY`と`flux`を含む`model_family`が必要）。
     - `simpletuner/examples/_shared/external-validation/use_second_gpu.py`はアップロードを必要とせずに別のGPUでFlux LoRA推論を実行します。
 
-アクティブなジョブがない場合、エンドポイントはHTTP 400を返すため、リトライをスクリプト化する際は最初に`/api/training/status`を確認してください。
+実行を指定するには、`GET /api/training/control-targets` で `available: true` の項目を選びます。どちらの手動操作にもクエリパラメーターで `job_id` を渡し、リモート実行には同じ項目の `worker_id` も渡します。両方省略すると現在のローカルジョブが対象になります。HTTP 400 は対象が未選択であることを示します。HTTP 409 の場合は一覧を取得し直してください。
+
+```bash
+curl -s http://localhost:8001/api/training/control-targets
+curl -s -X POST "http://localhost:8001/api/training/validation/run?job_id=$JOB_ID&worker_id=$WORKER_ID"
+```
 
 ### 手動チェックポイントのトリガー
 
@@ -365,11 +373,11 @@ curl -s -X POST http://localhost:8001/api/training/checkpoint/run
 - トレーナーは次の勾配同期後に、スケジュールされたチェックポイントと同じ設定（アップロードルール、ローリング保持など）を使用してチェックポイントを保存します。
 - ローリングクリーンアップとWebhook通知は、スケジュールされたチェックポイントとまったく同じように動作します。
 
-検証と同様に、トレーニングジョブが実行中でない場合、エンドポイントはHTTP 400を返します。
+リモートのチェックポイントにも同じ `job_id` と `worker_id` を渡します。応答は要求がキューに入ったことを示します。停止前に保存完了を待ち、次の実行からチェックポイントを読めることを確認してください。
 
 ### 検証プレビューのストリーム
 
-Tiny AutoEncoder（または同等の）フックを公開するモデルは、画像/ビデオがまだサンプリング中に**ステップごとの検証プレビュー**を発行できます。ペイロードにCLIフラグを追加して機能を有効にします:
+HDiT+ と DeepFloyd IF のステージ I・II はサンプリング中に RGB プレビューを送信できます。対応する潜在空間モデルは Tiny AutoEncoder でプレビューをデコードします。学習リクエストで有効にしてください。
 
 ```bash
 curl -s -X POST http://localhost:8001/api/training/start \
@@ -381,22 +389,22 @@ curl -s -X POST http://localhost:8001/api/training/start \
 ```
 
 - `--validation_preview`（デフォルトは`false`）はプレビューデコーダーのロックを解除します。
-- `--validation_preview_steps`は中間フレームを発行する頻度を決定します。上記の例では、ステップ1、5、9、13、17、20でイベントを受信します（最初のステップは常に発行され、その後4ステップごと）。
+- `--validation_preview_steps`は中間フレームを発行する頻度を決定します。上記の例では、ステップ1、4、8、12、16、20でイベントを受信します（最初のステップは常に発行され、その後4ステップごと）。
 
-各プレビューは`validation.image`イベントとして公開されます（`simpletuner/helpers/training/validation.py:899-929`を参照）。rawウェブフック、`GET /api/training/events`、または`/api/training/events/stream`のSSEストリームを介してこれらを消費できます。典型的なペイロードは次のようになります:
+各プレビューは `validation.image` イベントとして設定済みの raw Webhook に送信されます。送信先がサーバーの `/callback` なら、SSE クライアントで `/api/events` を購読して受信できます。
 
 ```json
 {
   "type": "validation.image",
-  "title": "Validation (step 5/20): night bench",
+  "title": "Validation (step 4/20): night bench",
   "body": "night bench shot of <token>",
   "data": {
-    "step": 5,
+    "step": 4,
     "timestep": 563.0,
     "resolution": [1024, 1024],
     "validation_type": "intermediary",
     "prompt": "night bench shot of <token>",
-    "step_label": "5/20"
+    "step_label": "4/20"
   },
   "images": [
     {"src": "data:image/png;base64,...", "mime_type": "image/png"}
@@ -457,15 +465,13 @@ curl -s -X POST http://localhost:8001/api/training/start \
 ```bash
 curl -s -X POST http://localhost:8001/api/configs/environments \
   -H 'Content-Type: application/json' \
-  -d
-```json
-{
-        "name": "pixart-api-demo",
-        "model_family": "pixart_sigma",
-        "model_flavour": "900M-1024-v0.6",
-        "model_type": "full",
-        "description": "PixArt 900M API-driven training"
-      }
+  -d '{
+  "name": "pixart-api-demo",
+  "model_family": "pixart",
+  "model_flavour": "900M-1024-v0.6",
+  "model_type": "full",
+  "description": "PixArt 900M API-driven training"
+}'
 ```
 
 これにより`config/pixart-api-demo/`とスターター`multidatabackend.json`が作成されます。
@@ -606,16 +612,14 @@ KontextはパイプラインのほとんどをFlux Devと共有しますが、�
 ```bash
 curl -s -X POST http://localhost:8001/api/configs/environments \
   -H 'Content-Type: application/json' \
-  -d
-```json
-{
-        "name": "kontext-api-demo",
-        "model_family": "flux",
-        "model_flavour": "kontext",
-        "model_type": "lora",
-        "lora_type": "lycoris",
-        "description": "Flux Kontext LoRA via API"
-      }
+  -d '{
+  "name": "kontext-api-demo",
+  "model_family": "flux",
+  "model_flavour": "kontext",
+  "model_type": "lora",
+  "lora_type": "lycoris",
+  "description": "Flux Kontext LoRA via API"
+}'
 ```
 
 ### 2. ペアデータローダーを記述
@@ -842,7 +846,7 @@ simpletuner jobs submit my-config --dry-run
 ### 利用可能なワーカーの確認
 
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name, gpu_count}'
+curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
 ```
 
 ### 特定のターゲットへの送信

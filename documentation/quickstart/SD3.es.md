@@ -4,7 +4,7 @@ En este ejemplo, entrenaremos un modelo Stable Diffusion 3 usando el toolkit Sim
 
 ### Requisitos previos
 
-Asegúrate de tener Python instalado; SimpleTuner funciona bien con 3.10 a 3.12.
+Usa Python 3.12 o 3.13 con SimpleTuner.
 
 Puedes comprobarlo ejecutando:
 
@@ -379,4 +379,4 @@ Para habilitarlo:
 - Configuración de webhook
 - Validación habilitada
 
-Configura `validation_preview_steps` a un valor más alto (p. ej., 3 o 5) para reducir el overhead del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás vistas previas en los pasos 5, 10, 15 y 20.
+Configura `validation_preview_steps` a un valor más alto (p. ej., 3 o 5) para reducir el overhead del Tiny AutoEncoder. Con `validation_num_inference_steps=20` y `validation_preview_steps=5`, recibirás vistas previas en los pasos 1, 5, 10, 15 y 20.

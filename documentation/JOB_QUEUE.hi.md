@@ -10,6 +10,10 @@ Queue सिस्टम job scheduling, concurrency limits, और GPU allocati
 - **Concurrency limits** - global और per‑user limits संसाधन exhaustion को रोकते हैं
 - **FIFO within priority** - समान priority स्तर पर jobs submission order में चलती हैं
 
+**Job Queue** में **Clear visible jobs** सभी पन्नों से मौजूदा फ़िल्टर से मेल खाने वाले समाप्त जॉब चुनता है। पुष्टि संवाद में उन जॉब की संख्या दिखती है जिनके कतार रिकॉर्ड और जॉब-विशिष्ट लॉग स्थायी रूप से मिटेंगे। साझा ट्रेनिंग लॉग, प्रदाता के लॉग और चेकपॉइंट सुरक्षित रहते हैं।
+
+API क्लाइंट `GET /api/cloud/jobs/clearable-ids` से मेल खाने वाली ID ले सकते हैं और चुनी गई 1 से 200 ID का JSON ऐरे `POST /api/cloud/jobs/clear-history` को भेज सकते हैं। बैच आंशिक रूप से सफल हो सकता है, इसलिए जवाब में `cleared` और `error` दोनों जाँचें।
+
 ## Queue Status
 
 Cloud टैब action bar में **queue icon** पर क्लिक करके queue panel खोलें। पैनल दिखाता है:

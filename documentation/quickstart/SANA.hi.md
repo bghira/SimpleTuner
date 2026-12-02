@@ -2,6 +2,8 @@
 
 इस उदाहरण में, हम NVLabs Sana मॉडल का full‑rank प्रशिक्षण करेंगे।
 
+
+Sana कच्चे DC-AE लेटेंट कैश करता है। ट्रेनर बैच तैयार करते समय ऑटोएन्कोडर का स्केल लागू करता है, इसलिए 4.12 का Sana कैश फ़ाइलों को रीस्केल किए बिना इस्तेमाल किया जा सकता है।
 ### हार्डवेयर आवश्यकताएँ
 
 Sana बहुत हल्का है और 24G कार्ड पर शायद full gradient checkpointing की भी जरूरत न पड़े, जिसका मतलब है कि यह बहुत जल्दी ट्रेन होता है!
@@ -27,7 +29,7 @@ SimpleTuner का Sana modeling code `--gradient_checkpointing_interval` नि
 
 ### पूर्वापेक्षाएँ
 
-सुनिश्चित करें कि Python इंस्टॉल है; SimpleTuner 3.10 से 3.12 के साथ अच्छा काम करता है।
+SimpleTuner के लिए Python 3.12 या 3.13 इस्तेमाल करें।
 
 आप इसे चलाकर जांच सकते हैं:
 
@@ -195,7 +197,7 @@ SimpleTuner Tiny AutoEncoder मॉडलों का उपयोग करक
 - Webhook configuration
 - Validation सक्षम होना
 
-`validation_preview_steps` को ऊँचा मान (जैसे 3 या 5) रखें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, आपको steps 5, 10, 15, और 20 पर preview images मिलेंगी।
+`validation_preview_steps` को ऊँचा मान (जैसे 3 या 5) रखें ताकि Tiny AutoEncoder का ओवरहेड कम हो। `validation_num_inference_steps=20` और `validation_preview_steps=5` के साथ, आपको steps 1, 5, 10, 15, और 20 पर preview images मिलेंगी।
 
 #### Sana time schedule shifting
 

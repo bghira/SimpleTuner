@@ -275,6 +275,8 @@ Flux 专用示例：`simpletuner/examples/_shared/external-validation/fal_post_u
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
 
+在 **Datasets** 中，从工作节点获取的配置为只读。依次选择 **Pull locally** 和 **Enable local copy** 即可编辑。扫描使用服务器的存储凭据，训练使用工作节点的凭据。保存的更改在下次运行时生效。对于 Cloudflare R2，已登录的管理员可在 **Browse Cloudflare R2 buckets** 中按管辖区域选择存储桶。
+
 ##### 数据集向导
 
 如果您选择创建新数据集，您将看到以下向导，它将引导您完成添加本地或云数据集的过程。
@@ -364,6 +366,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 **注意**：**默认**环境是特殊的，不建议用作通用训练环境；它的设置可以自动合并到任何启用了**使用环境默认值**选项的环境中：
 
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+
+在 **Training Events** 中，可按工作节点筛选日志或在图库中打开已完成的验证图像。关闭服务器时默认选中 **Stop local jobs**，可另选 **Stop worker jobs**。取消勾选 **Stop local jobs** 可让本地训练继续，并在服务器重启后重新连接。
 
 ## 本地训练指标
 

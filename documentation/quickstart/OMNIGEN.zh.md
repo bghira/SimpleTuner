@@ -18,7 +18,7 @@ OmniGen 约 3.8B 参数，体量不大；它使用 SDXL VAE，但不使用文本
 
 ### 前提条件
 
-确保已安装 Python；SimpleTuner 在 3.10 到 3.12 版本上运行良好。
+请使用 Python 3.12 或 3.13 运行 SimpleTuner。
 
 您可以运行以下命令检查：
 
@@ -269,7 +269,7 @@ SimpleTuner 支持使用 Tiny AutoEncoder 在生成过程中流式输出中间�
 - Webhook 配置
 - 验证已启用
 
-将 `validation_preview_steps` 提高（例如 3 或 5）可降低 Tiny AutoEncoder 开销。若 `validation_num_inference_steps=20` 且 `validation_preview_steps=5`，你会在第 5、10、15、20 步收到预览图。
+将 `validation_preview_steps` 提高（例如 3 或 5）可降低 Tiny AutoEncoder 开销。若 `validation_num_inference_steps=20` 且 `validation_preview_steps=5`，你会在第 1、5、10、15、20 步收到预览图。
 
 #### Flow schedule shifting
 

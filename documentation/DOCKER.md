@@ -4,9 +4,9 @@ This Docker configuration provides a comprehensive environment for running the S
 
 ## Container Features
 
-- **CUDA-enabled Base Image**: Built from `nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04` to support GPU-accelerated applications.
+- **CUDA-enabled Base Image**: Built from `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` to support GPU-accelerated applications.
 - **Development Tools**: Includes Git, SSH, and various utilities like `tmux`, `vim`, `htop`.
-- **Python and Libraries**: Comes with Python 3.10 and SimpleTuner pre-installed via pip.
+- **Python and Libraries**: Comes with Python 3.12 and SimpleTuner pre-installed via pip.
 - **Huggingface and WandB Integration**: Pre-configured for seamless integration with Huggingface Hub and WandB, facilitating model sharing and experiment tracking.
 
 ## Getting Started
@@ -29,17 +29,17 @@ docker build -t simpletuner .
 To run the container with GPU support, execute:
 
 ```bash
-docker run --gpus all -it -p 22:22 simpletuner
+docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-This command sets up the container with GPU access and maps the SSH port for external connectivity.
+The entrypoint starts the WebUI on port 8001. Open `http://localhost:8001` on the Docker host. Port 22 provides SSH access.
 
 ### 3. Environment Variables
 
 To facilitate integration with external tools, the container supports environment variables for Huggingface and WandB tokens. Pass these at runtime as follows:
 
 ```bash
-docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 simpletuner
+docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 4. Data Volumes
@@ -47,7 +47,7 @@ docker run --gpus all -e HF_TOKEN='your_token' -e WANDB_API_KEY='your_token' -it
 For persistent storage and data sharing between the host and the container, mount a data volume:
 
 ```bash
-docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 simpletuner
+docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
 ### 5. SSH Access
@@ -75,39 +75,11 @@ If any capabilities cannot be achieved through this setup, please open a new iss
 
 ### Docker Compose
 
-For users who prefer `docker-compose.yaml`, this template is provided for you to extend and customise for your needs.
-
-Once the stack is deployed you can connect to the container and start operating in it as mentioned in the steps above.
+The repository’s `docker-compose.yml` starts the WebUI on port 8001 and maps host port 2222 to SSH. It mounts `./config`, `./datasets`, and `./output` under `/workspace/simpletuner`. Run these commands from the repository root.
 
 ```bash
 docker compose up -d
-
-docker exec -it simpletuner /bin/bash
-```
-
-```docker-compose.yaml
-services:
-  simpletuner:
-    container_name: simpletuner
-    build:
-      context: [Path to the repository]/SimpleTuner
-      dockerfile: Dockerfile
-    ports:
-      - "[port to connect to the container]:22"
-    volumes:
-      - "[path to your datasets]:/datasets"
-      - "[path to your configs]:/workspace/config"
-    environment:
-      HF_TOKEN: [your hugging face token]
-      WANDB_API_KEY: [your wanddb token]
-    command: ["tail", "-f", "/dev/null"]
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+docker compose exec simpletuner /bin/bash
 ```
 
 > ⚠️ Please be cautious of handling your WandB and Hugging Face tokens! It's advised not to commit them even to a private version-control repository to ensure they are not leaked. For production use-cases, key management storage is recommended, but out of scope for this guide.
@@ -130,12 +102,6 @@ services:
 
 2. **Match Container CUDA Version**: Ensure that the version of the CUDA toolkit in your Docker image is compatible with the host's CUDA driver. NVIDIA generally allows forward compatibility but check the specific compatibility matrix on the NVIDIA website.
 
-3. **Rebuild the Image**: If necessary, modify the base image in the Dockerfile to match the host’s CUDA driver. For example, if your host runs CUDA 11.2 and the container is set up for CUDA 11.8, you might need to switch to an appropriate base image:
-   ```Dockerfile
-   FROM nvidia/cuda:11.2.0-runtime-ubuntu22.04
-   ```
-   After modifying the Dockerfile, rebuild the Docker image.
-
 ### SSH Connection Issues
 
 **Symptom**: Unable to connect to the container via SSH.
@@ -149,7 +115,7 @@ services:
    ```
 2. **Exposed Ports**: Confirm that the SSH port (22) is properly exposed and mapped when starting the container, as shown in the running instructions:
    ```bash
-   docker run --gpus all -it -p 22:22 simpletuner
+   docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
    ```
 
 ### General Advice

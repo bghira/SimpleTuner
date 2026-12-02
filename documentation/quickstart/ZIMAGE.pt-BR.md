@@ -33,7 +33,7 @@ Na comparação com cache quente na L40S, o caminho atual foi 10.3% mais rápido
 
 ## Pré-requisitos
 
-Certifique-se de que você tem Python instalado; o SimpleTuner funciona bem com 3.10 até 3.12.
+Use Python 3.12 ou 3.13 com o SimpleTuner.
 
 Você pode verificar executando:
 
@@ -121,7 +121,7 @@ cp config/config.json.example config/config.json
 Lá, você provavelmente precisará modificar as seguintes variáveis:
 
 - `model_type` - Defina como `lora`.
-- `model_family` - Defina como `z-image`.
+- `model_family` - Defina como `z_image`.
 - `model_flavour` - defina como `turbo` (ou `turbo-ostris-v2` para o adapter assistente v2); o flavour base aponta para um checkpoint atualmente indisponível.
 - `pretrained_model_name_or_path` - Defina como `TONGYI-MAI/Z-Image-Turbo`.
 - `output_dir` - Defina como o diretório onde você quer armazenar seus checkpoints e imagens de validação. É recomendado usar um caminho completo aqui.
@@ -476,7 +476,7 @@ Alguns checkpoints fine-tuned podem não ter a estrutura completa de diretórios
 
 ```json
 {
-    "model_family": "z-image",
+    "model_family": "z_image",
     "pretrained_model_name_or_path": "TONGYI-MAI/Z-Image-Base",
     "pretrained_transformer_model_name_or_path": "your-custom-transformer",
     "pretrained_vae_model_name_or_path": "TONGYI-MAI/Z-Image-Base",

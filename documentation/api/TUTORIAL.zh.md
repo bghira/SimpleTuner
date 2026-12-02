@@ -12,7 +12,7 @@
 
 ## 前提条件
 
-- Python 3.10–3.13、Git 和 `pip`
+- Python 3.12–3.13、Git 和 `pip`
 - 在虚拟环境中安装 SimpleTuner（`pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/whl/cu132` 或与您平台匹配的变体）
   - CUDA 13 / Blackwell users (NVIDIA B-series GPUs): `pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132`
 - 访问所需的 Hugging Face 仓库（在拉取受限模型之前运行 `huggingface-cli login`）
@@ -62,13 +62,19 @@ server {
     ssl_certificate /etc/letsencrypt/live/training.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/training.example.com/privkey.pem;
 
-    # WebSocket 支持 SSE 流（对实时日志至关重要）
-    location /api/training/stream {
+    location /api/training/events/stream {
         proxy_pass http://127.0.0.1:8001;
         proxy_http_version 1.1;
-        proxy_set_header Connection "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
-        # SSE 特定设置
+        proxy_read_timeout 86400s;
+    }
+
+    location = /api/events {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
         proxy_buffering off;
         proxy_read_timeout 86400s;
     }
@@ -262,7 +268,7 @@ jq '.info' openapi.json
    ```bash
    curl -s -X POST http://localhost:8001/api/training/validate \
      -F __active_tab__=model \
-     -F --model_family=pixart_sigma \
+     -F --model_family=pixart \
      -F --model_type=full \
      -F --model_flavour=900M-1024-v0.6 \
      -F --pretrained_model_name_or_path=terminusresearch/pixart-900m-1024-ft-v0.6 \
@@ -281,7 +287,7 @@ jq '.info' openapi.json
    ```bash
    curl -s -X POST http://localhost:8001/api/training/start \
      -F __active_tab__=model \
-     -F --model_family=pixart_sigma \
+     -F --model_family=pixart \
      -F --model_type=full \
      -F --model_flavour=900M-1024-v0.6 \
      -F --pretrained_model_name_or_path=terminusresearch/pixart-900m-1024-ft-v0.6 \
@@ -308,7 +314,7 @@ jq '.info' openapi.json
 ```bash
 curl -s -X POST http://localhost:8001/api/training/start \
   -F __active_tab__=model \
-  -F --model_family=pixart_sigma \
+  -F --model_family=pixart \
   ... \
   -F --webhook_config='[{"webhook_type":"raw","callback_url":"https://example.com/simpletuner","log_level":"info","ssl_no_verify":false}]' \
   -F --webhook_reporting_interval=10
@@ -321,13 +327,10 @@ curl -s -X POST http://localhost:8001/api/training/start \
 
 使用带 HTTPS 的反向代理时，您的 webhook URL 必须是公共端点：
 
-1.  **公共服务器：** 使用 `https://training.example.com/webhook/callback`
+1.  **公共服务器：** 使用 `https://training.example.com/callback`
 2.  **隧道：** 使用 ngrok 或 cloudflared 进行本地开发。
 
-**实时日志（SSE）故障排除：**
-如果 `GET /api/training/events` 工作正常但流挂起：
-*   **Nginx：** 确保 `proxy_buffering off;` 且 `proxy_read_timeout` 设置较高（例如 86400s）。
-*   **CloudFlare：** 会终止长连接；使用 CloudFlare Tunnel 或为流端点绕过代理。
+训练日志使用 `/api/training/events/stream`，代理须转发 WebSocket 升级请求。回调事件使用 SSE 路由 `/api/events`，请关闭该路由的缓冲。
 </details>
 
 ### 触发手动验证
@@ -351,7 +354,12 @@ curl -s -X POST http://localhost:8001/api/training/validation/run
     - `simpletuner/examples/_shared/external-validation/fal_post_upload.py` 触发 fal.ai Flux LoRA 推理（需要 `FAL_KEY` 且 `model_family` 包含 `flux`）。
     - `simpletuner/examples/_shared/external-validation/use_second_gpu.py` 在另一个 GPU 上运行 Flux LoRA 推理，无需上传。
 
-如果没有活动任务，端点返回 HTTP 400，因此在脚本重试时请先检查 `/api/training/status`。
+要指定运行，请通过 `GET /api/training/control-targets` 选择 `available: true` 的条目。两种手动操作都使用查询参数 `job_id`，远程训练还需传入同一条目的 `worker_id`。省略两者会选择当前本地任务。HTTP 400 表示未选中任务。遇到 HTTP 409 时请刷新列表后再试。
+
+```bash
+curl -s http://localhost:8001/api/training/control-targets
+curl -s -X POST "http://localhost:8001/api/training/validation/run?job_id=$JOB_ID&worker_id=$WORKER_ID"
+```
 
 ### 触发手动检查点
 
@@ -365,11 +373,11 @@ curl -s -X POST http://localhost:8001/api/training/checkpoint/run
 - 训练器在下一次梯度同步后保存检查点，使用与计划检查点相同的设置（上传规则、滚动保留等）。
 - 滚动清理和 webhook 通知的行为与计划检查点完全相同。
 
-与验证一样，如果没有训练任务正在运行，端点返回 HTTP 400。
+远程保存检查点也使用相同的 `job_id` 和 `worker_id` 查询参数。响应表示请求已排队。停止任务前，请等待保存完成，并确认下次运行能读取检查点。
 
 ### 流式验证预览
 
-暴露 Tiny AutoEncoder（或等效）钩子的模型可以在图像/视频采样过程中发出**逐步验证预览**。通过在载荷中添加 CLI 标志启用此功能：
+HDiT+ 和 DeepFloyd IF 的第一、二阶段可在采样期间发送 RGB 预览。支持预览的潜空间模型使用 Tiny AutoEncoder 解码。可在训练请求中启用预览。
 
 ```bash
 curl -s -X POST http://localhost:8001/api/training/start \
@@ -381,22 +389,22 @@ curl -s -X POST http://localhost:8001/api/training/start \
 ```
 
 - `--validation_preview`（默认为 `false`）解锁预览解码器。
-- `--validation_preview_steps` 决定发出中间帧的频率。使用上面的示例，您将在步骤 1,5,9,13,17,20 接收事件（第一步始终发出，然后每 4 步一次）。
+- `--validation_preview_steps` 决定发出中间帧的频率。使用上面的示例，您将在步骤 1,4,8,12,16,20 接收事件（第一步始终发出，然后每 4 步一次）。
 
-每个预览作为 `validation.image` 事件发布（参见 `simpletuner/helpers/training/validation.py:899-929`）。您可以通过原始 webhooks、`GET /api/training/events` 或 `/api/training/events/stream` 的 SSE 流来消费它们。典型的载荷如下：
+每张预览都会作为 `validation.image` 事件发送到配置的 raw webhook。若 webhook 指向服务器的 `/callback`，可通过 SSE 客户端订阅 `/api/events` 接收预览。
 
 ```json
 {
   "type": "validation.image",
-  "title": "Validation (step 5/20): night bench",
+  "title": "Validation (step 4/20): night bench",
   "body": "night bench shot of <token>",
   "data": {
-    "step": 5,
+    "step": 4,
     "timestep": 563.0,
     "resolution": [1024, 1024],
     "validation_type": "intermediary",
     "prompt": "night bench shot of <token>",
-    "step_label": "5/20"
+    "step_label": "4/20"
   },
   "images": [
     {"src": "data:image/png;base64,...", "mime_type": "image/png"}
@@ -457,16 +465,13 @@ curl -s -X POST http://localhost:8001/api/training/start \
 ```bash
 curl -s -X POST http://localhost:8001/api/configs/environments \
   -H 'Content-Type: application/json' \
-  -d
-```
-```json
-{
-        "name": "pixart-api-demo",
-        "model_family": "pixart_sigma",
-        "model_flavour": "900M-1024-v0.6",
-        "model_type": "full",
-        "description": "PixArt 900M API-driven training"
-      }
+  -d '{
+  "name": "pixart-api-demo",
+  "model_family": "pixart",
+  "model_flavour": "900M-1024-v0.6",
+  "model_type": "full",
+  "description": "PixArt 900M API-driven training"
+}'
 ```
 
 这会创建 `config/pixart-api-demo/` 和一个初始的 `multidatabackend.json`。
@@ -607,17 +612,14 @@ Kontext 与 Flux Dev 共享大部分管道，但需要配对的编辑/参考图�
 ```bash
 curl -s -X POST http://localhost:8001/api/configs/environments \
   -H 'Content-Type: application/json' \
-  -d
-```
-```json
-{
-        "name": "kontext-api-demo",
-        "model_family": "flux",
-        "model_flavour": "kontext",
-        "model_type": "lora",
-        "lora_type": "lycoris",
-        "description": "Flux Kontext LoRA via API"
-      }
+  -d '{
+  "name": "kontext-api-demo",
+  "model_family": "flux",
+  "model_flavour": "kontext",
+  "model_type": "lora",
+  "lora_type": "lycoris",
+  "description": "Flux Kontext LoRA via API"
+}'
 ```
 
 ### 2. 描述配对的 dataloader
@@ -844,7 +846,7 @@ simpletuner jobs submit my-config --dry-run
 ### 检查可用的 worker
 
 ```bash
-curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name, gpu_count}'
+curl -s http://localhost:8001/api/admin/workers | jq '.workers[] | {name, status, gpu_name: .gpu_info.name, gpu_count: .gpu_info.count}'
 ```
 
 ### 提交到特定目标

@@ -71,7 +71,7 @@ Apple siliconシステムではWan 2.1があまりうまく動作せず、単一
 
 ### 前提条件
 
-Pythonがインストールされていることを確認してください。SimpleTunerは3.10から3.12で動作します。
+SimpleTuner には Python 3.12 または 3.13 を使用してください。
 
 以下のコマンドで確認できます:
 
@@ -439,7 +439,7 @@ SimpleTunerは、Tiny AutoEncoderモデルを使用して生成中の中間検�
 - Webhook設定
 - 検証が有効
 
-Tiny AutoEncoderのオーバーヘッドを減らすために、`validation_preview_steps`をより高い値(例: 3または5)に設定してください。`validation_num_inference_steps=20`と`validation_preview_steps=5`の場合、ステップ5、10、15、20でプレビュー画像を受け取ります。
+Tiny AutoEncoderのオーバーヘッドを減らすために、`validation_preview_steps`をより高い値(例: 3または5)に設定してください。`validation_num_inference_steps=20`と`validation_preview_steps=5`の場合、ステップ1、5、10、15、20でプレビュー画像を受け取ります。
 
 #### フローマッチングスケジュールシフト
 
