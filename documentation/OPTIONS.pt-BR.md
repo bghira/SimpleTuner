@@ -75,6 +75,10 @@ Escolha `model_flavour: "sft-edit"` ou `"base-edit"` para treinar com imagens de
 
 Use `hdit_coarse_loops: 2` para executar o estágio de baixa resolução duas vezes por passo com pesos compartilhados. Um modelo novo usa uma passagem. Omitir a opção preserva o valor do checkpoint. Com várias passagens, o gargalo usa autoatenção exclusiva entre tokens de imagem. O treinamento soma à perda final a média das perdas de fluxo das previsões RGB intermediárias. A amostragem decodifica apenas a última passagem. Passe `coarse_loops=1` ao pipeline para avaliar a saída da primeira passagem.
 
+### `--hdit_cosmap_probability`
+
+Define a probabilidade de sortear um passo de tempo com CosMap para cada exemplo quando o HDiT+ usa a distribuição logit-normal padrão no treinamento. Use `0.01` para uma mistura de 1% ou `0` (padrão) para a amostragem original. Os dois componentes usam o deslocamento temporal do conjunto de dados e o deslocamento de fluxo configurado. O agendador de validação é configurado separadamente.
+
 ### `--lora_format`
 
 - **O que**: Seleciona o formato de chaves do checkpoint LoRA para load/save.

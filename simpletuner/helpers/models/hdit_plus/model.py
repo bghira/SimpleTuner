@@ -22,6 +22,7 @@ from simpletuner.helpers.models.hdit_plus.text import (
 from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.crepa import SpatialConvProjector
+from simpletuner.helpers.training.custom_schedule import apply_flow_schedule_shift
 
 TEXT_FIELDS = ("prompt_embeds", "attention_masks", "prompt_embeds_2", "attention_masks_2")
 PIPELINE_FIELDS = ("prompt_embeds", "prompt_attention_mask", "prompt_embeds_2", "prompt_attention_mask_2")
@@ -97,6 +98,8 @@ class HDiTPlus(ImageModelFoundation):
 
     def check_user_config(self):
         super().check_user_config()
+        if not 0 <= getattr(self.config, "hdit_cosmap_probability", 0.0) <= 1:
+            raise ValueError("hdit_cosmap_probability must be between 0 and 1.")
         if (loops := getattr(self.config, "hdit_coarse_loops", None)) is not None:
             self.MODEL_CLASS._validate_loops(loops)
         if self.config.model_type != "full" or getattr(self.config, "train_text_encoder", False):
@@ -107,6 +110,20 @@ class HDiTPlus(ImageModelFoundation):
             raise ValueError("The HDiT+ prototype uses the standard RGB flow objective.")
         if getattr(self.config, "crepa_enabled", False) and not getattr(self.config, "irepa_enabled", False):
             raise ValueError("Select iREPA for HDiT+ external representation alignment.")
+
+    def sample_default_flow_sigmas(self, batch: dict, state: dict) -> torch.Tensor:
+        sigmas = super().sample_default_flow_sigmas(batch, state)
+        probability = getattr(self.config, "hdit_cosmap_probability", 0.0)
+        if probability == 0:
+            return sigmas
+
+        # The unshifted CosMap quantile has odds tan(pi * u / 2).
+        u = torch.rand_like(sigmas).clamp_min(torch.finfo(sigmas.dtype).eps / 2)
+        log_odds = torch.tan(u * (math.pi / 2)).log()
+        offset = self.config.flow_sigmoid_scale * self._get_dataset_timestep_sampling_offset(batch)
+        cosmap = torch.sigmoid(log_odds + offset)
+        cosmap = apply_flow_schedule_shift(self.config, self.noise_schedule, cosmap, batch["noise"])
+        return torch.where(torch.rand_like(sigmas) < probability, cosmap, sigmas)
 
     def setup_training_noise_schedule(self):
         self.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=self.config.flow_schedule_shift or 1.0)

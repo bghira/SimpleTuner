@@ -75,6 +75,10 @@ Choose `model_flavour: "sft-edit"` or `"base-edit"` to train with reference imag
 
 Set `hdit_coarse_loops: 2` to run the entire coarse stage twice per denoising step with shared weights. A new model defaults to one pass. Omitting the option retains the checkpoint setting. Multiple passes enable exclusive image self-attention in the bottleneck. Training adds the mean flow loss of the intermediate RGB predictions to the final loss. Sampling decodes only the last pass. Pass `coarse_loops=1` to the pipeline to evaluate an early exit from a loop-trained checkpoint.
 
+### `--hdit_cosmap_probability`
+
+Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses its default logit-normal training schedule. Use `0.01` for a 1% mixture or `0` (default) for the original sampler. Both components use the dataset timestep offset and the configured flow shift. The validation scheduler is configured separately.
+
 ### `--lora_format`
 
 - **What**: Select the LoRA checkpoint key format for load/save.
