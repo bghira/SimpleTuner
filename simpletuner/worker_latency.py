@@ -6,6 +6,8 @@ import re
 import sys
 from typing import Literal
 
+from icmplib import ICMPSocketError, NameLookupError, async_ping, async_resolve
+
 from simpletuner.worker_protocol import normalize_worker_address
 
 MAX_WORKERS = 100
@@ -18,6 +20,23 @@ async def ping_peer(address: str) -> float | ProbeStatus:
     address = normalize_worker_address(address)
     if not address:
         return "No address"
+    try:
+        async with asyncio.timeout(PING_TIMEOUT):
+            result = await _system_ping(address)
+            if result is not None:
+                return result
+            # Resolve even fully qualified names asynchronously before opening the socket.
+            target = (await async_resolve(address))[0]
+            host = await async_ping(target, count=1, timeout=PING_TIMEOUT, privileged=False)
+            return host.avg_rtt if host.is_alive else "No reply"
+    except (TimeoutError, NameLookupError):
+        return "No reply"
+    except ICMPSocketError:
+        return "Ping unavailable"
+
+
+async def _system_ping(address: str) -> float | ProbeStatus | None:
+    """Return None if the worker cannot run the system ping."""
     if sys.platform == "win32":
         command = ["ping", "-n", "1"]
     else:
@@ -31,18 +50,16 @@ async def ping_peer(address: str) -> float | ProbeStatus:
             env={**os.environ, "LC_ALL": "C"},
         )
     except (FileNotFoundError, PermissionError):
-        return "Ping unavailable"
+        return None
     try:
-        output, _ = await asyncio.wait_for(process.communicate(), PING_TIMEOUT)
-    except TimeoutError:
-        return "No reply"
+        output, _ = await process.communicate()
     finally:
         if process.returncode is None:
             process.kill()
             await process.wait()
     if process.returncode:
         if any(message in output.lower() for message in (b"operation not permitted", b"permission denied")):
-            return "Ping unavailable"
+            return None
         return "No reply"
     match = re.search(rb"\btime([=<])\s*([\d.]+)\s*ms", output, re.I)
     if not match:

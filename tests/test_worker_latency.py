@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
+from icmplib import NameLookupError, SocketPermissionError
 from pydantic import ValidationError
 
 from simpletuner import worker_latency as probe
@@ -19,16 +20,66 @@ class PeerPingTestCase(unittest.IsolatedAsyncioTestCase):
             (b"64 bytes from peer: time=1.93 ms", 0, 1.93),
             (b"Reply from peer: time<1ms", 0, "<1 ms"),
             (b"100% packet loss", 1, "No reply"),
-            (b"ping: socket: Operation not permitted", 2, "Ping unavailable"),
         ]:
             process = Mock(returncode=code, communicate=AsyncMock(return_value=(output, None)))
-            with patch.object(asyncio, "create_subprocess_exec", AsyncMock(return_value=process)) as start:
+            with (
+                patch.object(asyncio, "create_subprocess_exec", AsyncMock(return_value=process)) as start,
+                patch.object(probe, "async_ping") as fallback,
+            ):
                 self.assertEqual(await probe.ping_peer("node.internal"), expected)
                 self.assertEqual(start.await_args.args[-1], "node.internal")
-        with patch.object(asyncio, "create_subprocess_exec", side_effect=FileNotFoundError):
-            self.assertEqual(await probe.ping_peer("::1"), "Ping unavailable")
+                fallback.assert_not_awaited()
         with self.assertRaises(ValueError):
             await probe.ping_peer("-f")
+
+    async def test_missing_or_denied_ping_uses_one_python_echo(self):
+        denied = Mock(returncode=2, communicate=AsyncMock(return_value=(b"ping: socket: Operation not permitted", None)))
+        for launch in (
+            AsyncMock(side_effect=FileNotFoundError),
+            AsyncMock(side_effect=PermissionError),
+            AsyncMock(return_value=denied),
+        ):
+            with (
+                self.subTest(launch=launch),
+                patch.object(asyncio, "create_subprocess_exec", launch),
+                patch.object(probe, "async_resolve", return_value=["::1"]) as resolve,
+                patch.object(probe, "async_ping", return_value=Mock(is_alive=True, avg_rtt=0.125)) as echo,
+            ):
+                self.assertEqual(await probe.ping_peer("peer.internal."), 0.125)
+                resolve.assert_awaited_once_with("peer.internal.")
+                echo.assert_awaited_once_with("::1", count=1, timeout=probe.PING_TIMEOUT, privileged=False)
+
+    async def test_python_ping_failures_stay_local_to_the_peer(self):
+        async def resolve(address):
+            if address == "unknown":
+                raise NameLookupError(address)
+            return [address]
+
+        async def ping(target, **kwargs):
+            if target == "::1":
+                raise SocketPermissionError(False)
+            return Mock(is_alive=False)
+
+        with (
+            patch.object(asyncio, "create_subprocess_exec", side_effect=FileNotFoundError),
+            patch.object(probe, "async_resolve", side_effect=resolve),
+            patch.object(probe, "async_ping", side_effect=ping),
+        ):
+            peers = {"a": "::1", "b": "127.0.0.1", "c": "unknown"}
+            self.assertEqual(await probe.ping_peers(peers), {"a": "Ping unavailable", "b": "No reply", "c": "No reply"})
+
+    async def test_python_fallback_deadline_includes_dns(self):
+        async def stalled_dns(address):
+            await asyncio.Event().wait()
+
+        with (
+            patch.object(asyncio, "create_subprocess_exec", side_effect=FileNotFoundError),
+            patch.object(probe, "PING_TIMEOUT", 0.02),
+            patch.object(probe, "async_resolve", side_effect=stalled_dns),
+            patch.object(probe, "async_ping") as echo,
+        ):
+            self.assertEqual(await asyncio.wait_for(probe.ping_peer("peer"), 1), "No reply")
+            echo.assert_not_awaited()
 
     async def test_timeout_reaps_process(self):
         process = Mock(returncode=None, communicate=AsyncMock(side_effect=TimeoutError), wait=AsyncMock())
