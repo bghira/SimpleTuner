@@ -77,15 +77,15 @@ window.adminWorkerMethods = {
         return days > 0 ? `${days}d ${timePart}` : timePart;
     },
 
-    formatWorkerUptime(worker) {
-        if (!worker || !worker.connected || !Number.isFinite(worker.uptime_seconds)) {
+    formatWorkerUptime(worker, seconds) {
+        if (!worker || !worker.connected || !Number.isFinite(seconds)) {
             return '--';
         }
         let deltaSeconds = 0;
         if (Number.isFinite(this.workerUptimeLoadedAt) && Number.isFinite(this.workerUptimeTick)) {
             deltaSeconds = (this.workerUptimeTick - this.workerUptimeLoadedAt) / 1000;
         }
-        return this.formatDurationClock(worker.uptime_seconds + deltaSeconds);
+        return this.formatDurationClock(seconds + deltaSeconds);
     },
 
     parseWorkerLabels(str) {
