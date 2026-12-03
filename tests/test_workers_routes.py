@@ -1169,15 +1169,15 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
         repo = Mock(list_workers=AsyncMock(return_value=[worker]))
         with (
             patch.object(routes, "validate_worker_token", AsyncMock(return_value=worker)),
-            patch.object(routes, "monotonic") as clock,
+            patch.object(routes, "time") as clock,
             patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
             patch("simpletuner.simpletuner_sdk.server.services.worker_manager.get_worker_manager", return_value=None),
             patch.dict(worker_streams),
         ):
             for started, reported, expected in [(100, 0, 5), (105, 5, 10), (110, None, None)]:
-                clock.return_value = started
+                clock.monotonic.return_value = started
                 run_async(routes.worker_stream(worker.worker_id, "token", worker_uptime_seconds=reported))
-                clock.return_value += 5
+                clock.monotonic.return_value += 5
                 item = self.client.get("/api/admin/workers").json()["workers"][0]
                 self.assertEqual(item["connection_uptime_seconds"], 5)
                 self.assertEqual(item["worker_uptime_seconds"], expected)

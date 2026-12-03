@@ -13,9 +13,9 @@ import logging
 import re
 import secrets
 import shlex
+import time
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
-from time import monotonic
 from typing import Annotated, Any, Dict, Literal, Optional
 from uuid import UUID
 
@@ -41,7 +41,7 @@ admin_router = APIRouter(prefix="/api/admin/workers", tags=["admin-workers"])
 class WorkerStream(asyncio.Queue):
     def __init__(self, worker_uptime_seconds: float | None):
         super().__init__()
-        self.opened_at = monotonic()
+        self.opened_at = time.monotonic()
         self.worker_uptime_at_connect = worker_uptime_seconds
 
 
@@ -1063,7 +1063,7 @@ async def list_workers(
     # Convert to response format
     worker_items = []
     now = datetime.now(timezone.utc)
-    sampled_at = monotonic()
+    sampled_at = time.monotonic()
     for worker in workers:
         stream = worker_streams.get(worker.worker_id)
         connected = stream is not None
