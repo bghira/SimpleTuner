@@ -38,10 +38,13 @@ class EpochSpec:
     occurrence_revision: str | None = None
     sampling_order: str = "shuffled"
     shuffle_seed: int | None = None
+    pass_seed_stride: int = 1
 
     def __post_init__(self):
         if self.policy not in {"global", "shard_local", "rank_shard_local"}:
             raise ValueError("Webshart sampling must be global, shard_local or rank_shard_local.")
+        if type(self.pass_seed_stride) is not int or not 1 <= self.pass_seed_stride <= 2**53 - 1:
+            raise ValueError("Native pass seed stride must be a positive, JSON-safe integer.")
         allowed_orders = ("shuffled", "sequential") if self.policy != "global" else ("shuffled",)
         if self.sampling_order not in allowed_orders:
             raise ValueError("Webshart sampling order must be shuffled, or sequential with shard-local sampling.")
@@ -77,6 +80,8 @@ class EpochSpec:
 
     def checkpoint_layout(self):
         layout = {**asdict(self), "topology": list(self.topology)}
+        if self.pass_seed_stride == 1:
+            layout.pop("pass_seed_stride")
         if self.shuffle_seed is None:
             layout.pop("shuffle_seed")
         if self.sampling_order == "shuffled":

@@ -776,6 +776,10 @@ TRAINING_DYNAMO_BACKEND=inductor
   - `uniform` 按活动数据集的 `probability` 权重抽样。权重相同，各数据集每次被选中的概率就相同。
   - `auto-weighting`（默认）将各数据集的 `probability` 乘以其训练批次数。`probability` 相同时，批次数翻倍，抽样权重也翻倍。`disable_after_epoch_step` 可在轮内逐渐降低该权重。
 
+### `--native_pass_seed_stride`
+
+使用 Webshart 原生采样器进行 `round-robin` 混合时，较短的数据集每重复一轮，其采样种子就增加这个正整数，并对 2⁶⁴ 取模。默认值为 `1`。首轮使用原始种子。恢复训练时请保持增量一致。显式设置的 `webshart.shuffle_seed` 仍独立决定分片遍历顺序。
+
 ### `--vae_enable_tiling`
 
 使用 `--vae_enable_tiling=true` 可从启动时启用 VAE 分块。即使此选项为 false，支持分块且尚未分块的 CUDA VAE 在编码或解码时发生显存不足后，也会自动启用分块并重试一次。后续调用继续使用分块。如果分块已启用、不受支持，或重试仍失败，错误将继续抛出。其他错误和非 CUDA 内存不足错误不会重试。

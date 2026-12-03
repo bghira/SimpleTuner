@@ -227,6 +227,14 @@ class WindowPrefillTests(unittest.TestCase):
 
 
 class WebshartEpochTests(unittest.TestCase):
+    def test_pass_seed_stride_is_part_of_the_initial_checkpoint_layout(self):
+        spec = EpochSpec("ds", "shard_local", 19, 1, 2, 1, 0, 1, 0, False, (1,))
+        self.assertNotIn("pass_seed_stride", spec.checkpoint_layout())
+        self.assertEqual(replace(spec, pass_seed_stride=100).checkpoint_layout()["pass_seed_stride"], 100)
+        for invalid in (0, -1, True, 1.5, 2**53):
+            with self.subTest(stride=invalid), self.assertRaisesRegex(ValueError, "pass seed stride"):
+                replace(spec, pass_seed_stride=invalid)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)

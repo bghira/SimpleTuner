@@ -436,6 +436,7 @@ class WebshartMetadataBackend(MetadataBackend):
             occurrence_revision=occurrence_revision,
             sampling_order=sampling_order,
             shuffle_seed=self.data_backend.shuffle_seed,
+            pass_seed_stride=getattr(args, "native_pass_seed_stride", 1),
         )
 
     def _check_publication(self, pages):

@@ -1527,6 +1527,27 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
         )
     )
 
+    registry._add_field(
+        ConfigField(
+            name="native_pass_seed_stride",
+            arg_name="--native_pass_seed_stride",
+            ui_label="Native Dataset Pass Seed Stride",
+            field_type=FieldType.NUMBER,
+            tab="basic",
+            section="data_config",
+            subsection="advanced",
+            default_value=1,
+            validation_rules=[
+                ValidationRule(ValidationRuleType.MIN, value=1, message="Must be at least 1"),
+                ValidationRule(ValidationRuleType.MAX, value=2**53 - 1, message="Must be a JSON-safe integer"),
+            ],
+            dependencies=[FieldDependency(field="data_backend_sampling", operator="equals", value="round-robin")],
+            help_text="Increment the native dataset sampling seed by this amount each time a shorter dataset repeats.",
+            importance=ImportanceLevel.ADVANCED,
+            order=58,
+        )
+    )
+
     # Image Processing Batch Size
     registry._add_field(
         ConfigField(

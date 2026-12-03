@@ -213,7 +213,7 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 occurrence_revision=self.dataset_runtime.occurrence_revision(StateTracker.get_args()),
             )
             if self.mixing_pass:
-                spec = replace(spec, seed=(spec.seed + self.mixing_pass) % (1 << 64))
+                spec = replace(spec, seed=(spec.seed + self.mixing_pass * spec.pass_seed_stride) % (1 << 64))
             self.training_cursor = (
                 self.epoch_provider.open_checkpoint_epoch(spec, checkpoint_version)
                 if checkpoint_version is not None

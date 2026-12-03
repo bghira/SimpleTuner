@@ -798,6 +798,10 @@ This is useful for monitoring tools receiving webhooks from multiple training ru
   - `uniform` draws among active datasets using their configured `probability` weights. Equal weights give each dataset the same chance per draw.
   - `auto-weighting` (default) multiplies each dataset’s `probability` by the number of training batches it provides. For equal probabilities, a dataset with twice as many batches has twice the selection weight. `disable_after_epoch_step` can decay that weight during the epoch.
 
+### `--native_pass_seed_stride`
+
+For native Webshart datasets in `round-robin` mixing, each new pass through a shorter dataset adds this positive integer to its sampling seed, wrapping modulo 2⁶⁴. The default is `1`. Pass zero uses the original seed. Keep the same stride when resuming. An explicit `webshart.shuffle_seed` still determines shard traversal independently.
+
 ### `--vae_enable_tiling`
 
 Enable VAE tiling from startup with `--vae_enable_tiling=true`. Even when this option is false, an untiled CUDA VAE that supports tiling automatically enables it after an out-of-memory error during encoding or decoding, then retries that call once. Tiling remains enabled for subsequent calls. If tiling is already active, unsupported, or the retry fails, the error is propagated. Other errors and non-CUDA out-of-memory errors are not retried.
