@@ -14,6 +14,23 @@
     width: min(30rem, calc(100% - 2rem));
 }
 
+.worker-latency-dialog {
+    width: min(64rem, calc(100% - 2rem));
+    max-height: 85vh;
+}
+
+.worker-latency-picker {
+    position: absolute;
+    z-index: 1;
+    min-width: 16rem;
+    max-height: 16rem;
+    overflow-y: auto;
+}
+
+.worker-latency-dialog.picking-workers {
+    min-height: min(24rem, 85vh);
+}
+
 /* Hints */
 .admin-hint {
     background: rgba(59, 130, 246, 0.08);

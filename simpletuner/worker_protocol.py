@@ -1,6 +1,7 @@
 """Payloads and limits shared by workers and the orchestrator."""
 
 import re
+from ipaddress import ip_address
 
 WORKER_LOG_TAIL_SIZE = 50_000
 WORKER_HEARTBEAT_SECONDS = 30
@@ -48,3 +49,22 @@ def redact_dataset_config(value):
 def _is_credential_field(key: str) -> bool:
     key = key.lower().replace("-", "_")
     return key in _CREDENTIAL_FIELDS or key.endswith(_CREDENTIAL_SUFFIXES)
+
+
+def normalize_worker_address(value: str | None) -> str | None:
+    """Return a hostname or literal IP suitable for contacting a registered worker."""
+    if not value:
+        return None
+    if not isinstance(value, str) or len(value) > 253:
+        raise ValueError("Invalid worker address.")
+    if ":" in value or re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", value):
+        if "%" not in value:
+            try:
+                return str(ip_address(value))
+            except ValueError:
+                pass
+    elif all(
+        re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in value.removesuffix(".").split(".")
+    ):
+        return value
+    raise ValueError("Enter a hostname or IP address without a scheme or port.")

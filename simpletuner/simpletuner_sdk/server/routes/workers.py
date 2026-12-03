@@ -10,12 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import secrets
 import shlex
 import time
 from datetime import datetime, timedelta, timezone
-from ipaddress import ip_address
 from typing import Annotated, Any, Dict, Literal, Optional
 from uuid import UUID
 
@@ -23,13 +21,19 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, field_validator, model_validator
 
-from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES, WORKER_JOB_PROVIDERS, WORKER_LOG_TAIL_SIZE
+from simpletuner.worker_protocol import (
+    WORKER_JOB_ACTIVE_STATUSES,
+    WORKER_JOB_PROVIDERS,
+    WORKER_LOG_TAIL_SIZE,
+    normalize_worker_address,
+)
 
 from ..models.worker import WorkerStatus, WorkerType
 from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
 from ..services.cloud.auth import User, get_optional_user
 from ..services.worker_credentials import generate_worker_token, hash_token
+from ..services.worker_latency import LatencyRequest, LatencyResult, accept_latency_result, measure_worker_latency
 from ..services.worker_run_metrics import WORKER_RUN_METRICS
 
 logger = logging.getLogger(__name__)
@@ -49,6 +53,7 @@ worker_streams: Dict[str, WorkerStream] = {}
 manual_control_workers: set[str] = set()
 dataset_config_workers: set[str] = set()
 checkpoint_browsing_workers: set[str] = set()
+latency_test_workers: set[str] = set()
 
 
 # Request/Response Models
@@ -190,20 +195,7 @@ class ConfigureWorkerRequest(BaseModel):
     @field_validator("distributed_address_override")
     @classmethod
     def validate_address(cls, value: str | None) -> str | None:
-        if not value:
-            return None
-        if ":" in value or re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", value):
-            if "%" not in value:
-                try:
-                    return str(ip_address(value))
-                except ValueError:
-                    pass
-        elif all(
-            re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
-            for label in value.removesuffix(".").split(".")
-        ):
-            return value
-        raise ValueError("Enter a hostname or IP address without a scheme or port.")
+        return normalize_worker_address(value)
 
 
 class WorkerListItem(BaseModel):
@@ -521,6 +513,7 @@ async def register_worker(
 async def worker_stream(
     worker_id: str,
     x_worker_token: str = Header(..., alias="X-Worker-Token"),
+    latency_test: bool = False,
     manual_controls: bool = False,
     dataset_config: bool = False,
     checkpoint_browsing: bool = False,
@@ -554,6 +547,11 @@ async def worker_stream(
     if previous is not None:
         previous.put_nowait(None)
     worker_streams[worker_id] = queue
+    if latency_test:
+        latency_test_workers.add(worker_id)
+    else:
+        latency_test_workers.discard(worker_id)
+
     if manual_controls and worker.worker_type != WorkerType.PEER:
         manual_control_workers.add(worker_id)
     else:
@@ -606,6 +604,7 @@ async def worker_stream(
         finally:
             # Clean up queue
             if worker_streams.get(worker_id) is queue:
+                latency_test_workers.discard(worker_id)
                 del worker_streams[worker_id]
                 manual_control_workers.discard(worker_id)
                 dataset_config_workers.discard(worker_id)
@@ -1194,6 +1193,20 @@ async def create_worker(
     )
 
 
+@admin_router.post("/latency-test")
+async def worker_latency_test(body: LatencyRequest, user: Optional[User] = Depends(get_optional_user)):
+    if not user or not user.has_permission("admin.workers"):
+        raise HTTPException(status_code=403, detail="Permission denied: admin.workers")
+    return await measure_worker_latency(body.worker_ids)
+
+
+@router.post("/latency-result")
+async def worker_latency_result(body: LatencyResult, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    worker = await validate_worker_token(x_worker_token)
+    accept_latency_result(worker.worker_id, body)
+    return {"success": True}
+
+
 @admin_router.patch("/{worker_id}", response_model=ConfigureWorkerRequest)
 async def configure_worker(
     worker_id: str,
@@ -1438,6 +1451,7 @@ async def rotate_worker_token(
     await worker_repo.update_worker(worker_id, {"token_hash": token_hash})
     stream = worker_streams.pop(worker_id, None)
     if stream is not None:
+        latency_test_workers.discard(worker_id)
         manual_control_workers.discard(worker_id)
         dataset_config_workers.discard(worker_id)
         checkpoint_browsing_workers.discard(worker_id)

@@ -208,6 +208,7 @@ class WorkerAgent:
     async def _register(self):
         """Register with orchestrator"""
         gpu_info = detect_gpu_info()
+        gpu_info["hostname"] = socket.gethostname()
         logger.info(f"Detected GPU: {gpu_info}")
 
         async with httpx.AsyncClient() as client:
@@ -250,6 +251,7 @@ class WorkerAgent:
                         "worker_id": self.worker_id,
                         "worker_uptime_seconds": monotonic() - self._started_at,
                         "manual_controls": "true",
+                        "latency_test": "true",
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",
                     },
@@ -296,6 +298,8 @@ class WorkerAgent:
             self._signal_manual_action(event)
         elif event_type == "job_dataset_config":
             self._start_dataset_config_response(event)
+        elif event_type == "latency_test":
+            self._start_response(self._send_latency_result(event))
         elif event_type == "job_checkpoints":
             self._start_response(self._send_job_checkpoints(event))
         elif event_type == "job_cancel" and self.current_job and self.current_job["job_id"] == event.get("job_id"):
@@ -305,6 +309,22 @@ class WorkerAgent:
             self.shutdown_requested = True
         elif event_type == "ping":
             pass  # Keepalive, no action needed
+
+    async def _send_latency_result(self, event: dict) -> None:
+        from simpletuner.worker_latency import ping_peers
+
+        results = await ping_peers(event["targets"])
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.config.orchestrator_url}/api/workers/latency-result",
+                    headers={"X-Worker-Token": self.config.worker_token},
+                    json={"request_id": event["request_id"], "results": results},
+                    timeout=5,
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("Could not deliver latency measurements: %s", exc)
 
     def _start_dataset_config_response(self, event: dict) -> None:
         job, config_path = self.current_job, self._job_config_path
