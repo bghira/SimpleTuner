@@ -436,6 +436,113 @@ class WorkerLatencyTestCase(WebUITestCase):
         self.for_each_browser("worker_latency_matrix", scenario)
 
 
+class WorkerThroughputTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_measure_selected_workers_in_every_schedule_and_duplex_mode(self):
+        import asyncio
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        from simpletuner.worker_agent import WorkerAgent, WorkerConfig
+
+        admin = f"{self.base_url}/api/admin/workers"
+        agents = []
+        for name in ("Benchmark A", "Benchmark B", "Benchmark C"):
+            created = requests.post(admin, json={"name": name}, timeout=5)
+            created.raise_for_status()
+            worker = created.json()
+            self.addCleanup(requests.delete, f"{admin}/{worker['worker_id']}", timeout=5)
+            requests.post(
+                f"{self.base_url}/api/workers/register",
+                headers={"X-Worker-Token": worker["token"]},
+                json={"name": name, "persistent": True, "gpu_info": {"distributed_address": "127.0.0.1"}},
+                timeout=5,
+            ).raise_for_status()
+            agent = WorkerAgent(WorkerConfig(self.base_url, worker["token"], name, persistent=True))
+            agent.worker_id = worker["worker_id"]
+            agents.append(agent)
+
+        stop = threading.Event()
+
+        async def serve():
+            tasks = [asyncio.create_task(agent._run_event_loop()) for agent in agents]
+            try:
+                await asyncio.to_thread(stop.wait)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#workers-tab-content tbody"), "Benchmark C"))
+            self.dismiss_onboarding(driver)
+            latency = driver.find_element(By.XPATH, "//button[normalize-space()='Latency test']")
+            button = driver.find_element(By.XPATH, "//button[normalize-space()='Throughput test']")
+            self.assertLessEqual(latency.rect["x"] + latency.rect["width"], button.rect["x"] + 1)
+            button.click()
+            dialog = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, 'dialog[aria-label="Worker throughput test"]'))
+            )
+            schedule, duplex = [Select(el) for el in dialog.find_elements(By.TAG_NAME, "select")]
+            run = dialog.find_element(By.XPATH, ".//button[normalize-space()='Run test']")
+            driver.execute_script(
+                """
+                window.throughputCalls = [];
+                const fetch = window.fetch;
+                window.fetch = (...args) => {
+                    if (args[0] === '/api/admin/workers/throughput-test') {
+                        window.throughputCalls.push(JSON.parse(args[1].body));
+                        if (window.throughputCalls.length === 2) {
+                            const table = document.querySelector('dialog[open] tbody');
+                            window.partialThroughput = [...table.querySelectorAll('td')].filter(td => td.textContent.includes('Gbit/s')).length;
+                        }
+                    }
+                    return fetch(...args);
+                };
+            """
+            )
+            for mode in ("parallel", "sequential"):
+                for direction in ("half", "full"):
+                    schedule.select_by_value(mode)
+                    duplex.select_by_value(direction)
+                    driver.execute_script("window.throughputCalls = []")
+                    run.click()
+                    wait.until(
+                        lambda _: driver.execute_script("return window.throughputCalls.length > 0") and run.is_enabled()
+                    )
+                    if mode == "sequential":
+                        self.assertEqual(driver.execute_script("return window.partialThroughput"), 2)
+                    values = [cell.text for cell in dialog.find_elements(By.CSS_SELECTOR, "tbody td")]
+                    self.assertEqual(values.count("—"), 3)
+                    measured = [v for v in values if v != "—"]
+                    self.assertEqual(len(measured), 6)
+                    self.assertTrue(
+                        all(v.endswith(" Gbit/s") and float(v.split()[0].replace(",", "")) > 0 for v in measured), values
+                    )
+                    calls = driver.execute_script("return window.throughputCalls")
+                    self.assertEqual([call["duplex"] for call in calls], [direction] * (1 if mode == "parallel" else 3))
+                    self.assertEqual([len(call["worker_ids"]) for call in calls], [3] if mode == "parallel" else [2, 2, 2])
+
+        with patch("simpletuner.worker_throughput.TRANSFER_SECONDS", 0.1), ThreadPoolExecutor(1) as pool:
+            server = pool.submit(asyncio.run, serve())
+            try:
+                selected = {agent.worker_id for agent in agents}
+
+                def all_connected(_):
+                    workers = requests.get(admin, timeout=5).json()["workers"]
+                    return selected <= {w["worker_id"] for w in workers if w["connected"]}
+
+                WebDriverWait(None, 10).until(all_connected)
+                self.for_each_browser("worker_throughput_matrix", scenario)
+            finally:
+                stop.set()
+                server.result(timeout=10)
+
+
 class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1

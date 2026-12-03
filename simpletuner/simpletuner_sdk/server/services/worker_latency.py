@@ -14,7 +14,7 @@ from simpletuner.worker_protocol import normalize_worker_address
 from .worker_repository import get_worker_repository
 
 
-class LatencyRequest(BaseModel):
+class WorkerSelection(BaseModel):
     worker_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(min_length=2, max_length=MAX_WORKERS)
 
     @field_validator("worker_ids")
@@ -23,6 +23,10 @@ class LatencyRequest(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("Select each worker only once.")
         return value
+
+
+class LatencyRequest(WorkerSelection):
+    """Workers selected for ICMP latency measurements."""
 
 
 class LatencyResult(BaseModel):
@@ -43,6 +47,13 @@ def accept_latency_result(worker_id: str, result: LatencyResult) -> None:
     future.set_result(result.results)
 
 
+def peer_address(worker):
+    try:
+        return normalize_worker_address(worker.distributed_address or worker.gpu_info.get("hostname"))
+    except ValueError:
+        return None
+
+
 async def measure_worker_latency(worker_ids: list[str]) -> dict:
     from ..routes.workers import is_worker_connected, latency_test_workers, push_to_worker
 
@@ -55,10 +66,7 @@ async def measure_worker_latency(worker_ids: list[str]) -> dict:
     addresses = {}
     for worker_id in worker_ids:
         worker = workers[worker_id]
-        try:
-            address = normalize_worker_address(worker.distributed_address or worker.gpu_info.get("hostname"))
-        except ValueError:
-            address = None
+        address = peer_address(worker)
         if address:
             addresses[worker_id] = address
 

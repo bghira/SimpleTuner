@@ -380,8 +380,12 @@ window.workersPageComponent = function() {
     };
 };
 
-window.workerLatencyTest = function() {
+window.workerNetworkTest = function(kind) {
     return {
+        schedule: 'parallel',
+        duplex: 'half',
+        progress: '',
+        request: null,
         candidates: [],
         selected: [],
         picker: false,
@@ -420,30 +424,59 @@ window.workerLatencyTest = function() {
         cell(source, target) {
             if (source === target) return '—';
             const value = this.results?.[source]?.[target];
-            if (typeof value === 'number') return value.toLocaleString(undefined, {maximumFractionDigits: 3}) + ' ms';
+            if (typeof value === 'number') return value.toLocaleString(undefined, {maximumFractionDigits: 3}) + (kind === 'throughput' ? ' Gbit/s' : ' ms');
             return value ?? (this.running ? '…' : '—');
+        },
+
+        async measure(ids) {
+            const body = {worker_ids: ids};
+            if (kind === 'throughput') body.duplex = this.duplex;
+            const response = await fetch('/api/admin/workers/' + kind + '-test', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body),
+                signal: this.request.signal,
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Network test failed.');
+            for (const [source, row] of Object.entries(data)) {
+                this.results[source] = {...this.results[source], ...row};
+            }
         },
 
         async run() {
             if (this.running || this.selected.length < 2) return;
             this.picker = false;
             this.running = true;
-            this.results = null;
+            this.results = {};
             this.error = '';
+            this.request = new AbortController();
             try {
-                const response = await fetch('/api/admin/workers/latency-test', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({worker_ids: this.selected}),
-                });
-                const data = await response.json();
-                if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Latency test failed.');
-                this.results = data;
+                const ids = [...this.selected];
+                if (kind === 'throughput' && this.schedule === 'sequential') {
+                    const pairs = ids.length * (ids.length - 1) / 2;
+                    let completed = 0;
+                    for (let i = 0; i < ids.length; i++) {
+                        for (const target of ids.slice(i + 1)) {
+                            this.progress = `Testing pair ${++completed} of ${pairs}…`;
+                            await this.measure([ids[i], target]);
+                            await this.$nextTick();
+                        }
+                    }
+                } else {
+                    this.progress = kind === 'latency' ? 'Pinging peers…' : 'Measuring throughput…';
+                    await this.measure(ids);
+                }
             } catch (error) {
                 this.error = error.message;
             } finally {
+                this.request = null;
                 this.running = false;
             }
+        },
+
+        destroy() {
+            this.request?.abort();
         },
     };
 };

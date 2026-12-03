@@ -27,7 +27,13 @@ class RemoteAccessGate:
                 or (
                     method == "POST"
                     and (
-                        path in {"/api/workers/register", "/api/workers/heartbeat", "/api/workers/latency-result"}
+                        path
+                        in {
+                            "/api/workers/register",
+                            "/api/workers/heartbeat",
+                            "/api/workers/latency-result",
+                            "/api/workers/throughput-result",
+                        }
                         or re.fullmatch(r"/api/workers/job/[^/]+/(status|validation|datasets)", path)
                     )
                 )
