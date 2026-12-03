@@ -145,6 +145,36 @@ class _TrainingWorkerFixture:
 class ConfigureWorkerTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
+    def test_worker_table_stays_visible_during_refresh(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            wait.until(lambda _: "No workers registered" in table.text)
+            self.dismiss_onboarding(driver)
+            refresh = driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]')
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                window.fetch = (...args) => args[0] === '/api/admin/workers' ? new Promise(resolve => {
+                    window.finishWorkerPoll = workers => resolve(Response.json({workers}));
+                }) : fetch(...args);
+                """
+            )
+            for previous, workers in [
+                ("No workers registered", [{"name": "First GPU", "worker_id": "worker-1", "status": "idle"}]),
+                ("First GPU", []),
+            ]:
+                refresh.click()
+                wait.until(lambda _: not refresh.is_enabled())
+                self.assertIn(previous, table.text)
+                self.assertNotIn("Loading workers", table.text)
+                driver.execute_script("window.finishWorkerPoll(arguments[0])", workers)
+                wait.until(lambda _: refresh.is_enabled())
+            wait.until(lambda _: "No workers registered" in table.text)
+
+        self.for_each_browser("worker_list_refresh", scenario)
+
     def test_change_and_clear_rendezvous_address(self):
         name = "Rendezvous test worker"
         reported = "agent.internal"
