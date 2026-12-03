@@ -219,6 +219,41 @@ class ConfigureWorkerTestCase(WebUITestCase):
         self.for_each_browser("configure_worker", scenario)
 
 
+class WorkerUptimeTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_worker_process_outlives_its_connection(self):
+        url = f"{self.base_url}/api/admin/workers"
+        creation = requests.post(url, json={"name": "Clock test GPU"}, timeout=5)
+        creation.raise_for_status()
+        worker = creation.json()
+        self.addCleanup(requests.delete, f"{url}/{worker['worker_id']}", timeout=5)
+        with requests.get(
+            f"{self.base_url}/api/workers/stream",
+            headers={"X-Worker-Token": worker["token"]},
+            params={"worker_id": worker["worker_id"], "worker_uptime_seconds": 7200},
+            stream=True,
+            timeout=5,
+        ) as stream:
+            stream.raise_for_status()
+
+            def scenario(driver, _):
+                driver.get(f"{self.base_url}/web/trainer#workers")
+                wait = WebDriverWait(driver, 15)
+                table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+                self.dismiss_onboarding(driver)
+                headers = [th.get_property("textContent").strip() for th in table.find_elements(By.TAG_NAME, "th")]
+                row = wait.until(EC.visibility_of_element_located((By.XPATH, "//tr[td/div[text()='Clock test GPU']]")))
+                cells = row.find_elements(By.XPATH, "./td")
+                connection = cells[headers.index("Connection uptime")]
+                agent = cells[headers.index("Worker uptime")]
+                wait.until(lambda _: connection.text.startswith("00:00:") and agent.text.startswith("02:00:"))
+                first = connection.text, agent.text
+                wait.until(lambda _: connection.text != first[0] and agent.text != first[1])
+
+            self.for_each_browser("worker_uptime", scenario)
+
+
 class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1

@@ -27,6 +27,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Any, Dict, Optional
 
 import httpx
@@ -128,6 +129,7 @@ class WorkerAgent:
 
     def __init__(self, config: WorkerConfig):
         self.config = config
+        self._started_at = monotonic()
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
         self.shutdown_requested = False
@@ -246,6 +248,7 @@ class WorkerAgent:
                     headers={"X-Worker-Token": self.config.worker_token},
                     params={
                         "worker_id": self.worker_id,
+                        "worker_uptime_seconds": monotonic() - self._started_at,
                         "manual_controls": "true",
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",

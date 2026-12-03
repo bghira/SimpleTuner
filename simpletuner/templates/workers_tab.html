@@ -113,7 +113,8 @@
                     <th>GPU</th>
                     <th class="d-none d-md-table-cell">Type</th>
                     <th class="d-none d-lg-table-cell">Current Job</th>
-                    <th class="d-none d-lg-table-cell">Uptime</th>
+                    <th title="Time since the current command connection opened">Connection uptime</th>
+                    <th title="Time since the worker agent started">Worker uptime</th>
                     <th class="d-none d-lg-table-cell">Last Seen</th>
                     <th style="width: 150px;">Actions</th>
                 </tr>
@@ -121,14 +122,14 @@
             <tbody>
                 <template x-if="workersLoading">
                     <tr>
-                        <td colspan="8" class="text-center py-4">
+                        <td colspan="9" class="text-center py-4">
                             <i class="fas fa-spinner fa-spin me-2"></i>Loading workers...
                         </td>
                     </tr>
                 </template>
                 <template x-if="!workersLoading && workers.length === 0">
                     <tr>
-                        <td colspan="8" class="text-center py-4 text-muted">
+                        <td colspan="9" class="text-center py-4 text-muted">
                             <i class="fas fa-server me-2"></i>No workers registered. Add a worker to get started.
                         </td>
                     </tr>
@@ -162,8 +163,11 @@
                                 <span class="text-muted">-</span>
                             </template>
                         </td>
-                        <td class="d-none d-lg-table-cell text-muted small">
-                            <span x-text="formatWorkerUptime(worker)"></span>
+                        <td class="text-muted small">
+                            <span x-text="formatWorkerUptime(worker, worker.connection_uptime_seconds)"></span>
+                        </td>
+                        <td class="text-muted small">
+                            <span x-text="formatWorkerUptime(worker, worker.worker_uptime_seconds)"></span>
                         </td>
                         <td class="d-none d-lg-table-cell text-muted small">
                             <span x-text="formatWorkerTimeAgo(worker.last_heartbeat)"></span>

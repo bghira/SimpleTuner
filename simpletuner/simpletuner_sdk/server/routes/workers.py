@@ -15,10 +15,11 @@ import secrets
 import shlex
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
+from time import monotonic
 from typing import Annotated, Any, Dict, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, field_validator, model_validator
 
@@ -37,8 +38,14 @@ router = APIRouter(prefix="/api/workers", tags=["workers"])
 admin_router = APIRouter(prefix="/api/admin/workers", tags=["admin-workers"])
 
 
-# Global dict of worker_id -> asyncio.Queue for SSE management
-worker_streams: Dict[str, asyncio.Queue] = {}
+class WorkerStream(asyncio.Queue):
+    def __init__(self, worker_uptime_seconds: float | None):
+        super().__init__()
+        self.opened_at = monotonic()
+        self.worker_uptime_at_connect = worker_uptime_seconds
+
+
+worker_streams: Dict[str, WorkerStream] = {}
 manual_control_workers: set[str] = set()
 dataset_config_workers: set[str] = set()
 checkpoint_browsing_workers: set[str] = set()
@@ -216,6 +223,8 @@ class WorkerListItem(BaseModel):
     connected: bool
     gpu_ids: list[int] | None = None
     uptime_seconds: Optional[float] = None
+    connection_uptime_seconds: float | None = None
+    worker_uptime_seconds: float | None = None
     distributed_address_override: str | None = None
 
 
@@ -515,6 +524,7 @@ async def worker_stream(
     manual_controls: bool = False,
     dataset_config: bool = False,
     checkpoint_browsing: bool = False,
+    worker_uptime_seconds: Annotated[FiniteFloat | None, Query(ge=0)] = None,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -539,7 +549,7 @@ async def worker_stream(
     logger.info("Worker %s connected to SSE stream", worker_id)
 
     # Create queue for this worker
-    queue = asyncio.Queue()
+    queue = WorkerStream(worker_uptime_seconds)
     previous = worker_streams.get(worker_id)
     if previous is not None:
         previous.put_nowait(None)
@@ -1053,8 +1063,11 @@ async def list_workers(
     # Convert to response format
     worker_items = []
     now = datetime.now(timezone.utc)
+    sampled_at = monotonic()
     for worker in workers:
-        connected = is_worker_connected(worker.worker_id)
+        stream = worker_streams.get(worker.worker_id)
+        connected = stream is not None
+        elapsed = sampled_at - stream.opened_at if stream is not None else None
         uptime_seconds = None
         if connected and worker.connected_at:
             uptime_seconds = round((now - worker.connected_at).total_seconds(), 1)
@@ -1074,6 +1087,12 @@ async def list_workers(
                 created_at=worker.created_at.isoformat(),
                 connected=connected,
                 uptime_seconds=uptime_seconds,
+                connection_uptime_seconds=elapsed,
+                worker_uptime_seconds=(
+                    stream.worker_uptime_at_connect + elapsed
+                    if connected and stream.worker_uptime_at_connect is not None
+                    else None
+                ),
                 distributed_address_override=worker.distributed_address_override,
             )
         )
