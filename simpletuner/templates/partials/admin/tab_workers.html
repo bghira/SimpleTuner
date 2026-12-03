@@ -4,9 +4,12 @@
     <div class="admin-toolbar">
         <div class="d-flex gap-2 align-items-center flex-wrap justify-content-between">
             <h5 class="mb-0"><i class="fas fa-server me-2"></i>GPU Workers</h5>
-            <button class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
-                <i class="fas fa-plus me-1"></i>Add Worker
-            </button>
+            <div class="d-flex gap-2">
+                {% include 'partials/admin/worker_latency.html' %}
+                <button class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
+                    <i class="fas fa-plus me-1"></i>Add Worker
+                </button>
+            </div>
         </div>
     </div>
 

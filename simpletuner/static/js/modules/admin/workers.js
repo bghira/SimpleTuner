@@ -379,3 +379,71 @@ window.workersPageComponent = function() {
         ...window.adminWorkerMethods,
     };
 };
+
+window.workerLatencyTest = function() {
+    return {
+        candidates: [],
+        selected: [],
+        picker: false,
+        search: '',
+        running: false,
+        error: '',
+        results: null,
+
+        open() {
+            if (!this.running) {
+                this.candidates = [...this.workers];
+                this.selectAll();
+                this.error = '';
+            }
+            this.search = '';
+            this.picker = false;
+            this.$refs.dialog.showModal();
+        },
+
+        selectAll() {
+            this.selected = this.candidates.map(worker => worker.worker_id);
+            this.results = null;
+        },
+
+        get matches() {
+            const query = this.search.trim().toLowerCase();
+            return this.candidates.filter(worker =>
+                [worker.name, worker.worker_id].some(value => value.toLowerCase().includes(query))
+            );
+        },
+
+        get nodes() {
+            return this.candidates.filter(worker => this.selected.includes(worker.worker_id));
+        },
+
+        cell(source, target) {
+            if (source === target) return '—';
+            const value = this.results?.[source]?.[target];
+            if (typeof value === 'number') return value.toLocaleString(undefined, {maximumFractionDigits: 3}) + ' ms';
+            return value ?? (this.running ? '…' : '—');
+        },
+
+        async run() {
+            if (this.running || this.selected.length < 2) return;
+            this.picker = false;
+            this.running = true;
+            this.results = null;
+            this.error = '';
+            try {
+                const response = await fetch('/api/admin/workers/latency-test', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({worker_ids: this.selected}),
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Latency test failed.');
+                this.results = data;
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.running = false;
+            }
+        },
+    };
+};

@@ -286,6 +286,91 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
         self.assertEqual(logs, final_log)
 
 
+class WorkerLatencyTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_choose_workers_and_measure_both_directions(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import ExitStack
+
+        url = f"{self.base_url}/api/admin/workers"
+        workers = []
+        for name in ("North GPU", "South GPU", "West GPU"):
+            response = requests.post(url, json={"name": name}, timeout=5)
+            response.raise_for_status()
+            worker = response.json()
+            self.addCleanup(requests.delete, f"{url}/{worker['worker_id']}", timeout=5)
+            requests.patch(
+                f"{url}/{worker['worker_id']}", json={"distributed_address_override": "localhost"}, timeout=5
+            ).raise_for_status()
+            workers.append(worker)
+
+        def reply(stream, token, target_id, rtt):
+            event = next(line for line in stream.iter_lines(chunk_size=1) if line.startswith(b"data: "))
+            command = json.loads(event[6:])
+            self.assertEqual(command["targets"], {target_id: "localhost"})
+            requests.post(
+                f"{self.base_url}/api/workers/latency-result",
+                headers={"X-Worker-Token": token},
+                json={"request_id": command["request_id"], "results": {target_id: rtt}},
+                timeout=5,
+            ).raise_for_status()
+
+        def scenario(driver, _):
+            with ExitStack() as stack:
+                streams = []
+                for worker in workers[:2]:
+                    stream = stack.enter_context(
+                        requests.get(
+                            f"{self.base_url}/api/workers/stream",
+                            params={"worker_id": worker["worker_id"], "latency_test": True},
+                            headers={"X-Worker-Token": worker["token"]},
+                            stream=True,
+                            timeout=25,
+                        )
+                    )
+                    stream.raise_for_status()
+                    streams.append(stream)
+                driver.get(f"{self.base_url}/web/trainer#workers")
+                wait = WebDriverWait(driver, 15)
+                wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#workers-tab-content tbody"), "North GPU"))
+                self.dismiss_onboarding(driver)
+                driver.find_element(By.XPATH, "//button[normalize-space()='Latency test']").click()
+                dialog = wait.until(
+                    EC.visibility_of_element_located((By.CSS_SELECTOR, 'dialog[aria-label="Worker latency test"]'))
+                )
+                toggle = dialog.find_element(By.CSS_SELECTOR, "button[aria-expanded]")
+                run = dialog.find_element(By.XPATH, ".//button[normalize-space()='Run test']")
+                toggle.click()
+                dialog.find_element(By.XPATH, ".//button[normalize-space()='Select none']").click()
+                self.assertFalse(run.is_enabled())
+                search = dialog.find_element(By.CSS_SELECTOR, "input[type=search]")
+                search.send_keys("west")
+                checkbox = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "dialog[open] input[type=checkbox]")))
+                self.assertEqual(checkbox.find_element(By.XPATH, "..").text.splitlines()[0], "West GPU")
+                dialog.find_element(By.XPATH, ".//button[normalize-space()='Select all']").click()
+                wait.until(lambda _: checkbox.is_selected())
+                checkbox.click()
+                toggle.click()
+                table = dialog.find_element(By.TAG_NAME, "table")
+                self.assertNotIn("West GPU", table.text)
+                with ThreadPoolExecutor(2) as pool:
+                    replies = [
+                        pool.submit(reply, streams[i], workers[i]["token"], workers[1 - i]["worker_id"], rtt)
+                        for i, rtt in enumerate([1.25, 3.5])
+                    ]
+                    run.click()
+                    for future in replies:
+                        future.result(timeout=20)
+                for name, rtt in [("North GPU", "1.25 ms"), ("South GPU", "3.5 ms")]:
+                    row = table.find_element(By.XPATH, f".//tbody/tr[th='{name}']")
+                    wait.until(lambda _: rtt in row.text)
+                dialog.find_element(By.CSS_SELECTOR, 'button[aria-label="Close"]').click()
+                wait.until(lambda _: not dialog.is_displayed())
+
+        self.for_each_browser("worker_latency_matrix", scenario)
+
+
 class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
