@@ -34,6 +34,7 @@ import httpx
 
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
 from simpletuner.worker_protocol import WORKER_HEARTBEAT_SECONDS, WORKER_LOG_TAIL_SIZE, redact_dataset_config
+from simpletuner.worker_throughput import ThroughputEndpoint
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +131,7 @@ class WorkerAgent:
     def __init__(self, config: WorkerConfig):
         self.config = config
         self._started_at = monotonic()
+        self._throughput = ThroughputEndpoint()
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
         self.shutdown_requested = False
@@ -252,6 +254,7 @@ class WorkerAgent:
                         "worker_uptime_seconds": monotonic() - self._started_at,
                         "manual_controls": "true",
                         "latency_test": "true",
+                        "throughput_test": "true",
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",
                     },
@@ -264,6 +267,7 @@ class WorkerAgent:
                             break
                         await self._handle_sse_line(line)
         finally:
+            self._throughput.close()
             if self._heartbeat_task:
                 self._heartbeat_task.cancel()
                 try:
@@ -298,6 +302,18 @@ class WorkerAgent:
             self._signal_manual_action(event)
         elif event_type == "job_dataset_config":
             self._start_dataset_config_response(event)
+        elif event_type == "throughput_test":
+            session = event["session"]
+            if event["action"] == "listen":
+                try:
+                    port = await self._throughput.listen(session, event["tickets"], event["full"], event["lifetime"])
+                except OSError:
+                    port = "Listener unavailable"
+                self._start_response(self._send_probe_result("throughput", event["request_id"], result=port))
+            elif event["action"] == "measure":
+                self._start_response(self._measure_throughput(event))
+            elif event["action"] == "close" and session == self._throughput.session:
+                self._throughput.close()
         elif event_type == "latency_test":
             self._start_response(self._send_latency_result(event))
         elif event_type == "job_checkpoints":
@@ -314,17 +330,24 @@ class WorkerAgent:
         from simpletuner.worker_latency import ping_peers
 
         results = await ping_peers(event["targets"])
+        await self._send_probe_result("latency", event["request_id"], results=results)
+
+    async def _measure_throughput(self, event):
+        result = await self._throughput.measure_targets(event["session"], event["targets"], event["full"])
+        await self._send_probe_result("throughput", event["request_id"], result=result)
+
+    async def _send_probe_result(self, kind, request_id, **payload):
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
-                    f"{self.config.orchestrator_url}/api/workers/latency-result",
+                    f"{self.config.orchestrator_url}/api/workers/{kind}-result",
                     headers={"X-Worker-Token": self.config.worker_token},
-                    json={"request_id": event["request_id"], "results": results},
+                    json={"request_id": request_id, **payload},
                     timeout=5,
                 )
                 response.raise_for_status()
         except httpx.HTTPError as exc:
-            logger.warning("Could not deliver latency measurements: %s", exc)
+            logger.warning("Could not deliver %s measurements: %s", kind, exc)
 
     def _start_dataset_config_response(self, event: dict) -> None:
         job, config_path = self.current_job, self._job_config_path

@@ -35,6 +35,7 @@ from ..services.cloud.auth import User, get_optional_user
 from ..services.worker_credentials import generate_worker_token, hash_token
 from ..services.worker_latency import LatencyRequest, LatencyResult, accept_latency_result, measure_worker_latency
 from ..services.worker_run_metrics import WORKER_RUN_METRICS
+from ..services.worker_throughput import ThroughputReply, ThroughputRequest, accept_reply, measure_throughput
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,9 @@ admin_router = APIRouter(prefix="/api/admin/workers", tags=["admin-workers"])
 
 
 class WorkerStream(asyncio.Queue):
-    def __init__(self, worker_uptime_seconds: float | None):
+    def __init__(self, worker_uptime_seconds: float | None, throughput_test: bool = False):
         super().__init__()
+        self.throughput_test = throughput_test
         self.opened_at = time.monotonic()
         self.worker_uptime_at_connect = worker_uptime_seconds
 
@@ -531,6 +533,7 @@ async def worker_stream(
     dataset_config: bool = False,
     checkpoint_browsing: bool = False,
     worker_uptime_seconds: Annotated[FiniteFloat | None, Query(ge=0)] = None,
+    throughput_test: bool = False,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -555,7 +558,7 @@ async def worker_stream(
     logger.info("Worker %s connected to SSE stream", worker_id)
 
     # Create queue for this worker
-    queue = WorkerStream(worker_uptime_seconds)
+    queue = WorkerStream(worker_uptime_seconds, throughput_test)
     previous = worker_streams.get(worker_id)
     if previous is not None:
         previous.put_nowait(None)
@@ -1208,6 +1211,20 @@ async def create_worker(
         token=token,
         connection_command=_enrollment_command(http_request, token),
     )
+
+
+@admin_router.post("/throughput-test")
+async def worker_throughput_test(body: ThroughputRequest, user: Optional[User] = Depends(get_optional_user)):
+    if not user or not user.has_permission("admin.workers"):
+        raise HTTPException(403, "Permission denied: admin.workers")
+    return await measure_throughput(body)
+
+
+@router.post("/throughput-result")
+async def worker_throughput_result(body: ThroughputReply, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    worker = await validate_worker_token(x_worker_token)
+    accept_reply(worker.worker_id, body)
+    return {"success": True}
 
 
 @admin_router.post("/latency-test")

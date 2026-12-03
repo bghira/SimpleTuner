@@ -1,14 +1,15 @@
-<div x-data="workerLatencyTest()">
+{% for kind, title, icon in [('latency', 'Latency test', 'fa-network-wired'), ('throughput', 'Throughput test', 'fa-gauge-high')] %}
+<div x-data="workerNetworkTest('{{ kind }}')">
     <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog" @click="open()">
-        <i class="fas fa-network-wired me-1" aria-hidden="true"></i>Latency test
+        <i class="fas {{ icon }} me-1" aria-hidden="true"></i>{{ title }}
     </button>
     <template x-teleport="body">
-        <dialog x-ref="dialog" :class="{'picking-workers': picker}" aria-label="Worker latency test" class="worker-latency-dialog border border-secondary rounded bg-dark text-light p-3">
+        <dialog x-ref="dialog" :class="{'picking-workers': picker}" aria-label="Worker {{ kind }} test" class="worker-latency-dialog border border-secondary rounded bg-dark text-light p-3">
             <header class="d-flex justify-content-between align-items-center mb-2">
-                <h5 class="m-0">Latency test</h5>
+                <h5 class="m-0">{{ title }}</h5>
                 <button type="button" class="btn-close btn-close-white" aria-label="Close" @click="$refs.dialog.close()"></button>
             </header>
-            <p class="small text-muted">Each row sends one ping to each column. Results show round-trip time.</p>
+            <p class="small text-muted">{% if kind == 'throughput' %}Rows send to columns. Workers must be able to reach each other on temporary TCP ports. Results show receiver-measured throughput in Gbit/s.{% else %}Each row sends one ping to each column. Results show round-trip time.{% endif %}</p>
             <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
                 <div class="position-relative" @click.outside="picker = false" @keydown.escape="if (picker) { $event.preventDefault(); $event.stopPropagation(); picker = false; $refs.toggle.focus() }">
                     <button type="button" class="btn btn-sm btn-outline-secondary" x-ref="toggle" :aria-expanded="picker"
@@ -32,14 +33,28 @@
                         <span x-show="!matches.length" class="small text-muted">No matching workers</span>
                     </div>
                 </div>
+                {% if kind == 'throughput' %}
+                <label class="small">Schedule
+                    <select class="form-select form-select-sm" x-model="schedule" :disabled="running" @change="results = null">
+                        <option value="parallel">All workers together</option>
+                        <option value="sequential">Sequential pairs</option>
+                    </select>
+                </label>
+                <label class="small">Duplex
+                    <select class="form-select form-select-sm" x-model="duplex" :disabled="running" @change="results = null">
+                        <option value="half">Half duplex (send or receive)</option>
+                        <option value="full">Full duplex (send and receive)</option>
+                    </select>
+                </label>
+                {% endif %}
                 <button type="button" class="btn btn-sm btn-primary" :disabled="selected.length < 2 || running" @click="run()">
                     Run test
                 </button>
-                <span role="status" class="small" x-text="running ? 'Pinging peers…' : error || (selected.length < 2 ? 'Select at least two workers.' : '')"></span>
+                <span role="status" class="small" x-text="running ? progress : error || (selected.length < 2 ? 'Select at least two workers.' : '')"></span>
             </div>
             <div class="table-responsive" x-show="selected.length >= 2">
                 <table class="table table-sm table-dark mb-0">
-                    <caption class="visually-hidden">Directed worker-to-worker latency</caption>
+                    <caption class="visually-hidden">Directed worker-to-worker {{ kind }}</caption>
                     <thead><tr>
                         <th scope="col">From / To</th>
                         <template x-for="node in nodes" :key="node.worker_id"><th scope="col" x-text="node.name"></th></template>
@@ -59,3 +74,4 @@
         </dialog>
     </template>
 </div>
+{% endfor %}
