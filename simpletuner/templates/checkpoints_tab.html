@@ -74,6 +74,7 @@
                 </div>
                 <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
                     <button type="button"
+                            x-show="checkpointSource === 'local'"
                             class="btn btn-sm btn-primary checkpoint-inference-launch"
                             :disabled="inferenceSelection.length === 0"
                             @click="openInferenceWorkspace('setup')">
@@ -85,6 +86,7 @@
                     </button>
                     <button type="button"
                             class="btn btn-sm btn-outline-secondary"
+                            x-show="checkpointSource === 'local'"
                             title="Inference history"
                             @click="openInferenceWorkspace('history')">
                         <i class="fas fa-images"></i>
@@ -96,6 +98,7 @@
                     </button>
                     <button type="button"
                             class="btn btn-sm"
+                            x-show="checkpointSource === 'local'"
                             :class="canUpload() ? 'btn-outline-success' : 'btn-outline-secondary'"
                             :disabled="!canUpload() || checkpoints.length === 0"
                             :title="getUploadTooltip()"
@@ -168,8 +171,11 @@
                 <p class="text-muted mb-0">Loading checkpoints...</p>
             </div>
 
+            <div x-show="checkpointsError" x-cloak role="alert" class="alert alert-warning mb-0"
+                 x-text="checkpointsError"></div>
+
             <!-- Empty state -->
-            <div x-show="!loading.checkpoints && checkpoints.length === 0" class="empty-state text-center py-5">
+            <div x-show="!loading.checkpoints && !checkpointsError && checkpoints.length === 0" class="empty-state text-center py-5">
                 <i class="fas fa-box-open fa-3x text-muted mb-3"></i>
                 <h6 class="text-muted">No Checkpoints Found</h6>
                 <p class="text-muted small mb-0">Checkpoints will appear here after training runs complete.</p>
@@ -191,7 +197,7 @@
                                     <span x-text="`Step ${checkpoint.step}`"></span>
                                 </div>
                                 <div class="d-flex align-items-center gap-2">
-                                    <div class="form-check checkpoint-inference-check">
+                                    <div class="form-check checkpoint-inference-check" x-show="checkpointSource === 'local'">
                                         <input class="form-check-input"
                                                type="checkbox"
                                                :id="`inference-${checkpoint.id}`"
@@ -202,6 +208,7 @@
                                     </div>
                                     <button type="button"
                                             class="btn btn-sm"
+                                            x-show="checkpointSource === 'local'"
                                             :class="canUpload() ? 'btn-success' : 'btn-secondary'"
                                             :disabled="!canUpload() || checkpoint.uploading"
                                             :title="getUploadTooltip()"
@@ -288,7 +295,7 @@
     </div>
 
     <!-- Selected Checkpoint Details -->
-    <div x-show="selectedCheckpoint" x-cloak class="card mb-4">
+    <div x-show="selectedCheckpoint" x-cloak class="card mb-4 checkpoint-details">
         <div class="card-header">
             <h5 class="mb-1"><i class="fas fa-info-circle me-2"></i>Checkpoint Details</h5>
             <p class="text-muted mb-0">Detailed information about the selected checkpoint.</p>
@@ -397,7 +404,7 @@
                     </div>
 
                     <!-- Actions -->
-                    <div class="col-12">
+                    <div class="col-12" x-show="checkpointSource === 'local'">
                         <div class="detail-card">
                             <h6 class="mb-3">Actions</h6>
                             <div class="d-flex gap-2">
@@ -430,86 +437,13 @@
         </div>
     </div>
 
-    <section id="worker-checkpoints" class="card mb-4" aria-labelledby="worker-checkpoints-heading">
-        <div class="card-header">
-            <h5 class="mb-0" id="worker-checkpoints-heading">
-                <i class="fas fa-server me-2"></i>Remote Worker Checkpoints
-            </h5>
-        </div>
-        <div class="card-body">
-            <label for="checkpoint-worker-job" class="form-label">Remote training run</label>
-            <div class="d-flex flex-wrap gap-2 mb-2">
-                <select id="checkpoint-worker-job" class="form-select form-select-sm w-auto flex-grow-1"
-                        x-model="workerJobId"
-                        :disabled="workerJobsLoading || workerJobs.length === 0"
-                        @change="loadWorkerCheckpoints($event.target.value)">
-                    <option value="">Select a remote run</option>
-                    <template x-for="job in workerJobs" :key="job.job_id">
-                        <option :value="job.job_id" x-text="workerJobLabel(job)"></option>
-                    </template>
-                </select>
-                <button type="button" class="btn btn-sm btn-outline-primary"
-                        @click="refreshWorkerCheckpoints()" :disabled="workerJobsLoading || workerCheckpointsLoading">
-                    <i class="fas fa-sync-alt me-1"></i>Refresh
-                </button>
-            </div>
-            <p class="small text-muted mb-0">Browse the output directory on the run's lead worker (rank 0).</p>
-            <p class="small mt-2 mb-0 text-muted" role="status"
-               x-show="workerJobsLoading || workerCheckpointsLoading"
-               x-text="workerJobsLoading ? 'Loading remote runs…' : 'Loading remote checkpoints…'"></p>
-            <p class="small mt-2 mb-0 text-danger" role="alert" x-show="workerJobsError || workerCheckpointsError"
-               x-text="workerJobsError || workerCheckpointsError"></p>
-            <p class="small mt-2 mb-0 text-muted"
-               x-show="!workerJobsLoading && !workerJobsError && workerJobs.length === 0">No remote worker runs found.</p>
-            <p class="small mt-2 mb-0 text-muted"
-               x-show="workerJobId && !workerCheckpointsLoading && !workerCheckpointsError && workerCheckpoints.length === 0">
-                No checkpoints found in this run's output directory.
-            </p>
-            <div class="table-responsive mt-3" x-show="workerCheckpoints.length">
-                <table class="table table-sm align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th scope="col">Checkpoint</th>
-                            <th scope="col">Modified</th>
-                            <th scope="col">Size</th>
-                            <th scope="col">Files</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-for="checkpoint in workerCheckpoints" :key="checkpoint.name">
-                            <tr>
-                                <th scope="row">
-                                    <span x-text="checkpoint.name"></span>
-                                    <code class="small d-block fw-normal text-break" x-text="checkpoint.path"></code>
-                                </th>
-                                <td x-text="formatDateTime(checkpoint.modified_at * 1000)"></td>
-                                <td x-text="formatSize(checkpoint.size_bytes)"></td>
-                                <td>
-                                    <details x-show="checkpoint.files.length">
-                                        <summary x-text="`${checkpoint.file_count} files`"></summary>
-                                        <ul class="small mb-1">
-                                            <template x-for="filename in checkpoint.files" :key="filename">
-                                                <li x-text="filename"></li>
-                                            </template>
-                                        </ul>
-                                        <small x-show="checkpoint.file_count > checkpoint.files.length"
-                                               x-text="`Showing ${checkpoint.files.length} of ${checkpoint.file_count} files.`"></small>
-                                    </details>
-                                    <span x-show="!checkpoint.files.length">0 files</span>
-                                </td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </section>
-
     <!-- Cleanup Configuration -->
     <div class="card mb-4">
         <div class="card-header">
-            <h5 class="mb-1"><i class="fas fa-broom me-2"></i>Checkpoint Cleanup</h5>
-            <p class="text-muted mb-0">Manage checkpoint retention and cleanup old checkpoints.</p>
+            <h5 class="mb-1">
+                <i class="fas fa-broom me-2"></i><span x-text="checkpointSource === 'worker' ? 'Checkpoint Retention' : 'Checkpoint Cleanup'"></span>
+            </h5>
+            <p class="text-muted mb-0" x-show="checkpointSource === 'local'">Manage checkpoint retention and cleanup old checkpoints.</p>
         </div>
         <div class="card-body">
             <div class="row g-4">
@@ -543,7 +477,7 @@
                 </div>
 
                 <!-- Cleanup Preview -->
-                <div class="col-md-6">
+                <div class="col-md-6" x-show="checkpointSource === 'local'">
                     <div class="cleanup-card">
                         <h6 class="mb-3">Cleanup Preview</h6>
                         <div x-show="!cleanupPreview" class="text-muted small">

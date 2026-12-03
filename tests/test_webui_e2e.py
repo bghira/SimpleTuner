@@ -3186,12 +3186,19 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
         config = json.loads(env.read_text())
         config["--output_dir"] = str(local_output)
         env.write_text(json.dumps(config))
-        self.seed_defaults(output_dir=str(local_output))
+        remote_env = self.config_dir / "remote-training"
+        remote_env.mkdir()
+        (remote_env / "config.json").write_text(json.dumps(config))
+        self.seed_defaults(active_config="remote-training", output_dir=str(local_output))
 
         worker_root = self.home_path / "worker-files"
         worker_output = worker_root / "output"
-        (worker_output / "checkpoint-20").mkdir(parents=True)
-        (worker_output / "checkpoint-20" / "adapter_model.safetensors").write_bytes(b"adapter")
+        checkpoint = worker_output / "checkpoint-20"
+        (checkpoint / "assets").mkdir(parents=True)
+        (checkpoint / "adapter_model.safetensors").write_bytes(b"adapter")
+        (checkpoint / "training_state.json").write_text('{"global_step": 20}')
+        (checkpoint / "README.md").write_text("Rank zero checkpoint notes")
+        Image.new("RGB", (2, 2)).save(checkpoint / "assets" / "sample.png")
         config_dir = worker_root / "node-0"
         config_dir.mkdir()
         (config_dir / "config.json").write_text(json.dumps({"output_dir": str(worker_output)}))
@@ -3212,18 +3219,10 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     return
 
         def scenario(driver, _browser):
-            driver.get(f"{self.base_url}/web/trainer#checkpoints")
             wait = WebDriverWait(driver, 15)
-            wait.until(EC.presence_of_element_located((By.ID, "checkpoints-tab-content")))
-            self.dismiss_onboarding(driver)
-            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#checkpoints-tab-content .hero-dismiss-btn"))).click()
-            run_picker = wait.until(
-                EC.presence_of_element_located((By.CSS_SELECTOR, f"#checkpoint-worker-job option[value='{job_id}']"))
-            )
-            self.assertIn("Checkpoint Lead", run_picker.get_attribute("textContent"))
-            self.assertIn("remote-training", run_picker.get_attribute("textContent"))
-            wait.until(lambda d: "checkpoint-10" in d.find_element(By.CSS_SELECTOR, ".checkpoint-grid").text)
-
+            grid = (By.CSS_SELECTOR, "#checkpoints-tab-content .checkpoint-grid")
+            card = (By.CSS_SELECTOR, "#checkpoints-tab-content .checkpoint-card")
+            refresh = (By.CSS_SELECTOR, "#checkpoints-tab-content button.btn-outline-primary")
             params = {"worker_id": worker_id, "checkpoint_browsing": "true"}
             headers = {"X-Worker-Token": token}
             with (
@@ -3235,24 +3234,44 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
             ):
                 stream.raise_for_status()
                 server = executor.submit(serve, stream)
-                Select(driver.find_element(By.ID, "checkpoint-worker-job")).select_by_value(job_id)
-                rows = (By.CSS_SELECTOR, "#worker-checkpoints tbody")
-                wait.until(lambda d: "checkpoint-20" in d.find_element(*rows).text)
-                driver.find_element(By.CSS_SELECTOR, "#worker-checkpoints summary").click()
-                self.assertIn("adapter_model.safetensors", driver.find_element(*rows).text)
-                self.assertNotIn("checkpoint-10", driver.find_element(*rows).text)
+                driver.get(f"{self.base_url}/web/trainer#checkpoints")
+                wait.until(EC.presence_of_element_located((By.ID, "checkpoints-tab-content")))
+                self.dismiss_onboarding(driver)
+                wait.until(
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, "#checkpoints-tab-content .hero-dismiss-btn"))
+                ).click()
+                remote_card = wait.until(EC.element_to_be_clickable(card))
+                wait.until(EC.text_to_be_present_in_element(grid, "Step 20"))
+                self.assertNotIn("Step 10", driver.find_element(*grid).text)
+                self.assertEqual(driver.find_elements(By.ID, "worker-checkpoints"), [])
+                self.assertIn("VALID", remote_card.text.upper())
+                image = remote_card.find_element(By.CSS_SELECTOR, ".checkpoint-preview-image img")
+                self.assertTrue(image.get_dom_attribute("src").startswith("data:image/png;base64,"))
+                remote_card.find_element(By.CSS_SELECTOR, ".checkpoint-title").click()
+                details = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".checkpoint-details")))
+                self.assertIn("adapter_model.safetensors", details.text)
+                notes = details.find_element(By.CSS_SELECTOR, "#checkpointNotesCollapse .readme-content")
+                self.assertIn("Rank zero checkpoint notes", notes.get_property("textContent"))
+                self.assertFalse(driver.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch").is_displayed())
 
                 (worker_output / "checkpoint-40").mkdir()
-                refresh = (By.CSS_SELECTOR, "#worker-checkpoints button")
-                wait.until(EC.element_to_be_clickable(refresh)).click()
-                wait.until(lambda d: "checkpoint-40" in d.find_element(*rows).text)
+                refresh_button = wait.until(EC.element_to_be_clickable(refresh))
+                driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", refresh_button)
+                refresh_button.click()
+                wait.until(EC.text_to_be_present_in_element(grid, "Step 40"))
                 server.result(timeout=5)
                 self.assertTrue(all(call.args == (job_id, 0) for call in job_directory.call_args_list))
 
             wait.until(EC.element_to_be_clickable(refresh)).click()
-            alert = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#worker-checkpoints [role='alert']")))
-            self.assertIn("disconnected", alert.text)
-            self.assertIn("checkpoint-10", driver.find_element(By.CSS_SELECTOR, ".checkpoint-grid").text)
+            alert = (By.CSS_SELECTOR, "#checkpoints-tab-content .alert-warning[role='alert']")
+            wait.until(EC.text_to_be_present_in_element(alert, "disconnected"))
+            self.assertFalse(driver.find_element(*grid).is_displayed())
+
+            driver.execute_async_script(
+                "const done = arguments[0]; Alpine.store('trainer').switchEnvironment('default').then(done);"
+            )
+            wait.until(EC.text_to_be_present_in_element(grid, "Step 10"))
+            self.assertTrue(driver.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch").is_displayed())
 
         self.for_each_browser("remote-worker-checkpoints", scenario)
 

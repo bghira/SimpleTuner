@@ -411,6 +411,7 @@ class WorkerAgent:
     def _read_job_checkpoints(config_path: Path) -> list[dict]:
         from simpletuner.helpers.configuration.json_file import normalize_args
         from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
+        from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CheckpointsService
         from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
 
         config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -423,6 +424,7 @@ class WorkerAgent:
         if not output_dir:
             raise ValueError("The training output directory is empty")
         manager = CheckpointManager(str(Path(output_dir).resolve()))
+        previews = CheckpointsService(preview_byte_budget=8 * 1024 * 1024)
         checkpoints = []
         for checkpoint in manager.list_checkpoints(include_metadata=False):
             path = Path(checkpoint["path"])
@@ -448,9 +450,8 @@ class WorkerAgent:
                         size += entry.st_size
                         if len(files) < 25:
                             files.append(file.relative_to(path).as_posix())
-            checkpoints.append(
-                {**checkpoint, "modified_at": info.st_mtime, "size_bytes": size, "files": files, "file_count": file_count}
-            )
+            checkpoint.update(modified_at=info.st_mtime, size_bytes=size, files=files, file_count=file_count)
+            checkpoints.append(previews.build_checkpoint_preview(str(config_path), manager, checkpoint))
         return checkpoints
 
     async def _send_job_checkpoints(self, event: dict) -> None:

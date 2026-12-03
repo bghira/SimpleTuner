@@ -9,7 +9,6 @@ from .checkpoints_service import CheckpointsServiceError
 from .cloud.auth.models import User
 from .cloud.base import UnifiedJob
 from .cloud.storage.job_repository import get_job_repository
-from .worker_repository import get_worker_repository
 
 _REQUEST_TIMEOUT = 10
 _pending: dict[UUID, tuple[tuple[str, str, str | None], asyncio.Future]] = {}
@@ -22,14 +21,10 @@ def lead_checkpoint_worker(job: UnifiedJob) -> str | None:
     return None
 
 
-async def list_worker_checkpoint_jobs(user: User) -> list[dict]:
+async def get_checkpoint_worker_job(environment: str, user: User) -> UnifiedJob | None:
     user_id = None if user.has_permission("job.view.all") else user.id
-    jobs = await get_job_repository().list_worker_checkpoint_jobs(user_id)
-    workers = await get_worker_repository().list_workers(limit=-1)
-    names = {worker.worker_id: worker.name for worker in workers}
-    for job in jobs:
-        job["worker_name"] = names.get(job["worker_id"], job["worker_id"])
-    return jobs
+    job = await get_job_repository().get_checkpoint_source_job(environment, user_id)
+    return job if job and lead_checkpoint_worker(job) else None
 
 
 def complete_checkpoint_request(job: UnifiedJob, worker_id: str, request_id: UUID, checkpoints: list[dict] | None) -> bool:
@@ -43,15 +38,10 @@ def complete_checkpoint_request(job: UnifiedJob, worker_id: str, request_id: UUI
     return True
 
 
-async def get_worker_checkpoints(job_id: str, user: User) -> list[dict]:
+async def get_worker_checkpoints(job: UnifiedJob) -> list[dict]:
     from ..routes.workers import checkpoint_browsing_workers, is_worker_connected, push_to_worker
 
-    job = await get_job_repository().get(job_id)
-    if job is None or (job.user_id != user.id and not user.has_permission("job.view.all")):
-        raise CheckpointsServiceError("Worker training run not found.", 404)
-    worker_id = lead_checkpoint_worker(job)
-    if not worker_id:
-        raise CheckpointsServiceError("Worker training run not found.", 404)
+    worker_id = job.metadata["worker_id"]
     if not is_worker_connected(worker_id):
         raise CheckpointsServiceError("The lead worker is disconnected.", 409)
     if worker_id not in checkpoint_browsing_workers:
@@ -65,7 +55,7 @@ async def get_worker_checkpoints(job_id: str, user: User) -> list[dict]:
             worker_id,
             {
                 "type": "job_checkpoints",
-                "job_id": job_id,
+                "job_id": job.job_id,
                 "request_id": str(request_id),
                 "distributed": bool(job.metadata.get("worker_ids")),
             },

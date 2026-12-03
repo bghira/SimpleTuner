@@ -95,7 +95,7 @@ class CheckpointCleanupTestCase(unittest.TestCase):
         (checkpoint_path / "README.md").write_text(readme_content, encoding="utf-8")
 
         checkpoint_info = {"name": checkpoint_name, "path": str(checkpoint_path)}
-        preview = self.service._build_checkpoint_preview("env", self.manager, checkpoint_info)
+        preview = self.service.build_checkpoint_preview("env", self.manager, checkpoint_info)
 
         readme = preview.get("readme") or {}
         self.assertIsInstance(readme, dict)

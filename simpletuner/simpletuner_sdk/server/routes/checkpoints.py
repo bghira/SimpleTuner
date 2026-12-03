@@ -113,7 +113,7 @@ def _call_service(func, *args, **kwargs):
 async def list_checkpoints(
     environment: str = Query(..., description="Environment ID (config name)"),
     sort_by: str = Query("step-desc", description="Sort order: step-desc, step-asc, size-desc"),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
     List all checkpoints for an environment.
@@ -132,24 +132,26 @@ async def list_checkpoints(
             detail=f"Invalid sort_by value. Must be one of: {', '.join(valid_sort_options)}",
         )
 
-    return _call_service(CHECKPOINTS_SERVICE.list_checkpoints, environment, sort_by)
+    from ..services.worker_checkpoint_service import get_checkpoint_worker_job, get_worker_checkpoints
 
-
-@router.get("/worker-jobs")
-async def list_worker_jobs(user: User = Depends(get_current_user)) -> dict:
-    from ..services.worker_checkpoint_service import list_worker_checkpoint_jobs
-
-    return {"jobs": await list_worker_checkpoint_jobs(user)}
-
-
-@router.get("/worker-jobs/{job_id}")
-async def list_worker_checkpoints(job_id: str, user: User = Depends(get_current_user)) -> dict:
-    from ..services.worker_checkpoint_service import get_worker_checkpoints
+    job = await get_checkpoint_worker_job(environment, user)
+    if job is None:
+        return _call_service(CHECKPOINTS_SERVICE.list_checkpoints, environment, sort_by)
 
     try:
-        return {"checkpoints": await get_worker_checkpoints(job_id, user)}
+        checkpoints = await get_worker_checkpoints(job)
     except CheckpointsServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    field = "size_bytes" if sort_by == "size-desc" else "step"
+    checkpoints.sort(key=lambda checkpoint: checkpoint[field], reverse=sort_by != "step-asc")
+    return {
+        "environment": environment,
+        "checkpoints": checkpoints,
+        "count": len(checkpoints),
+        "sort_by": sort_by,
+        "source": "worker",
+    }
 
 
 @router.get("/inference/prompt-sources")

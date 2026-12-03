@@ -18,14 +18,8 @@ if (!window.checkpointsManager) {
 
             // State
             checkpoints: [],
-            workerJobs: [],
-            workerJobId: '',
-            workerCheckpoints: [],
-            workerJobsLoading: false,
-            workerCheckpointsLoading: false,
-            workerJobsError: null,
-            workerCheckpointsError: null,
-            workerCheckpointRequest: 0,
+            checkpointSource: null,
+            checkpointsError: null,
             selectedCheckpoint: null,
             environment: null,
             sortBy: 'step-desc',
@@ -130,7 +124,6 @@ if (!window.checkpointsManager) {
 
                 // Load hint state first (non-blocking)
                 this.loadHints();
-                this.loadWorkerJobs();
 
                 try {
                     await this.ensureEnvironment();
@@ -267,90 +260,47 @@ if (!window.checkpointsManager) {
 
             // Data Loading
             async loadCheckpoints() {
+                if (this.loading.checkpoints) return;
                 this.loading.checkpoints = true;
+                this.checkpointsError = null;
                 try {
                     const environment = await this.ensureEnvironment();
-                    const response = await fetch(`/api/checkpoints?environment=${encodeURIComponent(environment)}&sort_by=${this.sortBy}`);
+                    const response = await ApiClient.fetch(`/api/checkpoints?environment=${encodeURIComponent(environment)}`);
+                    const data = await response.json();
                     if (!response.ok) {
-                        throw new Error('Failed to load checkpoints');
+                        throw new Error(data.detail || 'Failed to load checkpoints');
                     }
 
-                    const data = await response.json();
+                    const source = data.source || 'local';
+                    const selectedId = source === this.checkpointSource ? this.selectedCheckpoint?.id : null;
+                    if (source !== this.checkpointSource) {
+                        this.inferenceSelection = [];
+                        this.cleanupPreview = null;
+                        this.validationResult = null;
+                    }
+                    this.checkpointSource = source;
                     const checkpoints = Array.isArray(data.checkpoints) ? data.checkpoints : [];
                     this.checkpoints = checkpoints.map((cp, idx) => this.normalizeCheckpoint(cp, idx));
+                    this.selectedCheckpoint = this.checkpoints.find(cp => cp.id === selectedId) || null;
                     const availableNames = new Set(this.checkpoints.map(cp => cp.name));
                     this.inferenceSelection = this.inferenceSelection.filter(name => availableNames.has(name));
                     this.sortCheckpoints();
 
-                    // Calculate common aspect ratio from existing validation images
                     this.$nextTick(() => {
                         this.updatePlaceholderAspectRatios();
                     });
                 } catch (error) {
                     console.error('Failed to load checkpoints:', error);
-                    if (window.showToast) {
-                        window.showToast('Failed to load checkpoints', 'error');
-                    }
+                    this.checkpointsError = error.message;
+                    this.checkpointSource = null;
                     this.checkpoints = [];
+                    this.selectedCheckpoint = null;
+                    this.inferenceSelection = [];
+                    this.cleanupPreview = null;
+                    this.validationResult = null;
                 } finally {
                     this.loading.checkpoints = false;
                 }
-            },
-
-            async loadWorkerJobs() {
-                this.workerJobsLoading = true;
-                this.workerJobsError = null;
-                try {
-                    const response = await ApiClient.fetch('/api/checkpoints/worker-jobs');
-                    if (!response.ok) {
-                        throw new Error('Could not load remote worker runs.');
-                    }
-                    const data = await response.json();
-                    this.workerJobs = data.jobs;
-                } catch (error) {
-                    this.workerJobsError = error.message;
-                } finally {
-                    this.workerJobsLoading = false;
-                }
-            },
-
-            async loadWorkerCheckpoints(jobId) {
-                const request = ++this.workerCheckpointRequest;
-                this.workerJobId = jobId;
-                this.workerCheckpoints = [];
-                this.workerCheckpointsError = null;
-                this.workerCheckpointsLoading = Boolean(jobId);
-                if (!jobId) return;
-
-                try {
-                    const response = await ApiClient.fetch(`/api/checkpoints/worker-jobs/${encodeURIComponent(jobId)}`);
-                    const data = await response.json();
-                    if (!response.ok) {
-                        throw new Error(data.detail || 'Could not load worker checkpoints.');
-                    }
-                    if (request === this.workerCheckpointRequest) {
-                        this.workerCheckpoints = data.checkpoints;
-                    }
-                } catch (error) {
-                    if (request === this.workerCheckpointRequest) {
-                        this.workerCheckpointsError = error.message;
-                    }
-                } finally {
-                    if (request === this.workerCheckpointRequest) {
-                        this.workerCheckpointsLoading = false;
-                    }
-                }
-            },
-
-            async refreshWorkerCheckpoints() {
-                await this.loadWorkerJobs();
-                const selected = this.workerJobs.some(job => job.job_id === this.workerJobId);
-                await this.loadWorkerCheckpoints(selected ? this.workerJobId : '');
-            },
-
-            workerJobLabel(job) {
-                const date = this.formatDateTime(job.started_at || job.created_at);
-                return `${job.config_name || job.job_id} · ${job.worker_name} · ${date} · ${job.status}`;
             },
 
             async loadRetentionConfig() {
