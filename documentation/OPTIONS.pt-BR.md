@@ -772,6 +772,10 @@ Isso e util para ferramentas de monitoramento que recebem webhooks de varios tre
   - `uniform` usa os pesos `probability` dos datasets ativos. Com pesos iguais, cada dataset tem a mesma chance por sorteio.
   - `auto-weighting` (padrão) multiplica `probability` pelo número de lotes de treino do dataset. Com `probability` igual, o dobro de lotes dá o dobro de peso. `disable_after_epoch_step` pode reduzir esse peso durante a época.
 
+### `--native_pass_seed_stride`
+
+Na amostragem nativa do Webshart com mistura `round-robin`, cada nova passagem por um conjunto de dados mais curto soma este inteiro positivo à semente de amostragem, módulo 2⁶⁴. O padrão é `1`. A primeira passagem usa a semente original. Mantenha o mesmo incremento ao retomar. Um `webshart.shuffle_seed` explícito continua determinando a ordem dos shards de forma independente.
+
 ### `--vae_enable_tiling`
 
 Use `--vae_enable_tiling=true` para ativar o processamento em blocos do VAE desde o início. Mesmo com a opção false, um VAE CUDA compatível ativa blocos automaticamente após falta de memória durante a codificação ou decodificação e repete essa chamada uma vez. Os blocos permanecem ativos nas chamadas seguintes. Se já estiverem ativos, não forem suportados ou a nova tentativa falhar, o erro é propagado. Outros erros e falta de memória fora do CUDA não são repetidos.

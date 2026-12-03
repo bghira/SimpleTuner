@@ -824,6 +824,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
                             self.assertEqual(list(iter(resumed.next_batch, None)), rest)
                         self.assertEqual(len([first, *rest]), 3 if policy == "shard_local" else (4, 2)[rank])
                     self.assertFalse(metadata.membership_path.exists())
+
     def test_aligned_reference_uses_target_window_without_publishing_membership(self):
         from accelerate import Accelerator
 
@@ -2956,9 +2957,11 @@ class TestWebshartParquetBackend(unittest.TestCase):
         self._assert_prefetched_mixer_resume(round_robin=False)
 
     def test_round_robin_repeats_native_and_local_auxiliaries_and_restores_consumed_phase(self):
-        self._assert_prefetched_mixer_resume(round_robin=True)
+        for stride in (1, 1_000_003):
+            with self.subTest(stride=stride):
+                self._assert_prefetched_mixer_resume(round_robin=True, stride=stride)
 
-    def _assert_prefetched_mixer_resume(self, round_robin):
+    def _assert_prefetched_mixer_resume(self, round_robin, stride=1):
         from accelerate import PartialState
         from torch.utils.data import DataLoader
 
@@ -2992,8 +2995,9 @@ class TestWebshartParquetBackend(unittest.TestCase):
             disable_bucket_pruning=False,
             gradient_accumulation_steps=1,
             max_train_steps=0,
-            seed=9,
+            seed=9 if stride == 1 else (1 << 64) - 1,
             data_backend_sampling="round-robin" if round_robin else "uniform",
+            native_pass_seed_stride=stride,
             print_sampler_statistics=False,
         )
 
@@ -3100,6 +3104,15 @@ class TestWebshartParquetBackend(unittest.TestCase):
             )
             for batch in consumed:
                 original[batch["data_backend_id"]].acknowledge_batch(batch["dataset_continuation"])
+            if round_robin:
+                repeated = [
+                    batch["dataset_continuation"] for batch in consumed if batch["data_backend_id"] == self.backend.id
+                ]
+                self.assertGreater(repeated[-1]["mixing_pass"], 0)
+                for state in repeated:
+                    self.assertEqual(state["layout"]["seed"], (args.seed + state.get("mixing_pass", 0) * stride) % (1 << 64))
+                    self.assertEqual(state["layout"].get("pass_seed_stride", 1), stride)
+                    self.assertEqual("pass_seed_stride" in state["layout"], stride != 1)
             checkpoint = str(self.root / "mixed-train-state.json")
             for dataset in original.values():
                 dataset.save_checkpoint(checkpoint)
@@ -3115,6 +3128,10 @@ class TestWebshartParquetBackend(unittest.TestCase):
             resumed = make_runtimes()
             for dataset in resumed.values():
                 dataset.restore_checkpoint(checkpoint)
+            if round_robin:
+                with patch.object(args, "native_pass_seed_stride", stride + 1):
+                    with self.assertRaisesRegex(ValueError, "unchanged"):
+                        make_runtimes()[self.backend.id].restore_checkpoint(checkpoint)
             replay = fetch(resumed, saved=consumed[-1]["dataset_mixer_state"])
             self.assertEqual([replay.next_response(step) for step in remaining], expected)
 
