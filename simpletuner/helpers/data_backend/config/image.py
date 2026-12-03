@@ -203,6 +203,7 @@ class ImageBackendConfig(BaseBackendConfig):
             if "filter_func" in backend_dict:
                 config.config["filter_func"] = backend_dict["filter_func"]
             validators.validate_webshart_sampling_policy(backend_dict.get("webshart"))
+            validators.validate_webshart_window_shards(backend_dict.get("webshart"))
             validators.validate_webshart_sampling_order(backend_dict.get("webshart"))
             validators.validate_webshart_shuffle_seed(backend_dict.get("webshart"))
             webshart_block = backend_dict.get("webshart") or {}
@@ -618,6 +619,7 @@ class ImageBackendConfig(BaseBackendConfig):
                 "columns",
                 "sampling_policy",
                 "sampling_order",
+                "window_shards",
                 "shuffle_seed",
                 "repacked_cache_gb",
             ):

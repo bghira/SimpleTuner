@@ -154,6 +154,19 @@ def validate_webshart_sampling_policy(webshart) -> None:
         raise ValueError("webshart.sampling_policy must be global, shard_local or rank_shard_local.")
 
 
+def validate_webshart_window_shards(webshart) -> None:
+    if not isinstance(webshart, dict) or webshart.get("window_shards") is None:
+        return
+    width = webshart["window_shards"]
+    if type(width) is not int or not 1 <= width <= 2**53 - 1:
+        raise ValueError("webshart.window_shards must be a positive, JSON-safe integer.")
+    policy = webshart.get("sampling_policy")
+    if policy not in ("shard_local", "rank_shard_local"):
+        raise ValueError("webshart.window_shards requires shard-local sampling.")
+    if width != 1 and (policy == "rank_shard_local" or webshart.get("shuffle_seed") is not None):
+        raise ValueError("Rank-owned or explicitly seeded shard sampling requires webshart.window_shards=1.")
+
+
 def validate_webshart_sampling_order(webshart) -> None:
     if not isinstance(webshart, dict) or webshart.get("sampling_order") is None:
         return

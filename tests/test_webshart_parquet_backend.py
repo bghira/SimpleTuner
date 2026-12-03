@@ -824,6 +824,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
                             self.assertEqual(list(iter(resumed.next_batch, None)), rest)
                         self.assertEqual(len([first, *rest]), 3 if policy == "shard_local" else (4, 2)[rank])
                     self.assertFalse(metadata.membership_path.exists())
+
     def test_aligned_reference_uses_target_window_without_publishing_membership(self):
         from accelerate import Accelerator
 
@@ -914,6 +915,60 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 self.assertEqual(conditioning.image_path(), edit["image_path"])
                 self.assertEqual(conditioning.image.size, edit["decoded_training_image"].size)
             self.assertFalse(runtime.metadata_backend.membership_path.exists())
+
+    def test_configured_window_width_preserves_carry_and_guards_resume(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.metadata.preparation import TrainingPreparation
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        for index in range(7):
+            pq.write_table(pa.Table.from_pylist([self.rows[0]]), self.source / f"sample-{index}.parquet")
+        self._publish_capture_manifest()
+        args = _CacheArgsNamespace(dict(output_dir=str(self.root), seed=19, max_train_steps=10))
+        accel = _CacheAcceleratorStub(device="cpu")
+        online = TrainingPreparation(online_text=True, ondemand_latents=True, requires_complete_view=False)
+        settings = dict(format="parquet", manifest="capture.json", sampling_policy="shard_local")
+        config = dict(
+            id="width",
+            type="webshart",
+            source=str(self.source),
+            webshart=settings,
+            resolution=64,
+            resolution_type="pixel",
+            caption_strategy="webshart",
+            crop=False,
+        )
+        for published in (False, True):
+            states = {}
+            for width in (None, 1, 4, 32):
+                cfg = {**config, "webshart": {**settings, **({"window_shards": width} if width else {})}}
+                with (
+                    self.subTest(width=width, published=published),
+                    closing(DatasetRuntime.from_config(cfg, args, accel)) as runtime,
+                ):
+                    meta = runtime.metadata_backend
+                    self.assertEqual(meta.window_shards, width or 4)
+                    if published:
+                        runtime.prepare_view()
+                    else:
+                        self.assertTrue(runtime.prepare_for_training(online))
+                    spec = meta.epoch_spec(1, 3, occurrence_revision=runtime.occurrence_revision(args))
+                    with closing(runtime.open_epoch(spec)) as cursor:
+                        cursor.next_batch()
+                        state = cursor.state_dict()
+                        expected = cursor.next_batch()
+                    with closing(runtime.open_epoch(spec)) as resumed:
+                        resumed.load_state_dict(state)
+                        self.assertEqual(resumed.next_batch(), expected)
+                        if width == 4:
+                            resumed.load_state_dict(states[None])
+                            self.assertEqual(resumed.next_batch(), expected)
+                        elif width is not None:
+                            with self.assertRaisesRegex(ValueError, "width|unchanged"):
+                                resumed.load_state_dict(states[None])
+                    states[width] = dict(state)
+                    if width is None:
+                        states[width].pop("window_shards", None)  # Pre-option checkpoint.
 
     def test_online_training_opens_one_shard_window_and_resumes_the_consumed_batch(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime

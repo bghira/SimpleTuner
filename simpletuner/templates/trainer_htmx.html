@@ -3278,6 +3278,9 @@ function trainerComponent() {
                     } else {
                         delete webshart.shuffle_seed;
                     }
+                    if (samplingPolicy !== 'shard_local' || webshart.shuffle_seed != null || webshart.window_shards == null || webshart.window_shards === '') {
+                        delete webshart.window_shards;
+                    }
                     for (const key of ['revision', 'metadata_revision']) {
                         const value = this._coerceString(options[key]);
                         if (format === 'parquet' && value) webshart[key] = value;
