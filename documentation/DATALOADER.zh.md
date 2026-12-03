@@ -1462,6 +1462,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - 在数据集顶层的 `filter_func` 中设置一个或两个上限，例如 `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`。Webshart 在准备分桶时从索引读取 `white_fraction` 和 `black_fraction`，取值范围为 0 到 1。只有每个设置了上限的测量值都存在且小于或等于对应上限时，才会保留图像。未测量或无效的值仅在该项设置了上限时导致图像被跳过。省略两个上限可保留未经扫描的图像。
 - Webshart Parquet 的 `filter_func` 也支持 `caption_exclude_substrings` 和 `max_p_watermark`。前者会排除任一描述包含指定短语的行，不区分大小写。后者仅适用于提供数值列 `p_watermark` 的数据源，缺失或无效的分数会被排除。缓存文本时在准备阶段过滤；按分片在线训练时在打开各分片窗口时过滤。 `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - 在 `shard_local` 模式下设置 `webshart.shuffle_seed` 后，各数据并行进程按独立顺序访问分片，并从每个分桶中读取互不重叠的行。分片内行数少于进程数的桶会被跳过。预取在各进程的缓存子目录中遵循同一顺序。
+- `webshart.window_shards` 指定按宽高比分桶时每个窗口包含多少个相邻分片。`shard_local` 的默认值为 4。增大窗口可以填满更多桶，但需要预先读取更多元数据。使用 `rank_shard_local` 或显式设置 `webshart.shuffle_seed` 时，窗口宽度必须为 1。恢复训练时请保持实际宽度一致。
 - 尚无预建索引的 TAR 和 Parquet 图像数据集可在打开每个分片窗口时建立宽高比分桶。使用 `shard_local` 或 `rank_shard_local`，以 `uniform` 或 `round-robin` 混合数据集，并按需编码文本和潜变量（像素空间模型无需潜变量）。未满的桶会保留到下一窗口。自动加权、离线缓存准备和基于数据集的验证需要索引。
 - Parquet 编辑数据集可以从目标图像所在的物理行读取一张 `reference_strict` 条件图像。两项配置须使用相同的数据源、元数据、子目录、清单和固定版本。在目标条目上启用 `delete_problematic_images`，两项均按需编码文本和潜变量。错误扫描等需要完整视图的功能使用索引。
 - 如果分片目录提供物理行数，严格按轮次训练（包括同时设置 `max_train_steps=0` 和 `num_train_epochs`）也可以逐窗口准备数据。物理行数决定学习率调度和进度显示所用的上限。筛选和未满的宽高比分桶可能缩短每一轮。按分片采样会丢弃不完整的批次，所有可用批次耗尽后该轮结束。

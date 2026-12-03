@@ -31,6 +31,11 @@
             <option value="sequential">Sequential</option>
             <option value="shuffled">Shuffled</option>
         </select>
+        <label class="form-label small mt-2" x-show="{{ storage_dataset }}.webshart.sampling_policy === 'shard_local' && {{ storage_dataset }}.webshart.shuffle_seed == null">
+            Shards per sampling window
+            <input type="number" min="1" max="9007199254740991" step="1" placeholder="4" class="form-control form-control-sm webshart-window-shards"
+                   x-model.number="{{ storage_dataset }}.webshart.window_shards" @input="touchConnectionField({{ storage_dataset }})">
+        </label>
         <label class="form-label small mt-2">Shard shuffle seed</label>
         <input type="number" min="0" max="9007199254740991" step="1" class="form-control form-control-sm webshart-shuffle-seed"
                x-model.number="{{ storage_dataset }}.webshart.shuffle_seed" @input="touchConnectionField({{ storage_dataset }})">

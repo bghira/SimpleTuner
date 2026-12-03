@@ -39,6 +39,7 @@ from simpletuner.helpers.metadata.backends.webshart_epoch import (
     ShardLocalBatches,
     WebshartEpoch,
     WindowedWebshartEpoch,
+    default_window_shards,
     rank_owned_batches,
     seeded_published_batches,
 )
@@ -116,7 +117,6 @@ class _TrainingWindow(NamedTuple):
 class WebshartMetadataBackend(MetadataBackend):
     native_policy = None
     epoch_recrop_version = 1
-    window_shards = 4
     maximum_canvas_size = None
     on_demand_pair_id: str | None = None
     collect_exclusions = collect_exclusions
@@ -203,9 +203,11 @@ class WebshartMetadataBackend(MetadataBackend):
 
         self._geometry_digest = None
         self.maximum_canvas_size = maximum_canvas_size
-        self.native_policy = (self.dataset_config.get("webshart") or {}).get("sampling_policy")
-        if self.native_policy == "rank_shard_local" or data_backend.shuffle_seed is not None:
-            self.window_shards = 1
+        settings = self.dataset_config.get("webshart") or {}
+        self.native_policy = settings.get("sampling_policy")
+        self.window_shards = settings.get("window_shards") or default_window_shards(
+            self.native_policy, data_backend.shuffle_seed
+        )
         self._artifact_models = {}
         self._snapshot = None
         self._accepted_geometry = None

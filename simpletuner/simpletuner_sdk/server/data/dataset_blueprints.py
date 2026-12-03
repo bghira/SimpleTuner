@@ -940,6 +940,15 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     ],
                 },
                 {
+                    "id": "webshart.window_shards",
+                    "label": "shards per sampling window",
+                    "description": "Shard-local sampling groups four shards by default. Rank-owned or explicitly seeded traversal uses one.",
+                    "type": "number",
+                    "min": 1,
+                    "step": 1,
+                    "advanced": True,
+                },
+                {
                     "id": "webshart.sampling_order",
                     "label": "training sample order",
                     "description": "Shard-local sampling defaults to sequential order.",

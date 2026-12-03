@@ -367,10 +367,11 @@ class DatasetRuntime:
 
         dataset_config = self.config
         webshart = dataset_config.get("webshart")
-        if self.uses_native_schedule and webshart is not None and "sampling_order" in webshart:
-            # The native checkpoint layout identifies sampling order separately.
+        if self.uses_native_schedule and webshart and ("sampling_order" in webshart or "window_shards" in webshart):
+            # The native cursor checks the sampling order and effective window width.
             webshart = dict(webshart)
-            webshart.pop("sampling_order")
+            webshart.pop("sampling_order", None)
+            webshart.pop("window_shards", None)
             dataset_config = {**dataset_config, "webshart": webshart}
         inputs = {
             "dataset": occurrence_config(dataset_config),

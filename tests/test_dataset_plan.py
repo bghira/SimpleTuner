@@ -308,6 +308,33 @@ class DatasetSchedulingValidationTest(unittest.TestCase):
                     config = ImageBackendConfig.from_dict(dataset, {}).to_dict()["config"]
                     self.assertEqual(config["webshart"]["sampling_order"], order)
 
+    def test_webshart_window_width_validation_and_round_trip(self):
+        from simpletuner.helpers.data_backend.config.image import ImageBackendConfig
+
+        for width, policy, seed, valid in (
+            (32, "shard_local", None, True),
+            (1, "rank_shard_local", None, True),
+            (1, "shard_local", 0, True),
+            (4, "rank_shard_local", None, False),
+            (4, "shard_local", 0, False),
+            (1, "global", None, False),
+            (0, "shard_local", None, False),
+            (2.5, "shard_local", None, False),
+            (True, "shard_local", None, False),
+        ):
+            with self.subTest(width=width, policy=policy, seed=seed):
+                options = dict(sampling_policy=policy, window_shards=width, shuffle_seed=seed)
+                dataset = dict(id="images", type="webshart", source="dataset", webshart=options)
+                errors = self._collect_by_field(compute_validations([dataset]), "images.webshart.window_shards")
+                if valid:
+                    self.assertEqual(errors, [])
+                    result = ImageBackendConfig.from_dict(dataset, {}).to_dict()
+                    self.assertEqual(result["config"]["webshart"]["window_shards"], width)
+                else:
+                    with self.assertRaises(ValueError) as failure:
+                        ImageBackendConfig.from_dict(dataset, {})
+                    self.assertEqual([error.message for error in errors], [str(failure.exception)])
+
     def test_webshart_shuffle_seed_round_trips_and_validates(self):
         from simpletuner.helpers.data_backend.config.image import ImageBackendConfig
 

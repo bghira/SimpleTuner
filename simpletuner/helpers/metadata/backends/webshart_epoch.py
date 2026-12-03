@@ -18,6 +18,10 @@ from .webshart_membership import IndexedMembership, MembershipPages, shard_runs_
 from .webshart_prefill import BatchShardSchedule
 
 
+def default_window_shards(policy, shuffle_seed):
+    return 1 if policy == "rank_shard_local" or shuffle_seed is not None else 4
+
+
 @dataclass(frozen=True)
 class EpochSpec:
     dataset_id: str
@@ -768,7 +772,7 @@ class ShardLocalBatches:
         return self._last_emitted or self._checkpoint()
 
     def _checkpoint(self):
-        return dict(
+        state = dict(
             version=self.version,
             source=self.source,
             view=self.view,
@@ -780,9 +784,16 @@ class ShardLocalBatches:
             incoming=self.incoming,
             pins=self.incoming_pins,
         )
+        if isinstance(self.open_partition, PublishedShardWindows):
+            state["window_shards"] = self.window_shards
+        return state
 
     def load_state_dict(self, state):
         expected = self.state_dict()
+        if "window_shards" in expected:
+            previous = state.get("window_shards", default_window_shards(self.spec.policy, self.spec.shuffle_seed))
+            if previous != self.window_shards:
+                raise ValueError("Webshart resume requires the same shard window width.")
         if any(state.get(k) != expected[k] for k in ("version", "source", "view", "layout")):
             raise ValueError("Webshart resume requires unchanged source, accepted view, sampling policy and layout.")
         pos, slot, batch = (state[k] for k in ("position", "window", "batch_in_window"))
