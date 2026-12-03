@@ -249,6 +249,81 @@ class ConfigureWorkerTestCase(WebUITestCase):
         self.for_each_browser("configure_worker", scenario)
 
 
+class RemoveWorkerTestCase(_TrainingWorkerFixture, WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_review_and_confirm_worker_removal(self):
+        from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+
+        url = f"{self.base_url}/api/admin/workers"
+        self.seed_defaults()
+        state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
+        state.raise_for_status()
+        steps = {step["id"]: {"completed_version": step["version"]} for step in state.json()["onboarding"]["steps"]}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+        idle_name = "Unassigned removal test worker"
+        busy_name = "Assigned removal test worker"
+        result = requests.post(url, json={"name": idle_name}, timeout=10)
+        result.raise_for_status()
+        idle_id = result.json()["worker_id"]
+        self.addCleanup(requests.delete, f"{url}/{idle_id}", timeout=10)
+        job_id = "active-removal-test-job"
+        self.register_job(job_id, busy_name, "H200", config_name="default")
+        busy_id = f"worker-{job_id}"
+        self.addCleanup(requests.delete, f"{url}/{busy_id}", params={"force": "true"}, timeout=10)
+        ConfigStore(config_dir=self.config_dir).save_worker_defaults("default", [busy_id])
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            locator = (By.CSS_SELECTOR, '#workers-tab-content dialog[aria-label="Remove Worker"]')
+
+            def open_removal(name):
+                button = wait.until(
+                    EC.element_to_be_clickable((By.XPATH, f"//tr[td/div[text()='{name}']]//button[@title='Remove worker']"))
+                )
+                button.click()
+                return wait.until(EC.visibility_of_element_located(locator))
+
+            def remove_button(dialog):
+                return dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]')
+
+            dialog = open_removal(idle_name)
+            checkbox = wait.until(EC.visibility_of_element_located((By.NAME, "worker_removal_acknowledged")))
+            self.assertFalse(remove_button(dialog).is_enabled())
+            checkbox.click()
+            wait.until(lambda _: remove_button(dialog).is_enabled())
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
+            wait.until(EC.invisibility_of_element_located(locator))
+
+            dialog = open_removal(idle_name)
+            checkbox = wait.until(EC.visibility_of_element_located((By.NAME, "worker_removal_acknowledged")))
+            self.assertFalse(checkbox.is_selected())
+            checkbox.click()
+            wait.until(EC.element_to_be_clickable(remove_button(dialog))).click()
+            wait.until(EC.invisibility_of_element_located(locator))
+
+            dialog = open_removal(busy_name)
+            confirmation = wait.until(EC.visibility_of_element_located((By.NAME, "worker_removal_text")))
+            self.assertIn("Saved environments that use this worker", dialog.text)
+            self.assertIn("default", dialog.text)
+            self.assertIn("Active training jobs", dialog.text)
+            self.assertIn(job_id, dialog.text)
+            confirmation.send_keys("delete")
+            self.assertFalse(remove_button(dialog).is_enabled())
+            confirmation.clear()
+            confirmation.send_keys("DELETE")
+            wait.until(EC.element_to_be_clickable(remove_button(dialog))).click()
+            wait.until(EC.invisibility_of_element_located(locator))
+
+        self.for_each_browser("remove_worker", scenario)
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+        remaining = {worker["worker_id"] for worker in response.json()["workers"]}
+        self.assertTrue({idle_id, busy_id}.isdisjoint(remaining))
+
+
 class WorkerUptimeTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 

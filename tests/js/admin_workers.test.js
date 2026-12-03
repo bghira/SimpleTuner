@@ -58,8 +58,9 @@ describe('adminWorkerMethods', () => {
             workerConnectionCommand: null,
             saving: false,
             error: null,
-            deletingWorker: null,
-            deleteWorkerOpen: false,
+            workerRemoval: null,
+            $nextTick: (callback) => callback(),
+            $refs: { workerRemovalDialog: { showModal: jest.fn(), close: jest.fn() } },
             workerRefreshInterval: null,
             workerUptimeTick: Date.now(),
             workerUptimeLoadedAt: null,
@@ -498,90 +499,81 @@ describe('adminWorkerMethods', () => {
         });
     });
 
-    describe('deleteWorker', () => {
-        const mockWorker = { worker_id: '789', name: 'worker-3' };
+    describe('worker removal', () => {
+        const worker = { worker_id: '789', name: 'worker-3' };
+        const idle = { environments: [], active_jobs: [], assigned_job_id: null, peer: false };
+        const used = { ...idle, environments: ['training'], active_jobs: [{ job_id: 'job-1', environment: 'training' }] };
+        const path = '/api/admin/workers/789';
+        const mockImpact = (impact) => fetch.mockResolvedValueOnce({ ok: true, json: async () => impact });
 
-        test('deletes worker successfully', async () => {
-            context.deletingWorker = mockWorker;
+        test('loads current usage before allowing checkbox confirmation', async () => {
+            mockImpact(idle);
+            const checking = context.confirmDeleteWorker(worker);
+            expect(context.$refs.workerRemovalDialog.showModal).toHaveBeenCalled();
+            expect(context.canDeleteWorker()).toBe(false);
+            await checking;
+            expect(fetch).toHaveBeenCalledWith(path + '/removal-impact', { cache: 'no-store' });
+            await context.deleteWorker();
+            expect(fetch).toHaveBeenCalledTimes(1);
 
-            fetch.mockResolvedValueOnce({
-                ok: true,
-            });
-
+            context.workerRemoval.acknowledged = true;
             context.loadWorkers = jest.fn();
-
+            fetch.mockImplementationOnce(async () => {
+                expect(context.canDeleteWorker()).toBe(false);
+                return { ok: true };
+            });
             await context.deleteWorker();
 
-            expect(fetch).toHaveBeenCalledWith('/api/admin/workers/789', {
+            expect(fetch).toHaveBeenLastCalledWith(path, {
                 method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ impact: idle, confirmation: 'acknowledged' }),
             });
+            expect(context.$refs.workerRemovalDialog.close).toHaveBeenCalled();
             expect(window.showToast).toHaveBeenCalledWith('Worker removed', 'success');
-            expect(context.deleteWorkerOpen).toBe(false);
-            expect(context.deletingWorker).toBeNull();
             expect(context.loadWorkers).toHaveBeenCalled();
         });
 
-        test('does not delete if no worker selected', async () => {
-            context.deletingWorker = null;
+        test('requires exact uppercase DELETE for a worker in use', async () => {
+            mockImpact(used);
+            await context.confirmDeleteWorker(worker);
+            for (const text of ['delete', 'DELETE ', ' Delete']) {
+                context.workerRemoval.text = text;
+                await context.deleteWorker();
+            }
+            expect(fetch).toHaveBeenCalledTimes(1);
 
-            await context.deleteWorker();
-
-            expect(fetch).not.toHaveBeenCalled();
-        });
-
-        test('sets saving state during request', async () => {
-            context.deletingWorker = mockWorker;
-            let savingDuringRequest = false;
-
-            fetch.mockImplementationOnce(() => {
-                savingDuringRequest = context.saving;
-                return Promise.resolve({ ok: true });
-            });
-
+            context.workerRemoval.text = 'DELETE';
             context.loadWorkers = jest.fn();
-
+            fetch.mockResolvedValueOnce({ ok: true });
             await context.deleteWorker();
-
-            expect(savingDuringRequest).toBe(true);
-            expect(context.saving).toBe(false);
+            expect(JSON.parse(fetch.mock.lastCall[1].body)).toEqual({ impact: used, confirmation: 'DELETE' });
         });
 
-        test('handles failed response', async () => {
-            context.deletingWorker = mockWorker;
-
-            fetch.mockResolvedValueOnce({
-                ok: false,
-                json: () => Promise.resolve({ detail: 'Worker is busy' }),
-            });
-
+        test('reloads impact and clears confirmation when usage changes', async () => {
+            mockImpact(idle);
+            await context.confirmDeleteWorker(worker);
+            context.workerRemoval.acknowledged = true;
+            fetch.mockResolvedValueOnce({ ok: false, status: 409 });
+            mockImpact(used);
             await context.deleteWorker();
 
-            expect(window.showToast).toHaveBeenCalledWith('Worker is busy', 'error');
-            expect(context.saving).toBe(false);
+            expect(context.workerRemoval.impact).toEqual(used);
+            expect(context.workerRemoval.acknowledged).toBe(false);
+            expect(context.workerRemoval.error).toMatch(/usage changed/);
+            expect(context.canDeleteWorker()).toBe(false);
         });
 
-        test('handles failed response without detail', async () => {
-            context.deletingWorker = mockWorker;
-
-            fetch.mockResolvedValueOnce({
-                ok: false,
-                json: () => Promise.resolve({}),
-            });
-
-            await context.deleteWorker();
-
-            expect(window.showToast).toHaveBeenCalledWith('Failed to remove worker', 'error');
-        });
-
-        test('handles network error', async () => {
-            context.deletingWorker = mockWorker;
-
+        test('blocks removal after a failed check and permits retrying', async () => {
             fetch.mockRejectedValueOnce(new Error('Network error'));
+            await context.confirmDeleteWorker(worker);
+            expect(context.workerRemoval.error).toMatch(/could not check worker usage/i);
+            expect(context.canDeleteWorker()).toBe(false);
 
-            await context.deleteWorker();
-
-            expect(window.showToast).toHaveBeenCalledWith('Failed to remove worker', 'error');
-            expect(context.saving).toBe(false);
+            mockImpact(idle);
+            await context.checkWorkerRemoval();
+            expect(context.workerRemoval.impact).toEqual(idle);
+            expect(context.workerRemoval.error).toBe('');
         });
     });
 
@@ -969,16 +961,7 @@ describe('adminWorkerMethods', () => {
         });
     });
 
-    describe('confirmDeleteWorker', () => {
-        test('sets deleting worker and opens modal', () => {
-            const mockWorker = { worker_id: '123', name: 'test-worker' };
 
-            context.confirmDeleteWorker(mockWorker);
-
-            expect(context.deletingWorker).toBe(mockWorker);
-            expect(context.deleteWorkerOpen).toBe(true);
-        });
-    });
 });
 
 describe('workersPageComponent', () => {
@@ -1004,8 +987,7 @@ describe('workersPageComponent', () => {
         expect(component.workerTokenModalOpen).toBe(false);
         expect(component.workerToken).toBe('');
         expect(component.workerConnectionCommand).toBe('');
-        expect(component.deleteWorkerOpen).toBe(false);
-        expect(component.deletingWorker).toBeNull();
+        expect(component.workerRemoval).toBeNull();
     });
 
     test('returns an object with auto-refresh state', () => {

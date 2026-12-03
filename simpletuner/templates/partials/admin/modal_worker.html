@@ -126,35 +126,66 @@
 </div>
 <div class="modal-backdrop fade show" x-show="workerTokenModalOpen"></div>
 
-<!-- Delete Worker Confirmation -->
-<div class="modal fade" :class="{ 'show d-block': deleteWorkerOpen }" tabindex="-1"
-     x-show="deleteWorkerOpen" @keydown.escape="deleteWorkerOpen = false">
-    <div class="modal-dialog modal-dialog-centered modal-sm">
-        <div class="modal-content bg-dark">
-            <div class="modal-header border-secondary py-2">
-                <h6 class="modal-title text-danger"><i class="fas fa-exclamation-triangle me-2"></i>Remove Worker</h6>
-                <button type="button" class="btn-close btn-close-white" @click="deleteWorkerOpen = false"></button>
-            </div>
-            <div class="modal-body">
-                <p class="mb-2">Are you sure you want to remove worker:</p>
-                <p class="fw-bold mb-3" x-text="deletingWorker?.name"></p>
-                <template x-if="deletingWorker?.current_job_id">
-                    <div class="alert alert-danger small mb-0">
-                        <i class="fas fa-exclamation-circle me-1"></i>
-                        This worker has an active job. Removing it will orphan the job.
+<dialog x-ref="workerRemovalDialog" aria-label="Remove Worker"
+        class="worker-config-dialog border border-secondary rounded bg-dark text-light p-3"
+        @cancel="if (workerRemoval?.saving) $event.preventDefault()" @close="workerRemoval = null">
+    <template x-if="workerRemoval">
+        <form @submit.prevent="deleteWorker()">
+            <h2 class="h5">Remove Worker</h2>
+            <p class="fw-semibold" x-text="workerRemoval.worker.name"></p>
+            <p role="status" class="small" x-show="workerRemoval.loading">Checking worker usage…</p>
+            <p role="alert" class="text-danger small" x-show="workerRemoval.error" x-text="workerRemoval.error"></p>
+            <button type="button" class="btn btn-sm btn-outline-secondary mb-3"
+                    x-show="!workerRemoval.loading && !workerRemoval.impact"
+                    @click="checkWorkerRemoval()">Retry check</button>
+            <template x-if="workerRemoval.impact">
+                <div class="mb-3">
+                    <div class="alert alert-warning small" x-show="workerRemoval.impact.environments.length">
+                        <p class="mb-1">Saved environments that use this worker</p>
+                        <ul class="mb-2 text-break">
+                            <template x-for="name in workerRemoval.impact.environments" :key="name">
+                                <li x-text="name"></li>
+                            </template>
+                        </ul>
+                        Update their worker selections before launching them again.
                     </div>
-                </template>
-                <template x-if="!deletingWorker?.current_job_id">
-                    <p class="text-muted small mb-0">This cannot be undone.</p>
-                </template>
+                    <div class="alert alert-danger small"
+                         x-show="workerRemoval.impact.active_jobs.length || workerRemoval.impact.assigned_job_id">
+                        <p class="mb-1" x-show="workerRemoval.impact.active_jobs.length">Active training jobs</p>
+                        <ul class="mb-2 text-break" x-show="workerRemoval.impact.active_jobs.length">
+                            <template x-for="job in workerRemoval.impact.active_jobs" :key="job.job_id">
+                                <li>
+                                    <span x-text="job.job_id"></span>
+                                    <span x-show="job.environment" x-text="` (${job.environment})`"></span>
+                                </li>
+                            </template>
+                        </ul>
+                        <p class="mb-1 text-break" x-show="workerRemoval.impact.assigned_job_id">
+                            Assigned job <span x-text="workerRemoval.impact.assigned_job_id"></span>
+                        </p>
+                        <span x-text="workerRemoval.impact.peer ? 'Removing this peer ends its monitoring.' : 'Removing this worker can interrupt the job.'"></span>
+                    </div>
+                    <template x-if="requiresDeleteText()">
+                        <label class="form-label w-100">
+                            Type <strong>DELETE</strong> to confirm removal.
+                            <input type="text" name="worker_removal_text" class="form-control form-control-sm"
+                                   x-model="workerRemoval.text" autocomplete="off" spellcheck="false">
+                        </label>
+                    </template>
+                    <template x-if="!requiresDeleteText()">
+                        <label class="form-check">
+                            <input type="checkbox" name="worker_removal_acknowledged" class="form-check-input"
+                                   x-model="workerRemoval.acknowledged">
+                            <span class="form-check-label">I want to remove this worker.</span>
+                        </label>
+                    </template>
+                </div>
+            </template>
+            <div class="d-flex gap-2 justify-content-end">
+                <button type="button" class="btn btn-sm btn-secondary" :disabled="workerRemoval.saving"
+                        @click="$refs.workerRemovalDialog.close()">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-danger" :disabled="!canDeleteWorker()">Remove</button>
             </div>
-            <div class="modal-footer border-secondary py-2 justify-content-center">
-                <button type="button" class="btn btn-secondary btn-sm" @click="deleteWorkerOpen = false">Cancel</button>
-                <button type="button" class="btn btn-danger btn-sm" @click="deleteWorker()" :disabled="saving">
-                    <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>Remove
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
-<div class="modal-backdrop fade show" x-show="deleteWorkerOpen" @click="deleteWorkerOpen = false"></div>
+        </form>
+    </template>
+</dialog>

@@ -374,6 +374,14 @@ class TestWorkerRepository(unittest.TestCase):
         worker = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertIsNone(worker)
 
+    def test_delete_worker_only_when_assignment_matches(self) -> None:
+        worker_id = self.test_worker.worker_id
+        asyncio.run(self.repo.create_worker(self.test_worker))
+        asyncio.run(self.repo.update_worker(worker_id, {"current_job_id": "new-job"}))
+
+        self.assertFalse(asyncio.run(self.repo.delete_worker(worker_id, expected_job_id=None)))
+        self.assertTrue(asyncio.run(self.repo.delete_worker(worker_id, expected_job_id="new-job")))
+
     def test_delete_worker_not_found(self) -> None:
         """Test deleting a non-existent worker returns False."""
         result = asyncio.run(self.repo.delete_worker("nonexistent-worker"))
