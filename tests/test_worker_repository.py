@@ -2,6 +2,7 @@ import asyncio
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -65,6 +66,68 @@ class TestWorkerRepository(unittest.TestCase):
         self.assertEqual(result.gpu_info, self.test_worker.gpu_info)
         self.assertEqual(result.provider, self.test_worker.provider)
         self.assertEqual(result.labels, self.test_worker.labels)
+
+    def test_drain_survives_two_host_reservation_completion_and_restart(self):
+        async def exercise():
+            worker = self.test_worker
+            partner = replace(worker, worker_id="partner", token_hash=WorkerRepository.hash_token("partner-token"))
+            ids = [worker.worker_id, partner.worker_id]
+            await self.repo.create_worker(worker)
+            await self.repo.create_worker(partner)
+            self.assertTrue(await self.repo.reserve_group(ids, "first"))
+            await self.repo.update_worker(worker.worker_id, {"drain_requested": True})
+            busy = await self.repo.update_worker(worker.worker_id, {"status": WorkerStatus.BUSY})
+            self.assertEqual(busy.current_job_id, "first")
+            self.assertEqual(busy.scheduling_status, WorkerStatus.DRAINING)
+            for worker_id in ids:
+                await self.repo.update_worker(
+                    worker_id, {"status": WorkerStatus.IDLE, "current_job_id": None}, expected_job_id="first"
+                )
+
+            BaseSQLiteStore._instances.clear()
+            repo = WorkerRepository()
+            self.assertEqual((await repo.get_worker(worker.worker_id)).scheduling_status, WorkerStatus.DRAINING)
+            self.assertEqual((await repo.get_idle_worker_for_job()).worker_id, partner.worker_id)
+            self.assertFalse(await repo.reserve_group(ids, "next"))
+            self.assertIsNone((await repo.get_worker(partner.worker_id)).current_job_id)
+            await repo.update_worker(worker.worker_id, {"drain_requested": False})
+            self.assertTrue(await repo.reserve_group(ids, "next"))
+            for worker_id in ids:
+                self.assertEqual((await repo.get_worker(worker_id)).current_job_id, "next")
+
+        asyncio.run(exercise())
+
+    def test_legacy_drain_migration_preserves_running_and_kubeflow_workers(self):
+        async def exercise():
+            worker = replace(self.test_worker, status=WorkerStatus.DRAINING, current_job_id="active")
+            idle = replace(worker, worker_id="idle", token_hash="idle-token", current_job_id=None)
+            kubeflow = replace(
+                worker,
+                worker_id="kubeflow",
+                token_hash="kubeflow-token",
+                worker_type=WorkerType.EPHEMERAL,
+                provider="kubeflow",
+            )
+            for row in (worker, idle, kubeflow):
+                await self.repo.create_worker(row)
+            with self.repo.transaction() as conn:
+                conn.execute("ALTER TABLE workers DROP COLUMN drain_requested")
+                conn.execute("UPDATE schema_version SET version = 5")
+            self.repo._init_schema()
+
+            active = await self.repo.get_worker(worker.worker_id)
+            self.assertEqual(active.status, WorkerStatus.BUSY)
+            self.assertEqual(active.current_job_id, "active")
+            self.assertTrue(active.drain_requested)
+            idle = await self.repo.get_worker(idle.worker_id)
+            self.assertEqual(idle.status, WorkerStatus.OFFLINE)
+            self.assertTrue(idle.drain_requested)
+            kubeflow = await self.repo.get_worker(kubeflow.worker_id)
+            self.assertEqual(kubeflow.status, WorkerStatus.DRAINING)
+            self.assertTrue(kubeflow.is_job_bound)
+            self.assertFalse(kubeflow.drain_requested)
+
+        asyncio.run(exercise())
 
     def test_create_worker_duplicate_id(self) -> None:
         """Test creating a worker with duplicate ID raises error."""
@@ -818,13 +881,14 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 5)
+            self.assertEqual(version["version"], 6)
         finally:
             conn.close()
 
     def test_worker_system_sample_round_trips_and_v2_database_migrates(self) -> None:
         asyncio.run(self.repo.create_worker(self.test_worker))
         with self.repo.transaction() as conn:
+            conn.execute("ALTER TABLE workers DROP COLUMN drain_requested")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_ids")
             conn.execute("ALTER TABLE workers DROP COLUMN system_sample")
             conn.execute("ALTER TABLE workers DROP COLUMN distributed_address_override")

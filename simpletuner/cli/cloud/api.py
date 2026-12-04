@@ -20,12 +20,23 @@ def get_cloud_server_url() -> str:
     return f"{scheme}://{host}:{port}"
 
 
+class CloudAPIError(Exception):
+    """An HTTP or connection failure for callers that render their own errors."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 def cloud_api_request(
     method: str,
     endpoint: str,
     data: Optional[Dict[str, Any]] = None,
-    timeout: int = 30,
-) -> Dict[str, Any]:
+    timeout: float = 30,
+    *,
+    raise_errors: bool = False,
+    read_response=None,
+) -> Any:
     """Make a request to the cloud API.
 
     Args:
@@ -33,6 +44,8 @@ def cloud_api_request(
         endpoint: API endpoint (e.g., "/api/cloud/jobs")
         data: Optional JSON body for POST/PUT/PATCH requests
         timeout: Request timeout in seconds
+        raise_errors: Raise CloudAPIError instead of printing and exiting
+        read_response: Optional reader for a response that is not JSON
 
     Returns:
         Parsed JSON response
@@ -45,16 +58,13 @@ def cloud_api_request(
 
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
 
-    # Add API key authentication if available
-    api_key = os.environ.get("SIMPLETUNER_API_KEY")
-    if api_key:
-        headers["X-API-Key"] = api_key
-
     body = None
     if data is not None:
         body = json.dumps(data).encode("utf-8")
 
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    if api_key := os.environ.get("SIMPLETUNER_API_KEY"):
+        req.add_unredirected_header("X-API-Key", api_key)
 
     # Handle SSL verification
     ssl_context = None
@@ -68,6 +78,8 @@ def cloud_api_request(
 
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ssl_context) as response:
+            if read_response is not None:
+                return read_response(response)
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:
@@ -76,8 +88,11 @@ def cloud_api_request(
         except Exception:
             error_msg = str(e)
 
+        if raise_errors:
+            raise CloudAPIError(str(error_msg), e.code) from e
+
         # Provide helpful guidance for auth errors
-        if e.code == 401 or "authentication required" in error_msg.lower():
+        if e.code == 401 or "authentication required" in str(error_msg).lower():
             print("Error: Authentication required", file=sys.stderr)
             print("", file=sys.stderr)
             print("This command requires authentication.", file=sys.stderr)
@@ -94,11 +109,15 @@ def cloud_api_request(
         print(f"Error: {error_msg}", file=sys.stderr)
         sys.exit(1)
     except urllib.error.URLError as e:
+        if raise_errors:
+            raise CloudAPIError(f"Could not connect to {base_url}: {e.reason}") from e
         print(f"Error: Could not connect to server at {base_url}", file=sys.stderr)
         print(f"  Reason: {e.reason}", file=sys.stderr)
         print("  Make sure the SimpleTuner server is running: simpletuner server", file=sys.stderr)
         sys.exit(1)
     except Exception as e:
+        if raise_errors:
+            raise CloudAPIError(str(e)) from e
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 

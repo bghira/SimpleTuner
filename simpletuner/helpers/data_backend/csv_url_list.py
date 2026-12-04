@@ -366,6 +366,8 @@ def test_csv_manifest(
     caption_column: Optional[str] = None,
     url_column: Optional[str] = None,
     sample_rows: int = 5,
+    *,
+    max_bytes: int | None = None,
 ) -> Dict[str, Any]:
     """Read a small slice of a CSV manifest to validate accessibility and schema."""
 
@@ -373,7 +375,17 @@ def test_csv_manifest(
         raise ValueError("CSV file path is required")
 
     try:
-        df = pd.read_csv(path, nrows=max(1, sample_rows))
+        target: str | BytesIO = path
+        if max_bytes is not None:
+            if path.startswith(("http://", "https://")):
+                with requests.get(path, stream=True, timeout=(5, 10), headers={"Accept-Encoding": "identity"}) as response:
+                    response.raise_for_status()
+                    sample = response.raw.read(max_bytes, decode_content=True)
+            else:
+                with open(path, "rb") as source:
+                    sample = source.read(max_bytes)
+            target = BytesIO(sample)
+        df = pd.read_csv(target, nrows=max(1, sample_rows))
     except Exception as exc:  # pragma: no cover - pandas raises varied subclasses
         raise ValueError(f"Failed to read CSV manifest: {exc}") from exc
 

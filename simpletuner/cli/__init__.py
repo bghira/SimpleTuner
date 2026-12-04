@@ -55,6 +55,10 @@ def create_parser() -> argparse.ArgumentParser:
     # --- configure command ---
     _add_configure_parser(subparsers)
 
+    from .worker import add_workers_parser
+
+    add_workers_parser(subparsers)
+
     # --- server command ---
     _add_server_parser(subparsers)
 
@@ -68,6 +72,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     # --- jobs command (local job queue) ---
     _add_jobs_parser(subparsers)
+    _add_monitor_parser(subparsers)
 
     # --- quota command ---
     _add_quota_parser(subparsers)
@@ -179,6 +184,7 @@ def _add_configure_parser(subparsers):
 
     configure_parser = subparsers.add_parser(
         "configure",
+        aliases=["config"],
         help="Run the configuration wizard",
         description="Interactive configuration wizard for SimpleTuner.",
     )
@@ -186,8 +192,7 @@ def _add_configure_parser(subparsers):
     configure_parser.add_argument(
         "output_file",
         nargs="?",
-        default="config.json",
-        help="Output configuration file (default: config.json)",
+        help="Configuration file to load or create",
     )
 
 
@@ -326,6 +331,19 @@ def _cmd_shutdown(args) -> int:
         return 1
 
 
+def _add_monitor_parser(subparsers):
+    """Add the interactive terminal job monitor."""
+    parser = subparsers.add_parser("monitor", help="Monitor training jobs in the terminal")
+    parser.add_argument("job_id", nargs="?", help="Job ID to select on launch")
+    parser.set_defaults(func=_cmd_monitor)
+
+
+def _cmd_monitor(args):
+    from .monitor import cmd_monitor
+
+    return cmd_monitor(args)
+
+
 def _add_jobs_parser(subparsers):
     """Add the jobs command parser for local job queue."""
     from . import jobs
@@ -391,6 +409,19 @@ def _add_jobs_parser(subparsers):
     )
     submit_parser.add_argument("config", help="Configuration name to run")
     submit_parser.add_argument(
+        "--allow-mixed-gpu-models",
+        action="store_true",
+        default=None,
+        help="Allow different CUDA GPU models in the selected worker group.",
+    )
+    submit_parser.add_argument(
+        "--worker",
+        action="append",
+        dest="worker_ids",
+        metavar="ID",
+        help="Use this worker for this run. Repeat in machine-rank order.",
+    )
+    submit_parser.add_argument(
         "--dry-run",
         "-n",
         action="store_true",
@@ -422,6 +453,7 @@ def _add_jobs_parser(subparsers):
     # cancel
     cancel_parser = jobs_subparsers.add_parser(
         "cancel",
+        aliases=["stop"],
         help="Cancel a job",
         description="Cancel one or more jobs that are currently running or queued.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -450,6 +482,10 @@ def _add_jobs_parser(subparsers):
         action="store_true",
         help="Skip confirmation prompt for bulk cancel",
     )
+
+    for command, action in (("checkpoint", "a checkpoint"), ("validate", "validation")):
+        action_parser = jobs_subparsers.add_parser(command, help=f"Queue {action} for an active training job")
+        action_parser.add_argument("job_id", help="Job ID to control")
 
     # delete
     delete_parser = jobs_subparsers.add_parser(

@@ -227,6 +227,12 @@ El scheduler empareja trabajos con workers basado en:
 
 Para reutilizar un grupo, abre **Hardware** en el entorno. Cierra la introducción si aparece y usa **Multi-node setup**. Marca los hosts, ordénalos con **Move up** y **Move down**, revisa las rutas de datos y salida compartida y pulsa **Save**. **Run** usa el grupo guardado. **Change workers for this run** cambia los hosts solo para esa ejecución. Si un host está ocupado, el grupo espera. Reconecta o reemplaza los hosts no disponibles. Las copias locales conservan el grupo y las exportaciones omiten los identificadores.
 
+Para comprobar los datos antes de entrenar, selecciona uno o varios workers en **Hardware → Multi-node setup** y pulsa **Test datasets**. La prueba usa la configuración guardada del entorno y comprueba cada host en el orden de rango mostrado. Guarda los cambios de los datos antes de realizar la prueba. El botón **Datasets → Test connection** realiza la prueba desde el orquestador.
+
+También puedes ejecutar `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Añade `--format json` para usarlo en scripts. Si algún host falla o está indisponible, el comando devuelve un código de salida distinto de cero. El worker usa la copia administrada de la configuración de datos si está disponible y lee su propia configuración en caso contrario. Se comprueban el acceso al origen y los permisos de caché local, incluido el directorio padre existente más cercano para una caché nueva. Una prueba de solo lectura puede dejar sin comprobar la escritura en cachés remotas. La prueba no inicia el entrenamiento ni crea directorios de caché locales.
+
+Las comprobaciones usan las variables de las rutas y los directorios de caché predeterminados del entrenador. En un lanzamiento distribuido, cada trabajador comprueba las rutas de todos sus rangos de GPU locales. Un grupo sin topología de lanzamiento distribuido puede comprobar rutas normales. Las que requieren un rango distribuido se indican como no disponibles.
+
 Con todos los workers libres, **Test group** ejecuta una reducción colectiva NCCL en las GPU seleccionadas y muestra el resultado por host y rango. Usa la dirección y el puerto indicados sin cargar un modelo.
 
 En **Run**, selecciona los hosts en orden de rango de máquina. El primero tendrá el rango 0. El trabajo espera hasta que todos estén libres. Cada host usa tantas GPU como el host del grupo que tenga menos. Training Progress muestra los workers juntos en orden de rango.
@@ -242,6 +248,13 @@ En **Training GPU IDs**, selecciona los dispositivos en el orden en que quieres 
 El botón **Remove worker** comprueba qué entornos guardados y trabajos de entrenamiento activos usan el worker. Si el worker no tiene asignaciones, marca la casilla de confirmación. Si el diálogo muestra un entorno o un trabajo, revísalo y escribe **DELETE** en mayúsculas. Eliminar un worker puede interrumpir el entrenamiento. Actualiza la selección de workers de los entornos indicados antes de volver a iniciarlos.
 
 La pestaña **Checkpoints** sigue automáticamente el entorno de entrenamiento activo. Para una ejecución remota, sus tarjetas muestran los checkpoints del directorio de salida del worker principal (rango 0 en trabajos con varios nodos). La pestaña usa la ejecución activa si existe, o la última que empezó en ese entorno. El agente principal debe estar conectado. Puedes consultar ejecuciones remotas finalizadas mientras el worker conserve la configuración y el directorio de salida.
+
+Los selectores de reanudación del modo fácil y del formulario completo usan la misma fuente de checkpoints que la pestaña **Checkpoints**. Antes de iniciar el entrenamiento, selecciona un worker o directorio compartido que tenga acceso al checkpoint. La selección no copia los archivos. Para consultar una ejecución concreta, pasa su `job_id` junto con `environment` a `GET /api/checkpoints`. En los trabajos locales y de worker, el inventario corresponde al directorio de salida registrado, que puede estar compartido con otras ejecuciones.
+
+El orquestador guarda la configuración de datos del worker principal y elimina los campos de credenciales y los datos de autenticación de las URL. En **Job Queue**, selecciona un trabajo terminado y abre **Dataset configuration** para consultar su captura con el worker desconectado. Los trabajos antiguos sin captura pueden mostrar la configuración enviada al iniciar, si está disponible. El editor de datos usa la configuración local después de terminar la ejecución o al habilitar una copia local.
+
+El historial de métricas conserva hasta 720 muestras de la última asignación de cada trabajo, con todas las muestras recientes y una selección de las antiguas. El orquestador guarda la primera muestra, guarda cambios como máximo una vez cada 30 segundos durante el entrenamiento y guarda las muestras restantes cuando el worker informa que el trabajo terminó, falló o se canceló. Una interrupción inesperada del servidor puede perder las últimas muestras pendientes. La pestaña de métricas muestra hasta 100 ejecuciones remotas con historial. El historial de cada trabajo se conserva hasta que se elimina su registro.
+
 
 ## Monitorizar otro nodo de un trabajo distribuido
 
@@ -324,7 +337,22 @@ Solicita el drenaje de este worker.
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-El orquestador registra `DRAINING` y envía un evento `drain` si el worker está conectado. El agente actual ignora este evento y continúa con su trabajo. Un heartbeat posterior puede restablecer `BUSY` o `IDLE`. Cuando vuelve a estar disponible, el worker puede recibir nuevos trabajos.
+El drenaje permite que termine el trabajo actual e impide nuevas asignaciones individuales o de grupo. La pausa se mantiene tras los latidos, las reconexiones y los reinicios del orquestador. Usa **Resume scheduling** en GPU Workers o los comandos siguientes. Al reanudar, el host puede recibir trabajos cuando esté conectado y libre.
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+Usa los identificadores del inventario. El orden de la línea de comandos determina los rangos. La selección para una ejecución conserva el grupo guardado del entorno.
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
 
 ### Rotar token
 
@@ -434,6 +462,7 @@ Consulta [Audit Guide](AUDIT.md) para acceso a logs.
 | `/api/admin/workers/{id}` | PATCH | Configurar `gpu_ids` o `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | Eliminar worker |
 | `/api/admin/workers/{id}/drain` | POST | Drenar worker |
+| `/api/admin/workers/{id}/resume` | POST | Reanudar la asignación de trabajos |
 | `/api/admin/workers/{id}/token` | POST | Rotar token |
 
 ## Ver también

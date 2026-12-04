@@ -41,6 +41,8 @@ Aqui está o exemplo mais básico de um arquivo de configuração do dataloader,
 ]
 ```
 
+Use **Dataset Plan** em `simpletuner config [CONFIG_FILE]` para adicionar, editar ou remover datasets. Salve o plano e use **Review & Save** para gravar a referência `data_backend_config` na configuração do modelo. Os caminhos relativos do plano são interpretados a partir do diretório de trabalho.
+
 ## Opções de configuração
 
 ### `id`
@@ -947,6 +949,14 @@ Veja a seção [Solução de Problemas](#solucionando-problemas-de-datasets-filt
 - **Descrição:** Quando habilitado em um dataset, latentes VAE ausentes são codificados durante o treinamento e gravados no cache VAE desse dataset, em vez de serem pré-computados na inicialização.
 - **Nota:** A opção global `--vae_cache_ondemand` ainda se aplica a todos os datasets. Use esta opção de dataset quando a opção global estiver falsa e apenas datasets selecionados devam codificar latentes VAE sob demanda.
 
+### `disable_validation`
+
+Defina `disable_validation: true` para excluir este dataset como fonte de amostras de validação e continuar usando-o no treinamento.
+
+### `compress_cache`
+
+Use `compress_cache: true` para comprimir o cache em disco deste dataset, ou `false` para desativar a compressão. Omita a chave para herdar `--compress_disk_cache`.
+
 ### `vae_cache_disable`
 
 - **Valores:** `true` | `false`
@@ -1382,6 +1392,8 @@ Neste exemplo de configuração:
 **Nota:** O dataset `image_embeds` não tem opções para definir caminhos de dados. Eles são configurados via `cache_dir_vae` no backend de imagem.
 
 ### Suporte a Hugging Face Datasets
+
+Defina `video_column` para datasets de vídeo ou `audio_column` para datasets de áudio se o Hub usar outro nome de coluna. Os valores padrão são `video` e `audio`, respectivamente. As chaves também são aceitas no objeto `huggingface`.
 
 O SimpleTuner agora suporta carregar datasets diretamente do Hugging Face Hub sem baixar o dataset inteiro localmente. Esse recurso experimental é ideal para:
 

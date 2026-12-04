@@ -227,6 +227,12 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 打开环境的 **Hardware** 标签页。如果显示介绍，请先关闭，然后在 **Multi-node setup** 中勾选主机，用 **Move up** 和 **Move down** 调整排名，确认数据路径及共享输出目录后点击 **Save**。**Run** 将使用保存的主机。**Change workers for this run** 仅更改本次运行的主机。若有主机忙碌，整组任务会排队；不可用的主机需要重新连接或替换。本地复制环境时会保留该组，导出的配置会省略工作节点 ID。
 
+训练前，可在 **Hardware → Multi-node setup** 中选中一个或多个工作节点，然后点击 **Test datasets**。检查会使用环境中已保存的数据集配置，按界面中的排名顺序检查各主机。如有数据集编辑，请先保存。**Datasets → Test connection** 则从协调服务器检查连接。
+
+也可以运行 `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`。用于脚本时可添加 `--format json`。任一主机检查失败或不可用时，命令会返回非零退出码。存在托管数据集快照时，工作节点使用该快照，否则读取节点自身的数据集配置。检查内容包括数据源访问及本地缓存权限，并会检查新缓存路径最近的现有父目录。只读检查可能无法确认远程缓存的写入权限。检查不会启动训练或创建本地缓存目录。
+
+检查使用与训练器相同的数据集占位符和默认缓存目录。分布式运行时，每个工作节点都会检查其所有本地 GPU 进程对应的路径。即使所选节点无法组成分布式拓扑，也可以检查普通路径；需要分布式进程编号的路径将显示为不可用。
+
 当所有选中的节点均空闲时，点击 **Test group**，即可使用显示的地址和端口在所选 GPU 上执行 NCCL 全归约，并按节点排名查看结果。测试无需加载模型。
 
 在 **Run** 中按机器排名顺序选择主机。第一个勾选的主机为 rank 0。所有选中的主机都空闲后，任务才会启动。每台主机使用的 GPU 数量与组内 GPU 最少的主机相同。Training Progress 按排名顺序显示同一任务的所有节点。
@@ -242,6 +248,13 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 **Remove worker** 按钮会检查哪些已保存的环境和正在运行的训练任务使用此工作节点。如果工作节点没有任何分配，请勾选确认框。如果对话框列出了环境或任务，请查看详情并输入全大写的 **DELETE**。移除工作节点可能会中断训练。重新启动列出的环境之前，请更新它们的工作节点选择。
 
 **Checkpoints** 标签页会自动跟随当前的训练环境。对于远程运行，卡片会显示主 Worker 输出目录中的检查点，多节点作业使用 rank 0。标签页优先使用正在运行的作业，否则使用该环境中最近启动的作业。主节点代理必须保持连接。只要 Worker 保留了作业配置和输出目录，远程运行结束后仍可浏览检查点。
+
+简易模式和完整表单中的恢复训练选择器使用与 **Checkpoints** 标签页相同的检查点来源。开始训练前，请选择可以访问该检查点的 Worker 或共享输出目录。选择检查点不会复制文件。要查看某次运行的检查点，请在 `GET /api/checkpoints` 中同时传入 `environment` 和该次运行的 `job_id`。对于本地和 Worker 作业，清单涵盖该作业记录的输出目录，该目录可能与其他运行共享。
+
+编排器会移除凭据字段和 URL 认证信息，然后保存主 Worker 的数据集配置。在 **Job Queue** 中选择已结束的 Worker 作业并打开 **Dataset configuration**，即使 Worker 离线也能查看快照。对于没有快照的旧作业，如果启动时附带了数据集配置，则可以查看该配置。运行结束后，或启用本地副本后，数据集编辑器使用本地配置。
+
+Worker 的指标历史为每个作业的最新分配保留最多 720 个样本，保留近期样本，并对旧样本进行稀疏采样。编排器保存第一个样本，训练期间最多每 30 秒保存一次更新，并在 Worker 报告完成、失败或取消时保存其余样本。服务器意外停止时可能丢失最近尚未保存的样本。Metrics 标签页最多列出 100 次有历史记录的 Worker 运行。作业历史保留至作业记录被删除。
+
 
 ## 监控分布式作业的其他节点
 
@@ -324,7 +337,22 @@ curl -s http://localhost:8001/api/admin/workers | jq
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-编排器将状态设为 `DRAINING`。如果 Worker 已连接，编排器还会发送 `drain` 事件。当前版本的 Worker 代理会忽略该事件并继续执行当前任务。后续心跳可能会将状态恢复为 `BUSY` 或 `IDLE`。恢复为空闲状态后，Worker 可以接收新任务。
+排空时会让当前作业运行完毕，并暂停新的单机或多机任务分配。心跳、重新连接或重启编排器都不会解除暂停。在 GPU Workers 中选择 **Resume scheduling**，或运行以下命令。恢复后，已连接且空闲的主机可以接收新任务。
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+使用列表中的 Worker ID。命令行中的顺序决定机器排名。本次运行的选择不会修改环境中保存的分组。
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
 
 ### 轮换 Token
 
@@ -434,6 +462,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/admin/workers/{id}` | PATCH | 设置 `gpu_ids` 或 `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | 删除 Worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain Worker |
+| `/api/admin/workers/{id}/resume` | POST | 恢复向此工作节点分配任务 |
 | `/api/admin/workers/{id}/token` | POST | 轮换 Token |
 
 ## 另请参阅

@@ -73,5 +73,11 @@ class WorkerEventFeedTestCase(unittest.IsolatedAsyncioTestCase):
             final["logs"],
             [{"job_id": "visible", "worker_id": "peer", "worker_name": "PEER", "lines": ["[ERROR] Peer failed"]}],
         )
-        self.assertEqual(await jobs.get_worker_log_tail("visible"), "[ERROR] Peer failed")
+        self.assertEqual(
+            await jobs.get_worker_log_tails("visible"),
+            {
+                "lead": "visible\nEpoch 1/2 Steps:   0%|          | 1/1000 [00:01<16:39]",
+                "peer": "[ERROR] Peer failed",
+            },
+        )
         self.assertIsNone(await feed.poll())

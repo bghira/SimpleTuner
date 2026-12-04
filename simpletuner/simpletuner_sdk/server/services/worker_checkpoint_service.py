@@ -21,10 +21,15 @@ def lead_checkpoint_worker(job: UnifiedJob) -> str | None:
     return None
 
 
-async def get_checkpoint_worker_job(environment: str, user: User) -> UnifiedJob | None:
+async def get_checkpoint_job(environment: str, user: User, job_id: str | None = None) -> UnifiedJob | None:
     user_id = None if user.has_permission("job.view.all") else user.id
-    job = await get_job_repository().get_checkpoint_source_job(environment, user_id)
-    return job if job and lead_checkpoint_worker(job) else None
+    jobs = get_job_repository()
+    if job_id is not None:
+        job = await jobs.get(job_id)
+        if job is None or job.config_name != environment or not job.can_access(user.id, user.has_permission("job.view.all")):
+            raise CheckpointsServiceError("Training run not found.", 404)
+        return job
+    return await jobs.get_checkpoint_source_job(environment, user_id)
 
 
 def complete_checkpoint_request(job: UnifiedJob, worker_id: str, request_id: UUID, checkpoints: list[dict] | None) -> bool:
@@ -38,7 +43,7 @@ def complete_checkpoint_request(job: UnifiedJob, worker_id: str, request_id: UUI
     return True
 
 
-async def get_worker_checkpoints(job: UnifiedJob) -> list[dict]:
+async def get_worker_checkpoints(job: UnifiedJob, *, names_only: bool = False) -> list[dict]:
     from ..routes.workers import checkpoint_browsing_workers, is_worker_connected, push_to_worker
 
     worker_id = job.metadata["worker_id"]
@@ -58,12 +63,17 @@ async def get_worker_checkpoints(job: UnifiedJob) -> list[dict]:
                 "job_id": job.job_id,
                 "request_id": str(request_id),
                 "distributed": bool(job.metadata.get("worker_ids")),
+                "names_only": names_only,
             },
         ):
             raise CheckpointsServiceError("The lead worker is disconnected.", 409)
         checkpoints = await asyncio.wait_for(response, timeout=_REQUEST_TIMEOUT)
         if checkpoints is None:
             raise CheckpointsServiceError("The lead worker could not read this run's checkpoint directory.", 409)
+        if names_only:
+            return [{"name": entry["name"], "step": entry["step"]} for entry in checkpoints]
+        if any("size_bytes" not in entry for entry in checkpoints):
+            raise CheckpointsServiceError("The lead worker did not return checkpoint details.", 409)
         return checkpoints
     except TimeoutError as exc:
         raise CheckpointsServiceError("The lead worker did not respond. Refresh to try again.", 504) from exc

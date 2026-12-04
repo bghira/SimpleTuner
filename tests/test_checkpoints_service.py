@@ -395,8 +395,7 @@ class TestCheckpointsService(unittest.TestCase):
             self.assertEqual(checkpoints[1]["name"], "checkpoint-1000")
             self.assertEqual(checkpoints[2]["name"], "checkpoint-500")
 
-            # Should call list_checkpoints without metadata
-            mock_manager.list_checkpoints.assert_called_once_with(include_metadata=False)
+            mock_manager.list_checkpoints.assert_called_once_with(include_metadata=False, require_directory=True)
 
     def test_get_checkpoints_for_resume_empty(self) -> None:
         """Test resume dropdown with no checkpoints."""
@@ -462,7 +461,7 @@ class TestCheckpointsService(unittest.TestCase):
             patch("simpletuner.simpletuner_sdk.server.services.checkpoints_service.CheckpointManager") as mock_manager_class,
             patch("os.path.expanduser") as mock_expand,
         ):
-            mock_expand.return_value = "/home/user/output"
+            mock_expand.return_value = "/training/output"
             mock_manager = self._create_mock_checkpoint_manager()
             mock_manager.list_checkpoints.return_value = []
             mock_manager_class.return_value = mock_manager
@@ -471,7 +470,7 @@ class TestCheckpointsService(unittest.TestCase):
 
             # Should expand path
             mock_expand.assert_called_once_with("~/output")
-            mock_manager_class.assert_called_once_with("/home/user/output")
+            mock_manager_class.assert_called_once_with("/training/output")
 
     def test_config_store_with_custom_configs_dir(self) -> None:
         """Test that ConfigStore respects custom configs_dir from WebUIStateStore."""

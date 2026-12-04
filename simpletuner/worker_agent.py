@@ -22,7 +22,6 @@ import os
 import re
 import signal
 import socket
-import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -140,6 +139,7 @@ class WorkerAgent:
         self._log_tail = ""
         self._job_config_path: Path | None = None
         self._response_tasks: set[asyncio.Task] = set()
+        self._dataset_preflight_task: asyncio.Task | None = None
         self._system_metrics = SystemMetricsSampler(output_dir=Path.cwd())
 
     @staticmethod
@@ -257,6 +257,7 @@ class WorkerAgent:
                         "throughput_test": "true",
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",
+                        "dataset_preflight": "true",
                     },
                 ) as response:
                     response.raise_for_status()
@@ -268,6 +269,9 @@ class WorkerAgent:
                         await self._handle_sse_line(line)
         finally:
             self._throughput.close()
+            if self._dataset_preflight_task and not self._dataset_preflight_task.done():
+                self._dataset_preflight_task.cancel()
+                await asyncio.gather(self._dataset_preflight_task, return_exceptions=True)
             if self._heartbeat_task:
                 self._heartbeat_task.cancel()
                 try:
@@ -316,6 +320,9 @@ class WorkerAgent:
                 self._throughput.close()
         elif event_type == "latency_test":
             self._start_response(self._send_latency_result(event))
+        elif event_type == "dataset_preflight":
+            if self._dataset_preflight_task is None or self._dataset_preflight_task.done():
+                self._dataset_preflight_task = self._start_response(self._run_dataset_preflight(event))
         elif event_type == "job_checkpoints":
             self._start_response(self._send_job_checkpoints(event))
         elif event_type == "job_cancel" and self.current_job and self.current_job["job_id"] == event.get("job_id"):
@@ -335,6 +342,44 @@ class WorkerAgent:
     async def _measure_throughput(self, event):
         result = await self._throughput.measure_targets(event["session"], event["targets"], event["full"])
         await self._send_probe_result("throughput", event["request_id"], result=result)
+
+    async def _run_dataset_preflight(self, event: dict) -> None:
+        from simpletuner.worker_dataset_preflight import PREFLIGHT_WORKER_TIMEOUT, DatasetProbeResult, ProbeError
+
+        dataloader = event.get("dataloader")
+        source = "managed" if dataloader is not None else "worker"
+        env = {**os.environ, "SIMPLETUNER_SKIP_TORCH": "1", **event.get("dataset_token_env", {})}
+        payload = json.dumps(
+            {"config": event["config"], "dataloader": dataloader, "topology": event.get("topology")}
+        ).encode()
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "simpletuner.worker_dataset_preflight",
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            output, _ = await asyncio.wait_for(process.communicate(payload), PREFLIGHT_WORKER_TIMEOUT)
+            if process.returncode:
+                result = DatasetProbeResult(source=source, error=ProbeError.PROBE_FAILED)
+            else:
+                result = DatasetProbeResult.model_validate_json(output)
+        except TimeoutError:
+            result = DatasetProbeResult(source=source, error=ProbeError.TIMED_OUT)
+        except (OSError, ValueError):
+            result = DatasetProbeResult(source=source, error=ProbeError.PROBE_FAILED)
+        finally:
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+        await self._send_probe_result("dataset-preflight", event["request_id"], result=result.model_dump(mode="json"))
 
     async def _send_probe_result(self, kind, request_id, **payload):
         try:
@@ -361,26 +406,18 @@ class WorkerAgent:
             return
         self._start_response(self._send_dataset_config(job, config_path, event["request_id"]))
 
-    def _start_response(self, response) -> None:
+    def _start_response(self, response) -> asyncio.Task:
         task = asyncio.create_task(response)
         self._response_tasks.add(task)
         task.add_done_callback(self._response_tasks.discard)
+        return task
 
     @staticmethod
     def _read_dataset_config(config_path: Path) -> list[dict]:
-        from simpletuner.helpers.configuration.json_file import config_environment, normalize_args
+        from simpletuner.helpers.configuration.json_file import worker_dataloader_path
 
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        prefix = "--data_backend_config="
-        argument = next(
-            (arg.removeprefix(prefix) for arg in reversed(normalize_args(config)) if arg.startswith(prefix)), None
-        )
-        if argument:
-            dataloader_path = Path(argument)
-        else:
-            environment = config_environment()
-            config_dir = Path("config") / environment if environment and environment != "default" else Path("config")
-            dataloader_path = config_dir / "multidatabackend.json"
+        dataloader_path = worker_dataloader_path(config)
         if not dataloader_path.is_file():
             raise FileNotFoundError
         datasets = json.loads(dataloader_path.read_text(encoding="utf-8"))
@@ -431,9 +468,8 @@ class WorkerAgent:
         return directory if node_rank is None else directory / f"node-{node_rank}"
 
     @staticmethod
-    def _read_job_checkpoints(config_path: Path) -> list[dict]:
+    def _read_job_checkpoints(config_path: Path, *, names_only: bool = False) -> list[dict]:
         from simpletuner.helpers.configuration.json_file import normalize_args
-        from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
         from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CheckpointsService
         from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
 
@@ -446,36 +482,10 @@ class WorkerAgent:
         )
         if not output_dir:
             raise ValueError("The training output directory is empty")
-        manager = CheckpointManager(str(Path(output_dir).resolve()))
+        if names_only:
+            return CheckpointsService.list_output_checkpoint_names(Path(output_dir))
         previews = CheckpointsService(preview_byte_budget=8 * 1024 * 1024)
-        checkpoints = []
-        for checkpoint in manager.list_checkpoints(include_metadata=False):
-            path = Path(checkpoint["path"])
-            try:
-                info = path.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISDIR(info.st_mode):
-                continue
-
-            files = []
-            file_count = size = 0
-            for directory, children, names in os.walk(path):
-                children.sort()
-                for name in sorted(names):
-                    file = Path(directory) / name
-                    try:
-                        entry = file.stat(follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    if stat.S_ISREG(entry.st_mode):
-                        file_count += 1
-                        size += entry.st_size
-                        if len(files) < 25:
-                            files.append(file.relative_to(path).as_posix())
-            checkpoint.update(modified_at=info.st_mtime, size_bytes=size, files=files, file_count=file_count)
-            checkpoints.append(previews.build_checkpoint_preview(str(config_path), manager, checkpoint))
-        return checkpoints
+        return previews.list_output_checkpoints(Path(output_dir), include_previews=True)
 
     async def _send_job_checkpoints(self, event: dict) -> None:
         job_id = event["job_id"]
@@ -483,7 +493,9 @@ class WorkerAgent:
             return
         directory = self._job_directory(job_id, 0 if event["distributed"] else None)
         try:
-            checkpoints = await asyncio.to_thread(self._read_job_checkpoints, directory / "config.json")
+            checkpoints = await asyncio.to_thread(
+                self._read_job_checkpoints, directory / "config.json", names_only=event.get("names_only", False)
+            )
         except (OSError, ValueError) as exc:
             logger.warning("Could not list checkpoints for job %s: %s", job_id, type(exc).__name__)
             checkpoints = None
@@ -750,10 +762,22 @@ class WorkerAgent:
 
         job_id = self.current_job["job_id"]
         payload = {"status": status, "error": error}
+        job = self.current_job
+        config_path = self._job_config_path
+        if (
+            status == "starting"
+            and config_path is not None
+            and job.get("provider") in ("worker", "kubeflow")
+            and not job.get("group_check")
+            and (job.get("distributed") or {}).get("node_rank", 0) == 0
+        ):
+            try:
+                payload["dataloader"] = await asyncio.to_thread(self._read_dataset_config, config_path)
+            except (OSError, ValueError):
+                pass
         if status in ("completed", "failed", "cancelled") and self._log_tail:
             payload["log_tail"] = self._log_tail
 
-        job = self.current_job
         group_result = job.get("distributed") and status in {"completed", "failed", "cancelled"}
         while self.current_job is job:
             try:

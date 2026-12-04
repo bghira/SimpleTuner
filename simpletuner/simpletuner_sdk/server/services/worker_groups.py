@@ -17,7 +17,10 @@ async def launch_inventory(user, *, include_offline=False, repository=None):
         for w in workers
         if not w.is_job_bound
         and w.worker_type != WorkerType.PEER
-        and (include_offline or (is_worker_connected(w.worker_id) and w.status in (WorkerStatus.IDLE, WorkerStatus.BUSY)))
+        and (
+            include_offline
+            or (is_worker_connected(w.worker_id) and w.scheduling_status in (WorkerStatus.IDLE, WorkerStatus.BUSY))
+        )
     ]
 
 
@@ -40,3 +43,10 @@ def resolve_worker_group(ids, inventory, *, allow_mixed_gpu_models=False):
             )
         workers.append(worker)
     return workers
+
+
+def worker_processes_per_node(workers):
+    """Match the worker launcher's process count for an ordered selection."""
+    if len(workers) > 1:
+        return min(worker.multinode_gpus for worker in workers)
+    return len(workers[0].gpu_ids or ()) or 1

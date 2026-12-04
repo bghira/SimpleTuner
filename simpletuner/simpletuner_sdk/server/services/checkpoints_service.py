@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import os
+import stat
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import status
 
 from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
+from simpletuner.simpletuner_sdk.server.services.cloud.base import UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 
@@ -149,6 +151,64 @@ class CheckpointsService:
                 f"Failed to list checkpoints: {str(e)}",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
             ) from e
+
+    def list_local_job_checkpoints(self, job: UnifiedJob, *, names_only: bool = False) -> list[dict]:
+        metadata = job.metadata or {}
+        config = metadata.get("runtime_config") or {}
+        output_dir = (
+            metadata.get("output_directory") or config.get("--output_dir") or config.get("output_dir") or job.output_url
+        )
+        if not isinstance(output_dir, str) or not output_dir or "://" in output_dir:
+            raise CheckpointsServiceError("This job has no recorded local output directory.", 409)
+        try:
+            return self.list_output_checkpoints(Path(output_dir), names_only=names_only)
+        except OSError as exc:
+            raise CheckpointsServiceError("The recorded local output directory could not be read.", 409) from exc
+
+    @staticmethod
+    def list_output_checkpoint_names(output_dir: Path) -> list[dict]:
+        manager = CheckpointManager(str(output_dir.expanduser()))
+        return [
+            {"name": checkpoint["name"], "step": checkpoint["step"]}
+            for checkpoint in manager.list_checkpoints(include_metadata=False, require_directory=True)
+        ]
+
+    def list_output_checkpoints(
+        self, output_dir: Path, *, include_previews: bool = False, names_only: bool = False
+    ) -> list[dict]:
+        if names_only:
+            return self.list_output_checkpoint_names(output_dir)
+        manager = CheckpointManager(str(output_dir.expanduser().resolve()))
+        checkpoints = []
+        for checkpoint in manager.list_checkpoints(include_metadata=False):
+            path = Path(checkpoint["path"])
+            try:
+                info = path.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+
+            files = []
+            file_count = size = 0
+            for directory, children, names in os.walk(path):
+                children.sort()
+                for name in sorted(names):
+                    file = Path(directory) / name
+                    try:
+                        entry = file.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(entry.st_mode):
+                        file_count += 1
+                        size += entry.st_size
+                        if len(files) < 25:
+                            files.append(file.relative_to(path).as_posix())
+            checkpoint.update(modified_at=info.st_mtime, size_bytes=size, files=files, file_count=file_count)
+            if include_previews:
+                checkpoint = self.build_checkpoint_preview(manager.output_dir, manager, checkpoint)
+            checkpoints.append(checkpoint)
+        return checkpoints
 
     def validate_checkpoint(self, environment_id: str, checkpoint_name: str) -> Dict[str, Any]:
         """
@@ -300,6 +360,14 @@ class CheckpointsService:
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
             ) from e
 
+    def list_environment_checkpoint_names(self, environment_id: str) -> list[dict]:
+        try:
+            return self.list_output_checkpoint_names(Path(self._get_output_dir(environment_id)))
+        except OSError as exc:
+            raise CheckpointsServiceError(
+                f"Failed to read checkpoints: {exc}", status.HTTP_500_INTERNAL_SERVER_ERROR
+            ) from exc
+
     def get_checkpoints_for_resume(self, environment_id: str) -> Dict[str, Any]:
         """
         Get checkpoints formatted for resume dropdown.
@@ -312,36 +380,19 @@ class CheckpointsService:
         Returns:
             Dictionary with simplified checkpoint list.
         """
-        try:
-            manager = self._get_checkpoint_manager(environment_id)
-            checkpoints = manager.list_checkpoints(include_metadata=False)
+        choices = self.resume_choices(self.list_environment_checkpoint_names(environment_id))
+        return {"environment": environment_id, "checkpoints": choices, "count": len(choices)}
 
-            # Sort by step number (descending - most recent first)
-            checkpoints.sort(key=lambda x: x.get("step", 0), reverse=True)
-
-            # Simplify for dropdown
-            simplified = [
-                {
-                    "name": ckpt["name"],
-                    "step": ckpt["step"],
-                    "label": f"{ckpt['name']} (step {ckpt['step']})",
-                }
-                for ckpt in checkpoints
-            ]
-
-            return {
-                "environment": environment_id,
-                "checkpoints": simplified,
-                "count": len(simplified),
+    @staticmethod
+    def resume_choices(checkpoints: list[dict]) -> list[dict]:
+        return [
+            {
+                "name": checkpoint["name"],
+                "step": checkpoint["step"],
+                "label": f"{checkpoint['name']} (step {checkpoint['step']})",
             }
-
-        except CheckpointsServiceError:
-            raise
-        except Exception as e:
-            raise CheckpointsServiceError(
-                f"Failed to get checkpoints for resume: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            ) from e
+            for checkpoint in sorted(checkpoints, key=lambda entry: entry["step"], reverse=True)
+        ]
 
     def build_checkpoint_preview(
         self,

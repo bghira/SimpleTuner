@@ -8,24 +8,61 @@
     {% include 'components/worker_group_gpu_models.html' %}
     <p role="alert" x-show="error" x-text="error"></p>
     <p x-show="!loading && !hasCompatiblePair">
-        Connect at least two compatible CUDA workers.
+        Multi-node training requires at least two compatible CUDA workers.
         <a href="{{ docs_url('experimental/server/WORKERS.md') }}" target="_blank" rel="noopener">Worker setup</a>
     </p>
     <div class="list-group worker-group-list mb-2">{% include 'components/worker_group_choices.html' %}</div>
     <ol class="list-unstyled" aria-label="Machine ranks">
         <template x-for="(id, rank) in selected" :key="id">
-            <li class="d-flex align-items-center gap-2 mb-1">
-                <strong x-text="'Rank ' + rank"></strong>
-                <span x-text="lookup(id)?.name || 'Unavailable worker'"></span>
-                <small x-show="lookup(id)?.multinode_gpus" x-text="lookup(id)?.multinode_gpus + ' GPUs'"></small>
-                <small x-text="lookup(id)?.status || 'Removed or inaccessible'"></small>
-                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="rank === 0" @click="move(rank, -1)">Move up</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="rank === selected.length - 1" @click="move(rank, 1)">Move down</button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="toggle(id, false)">Remove</button>
+            <li class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                <div class="d-flex flex-wrap align-items-center gap-2 mw-100">
+                    <strong x-text="'Rank ' + rank"></strong>
+                    <span class="text-break" x-text="lookup(id)?.name || 'Unavailable worker'"></span>
+                    <small x-show="lookup(id)?.multinode_gpus" x-text="lookup(id)?.multinode_gpus + (lookup(id)?.multinode_gpus === 1 ? ' GPU' : ' GPUs')"></small>
+                    <small x-text="lookup(id)?.status || 'Removed or inaccessible'"></small>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0" :disabled="rank === 0" @click="move(rank, -1)">Move up</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0" :disabled="rank === selected.length - 1" @click="move(rank, 1)">Move down</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0" @click="toggle(id, false)">Remove</button>
+                </div>
             </li>
         </template>
     </ol>
     <p x-show="selected.length === 1">Choose a second worker, or clear the selection to use the Run picker.</p>
+    <div class="mb-3">
+        <button class="btn btn-sm btn-outline-primary" type="button" :disabled="!selected.length || loading || checkingDatasets"
+                @click="testDatasets()">Test datasets</button>
+        <small>Checks the saved dataset configuration on the selected workers. Save dataset changes first.</small>
+        <div aria-live="polite" aria-label="Dataset preflight results">
+            <p x-show="checkingDatasets">Checking dataset access on the workers…</p>
+            <p role="alert" x-show="datasetCheckError" x-text="datasetCheckError"></p>
+            <template x-if="datasetCheck">
+                <ul class="list-unstyled mt-2">
+                    <template x-for="host in datasetCheck.hosts" :key="host.worker_id">
+                        <li class="mb-2">
+                            <strong x-text="'Rank ' + host.rank + ' · ' + host.name + ' · ' + host.status"></strong>
+                            <small x-text="host.source === 'managed' ? 'Managed snapshot' : 'Worker-local configuration'"></small>
+                            <p class="mb-1" x-show="host.message" x-text="host.message"></p>
+                            <ul>
+                                <template x-for="(dataset, index) in host.datasets" :key="index">
+                                    <li>
+                                        <strong x-text="dataset.id + ' (' + dataset.backend + ')'"></strong>
+                                        <ul>
+                                            <li x-text="'Input · ' + dataset.input.status + ' · ' + dataset.input.message"></li>
+                                            <template x-for="cache in dataset.caches" :key="cache.key">
+                                                <li x-text="cache.key + ' · ' + cache.status + ' · ' + cache.message"></li>
+                                            </template>
+                                        </ul>
+                                    </li>
+                                </template>
+                            </ul>
+                        </li>
+                    </template>
+                </ul>
+            </template>
+        </div>
+    </div>
     <div x-show="selected.length >= 2">
         <p x-text="groupSummary()"></p>
         <dl>

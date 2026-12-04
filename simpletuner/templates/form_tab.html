@@ -522,6 +522,7 @@ if (!window.hardwareHeroCTA) {
 
             // Checkpoint
             resume_from_checkpoint: 'latest',
+            checkpointListError: null,
             checkpointChoices: [
                 { value: 'latest', label: 'Latest checkpoint (automatic)' },
                 { value: '', label: 'None (start from scratch)' }
@@ -668,31 +669,26 @@ if (!window.hardwareHeroCTA) {
             },
 
             async loadCheckpointChoices() {
+                const environment = this.getActiveEnvironment();
+                if (!environment) return;
+                const choices = [
+                    { value: 'latest', label: 'Latest checkpoint (automatic)' },
+                    { value: '', label: 'None (start from scratch)' }
+                ];
+                const trainer = window.Alpine.store('trainer');
+                this.checkpointListError = null;
                 try {
-                    const environment = this.getActiveEnvironment();
-                    if (!environment) {
-                        return;
-                    }
-                    const response = await fetch(`/api/checkpoints/for-resume?environment=${encodeURIComponent(environment)}`);
-                    if (response.ok) {
-                        const data = await response.json();
-                        const baseChoices = [
-                            { value: 'latest', label: 'Latest checkpoint (automatic)' },
-                            { value: '', label: 'None (start from scratch)' }
-                        ];
-                        if (data.checkpoints && data.checkpoints.length > 0) {
-                            const ckptChoices = data.checkpoints.map(c => ({
-                                value: c.name,
-                                label: c.label || c.name
-                            }));
-                            this.checkpointChoices = [...baseChoices, ...ckptChoices];
-                        } else {
-                            this.checkpointChoices = baseChoices;
-                        }
-                    }
-                } catch (err) {
-                    console.error('[BASIC EZ MODE] Failed to load checkpoints:', err);
+                    const checkpoints = await trainer.fetchResumeCheckpoints(environment);
+                    choices.push(...checkpoints.map(({ name, label }) => ({ value: name, label })));
+                } catch (error) {
+                    if (this.getActiveEnvironment() === environment) this.checkpointListError = error.message;
                 }
+                if (this.getActiveEnvironment() !== environment) return;
+                const current = this.resume_from_checkpoint;
+                if (current && !choices.some(choice => choice.value === current)) {
+                    choices.push({ value: current, label: `Current: ${current}` });
+                }
+                this.checkpointChoices = choices;
             },
 
             syncFromForm() {
@@ -1999,14 +1995,15 @@ if (!window.hardwareHeroCTA) {
                         <div class="row g-3 mt-2">
                             <div class="col-md-6">
                                 <label class="form-label">Resume from Checkpoint</label>
-                                <select class="form-select"
+                                <select class="form-select" data-testid="easy-resume-checkpoint"
                                         x-model="resume_from_checkpoint"
                                         @change.stop="onResumeFromCheckpointChange($event.target.value)">
                                     <template x-for="choice in checkpointChoices" :key="choice.value">
                                         <option :value="choice.value" x-text="choice.label"></option>
                                     </template>
                                 </select>
-                                <div class="form-text">Continue training from a previous checkpoint. "Latest" automatically finds the most recent one. Useful if training was interrupted or you want to train longer. <strong>Note:</strong> Cloud training runs are currently stateless and do not support resuming from checkpoints.</div>
+                                <div class="form-text" role="status" x-show="checkpointListError" x-text="checkpointListError"></div>
+                                <div class="form-text">Resume from an accessible checkpoint. "Latest" selects the newest checkpoint in the training output directory.</div>
                             </div>
                         </div>
                     </div>

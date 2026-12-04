@@ -253,6 +253,21 @@ class TestJobLogLookup(unittest.TestCase):
         self.assertIn("Epoch 1/10", result)
         self.assertIn("Training completed", result)
 
+    def test_same_output_directory_uses_exact_job_log(self):
+        from pathlib import Path
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.job_logs import _fetch_local_logs
+
+        output = Path(self.output_dir)
+        (output / "debug.log").write_text("shared legacy log", encoding="utf-8")
+        for job_id in ("job-a", "job-b"):
+            runtime = output / ".simpletuner_runtime" / f"trainer_{job_id}_abc"
+            runtime.mkdir(parents=True)
+            (runtime / "stdout.log").write_text(f"Output for {job_id}", encoding="utf-8")
+
+        result = _fetch_local_logs(_make_job(job_id="job-a", status="completed", output_url=self.output_dir))
+        self.assertEqual(result, "Output for job-a")
+
     def test_no_output_url(self):
         """Test error message when no output URL recorded."""
         from simpletuner.simpletuner_sdk.server.services.cloud.job_logs import _fetch_local_logs

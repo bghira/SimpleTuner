@@ -828,7 +828,7 @@
                     if (this.activeMetricsSection !== 'training') return;
                     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
                     const status = this.trainingRunData && this.trainingRunData.run && this.trainingRunData.run.status;
-                    if (status && status !== 'running') return;
+                    if (status && !['starting', 'training', 'running'].includes(status)) return;
                     this.loadTrainingRuns({ silent: true });
                 }, this.trainingMetricsPollMs);
             },

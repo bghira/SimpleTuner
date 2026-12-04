@@ -75,5 +75,43 @@ class TestAudioDatasetBlueprints(unittest.TestCase):
         self.assertIn("identity_transfer", fields["data_transforms"].placeholder)
 
 
+class TestMediaDatasetBlueprints(unittest.TestCase):
+    def test_media_fields_match_runtime_settings(self):
+        args = {
+            "resolution": 1.0,
+            "resolution_type": "area",
+            "caption_strategy": "filename",
+            "model_family": "flux",
+            "compress_disk_cache": True,
+        }
+        for backend, media, column in (
+            ("local", "image", None),
+            ("csv", "video", None),
+            ("aws", "image", None),
+            ("webshart", "image", None),
+            ("huggingface", "audio", "audio_column"),
+            ("huggingface", "video", "video_column"),
+        ):
+            with self.subTest(backend=backend, media=media):
+                blueprint = find_blueprint(backend, media)
+                fields = {
+                    field.id: field for field in blueprint.fields if not field.datasetTypes or media in field.datasetTypes
+                }
+                self.assertIn("disable_validation", fields)
+                self.assertIn("compress_cache", fields)
+                self.assertIsNone(fields["compress_cache"].defaultValue)
+                dataset = {"id": "media", "type": backend, "dataset_type": media, "disable_validation": True}
+                if column:
+                    self.assertIn(column, fields)
+                    dataset[column] = "custom_column"
+                inherited = ImageBackendConfig.from_dict(dataset, args)
+                explicit = ImageBackendConfig.from_dict({**dataset, "compress_cache": False}, args)
+                self.assertTrue(inherited.compress_cache)
+                self.assertFalse(explicit.compress_cache)
+                self.assertTrue(explicit.disable_validation)
+                if column:
+                    self.assertEqual(getattr(explicit, column), "custom_column")
+
+
 if __name__ == "__main__":
     unittest.main()

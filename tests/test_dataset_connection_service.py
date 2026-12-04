@@ -191,7 +191,7 @@ class DatasetConnectionServiceTestCase(unittest.TestCase):
             }
         )
         hub.assert_called_once_with(token="fixture-token")
-        hub.return_value.dataset_info.assert_called_once_with("example/images", expand=["id"], timeout=10)
+        hub.return_value.dataset_info.assert_called_once_with("example/images", expand=["sha"], timeout=10)
         self.assertEqual(result["details"], {"transport": "huggingface", "manifest_checked": False})
 
     @patch("simpletuner.simpletuner_sdk.server.services.dataset_connection_service.test_s3_connection")

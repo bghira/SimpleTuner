@@ -8,6 +8,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 from pathlib import Path
 from typing import List, Optional
 
@@ -18,6 +19,18 @@ CONFIG_FILENAMES = {
     "toml": "config.toml",
     "env": "config.env",
 }
+
+
+def print_json(value: object) -> None:
+    """Write JSON without terminal formatting in the output stream."""
+    output = json.dumps(value, indent=2) + "\n"
+    stream = getattr(sys.stdout, "buffer", None)
+    if stream is None:
+        sys.stdout.write(output)
+    else:
+        sys.stdout.flush()
+        stream.write(output.encode("ascii"))
+        stream.flush()
 
 
 def get_version() -> str:

@@ -391,7 +391,7 @@ def test_webshart_connection(config: ImageBackendConfig, *, token_names=()) -> d
         elif config.webshart_subfolder:
             next(iter(hub.list_repo_tree(repo, config.webshart_subfolder, repo_type="dataset", **revision)), None)
         else:
-            hub.dataset_info(repo, expand=["id"], timeout=10, **revision)
+            hub.dataset_info(repo, expand=["sha"], timeout=10, **revision)
     except (HfHubHTTPError, RequestError, requests.RequestException, HFValidationError) as exc:
         raise ValueError(
             "Unable to access the WebShart source on Hugging Face. Check the repository, path and token."

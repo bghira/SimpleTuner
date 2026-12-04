@@ -18,7 +18,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from simpletuner.helpers.models.common import PredictionTypes, VideoModelFoundation
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.optimizer_param import available_optimizer_keys
-from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
 
 from ..services.field_registry_wrapper import lazy_field_registry
 from ..utils.paths import resolve_config_path
@@ -1448,32 +1447,6 @@ class FieldService:
 
                         normalized_options.append({"value": value, "label": str(label)})
                         seen_values.add(value_str)
-
-                    output_dir = self._get_config_value(config_values, "output_dir")
-                    if not output_dir and isinstance(raw_config, dict):
-                        output_dir = raw_config.get("output_dir") or raw_config.get("--output_dir")
-
-                    if output_dir:
-                        try:
-                            checkpoints = CheckpointManager(output_dir).list_checkpoints(include_metadata=False)
-                        except Exception as exc:  # pragma: no cover - defensive guard
-                            logger.warning("Failed to load checkpoints from %s: %s", output_dir, exc)
-                            checkpoints = []
-
-                        for checkpoint in checkpoints:
-                            name = checkpoint.get("name")
-                            if not name:
-                                continue
-                            name_str = str(name)
-                            if name_str in seen_values:
-                                continue
-                            step = checkpoint.get("step")
-                            if isinstance(step, int) and step > 0:
-                                label = f"{name_str} (Step {step})"
-                            else:
-                                label = name_str
-                            normalized_options.append({"value": name_str, "label": label})
-                            seen_values.add(name_str)
 
                     if field_value not in (None, ""):
                         current_value = str(field_value)

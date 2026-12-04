@@ -12,7 +12,9 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 _PLACEHOLDER_PATTERN = re.compile(r"\{([^{}]+)\}")
 
 
-def resolve_string_placeholders(value: str, *, variables: Mapping[str, object] | None = None) -> str:
+def resolve_string_placeholders(
+    value: str, *, variables: Mapping[str, object] | None = None, environment: Mapping[str, str] | None = None
+) -> str:
     """Resolve supported placeholders in a string value."""
 
     if not isinstance(value, str):
@@ -21,7 +23,7 @@ def resolve_string_placeholders(value: str, *, variables: Mapping[str, object] |
     def _replace(match: re.Match[str]) -> str:
         token = match.group(1)
         if token.startswith("env:"):
-            return os.environ.get(token[4:], "")
+            return (os.environ if environment is None else environment).get(token[4:], "")
         if token.startswith("rank_group:") and variables is not None and "global_rank" in variables:
             size = token.removeprefix("rank_group:")
             if not re.fullmatch(r"[1-9][0-9]*", size):
@@ -35,31 +37,42 @@ def resolve_string_placeholders(value: str, *, variables: Mapping[str, object] |
     return _PLACEHOLDER_PATTERN.sub(_replace, value)
 
 
-def resolve_value_placeholders(value: Any, *, variables: Mapping[str, object] | None = None) -> Any:
+def resolve_value_placeholders(
+    value: Any, *, variables: Mapping[str, object] | None = None, environment: Mapping[str, str] | None = None
+) -> Any:
     """Recursively resolve placeholders in strings nested inside lists and dicts."""
 
     if isinstance(value, str):
-        return resolve_string_placeholders(value, variables=variables)
+        return resolve_string_placeholders(value, variables=variables, environment=environment)
     if isinstance(value, list):
-        return [resolve_value_placeholders(item, variables=variables) for item in value]
+        return [resolve_value_placeholders(item, variables=variables, environment=environment) for item in value]
     if isinstance(value, tuple):
-        return tuple(resolve_value_placeholders(item, variables=variables) for item in value)
+        return tuple(resolve_value_placeholders(item, variables=variables, environment=environment) for item in value)
     if isinstance(value, dict):
-        return {key: resolve_value_placeholders(item, variables=variables) for key, item in value.items()}
+        return {
+            key: resolve_value_placeholders(item, variables=variables, environment=environment)
+            for key, item in value.items()
+        }
     return value
 
 
-def resolve_dataset_config_placeholders(backend: dict, args) -> dict:
+def resolve_dataset_config_placeholders(
+    backend: dict,
+    args,
+    *,
+    global_rank: int | None = None,
+    environment: Mapping[str, str] | None = None,
+    resolve_rank: bool = True,
+) -> dict:
     """Resolve dataset templates in the process that opens the backend."""
-    return resolve_value_placeholders(
-        backend,
-        variables={
-            "model_family": get_arg_value(args, "model_family", ""),
-            "output_dir": get_arg_value(args, "output_dir") or os.path.join(os.getcwd(), ".simpletuner_output"),
-            "id": backend.get("id") or "",
-            "global_rank": _get_rank(),
-        },
-    )
+    variables = {
+        "model_family": get_arg_value(args, "model_family", ""),
+        "output_dir": get_arg_value(args, "output_dir") or os.path.join(os.getcwd(), ".simpletuner_output"),
+        "id": backend.get("id") or "",
+    }
+    if resolve_rank:
+        variables["global_rank"] = _get_rank() if global_rank is None else global_rank
+    return resolve_value_placeholders(backend, variables=variables, environment=environment)
 
 
 def render_modelspec_comment(value: Any, *, variables: Mapping[str, object] | None = None) -> str | None:

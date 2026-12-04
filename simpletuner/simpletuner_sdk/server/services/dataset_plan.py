@@ -516,6 +516,13 @@ def compute_validations(
             if not field.required or (online_text_encoding and field.id == "cache_dir"):
                 continue
             value = dataset.get(field.id)
+            if field.id not in dataset and (backend_type, field.id) in {
+                ("huggingface", "dataset_name"),
+                ("webshart", "source"),
+            }:
+                backend_options = dataset.get(backend_type)
+                if isinstance(backend_options, dict):
+                    value = backend_options.get(field.id)
             if value is None:
                 validations.append(
                     ValidationMessage(

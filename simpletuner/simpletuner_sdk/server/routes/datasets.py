@@ -38,6 +38,10 @@ from simpletuner.simpletuner_sdk.server.services.dataset_upload_service import (
 )
 from simpletuner.simpletuner_sdk.server.services.dataset_viewer_service import DatasetViewerService
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
+from simpletuner.simpletuner_sdk.server.services.worker_dataset_preflight import (
+    DatasetPreflightRequest,
+    preflight_worker_datasets,
+)
 from simpletuner.simpletuner_sdk.server.services.worker_dataset_service import get_worker_dataset_config
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
 
@@ -204,11 +208,18 @@ async def list_blueprints(_user: User = Depends(get_current_user)) -> Dict[str, 
 
 @router.get("/remote-config")
 async def get_remote_dataset_config(
-    environment: str, response: Response, user: User = Depends(get_current_user)
+    environment: str,
+    response: Response,
+    user: User = Depends(get_current_user),
+    job_id: str | None = None,
+    active_only: bool = False,
 ) -> dict | None:
-    """Return the active worker's dataloader config for this environment."""
+    """Return the dataset configuration for a visible remote training run."""
     response.headers["Cache-Control"] = "no-store"
-    return await get_worker_dataset_config(environment, user)
+    result = await get_worker_dataset_config(environment, user, job_id, active_only=active_only)
+    if job_id is not None and result is None:
+        raise HTTPException(status_code=404, detail="Worker training run not found.")
+    return result
 
 
 @router.get("/plan", response_model=DatasetPlanResponse)
@@ -263,6 +274,12 @@ def test_dataset_connection(request: DatasetConnectionRequest, _user: User = Dep
         if exc.backend:
             detail["backend"] = exc.backend
         raise HTTPException(status_code=exc.status_code, detail=detail)
+
+
+@router.post("/worker-preflight")
+async def test_worker_datasets(request: DatasetPreflightRequest, user: User = Depends(get_current_user)) -> dict:
+    """Test a saved environment's dataset access on selected workers."""
+    return await preflight_worker_datasets(request, user)
 
 
 async def _persist_plan(payload: DatasetPlanPayload) -> DatasetPlanResponse:

@@ -24,22 +24,29 @@ class CheckpointManager:
         """
         self.output_dir = output_dir
 
-    def list_checkpoints(self, include_metadata: bool = True) -> List[Dict[str, any]]:
+    def list_checkpoints(self, include_metadata: bool = True, *, require_directory: bool = False) -> List[Dict[str, any]]:
         """List all available checkpoints in the output directory.
 
         Args:
             include_metadata: Whether to include checkpoint metadata
+            require_directory: Whether to exclude files and symbolic links
 
         Returns:
             List of checkpoint information dictionaries
         """
         checkpoints = []
 
-        if not os.path.exists(self.output_dir):
+        try:
+            with os.scandir(self.output_dir) as entries:
+                checkpoint_dirs = [
+                    entry.name
+                    for entry in entries
+                    if entry.name.startswith("checkpoint-")
+                    and not entry.name.endswith("-tmp")
+                    and (not require_directory or entry.is_dir(follow_symlinks=False))
+                ]
+        except FileNotFoundError:
             return checkpoints
-
-        dirs = os.listdir(self.output_dir)
-        checkpoint_dirs = [d for d in dirs if d.startswith("checkpoint-") and not d.endswith("-tmp")]
 
         for checkpoint_dir in checkpoint_dirs:
             checkpoint_path = os.path.join(self.output_dir, checkpoint_dir)

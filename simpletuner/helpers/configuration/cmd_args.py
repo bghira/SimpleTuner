@@ -17,7 +17,11 @@ from accelerate import InitProcessGroupKwargs
 from accelerate.utils import ProjectConfiguration
 from huggingface_hub.utils import validate_repo_id
 
-from simpletuner.helpers.configuration.cli_utils import mapping_to_cli_args, normalize_lr_scheduler_value
+from simpletuner.helpers.configuration.cli_utils import (
+    mapping_to_cli_args,
+    normalize_lr_scheduler_value,
+    normalize_model_family,
+)
 from simpletuner.helpers.configuration.platform_validation import validate_mps_train_batch_size
 from simpletuner.helpers.configuration.template_vars import render_modelspec_comment
 from simpletuner.helpers.distillation.common import validate_distillation_text_encoder_training
@@ -598,23 +602,6 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
 
     parser_error = None
 
-    def _normalize_model_family(value: str) -> str:
-        normalized = (value or "").strip().lower()
-        if not normalized:
-            return normalized
-
-        try:
-            from simpletuner.helpers.models.registry import ModelRegistry
-
-            families = list(ModelRegistry.model_families().keys())
-        except Exception:
-            return normalized
-
-        if normalized in families:
-            return normalized
-
-        return normalized
-
     legacy_ignore_final_epochs_value = None
     legacy_ignore_final_epochs_ignored = False
 
@@ -652,12 +639,12 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
 
             if arg.startswith(("--model_family=", "--model-family=")):
                 prefix, value = arg.split("=", 1)
-                normalized_args.append(f"{prefix}={_normalize_model_family(value)}")
+                normalized_args.append(f"{prefix}={normalize_model_family(value)}")
                 continue
 
             if arg in ("--model_family", "--model-family") and idx + 1 < len(raw_args):
                 normalized_args.append(arg)
-                normalized_args.append(_normalize_model_family(raw_args[idx + 1]))
+                normalized_args.append(normalize_model_family(raw_args[idx + 1]))
                 skip_next = True
                 continue
 
