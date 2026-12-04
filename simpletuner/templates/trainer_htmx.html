@@ -4042,6 +4042,44 @@ function trainerComponent() {
                 this.workerDatasetCopyPending = false;
             }
         },
+        async fetchResumeCheckpoints(environment) {
+            const pending = this._resumeCheckpointsRequest;
+            if (pending?.environment === environment) return pending.promise;
+            const request = { environment };
+            request.promise = (async () => {
+                const response = await fetch(`/api/checkpoints/for-resume?environment=${encodeURIComponent(environment)}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || 'Could not list checkpoints.');
+                return data.checkpoints;
+            })();
+            this._resumeCheckpointsRequest = request;
+            try {
+                return await request.promise;
+            } finally {
+                if (this._resumeCheckpointsRequest?.promise === request.promise) this._resumeCheckpointsRequest = null;
+            }
+        },
+        async updateResumeCheckpointField(select, environment) {
+            if (!environment) return;
+            const feedback = select.parentElement.querySelector('[data-checkpoint-list-status]');
+            const removeChoices = () => select.querySelectorAll('[data-checkpoint-choice]').forEach(option => {
+                if (!option.selected) option.remove();
+            });
+            removeChoices();
+            feedback.textContent = '';
+            try {
+                const checkpoints = await this.fetchResumeCheckpoints(environment);
+                if (!select.isConnected || this.activeEnvironment !== environment) return;
+                for (const checkpoint of checkpoints) {
+                    if (Array.from(select.options).some(option => option.value === checkpoint.name)) continue;
+                    const option = new Option(checkpoint.label, checkpoint.name);
+                    option.dataset.checkpointChoice = '';
+                    select.add(option);
+                }
+            } catch (error) {
+                if (select.isConnected && this.activeEnvironment === environment) feedback.textContent = error.message;
+            }
+        },
         loadDatasetsAfterEnvironmentChange() {
             const normalized = this.buildNormalizedConfig(this.activeEnvironmentConfig);
             const path = this.firstNonEmpty(
@@ -4083,7 +4121,7 @@ function trainerComponent() {
 
                 try {
                     const remote = resolveEnvironment && environment && !this.workerDatasetCopy?.enabled
-                        ? await readJson(`/api/datasets/remote-config?environment=${encodeURIComponent(environment)}`)
+                        ? await readJson(`/api/datasets/remote-config?active_only=true&environment=${encodeURIComponent(environment)}`)
                         : null;
                     if (!isCurrent()) return;
                     this.remoteDatasetConfig = remote;

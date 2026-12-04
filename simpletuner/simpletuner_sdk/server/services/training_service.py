@@ -1247,6 +1247,7 @@ def start_training_job(
 
     # Extract output_url and run_name for job tracking
     output_url = runtime_config.get("--output_dir") or runtime_config.get("output_dir")
+    output_directory = os.path.abspath(os.path.expanduser(output_url)) if output_url else None
     run_name = (
         runtime_config.get("--tracker_run_name")
         or runtime_config.get("tracker_run_name")
@@ -1268,6 +1269,7 @@ def start_training_job(
             now = datetime.now(timezone.utc).isoformat()
             metadata = {
                 "runtime_config": runtime_config,
+                "output_directory": output_directory,
                 "env_name": env_name,
                 "any_gpu": any_gpu,
             }
@@ -1477,6 +1479,7 @@ def _queue_training_job(
     )
 
     output_url = runtime_config.get("--output_dir") or runtime_config.get("output_dir")
+    output_directory = os.path.abspath(os.path.expanduser(output_url)) if output_url else None
     run_name = runtime_config.get("--tracker_run_name") or runtime_config.get("tracker_run_name")
 
     def _add_to_queue():
@@ -1510,6 +1513,7 @@ def _queue_training_job(
                 hardware_type=_detect_local_hardware(),
                 metadata={
                     "runtime_config": runtime_config,
+                    "output_directory": output_directory,
                     "env_name": env_name,
                     "any_gpu": any_gpu,
                     "approval_reason": approval_reason,

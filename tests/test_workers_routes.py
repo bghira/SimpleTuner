@@ -733,6 +733,8 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
 
     @patch.dict(BaseSQLiteStore._instances, clear=True)
     def test_dataset_request_is_scoped_to_the_visible_job_and_its_lead(self):
+        from dataclasses import replace
+
         import httpx
 
         from simpletuner.simpletuner_sdk.server.routes.workers import dataset_config_workers
@@ -813,7 +815,28 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
 
             dataset_config_workers.discard("lead")
             await jobs.update(job.job_id, {"metadata": {"dataloader": [{"id": "bundled-images", "hf_token": "excluded"}]}})
-            self.assertEqual((await get_worker_dataset_config("remote", owner))["datasets"], [{"id": "bundled-images"}])
+            offline = await get_worker_dataset_config("remote", owner)
+            self.assertEqual(offline["datasets"], [{"id": "worker-images"}])
+            self.assertEqual(offline["source"], "snapshot")
+
+            await jobs.update(job.job_id, {"status": "completed"})
+            newer_job = replace(job, job_id="newer-job", started_at="2099-01-01T00:00:00+00:00")
+            await jobs.add(newer_job)
+            self.assertEqual((await get_worker_dataset_config("remote", owner))["job_id"], newer_job.job_id)
+            postmortem = await get_worker_dataset_config("remote", owner, job.job_id)
+            self.assertEqual(postmortem["status"], "completed")
+            self.assertEqual(postmortem["source"], "snapshot")
+            self.assertEqual(postmortem["datasets"], [{"id": "worker-images"}])
+            self.assertIsNone(await get_worker_dataset_config("remote", other_user, job.job_id))
+            self.assertIsNone(await get_worker_dataset_config("wrong-env", owner, job.job_id))
+
+            await jobs.delete(newer_job.job_id)
+            self.assertIsNone(await get_worker_dataset_config("remote", owner, active_only=True))
+            self.assertEqual((await get_worker_dataset_config("remote", owner))["job_id"], job.job_id)
+            await jobs.update(job.job_id, {"started_at": "2099-01-01T00:00:00+00:00"})
+            legacy = await get_worker_dataset_config("remote", owner)
+            self.assertEqual(legacy["datasets"], [{"id": "bundled-images"}])
+            self.assertEqual(legacy["source"], "launch")
 
         run_async(scenario())
 
@@ -865,7 +888,10 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             transport = httpx.ASGITransport(app=self.client.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 path = "/api/checkpoints?environment=remote"
+                exact = f"{path}&job_id={job.job_id}"
+                resume_path = "/api/checkpoints/for-resume?environment=remote"
                 user.id = 2
+                self.assertEqual((await client.get(exact)).status_code, 404)
                 self.assertEqual((await client.get(path)).json(), {"checkpoints": []})
                 local_list.assert_called_once_with("remote", "step-desc")
 
@@ -873,15 +899,54 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                 local = replace(job, job_id="local-run", provider="local", status="running", metadata={})
                 await jobs.add(local)
                 self.assertEqual((await client.get(path)).json(), {"checkpoints": []})
+                self.assertEqual((await client.get(exact)).status_code, 409)
+                self.assertEqual(
+                    (await client.get(f"/api/checkpoints?environment=wrong&job_id={job.job_id}")).status_code, 404
+                )
+                output_dir = directory / "recorded-output"
+                for name, size in (("checkpoint-3", 10), ("checkpoint-8", 2), ("checkpoint-9-tmp", 20)):
+                    checkpoint = output_dir / name
+                    checkpoint.mkdir(parents=True)
+                    (checkpoint / "adapter.safetensors").write_bytes(b"x" * size)
+                await jobs.update(local.job_id, {"metadata": {"runtime_config": {"--output_dir": str(output_dir)}}})
+                local_exact = f"{path}&job_id={local.job_id}&sort_by=size-desc"
+                inventory = (await client.get(local_exact)).json()
+                self.assertEqual(inventory["source"], "local")
+                self.assertEqual(inventory["scope"], "output-directory")
+                self.assertEqual(inventory["job_id"], local.job_id)
+                self.assertEqual(
+                    [checkpoint["name"] for checkpoint in inventory["checkpoints"]], ["checkpoint-3", "checkpoint-8"]
+                )
+                self.assertEqual([checkpoint["size_bytes"] for checkpoint in inventory["checkpoints"]], [10, 2])
+                (output_dir / "checkpoint-500").touch()
+                (output_dir / "checkpoint-600").symlink_to(output_dir / "checkpoint-8", target_is_directory=True)
+                with patch("os.walk", side_effect=AssertionError("The names listing must not scan checkpoint files")):
+                    names = await client.get(f"{path}&job_id={local.job_id}&names_only=true")
+                self.assertEqual(
+                    names.json()["checkpoints"],
+                    [{"name": "checkpoint-8", "step": 8}, {"name": "checkpoint-3", "step": 3}],
+                )
+                self.assertEqual(local_list.call_count, 2)
+                user.id = 2
+                self.assertEqual((await client.get(local_exact)).status_code, 404)
+                user.id = 1
+                await jobs.add(replace(local, job_id="legacy", output_url=str(output_dir)))
+                self.assertEqual((await client.get(f"{path}&job_id=legacy")).json()["count"], 2)
+                await jobs.add(replace(local, job_id="cloud-run", job_type=JobType.CLOUD, provider="replicate"))
+                unavailable = await client.get(f"{path}&job_id=cloud-run")
+                self.assertEqual(unavailable.status_code, 409)
+                self.assertIn("unavailable", unavailable.json()["detail"])
                 await jobs.delete(local.job_id)
+                await jobs.delete("legacy")
                 self.assertIn("disconnected", (await client.get(path)).json()["detail"])
+                self.assertEqual((await client.get(resume_path)).status_code, 409)
 
                 self.enterContext(patch.dict(worker_streams, {"lead": asyncio.Queue()}))
                 self.assertIn("Update", (await client.get(path)).json()["detail"])
                 self.addCleanup(checkpoint_browsing_workers.discard, "lead")
                 checkpoint_browsing_workers.add("lead")
 
-                request = asyncio.create_task(client.get(path))
+                request = asyncio.create_task(client.get(exact))
                 event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
                 self.assertEqual(event["type"], "job_checkpoints")
                 self.assertEqual(event["job_id"], job.job_id)
@@ -898,7 +963,7 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                         "file_count": 1,
                     }
                 ]
-                payload = {"request_id": event["request_id"], "checkpoints": checkpoints}
+                payload = {"request_id": event["request_id"], "checkpoints": [{**checkpoints[0], "size": 4}]}
                 headers = {"X-Worker-Token": self.token}
                 self.assertEqual((await client.post(route, json=payload, headers=headers)).status_code, 403)
                 with patch(
@@ -908,8 +973,34 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                     (await client.post(route, json=payload, headers=headers)).raise_for_status()
                     listed = (await request).json()
                     self.assertEqual(listed["source"], "worker")
+                    self.assertEqual(listed["job_id"], job.job_id)
                     self.assertEqual(listed["checkpoints"], checkpoints)
                     self.assertEqual((await client.post(route, json=payload, headers=headers)).status_code, 404)
+
+                    request = asyncio.create_task(client.get(f"{exact}&names_only=true"))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertTrue(event["names_only"])
+                    names = [{"name": "checkpoint-9", "step": 9}]
+                    response = {"request_id": event["request_id"], "checkpoints": names}
+                    (await client.post(route, json=response, headers=headers)).raise_for_status()
+                    self.assertEqual((await request).json()["checkpoints"], names)
+
+                    request = asyncio.create_task(client.get(resume_path))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertTrue(event["names_only"])
+                    older_agent_entries = [
+                        payload["checkpoints"][0],
+                        {**payload["checkpoints"][0], "name": "checkpoint-10", "step": 10},
+                    ]
+                    response = {"request_id": event["request_id"], "checkpoints": older_agent_entries}
+                    (await client.post(route, json=response, headers=headers)).raise_for_status()
+                    self.assertEqual(
+                        (await request).json()["checkpoints"],
+                        [
+                            {"name": "checkpoint-10", "step": 10, "label": "checkpoint-10 (step 10)"},
+                            {"name": "checkpoint-9", "step": 9, "label": "checkpoint-9 (step 9)"},
+                        ],
+                    )
 
                 with patch("simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service._REQUEST_TIMEOUT", 0.01):
                     self.assertEqual((await client.get(path)).status_code, 504)

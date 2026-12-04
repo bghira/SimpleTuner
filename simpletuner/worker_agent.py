@@ -22,7 +22,6 @@ import os
 import re
 import signal
 import socket
-import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -469,9 +468,8 @@ class WorkerAgent:
         return directory if node_rank is None else directory / f"node-{node_rank}"
 
     @staticmethod
-    def _read_job_checkpoints(config_path: Path) -> list[dict]:
+    def _read_job_checkpoints(config_path: Path, *, names_only: bool = False) -> list[dict]:
         from simpletuner.helpers.configuration.json_file import normalize_args
-        from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
         from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CheckpointsService
         from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
 
@@ -484,36 +482,10 @@ class WorkerAgent:
         )
         if not output_dir:
             raise ValueError("The training output directory is empty")
-        manager = CheckpointManager(str(Path(output_dir).resolve()))
+        if names_only:
+            return CheckpointsService.list_output_checkpoint_names(Path(output_dir))
         previews = CheckpointsService(preview_byte_budget=8 * 1024 * 1024)
-        checkpoints = []
-        for checkpoint in manager.list_checkpoints(include_metadata=False):
-            path = Path(checkpoint["path"])
-            try:
-                info = path.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISDIR(info.st_mode):
-                continue
-
-            files = []
-            file_count = size = 0
-            for directory, children, names in os.walk(path):
-                children.sort()
-                for name in sorted(names):
-                    file = Path(directory) / name
-                    try:
-                        entry = file.stat(follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    if stat.S_ISREG(entry.st_mode):
-                        file_count += 1
-                        size += entry.st_size
-                        if len(files) < 25:
-                            files.append(file.relative_to(path).as_posix())
-            checkpoint.update(modified_at=info.st_mtime, size_bytes=size, files=files, file_count=file_count)
-            checkpoints.append(previews.build_checkpoint_preview(str(config_path), manager, checkpoint))
-        return checkpoints
+        return previews.list_output_checkpoints(Path(output_dir), include_previews=True)
 
     async def _send_job_checkpoints(self, event: dict) -> None:
         job_id = event["job_id"]
@@ -521,7 +493,9 @@ class WorkerAgent:
             return
         directory = self._job_directory(job_id, 0 if event["distributed"] else None)
         try:
-            checkpoints = await asyncio.to_thread(self._read_job_checkpoints, directory / "config.json")
+            checkpoints = await asyncio.to_thread(
+                self._read_job_checkpoints, directory / "config.json", names_only=event.get("names_only", False)
+            )
         except (OSError, ValueError) as exc:
             logger.warning("Could not list checkpoints for job %s: %s", job_id, type(exc).__name__)
             checkpoints = None
@@ -788,10 +762,22 @@ class WorkerAgent:
 
         job_id = self.current_job["job_id"]
         payload = {"status": status, "error": error}
+        job = self.current_job
+        config_path = self._job_config_path
+        if (
+            status == "starting"
+            and config_path is not None
+            and job.get("provider") in ("worker", "kubeflow")
+            and not job.get("group_check")
+            and (job.get("distributed") or {}).get("node_rank", 0) == 0
+        ):
+            try:
+                payload["dataloader"] = await asyncio.to_thread(self._read_dataset_config, config_path)
+            except (OSError, ValueError):
+                pass
         if status in ("completed", "failed", "cancelled") and self._log_tail:
             payload["log_tail"] = self._log_tail
 
-        job = self.current_job
         group_result = job.get("distributed") and status in {"completed", "failed", "cancelled"}
         while self.current_job is job:
             try:

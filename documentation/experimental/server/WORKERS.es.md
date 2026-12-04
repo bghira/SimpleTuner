@@ -249,6 +249,13 @@ El botón **Remove worker** comprueba qué entornos guardados y trabajos de entr
 
 La pestaña **Checkpoints** sigue automáticamente el entorno de entrenamiento activo. Para una ejecución remota, sus tarjetas muestran los checkpoints del directorio de salida del worker principal (rango 0 en trabajos con varios nodos). La pestaña usa la ejecución activa si existe, o la última que empezó en ese entorno. El agente principal debe estar conectado. Puedes consultar ejecuciones remotas finalizadas mientras el worker conserve la configuración y el directorio de salida.
 
+Los selectores de reanudación del modo fácil y del formulario completo usan la misma fuente de checkpoints que la pestaña **Checkpoints**. Antes de iniciar el entrenamiento, selecciona un worker o directorio compartido que tenga acceso al checkpoint. La selección no copia los archivos. Para consultar una ejecución concreta, pasa su `job_id` junto con `environment` a `GET /api/checkpoints`. En los trabajos locales y de worker, el inventario corresponde al directorio de salida registrado, que puede estar compartido con otras ejecuciones.
+
+El orquestador guarda la configuración de datos del worker principal y elimina los campos de credenciales y los datos de autenticación de las URL. En **Job Queue**, selecciona un trabajo terminado y abre **Dataset configuration** para consultar su captura con el worker desconectado. Los trabajos antiguos sin captura pueden mostrar la configuración enviada al iniciar, si está disponible. El editor de datos usa la configuración local después de terminar la ejecución o al habilitar una copia local.
+
+El historial de métricas conserva hasta 720 muestras de la última asignación de cada trabajo, con todas las muestras recientes y una selección de las antiguas. El orquestador guarda la primera muestra, guarda cambios como máximo una vez cada 30 segundos durante el entrenamiento y guarda las muestras restantes cuando el worker informa que el trabajo terminó, falló o se canceló. Una interrupción inesperada del servidor puede perder las últimas muestras pendientes. La pestaña de métricas muestra hasta 100 ejecuciones remotas con historial. El historial de cada trabajo se conserva hasta que se elimina su registro.
+
+
 ## Monitorizar otro nodo de un trabajo distribuido
 
 Una vez asignado el trabajo, crea un token de par para cada nodo adicional. Usa el ID del trabajo que aparece en la cola del orquestador. Ejecuta el comando de conexión devuelto en ese nodo. Cada par aparece en Workers y envía sus propias métricas de GPU. El worker original controla el trabajo e informa del progreso. Eliminar un par detiene la monitorización de ese nodo.

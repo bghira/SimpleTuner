@@ -20,8 +20,8 @@ from .base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-# v7: Attribute worker log tails to the reporting node
-SCHEMA_VERSION = 7
+# v8: Store independent tails for each worker assigned to a job
+SCHEMA_VERSION = 8
 
 
 class JobRepository(BaseSQLiteStore):
@@ -38,6 +38,7 @@ class JobRepository(BaseSQLiteStore):
         """Initialize the jobs table schema."""
         conn = self._get_connection()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             cursor = conn.cursor()
 
             # Create jobs table (unified with queue fields as of v5)
@@ -80,9 +81,10 @@ class JobRepository(BaseSQLiteStore):
             cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS worker_job_logs (
-                    job_id TEXT PRIMARY KEY REFERENCES jobs(job_id) ON DELETE CASCADE,
+                    job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
                     log_tail TEXT NOT NULL,
-                    worker_id TEXT
+                    worker_id TEXT NOT NULL,
+                    PRIMARY KEY (job_id, worker_id)
                 )
                 """
             )
@@ -162,6 +164,19 @@ class JobRepository(BaseSQLiteStore):
             """
             )
 
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS worker_run_history (
+                    job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL,
+                    worker_id TEXT NOT NULL,
+                    started_at TEXT,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY (job_id, kind)
+                )
+                """
+            )
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_worker_run_history_kind ON worker_run_history(kind)")
             conn.commit()
         except Exception as exc:
             logger.error("Failed to initialize jobs schema: %s", exc)
@@ -232,6 +247,27 @@ class JobRepository(BaseSQLiteStore):
             cursor.execute("PRAGMA table_info(worker_job_logs)")
             if "worker_id" not in {row["name"] for row in cursor.fetchall()}:
                 cursor.execute("ALTER TABLE worker_job_logs ADD COLUMN worker_id TEXT")
+
+        if from_version < 8 <= to_version:
+            cursor.execute("ALTER TABLE worker_job_logs RENAME TO old_worker_job_logs")
+            cursor.execute(
+                """
+                CREATE TABLE worker_job_logs (
+                    job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+                    log_tail TEXT NOT NULL,
+                    worker_id TEXT NOT NULL,
+                    PRIMARY KEY (job_id, worker_id)
+                )
+                """
+            )
+            cursor.execute(
+                """
+                INSERT INTO worker_job_logs (job_id, log_tail, worker_id)
+                SELECT job_id, log_tail, COALESCE(worker_id, '')
+                FROM old_worker_job_logs
+                """
+            )
+            cursor.execute("DROP TABLE old_worker_job_logs")
 
     async def add(self, job: UnifiedJob) -> bool:
         """Add a new job to the repository.
@@ -367,10 +403,10 @@ class JobRepository(BaseSQLiteStore):
         conn.execute(
             """
             INSERT INTO worker_job_logs (job_id, log_tail, worker_id) VALUES (?, ?, ?)
-            ON CONFLICT(job_id) DO UPDATE SET log_tail = excluded.log_tail, worker_id = excluded.worker_id
-            WHERE worker_job_logs.log_tail != excluded.log_tail OR worker_job_logs.worker_id IS NOT excluded.worker_id
+            ON CONFLICT(job_id, worker_id) DO UPDATE SET log_tail = excluded.log_tail
+            WHERE worker_job_logs.log_tail != excluded.log_tail
             """,
-            (job_id, log_tail, worker_id),
+            (job_id, log_tail, worker_id or ""),
         )
 
     async def finish_group_member(self, job_id, worker_id, status, error, log_tail) -> bool:
@@ -393,6 +429,8 @@ class JobRepository(BaseSQLiteStore):
                 )
             if row["status"] not in {"starting", "running", "training"} or worker_id in completed:
                 return False
+            if log_tail is not None:
+                self._write_worker_log_tail(conn, job_id, log_tail, worker_id)
             if status == "completed":
                 completed.add(worker_id)
                 conn.execute(
@@ -401,8 +439,6 @@ class JobRepository(BaseSQLiteStore):
                 )
                 if completed != set(members):
                     return False
-            if log_tail is not None:
-                self._write_worker_log_tail(conn, job_id, log_tail, worker_id)
             conn.execute(
                 "UPDATE jobs SET status = ?, completed_at = ?, error_message = ? WHERE job_id = ?",
                 (status, datetime.now(timezone.utc).isoformat(), error, job_id),
@@ -424,28 +460,38 @@ class JobRepository(BaseSQLiteStore):
                     completed_at = CASE WHEN error_message = ? THEN NULL ELSE completed_at END
                 WHERE job_id = ? AND provider = 'worker'
                   AND status IN ('starting', 'training', 'running')
-                  AND json_extract(metadata, '$.worker_id') = ?
+                  AND (
+                    json_extract(metadata, '$.worker_id') = ?
+                    OR ? IN (SELECT value FROM json_each(jobs.metadata, '$.worker_ids'))
+                  )
+                  AND ? NOT IN (SELECT value FROM json_each(jobs.metadata, '$.completed_workers'))
                   AND (error_message = ? OR ? IS NOT NULL)
                 """,
-                (orphan_error, orphan_error, job_id, worker_id, orphan_error, log_tail),
+                (orphan_error, orphan_error, job_id, worker_id, worker_id, worker_id, orphan_error, log_tail),
             ).rowcount
             if updated and log_tail is not None:
                 self._write_worker_log_tail(conn, job_id, log_tail, worker_id)
 
         await self.execute_in_transaction([_record])
 
-    async def get_worker_log_tail(self, job_id: str) -> str | None:
-        """Fetch worker output separately from job metadata and list responses."""
+    async def get_worker_log_tails(self, job_id: str) -> dict[str, str]:
+        """Fetch bounded log tails keyed by the reporting worker."""
 
         def _read():
             conn = self._get_connection()
             try:
-                row = conn.execute("SELECT log_tail FROM worker_job_logs WHERE job_id = ?", (job_id,)).fetchone()
-                return row["log_tail"] if row else None
+                rows = conn.execute(
+                    "SELECT worker_id, log_tail FROM worker_job_logs WHERE job_id = ? ORDER BY worker_id", (job_id,)
+                )
+                return {row["worker_id"]: row["log_tail"] for row in rows}
             finally:
                 conn.close()
 
         return await asyncio.to_thread(_read)
+
+    async def get_worker_log_tail(self, job_id: str) -> str | None:
+        tails = await self.get_worker_log_tails(job_id)
+        return "\n".join(tails.values()) if tails else None
 
     async def list_worker_log_tails(self, user_id: int | None, since: datetime) -> list[tuple[str, str, str]]:
         """Return visible active and recently finished log tails with a known source."""
@@ -455,7 +501,7 @@ class JobRepository(BaseSQLiteStore):
             try:
                 rows = conn.execute(
                     """
-                    SELECT jobs.job_id, log_tail, COALESCE(worker_job_logs.worker_id, CASE
+                    SELECT jobs.job_id, log_tail, COALESCE(NULLIF(worker_job_logs.worker_id, ''), CASE
                         WHEN jobs.status IN ('starting', 'running', 'training')
                           OR NOT COALESCE(json_array_length(jobs.metadata, '$.worker_ids'), 0)
                         THEN json_extract(jobs.metadata, '$.worker_id')
@@ -473,13 +519,72 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_read)
 
-    _ACTIVE_WORKER_ASSIGNMENT = """
+    _WORKER_ASSIGNMENT = """
         provider IN ('worker', 'kubeflow')
-        AND status IN ('starting', 'running', 'training')
         AND (? IS NULL OR user_id = ?)
         AND json_extract(metadata, '$.worker_id') IS NOT NULL
         AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
     """
+
+    async def save_worker_run_history(self, job: UnifiedJob, kind: str, payload: dict | list) -> bool:
+        """Save history only while the reported assignment still belongs to this job."""
+        worker_id = job.metadata["worker_id"]
+
+        def _save(conn):
+            return (
+                conn.execute(
+                    """
+                INSERT INTO worker_run_history (job_id, kind, worker_id, started_at, payload)
+                SELECT job_id, ?, ?, started_at, ? FROM jobs
+                WHERE job_id = ? AND started_at IS ? AND json_extract(metadata, '$.worker_id') = ?
+                  AND provider IN ('worker', 'kubeflow')
+                  AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
+                ON CONFLICT(job_id, kind) DO UPDATE SET worker_id = excluded.worker_id,
+                    started_at = excluded.started_at, payload = excluded.payload
+                """,
+                    (kind, worker_id, json.dumps(payload), job.job_id, job.started_at, worker_id),
+                ).rowcount
+                > 0
+            )
+
+        (saved,) = await self.execute_in_transaction([_save])
+        return saved
+
+    async def get_worker_run_history(self, job: UnifiedJob, kind: str) -> dict | list | None:
+        def _load():
+            with self.transaction() as conn:
+                row = conn.execute(
+                    """
+                    SELECT payload FROM worker_run_history
+                    WHERE job_id = ? AND kind = ? AND started_at IS ? AND worker_id = ?
+                    """,
+                    (job.job_id, kind, job.started_at, (job.metadata or {}).get("worker_id")),
+                ).fetchone()
+                return json.loads(row["payload"]) if row else None
+
+        return await asyncio.to_thread(_load)
+
+    async def list_worker_history_jobs(
+        self, kind: str, user_id: int | None, limit: int = 100
+    ) -> list[tuple[UnifiedJob, dict | list]]:
+        def _list():
+            with self.transaction() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT jobs.*, history.payload AS history_payload FROM worker_run_history AS history
+                    JOIN jobs USING (job_id)
+                    WHERE history.kind = ? AND (jobs.user_id = ? OR ? IS NULL)
+                      AND history.worker_id = json_extract(jobs.metadata, '$.worker_id')
+                      AND history.started_at IS jobs.started_at
+                    ORDER BY (jobs.status IN ('starting', 'running', 'training')) DESC,
+                             COALESCE(jobs.completed_at, jobs.started_at, jobs.created_at) DESC, jobs.job_id DESC
+                    LIMIT ?
+                    """,
+                    (kind, user_id, user_id, limit),
+                )
+                return [(self._row_to_job(row), json.loads(row["history_payload"])) for row in rows]
+
+        return await asyncio.to_thread(_list)
 
     async def get_checkpoint_source_job(self, environment: str, user_id: int | None) -> UnifiedJob | None:
         """Prefer live training, then the last run that started in this environment."""
@@ -513,7 +618,8 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 rows = conn.execute(
-                    f"SELECT DISTINCT config_name FROM jobs WHERE {self._ACTIVE_WORKER_ASSIGNMENT}",
+                    f"""SELECT DISTINCT config_name FROM jobs WHERE {self._WORKER_ASSIGNMENT}
+                        AND status IN ('starting', 'running', 'training')""",
                     (user_id, user_id),
                 )
                 return {row["config_name"] for row in rows}
@@ -522,23 +628,25 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_list)
 
-    async def get_active_worker_job(self, environment: str, user_id: int | None) -> UnifiedJob | None:
-        """Find the newest worker assignment for an environment visible to the user."""
+    async def get_worker_source_job(
+        self, environment: str, user_id: int | None, *, active_only: bool = False
+    ) -> UnifiedJob | None:
+        """Prefer live training, then the most recent visible worker assignment."""
 
         def _get():
-            conn = self._get_connection()
-            try:
+            with self.transaction() as conn:
                 row = conn.execute(
                     f"""
-                    SELECT * FROM jobs WHERE {self._ACTIVE_WORKER_ASSIGNMENT} AND config_name = ?
-                    ORDER BY COALESCE(started_at, created_at) DESC, job_id DESC
+                    SELECT * FROM jobs WHERE {self._WORKER_ASSIGNMENT} AND config_name = ?
+                      AND (status IN ('starting', 'running', 'training') OR
+                           (NOT ? AND started_at IS NOT NULL AND status IN ('completed', 'failed', 'cancelled')))
+                    ORDER BY (status IN ('starting', 'running', 'training')) DESC,
+                             COALESCE(started_at, created_at) DESC, job_id DESC
                     LIMIT 1
                     """,
-                    (user_id, user_id, environment),
+                    (user_id, user_id, environment, active_only),
                 ).fetchone()
                 return self._row_to_job(row) if row else None
-            finally:
-                conn.close()
 
         return await asyncio.to_thread(_get)
 
@@ -643,7 +751,9 @@ class JobRepository(BaseSQLiteStore):
         if user_id is not None:
             query += " AND user_id = ?"
             params.append(user_id)
-        if provider:
+        if provider == "local" and job_type == JobType.LOCAL:
+            query += " AND (provider = 'local' OR provider IS NULL)"
+        elif provider:
             query += " AND provider = ?"
             params.append(provider)
         return query, params

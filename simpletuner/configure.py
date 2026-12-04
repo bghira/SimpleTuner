@@ -1553,6 +1553,21 @@ class SimpleTunerNCurses:
         if field_type == "checkbox":
             new_value = self._prompt_checkbox(stdscr, prompt, current_value)
         elif field_type == "select":
+            if field_name == "resume_from_checkpoint" and (output_dir := self.state.get_value("output_dir")):
+                from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CheckpointsService
+
+                try:
+                    checkpoints = CheckpointsService.list_output_checkpoint_names(Path(output_dir))
+                except OSError as exc:
+                    self.show_error(stdscr, f"Could not list checkpoints in {output_dir}: {exc}")
+                else:
+                    discovered = [
+                        {"value": checkpoint["name"], "label": checkpoint["label"]}
+                        for checkpoint in CheckpointsService.resume_choices(checkpoints)
+                    ]
+                    names = {option["value"] for option in discovered}
+                    options = [option for option in field_dict["options"] if option["value"] not in names]
+                    field_dict = {**field_dict, "options": options + discovered}
             new_value = self._prompt_select(stdscr, prompt, field_dict, current_value)
         elif field_type == "multi_select":
             new_value = self._prompt_multi_select(stdscr, prompt, field_dict, current_value)

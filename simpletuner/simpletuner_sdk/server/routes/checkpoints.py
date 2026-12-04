@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -15,6 +16,7 @@ from simpletuner.simpletuner_sdk.server.services.checkpoint_inference_service im
 from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CHECKPOINTS_SERVICE, CheckpointsServiceError
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType
 from simpletuner.simpletuner_sdk.server.services.huggingface_service import HUGGINGFACE_SERVICE, HuggingfaceServiceError
 
 router = APIRouter(prefix="/api/checkpoints", tags=["checkpoints"])
@@ -114,6 +116,8 @@ async def list_checkpoints(
     environment: str = Query(..., description="Environment ID (config name)"),
     sort_by: str = Query("step-desc", description="Sort order: step-desc, step-asc, size-desc"),
     user: User = Depends(get_current_user),
+    job_id: str | None = Query(None),
+    names_only: bool = False,
 ) -> Dict[str, Any]:
     """
     List all checkpoints for an environment.
@@ -132,25 +136,57 @@ async def list_checkpoints(
             detail=f"Invalid sort_by value. Must be one of: {', '.join(valid_sort_options)}",
         )
 
-    from ..services.worker_checkpoint_service import get_checkpoint_worker_job, get_worker_checkpoints
+    if names_only and sort_by == "size-desc":
+        raise HTTPException(status_code=400, detail="Size sorting requires checkpoint details.")
 
-    job = await get_checkpoint_worker_job(environment, user)
-    if job is None:
-        return _call_service(CHECKPOINTS_SERVICE.list_checkpoints, environment, sort_by)
+    return await _list_checkpoints(environment, sort_by, user, job_id=job_id, names_only=names_only)
 
+
+async def _list_checkpoints(
+    environment: str,
+    sort_by: str,
+    user: User,
+    *,
+    job_id: str | None = None,
+    for_resume: bool = False,
+    names_only: bool = False,
+) -> dict:
+    from ..services.worker_checkpoint_service import get_checkpoint_job, get_worker_checkpoints, lead_checkpoint_worker
+
+    names_only = names_only or for_resume
     try:
-        checkpoints = await get_worker_checkpoints(job)
+        job = await get_checkpoint_job(environment, user, job_id)
+        if job is not None and lead_checkpoint_worker(job):
+            checkpoints = await get_worker_checkpoints(job, names_only=names_only)
+            source = "worker"
+        elif job_id is None:
+            if for_resume:
+                return await run_in_threadpool(_call_service, CHECKPOINTS_SERVICE.get_checkpoints_for_resume, environment)
+            if not names_only:
+                return _call_service(CHECKPOINTS_SERVICE.list_checkpoints, environment, sort_by)
+            checkpoints = await run_in_threadpool(CHECKPOINTS_SERVICE.list_environment_checkpoint_names, environment)
+            source = "local"
+        elif job is not None and job.provider in (None, "local") and job.job_type == JobType.LOCAL:
+            checkpoints = await run_in_threadpool(CHECKPOINTS_SERVICE.list_local_job_checkpoints, job, names_only=names_only)
+            source = "local"
+        else:
+            raise CheckpointsServiceError("Checkpoint inventory is unavailable for this training run.", 409)
     except CheckpointsServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
-    field = "size_bytes" if sort_by == "size-desc" else "step"
-    checkpoints.sort(key=lambda checkpoint: checkpoint[field], reverse=sort_by != "step-asc")
+    if for_resume:
+        checkpoints = CHECKPOINTS_SERVICE.resume_choices(checkpoints)
+    else:
+        field = "size_bytes" if sort_by == "size-desc" else "step"
+        checkpoints.sort(key=lambda checkpoint: checkpoint[field], reverse=sort_by != "step-asc")
     return {
         "environment": environment,
         "checkpoints": checkpoints,
         "count": len(checkpoints),
         "sort_by": sort_by,
-        "source": "worker",
+        "source": source,
+        "scope": "output-directory",
+        "job_id": job.job_id if job else None,
     }
 
 
@@ -344,20 +380,10 @@ async def delete_checkpoint(
 @router.get("/for-resume")
 async def get_checkpoints_for_resume(
     environment: str = Query(..., description="Environment ID (config name)"),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """
-    Get checkpoints formatted for resume dropdown.
-
-    Returns simplified list with just name and step for UI dropdown.
-
-    Args:
-        environment: Environment ID (config name).
-
-    Returns:
-        Dictionary with simplified checkpoint list.
-    """
-    return _call_service(CHECKPOINTS_SERVICE.get_checkpoints_for_resume, environment)
+    """List checkpoint name and step for the resume dropdown."""
+    return await _list_checkpoints(environment, "step-desc", user, for_resume=True)
 
 
 @router.get("/retention")

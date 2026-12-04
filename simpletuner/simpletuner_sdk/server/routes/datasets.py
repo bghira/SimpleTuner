@@ -208,11 +208,18 @@ async def list_blueprints(_user: User = Depends(get_current_user)) -> Dict[str, 
 
 @router.get("/remote-config")
 async def get_remote_dataset_config(
-    environment: str, response: Response, user: User = Depends(get_current_user)
+    environment: str,
+    response: Response,
+    user: User = Depends(get_current_user),
+    job_id: str | None = None,
+    active_only: bool = False,
 ) -> dict | None:
-    """Return the active worker's dataloader config for this environment."""
+    """Return the dataset configuration for a visible remote training run."""
     response.headers["Cache-Control"] = "no-store"
-    return await get_worker_dataset_config(environment, user)
+    result = await get_worker_dataset_config(environment, user, job_id, active_only=active_only)
+    if job_id is not None and result is None:
+        raise HTTPException(status_code=404, detail="Worker training run not found.")
+    return result
 
 
 @router.get("/plan", response_model=DatasetPlanResponse)

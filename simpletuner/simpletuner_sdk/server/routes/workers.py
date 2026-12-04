@@ -26,6 +26,7 @@ from simpletuner.worker_protocol import (
     WORKER_JOB_PROVIDERS,
     WORKER_LOG_TAIL_SIZE,
     normalize_worker_address,
+    redact_dataset_config,
 )
 
 from ..models.worker import Worker, WorkerStatus, WorkerType
@@ -117,6 +118,7 @@ class JobStatusUpdate(BaseModel):
     error: Optional[str] = None
     log_tail: str | None = Field(default=None, max_length=WORKER_LOG_TAIL_SIZE)
     validation: WorkerValidationUpdate | None = None
+    dataloader: list[dict[str, Any]] | None = None
 
     @field_validator("status")
     @classmethod
@@ -139,10 +141,13 @@ class WorkerCheckpointAsset(BaseModel):
     size: int = Field(ge=0)
 
 
-class WorkerCheckpoint(BaseModel):
+class WorkerCheckpointName(BaseModel, extra="forbid"):
     name: str
-    path: str
     step: int = Field(ge=0)
+
+
+class WorkerCheckpoint(WorkerCheckpointName, extra="ignore"):
+    path: str
     modified_at: FiniteFloat
     size_bytes: int = Field(ge=0)
     files: list[str] = Field(max_length=25)
@@ -154,7 +159,7 @@ class WorkerCheckpoint(BaseModel):
 
 class WorkerCheckpoints(BaseModel):
     request_id: UUID
-    checkpoints: list[WorkerCheckpoint] | None
+    checkpoints: list[WorkerCheckpoint | WorkerCheckpointName] | None
 
 
 class WorkerValidationVideo(BaseModel):
@@ -668,9 +673,15 @@ async def _assigned_job(job_repo, job_id: str, worker, *, reports_progress: bool
     return job
 
 
-def _record_worker_stats(job, worker, status: str, progress: dict | None, validation: WorkerValidationUpdate | None = None):
+async def _record_worker_stats(
+    job, worker, status: str, progress: dict | None, validation: WorkerValidationUpdate | None = None
+):
+    from ..services.cloud.storage.job_repository import get_job_repository
+
     if progress and status in WORKER_JOB_ACTIVE_STATUSES:
-        WORKER_RUN_METRICS.record(job, worker.name, progress)
+        await WORKER_RUN_METRICS.capture(get_job_repository(), job, worker.name, progress)
+    if status in {"completed", "failed", "cancelled"}:
+        await WORKER_RUN_METRICS.finish(get_job_repository(), job)
     event = {
         "type": "training.status",
         "job_id": job.job_id,
@@ -753,7 +764,7 @@ async def worker_heartbeat(
             get_job_repository(), request.current_job_id, worker, reports_progress=request.status == WorkerStatus.BUSY
         )
         if request.job_progress and not job.is_terminal and (job.metadata or {}).get("worker_id") == worker.worker_id:
-            _record_worker_stats(job, worker, "running", request.job_progress)
+            await _record_worker_stats(job, worker, "running", request.job_progress)
 
     if request.status == WorkerStatus.BUSY and request.current_job_id and not worker.is_job_bound:
         await get_job_repository().record_worker_heartbeat(request.current_job_id, worker.worker_id, request.log_tail)
@@ -839,7 +850,7 @@ async def return_job_datasets(
     ):
         raise HTTPException(status_code=409, detail="Job is not accepting dataset responses")
 
-    if not complete_dataset_request(job, worker.worker_id, request.request_id, request.dataloader):
+    if not await complete_dataset_request(job, worker.worker_id, request.request_id, request.dataloader):
         raise HTTPException(status_code=404, detail="No matching dataset request")
     return {"success": True}
 
@@ -958,7 +969,7 @@ async def update_job_status(
         if not request.progress and request.validation is None:
             raise HTTPException(status_code=422, detail="Expected worker status, progress, or validation")
         if not job.is_terminal:
-            _record_worker_stats(job, worker, "running", request.progress, request.validation)
+            await _record_worker_stats(job, worker, "running", request.progress, request.validation)
         return {"success": True}
 
     logger.info(
@@ -1009,7 +1020,14 @@ async def update_job_status(
     )
     if not updated:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job assignment changed")
-    _record_worker_stats(job, worker, request.status, request.progress)
+    if (
+        request.status == "starting"
+        and request.dataloader is not None
+        and job.provider in WORKER_JOB_PROVIDERS
+        and (job.metadata or {}).get("worker_id") == worker.worker_id
+    ):
+        await job_repo.save_worker_run_history(job, "datasets", redact_dataset_config(request.dataloader))
+    await _record_worker_stats(job, worker, request.status, request.progress)
 
     if worker.is_job_bound and request.status in ["completed", "failed", "cancelled"]:
         from ..services.kubeflow_job_service import get_kubeflow_job_service

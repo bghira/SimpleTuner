@@ -249,6 +249,13 @@ The **Remove worker** button checks which saved environments and active training
 
 The **Checkpoints** tab follows the active training environment automatically. For a remote run, its cards show checkpoints from the lead worker’s output directory (rank 0 for multi-node jobs). The tab uses the active run when available, or the most recent run that started in that environment. The lead agent must be connected. Finished remote runs can be browsed while the worker retains the job config and output directory.
 
+The Easy Mode and full-form resume selectors use the same checkpoint source as the **Checkpoints** tab. Select a worker or shared output directory that can access the checkpoint before starting training. Selecting a checkpoint does not copy its files. To browse a particular run, pass its `job_id` with `environment` to `GET /api/checkpoints`. For local and worker jobs, the inventory covers that job’s recorded output directory, which can be shared with other runs.
+
+The orchestrator saves the lead worker’s dataset configuration with credential fields and URL authentication removed. In **Job Queue**, select a finished worker job and open **Dataset configuration** to inspect its snapshot while the worker is offline. Older jobs without a snapshot can show the dataset configuration bundled at launch, when available. The dataset editor continues to use the local configuration after the run ends or when you enable a local copy.
+
+Worker metric history keeps up to 720 samples for each job’s latest assignment, preserving recent samples and thinning older ones. The orchestrator saves the first sample, saves updates at most every 30 seconds during training, and saves the remaining samples when the worker reports completion, failure, or cancellation. An unexpected server stop can lose the latest unsaved samples. The Metrics tab lists up to 100 worker runs with history. Job-specific history remains available until the job record is removed.
+
+
 ## Monitor another node in a distributed job
 
 Create a peer token for each additional node after the job is assigned. Use the orchestrator job ID shown in the Job Queue. Run the returned connection command on that node. Each peer appears in Workers and reports its own GPU metrics. The original worker controls the job and reports training progress. Removing a peer stops monitoring that node.

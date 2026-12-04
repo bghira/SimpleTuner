@@ -98,25 +98,39 @@ async def fetch_job_logs(job: "UnifiedJob", max_bytes: int = 50000) -> str:
     Returns:
         Log content as a string
     """
+    streams = await fetch_job_log_streams(job, max_bytes)
+    return render_log_streams(streams)
+
+
+async def fetch_job_log_streams(job: "UnifiedJob", max_bytes: int = 50000) -> dict[str, str]:
+    """Return independently rolling snapshots, keyed by source within the job."""
     if job.provider == "kubeflow":
         from ..kubeflow_job_service import get_kubeflow_job_service
 
         service = get_kubeflow_job_service()
-        if service is None:
-            return "(Kubeflow service is unavailable)"
-        return await service.get_logs(job)
+        logs = await service.get_logs(job) if service else "(Kubeflow service is unavailable)"
+        return {"": logs}
     if job.provider == "worker":
         from .storage.job_repository import get_job_repository
 
-        log_tail = await get_job_repository().get_worker_log_tail(job.job_id)
-        if not log_tail:
-            return "(No logs received from the remote worker)"
-        return _format_worker_log_tail(log_tail, max_bytes)
+        log_tails = await get_job_repository().get_worker_log_tails(job.job_id)
+        if not log_tails:
+            return {"": "(No logs received from the remote worker)"}
+        lead = (job.metadata or {}).get("worker_id")
+        if lead and "" in log_tails:
+            log_tails.setdefault(lead, log_tails.pop(""))
+        return {source: _format_worker_log_tail(tail, max_bytes) for source, tail in log_tails.items()}
     if job.job_type == JobType.CLOUD and job.provider:
-        return await _fetch_cloud_logs(job)
-    elif job.job_type == JobType.LOCAL:
-        return _fetch_local_logs(job, max_bytes)
-    return ""
+        return {"": await _fetch_cloud_logs(job)}
+    if job.job_type == JobType.LOCAL:
+        return {"": _fetch_local_logs(job, max_bytes)}
+    return {}
+
+
+def render_log_streams(streams: dict[str, str]) -> str:
+    if len(streams) == 1:
+        return next(iter(streams.values()))
+    return "\n".join(f"===== {source} =====\n{text.rstrip()}" for source, text in streams.items())
 
 
 def _format_worker_log_tail(log_tail: str, max_bytes: int) -> str:
@@ -200,12 +214,13 @@ def clear_local_job_logs(job: UnifiedJob) -> None:
 
 
 def _find_log_path(output_dir: str, job_id: str) -> Optional[str]:
-    """Prefer the legacy output log, then the most recent trainer stdout."""
+    """Use exact trainer stdout when the output directory has per-job logs."""
+    runtime = Path(output_dir) / ".simpletuner_runtime"
+    matches = _runtime_log_paths(runtime, job_id)
+    if matches:
+        return str(max(matches, key=os.path.getmtime))
     legacy_path = os.path.join(output_dir, "debug.log")
-    if os.path.exists(legacy_path):
-        return legacy_path
-    matches = _runtime_log_paths(Path(output_dir) / ".simpletuner_runtime", job_id)
-    return str(max(matches, key=os.path.getmtime)) if matches else None
+    return legacy_path if not runtime.is_dir() and os.path.isfile(legacy_path) else None
 
 
 def _is_captionflow_job(job: "UnifiedJob") -> bool:

@@ -1,12 +1,14 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from simpletuner.simpletuner_sdk.server import ServerMode
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
 from simpletuner.simpletuner_sdk.server.services.training_metrics_service import (
     TRAINING_METRICS_SERVICE,
     TrainingMetricsServiceError,
@@ -16,6 +18,18 @@ from tests.unittest_support import APITestCase
 
 
 class TrainingMetricsRoutesTests(APITestCase, unittest.TestCase):
+
+    def test_non_model_local_config_does_not_hide_worker_history(self):
+        store = Mock()
+        store.list_configs.return_value = [{"name": "unrelated"}]
+        for data in (None, [], "dataset.json"):
+            with self.subTest(data=data), patch.object(TRAINING_METRICS_SERVICE, "_get_config_store", return_value=store):
+                store.load_config.return_value = (data, None)
+                self.assertEqual(TRAINING_METRICS_SERVICE.list_runs()["runs"], [])
+                with self.assertRaises(TrainingMetricsServiceError) as error:
+                    TRAINING_METRICS_SERVICE._environment("unrelated")
+                self.assertEqual(error.exception.status_code, 422)
+
     def test_training_run_routes(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -134,7 +148,8 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
         history = WorkerRunMetrics()
         store = AsyncMock()
         store.get.return_value = job
-        store.list.return_value = [job]
+        store.get_worker_run_history.return_value = {}
+        store.list_worker_history_jobs.return_value = [(job, {})]
         owner = Mock(id=1)
         owner.has_permission.return_value = False
         other_user = Mock(id=2)
@@ -163,7 +178,7 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(group["records"], result["records"])
             self.assertEqual([run["job_id"] for run in await TRAINING_METRICS_SERVICE.list_worker_runs(owner)], [job.job_id])
-            store.list.assert_awaited_once_with(job_ids=[job.job_id], user_id=owner.id)
+            store.list_worker_history_jobs.assert_awaited_once_with("metrics", owner.id)
             with self.assertRaises(TrainingMetricsServiceError) as error:
                 await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, other_user)
             self.assertEqual(error.exception.status_code, 404)
@@ -173,6 +188,62 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(history.snapshot(job)[1]), 1)
             clock.return_value = 3600
             self.assertEqual(history.job_ids(), [])
+
+    async def test_finished_metrics_survive_restart_and_stay_scoped_to_job_and_dispatch(self):
+        now = datetime.now(timezone.utc).isoformat()
+        job = UnifiedJob(
+            job_id="original",
+            job_type=JobType.LOCAL,
+            provider="worker",
+            status="running",
+            config_name="shared",
+            created_at=now,
+            started_at=now,
+            user_id=1,
+            metadata={"worker_id": "worker"},
+        )
+        newer = replace(job, job_id="newer")
+        owner = Mock(id=1, has_permission=Mock(return_value=False))
+        other = Mock(id=2, has_permission=Mock(return_value=False))
+        with tempfile.TemporaryDirectory() as directory, patch.dict(JobRepository._instances, clear=True):
+            database = Path(directory) / "jobs.db"
+            jobs = JobRepository(database)
+            await jobs.add(job)
+            await jobs.add(newer)
+            live = WorkerRunMetrics()
+            report = {"current": 1, "metrics": {"loss": 0.3}}
+            with patch("simpletuner.simpletuner_sdk.server.services.worker_run_metrics.monotonic") as clock:
+                clock.return_value = 5
+                await live.capture(jobs, job, "Worker", report)
+                clock.return_value = 10
+                await live.capture(jobs, job, "Worker", {**report, "current": 2})
+                await live.capture(jobs, newer, "Worker", {**report, "current": 7})
+                await jobs.update(job.job_id, {"status": "failed"})
+                await live.finish(jobs, job)
+            JobRepository.reset_instance()
+            reopened = JobRepository(database)
+            with (
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.training_metrics_service.WORKER_RUN_METRICS",
+                    WorkerRunMetrics(),
+                ),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.training_metrics_service.get_job_repository",
+                    return_value=reopened,
+                ),
+            ):
+                result = await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, owner)
+                self.assertEqual(result["run"]["status"], "failed")
+                self.assertEqual([row["step"] for row in result["records"]], [1, 2])
+                self.assertEqual((await TRAINING_METRICS_SERVICE.get_worker_run(newer.job_id, owner))["run"]["last_step"], 7)
+                self.assertEqual(await TRAINING_METRICS_SERVICE.list_worker_runs(other), [])
+                with self.assertRaises(TrainingMetricsServiceError):
+                    await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, other)
+                await reopened.update(job.job_id, {"started_at": "2099-01-01T00:00:00+00:00"})
+                with self.assertRaises(TrainingMetricsServiceError):
+                    await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, owner)
+                await reopened.delete(newer.job_id)
+                self.assertIsNone(await reopened.get_worker_run_history(newer, "metrics"))
 
 
 if __name__ == "__main__":

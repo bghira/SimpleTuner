@@ -249,6 +249,13 @@ O botão **Remove worker** verifica quais ambientes salvos e jobs de treinamento
 
 A aba **Checkpoints** acompanha automaticamente o ambiente de treinamento ativo. Em uma execução remota, os cartões mostram os checkpoints do diretório de saída do worker líder (rank 0 em jobs com vários nós). A aba usa a execução ativa, quando disponível, ou a última execução iniciada naquele ambiente. O agente líder precisa estar conectado. A consulta continua disponível após o fim da execução remota enquanto o worker mantiver a configuração do job e o diretório de saída.
 
+Os seletores de retomada do modo fácil e do formulário completo usam a mesma origem de checkpoints da aba **Checkpoints**. Antes de iniciar o treinamento, selecione um worker ou um diretório compartilhado que tenha acesso ao checkpoint. A seleção não copia os arquivos. Para consultar uma execução específica, passe o `job_id` dela junto com `environment` para `GET /api/checkpoints`. Para jobs locais e de worker, o inventário corresponde ao diretório de saída registrado, que pode ser compartilhado com outras execuções.
+
+O orquestrador salva a configuração de dados do worker líder com os campos de credenciais e a autenticação das URLs removidos. Em **Job Queue**, selecione um job encerrado e abra **Dataset configuration** para consultar o snapshot mesmo com o worker desconectado. Em jobs antigos sem snapshot, a interface pode exibir a configuração enviada no lançamento, quando disponível. O editor de datasets usa a configuração local quando a execução termina ou quando você habilita uma cópia local.
+
+O histórico de métricas mantém até 720 amostras da atribuição mais recente de cada job, preservando as mais recentes e reduzindo a quantidade de amostras antigas. O orquestrador salva a primeira amostra, grava atualizações no máximo a cada 30 segundos durante o treinamento e grava as amostras restantes quando o worker informa conclusão, falha ou cancelamento. Uma interrupção inesperada do servidor pode perder as últimas amostras pendentes. A aba de métricas lista até 100 execuções remotas com histórico. O histórico de um job fica disponível até o registro do job ser removido.
+
+
 ## Monitorar outro nó de um trabalho distribuído
 
 Após a atribuição do trabalho, crie um token de par para cada nó adicional. Use o ID do trabalho exibido na fila do orquestrador. Execute o comando de conexão retornado nesse nó. Cada par aparece em Workers e envia suas próprias métricas de GPU. O worker original controla o trabalho e informa o progresso do treinamento. Remover um par encerra o monitoramento desse nó.

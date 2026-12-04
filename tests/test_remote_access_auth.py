@@ -36,6 +36,31 @@ class RemoteGateTests(unittest.TestCase):
         self.auth.return_value = AuthContext(user=user, is_authenticated=True)
         self.assertEqual(self.client.get("/private").status_code, 200)
 
+    def test_worker_checkpoint_reply_uses_worker_auth_on_published_listener(self):
+        from uuid import uuid4
+
+        route = "/api/workers/job/one/checkpoints"
+        reply = {"request_id": str(uuid4()), "checkpoints": []}
+        self.assertEqual(self.client.post(route, json=reply).status_code, 422)
+        worker = SimpleNamespace(worker_id="lead")
+        job = SimpleNamespace(job_id="one", provider="worker", metadata={"worker_id": "lead"})
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", new=AsyncMock(return_value=worker)
+            ) as authenticate,
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=AsyncMock(get=AsyncMock(return_value=job)),
+            ),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service.complete_checkpoint_request",
+                return_value=True,
+            ),
+        ):
+            response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=reply)
+        self.assertEqual(response.status_code, 200, response.text)
+        authenticate.assert_awaited_once_with("test-worker")
+
     def test_browser_can_open_login_shell(self):
         response = self.client.get("/web")
         self.assertEqual(response.status_code, 200)
