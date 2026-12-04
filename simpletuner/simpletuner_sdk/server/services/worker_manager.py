@@ -535,7 +535,7 @@ class WorkerManager:
         if not claimed:
             return False
 
-        await self.worker_repository.update_worker(
+        assigned_worker = await self.worker_repository.update_worker(
             worker.worker_id,
             {
                 "status": WorkerStatus.BUSY,
@@ -543,7 +543,7 @@ class WorkerManager:
             },
         )
 
-        success = await push_to_worker(worker.worker_id, event)
+        success = assigned_worker is not None and await push_to_worker(worker.worker_id, event)
 
         if success:
             logger.info(f"Dispatched job {job.job_id} to worker {worker.worker_id}")

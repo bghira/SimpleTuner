@@ -28,7 +28,7 @@ from simpletuner.worker_protocol import (
     normalize_worker_address,
 )
 
-from ..models.worker import WorkerStatus, WorkerType
+from ..models.worker import Worker, WorkerStatus, WorkerType
 from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
 from ..services.cloud.auth import User, get_optional_user
@@ -1284,60 +1284,105 @@ async def configure_worker(
     return ConfigureWorkerRequest(distributed_address_override=updated.distributed_address_override, gpu_ids=updated.gpu_ids)
 
 
+class WorkerRemovalJob(BaseModel):
+    job_id: str
+    environment: str | None
+
+
+class WorkerRemovalImpact(BaseModel):
+    environments: list[str]
+    active_jobs: list[WorkerRemovalJob]
+    assigned_job_id: str | None
+    peer: bool
+
+    @property
+    def requires_delete(self) -> bool:
+        return bool(self.environments or self.active_jobs or self.assigned_job_id)
+
+
+class WorkerRemovalConfirmation(BaseModel):
+    impact: WorkerRemovalImpact
+    confirmation: Literal["acknowledged", "DELETE"]
+
+
+async def _get_worker_for_removal(worker_id: str, user: User | None):
+    from ..services.worker_repository import get_worker_repository
+
+    if not user or not user.has_permission("admin.workers"):
+        raise HTTPException(403, "Permission denied: admin.workers")
+    repo = get_worker_repository()
+    worker = await repo.get_worker(worker_id)
+    if not worker:
+        raise HTTPException(404, f"Worker not found: {worker_id}")
+    return repo, worker
+
+
+async def _worker_removal_impact(worker: Worker) -> WorkerRemovalImpact:
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.training_service import get_config_store
+
+    configs = await asyncio.to_thread(lambda: get_config_store().list_configs())
+    # The directory config takes precedence over a legacy flat file with the same name.
+    defaults_by_environment = {}
+    for config in configs:
+        defaults_by_environment.setdefault(config["name"], config.get("default_worker_ids") or [])
+    environments = sorted(name for name, ids in defaults_by_environment.items() if worker.worker_id in ids)
+
+    jobs = []
+    for job in await get_job_repository().list_active_training_jobs():
+        metadata = job.metadata or {}
+        if (
+            job.job_id == worker.current_job_id
+            or metadata.get("worker_id") == worker.worker_id
+            or worker.worker_id in (metadata.get("worker_ids") or [])
+        ):
+            jobs.append(WorkerRemovalJob(job_id=job.job_id, environment=job.config_name))
+
+    peer = worker.worker_type == WorkerType.PEER
+    assigned_job_id = worker.current_job_id if not peer else None
+    if any(job.job_id == assigned_job_id for job in jobs):
+        assigned_job_id = None
+    return WorkerRemovalImpact(
+        environments=environments,
+        active_jobs=sorted(jobs, key=lambda job: job.job_id),
+        assigned_job_id=assigned_job_id,
+        peer=peer,
+    )
+
+
+@admin_router.get("/{worker_id}/removal-impact")
+async def worker_removal_impact(worker_id: str, user: User | None = Depends(get_optional_user)) -> WorkerRemovalImpact:
+    """Review saved environment assignments and active jobs before removing a worker."""
+    _, worker = await _get_worker_for_removal(worker_id, user)
+    return await _worker_removal_impact(worker)
+
+
 @admin_router.delete("/{worker_id}")
 async def delete_worker(
     worker_id: str,
     http_request: Request,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User | None = Depends(get_optional_user),
     force: bool = False,
+    confirmation: WorkerRemovalConfirmation | None = None,
 ) -> Dict[str, Any]:
-    """Remove a worker.
-
-    Args:
-        worker_id: The worker ID
-        http_request: The HTTP request
-        user: The authenticated user
-        force: Force deletion even if worker has active job
-
-    Returns:
-        Success response
-
-    Raises:
-        HTTPException: 403 if user lacks permission, 400 if worker has active job
-    """
-    from ..services.worker_repository import get_worker_repository
-
-    if not user or not user.has_permission("admin.workers"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permission denied: admin.workers",
-        )
-
+    """Remove a worker. A reviewed removal must match the current impact."""
+    worker_repo, worker = await _get_worker_for_removal(worker_id, user)
     client_ip = get_client_ip(http_request)
-    worker_repo = get_worker_repository()
 
-    # Get worker
-    worker = await worker_repo.get_worker(worker_id)
-    if not worker:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Worker not found: {worker_id}",
-        )
-
-    # Check if worker has active job
-    if worker.current_job_id and worker.worker_type != WorkerType.PEER and not force:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Worker has active job {worker.current_job_id}. Use force=true to delete anyway.",
-        )
-
-    # Delete worker
-    success = await worker_repo.delete_worker(worker_id)
-    if not success:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete worker",
-        )
+    if confirmation is not None:
+        impact = await _worker_removal_impact(worker)
+        if confirmation.impact != impact:
+            raise HTTPException(409, "Worker usage changed. Review it again before removing the worker.")
+        if impact.requires_delete and confirmation.confirmation != "DELETE":
+            raise HTTPException(422, "Type DELETE to confirm removal.")
+        force = not impact.peer and bool(impact.active_jobs or impact.assigned_job_id)
+        if not await worker_repo.delete_worker(worker_id, expected_job_id=worker.current_job_id):
+            raise HTTPException(409, "Worker assignment changed. Review it again before removing the worker.")
+    else:
+        if worker.current_job_id and worker.worker_type != WorkerType.PEER and not force:
+            raise HTTPException(400, f"Worker has active job {worker.current_job_id}. Use force=true to delete anyway.")
+        if not await worker_repo.delete_worker(worker_id):
+            raise HTTPException(500, "Failed to delete worker")
 
     logger.info(
         "Worker %s deleted by user %s from IP %s",

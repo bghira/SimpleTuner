@@ -30,8 +30,9 @@ from simpletuner.simpletuner_sdk.server.routes.workers import (
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
-from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
-from simpletuner.simpletuner_sdk.server.services.worker_repository import get_worker_repository
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository, get_job_repository
+from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository, get_worker_repository
 from tests.unittest_support import APITestCase, create_router_client, run_async
 
 
@@ -1427,6 +1428,66 @@ class AdminDeleteWorkerTestCase(APITestCase, unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
         super().tearDown()
+
+    def test_reviewed_removal_rechecks_saved_environments_and_group_jobs(self) -> None:
+        url = "/api/admin/workers/worker-123"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(BaseSQLiteStore._instances, clear=True):
+            root = Path(tmp)
+            workers = WorkerRepository(root / "workers.db")
+            jobs = JobRepository(root / "jobs.db")
+            configs = ConfigStore(config_dir=root / "configs")
+            run_async(workers.create_worker(self.worker))
+            configs.save_trainer_config("training", {"model_family": "flux"})
+            configs.save_worker_defaults("training", ["lead", self.worker.worker_id])
+
+            with (
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                    return_value=workers,
+                ),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                    return_value=jobs,
+                ),
+                patch("simpletuner.simpletuner_sdk.server.services.training_service.get_config_store", return_value=configs),
+                patch("simpletuner.simpletuner_sdk.server.services.cloud.audit.audit_log", new_callable=AsyncMock),
+            ):
+                preview = self.client.get(f"{url}/removal-impact")
+                self.assertEqual(preview.status_code, 200, preview.text)
+                impact = preview.json()
+                self.assertEqual(impact["environments"], ["training"])
+                self.assertEqual(impact["active_jobs"], [])
+                self.assertEqual(
+                    self.client.request("DELETE", url, json={"impact": impact, "confirmation": "acknowledged"}).status_code,
+                    422,
+                )
+
+                job = UnifiedJob(
+                    job_id="group-job",
+                    job_type=JobType.LOCAL,
+                    provider="worker",
+                    status="running",
+                    config_name="training",
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                    metadata={"worker_id": "lead", "worker_ids": ["lead", self.worker.worker_id]},
+                )
+                run_async(jobs.add(job))
+
+                stale = self.client.request("DELETE", url, json={"impact": impact, "confirmation": "DELETE"})
+                self.assertEqual(stale.status_code, 409, stale.text)
+                self.assertIsNotNone(run_async(workers.get_worker(self.worker.worker_id)))
+
+                impact = self.client.get(f"{url}/removal-impact").json()
+                self.assertEqual(impact["active_jobs"], [{"job_id": "group-job", "environment": "training"}])
+                self.assertEqual(
+                    self.client.request("DELETE", url, json={"impact": impact, "confirmation": "delete"}).status_code,
+                    422,
+                )
+                removal = self.client.request("DELETE", url, json={"impact": impact, "confirmation": "DELETE"})
+                self.assertEqual(removal.status_code, 200, removal.text)
+                self.assertIsNone(run_async(workers.get_worker(self.worker.worker_id)))
+                training = next(config for config in configs.list_configs() if config["name"] == "training")
+                self.assertEqual(training["default_worker_ids"], ["lead", self.worker.worker_id])
 
     def test_delete_worker_success(self) -> None:
         """Test successful worker deletion."""

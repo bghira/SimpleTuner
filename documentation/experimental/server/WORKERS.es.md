@@ -239,6 +239,8 @@ En **GPU Workers**, abre **Configure Worker** en el host que piensas usar como r
 
 En **Training GPU IDs**, selecciona los dispositivos en el orden en que quieres que el worker los use. Los ID corresponden a los dispositivos CUDA visibles para ese agente. Borra la selección para restablecer los valores predeterminados. El grupo usa el mismo número de procesos en cada host y toma las primeras GPU asignadas hasta el mínimo disponible en el grupo. Si seleccionas workers remotos en **Hardware**, edita sus asignaciones en **GPU Workers**.
 
+El botón **Remove worker** comprueba qué entornos guardados y trabajos de entrenamiento activos usan el worker. Si el worker no tiene asignaciones, marca la casilla de confirmación. Si el diálogo muestra un entorno o un trabajo, revísalo y escribe **DELETE** en mayúsculas. Eliminar un worker puede interrumpir el entrenamiento. Actualiza la selección de workers de los entornos indicados antes de volver a iniciarlos.
+
 La pestaña **Checkpoints** sigue automáticamente el entorno de entrenamiento activo. Para una ejecución remota, sus tarjetas muestran los checkpoints del directorio de salida del worker principal (rango 0 en trabajos con varios nodos). La pestaña usa la ejecución activa si existe, o la última que empezó en ese entorno. El agente principal debe estar conectado. Puedes consultar ejecuciones remotas finalizadas mientras el worker conserve la configuración y el directorio de salida.
 
 ## Monitorizar otro nodo de un trabajo distribuido

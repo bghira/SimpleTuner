@@ -157,9 +157,9 @@
                                         title="Rotate token">
                                     <i class="fas fa-key"></i>
                                 </button>
-                                <button class="btn btn-outline-danger"
+                                <button type="button" class="btn btn-outline-danger" aria-haspopup="dialog"
                                         @click="confirmDeleteWorker(worker)"
-                                        title="Remove worker">
+                                        title="Remove worker" :aria-label="'Remove ' + worker.name">
                                     <i class="fas fa-trash"></i>
                                 </button>
                             </div>

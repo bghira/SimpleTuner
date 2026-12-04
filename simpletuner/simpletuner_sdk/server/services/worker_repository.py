@@ -365,14 +365,15 @@ class WorkerRepository(BaseSQLiteStore):
         async with self._lock:
             return await asyncio.to_thread(reserve)
 
-    async def delete_worker(self, worker_id: str) -> bool:
+    async def delete_worker(self, worker_id: str, *, expected_job_id: str | None | EllipsisType = ...) -> bool:
         """Delete a worker from the repository.
 
         Args:
             worker_id: The worker ID to delete.
+            expected_job_id: When supplied, delete only the observed job assignment.
 
         Returns:
-            True if deleted, False if not found.
+            True if deleted, False if missing or the assignment changed.
         """
         loop = asyncio.get_running_loop()
 
@@ -380,7 +381,12 @@ class WorkerRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                cursor.execute("DELETE FROM workers WHERE worker_id = ?", (worker_id,))
+                query = "DELETE FROM workers WHERE worker_id = ?"
+                parameters = (worker_id,)
+                if expected_job_id is not ...:
+                    query += " AND current_job_id IS ?"
+                    parameters += (expected_job_id,)
+                cursor.execute(query, parameters)
                 conn.commit()
                 return cursor.rowcount > 0
             finally:

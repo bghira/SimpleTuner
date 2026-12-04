@@ -651,6 +651,20 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         # Verify worker_id is removed from metadata on failure
         self.assertIsNone(job_update_calls[1][0][1]["metadata"]["worker_id"])
 
+    async def test_dispatch_does_not_send_a_job_to_a_removed_worker(self) -> None:
+        job = self._create_job(job_id="job-1", status="pending")
+        worker = self._create_worker(worker_id="worker-1", status=WorkerStatus.IDLE)
+        self.mock_worker_repository.update_worker.return_value = None
+
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_to_worker", new_callable=AsyncMock) as push,
+        ):
+            self.assertFalse(await self.worker_manager._dispatch_job_to_worker(job, worker))
+
+        push.assert_not_awaited()
+        self.assertEqual(self.mock_job_store.update_job.call_args.args[1]["status"], "pending")
+
     async def test_dispatch_job_to_worker_routes_not_available(self) -> None:
         """Test dispatching when worker routes not importable."""
         job = self._create_job(job_id="job-1", status="pending")

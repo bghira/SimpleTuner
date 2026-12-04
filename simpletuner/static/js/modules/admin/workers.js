@@ -249,32 +249,78 @@ window.adminWorkerMethods = {
     },
 
     confirmDeleteWorker(worker) {
-        this.deletingWorker = worker;
-        this.deleteWorkerOpen = true;
+        this.workerRemoval = {
+            worker,
+            impact: null,
+            acknowledged: false,
+            text: '',
+            loading: false,
+            saving: false,
+            error: '',
+        };
+        this.$nextTick(() => this.$refs.workerRemovalDialog.showModal());
+        return this.checkWorkerRemoval();
+    },
+
+    async checkWorkerRemoval(message = '') {
+        const removal = this.workerRemoval;
+        removal.loading = true;
+        removal.impact = null;
+        removal.acknowledged = false;
+        removal.text = '';
+        removal.error = message;
+        try {
+            const response = await fetch(`/api/admin/workers/${encodeURIComponent(removal.worker.worker_id)}/removal-impact`, {
+                cache: 'no-store',
+            });
+            if (!response.ok) throw new Error('Could not check worker usage.');
+            removal.impact = await response.json();
+        } catch (error) {
+            removal.error = 'Could not check worker usage. Try again.';
+        } finally {
+            removal.loading = false;
+        }
+    },
+
+    requiresDeleteText() {
+        const impact = this.workerRemoval?.impact;
+        return Boolean(impact && (impact.environments.length || impact.active_jobs.length || impact.assigned_job_id));
+    },
+
+    canDeleteWorker() {
+        const removal = this.workerRemoval;
+        return Boolean(removal?.impact && !removal.loading && !removal.saving &&
+            (this.requiresDeleteText() ? removal.text === 'DELETE' : removal.acknowledged));
     },
 
     async deleteWorker() {
-        if (!this.deletingWorker) return;
-
-        this.saving = true;
+        if (!this.canDeleteWorker()) return;
+        const removal = this.workerRemoval;
+        removal.saving = true;
+        removal.error = '';
         try {
-            const response = await fetch(`/api/admin/workers/${this.deletingWorker.worker_id}`, {
+            const response = await fetch(`/api/admin/workers/${encodeURIComponent(removal.worker.worker_id)}`, {
                 method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    impact: removal.impact,
+                    confirmation: this.requiresDeleteText() ? removal.text : 'acknowledged',
+                }),
             });
             if (response.ok) {
-                if (window.showToast) window.showToast('Worker removed', 'success');
-                this.deleteWorkerOpen = false;
-                this.deletingWorker = null;
+                this.$refs.workerRemovalDialog.close();
+                window.showToast?.('Worker removed', 'success');
                 await this.loadWorkers();
+            } else if (response.status === 409) {
+                await this.checkWorkerRemoval('Worker usage changed. Review it again before removing the worker.');
             } else {
                 const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to remove worker', 'error');
+                removal.error = window.UIHelpers.extractErrorMessage(data, 'Failed to remove worker.');
             }
         } catch (error) {
-            console.error('Failed to remove worker:', error);
-            if (window.showToast) window.showToast('Failed to remove worker', 'error');
+            removal.error = 'Failed to remove worker. Check your connection and try again.';
         } finally {
-            this.saving = false;
+            removal.saving = false;
         }
     },
 
@@ -355,8 +401,7 @@ window.workersPageComponent = function() {
         workerTokenModalOpen: false,
         workerToken: '',
         workerConnectionCommand: '',
-        deleteWorkerOpen: false,
-        deletingWorker: null,
+        workerRemoval: null,
 
         // Auto-refresh
         workerRefreshInterval: null,
