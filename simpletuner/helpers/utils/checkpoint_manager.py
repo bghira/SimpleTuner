@@ -111,7 +111,6 @@ class CheckpointManager:
         if missing_files:
             return False, f"Checkpoint missing required files: {', '.join(missing_files)}"
 
-        # Ensure at least one set of weights exists (full-model or adapter)
         weight_candidates = [
             "pytorch_model.bin",
             "model.safetensors",
@@ -119,8 +118,22 @@ class CheckpointManager:
             "pytorch_lora_weights.safetensors",
             "adapter_model.safetensors",
         ]
+        # Full-model saves use the trained component's subfolder.
+        weight_candidates.extend(
+            f"{component}/diffusion_pytorch_model.safetensors"
+            for component in (
+                "transformer",
+                "unet",
+                "controlnet",
+                "prior",
+                "dit",
+                "ace_step_transformer",
+                "language_model",
+                "split_files/diffusion_models",
+            )
+        )
 
-        if not any(os.path.exists(os.path.join(checkpoint_path, candidate)) for candidate in weight_candidates):
+        if not any((Path(checkpoint_path) / candidate).is_file() for candidate in weight_candidates):
             return False, "Checkpoint is missing model or adapter weight files"
 
         # Validate training state

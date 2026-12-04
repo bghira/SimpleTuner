@@ -106,6 +106,34 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["files"], ["adapter_model.safetensors", "shards/state.bin"])
         self.assertEqual(result["file_count"], 2)
 
+    def test_checkpoint_listing_validates_full_model_component_weights(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "config.json"
+        config.write_text(json.dumps({"output_dir": str(root)}))
+        for step, weight_file, has_state in (
+            (100, "transformer/diffusion_pytorch_model.safetensors", True),
+            (200, "unet/diffusion_pytorch_model.safetensors", True),
+            (300, "transformer_ema/diffusion_pytorch_model.safetensors", True),
+            (400, "transformer/diffusion_pytorch_model.safetensors", False),
+            (500, "adapter_model.safetensors", True),
+        ):
+            checkpoint = root / f"checkpoint-{step}"
+            weights = checkpoint / weight_file
+            weights.parent.mkdir(parents=True)
+            weights.write_bytes(b"model")
+            if has_state:
+                (checkpoint / "training_state.json").write_text(json.dumps({"global_step": step}))
+
+        result = {item["step"]: item["validation"] for item in WorkerAgent._read_job_checkpoints(config)}
+
+        self.assertEqual(result[100], {"valid": True, "error": None})
+        self.assertEqual(result[200], {"valid": True, "error": None})
+        self.assertFalse(result[300]["valid"])
+        self.assertIn("missing model or adapter weight files", result[300]["error"])
+        self.assertFalse(result[400]["valid"])
+        self.assertIn("training_state.json", result[400]["error"])
+        self.assertEqual(result[500], {"valid": True, "error": None})
+
     def test_worker_config_has_no_kubeflow_runtime_fields(self) -> None:
         """Verify Kubernetes integration does not change Worker configuration."""
         self.assertNotIn("provider", WorkerConfig.__dataclass_fields__)
