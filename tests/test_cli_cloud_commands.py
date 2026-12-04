@@ -251,7 +251,7 @@ class TestCloudListCommand(unittest.TestCase):
 class TestCloudCancelCommand(unittest.TestCase):
     """Test cloud jobs cancel command."""
 
-    @patch("simpletuner.cli.cloud.jobs.cloud_api_request")
+    @patch("simpletuner.cli.cloud.job_control.cloud_api_request")
     @patch("sys.stdout", new_callable=StringIO)
     def test_cancel_success(self, mock_stdout, mock_api):
         """Test successful job cancellation."""
@@ -267,7 +267,7 @@ class TestCloudCancelCommand(unittest.TestCase):
         output = mock_stdout.getvalue()
         self.assertIn("cancelled successfully", output.lower())
 
-    @patch("simpletuner.cli.cloud.jobs.cloud_api_request")
+    @patch("simpletuner.cli.cloud.job_control.cloud_api_request")
     @patch("sys.stdout", new_callable=StringIO)
     def test_cancel_failure(self, mock_stdout, mock_api):
         """Test cancel failure."""
@@ -365,7 +365,7 @@ class TestCloudGetCommand(unittest.TestCase):
 class TestCloudLogsCommand(unittest.TestCase):
     """Test cloud jobs logs command."""
 
-    @patch("simpletuner.cli.cloud.jobs.cloud_api_request")
+    @patch("simpletuner.cli.cloud.job_control.cloud_api_request")
     @patch("sys.stdout", new_callable=StringIO)
     def test_get_logs(self, mock_stdout, mock_api):
         """Test getting job logs."""
@@ -381,7 +381,7 @@ class TestCloudLogsCommand(unittest.TestCase):
         output = mock_stdout.getvalue()
         self.assertIn("Step 1/100", output)
 
-    @patch("simpletuner.cli.cloud.jobs.cloud_api_request")
+    @patch("simpletuner.cli.cloud.job_control.cloud_api_request")
     @patch("sys.stdout", new_callable=StringIO)
     def test_get_logs_empty(self, mock_stdout, mock_api):
         """Test getting logs when none available."""

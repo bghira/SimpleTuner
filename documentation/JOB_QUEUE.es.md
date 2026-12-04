@@ -14,6 +14,22 @@ En **Job Queue**, **Clear visible jobs** selecciona los trabajos finalizados que
 
 Los clientes de la API pueden consultar los ID con `GET /api/cloud/jobs/clearable-ids` y enviar un array JSON de 1 a 200 ID seleccionados a `POST /api/cloud/jobs/clear-history`. Revisa `cleared` y `error` porque el lote puede completarse solo en parte.
 
+## Monitor de terminal
+
+Ejecuta `simpletuner monitor` para consultar los trabajos o `simpletuner monitor JOB_ID` para abrir una ejecución concreta. Usa las flechas arriba y abajo para seleccionar un trabajo, Tab para alternar entre resumen, registros, puntos de control, validación y conjuntos de datos, y Re Pág y Av Pág para desplazarte. Pulsa Q para salir. El monitor conserva el ID seleccionado al actualizar la cola y al terminar la ejecución.
+
+Las líneas del registro se ajustan al ancho de la terminal. En **Validation**, pulsa D, escribe el número que aparece junto al archivo adjunto y pulsa Enter para guardarlo en el directorio actual. Esc cierra el cuadro de descarga.
+
+El panel **Datasets** muestra la configuración de solo lectura del trabajo de worker o Kubeflow seleccionado, con las credenciales eliminadas. Indica si proviene del worker en vivo, de una captura guardada o de la configuración de inicio. Las capturas guardadas están disponibles después de que el worker se desconecte.
+
+El resumen muestra la posición en la cola, las etapas de preparación, el progreso, la pérdida, el rendimiento y las métricas de GPU a medida que el servidor las recibe. Cuando los controles estén disponibles, pulsa C para solicitar un punto de control, V para solicitar una validación o S y luego Y para confirmar la detención del trabajo. Las solicitudes de punto de control y validación se ejecutan en la siguiente sincronización de gradientes.
+
+En scripts, usa `simpletuner jobs checkpoint JOB_ID`, `simpletuner jobs validate JOB_ID` o `simpletuner jobs stop JOB_ID`. Una solicitud de punto de control o validación exitosa indica que el servidor la ha puesto en cola. Usa `simpletuner jobs logs JOB_ID --follow` o `simpletuner cloud jobs logs JOB_ID --follow` para seguir los registros hasta que finalice el trabajo.
+
+El monitor usa la misma configuración del servidor que los demás comandos de la CLI, incluida `SIMPLETUNER_HOST`, `SIMPLETUNER_PORT` y `SIMPLETUNER_API_KEY`. Para conectarte a un servidor HTTPS remoto, pon `--ssl` antes del comando.
+
+En la cola de trabajos de la WebUI, selecciona **Self-hosted** y usa **Execution** para filtrar por Local, GPU worker o Kubeflow. El trabajo seleccionado muestra dónde se ejecuta.
+
 ## Estado de la cola
 
 Accede al panel de cola haciendo clic en el **icono de cola** en la barra de acciones de la pestaña Cloud. El panel muestra:

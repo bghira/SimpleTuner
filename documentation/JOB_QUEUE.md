@@ -14,6 +14,22 @@ In **Job Queue**, **Clear visible jobs** selects finished jobs matching the curr
 
 API clients can list matching IDs with `GET /api/cloud/jobs/clearable-ids` and submit a JSON array of 1–200 selected IDs to `POST /api/cloud/jobs/clear-history`. Check both `cleared` and `error` in the response because a batch can succeed partially.
 
+## Terminal monitor
+
+Run `simpletuner monitor` to browse jobs or `simpletuner monitor JOB_ID` to open a specific run. Use Up and Down to select a job, Tab to switch between overview, logs, checkpoints, validation and datasets, and Page Up and Page Down to scroll. Press Q to quit. The monitor keeps the selected job ID as the queue refreshes and after the run finishes.
+
+Log lines wrap to the width of the terminal. In **Validation**, press D, type the number beside an attachment, then press Enter to save it in the current directory. Esc cancels the download prompt.
+
+The **Datasets** pane shows the selected worker or Kubeflow job’s read-only configuration with credentials removed. It identifies live worker data, a saved snapshot, or the launch configuration. Saved snapshots are available after the worker disconnects.
+
+The overview shows queue position, preparation stages, progress, loss, throughput and GPU samples as the server receives them. When controls are available, press C to queue a checkpoint, V to queue validation, or S followed by Y to confirm stopping the selected job. Checkpoint and validation requests run at the next gradient sync.
+
+For scripting, use `simpletuner jobs checkpoint JOB_ID`, `simpletuner jobs validate JOB_ID` or `simpletuner jobs stop JOB_ID`. A successful checkpoint or validation request means the server accepted it into the queue. Use `simpletuner jobs logs JOB_ID --follow` or `simpletuner cloud jobs logs JOB_ID --follow` to follow log output until the job ends.
+
+The monitor uses the same server settings as other CLI commands, including `SIMPLETUNER_HOST`, `SIMPLETUNER_PORT` and `SIMPLETUNER_API_KEY`. For a remote HTTPS server, pass `--ssl` before the command.
+
+In the WebUI Job Queue, choose **Self-hosted** and use **Execution** to filter by Local, GPU worker, or Kubeflow. The selected job shows its execution target.
+
 ## Queue Status
 
 Access the queue panel by clicking the **queue icon** in the Cloud tab action bar. The panel shows:

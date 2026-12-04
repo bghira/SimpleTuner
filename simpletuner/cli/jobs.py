@@ -5,10 +5,9 @@ Handles list, cancel, submit, delete, retry, logs, get, status, and approval for
 """
 
 import json
-import sys
-import time
 
 from .cloud.api import cloud_api_request
+from .cloud.job_control import cancel_job, cmd_manual_action, show_job_logs
 
 
 def cmd_jobs(args) -> int:
@@ -20,7 +19,9 @@ def cmd_jobs(args) -> int:
         return _jobs_list(args)
     elif jobs_action == "submit":
         return _jobs_submit(args)
-    elif jobs_action == "cancel":
+    elif jobs_action in {"checkpoint", "validate"}:
+        return cmd_manual_action(args)
+    elif jobs_action in {"cancel", "stop"}:
         return _jobs_cancel(args)
     elif jobs_action == "delete":
         return _jobs_delete(args)
@@ -722,7 +723,7 @@ def _jobs_cancel(args) -> int:
             if not jid:
                 continue
 
-            result = cloud_api_request("POST", f"/api/cloud/jobs/{jid}/cancel")
+            result = cancel_job(jid)
             if result.get("success"):
                 cancelled += 1
             else:
@@ -746,7 +747,7 @@ def _jobs_cancel(args) -> int:
 
     print(f"Cancelling job {job_id}...")
 
-    result = cloud_api_request("POST", f"/api/cloud/jobs/{job_id}/cancel")
+    result = cancel_job(job_id)
 
     if result.get("success"):
         print(f"Job {job_id} cancelled successfully.")
@@ -816,100 +817,7 @@ def _jobs_logs(args) -> int:
         print("Usage: simpletuner jobs logs <job_id>")
         return 1
 
-    if follow:
-        return _jobs_logs_follow(job_id)
-
-    result = cloud_api_request("GET", f"/api/cloud/jobs/{job_id}/logs")
-
-    logs = result.get("logs", "")
-
-    if not logs:
-        print("No logs available for this job.")
-        return 0
-
-    print(logs)
-    return 0
-
-
-def _jobs_logs_follow(job_id: str) -> int:
-    """Follow job logs in real-time via SSE streaming."""
-    import os
-    import ssl
-    import urllib.error
-    import urllib.request
-
-    from .cloud.api import get_cloud_server_url
-
-    print(f"Following logs for job {job_id}... (Ctrl+C to stop)")
-    print("-" * 60)
-
-    base_url = get_cloud_server_url()
-    stream_url = f"{base_url}/api/cloud/jobs/{job_id}/logs/stream"
-
-    # Build request with auth
-    req = urllib.request.Request(stream_url)
-    req.add_header("Accept", "text/event-stream")
-    req.add_header("Cache-Control", "no-cache")
-
-    api_key = os.environ.get("SIMPLETUNER_API_KEY")
-    if api_key:
-        req.add_header("X-API-Key", api_key)
-
-    # Handle SSL
-    ssl_context = None
-    if stream_url.startswith("https"):
-        if os.environ.get("SIMPLETUNER_SSL_NO_VERIFY") == "true":
-            ssl_context = ssl.create_default_context()
-            ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
-
-    try:
-        with urllib.request.urlopen(req, timeout=None, context=ssl_context) as response:
-            buffer = ""
-            while True:
-                chunk = response.read(1)
-                if not chunk:
-                    break
-
-                buffer += chunk.decode("utf-8", errors="replace")
-
-                # Process complete SSE messages
-                while "\n\n" in buffer:
-                    message, buffer = buffer.split("\n\n", 1)
-                    for line in message.split("\n"):
-                        if line.startswith("data: "):
-                            data = line[6:]
-                            print(data)
-                        elif line.startswith("event: done"):
-                            # Next data line contains the final status
-                            pass
-                        elif line == "event: done":
-                            continue
-
-                    # Check for done event
-                    if "event: done" in message:
-                        # Extract status from the data line
-                        for line in message.split("\n"):
-                            if line.startswith("data: "):
-                                status = line[6:]
-                                if status != "stream_end":
-                                    print(f"\n--- Job {status} ---")
-                        return 0
-
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            print(f"Error: Job {job_id} not found.")
-        else:
-            print(f"Error: HTTP {e.code} - {e.reason}")
-        return 1
-    except KeyboardInterrupt:
-        print("\n\nStopped following logs.")
-        return 0
-    except Exception as e:
-        print(f"\nError following logs: {e}")
-        return 1
-
-    return 0
+    return show_job_logs(job_id, follow)
 
 
 def _jobs_get(args) -> int:
@@ -1041,7 +949,7 @@ def _jobs_purge(args) -> int:
 
         # Cancel pending/queued jobs first
         if job_status in ("pending", "queued"):
-            cancel_result = cloud_api_request("POST", f"/api/cloud/jobs/{job_id}/cancel")
+            cancel_result = cancel_job(job_id)
             if not cancel_result.get("success"):
                 failed += 1
                 print(f"  Failed to cancel {job_id}: {cancel_result.get('detail', 'Unknown error')}")
