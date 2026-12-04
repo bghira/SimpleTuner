@@ -41,6 +41,8 @@
 ]
 ```
 
+在 `simpletuner config [CONFIG_FILE]` 中使用 **Dataset Plan** 添加、编辑或移除数据集。保存数据集方案后，使用 **Review & Save** 将其 `data_backend_config` 引用写入模型配置。数据集方案的相对路径以当前工作目录为基准。
+
 ## 配置选项
 
 ### `id`
@@ -946,6 +948,14 @@ SimpleTuner 处理数据集时会追踪被过滤掉的文件数量及原因。�
 - **说明:** 在数据集上启用后，缺失的 VAE 潜变量不会在启动时预计算，而会在训练期间编码并写入该数据集的 VAE 缓存。
 - **注记:** 全局 `--vae_cache_ondemand` 仍会应用于所有数据集。当全局选项为 false 且仅需为选定数据集按需编码 VAE 潜变量时，请使用此数据集选项。
 
+### `disable_validation`
+
+设置 `disable_validation: true` 可阻止验证过程从此数据集抽取样本，同时继续将其用于训练。
+
+### `compress_cache`
+
+将 `compress_cache` 设置为 `true` 可压缩此数据集的磁盘缓存，设置为 `false` 则禁用压缩。省略此键可继承 `--compress_disk_cache`。
+
 ### `vae_cache_disable`
 
 - **取值:** `true` | `false`
@@ -1382,6 +1392,8 @@ s/this/will be found and replaced/
 **注记:** `image_embeds` 数据集没有用于设置数据路径的选项。它们通过图像后端的 `cache_dir_vae` 配置。
 
 ### Hugging Face 数据集支持
+
+如果 Hub 上使用了不同的列名，请为视频数据集设置 `video_column`，或为音频数据集设置 `audio_column`。默认值分别为 `video` 和 `audio`。也可以在 `huggingface` 对象内设置这些键。
 
 SimpleTuner 现在支持直接从 Hugging Face Hub 加载数据集，无需完整下载到本地。该实验性功能适用于：
 

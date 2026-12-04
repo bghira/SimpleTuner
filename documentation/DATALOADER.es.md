@@ -41,6 +41,8 @@ Aquí está el ejemplo más básico de un archivo de configuración del dataload
 ]
 ```
 
+Usa **Dataset Plan** en `simpletuner config [CONFIG_FILE]` para añadir, editar o eliminar datasets. Guarda el plan y después usa **Review & Save** para guardar su referencia `data_backend_config` en la configuración del modelo. Las rutas relativas del plan se interpretan desde el directorio de trabajo.
+
 ## Opciones de configuración
 
 ### `id`
@@ -947,6 +949,14 @@ Consulta la sección [Solución de Problemas](#solución-de-problemas-de-dataset
 - **Descripción:** Cuando se activa en un dataset, los latentes VAE que falten se codifican durante el entrenamiento y se escriben en la caché VAE de ese dataset en lugar de precalcularse al inicio.
 - **Nota:** La opción global `--vae_cache_ondemand` sigue aplicándose a todos los datasets. Usa esta opción de dataset cuando la opción global sea false y solo ciertos datasets deban codificar latentes VAE bajo demanda.
 
+### `disable_validation`
+
+Configura `disable_validation: true` para excluir este dataset como fuente de muestras de validación y seguir usándolo para el entrenamiento.
+
+### `compress_cache`
+
+Usa `compress_cache: true` para comprimir la caché en disco de este dataset, o `false` para desactivar su compresión. Omite la clave para heredar `--compress_disk_cache`.
+
 ### `vae_cache_disable`
 
 - **Valores:** `true` | `false`
@@ -1382,6 +1392,8 @@ En este ejemplo de configuración:
 **Nota:** El dataset `image_embeds` no tiene opciones para configurar rutas de datos. Esas se configuran mediante `cache_dir_vae` en el backend de imagen.
 
 ### Soporte de Hugging Face Datasets
+
+Configura `video_column` para datasets de vídeo o `audio_column` para datasets de audio si el Hub usa otro nombre de columna. Los valores predeterminados son `video` y `audio`, respectivamente. También se aceptan dentro del objeto `huggingface`.
 
 SimpleTuner ahora soporta cargar datasets directamente desde Hugging Face Hub sin descargar todo el dataset localmente. Esta función experimental es ideal para:
 

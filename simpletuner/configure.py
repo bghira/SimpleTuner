@@ -9,9 +9,9 @@ import json
 import os
 import sys
 import textwrap
-import traceback
 from dataclasses import dataclass
 from functools import partial
+from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
@@ -45,9 +45,14 @@ else:  # pragma: no cover - passthrough for tests
 if TYPE_CHECKING:
     from fastapi.templating import Jinja2Templates
 
+    from simpletuner.simpletuner_sdk.server.data.dataset_blueprints import DatasetField
     from simpletuner.simpletuner_sdk.server.routes import webui_state as webui_routes
+    from simpletuner.simpletuner_sdk.server.services.dataset_plan import DatasetPlanStore
     from simpletuner.simpletuner_sdk.server.services.field_service import FieldService
     from simpletuner.simpletuner_sdk.server.services.tab_service import TabService
+
+
+_DATASET_SECRET_FIELDS = {"auth_token", "aws_secret_access_key", "aws_session_token"}
 
 
 @dataclass
@@ -977,16 +982,16 @@ class MenuNavigator:
         while True:
             self.stdscr.clear()
 
-            self.stdscr.addstr(1, 2, title, curses.A_BOLD)
+            self.stdscr.addnstr(1, 2, title, self.w - 4, curses.A_BOLD)
             self.stdscr.addstr(2, 2, "─" * (self.w - 4))
             self.stdscr.addstr(3, 2, "↑/↓: Navigate  Enter: Select  ←/Backspace: Back  q: Quit")
             self.stdscr.addstr(4, 2, "─" * (self.w - 4))
 
             start_y = 6
-            for idx, (item_name, _) in enumerate(items):
-                if start_y + idx >= self.h - 2:
-                    break
-
+            visible_count = max(1, self.h - start_y - 2)
+            offset = min(max(0, selected - visible_count + 1), max(0, len(items) - visible_count))
+            for idx in range(offset, min(len(items), offset + visible_count)):
+                item_name, _ = items[idx]
                 attr = curses.A_REVERSE if idx == selected else curses.A_NORMAL
                 display_text = f"{idx + 1}. {item_name}"
 
@@ -997,10 +1002,7 @@ class MenuNavigator:
                         value_text = "..." + value_text[-(max_value_len - 3) :]
                     display_text += f" [{value_text}]"
 
-                if len(display_text) > self.w - 4:
-                    display_text = display_text[: self.w - 7] + "..."
-
-                self.stdscr.addstr(start_y + idx, 4, display_text, attr)
+                self.stdscr.addnstr(start_y + idx - offset, 4, display_text, self.w - 5, attr)
 
             self.stdscr.refresh()
 
@@ -1029,7 +1031,7 @@ class MenuNavigator:
 class SimpleTunerNCurses:
     """Interactive curses interface powered by FieldRegistry metadata."""
 
-    def __init__(self):
+    def __init__(self, config_path: str | None = None):
         from fastapi.templating import Jinja2Templates
 
         from simpletuner.simpletuner_sdk.server.services.field_service import FieldService
@@ -1051,6 +1053,7 @@ class SimpleTunerNCurses:
             ) from exc
 
         self.state = ConfigState(self.field_service)
+        self.requested_config_path = config_path
         self.webui_store: Optional[WebUIStateStore] = None
         self._webui_store_error: Optional[str] = None
         self.lycoris_service = LYCORIS_BUILDER_SERVICE
@@ -1088,14 +1091,18 @@ class SimpleTunerNCurses:
                 "Update WebUI onboarding defaults and completion state",
             )
         )
+        self.menu_items.append(("Dataset Plan", self.edit_dataset_plan, "Edit the datasets used by this configuration"))
         self.menu_items.append(("Review & Save", self.review_and_save, "Review the configuration and write it to disk"))
         self._menu_index = 0
         self._section_menu_indices: Dict[str, int] = {}
         self._field_menu_indices: Dict[Tuple[str, str], int] = {}
 
-        default_config = Path("config/config.json")
-        if default_config.exists():
-            self.state.load_from_file(str(default_config))
+        if config_path is None:
+            default_config = Path("config/config.json")
+            if default_config.exists():
+                self.state.load_from_file(str(default_config))
+        elif Path(config_path).exists() and not self.state.load_from_file(config_path):
+            raise ValueError(f"Failed to load config: {config_path}")
 
     def _build_tab_entries(self) -> List[TabEntry]:
         entries: List[TabEntry] = []
@@ -1130,11 +1137,7 @@ class SimpleTunerNCurses:
     def run(self) -> None:
         """Launch the curses interface."""
 
-        try:
-            curses.wrapper(self._main_loop)
-        except Exception as exc:
-            print(f"Error: {exc}")
-            traceback.print_exc()
+        curses.wrapper(self._main_loop)
 
     def _main_loop(self, stdscr) -> None:
         try:
@@ -1178,7 +1181,7 @@ class SimpleTunerNCurses:
 
         if self.state.loaded_config_path:
             info = f"Loaded configuration: {self.state.loaded_config_path}"
-            stdscr.addstr(info_y, (w - len(info)) // 2, info, curses.A_DIM)
+            stdscr.addnstr(info_y, max(2, (w - len(info)) // 2), info, w - 4, curses.A_DIM)
             status = "Ready to modify existing configuration"
         else:
             status = "No configuration loaded - starting fresh"
@@ -1261,9 +1264,9 @@ class SimpleTunerNCurses:
         """Display an error message."""
 
         h, w = stdscr.getmaxyx()
-        error_lines = textwrap.wrap(error_msg, w - 10)
-        error_h = len(error_lines) + 4
         error_w = min(80, w - 4)
+        error_lines = textwrap.wrap(error_msg, error_w - 4)[: h - 6]
+        error_h = len(error_lines) + 4
 
         error_win = curses.newwin(error_h, error_w, (h - error_h) // 2, (w - error_w) // 2)
         error_win.box()
@@ -1280,9 +1283,9 @@ class SimpleTunerNCurses:
         """Display an informational message."""
 
         h, w = stdscr.getmaxyx()
-        msg_lines = textwrap.wrap(message, w - 10)
-        msg_h = len(msg_lines) + 4
         msg_w = min(80, w - 4)
+        msg_lines = textwrap.wrap(message, msg_w - 4)[: h - 6]
+        msg_h = len(msg_lines) + 4
 
         msg_win = curses.newwin(msg_h, msg_w, (h - msg_h) // 2, (w - msg_w) // 2)
         msg_win.box()
@@ -1302,6 +1305,7 @@ class SimpleTunerNCurses:
         default: str = "",
         validation_fn=None,
         multiline: bool = False,
+        secret: bool = False,
     ) -> str:
         """Prompt for user input."""
 
@@ -1312,17 +1316,16 @@ class SimpleTunerNCurses:
             stdscr.addstr(2 + idx, 2, line)
 
         if default:
-            stdscr.addstr(2 + len(wrapped_prompt) + 1, 2, f"Default: {default}")
+            stdscr.addnstr(2 + len(wrapped_prompt) + 1, 2, f"Default: {default}", w - 4)
 
         input_y = 2 + len(wrapped_prompt) + 3
         stdscr.addstr(input_y, 2, "> ")
 
-        curses.echo()
+        if not secret:
+            curses.echo()
+        limit = (h - input_y - 1) * w - 6 if multiline else w - 6
         try:
-            if multiline:
-                user_input = stdscr.getstr(input_y, 4, w - 6).decode("utf-8")
-            else:
-                user_input = stdscr.getstr(input_y, 4, w - 6).decode("utf-8")
+            user_input = stdscr.getstr(input_y, 4, limit).decode("utf-8")
         finally:
             curses.noecho()
 
@@ -1337,25 +1340,24 @@ class SimpleTunerNCurses:
     def show_options(self, stdscr, prompt: str, options: List[str], default: int = 0) -> int:
         """Present a list of options and return the selected index."""
 
-        stdscr.clear()
-        h, w = stdscr.getmaxyx()
-
-        wrapped_prompt = textwrap.wrap(prompt, w - 4)
-        for idx, line in enumerate(wrapped_prompt):
-            stdscr.addstr(2 + idx, 2, line)
-
-        start_y = 2 + len(wrapped_prompt) + 2
         selected = default
 
         while True:
-            for idx, option in enumerate(options):
-                if start_y + idx >= h - 2:
-                    break
-                attr = curses.A_REVERSE if idx == selected else curses.A_NORMAL
-                text = f"{idx + 1}. {option}"
-                if len(text) > w - 4:
-                    text = text[: w - 7] + "..."
-                stdscr.addstr(start_y + idx, 4, text, attr)
+            stdscr.erase()
+            height, width = stdscr.getmaxyx()
+            prompt_lines = textwrap.wrap(prompt, max(1, width - 4))[: max(0, height - 7)]
+            for row, line in enumerate(prompt_lines, 2):
+                stdscr.addstr(row, 2, line)
+
+            start_y = 4 + len(prompt_lines)
+            visible_count = max(0, height - 2 - start_y)
+            offset = max(0, selected - visible_count + 1)
+            for row, index in enumerate(range(offset, min(len(options), offset + visible_count)), start_y):
+                style = curses.A_REVERSE if index == selected else curses.A_NORMAL
+                text = f"{index + 1}. {options[index]}"
+                if len(text) > width - 4:
+                    text = text[: width - 7] + "..."
+                stdscr.addstr(row, 4, text, style)
 
             stdscr.refresh()
             key = stdscr.getch()
@@ -2595,6 +2597,219 @@ class SimpleTunerNCurses:
             return "Not set"
         return str(value)
 
+    def edit_dataset_plan(self, stdscr) -> None:
+        from simpletuner.simpletuner_sdk.server.data.dataset_blueprints import get_blueprint_lookup
+        from simpletuner.simpletuner_sdk.server.services.dataset_plan import DatasetPlanStore
+
+        reference = self.state.get_value("data_backend_config")
+        if not reference:
+            model_path = self.state.loaded_config_path or self.requested_config_path
+            default = Path(model_path).with_name("multidatabackend.json") if model_path else DatasetPlanStore().path
+            reference = self.get_input(stdscr, "Dataset plan path (relative to the working directory):", str(default))
+        store = DatasetPlanStore(Path(reference).expanduser())
+        try:
+            datasets, _, _ = store.load()
+            if any(not isinstance(dataset, dict) for dataset in datasets):
+                raise ValueError("Each dataset plan entry must be a JSON object.")
+        except (OSError, ValueError) as exc:
+            self.show_error(stdscr, str(exc))
+            return
+
+        original = copy.deepcopy(datasets)
+        blueprints = get_blueprint_lookup()
+        navigator = MenuNavigator(stdscr)
+        selected = 0
+        while True:
+            actions = ["Add dataset", "Save dataset plan", "Back"]
+            items = [
+                (f"{entry.get('id', 'Unnamed')} ({entry.get('type', 'local')}/{entry.get('dataset_type', 'image')})", None)
+                for entry in datasets
+            ]
+            choice = navigator.show_menu(
+                f"Dataset Plan · {store.path}", items + [(a, None) for a in actions], selected=selected
+            )
+            if choice < 0 or choice == len(datasets) + 2:
+                if (
+                    datasets == original
+                    or self.show_options(stdscr, "Discard unsaved dataset edits?", ["Keep editing", "Discard"]) == 1
+                ):
+                    return
+                continue
+
+            selected = choice
+            if choice < len(datasets):
+                if self._edit_dataset(stdscr, datasets[choice], blueprints):
+                    del datasets[choice]
+            elif choice == len(datasets):
+                types = list(blueprints)
+                kind = navigator.show_menu(
+                    "Choose storage and media type", [(f"{backend} / {media}", None) for backend, media in types]
+                )
+                if kind >= 0:
+                    backend, media = types[kind]
+                    dataset = {
+                        **copy.deepcopy(blueprints[(backend, media)].defaults),
+                        "type": backend,
+                        "dataset_type": media,
+                    }
+                    if not self._edit_dataset(stdscr, dataset, blueprints) and dataset.get("id"):
+                        datasets.append(dataset)
+            else:
+                try:
+                    self._save_dataset_plan(store, datasets)
+                except (OSError, ValueError, TypeError) as exc:
+                    self.show_error(stdscr, str(exc))
+                    continue
+                self.show_message(
+                    stdscr, f"Saved {store.path}. Use Review & Save to save its reference in the model configuration."
+                )
+                return
+
+    def _edit_dataset(self, stdscr, dataset, blueprints) -> bool:
+        from simpletuner.simpletuner_sdk.server.data.dataset_blueprints import DatasetField
+
+        navigator = MenuNavigator(stdscr)
+        selected = 0
+        while True:
+            backend = dataset.get("type", "local")
+            media = dataset.get("dataset_type", "image")
+            blueprint = blueprints.get((backend, media))
+            fields = (
+                blueprint.fields if blueprint else [DatasetField(id="id", label="dataset id", type="text", required=True)]
+            )
+            fields = [
+                field
+                for field in fields
+                if field.id not in {"type", "dataset_type"} and (not field.datasetTypes or media in field.datasetTypes)
+            ]
+            items = [(field.label + (" *" if field.required else ""), field) for field in fields]
+            current = {}
+            for label, field in items:
+                parent, key = self._dataset_field_location(dataset, field.id)
+                if key in parent:
+                    current[label] = "••••" if field.id in _DATASET_SECRET_FIELDS else json.dumps(parent[key])
+            choice = navigator.show_menu(
+                f"Dataset · {dataset.get('id', 'new')} ({backend}/{media})",
+                items + [("Remove dataset", None), ("Back", None)],
+                current,
+                selected,
+            )
+            if choice < 0 or choice == len(fields) + 1:
+                return False
+            if choice == len(fields):
+                if self.show_options(stdscr, "Remove this dataset from the plan?", ["Keep dataset", "Remove dataset"]) == 1:
+                    return True
+            else:
+                selected = choice
+                try:
+                    self._edit_dataset_field(stdscr, dataset, fields[choice])
+                except ValueError as exc:
+                    self.show_error(stdscr, str(exc))
+
+    @staticmethod
+    def _dataset_field_location(dataset: dict, path: str, *, create: bool = False) -> tuple[dict, str]:
+        *parents, key = path.split(".")
+        backend = dataset.get("type")
+        if not parents and key not in dataset and (backend == "huggingface" or (backend == "webshart" and key == "source")):
+            settings = dataset.get(backend)
+            if isinstance(settings, dict) and key in settings:
+                return settings, key
+        node = dataset
+        for part in parents:
+            if part not in node and not create:
+                return {}, key
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                if create:
+                    raise ValueError(f"{part} must be an object to edit {path}.")
+                return {}, key
+        return node, key
+
+    def _edit_dataset_field(self, stdscr, dataset: dict, field: DatasetField) -> None:
+        prompt = field.label
+        if field.description:
+            prompt += f" — {field.description}"
+        parent, key = self._dataset_field_location(dataset, field.id)
+        action = self.show_options(stdscr, prompt, ["Set value", "Unset value", "Back"])
+        if action == 1:
+            parent.pop(key, None)
+            return
+        if action != 0:
+            return
+
+        if field.type in {"select", "toggle"}:
+            options = (
+                [(option.value, option.label) for option in (field.options or [])]
+                if field.type == "select"
+                else [(True, "Enabled"), (False, "Disabled")]
+            )
+            default = next(
+                (index for index, (value, _) in enumerate(options) if value == parent.get(key, field.defaultValue)), 0
+            )
+            choice = self.show_options(stdscr, field.label, [label for _, label in options], default)
+            if choice < 0:
+                return
+            value = options[choice][0]
+        else:
+            default = parent.get(key, field.defaultValue)
+            secret = field.id in _DATASET_SECRET_FIELDS
+            if secret:
+                default = None
+            if field.type == "textarea" and default is not None:
+                default = json.dumps(default)
+            raw = self.get_input(
+                stdscr,
+                field.label,
+                "" if default is None else str(default),
+                multiline=field.type == "textarea",
+                secret=secret,
+            ).strip()
+            if not raw:
+                return
+            if field.type == "number":
+                value = float(raw)
+                if (
+                    not isfinite(value)
+                    or (field.min is not None and value < field.min)
+                    or (field.max is not None and value > field.max)
+                ):
+                    raise ValueError(f"{field.label} is outside its allowed range.")
+                if value.is_integer():
+                    value = int(value)
+            elif field.type == "textarea":
+                value = json.loads(raw)
+            else:
+                value = raw
+        parent, key = self._dataset_field_location(dataset, field.id, create=True)
+        parent[key] = value
+
+    def _save_dataset_plan(self, store: DatasetPlanStore, datasets: list[dict]) -> None:
+        from simpletuner.simpletuner_sdk.server.services.dataset_plan import compute_validations
+
+        if not datasets:
+            raise ValueError("Add at least one dataset before saving.")
+        if store.path.resolve() == self._default_model_path().resolve():
+            raise ValueError("The dataset plan and model configuration must use different files.")
+        validation_data = copy.deepcopy(datasets)
+        for dataset in validation_data:
+            dataset.setdefault("type", "local")
+            dataset.setdefault("dataset_type", "image")
+        errors = [
+            message.message
+            for message in compute_validations(
+                validation_data,
+                model_family=self.state.get_value("model_family"),
+                model_flavour=self.state.get_value("model_flavour"),
+                distillation_method=self.state.get_value("distillation_method"),
+            )
+            if message.level == "error"
+        ]
+        if errors:
+            raise ValueError("\n".join(errors))
+
+        store.save(datasets)
+        self.state.set_value("data_backend_config", str(store.path))
+
     def review_and_save(self, stdscr) -> None:
         """Show current configuration and optionally write it to disk."""
 
@@ -2647,24 +2862,29 @@ class SimpleTunerNCurses:
             elif key == curses.KEY_DOWN and start < max(0, len(lines) - 1):
                 start += 1
 
-    def _save_config(self, stdscr, config_data: Dict[str, Any]) -> None:
-        """Persist configuration to disk."""
+    def _default_model_path(self) -> Path:
+        custom_path = self.state.loaded_config_path or self.requested_config_path
+        if custom_path:
+            return Path(custom_path)
 
-        # Default to the same directory the WebUI's config API resolves to
-        # (SIMPLETUNER_CONFIG_DIR -> onboarding configs_dir -> <root>/config) so a
-        # config saved here is visible to the WebUI, including Docker /workspace mounts.
-        # Imported lazily: config_store imports from this module at load time.
+        # ConfigStore imports this module while loading.
         from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
 
-        default_dir = ConfigStore(config_type="model").config_dir
-        default_path = self.state.loaded_config_path or str(default_dir / "config.json")
-        path = self.get_input(stdscr, "Enter file path to save config:", default_path)
+        return ConfigStore(config_type="model").config_dir / "config.json"
+
+    def _save_config(self, stdscr, config_data: Dict[str, Any]) -> None:
+        """Persist configuration to disk."""
+        path = self.get_input(stdscr, "Enter file path to save config:", str(self._default_model_path()))
         if not path:
             self.show_error(stdscr, "Path cannot be empty.")
             return
 
         try:
-            target = Path(path)
+            target = Path(path).expanduser()
+            dataset_path = self.state.get_value("data_backend_config")
+            if dataset_path and target.resolve() == Path(dataset_path).expanduser().resolve():
+                self.show_error(stdscr, "The model configuration and dataset plan must use different files.")
+                return
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("w", encoding="utf-8") as handle:
                 json.dump(config_data, handle, indent=4, sort_keys=True)
@@ -2694,36 +2914,23 @@ class SimpleTunerNCurses:
         return False
 
 
-def main() -> None:
-    """CLI entry point."""
-
-    config_path: Optional[str] = None
-    if len(sys.argv) > 1:
-        config_path = sys.argv[1]
-
-    try:
-        configurator = SimpleTunerNCurses()
-    except Exception as exc:
-        print(f"Unable to start configurator: {exc}")
-        traceback.print_exc()
-        sys.exit(1)
-
-    if config_path:
-        if not os.path.exists(config_path):
-            print(f"Error: Config file not found: {config_path}")
-            sys.exit(1)
-        if configurator.state.load_from_file(config_path):
-            print(f"Loaded configuration from: {config_path}")
-        else:
-            print(f"Error: Failed to load config: {config_path}")
-            sys.exit(1)
-    elif configurator.state.loaded_config_path:
-        print(f"Loaded existing configuration from: {configurator.state.loaded_config_path}")
-    else:
-        print("No existing configuration found. Starting fresh setup.")
-
+def run_configurator(config_path: str | None = None) -> int:
+    """Run the configuration wizard for an optional destination."""
+    if config_path is not None:
+        config_path = str(Path(config_path).expanduser())
+    configurator = SimpleTunerNCurses(config_path)
     configurator.run()
+    return 0
+
+
+def main() -> int:
+    """Entry point for the standalone simpletuner-configure command."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Edit a SimpleTuner configuration.")
+    parser.add_argument("config_path", nargs="?", help="Configuration file to open or create")
+    return run_configurator(parser.parse_args().config_path)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

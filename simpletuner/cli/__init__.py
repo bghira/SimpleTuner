@@ -179,6 +179,7 @@ def _add_configure_parser(subparsers):
 
     configure_parser = subparsers.add_parser(
         "configure",
+        aliases=["config"],
         help="Run the configuration wizard",
         description="Interactive configuration wizard for SimpleTuner.",
     )
@@ -186,8 +187,7 @@ def _add_configure_parser(subparsers):
     configure_parser.add_argument(
         "output_file",
         nargs="?",
-        default="config.json",
-        help="Output configuration file (default: config.json)",
+        help="Configuration file to load or create",
     )
 
 

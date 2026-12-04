@@ -41,6 +41,8 @@
 ]
 ```
 
+`simpletuner config [CONFIG_FILE]` の **Dataset Plan** でデータセットを追加、編集、削除できます。データセットプランを保存してから、**Review & Save** で参照先の `data_backend_config` をモデル設定に保存します。データセットプランの相対パスは作業ディレクトリを基準に解決されます。
+
 ## 設定オプション
 
 ### `id`
@@ -947,6 +949,14 @@ WebUI のファイルブラウザでデータセットを閲覧する際、既�
 - **説明:** データセットで有効にすると、不足している VAE 潜在表現を起動時に事前計算せず、学習中にエンコードしてそのデータセットの VAE キャッシュへ書き込みます。
 - **注記:** グローバルな `--vae_cache_ondemand` は引き続き全データセットに適用されます。グローバル設定が false のとき、選択したデータセットだけ VAE 潜在表現をオンデマンドでエンコードするには、このデータセット設定を使います。
 
+### `disable_validation`
+
+`disable_validation: true` を設定すると、このデータセットを学習に使いながら検証サンプルの抽出対象から外せます。
+
+### `compress_cache`
+
+このデータセットのディスクキャッシュを圧縮するには `compress_cache: true`、圧縮を無効にするには `false` を設定します。キーを省略すると `--compress_disk_cache` を継承します。
+
 ### `vae_cache_disable`
 
 - **値:** `true` | `false`
@@ -1383,6 +1393,8 @@ parquet キャプション戦略を使うと、ファイル名を `id` 値で統
 **注記:** `image_embeds` データセットにはデータパスを設定するオプションはありません。これらは画像バックエンドの `cache_dir_vae` で設定します。
 
 ### Hugging Face Datasets 対応
+
+Hub 上の列名が異なる場合、動画データセットには `video_column`、音声データセットには `audio_column` を設定します。既定値はそれぞれ `video` と `audio` です。これらは `huggingface` オブジェクト内にも指定できます。
 
 SimpleTuner は Hugging Face Hub からデータセットを直接読み込み、ローカルに完全ダウンロードせずに扱えるようになりました。この実験的機能は次の用途に適しています:
 

@@ -41,6 +41,8 @@ Here is the most basic example of a dataloader configuration file, as `multidata
 ]
 ```
 
+Use **Dataset Plan** in `simpletuner config [CONFIG_FILE]` to add, edit, or remove datasets. Save the dataset plan, then use **Review & Save** to write its `data_backend_config` reference to the model configuration. Relative dataset plan paths are interpreted from the working directory.
+
 ## Configuration Options
 
 ### `id`
@@ -949,6 +951,14 @@ See the [Troubleshooting](#troubleshooting-filtered-datasets) section below for 
 - **Description:** When enabled on a dataset, missing VAE latents are encoded during training and written to that dataset's VAE cache instead of being precomputed at startup.
 - **Note:** The global `--vae_cache_ondemand` option still applies to every dataset. Use this dataset option when the global option is false and only selected datasets should encode VAE latents on demand.
 
+### `disable_validation`
+
+Set `disable_validation: true` to exclude this dataset as a source of validation samples while continuing to use it for training.
+
+### `compress_cache`
+
+Use `compress_cache: true` to compress this dataset's disk cache, or `false` to disable compression for it. Omit the key to inherit `--compress_disk_cache`.
+
 ### `vae_cache_disable`
 
 - **Values:** `true` | `false`
@@ -1437,6 +1447,8 @@ In this example configuration:
 **Note:** The `image_embeds` dataset does not have any options to set for data paths. Those are configured via `cache_dir_vae` on the image backend.
 
 ### Hugging Face Datasets Support
+
+Set `video_column` for video datasets or `audio_column` for audio datasets if the Hub uses a different column name. Defaults are `video` and `audio` respectively. The keys are also accepted inside the `huggingface` object.
 
 SimpleTuner now supports loading datasets directly from Hugging Face Hub without downloading the entire dataset locally. This experimental feature is ideal for:
 

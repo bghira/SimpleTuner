@@ -6602,6 +6602,101 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_dataset_media_overrides_save_from_direct_dataset_tab_load(self) -> None:
+        self.seed_defaults()
+        config_path = self.config_dir / "default" / "multidatabackend.json"
+        config_path.write_text(
+            json.dumps(
+                [
+                    {"id": "images", "type": "local", "dataset_type": "image", "instance_data_dir": str(self.home_path)},
+                    {
+                        "id": "videos",
+                        "type": "huggingface",
+                        "dataset_type": "video",
+                        "dataset_name": "owner/media",
+                        "huggingface": {"video_column": "legacy_video", "revision": "pinned"},
+                    },
+                    {"id": "audio", "type": "huggingface", "dataset_type": "audio", "dataset_name": "owner/audio"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            driver.get(f"{self.base_url}/web/trainer#datasets")
+            self._trainer_page(driver).wait_for_tab("datasets")
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click();
+                document.querySelector('#dataloaderSection button[title="List view"]')?.click();
+                """
+            )
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            def open_tab(dataset_id, tab):
+                selector = f'[data-dataset-id="{dataset_id}"] .list-item-toggle'
+                toggle = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                if toggle.get_attribute("aria-expanded") != "true":
+                    click(toggle)
+                wrapper = toggle.find_element(By.XPATH, "./ancestor::*[contains(@class,'dataset-list-item-wrapper')]")
+                button = wrapper.find_element(By.XPATH, f".//div[@class='list-item-tabs']/button[span='{tab}']")
+                click(button)
+
+            def control(control_id):
+                return wait.until(lambda d: next((e for e in d.find_elements(By.ID, control_id) if e.is_displayed()), False))
+
+            def dirty(expected):
+                wait.until(
+                    lambda d: d.execute_script(
+                        "return Alpine.store('trainer').hasUnsavedChanges === arguments[0];", expected
+                    )
+                )
+
+            def save():
+                driver.execute_async_script("requestAnimationFrame(arguments[0]);")
+                DatasetsTab(driver, base_url=self.base_url).save_datasets()
+                try:
+                    dirty(False)
+                except TimeoutException:
+                    self.fail(
+                        driver.execute_script(
+                            "return {errors: Alpine.store('trainer').datasetValidationErrors, "
+                            "toasts: Array.from(document.querySelectorAll('.toast')).map(e => e.textContent.trim())};"
+                        )
+                    )
+                return {entry["id"]: entry for entry in json.loads(config_path.read_text())}
+
+            open_tab("videos", "Storage")
+            video = control("hf-video-column-videos")
+            self.assertEqual(video.get_attribute("value"), "legacy_video")
+            video.send_keys(Keys.COMMAND if driver.capabilities["platformName"] == "mac" else Keys.CONTROL, "a")
+            video.send_keys("clip_frames")
+            dirty(True)
+            open_tab("audio", "Storage")
+            control("hf-audio-column-audio").send_keys("waveform")
+            open_tab("images", "Caching")
+            click(control("disable-validation-images"))
+            Select(control("compress-cache-images")).select_by_value("false")
+            saved = save()
+            self.assertIs(saved["images"]["disable_validation"], True)
+            self.assertIs(saved["images"]["compress_cache"], False)
+            self.assertEqual(saved["videos"]["video_column"], "clip_frames")
+            self.assertEqual(saved["videos"]["huggingface"]["revision"], "pinned")
+            self.assertEqual(saved["audio"]["audio_column"], "waveform")
+
+            open_tab("images", "Basic")
+            open_tab("images", "Caching")
+            Select(control("compress-cache-images")).select_by_value("")
+            dirty(True)
+            self.assertNotIn("compress_cache", save()["images"])
+
+        self.for_each_browser("test_dataset_media_overrides_save_from_direct_dataset_tab_load", scenario)
+
     def test_s3_text_cache_listing_saves_and_stays_bound_across_tabs(self) -> None:
         self.seed_defaults()
         config_path = self.config_dir / "default" / "multidatabackend.json"

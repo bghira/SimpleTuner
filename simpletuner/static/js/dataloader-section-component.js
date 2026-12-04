@@ -650,6 +650,15 @@ function dataloaderSectionComponent() {
         }
         return ['aws', 'csv', 'huggingface'].includes(dataset.type);
     },
+    setHuggingFaceMediaColumn(dataset, field, value) {
+        if (value) {
+            dataset[field] = value;
+        } else {
+            delete dataset[field];
+            if (dataset.huggingface) delete dataset.huggingface[field];
+        }
+        this.touchConnectionField(dataset);
+    },
     touchConnectionField(dataset) {
         if (!dataset) {
             return;

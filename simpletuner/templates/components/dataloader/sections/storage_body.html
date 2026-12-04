@@ -269,6 +269,26 @@
                        placeholder="hf_...">
             </div>
         </div>
+        <div class="row g-2 mt-2" x-show="['video', 'audio'].includes(editingDataset.dataset_type)" x-cloak>
+            <div class="col-md-6" x-show="editingDataset.dataset_type === 'video'">
+                <label class="form-label small" :for="'hf-video-column-' + editingDataset.id">Video Column</label>
+                <input type="text"
+                       :id="'hf-video-column-' + editingDataset.id"
+                       class="form-control form-control-sm"
+                       :value="editingDataset.video_column ?? editingDataset.huggingface?.video_column ?? ''"
+                       @input="setHuggingFaceMediaColumn(editingDataset, 'video_column', $event.target.value)"
+                       placeholder="video">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small" :for="'hf-audio-column-' + editingDataset.id">Audio Column</label>
+                <input type="text"
+                       :id="'hf-audio-column-' + editingDataset.id"
+                       class="form-control form-control-sm"
+                       :value="editingDataset.audio_column ?? editingDataset.huggingface?.audio_column ?? ''"
+                       @input="setHuggingFaceMediaColumn(editingDataset, 'audio_column', $event.target.value)"
+                       placeholder="audio">
+            </div>
+        </div>
         <!-- Audio-specific HuggingFace options -->
         <div class="row g-2 mt-2" x-show="editingDataset.dataset_type === 'audio'" x-cloak>
             <div class="col-md-6">

@@ -41,6 +41,8 @@
 ]
 ```
 
+Datasets जोड़ने, संपादित करने या हटाने के लिए `simpletuner config [CONFIG_FILE]` में **Dataset Plan** का उपयोग करें। Plan सहेजने के बाद उसका `data_backend_config` संदर्भ मॉडल configuration में लिखने के लिए **Review & Save** का उपयोग करें। Plan के relative paths को working directory से पढ़ा जाता है।
+
 ## Configuration Options
 
 ### `id`
@@ -947,6 +949,14 @@ WebUI file browser में datasets browse करते समय, किस�
 - **Description:** Dataset पर enable होने पर missing VAE latents startup में precompute होने के बजाय training के दौरान encode होकर उस dataset के VAE cache में लिखे जाते हैं।
 - **Note:** Global `--vae_cache_ondemand` अभी भी सभी datasets पर लागू होता है। जब global option false हो और केवल चुने हुए datasets के VAE latents on demand encode करने हों, तब यह dataset option उपयोग करें।
 
+### `disable_validation`
+
+Dataset को training में रखते हुए validation samples के स्रोत से हटाने के लिए `disable_validation: true` सेट करें।
+
+### `compress_cache`
+
+इस dataset की disk cache को compress करने के लिए `compress_cache: true` और compression बंद करने के लिए `false` सेट करें। `--compress_disk_cache` की setting इस्तेमाल करने के लिए key छोड़ दें।
+
 ### `vae_cache_disable`
 
 - **Values:** `true` | `false`
@@ -1382,6 +1392,8 @@ Parquet caption strategy आपको अपनी सभी files को उन
 **Note:** `image_embeds` dataset में data paths सेट करने के विकल्प नहीं होते। ये image backend पर `cache_dir_vae` के जरिए कॉन्फ़िगर किए जाते हैं।
 
 ### Hugging Face Datasets Support
+
+अगर Hub पर column नाम अलग हैं, तो video dataset के लिए `video_column` या audio dataset के लिए `audio_column` सेट करें। इनके default क्रमशः `video` और `audio` हैं। ये keys `huggingface` object में भी मान्य हैं।
 
 SimpleTuner अब Hugging Face Hub से सीधे datasets लोड करना सपोर्ट करता है, बिना पूरे dataset को local डाउनलोड किए। यह experimental फीचर निम्न के लिए आदर्श है:
 
