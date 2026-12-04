@@ -1192,16 +1192,11 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
             self.assertIsNone(offline["worker_uptime_seconds"])
 
     def test_list_workers_with_status_filter(self) -> None:
-        """Test listing workers with status filter - verifies it rejects uppercase."""
-        with patch("simpletuner.simpletuner_sdk.server.routes.workers.get_optional_user") as mock_user:
-            mock_user.return_value = self.admin_user
-
-            # The route code tries to uppercase the filter, but enum values are lowercase
-            # This is an implementation detail - the filter will fail validation
-            response = self.client.get("/api/admin/workers?status_filter=idle")
-
-            # Expects 400 because route does status_filter.upper() but enum values are lowercase
-            self.assertEqual(response.status_code, 400)
+        with patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository") as repo:
+            repo.return_value.list_workers = AsyncMock(return_value=[])
+            response = self.client.get("/api/admin/workers?status_filter=draining")
+            self.assertEqual(response.status_code, 200)
+            repo.return_value.list_workers.assert_awaited_once_with(status=WorkerStatus.DRAINING)
 
     def test_list_workers_invalid_status_filter(self) -> None:
         """Test listing workers with invalid status returns 400."""
@@ -1630,7 +1625,8 @@ class AdminDrainWorkerTestCase(APITestCase, unittest.TestCase):
 
             mock_repo_instance = AsyncMock()
             mock_repo_instance.get_worker = AsyncMock(return_value=self.worker)
-            mock_repo_instance.update_worker = AsyncMock()
+            self.worker.drain_requested = True
+            mock_repo_instance.update_worker = AsyncMock(return_value=self.worker)
             mock_repo.return_value = mock_repo_instance
 
             mock_audit.return_value = AsyncMock()
@@ -1641,6 +1637,72 @@ class AdminDrainWorkerTestCase(APITestCase, unittest.TestCase):
             data = response.json()
             self.assertTrue(data["success"])
             self.assertEqual(data["status"], "draining")
+
+    @patch.dict(BaseSQLiteStore._instances, clear=True)
+    def test_draining_group_member_reconnects_and_requires_resume_after_completion(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        workers = WorkerRepository(directory / "workers.db")
+        jobs = JobRepository(directory / "jobs.db")
+        for symbol, replacement in (
+            ("worker_repository.get_worker_repository", workers),
+            ("cloud.storage.job_repository.get_job_repository", jobs),
+            ("worker_manager.get_worker_manager", None),
+        ):
+            self.enterContext(patch(f"simpletuner.simpletuner_sdk.server.services.{symbol}", return_value=replacement))
+        self.enterContext(
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.get_optional_user", return_value=self.admin_user)
+        )
+        self.enterContext(patch("simpletuner.simpletuner_sdk.server.services.cloud.audit.audit_log"))
+        ids = ["lead", "member"]
+        for worker_id in ids:
+            run_async(
+                workers.create_worker(
+                    Worker(worker_id, worker_id, WorkerType.PERSISTENT, WorkerStatus.IDLE, hash_token(worker_id), 1)
+                )
+            )
+        job = UnifiedJob(
+            job_id="group",
+            job_type=JobType.LOCAL,
+            provider="worker",
+            status="running",
+            created_at=datetime.now(timezone.utc).isoformat(),
+            config_name="distributed",
+            metadata={"worker_id": "lead", "worker_ids": ids, "worker_names": ids},
+        )
+        run_async(jobs.add(job))
+        self.assertTrue(run_async(workers.reserve_group(ids, job.job_id)))
+
+        def worker_post(worker_id, route, payload):
+            response = self.client.post(f"/api/workers/{route}", json=payload, headers={"X-Worker-Token": worker_id})
+            response.raise_for_status()
+            return response.json()
+
+        response = self.client.post("/api/admin/workers/member/drain")
+        response.raise_for_status()
+        self.assertEqual(response.json()["status"], "draining")
+        worker_post("member", "heartbeat", {"worker_id": "member", "status": "busy", "current_job_id": job.job_id})
+        registration = worker_post(
+            "member", "register", {"name": "member", "gpu_info": {}, "persistent": True, "current_job_id": job.job_id}
+        )
+        self.assertEqual(registration["resume_job"]["job_id"], job.job_id)
+        self.assertEqual(run_async(workers.get_worker("member")).scheduling_status, WorkerStatus.DRAINING)
+
+        for worker_id in ids:
+            worker_post(worker_id, "job/group/status", {"status": "completed"})
+        self.assertEqual(run_async(jobs.get(job.job_id)).status, "completed")
+        for worker_id in ids:
+            worker_post(worker_id, "heartbeat", {"worker_id": worker_id, "status": "idle"})
+            self.assertIsNone(run_async(workers.get_worker(worker_id)).current_job_id)
+        self.assertFalse(run_async(workers.reserve_group(ids, "next")))
+        self.assertIsNone(run_async(workers.get_worker("lead")).current_job_id)
+
+        response = self.client.post("/api/admin/workers/member/resume")
+        response.raise_for_status()
+        self.assertEqual(response.json()["status"], "idle")
+        self.assertTrue(run_async(workers.reserve_group(ids, "next")))
 
     def test_drain_worker_not_found(self) -> None:
         """Test draining non-existent worker returns 404."""

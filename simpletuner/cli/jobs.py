@@ -396,7 +396,31 @@ def _jobs_submit(args) -> int:
         print("Usage: simpletuner jobs submit <config_name>")
         return 1
 
+    worker_ids = getattr(args, "worker_ids", None) or []
+    if worker_ids and target not in ("worker", "auto"):
+        print("Worker selection requires target worker or auto.")
+        return 1
+    mixed = getattr(args, "allow_mixed_gpu_models", None)
+    if mixed and not worker_ids:
+        print("Select workers with --worker to override the GPU compatibility policy.")
+        return 1
+    placement = {"worker_ids": worker_ids} if worker_ids else {}
+    if mixed:
+        placement["allow_mixed_gpu_models"] = True
     if dry_run:
+        if worker_ids:
+            result = cloud_api_request(
+                "POST",
+                "/api/queue/submit",
+                data={
+                    "config_name": config_name,
+                    **placement,
+                    "target": target,
+                    "preview_workers": True,
+                },
+            )
+            print(result.get("reason") or result.get("error"))
+            return 0 if result.get("success") else 1
         return _jobs_submit_dry_run(config_name, any_gpu=any_gpu, target=target)
 
     request_data = {
@@ -405,6 +429,7 @@ def _jobs_submit(args) -> int:
         "any_gpu": any_gpu,
         "for_approval": for_approval,
         "target": target,
+        **placement,
     }
 
     target_desc = {"local": "locally", "worker": "to worker", "auto": ""}.get(target, "")

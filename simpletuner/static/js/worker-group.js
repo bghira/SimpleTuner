@@ -43,8 +43,9 @@ window.workerGroupSelection = function () {
         groupSummary() {
             if (this.selected.length < 2) return '';
             const count = Math.min(...this.selected.map(id => this.lookup(id)?.multinode_gpus || 0));
-            return count ? this.selected.length + ' workers · ' + count + ' GPUs per worker · ' +
-                (count * this.selected.length) + ' GPUs total' : 'Review the unavailable workers.';
+            if (!count) return 'Review the unavailable workers.';
+            const perWorker = count === 1 ? '1 GPU' : count + ' GPUs';
+            return this.selected.length + ' workers · ' + perWorker + ' per worker · ' + (count * this.selected.length) + ' GPUs total';
         },
         async loadWorkers(environment, includeOffline = false) {
             this.loading = true;
@@ -70,6 +71,38 @@ window.workerGroupSelection = function () {
 window.hardwareWorkerGroup = function () {
     return {
         ...window.workerGroupSelection(),
+        datasetCheck: null,
+        datasetCheckError: '',
+        checkingDatasets: false,
+        datasetCheckVersion: 0,
+        invalidateDatasetCheck() {
+            this.datasetCheckVersion++;
+            this.datasetCheck = null;
+            this.datasetCheckError = '';
+        },
+        async testDatasets() {
+            if (this.checkingDatasets || !this.selected.length) return;
+            this.invalidateDatasetCheck();
+            const version = this.datasetCheckVersion;
+            const environment = this.$store.trainer.activeEnvironment || 'default';
+            this.checkingDatasets = true;
+            try {
+                const response = await ApiClient.fetch('/api/datasets/worker-preflight', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({environment, worker_ids: this.selected}),
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not check worker datasets.');
+                }
+                if (!this.disposed && version === this.datasetCheckVersion) this.datasetCheck = result;
+            } catch (error) {
+                if (!this.disposed && version === this.datasetCheckVersion) this.datasetCheckError = error.message;
+            } finally {
+                this.checkingDatasets = false;
+            }
+        },
         check: null,
         checking: false,
         checkTimer: null,
@@ -122,6 +155,7 @@ window.hardwareWorkerGroup = function () {
             }
         },
         async refresh() {
+            this.invalidateDatasetCheck();
             const environment = this.$store.trainer.activeEnvironment || 'default';
             const group = await this.loadWorkers(environment, true);
             if (!group) return;
@@ -130,8 +164,8 @@ window.hardwareWorkerGroup = function () {
             this.selected = [...(currentDraft?.ids ?? group.default_worker_ids)];
             this.allowMixedGpuModels = currentDraft?.allowMixedGpuModels ?? group.allow_mixed_gpu_models ?? false;
         },
-        requireMultinode: true,
         setSelection(ids) {
+            this.invalidateDatasetCheck();
             this.selected = ids;
             const trainer = this.$store.trainer;
             trainer.workerGroupDraft = {environment: trainer.activeEnvironment || 'default', ids: [...ids], allowMixedGpuModels: this.allowMixedGpuModels};

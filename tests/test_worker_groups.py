@@ -25,3 +25,22 @@ class WorkerGroupTests(unittest.TestCase):
         workers[0].gpu_info["accelerator"] = "mps"
         with self.assertRaisesRegex(ValueError, "multi-node CUDA"):
             resolve_worker_group(ids, workers, allow_mixed_gpu_models=True)
+
+    def test_configured_rendezvous_address_qualifies_worker_for_group(self):
+        workers = [
+            Worker(
+                worker_id=name,
+                name=name,
+                worker_type=WorkerType.PERSISTENT,
+                status=WorkerStatus.IDLE,
+                token_hash="",
+                user_id=1,
+                gpu_info={"name": "H200", "count": 2, "accelerator": "cuda"},
+                distributed_address_override=f"{name}.example",
+            )
+            for name in ("lead", "member")
+        ]
+        self.assertEqual(resolve_worker_group(["lead", "member"], workers), workers)
+        workers[0].distributed_address_override = None
+        with self.assertRaisesRegex(ValueError, "multi-node CUDA"):
+            resolve_worker_group(["lead", "member"], workers)

@@ -175,6 +175,40 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_list_refresh", scenario)
 
+    def test_drain_and_resume_across_heartbeat(self):
+        workers_url = f"{self.base_url}/api/admin/workers"
+        response = requests.post(workers_url, json={"name": "Scheduling GPU"}, timeout=10)
+        response.raise_for_status()
+        worker = response.json()
+        self.addCleanup(requests.delete, f"{workers_url}/{worker['worker_id']}", timeout=10)
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+
+            def button(label):
+                locator = (By.CSS_SELECTOR, f'#workers-tab-content [aria-label="{label} Scheduling GPU"]')
+                element = wait.until(EC.element_to_be_clickable(locator))
+                self.dismiss_onboarding(driver)
+                wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+                return element
+
+            button("Drain").click()
+            wait.until(EC.alert_is_present()).accept()
+            button("Resume scheduling on")
+            requests.post(
+                f"{self.base_url}/api/workers/heartbeat",
+                headers={"X-Worker-Token": worker["token"]},
+                json={"worker_id": worker["worker_id"], "status": "idle"},
+                timeout=5,
+            ).raise_for_status()
+            driver.refresh()
+            button("Resume scheduling on").click()
+            wait.until(EC.alert_is_present()).accept()
+            button("Drain")
+
+        self.for_each_browser("worker_drain_resume", scenario)
+
     def test_change_and_clear_rendezvous_address(self):
         name = "Rendezvous test worker"
         reported = "agent.internal"
@@ -1598,6 +1632,141 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
 
         self.for_each_browser("hardware_worker_defaults", scenario)
+
+    def test_hardware_dataset_preflight_checks_selected_ranks_and_saved_bundle(self):
+        from contextlib import ExitStack
+
+        from simpletuner.worker_dataset_preflight import Check
+
+        self.with_sample_environment()
+        bundle = [{"id": "photos", "type": "local", "instance_data_dir": "/worker/datasets/photos"}]
+        (self.config_dir / "test-config" / "multidatabackend.json").write_text(json.dumps(bundle), encoding="utf-8")
+
+        def scenario(driver, browser):
+            wait = WebDriverWait(driver, 20)
+            hosts = [f"dataset-preflight-{browser}-{rank}" for rank in range(2)]
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+                wait.until(
+                    lambda d: (self.dismiss_onboarding(d) or True)
+                    and element.is_enabled()
+                    and d.execute_script(
+                        "const r=arguments[0].getBoundingClientRect(); "
+                        "return arguments[0].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));",
+                        element,
+                    )
+                )
+                element.click()
+
+            with ExitStack() as context:
+                streams = []
+                for rank, host in enumerate(hosts):
+                    self.register_job(
+                        host, host, "H100", gpu_info={"count": 1, "accelerator": "cuda", "distributed_address": host}
+                    )
+                    response = context.enter_context(
+                        requests.get(
+                            f"{self.base_url}/api/workers/stream",
+                            params={"worker_id": f"worker-{host}", "dataset_preflight": rank == 1},
+                            headers={"X-Worker-Token": host + "-token"},
+                            stream=True,
+                            timeout=20,
+                        )
+                    )
+                    response.raise_for_status()
+                    streams.append(response)
+
+                driver.get(f"{self.base_url}/web/trainer#hardware")
+                self.dismiss_onboarding(driver)
+                dismiss = (By.CSS_SELECTOR, "#hardware-tab-content .hero-dismiss-btn")
+                panel_visible = EC.visibility_of_element_located((By.CSS_SELECTOR, "[aria-label='Multi-node setup']"))
+                wait.until(EC.any_of(panel_visible, EC.element_to_be_clickable(dismiss)))
+                if not panel_visible(driver):
+                    click(driver.find_element(*dismiss))
+                panel = wait.until(panel_visible)
+                button = panel.find_element(By.XPATH, ".//button[normalize-space()='Test datasets']")
+                self.assertFalse(button.is_enabled())
+
+                for host in hosts:
+                    box = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"input[value='worker-{host}']")))
+                    click(box)
+                # Record the outgoing call while allowing the real HTTP request to run.
+                driver.execute_script(
+                    """
+                    window.datasetPreflightRequests = [];
+                    const original = ApiClient.fetch;
+                    ApiClient.fetch = function (path, options) {
+                        if (path === '/api/datasets/worker-preflight') {
+                            window.datasetPreflightRequests.push(JSON.parse(options.body));
+                        }
+                        return original.apply(this, arguments);
+                    };
+                    """
+                )
+                click(button)
+                request = wait.until(lambda d: d.execute_script("return window.datasetPreflightRequests[0] || null"))
+                self.assertEqual(request, {"environment": "test-config", "worker_ids": [f"worker-{host}" for host in hosts]})
+                lines = streams[1].iter_lines(chunk_size=1)
+                event = json.loads(next(line[6:] for line in lines if line.startswith(b"data: ")))
+                self.assertEqual(event["type"], "dataset_preflight")
+                self.assertEqual(event["dataloader"], bundle)
+                reply = requests.post(
+                    f"{self.base_url}/api/workers/dataset-preflight-result",
+                    headers={"X-Worker-Token": hosts[1] + "-token"},
+                    json={
+                        "request_id": event["request_id"],
+                        "result": {
+                            "source": "managed",
+                            "datasets": [
+                                {
+                                    "id": "photos",
+                                    "backend": "local",
+                                    "input": Check.ACCESSIBLE.value,
+                                    "caches": [{"key": "cache_dir_vae", "check": Check.CACHE_ACCESSIBLE.value}],
+                                },
+                            ],
+                        },
+                    },
+                    timeout=5,
+                )
+                self.assertEqual(reply.status_code, 200, reply.text)
+                results = (By.CSS_SELECTOR, "[aria-label='Dataset preflight results']")
+                wait.until(EC.text_to_be_present_in_element(results, "cache_dir_vae · ok"))
+                text = driver.find_element(*results).text
+                self.assertIn(f"Rank 0 · {hosts[0]} · unavailable", text)
+                self.assertIn("Update the worker agent", text)
+                self.assertIn(f"Rank 1 · {hosts[1]} · ok", text)
+                self.assertIn("photos (local)", text)
+
+                # A phone-sized panel must leave every action label visible on both ranks.
+                driver.execute_script("arguments[0].style.maxWidth = '350px'", panel)
+                buttons = panel.find_elements(By.CSS_SELECTOR, "ol[aria-label='Machine ranks'] button")
+                self.assertEqual([b.text for b in buttons], ["Move up", "Move down", "Remove"] * 2)
+                for action in buttons:
+                    self.assertTrue(
+                        driver.execute_script(
+                            """
+                        const [button, panel] = arguments;
+                        const range = document.createRange();
+                        range.selectNodeContents(button);
+                        const text = range.getBoundingClientRect();
+                        const box = button.getBoundingClientRect();
+                        const parent = panel.getBoundingClientRect();
+                        return parent.left <= box.left && box.right <= parent.right + 1 &&
+                               box.left <= text.left && text.right <= box.right + 1;
+                        """,
+                            action,
+                            panel,
+                        ),
+                        action.text,
+                    )
+                remove = panel.find_element(By.XPATH, ".//ol/li[1]//button[normalize-space()='Remove']")
+                click(remove)
+                self.assertTrue(button.is_enabled())
+                wait.until_not(EC.text_to_be_present_in_element(results, "Rank 1"))
+
+        self.for_each_browser("hardware_dataset_preflight", scenario)
 
     def test_hardware_group_check_displays_both_worker_results(self):
         from contextlib import ExitStack

@@ -55,6 +55,10 @@ def create_parser() -> argparse.ArgumentParser:
     # --- configure command ---
     _add_configure_parser(subparsers)
 
+    from .worker import add_workers_parser
+
+    add_workers_parser(subparsers)
+
     # --- server command ---
     _add_server_parser(subparsers)
 
@@ -390,6 +394,19 @@ def _add_jobs_parser(subparsers):
         description="Submit a training configuration to the local queue.",
     )
     submit_parser.add_argument("config", help="Configuration name to run")
+    submit_parser.add_argument(
+        "--allow-mixed-gpu-models",
+        action="store_true",
+        default=None,
+        help="Allow different CUDA GPU models in the selected worker group.",
+    )
+    submit_parser.add_argument(
+        "--worker",
+        action="append",
+        dest="worker_ids",
+        metavar="ID",
+        help="Use this worker for this run. Repeat in machine-rank order.",
+    )
     submit_parser.add_argument(
         "--dry-run",
         "-n",

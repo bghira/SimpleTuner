@@ -30,6 +30,7 @@ async def cancel_worker_jobs_for_shutdown() -> None:
     from ..routes.workers import is_worker_connected, push_group_commands
     from .cloud.storage.job_repository import get_job_repository
     from .kubeflow_job_service import get_kubeflow_job_service
+    from .worker_groups import worker_processes_per_node
 
     repo = get_job_repository()
     jobs = await repo.list_active_training_jobs()
@@ -342,23 +343,29 @@ class WorkerManager:
             **({"group_check": True} if metadata.get("group_check") else {}),
         }
 
-    async def _dispatch_group(self, job):
-        from ..routes.workers import is_worker_connected, push_group_commands
-
-        ids = job.metadata["target_worker_ids"]
+    async def _resolve_selected_workers(self, job, ids):
         from .cloud.auth.user_store import UserStore
         from .worker_groups import launch_inventory, resolve_worker_group
 
         user = await UserStore().get_user(job.user_id)
         inventory = await launch_inventory(user, include_offline=True, repository=self.worker_repository)
         try:
-            workers = resolve_worker_group(
+            return resolve_worker_group(
                 ids, inventory, allow_mixed_gpu_models=job.metadata.get("allow_mixed_gpu_models") is True
             )
         except ValueError as exc:
             await self.job_store.update_job(
                 job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
             )
+            return []
+
+    async def _dispatch_group(self, job):
+        from ..routes.workers import is_worker_connected, push_group_commands
+        from .worker_groups import worker_processes_per_node
+
+        ids = job.metadata["target_worker_ids"]
+        workers = await self._resolve_selected_workers(job, ids)
+        if not workers:
             return
         check = job.metadata.get("group_check")
         if check and not all(w.gpu_info.get("nccl_group_check") for w in workers):
@@ -394,7 +401,7 @@ class WorkerManager:
                 return
             topology = {
                 "nnodes": len(ids),
-                "nproc_per_node": min(w.multinode_gpus for w in workers),
+                "nproc_per_node": worker_processes_per_node(workers),
                 "master_addr": workers[0].distributed_address,
                 "master_port": event["config"].get("main_process_port") or 29500,
             }
@@ -432,15 +439,11 @@ class WorkerManager:
         if worker_id := metadata.get("target_worker_id"):
             from ..models.worker import WorkerStatus
 
-            worker = await self.worker_repository.get_worker(worker_id)
-            if (
-                worker
-                and worker.worker_type != WorkerType.PEER
-                and worker.status == WorkerStatus.IDLE
-                and not worker.current_job_id
-                and not worker.is_job_bound
-            ):
-                return worker
+            workers = await self._resolve_selected_workers(job, [worker_id])
+            if workers:
+                (worker,) = workers
+                if worker.scheduling_status == WorkerStatus.IDLE and not worker.current_job_id:
+                    return worker
             return None
 
         from simpletuner.helpers.data_backend.hub_credentials import config_names
@@ -522,27 +525,35 @@ class WorkerManager:
         # Update job with worker assignment in metadata for status check validation
         updated_metadata = dict(job.metadata or {})
         updated_metadata["worker_id"] = worker.worker_id
-        claimed = await self.job_store.update_job(
-            job.job_id,
-            {
-                "status": "running",
-                "started_at": datetime.now(timezone.utc).isoformat(),
-                "metadata": updated_metadata,
-            },
-            expected_status=job.status,
-        )
+        if not preserve_binding and not await self.worker_repository.reserve_group([worker.worker_id], job.job_id):
+            return False
+        claimed = False
+        try:
+            claimed = await self.job_store.update_job(
+                job.job_id,
+                {
+                    "status": "running",
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                    "metadata": updated_metadata,
+                },
+                expected_status=job.status,
+            )
+        finally:
+            if not claimed and not preserve_binding:
+                await self.worker_repository.update_worker(
+                    worker.worker_id, {"status": WorkerStatus.IDLE, "current_job_id": None}, expected_job_id=job.job_id
+                )
 
         if not claimed:
             return False
 
-        assigned_worker = await self.worker_repository.update_worker(
-            worker.worker_id,
-            {
-                "status": WorkerStatus.BUSY,
-                "current_job_id": job.job_id,
-            },
-        )
-
+        assigned_worker = worker
+        if preserve_binding:
+            assigned_worker = await self.worker_repository.update_worker(
+                worker.worker_id,
+                {"status": WorkerStatus.BUSY, "current_job_id": job.job_id},
+                expected_job_id=worker.current_job_id,
+            )
         success = assigned_worker is not None and await push_to_worker(worker.worker_id, event)
 
         if success:
@@ -556,6 +567,7 @@ class WorkerManager:
                 "status": WorkerStatus.CONNECTING if preserve_binding else WorkerStatus.IDLE,
                 "current_job_id": worker.current_job_id if preserve_binding else None,
             },
+            expected_job_id=job.job_id,
         )
 
         # Bound jobs remain attached to their provisioned Worker so only the
@@ -582,12 +594,12 @@ class WorkerManager:
         workers = await self.worker_repository.list_workers()
 
         for worker in workers:
-            if worker.status in (WorkerStatus.IDLE, WorkerStatus.BUSY):
+            if not worker.is_job_bound and worker.status in (WorkerStatus.IDLE, WorkerStatus.BUSY):
                 if worker.current_job_id:
                     assigned = await self.job_store.get_job(worker.current_job_id)
                     if (
                         assigned
-                        and not assigned.is_terminal
+                        and assigned.status in {"running", "starting", "training"}
                         and (
                             worker.worker_id == (assigned.metadata or {}).get("worker_id")
                             or worker.worker_id in ((assigned.metadata or {}).get("worker_ids") or [])
@@ -600,7 +612,8 @@ class WorkerManager:
                         continue
                 await self.worker_repository.update_worker(
                     worker.worker_id,
-                    {"status": WorkerStatus.OFFLINE},
+                    {"status": WorkerStatus.OFFLINE, "current_job_id": None},
+                    expected_job_id=worker.current_job_id,
                 )
 
         try:

@@ -61,6 +61,7 @@ from simpletuner.helpers.configuration.template_vars import resolve_dataset_conf
 from simpletuner.helpers.data_backend.aws import S3DataBackend
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.bucket_report import BucketReport
+from simpletuner.helpers.data_backend.cache_paths import cache_only_directory, default_vae_cache_dir
 from simpletuner.helpers.data_backend.caption_dataset import CaptionDataset
 from simpletuner.helpers.data_backend.caption_sampler import CaptionSampler
 from simpletuner.helpers.data_backend.csv_url_list import CSVDataBackend
@@ -194,14 +195,6 @@ def configure_model_data_signals(model, data_backend_config: List[Dict[str, Any]
         has_grounding=has_grounding,
         has_conditioning=has_conditioning,
     )
-
-
-def default_vae_cache_dir(args, dataset_id, dataset_type):
-    """Keep each dataset's default latent store in its own media namespace."""
-    output_dir = _get_arg_value(args, "output_dir") or os.path.join(os.getcwd(), ".simpletuner_output")
-    model_family = _get_arg_value(args, "model_family") or "unknown_model"
-    media = ("audio",) if ensure_dataset_type(dataset_type) is DatasetType.AUDIO else ()
-    return os.path.join(str(output_dir), "cache", *media, "vae", model_family, dataset_id)
 
 
 def _is_primary_training_backend(backend: Dict[str, Any]) -> bool:
@@ -1152,7 +1145,7 @@ def build_text_embed_store(backend, args, accelerator):
     if kind not in {"local", "memory", "aws"}:
         raise ValueError(f"Unknown data backend type: {kind}")
     store = create_backend_builder(kind, accelerator, args).build(config)
-    directory = backend.get("cache_dir", args.cache_dir_text)
+    directory = cache_only_directory(backend, args, DatasetType.TEXT_EMBEDS)
     if kind == "memory":
         directory = store.mount_path
     elif kind == "aws":
@@ -2226,7 +2219,7 @@ class FactoryRegistry:
             store, directory = build_text_embed_store(backend, self.args, self.accelerator)
             init_backend.update(data_backend=store, cache_dir=directory)
             if backend["type"] in {"local", "memory"}:
-                text_embed_cache_dir_paths.append(backend.get("cache_dir", self.args.cache_dir_text))
+                text_embed_cache_dir_paths.append(cache_only_directory(backend, self.args, DatasetType.TEXT_EMBEDS))
 
             preserve_data_backend_cache = backend.get("preserve_data_backend_cache", False)
             if not preserve_data_backend_cache and self.accelerator.is_local_main_process:
@@ -2411,7 +2404,7 @@ class FactoryRegistry:
             init_backend["cache_dir"] = (
                 init_backend["data_backend"].mount_path
                 if backend["type"] == "memory"
-                else backend.get("cache_dir", self.args.cache_dir_vae)
+                else cache_only_directory(backend, self.args, DatasetType.IMAGE_EMBEDS)
             )
             if backend.get("vae_cache_clear_each_epoch", False):
                 init_backend["clear_cache_each_epoch"] = True
@@ -2461,7 +2454,7 @@ class FactoryRegistry:
             else:
                 raise ValueError(f"Unknown data backend type: {backend['type']}")
 
-            init_backend["cache_dir"] = backend.get("cache_dir", self.args.cache_dir_vae)
+            init_backend["cache_dir"] = cache_only_directory(backend, self.args, DatasetType.CONDITIONING_IMAGE_EMBEDS)
             preserve_data_backend_cache = backend.get("preserve_data_backend_cache", False)
             if not preserve_data_backend_cache and self.accelerator.is_local_main_process:
                 StateTracker.delete_cache_files(
@@ -2497,10 +2490,7 @@ class FactoryRegistry:
             builder = create_backend_builder(backend["type"], self.accelerator, self.args)
             init_backend["data_backend"] = builder.build(config)
 
-            cache_dir = backend.get("cache_dir")
-            if not cache_dir:
-                base_cache = getattr(self.args, "cache_dir", os.path.join(os.getcwd(), "cache"))
-                cache_dir = os.path.join(base_cache, "distillation", init_backend["id"])
+            cache_dir = cache_only_directory(backend, self.args, DatasetType.DISTILLATION_CACHE)
             init_backend["cache_dir"] = cache_dir
             init_backend["distillation_type"] = backend.get(
                 "distillation_type", init_backend["config"].get("distillation_type", "generic")
@@ -2582,7 +2572,7 @@ class FactoryRegistry:
             self.configure_text_embed_backends(data_backend_config)
         vae_cache_dir_paths = []
         text_embed_cache_dir_paths = [
-            backend.get("cache_dir", self.args.cache_dir_text)
+            cache_only_directory(backend, self.args, DatasetType.TEXT_EMBEDS)
             for backend in data_backend_config
             if _backend_dataset_type(backend) is DatasetType.TEXT_EMBEDS
         ]

@@ -227,6 +227,12 @@ The scheduler matches jobs to workers based on:
 
 To reuse a group, open **Hardware** for the environment. Dismiss the introduction if it is shown, then use **Multi-node setup**. Check the hosts, use **Move up** or **Move down** to set their ranks, review the dataset and shared output paths, then click **Save**. **Run** uses the saved hosts. **Change workers for this run** overrides them once. A busy group queues together. An unavailable rank must be reconnected or replaced. Local copies retain the group, while portable exports omit the worker IDs.
 
+To check datasets before training, select one or more workers in **Hardware → Multi-node setup** and click **Test datasets**. The check uses the saved environment configuration and tests each host in the displayed rank order. Save dataset edits before testing. The **Datasets → Test connection** button checks the dataset from the orchestrator.
+
+You can also run `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Add `--format json` for scripts. An unsuccessful or unavailable host result produces a nonzero exit status. The worker uses the managed dataset snapshot when present and reads its own dataset config otherwise. Checks cover source access and local cache permissions, including the nearest existing parent for a new cache directory. Remote cache write access may be unavailable to a read-only check. The probe does not start training or create local cache directories.
+
+Checks use the trainer’s dataset placeholders and default cache directories. For a distributed launch, each worker checks the paths for all its local GPU ranks. A group without a distributed launch topology can still check ordinary paths. Paths that need a distributed rank are reported as unavailable.
+
 With the selected workers idle, **Test group** runs a short NCCL all-reduce across the GPUs in the selection. The result lists each host by machine rank. The test uses the displayed rendezvous address and port and does not load a model.
 
 In **Run**, select hosts in machine-rank order. The first checked host is rank 0. The job waits until every selected host is idle. Each host uses as many GPUs as the smallest host in the group. Training Progress lists the workers together in rank order.
@@ -324,7 +330,22 @@ Request a drain for this worker.
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-The orchestrator records `DRAINING` and sends a `drain` event if the worker is connected. The current worker agent ignores this event and continues its current job. A later heartbeat can restore `BUSY` or `IDLE`. Once idle again, the worker can receive new jobs.
+Drain lets the current job finish and prevents new single-worker and group assignments. Scheduling stays paused across heartbeats, reconnects and orchestrator restarts. Use **Resume scheduling** in GPU Workers, or run the commands below. Resuming makes the host eligible when it is connected and idle.
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+Use the worker IDs from the inventory. The order on the command line sets the machine ranks. A one-run selection leaves the environment’s saved group intact.
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
 
 ### Rotate Token
 
@@ -434,6 +455,7 @@ See [Audit Guide](AUDIT.md) for log access.
 | `/api/admin/workers/{id}` | PATCH | Set `gpu_ids` or `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | Remove worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain worker |
+| `/api/admin/workers/{id}/resume` | POST | Resume worker scheduling |
 | `/api/admin/workers/{id}/token` | POST | Rotate token |
 
 ## See Also

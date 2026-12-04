@@ -227,6 +227,12 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 環境ごとにグループを保存するには、**Hardware** を開きます。案内が表示されたら閉じ、**Multi-node setup** でホストを選び、**Move up** と **Move down** でランクを指定します。データと共有出力のパスを確認して **Save** を押します。**Run** は保存済みのホストを使います。**Change workers for this run** で今回だけ変更できます。使用中のホストがあればグループ全体が待機します。利用できないホストは再接続するか置き換えてください。環境のローカルコピーにはグループが引き継がれ、エクスポートにはワーカー ID は含まれません。
 
+事前にデータセットへのアクセスを確認するには、**Hardware → Multi-node setup** で1台以上のワーカーを選び、**Test datasets** をクリックします。保存済みの環境設定を使い、画面に表示されたランク順に各ホストをチェックします。データセットへの変更はテスト前に保存してください。**Datasets → Test connection** はオーケストレーターから接続を確認します。
+
+CLI でも `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]` を実行できます。スクリプト向けには `--format json` を付けます。失敗したホストや利用できないホストがある場合、終了コードは 0 以外になります。ワーカーは管理されたデータセット設定があればそのスナップショットを使い、それ以外はワーカー上のデータセット設定を読み込みます。データソースへのアクセスとローカルキャッシュの権限を確認します。キャッシュがまだなければ、最も近い既存の親ディレクトリを調べます。リモートキャッシュの書き込み権限は、読み取り専用のテストでは確認できないことがあります。このテストで学習が開始されたり、ローカルのキャッシュディレクトリが作成されたりすることはありません。
+
+チェックにはトレーナーと同じデータセットのプレースホルダーと既定のキャッシュディレクトリが使われます。分散実行時は各ワーカーが自身の全 GPU ランクのパスを確認します。分散実行のトポロジーが決まらない場合も通常のパスを確認でき、分散ランクを必要とするパスには「unavailable」と表示されます。
+
 全ホストが空いているときに **Test group** を押すと、選択した GPU 間で NCCL の全リデュースを実行し、ホストごとの結果をランク順に表示します。表示されているアドレスとポートを使い、モデルは読み込みません。
 
 **Run** でホストをマシンランクの順に選択します。最初のホストがランク 0 になります。すべてのホストが空くとジョブが開始されます。各ホストで使用する GPU 数は、グループ内で最も少ないホストに合わせます。Training Progress には同じジョブのワーカーがランク順に表示されます。
@@ -324,7 +330,22 @@ curl -s http://localhost:8001/api/admin/workers | jq
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-オーケストレーターは状態を `DRAINING` に更新し、ワーカーが接続中であれば `drain` イベントを送信します。現在のワーカーエージェントはこのイベントを無視し、実行中のジョブを続行します。その後のハートビートで状態が `BUSY` または `IDLE` に戻る場合があります。`IDLE` に戻ると新しいジョブを受信できます。
+ドレイン中は実行中のジョブが完了するまで待ち、新規の単独・グループ割り当てを停止します。ハートビート、再接続、オーケストレーターの再起動後も停止状態を保持します。GPU Workers の **Resume scheduling** または以下のコマンドで再開します。接続中でアイドル状態のホストが割り当て対象に戻ります。
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+一覧に表示されたワーカー ID を使用します。コマンドの指定順がマシンランクになります。この選択は今回の実行だけに適用され、環境に保存したグループは保持されます。
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
 
 ### トークンのローテーション
 
@@ -434,6 +455,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/admin/workers/{id}` | PATCH | `gpu_ids` または `distributed_address_override` を設定 |
 | `/api/admin/workers/{id}` | DELETE | ワーカー削除 |
 | `/api/admin/workers/{id}/drain` | POST | ワーカーをドレイン |
+| `/api/admin/workers/{id}/resume` | POST | ワーカーへのジョブ割り当てを再開 |
 | `/api/admin/workers/{id}/token` | POST | トークンローテーション |
 
 ## 関連資料

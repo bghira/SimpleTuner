@@ -227,6 +227,12 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 打开环境的 **Hardware** 标签页。如果显示介绍，请先关闭，然后在 **Multi-node setup** 中勾选主机，用 **Move up** 和 **Move down** 调整排名，确认数据路径及共享输出目录后点击 **Save**。**Run** 将使用保存的主机。**Change workers for this run** 仅更改本次运行的主机。若有主机忙碌，整组任务会排队；不可用的主机需要重新连接或替换。本地复制环境时会保留该组，导出的配置会省略工作节点 ID。
 
+训练前，可在 **Hardware → Multi-node setup** 中选中一个或多个工作节点，然后点击 **Test datasets**。检查会使用环境中已保存的数据集配置，按界面中的排名顺序检查各主机。如有数据集编辑，请先保存。**Datasets → Test connection** 则从协调服务器检查连接。
+
+也可以运行 `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`。用于脚本时可添加 `--format json`。任一主机检查失败或不可用时，命令会返回非零退出码。存在托管数据集快照时，工作节点使用该快照，否则读取节点自身的数据集配置。检查内容包括数据源访问及本地缓存权限，并会检查新缓存路径最近的现有父目录。只读检查可能无法确认远程缓存的写入权限。检查不会启动训练或创建本地缓存目录。
+
+检查使用与训练器相同的数据集占位符和默认缓存目录。分布式运行时，每个工作节点都会检查其所有本地 GPU 进程对应的路径。即使所选节点无法组成分布式拓扑，也可以检查普通路径；需要分布式进程编号的路径将显示为不可用。
+
 当所有选中的节点均空闲时，点击 **Test group**，即可使用显示的地址和端口在所选 GPU 上执行 NCCL 全归约，并按节点排名查看结果。测试无需加载模型。
 
 在 **Run** 中按机器排名顺序选择主机。第一个勾选的主机为 rank 0。所有选中的主机都空闲后，任务才会启动。每台主机使用的 GPU 数量与组内 GPU 最少的主机相同。Training Progress 按排名顺序显示同一任务的所有节点。
@@ -324,7 +330,22 @@ curl -s http://localhost:8001/api/admin/workers | jq
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-编排器将状态设为 `DRAINING`。如果 Worker 已连接，编排器还会发送 `drain` 事件。当前版本的 Worker 代理会忽略该事件并继续执行当前任务。后续心跳可能会将状态恢复为 `BUSY` 或 `IDLE`。恢复为空闲状态后，Worker 可以接收新任务。
+排空时会让当前作业运行完毕，并暂停新的单机或多机任务分配。心跳、重新连接或重启编排器都不会解除暂停。在 GPU Workers 中选择 **Resume scheduling**，或运行以下命令。恢复后，已连接且空闲的主机可以接收新任务。
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+使用列表中的 Worker ID。命令行中的顺序决定机器排名。本次运行的选择不会修改环境中保存的分组。
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
 
 ### 轮换 Token
 
@@ -434,6 +455,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/admin/workers/{id}` | PATCH | 设置 `gpu_ids` 或 `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | 删除 Worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain Worker |
+| `/api/admin/workers/{id}/resume` | POST | 恢复向此工作节点分配任务 |
 | `/api/admin/workers/{id}/token` | POST | 轮换 Token |
 
 ## 另请参阅

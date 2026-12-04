@@ -180,10 +180,10 @@
                                     <i class="fas fa-cog" aria-hidden="true"></i>
                                 </button>
                                 <button class="btn btn-outline-warning"
-                                        @click="drainWorker(worker)"
-                                        :disabled="worker.status === 'offline' || worker.status === 'draining'"
-                                        title="Drain (finish job, then stop)">
-                                    <i class="fas fa-pause"></i>
+                                        x-show="canConfigureWorker(worker)" @click="drainWorker(worker)"
+                                        :title="worker.status === 'draining' ? 'Resume scheduling' : 'Drain worker'"
+                                        :aria-label="(worker.status === 'draining' ? 'Resume scheduling on ' : 'Drain ') + worker.name">
+                                    <i class="fas" :class="worker.status === 'draining' ? 'fa-play' : 'fa-pause'" aria-hidden="true"></i>
                                 </button>
                                 <button class="btn btn-outline-info"
                                         @click="rotateWorkerToken(worker)"

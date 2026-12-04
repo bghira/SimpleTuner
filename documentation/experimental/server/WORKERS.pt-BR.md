@@ -227,6 +227,12 @@ O scheduler faz matching de jobs para workers com base em:
 
 Para reutilizar um grupo, abra **Hardware** no ambiente. Feche a introdução se ela aparecer e use **Multi-node setup**. Selecione os hosts, ordene-os com **Move up** e **Move down**, confira os caminhos dos dados e da saída compartilhada e clique em **Save**. **Run** usa o grupo salvo. **Change workers for this run** altera a seleção apenas para essa execução. O grupo aguarda se houver hosts ocupados. Reconecte ou substitua hosts indisponíveis. Cópias locais mantêm o grupo e exportações omitem os identificadores.
 
+Para verificar os datasets antes do treinamento, selecione um ou mais workers em **Hardware → Multi-node setup** e clique em **Test datasets**. O teste usa a configuração salva do ambiente e verifica cada host na ordem exibida. Salve as alterações dos datasets antes de testar. O botão **Datasets → Test connection** verifica o dataset a partir do orquestrador.
+
+Também é possível executar `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Use `--format json` em scripts. Se algum host falhar ou estiver indisponível, o comando retorna um código diferente de zero. O worker usa a cópia gerenciada da configuração do dataset quando disponível e lê sua própria configuração nos demais casos. O teste verifica o acesso à origem e as permissões do cache local, incluindo a pasta pai existente mais próxima caso o cache ainda não exista. Testes de somente leitura podem deixar a escrita em caches remotos sem verificação. O teste não inicia o treinamento nem cria diretórios de cache local.
+
+As verificações usam os mesmos marcadores de caminho e diretórios de cache padrão do treinador. Em uma execução distribuída, cada worker verifica os caminhos de todos os seus ranks de GPU locais. Um grupo sem topologia de execução distribuída ainda pode verificar caminhos comuns. Caminhos que dependem de um rank distribuído aparecem como indisponíveis.
+
 Com todos os workers livres, **Test group** executa uma redução coletiva NCCL nas GPUs selecionadas e exibe o resultado por host e rank. O teste usa o endereço e a porta indicados sem carregar um modelo.
 
 Em **Run**, selecione os hosts na ordem dos ranks das máquinas. O primeiro recebe o rank 0. O trabalho aguarda até que todos estejam livres. Cada host usa a mesma quantidade de GPUs do host com menos GPUs no grupo. Training Progress lista os workers juntos em ordem de rank.
@@ -324,7 +330,22 @@ Solicite a drenagem deste worker.
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-O orquestrador registra `DRAINING` e envia um evento `drain` se o worker estiver conectado. O agente atual ignora esse evento e continua o job em andamento. Um heartbeat posterior pode restaurar o estado `BUSY` ou `IDLE`. Quando volta ao estado ocioso, o worker pode receber novos jobs.
+A drenagem permite que o trabalho atual termine e impede novas atribuições individuais ou em grupo. A pausa persiste após heartbeats, reconexões e reinicializações do orquestrador. Use **Resume scheduling** em GPU Workers ou os comandos abaixo. Ao retomar, o host pode receber trabalhos quando estiver conectado e ocioso.
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+Use os IDs do inventário. A ordem dos workers no comando define os ranks das máquinas. A seleção vale apenas para essa execução e preserva o grupo salvo no ambiente.
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
 
 ### Rotacionar token
 
@@ -434,6 +455,7 @@ Veja [Audit Guide](AUDIT.md) para acesso aos logs.
 | `/api/admin/workers/{id}` | PATCH | Configurar `gpu_ids` ou `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | Remover worker |
 | `/api/admin/workers/{id}/drain` | POST | Drenar worker |
+| `/api/admin/workers/{id}/resume` | POST | Retomar a atribuição de trabalhos ao worker |
 | `/api/admin/workers/{id}/token` | POST | Rotacionar token |
 
 ## Veja tambem

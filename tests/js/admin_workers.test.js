@@ -376,11 +376,11 @@ describe('adminWorkerMethods', () => {
 
             await context.drainWorker(mockWorker);
 
-            expect(confirm).toHaveBeenCalledWith('Drain worker worker-1? It will finish the current job and stop accepting new ones.');
+            expect(confirm).toHaveBeenCalledWith('Drain worker worker-1? It will finish its current job and wait until scheduling resumes.');
             expect(fetch).toHaveBeenCalledWith('/api/admin/workers/123/drain', {
                 method: 'POST',
             });
-            expect(window.showToast).toHaveBeenCalledWith('Worker draining initiated', 'success');
+            expect(window.showToast).toHaveBeenCalledWith('Worker drained', 'success');
             expect(context.loadWorkers).toHaveBeenCalled();
         });
 
@@ -411,7 +411,7 @@ describe('adminWorkerMethods', () => {
 
             await context.drainWorker(mockWorker);
 
-            expect(window.showToast).toHaveBeenCalledWith('Failed to drain worker', 'error');
+            expect(window.showToast).toHaveBeenCalledWith('Unable to drain worker', 'error');
         });
 
         test('handles network error', async () => {
@@ -419,7 +419,7 @@ describe('adminWorkerMethods', () => {
 
             await context.drainWorker(mockWorker);
 
-            expect(window.showToast).toHaveBeenCalledWith('Failed to drain worker', 'error');
+            expect(window.showToast).toHaveBeenCalledWith('Network error', 'error');
         });
     });
 

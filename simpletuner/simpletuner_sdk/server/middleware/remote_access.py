@@ -33,6 +33,7 @@ class RemoteAccessGate:
                             "/api/workers/heartbeat",
                             "/api/workers/latency-result",
                             "/api/workers/throughput-result",
+                            "/api/workers/dataset-preflight-result",
                         }
                         or re.fullmatch(r"/api/workers/job/[^/]+/(status|validation|datasets)", path)
                     )

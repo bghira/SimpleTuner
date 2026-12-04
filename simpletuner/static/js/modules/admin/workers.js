@@ -202,24 +202,21 @@ window.adminWorkerMethods = {
     },
 
     async drainWorker(worker) {
-        if (!confirm(`Drain worker ${worker.name}? It will finish the current job and stop accepting new ones.`)) {
-            return;
-        }
-
+        const resume = worker.status === 'draining';
+        const action = resume ? 'resume' : 'drain';
+        const question = resume ? `Return ${worker.name} to scheduling?` :
+            `Drain worker ${worker.name}? It will finish its current job and wait until scheduling resumes.`;
+        if (!confirm(question)) return;
         try {
-            const response = await fetch(`/api/admin/workers/${worker.worker_id}/drain`, {
-                method: 'POST',
-            });
-            if (response.ok) {
-                if (window.showToast) window.showToast('Worker draining initiated', 'success');
-                await this.loadWorkers();
-            } else {
+            const response = await fetch(`/api/admin/workers/${worker.worker_id}/${action}`, {method: 'POST'});
+            if (!response.ok) {
                 const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to drain worker', 'error');
+                throw new Error(data.detail || `Unable to ${action} worker`);
             }
+            await this.loadWorkers();
+            window.showToast?.(resume ? 'Worker scheduling resumed' : 'Worker drained', 'success');
         } catch (error) {
-            console.error('Failed to drain worker:', error);
-            if (window.showToast) window.showToast('Failed to drain worker', 'error');
+            window.showToast?.(error.message, 'error');
         }
     },
 

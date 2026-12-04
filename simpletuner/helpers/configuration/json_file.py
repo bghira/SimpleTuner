@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from simpletuner.helpers.configuration.cli_utils import mapping_to_cli_args
@@ -114,7 +115,7 @@ def _resolve_example_path(value: str) -> str:
     return value
 
 
-def normalize_args(args_dict: dict[str, object]) -> list[str]:
+def normalize_args(args_dict: dict[str, object], *, environment: Mapping[str, str] | None = None) -> list[str]:
     """Backward-compatible helper returning CLI args for the given mapping."""
 
     def _transform(key: str, value: object) -> object:
@@ -122,4 +123,15 @@ def normalize_args(args_dict: dict[str, object]) -> list[str]:
             return _resolve_example_path(value)
         return value
 
-    return mapping_to_cli_args(args_dict, transform=_transform)
+    return mapping_to_cli_args(args_dict, transform=_transform, environment=environment)
+
+
+def worker_dataloader_path(config: dict, *, environment: Mapping[str, str] | None = None) -> Path:
+    """Resolve a worker's unbundled dataloader using its training environment."""
+    prefix = "--data_backend_config="
+    for argument in reversed(normalize_args(config, environment=environment)):
+        if argument.startswith(prefix):
+            return Path(argument.removeprefix(prefix))
+    environment = config_environment()
+    config_dir = Path("config") / environment if environment and environment != "default" else Path("config")
+    return config_dir / "multidatabackend.json"

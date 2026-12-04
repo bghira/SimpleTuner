@@ -21,7 +21,7 @@ class WorkerStatus(str, Enum):
     IDLE = "idle"  # Ready to accept jobs
     BUSY = "busy"  # Currently running a job
     OFFLINE = "offline"  # Disconnected, may reconnect
-    DRAINING = "draining"  # Finishing job, then shutdown
+    DRAINING = "draining"  # Ineligible for new assignments
 
 
 @dataclass
@@ -50,6 +50,12 @@ class Worker:
     system_sample: Optional[Dict[str, Any]] = None
     distributed_address_override: str | None = None
     gpu_ids: list[int] | None = None
+
+    drain_requested: bool = False
+
+    @property
+    def scheduling_status(self) -> WorkerStatus:
+        return WorkerStatus.DRAINING if self.drain_requested else self.status
 
     def validate_gpu_ids(self, ids: list[int]) -> None:
         available = {device["index"] for device in self.gpu_info.get("devices", [])}
@@ -82,7 +88,7 @@ class Worker:
         if (
             info.get("accelerator") == "cuda"
             and info.get("name")
-            and info.get("distributed_address")
+            and self.distributed_address
             and isinstance(count, int)
             and count > 0
         ):
@@ -96,6 +102,7 @@ class Worker:
             "name": self.name,
             "worker_type": self.worker_type.value,
             "status": self.status.value,
+            "drain_requested": self.drain_requested,
             "user_id": self.user_id,
             "gpu_info": self.gpu_info,
             "gpu_ids": self.gpu_ids,
@@ -140,6 +147,7 @@ class Worker:
             name=data["name"],
             worker_type=WorkerType(data["worker_type"]),
             status=WorkerStatus(data["status"]),
+            drain_requested=data.get("drain_requested", False),
             token_hash=data["token_hash"],
             user_id=data["user_id"],
             gpu_info=data.get("gpu_info", {}),

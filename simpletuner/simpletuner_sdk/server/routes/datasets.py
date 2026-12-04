@@ -38,6 +38,10 @@ from simpletuner.simpletuner_sdk.server.services.dataset_upload_service import (
 )
 from simpletuner.simpletuner_sdk.server.services.dataset_viewer_service import DatasetViewerService
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
+from simpletuner.simpletuner_sdk.server.services.worker_dataset_preflight import (
+    DatasetPreflightRequest,
+    preflight_worker_datasets,
+)
 from simpletuner.simpletuner_sdk.server.services.worker_dataset_service import get_worker_dataset_config
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
 
@@ -263,6 +267,12 @@ def test_dataset_connection(request: DatasetConnectionRequest, _user: User = Dep
         if exc.backend:
             detail["backend"] = exc.backend
         raise HTTPException(status_code=exc.status_code, detail=detail)
+
+
+@router.post("/worker-preflight")
+async def test_worker_datasets(request: DatasetPreflightRequest, user: User = Depends(get_current_user)) -> dict:
+    """Test a saved environment's dataset access on selected workers."""
+    return await preflight_worker_datasets(request, user)
 
 
 async def _persist_plan(payload: DatasetPlanPayload) -> DatasetPlanResponse:

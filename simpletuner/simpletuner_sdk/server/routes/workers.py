@@ -33,6 +33,11 @@ from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
 from ..services.cloud.auth import User, get_optional_user
 from ..services.worker_credentials import generate_worker_token, hash_token
+from ..services.worker_dataset_preflight import (
+    DatasetPreflightReply,
+    accept_dataset_preflight_reply,
+    disconnect_dataset_preflight,
+)
 from ..services.worker_latency import LatencyRequest, LatencyResult, accept_latency_result, measure_worker_latency
 from ..services.worker_run_metrics import WORKER_RUN_METRICS
 from ..services.worker_throughput import ThroughputReply, ThroughputRequest, accept_reply, measure_throughput
@@ -44,9 +49,11 @@ admin_router = APIRouter(prefix="/api/admin/workers", tags=["admin-workers"])
 
 
 class WorkerStream(asyncio.Queue):
-    def __init__(self, worker_uptime_seconds: float | None, throughput_test: bool = False):
+
+    def __init__(self, worker_uptime_seconds: float | None, throughput_test: bool = False, dataset_preflight: bool = False):
         super().__init__()
         self.throughput_test = throughput_test
+        self.dataset_preflight = dataset_preflight
         self.opened_at = time.monotonic()
         self.worker_uptime_at_connect = worker_uptime_seconds
 
@@ -534,6 +541,7 @@ async def worker_stream(
     checkpoint_browsing: bool = False,
     worker_uptime_seconds: Annotated[FiniteFloat | None, Query(ge=0)] = None,
     throughput_test: bool = False,
+    dataset_preflight: bool = False,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -558,9 +566,10 @@ async def worker_stream(
     logger.info("Worker %s connected to SSE stream", worker_id)
 
     # Create queue for this worker
-    queue = WorkerStream(worker_uptime_seconds, throughput_test)
+    queue = WorkerStream(worker_uptime_seconds, throughput_test, dataset_preflight and worker.worker_type != WorkerType.PEER)
     previous = worker_streams.get(worker_id)
     if previous is not None:
+        disconnect_dataset_preflight(worker_id, previous)
         previous.put_nowait(None)
     worker_streams[worker_id] = queue
     if latency_test:
@@ -625,6 +634,7 @@ async def worker_stream(
                 manual_control_workers.discard(worker_id)
                 dataset_config_workers.discard(worker_id)
                 checkpoint_browsing_workers.discard(worker_id)
+            disconnect_dataset_preflight(worker_id, queue)
             logger.info("Worker %s disconnected from SSE stream", worker_id)
 
     return StreamingResponse(
@@ -794,7 +804,7 @@ async def worker_has_pending_jobs(worker_id: str, x_worker_token: str = Header(.
     worker = await validate_worker_token(x_worker_token)
     if worker.worker_id != worker_id:
         raise HTTPException(status_code=403, detail="Worker ID mismatch")
-    if worker.worker_type == WorkerType.PEER:
+    if worker.worker_type == WorkerType.PEER or worker.drain_requested:
         return {"has_jobs": False}
     jobs = await get_job_store().list_jobs(status="pending", provider="worker", limit=-1)
     return {
@@ -1070,7 +1080,7 @@ async def list_workers(
     status_enum = None
     if status_filter:
         try:
-            status_enum = WorkerStatus(status_filter.upper())
+            status_enum = WorkerStatus(status_filter.lower())
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1095,7 +1105,7 @@ async def list_workers(
                 worker_id=worker.worker_id,
                 name=worker.name,
                 worker_type=worker.worker_type.value,
-                status=worker.status.value,
+                status=worker.scheduling_status.value,
                 gpu_info=worker.gpu_info,
                 gpu_ids=worker.gpu_ids,
                 provider=worker.provider,
@@ -1218,6 +1228,15 @@ async def worker_throughput_test(body: ThroughputRequest, user: Optional[User] =
     if not user or not user.has_permission("admin.workers"):
         raise HTTPException(403, "Permission denied: admin.workers")
     return await measure_throughput(body)
+
+
+@router.post("/dataset-preflight-result")
+async def worker_dataset_preflight_result(
+    body: DatasetPreflightReply, x_worker_token: str = Header(..., alias="X-Worker-Token")
+):
+    worker = await validate_worker_token(x_worker_token)
+    accept_dataset_preflight_reply(worker.worker_id, body)
+    return {"success": True}
 
 
 @router.post("/throughput-result")
@@ -1413,75 +1432,44 @@ async def delete_worker(
 
 
 @admin_router.post("/{worker_id}/drain")
-async def drain_worker(
-    worker_id: str,
-    http_request: Request,
-    user: Optional[User] = Depends(get_optional_user),
-) -> Dict[str, Any]:
-    """Mark worker as draining (finish job, then offline).
+async def drain_worker(worker_id: str, http_request: Request, user: Optional[User] = Depends(get_optional_user)):
+    return await _set_drain(worker_id, True, http_request, user)
 
-    Args:
-        worker_id: The worker ID
-        http_request: The HTTP request
-        user: The authenticated user
 
-    Returns:
-        Success response
+@admin_router.post("/{worker_id}/resume")
+async def resume_worker(worker_id: str, http_request: Request, user: Optional[User] = Depends(get_optional_user)):
+    return await _set_drain(worker_id, False, http_request, user)
 
-    Raises:
-        HTTPException: 403 if user lacks permission, 404 if worker not found
-    """
+
+async def _set_drain(worker_id: str, requested: bool, request: Request, user: User | None):
+    from ..services.cloud.audit import AuditEventType, audit_log
+    from ..services.worker_manager import get_worker_manager
     from ..services.worker_repository import get_worker_repository
 
     if not user or not user.has_permission("admin.workers"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Permission denied: admin.workers",
-        )
-
-    client_ip = get_client_ip(http_request)
-    worker_repo = get_worker_repository()
-
-    # Get worker
-    worker = await worker_repo.get_worker(worker_id)
-    if not worker:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Worker not found: {worker_id}",
-        )
-
-    if worker.worker_type == WorkerType.PEER:
-        raise HTTPException(status_code=409, detail="Remove the peer to stop monitoring this node")
-
-    # Set status to draining
-    await worker_repo.update_worker(worker_id, {"status": WorkerStatus.DRAINING.value})
-
-    logger.info(
-        "Worker %s set to draining by user %s from IP %s",
-        worker_id,
-        user.username if user else "system",
-        client_ip,
-    )
-
-    # Emit audit event
-    from ..services.cloud.audit import AuditEventType, audit_log
-
+        raise HTTPException(403, "Permission denied: admin.workers")
+    repo = get_worker_repository()
+    worker = await repo.get_worker(worker_id)
+    if worker is None:
+        raise HTTPException(404, "Worker not found")
+    if worker.worker_type == WorkerType.PEER or worker.is_job_bound:
+        raise HTTPException(409, "This worker is bound to an existing job.")
+    updated = await repo.update_worker(worker_id, {"drain_requested": requested})
+    if updated is None:
+        raise HTTPException(404, "Worker not found")
     await audit_log(
         AuditEventType.CONFIG_CHANGED,
-        f"Worker '{worker_id}' set to draining",
-        actor_id=user.id if user else None,
-        actor_username=user.username if user else None,
-        actor_ip=client_ip,
+        f"Worker '{worker_id}' scheduling updated",
+        actor_id=user.id,
+        actor_username=user.username,
+        actor_ip=get_client_ip(request),
         target_type="worker",
         target_id=worker_id,
-        details={"name": worker.name},
+        details={"drain_requested": requested},
     )
-
-    # Push drain command to SSE stream if connected
-    if is_worker_connected(worker_id):
-        await push_to_worker(worker_id, {"type": "drain", "data": {}})
-
-    return {"success": True, "worker_id": worker_id, "status": "draining"}
+    if not requested and (manager := get_worker_manager()):
+        await manager.dispatch_pending_jobs()
+    return {"success": True, "worker_id": worker_id, "status": updated.scheduling_status.value}
 
 
 @admin_router.post("/{worker_id}/token", response_model=TokenRotationResponse)

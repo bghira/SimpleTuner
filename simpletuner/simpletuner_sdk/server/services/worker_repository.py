@@ -21,7 +21,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -58,7 +58,8 @@ class WorkerRepository(BaseSQLiteStore):
                     created_at TEXT NOT NULL,
                     system_sample TEXT,
                     distributed_address_override TEXT,
-                    gpu_ids TEXT
+                    gpu_ids TEXT,
+                    drain_requested INTEGER NOT NULL DEFAULT 0
                 )
             """
             )
@@ -125,6 +126,14 @@ class WorkerRepository(BaseSQLiteStore):
         if from_version < 5 <= to_version:
             cursor.execute("ALTER TABLE workers ADD COLUMN gpu_ids TEXT")
 
+        if from_version < 6 <= to_version:
+            cursor.execute("ALTER TABLE workers ADD COLUMN drain_requested INTEGER NOT NULL DEFAULT 0")
+            cursor.execute(
+                "UPDATE workers SET drain_requested = 1, "
+                "status = CASE WHEN current_job_id IS NULL THEN 'offline' ELSE 'busy' END "
+                "WHERE status = 'draining' AND COALESCE(provider, '') != 'kubeflow'"
+            )
+
     async def create_worker(self, worker: Worker) -> Worker:
         """Create a new worker.
 
@@ -148,8 +157,8 @@ class WorkerRepository(BaseSQLiteStore):
                     INSERT INTO workers (
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
-                        distributed_address_override, gpu_ids
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        distributed_address_override, gpu_ids, drain_requested
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -167,6 +176,7 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.created_at.isoformat(),
                         worker.distributed_address_override,
                         json.dumps(worker.gpu_ids) if worker.gpu_ids else None,
+                        worker.drain_requested,
                     ),
                 )
                 conn.commit()
@@ -261,7 +271,7 @@ class WorkerRepository(BaseSQLiteStore):
                     query += " AND user_id = ?"
                     params.append(user_id)
                 if status:
-                    query += " AND status = ?"
+                    query += " AND (CASE WHEN drain_requested THEN 'draining' ELSE status END) = ?"
                     params.append(status.value)
 
                 query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
@@ -351,7 +361,7 @@ class WorkerRepository(BaseSQLiteStore):
                 placeholders = ",".join("?" for _ in worker_ids)
                 cursor = conn.execute(
                     f"UPDATE workers SET status = 'busy', current_job_id = ? WHERE worker_id IN ({placeholders})"
-                    " AND status = 'idle' AND current_job_id IS NULL AND worker_type != 'peer'",
+                    " AND drain_requested = 0 AND status = 'idle' AND current_job_id IS NULL AND worker_type != 'peer'",
                     (job_id, *worker_ids),
                 )
                 if cursor.rowcount != len(worker_ids):
@@ -420,7 +430,7 @@ class WorkerRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                query = "SELECT * FROM workers WHERE status = ? AND current_job_id IS NULL AND worker_type != ?"
+                query = "SELECT * FROM workers WHERE status = ? AND current_job_id IS NULL AND worker_type != ? AND drain_requested = 0"
                 params = [WorkerStatus.IDLE.value, WorkerType.PEER.value]
                 if user_id is not None:
                     query += " AND user_id = ?"
@@ -532,6 +542,7 @@ class WorkerRepository(BaseSQLiteStore):
             name=row["name"],
             worker_type=WorkerType(row["worker_type"].lower()),
             status=WorkerStatus(row["status"].lower()),
+            drain_requested=bool(row["drain_requested"]),
             token_hash=row["token_hash"],
             user_id=row["user_id"],
             gpu_info=gpu_info,

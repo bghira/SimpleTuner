@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.routes.workers import is_worker_connected, worker_streams
@@ -110,6 +110,33 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         job.upload_token = "test-upload-token"
         return job
 
+    async def test_group_dispatch_sends_shared_process_count_and_machine_ranks(self):
+        ids = ["lead", "peer"]
+        job = self._create_job(metadata={"target_worker_ids": ids})
+        workers = [self._create_worker(worker_id=key) for key in ids]
+        for worker, count in zip(workers, [4, 2], strict=True):
+            worker.gpu_info.update(accelerator="cuda", count=count, distributed_address=worker.worker_id)
+        with (
+            patch.object(self.worker_manager, "_resolve_selected_workers", new=AsyncMock(return_value=workers)),
+            patch.object(self.worker_manager, "_submit_event", new=AsyncMock(return_value={"config": {}})),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_group_commands", return_value=True) as push,
+        ):
+            await self.worker_manager._dispatch_group(job)
+
+        commands = push.call_args.args[0]
+        for rank, key in enumerate(ids):
+            self.assertEqual(
+                commands[key]["distributed"],
+                {
+                    "nnodes": 2,
+                    "nproc_per_node": 2,
+                    "node_rank": rank,
+                    "master_addr": "lead",
+                    "master_port": 29500,
+                },
+            )
+
     async def test_group_rechecks_submit_permission_before_reserving_hosts(self):
         job = self._create_job(metadata={"target_worker_ids": ["a", "b"]})
         with patch(
@@ -121,6 +148,27 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         updates = self.mock_job_store.update_job.await_args.args[1]
         self.assertEqual(updates["status"], "failed")
         self.assertIn("rank 0", updates["error_message"])
+
+    async def test_pinned_worker_rechecks_submit_permission_before_reserving_host(self):
+        job = self._create_job(metadata={"target_worker_id": "worker-1"})
+        self.mock_job_store.list_jobs.return_value = [job]
+        user = Mock(is_active=True)
+        user.has_permission.return_value = False
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.cloud.auth.user_store.UserStore.get_user",
+            new=AsyncMock(return_value=user),
+        ):
+            await self.worker_manager.dispatch_pending_jobs()
+
+        self.mock_worker_repository.reserve_group.assert_not_awaited()
+        self.mock_job_store.update_job.assert_awaited_once_with(
+            job.job_id,
+            {
+                "status": "failed",
+                "error_message": "The selected worker is unavailable at rank 0. Retry or change workers for this run.",
+            },
+            expected_status="pending",
+        )
 
     async def test_start_and_stop(self) -> None:
         """Test starting and stopping the worker manager."""
@@ -521,15 +569,26 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
     async def test_busy_selected_worker_cannot_be_replaced_by_an_idle_peer(self) -> None:
         job = self._create_job(metadata={"target_worker_id": "h200"}, provider="worker")
         self.mock_job_store.list_jobs.return_value = [job]
-        self.mock_worker_repository.get_worker.return_value = self._create_worker(worker_id="h200", status=WorkerStatus.BUSY)
+        self.mock_worker_repository.list_workers.return_value = [
+            self._create_worker(worker_id="h200", status=WorkerStatus.BUSY)
+        ]
         self.mock_worker_repository.get_idle_worker_for_job.return_value = self._create_worker(worker_id="l40s")
-        with patch.object(self.worker_manager, "_dispatch_job_to_worker", new_callable=AsyncMock) as dispatch:
+        user = Mock(id=1, is_active=True)
+        user.has_permission.side_effect = lambda permission: permission == "job.submit"
+        with (
+            patch.object(self.worker_manager, "_dispatch_job_to_worker", new_callable=AsyncMock) as dispatch,
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.auth.user_store.UserStore.get_user",
+                new=AsyncMock(return_value=user),
+            ),
+        ):
             await self.worker_manager.dispatch_pending_jobs()
             dispatch.assert_not_awaited()
             idle = self._create_worker(worker_id="h200")
-            self.mock_worker_repository.get_worker.return_value = idle
+            self.mock_worker_repository.list_workers.return_value = [idle]
             await self.worker_manager.dispatch_pending_jobs()
             dispatch.assert_awaited_once_with(job, idle)
+            self.mock_worker_repository.list_workers.assert_awaited_with(user_id=1, limit=-1)
         self.mock_worker_repository.get_idle_worker_for_job.assert_not_awaited()
 
     async def test_find_available_worker(self) -> None:
@@ -586,13 +645,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
                 mock_push.return_value = True
                 await self.worker_manager._dispatch_job_to_worker(job, worker)
 
-        self.mock_worker_repository.update_worker.assert_called_once_with(
-            "worker-1",
-            {
-                "status": WorkerStatus.BUSY,
-                "current_job_id": "job-1",
-            },
-        )
+        self.mock_worker_repository.reserve_group.assert_awaited_once_with(["worker-1"], "job-1")
         # Verify job update was called with correct structure
         self.mock_job_store.update_job.assert_called_once()
         call_args = self.mock_job_store.update_job.call_args
@@ -614,7 +667,9 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertFalse(await self.worker_manager._dispatch_job_to_worker(job, worker))
         self.assertEqual(self.mock_job_store.update_job.await_args.kwargs["expected_status"], "pending")
-        self.mock_worker_repository.update_worker.assert_not_awaited()
+        self.mock_worker_repository.update_worker.assert_awaited_once_with(
+            "idle-worker", {"status": WorkerStatus.IDLE, "current_job_id": None}, expected_job_id="job-1"
+        )
         push.assert_not_awaited()
 
     async def test_dispatch_job_to_worker_not_connected(self) -> None:
@@ -641,9 +696,9 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
                 await self.worker_manager._dispatch_job_to_worker(job, worker)
 
         update_calls = self.mock_worker_repository.update_worker.call_args_list
-        self.assertEqual(len(update_calls), 2)
-        self.assertEqual(update_calls[1][0][1]["status"], WorkerStatus.IDLE)
-        self.assertIsNone(update_calls[1][0][1]["current_job_id"])
+        self.assertEqual(len(update_calls), 1)
+        self.assertEqual(update_calls[0][0][1]["status"], WorkerStatus.IDLE)
+        self.assertIsNone(update_calls[0][0][1]["current_job_id"])
 
         job_update_calls = self.mock_job_store.update_job.call_args_list
         self.assertEqual(len(job_update_calls), 2)
@@ -654,7 +709,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
     async def test_dispatch_does_not_send_a_job_to_a_removed_worker(self) -> None:
         job = self._create_job(job_id="job-1", status="pending")
         worker = self._create_worker(worker_id="worker-1", status=WorkerStatus.IDLE)
-        self.mock_worker_repository.update_worker.return_value = None
+        self.mock_worker_repository.reserve_group.return_value = False
 
         with (
             patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
@@ -663,7 +718,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await self.worker_manager._dispatch_job_to_worker(job, worker))
 
         push.assert_not_awaited()
-        self.assertEqual(self.mock_job_store.update_job.call_args.args[1]["status"], "pending")
+        self.mock_job_store.update_job.assert_not_awaited()
 
     async def test_dispatch_job_to_worker_routes_not_available(self) -> None:
         """Test dispatching when worker routes not importable."""
@@ -698,6 +753,19 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         for call in job_update_calls:
             job_id, updates = call[0]
             self.assertTrue(updates["metadata"]["needs_reconciliation"])
+
+    async def test_startup_releases_worker_reservation_when_the_job_was_never_claimed(self):
+        worker = self._create_worker(worker_id="drained", status=WorkerStatus.BUSY, current_job_id="queued")
+        worker.drain_requested = True
+        self.mock_worker_repository.list_workers.return_value = [worker]
+        self.mock_job_store.get_job.return_value = self._create_job(
+            job_id="queued", status="pending", metadata={"worker_id": worker.worker_id}
+        )
+        self.mock_job_store.list_jobs.return_value = []
+        await self.worker_manager.reconcile_on_startup()
+        self.mock_worker_repository.update_worker.assert_awaited_once_with(
+            worker.worker_id, {"status": WorkerStatus.OFFLINE, "current_job_id": None}, expected_job_id="queued"
+        )
 
     async def test_primary_worker_keeps_running_assignment_on_restart(self):
         worker = self._create_worker(worker_id="solo", status=WorkerStatus.BUSY, current_job_id="job")
