@@ -1,6 +1,7 @@
 """Training and sampling coverage for the HDiT+ RGB prototype."""
 
 import json
+import math
 import tempfile
 import unittest
 from collections import Counter
@@ -56,6 +57,31 @@ class SmallVisionTeacher(nn.Module):
 
 
 class HDiTPlusTests(unittest.TestCase):
+    def test_cosmap_mixture_preserves_logit_normal_rng_and_shifts_each_example(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(flow_sigmoid_scale=1.0, flow_schedule_shift=3.0)
+        family.accelerator = Accelerator(cpu=True)
+        family.noise_schedule = None
+        batch = {"latents": torch.empty(4, 1), "noise": torch.empty(4, 1)}
+        with patch.object(family, "_get_dataset_timestep_sampling_offset", return_value=math.log(2)):
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(5)
+                baseline = super(HDiTPlus, family).sample_default_flow_sigmas(batch, {})
+                original_state = torch.get_rng_state()
+                torch.manual_seed(5)
+                torch.testing.assert_close(family.sample_default_flow_sigmas(batch, {}), baseline, atol=0, rtol=0)
+                self.assertTrue(torch.equal(torch.get_rng_state(), original_state))
+                torch.manual_seed(5)
+                family.config.hdit_cosmap_probability = 0.01
+                quantiles = torch.tensor([0.0, 0.25, 0.5, 0.75])
+                selectors = torch.tensor([0.0, 0.009, 0.01, 0.008])
+                with patch("torch.rand_like", side_effect=[quantiles, selectors]):
+                    mixed = family.sample_default_flow_sigmas(batch, {})
+                odds = 6 * (quantiles.double() * math.pi / 2).tan()
+                expected = torch.where(selectors < 0.01, (odds / (1 + odds)).float(), baseline)
+                torch.testing.assert_close(mixed, expected, atol=1e-6, rtol=1e-6)
+                self.assertTrue(((mixed > 0) & (mixed < 1)).all())
+
     def make_model(self):
         return HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=2)
 
