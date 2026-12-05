@@ -740,6 +740,14 @@ class TestWebshartCaptionKeyIntegration(unittest.TestCase):
             self.assertEqual(backend.get_caption(sample_id), "brief caption")
         self.assertEqual(backend.get_shard_metadata(0)["sample.jpg"]["json_metadata"], self.json_metadata)
 
+    def test_reading_a_caption_sidecar_preserves_shard_revision(self):
+        self._write_index(embedded=False)
+        backend = self._backend("short")
+        metadata = self._metadata_backend(backend)
+        revision = metadata._window_shard_revision(0)
+        self.assertEqual(backend.get_caption(self._sample_id(backend)), "brief caption")
+        self.assertEqual(metadata._window_shard_revision(0), revision)
+
     def test_optimization_preserves_custom_selection(self):
         backend = self._backend("short", optimize=True)
         self.assertEqual(backend.get_caption(self._sample_id(backend)), "brief caption")

@@ -62,10 +62,11 @@ class BatchShardSchedule:
 class AspectBatchPrefill:
     """One cache owner reads ahead. Each rank leases its own inputs through the paired read."""
 
-    def __init__(self, transport, budget, *, rank=None, shared_ranks=1):
+    def __init__(self, transport, budget, *, rank=None, shared_ranks=1, range_read_on_miss=False):
         self.transport = transport
         self.budget = budget
         self.shared_ranks = shared_ranks
+        self.range_read_on_miss = range_read_on_miss
         lock_name = ".webshart-prefill.lock" if rank is None else f".webshart-prefill-rank-{rank}.lock"
         self.lock = FileLock(transport.directory / lock_name, thread_local=False)
         self.pool = ThreadPoolExecutor(max_workers=transport.parallelism, thread_name_prefix="webshart-aspect")
@@ -176,6 +177,9 @@ class AspectBatchPrefill:
         for shard in local:
             if shard not in self.leases:
                 future = self.futures.get(shard)
+                if self.range_read_on_miss and (future is None or not future.done()):
+                    # The TAR reader leases cached members and can read missing ones while prefill runs.
+                    continue
                 # A demanded shard takes precedence over speculative work queued before it.
                 if future is not None and future.cancel():
                     lease = self.transport.acquire(shard)
