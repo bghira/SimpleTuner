@@ -673,7 +673,9 @@ class WebshartDataBackend(BaseDataBackend):
 
         budget = int(self.repacked_cache_gb * 1024**3) if self.repacked_cache_gb else transport.budget
         shared_ranks = int(os.environ.get("LOCAL_WORLD_SIZE", 1)) if rank is not None and self.shuffle_seed is None else 1
-        return AspectBatchPrefill(transport, budget, rank=rank, shared_ranks=shared_ranks)
+        return AspectBatchPrefill(
+            transport, budget, rank=rank, shared_ranks=shared_ranks, range_read_on_miss=self.format == "tar"
+        )
 
     def open_refresh_source(self):
         """An unpinned Parquet reader using the same transport and cache settings."""
@@ -1197,6 +1199,9 @@ class WebshartDataBackend(BaseDataBackend):
 
     @property
     def supports_sparse_payload_reads(self):
+        # Indexed TAR members use byte ranges on a cache miss, including rows carried from an older shard.
+        if self.format == "tar":
+            return True
         return self.format == "parquet" and getattr(self.loader, "supports_sparse_payload_reads", False) is True
 
     def read_image_batch(self, filepaths: list, delete_problematic_images: bool = False, *, cache_payload=None):
