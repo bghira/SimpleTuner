@@ -277,9 +277,13 @@ print(json.dumps({"reply":json.dumps(json.loads(raw.split("\\n\\n",1)[1])["envir
         self.configure("print('A' * 100000)")
         self.assertEqual(self.client.post(self.url, json={"message": "large response"}).status_code, 502)
 
-    def test_only_parameter_search_text_can_be_returned_as_action(self):
+    def test_rejects_invalid_browser_actions(self):
         for candidate in (
             {"type": "run", "query": "test"},
+            {"type": "switch_environment", "environment": "../other"},
+            {"type": "switch_environment", "environment": ".."},
+            {"type": "switch_environment", "environment": "default", "force": True},
+            {"type": "switch_environment", "environment": "x" * 129},
             {"type": "parameter_search", "query": "<script>"},
             {"type": "parameter_search", "query": "lora_rank", "url": "https://example.com"},
             {"type": "parameter_search", "query": "x" * 129},

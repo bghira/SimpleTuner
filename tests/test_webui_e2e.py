@@ -10453,6 +10453,98 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
         self.for_each_browser("interact_live_cli", scenario)
 
+    def test_interact_switches_saved_environment_from_both_chat_views(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self.with_sample_environment()
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents/config"
+        saved = requests.get(api, timeout=10).json()
+        saved = {key: saved[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=10).raise_for_status())
+        script = self.state_dir / "switch_environment.py"
+        script.write_text(
+            """import json, sys
+prompt = sys.argv[1]
+rules, payload = prompt.split('\\n\\n', 1)
+assert '"type":"switch_environment"' in rules
+turn = json.loads(payload)
+message = turn["messages"][-1]["content"]
+if message == "current":
+    result = {"reply": "Viewing " + turn["environment_context"]["environment"], "action": None}
+else:
+    target = message.split()[-1]
+    result = {"reply": "Requesting " + target, "action": {"type": "switch_environment", "environment": target}}
+print(json.dumps(result))
+""",
+            encoding="utf-8",
+        )
+        requests.put(
+            api,
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+
+            def send(surface, message):
+                host = f"[data-agent-chat='{surface}']"
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, host + " textarea"))).send_keys(message)
+                button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, host + " button[type=submit]")))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+
+            def active():
+                return driver.execute_script("return Alpine.store('trainer').activeEnvironment")
+
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            wait.until(EC.visibility_of_element_located((By.ID, "agents-chat-message")))
+            wait.until(lambda _: active() == "test-config")
+            send("interact", "Switch to default")
+            wait.until(lambda _: active() == "default")
+            send("interact", "current")
+            history = (By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Viewing default"))
+
+            driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='basic']").click()
+            basic = BasicConfigTab(driver, base_url=self.base_url)
+            basic.set_output_dir("output/unsaved-agent-switch")
+            wait.until(lambda _: driver.execute_script("return Alpine.store('trainer').formDirty"))
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            send("launcher", "Switch to test-config")
+            prompt = wait.until(EC.alert_is_present())
+            self.assertIn("test-config", prompt.text)
+            prompt.dismiss()
+            self.assertEqual(active(), "default")
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            self.assertEqual(basic.get_output_dir(), "output/unsaved-agent-switch")
+            send("launcher", "Switch to test-config")
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: active() == "test-config")
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".config-selector button"), "test-config"))
+            self.assertEqual(requests.get(f"{self.base_url}/api/configs/", timeout=5).json()["active"], "test-config")
+
+            send("launcher", "Switch to missing-env")
+            wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, "body"), "unavailable in the selector"))
+            self.assertEqual(active(), "test-config")
+            requests.post(f"{self.base_url}/api/configs/default/activate", timeout=5).raise_for_status()
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            wait.until(EC.text_to_be_present_in_element(history, "Requesting test-config"))
+            self.assertEqual(active(), "default")
+
+        self.for_each_browser("interact_switch_environment", scenario)
+
     def _set_launcher_preferences(self, visible=True, destination="floating"):
         url = f"{self.base_url}/api/agents/launcher"
         original = requests.get(url, timeout=10)

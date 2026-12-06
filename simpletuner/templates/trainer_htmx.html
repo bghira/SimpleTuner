@@ -7078,7 +7078,18 @@ function trainerComponent() {
                          }
                      },
 
-                     // switchConfig is no longer needed - using $root.switchEnvironment instead
+                    async switchFromAgent(name) {
+                        const trainer = Alpine.store('trainer');
+                        if (name === trainer.activeEnvironment) return;
+                        const listed = () => this.configs.some(config => config.name === name);
+                        if (!listed()) await this.loadConfigs();
+                        if (!listed()) {
+                            window.showToast('The requested environment is unavailable in the selector.', 'warning');
+                            return;
+                        }
+                        if (trainer.formDirty && !window.confirm(`Discard unsaved changes and switch to ${name}?`)) return;
+                        await trainer.switchEnvironment(name);
+                    },
 
                     async validateActiveConfig() {
                         const current = sanitizeConfigName(this.activeConfig);
@@ -7312,6 +7323,7 @@ function trainerComponent() {
             </script>
             <div class="config-selector"
                  x-data="configSelectorComponent()"
+                 @agent-switch-environment.window="$event.detail.completion = switchFromAgent($event.detail.environment)"
                  x-init="(async () => {
                     // Wait for auth before making any API calls
                     const canProceed = await window.waitForAuthReady();

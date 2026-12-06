@@ -233,7 +233,7 @@ document.addEventListener('alpine:init', () => {
                 const result = await this.requestTurn(chat, body);
                 if (chat !== this.conversation) return;
                 chat.messages.push(result.user_message);
-                this.acceptReply(chat, result);
+                await this.acceptReply(chat, result);
             } catch (error) {
                 if (chat !== this.conversation) return;
                 if (form.open) form.error = error.message;
@@ -245,15 +245,20 @@ document.addEventListener('alpine:init', () => {
             if (chat !== this.conversation) return;
             this.maybeOpenReplyForm();
         },
-        acceptReply(chat, result) {
+        async acceptReply(chat, result) {
             chat.sessionId = result.session_id;
             sessionStorage.setItem(chat.storageKey, result.session_id);
             chat.form = null;
             const action = result.action;
             chat.messages.push({role: 'assistant', content: result.reply, action});
-            if (action?.type === 'parameter_search' && typeof action.query === 'string' &&
-                action.query.trim().length >= 2 && action.query.length <= 128 && this.hasVisibleChat()) {
+            if (!action || !this.hasVisibleChat()) return;
+            if (action.type === 'parameter_search' && typeof action.query === 'string' &&
+                action.query.trim().length >= 2 && action.query.length <= 128) {
                 window.dispatchEvent(new CustomEvent('agent-parameter-search', {detail: {query: action.query.trim()}}));
+            } else if (action.type === 'switch_environment') {
+                const detail = {environment: action.environment, completion: null};
+                window.dispatchEvent(new CustomEvent('agent-switch-environment', {detail}));
+                await detail.completion;
             }
         },
         hasVisibleChat() {
@@ -279,7 +284,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 const result = await this.requestTurn(chat, body);
                 if (chat !== this.conversation) return;
-                this.acceptReply(chat, result);
+                await this.acceptReply(chat, result);
             } catch (error) {
                 if (chat !== this.conversation) return;
                 chat.messages.pop();

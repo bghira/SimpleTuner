@@ -122,3 +122,37 @@ test('does not persist a reply or progress after the account changes', async () 
     expect(sessionStorage.getItem('agents.interact.alice')).toBeNull();
     expect(sessionStorage.getItem('agents.interact.bob')).toBeNull();
 });
+
+test('waits for the browser to switch environments before accepting another turn', async () => {
+    const chat = store.conversation;
+    chat.provideInfo = false;
+    jest.spyOn(store, 'hasVisibleChat').mockReturnValue(true);
+    let finishSwitch;
+    const complete = new Promise(resolve => { finishSwitch = resolve; });
+    const switchEnvironment = jest.fn(event => {
+        expect(event.detail.environment).toBe('validation');
+        event.detail.completion = complete;
+    });
+    window.addEventListener('agent-switch-environment', switchEnvironment, {once: true});
+    const stream = streamResponse();
+    const turn = store.sendMessage();
+    emit(stream, {type: 'result', result: {...reply, action: {type: 'switch_environment', environment: 'validation'}}});
+    await settle();
+    expect(switchEnvironment).toHaveBeenCalledTimes(1);
+    expect(chat.busy).toBe(true);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).not.toHaveProperty('environment');
+    finishSwitch();
+    await turn;
+    expect(chat.busy).toBe(false);
+});
+
+test('a reply received after hiding chat does not switch the environment', async () => {
+    const listener = jest.fn();
+    window.addEventListener('agent-switch-environment', listener);
+    try {
+        await store.acceptReply(store.conversation, {...reply, action: {type: 'switch_environment', environment: 'validation'}});
+        expect(listener).not.toHaveBeenCalled();
+    } finally {
+        window.removeEventListener('agent-switch-environment', listener);
+    }
+});
