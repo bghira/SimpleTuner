@@ -6834,7 +6834,8 @@ function trainerComponent() {
                 <div class="nav-section-title">Configuration</div>
 
                 <!-- Search Box -->
-                <div class="sidebar-search" x-data="searchComponent()">
+                <div class="sidebar-search" x-data="searchComponent()"
+                     @agent-parameter-search.window="query = $event.detail.query; handleSearch(); if ($el.closest('.sidebar').getBoundingClientRect().right <= 1) sidebarOpen = true">
                     <div class="search-input-wrapper">
                         <i class="fas fa-search search-icon"></i>
                         <input

@@ -461,12 +461,14 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Kubeflow scheduling requires an initialized WorkerManager")
         logger.info("Kubeflow single-GPU job service started")
 
+    from .services.agents.interact import InteractStore
     from .services.agents.runner import dispatch as dispatch_agents
     from .services.agents.store import AgentStore
 
     agent_dispatch = None
     if app.state.mode in (ServerMode.TRAINER, ServerMode.UNIFIED):
         app.state.agent_store = AgentStore(get_job_store().get_database_path())
+        app.state.agent_interact_store = InteractStore(app.state.agent_store.get_database_path())
         origin = getattr(app.state, "remote_access_origin", "http://localhost:8001")
         agent_dispatch = asyncio.create_task(dispatch_agents(app.state.agent_store, origin))
 

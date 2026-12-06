@@ -610,6 +610,21 @@ class TrainingMetricLayoutsPayload(BaseModel):
     environments: Dict[str, TrainingMetricEnvironmentPayload] = Field(default_factory=dict)
 
 
+class AgentsNavigation(BaseModel):
+    section: Literal["interact", "runs", "configuration", "templates"]
+
+
+@router.get("/ui-state/agents")
+def get_agents_navigation(user: User = Depends(get_current_user)) -> AgentsNavigation:
+    return AgentsNavigation(section=WebUIStateStore().get_agents_section(user.id))
+
+
+@router.put("/ui-state/agents")
+def save_agents_navigation(payload: AgentsNavigation, user: User = Depends(get_current_user)) -> AgentsNavigation:
+    WebUIStateStore().save_agents_section(user.id, payload.section)
+    return payload
+
+
 @router.get("/ui-state/checkpoint-inference")
 async def get_checkpoint_inference_settings(
     _user: User = Depends(get_current_user),

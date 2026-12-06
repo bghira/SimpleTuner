@@ -5,14 +5,16 @@
          x-data="agentsComponent()" @popstate.window="readAgentLocation()" aria-labelledby="agents-title">
     <div class="notifications-header mb-3">
         <h4 id="agents-title"><i class="fas fa-robot me-2" aria-hidden="true"></i>Agents</h4>
-        <p class="text-muted mb-0">Manage how coding assistants respond to your training jobs.</p>
+        <p class="text-muted mb-0">Chat with your coding assistant and manage how it responds to training jobs.</p>
     </div>
 
     <nav class="nav nav-tabs flex-wrap mb-3" aria-label="Agents">
-        <template x-for="[section, label] in Object.entries({configuration: 'Configuration', templates: 'Templates', runs: 'Runs'})" :key="section">
-            <a class="nav-link" :class="{ active: agentSection === section }"
+        <template x-for="[section, label] in Object.entries({interact: 'Interact', runs: 'Runs', configuration: 'Configuration', templates: 'Templates'})" :key="section">
+            <a class="nav-link" :class="{ active: agentSection === section, disabled: !canOpen(section) }"
+               :aria-disabled="!canOpen(section)" :tabindex="canOpen(section) ? null : -1"
+               :title="canOpen(section) ? null : 'Enable a configured coding tool in Configuration'"
                :aria-current="agentSection === section ? 'page' : null"
-               :href="agentHref(section)" @click="followAgentLink($event, section)">
+               :href="canOpen(section) ? agentHref(section) : null" @click="followAgentLink($event, section)">
                 <span x-text="label"></span>
                 <span x-show="section === 'runs' && unreadFailure" class="agents-runs-warning ms-1 text-warning">
                     <span aria-hidden="true">⚠</span><span class="visually-hidden">Unread agent failure</span>
@@ -20,6 +22,10 @@
             </a>
         </template>
     </nav>
+
+    <p x-show="loaded && savedConfig.enabled && !backendReady" x-cloak class="alert alert-warning" role="status">
+        The configured coding tool is unavailable. Check the tool and model in Configuration to use Interact and Runs.
+    </p>
 
     <p x-show="pending" class="text-muted" role="status">
         <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span><span x-text="pending"></span>
@@ -32,6 +38,7 @@
     </div>
 
     <div x-show="loaded" x-cloak>
+        {% include 'partials/agent_interact.html' %}
         <div x-show="agentSection === 'configuration' && showHeroCTA">
             {% from 'partials/hero_cta.html' import hero_cta %}
             {% call hero_cta(theme='indigo', icon_class='fa-robot', icon_shape='rounded',
@@ -45,7 +52,7 @@
                         <p><strong x-text="backends[savedConfig.backend]"></strong> is enabled.
                            <span x-text="automaticTemplates.length ? 'Automatic runs are enabled for ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'Runs start only when you request one.'"></span></p>
                         <div class="d-flex flex-wrap gap-2 justify-content-center mb-3">
-                            <button type="button" class="btn btn-primary" @click="prepareRun(templates.find(t => t.id === 'job-repair')?.id || '')">Run for a job</button>
+                            <button type="button" class="btn btn-primary" :disabled="!backendReady" @click="prepareRun(templates.find(t => t.id === 'job-repair')?.id || '')">Run for a job</button>
                             <button type="button" class="btn btn-outline-secondary" x-ref="manageRuns" @click="manageAutomaticRuns()">Manage automatic runs</button>
                             <button type="button" class="btn btn-outline-secondary"
                                     @click="saveConfig({ ...savedConfig, enabled: false })">Turn agents off</button>
@@ -229,7 +236,7 @@
                             </div>
                             <div class="d-flex flex-wrap gap-2">
                                 <button type="button" class="btn btn-sm btn-outline-primary" @click="editTemplate(template)" :disabled="!!pending">Edit</button>
-                                <button type="button" class="btn btn-sm btn-outline-primary" @click="prepareRun(template.id)" :disabled="!!pending">Run manually</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" @click="prepareRun(template.id)" :disabled="!!pending || !backendReady">Run manually</button>
                                 <button type="button" class="btn btn-sm btn-outline-danger" x-show="!template.builtin"
                                         @click="deletingTemplate = template; editor = null" :disabled="!!pending">Delete</button>
                             </div>

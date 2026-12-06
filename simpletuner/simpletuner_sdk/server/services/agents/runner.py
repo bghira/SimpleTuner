@@ -65,8 +65,7 @@ def ollama_base_url():
     return host.rstrip("/") + "/v1"
 
 
-def run_environment(api_url, token, backend):
-    url = urlsplit(api_url)
+def provider_environment(backend, *, repair=False):
     # Only expose host settings and credentials for the selected CLI tools.
     keep = {
         "PATH",
@@ -79,10 +78,6 @@ def run_environment(api_url, token, backend):
         "TEMP",
         "SYSTEMROOT",
         "APPDATA",
-        "SSH_AUTH_SOCK",
-        "GH_TOKEN",
-        "GH_HOST",
-        "GITHUB_TOKEN",
         "SSL_CERT_FILE",
         "REQUESTS_CA_BUNDLE",
         "XDG_CONFIG_HOME",
@@ -92,6 +87,8 @@ def run_environment(api_url, token, backend):
         "HTTPS_PROXY",
         "NO_PROXY",
     }
+    if repair:
+        keep.update({"SSH_AUTH_SOCK", "GH_TOKEN", "GH_HOST", "GITHUB_TOKEN"})
     provider_settings = {
         "codex": {"CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
         "ollama": {"CODEX_HOME", "OLLAMA_HOST"},
@@ -104,6 +101,12 @@ def run_environment(api_url, token, backend):
     if backend == "ollama":
         env["CODEX_OSS_BASE_URL"] = ollama_base_url()
     env["PATH"] = executable_search_path()
+    return env
+
+
+def run_environment(api_url, token, backend):
+    url = urlsplit(api_url)
+    env = provider_environment(backend, repair=True)
     env.update(
         SIMPLETUNER_API_KEY=token,
         SIMPLETUNER_AGENT_CREDENTIAL=token,

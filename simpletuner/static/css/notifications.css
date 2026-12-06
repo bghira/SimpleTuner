@@ -383,3 +383,31 @@
     max-width: 34rem;
     min-width: 0;
 }
+
+#agents-tab-content .agents-chat {
+    max-width: 62rem;
+}
+.agents-chat-history {
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+    overflow-y: auto;
+    max-height: 48vh;
+    padding: .75rem 0;
+}
+.agents-chat-message {
+    align-self: flex-start;
+    max-width: 94%;
+    min-width: 0;
+    padding: .65rem 1rem;
+    border-inline-start: 3px solid var(--bs-secondary);
+}
+.agents-chat-user {
+    align-self: flex-end;
+    border-color: var(--bs-primary);
+    background: var(--bs-tertiary-bg);
+}
+.agents-chat-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

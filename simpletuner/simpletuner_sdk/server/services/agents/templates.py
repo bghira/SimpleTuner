@@ -183,7 +183,7 @@ and leave further repair attempts to the operator.""",
 )
 
 
-def build_invocation(cfg, prompt, workspace, *, outcomes=False):
+def build_invocation(cfg, prompt, workspace, *, outcomes=False, chat_reply=None):
     dirs = [str(d) for d in cfg.directories()]
     model = ["--model", cfg.model] if cfg.model else []
     if cfg.backend in ("codex", "ollama"):
@@ -197,6 +197,8 @@ def build_invocation(cfg, prompt, workspace, *, outcomes=False):
             "sandbox_workspace_write.network_access=true",
             "--skip-git-repo-check",
         ]
+        if chat_reply is not None:
+            argv.extend(["--ephemeral", "--output-last-message", str(chat_reply)])
         if cfg.backend == "ollama":
             argv.extend(["--oss", "--local-provider", "ollama"])
         for directory in dirs:
@@ -204,14 +206,20 @@ def build_invocation(cfg, prompt, workspace, *, outcomes=False):
         return [*argv, *model, "-"], prompt
     if cfg.backend == "claude":
         extra = ["--add-dir", *dirs] if dirs else []
-        stream = ["--output-format", "stream-json", "--verbose"] if outcomes else []
-        return ["claude", "--print", *stream, "--permission-mode", "acceptEdits", *model, *extra], prompt
+        if chat_reply is not None:
+            extra.extend(["--no-session-persistence", "--output-format", "json"])
+        elif outcomes:
+            extra.extend(["--output-format", "stream-json", "--verbose"])
+        return ["claude", "--print", "--permission-mode", "acceptEdits", *model, *extra], prompt
     if cfg.backend == "gemini":
         extra = [value for d in dirs for value in ("--include-directories", d)]
-        stream = ["--output-format", "stream-json"] if outcomes else []
-        return ["gemini", *stream, "--approval-mode", "auto_edit", *model, *extra, "--prompt", prompt], None
+        if chat_reply is not None:
+            extra.extend(["--output-format", "json"])
+        elif outcomes:
+            extra.extend(["--output-format", "stream-json"])
+        return ["gemini", "--approval-mode", "auto_edit", *model, *extra, "--prompt", prompt], None
     if cfg.backend == "opencode":
-        stream = ["--format", "json"] if outcomes else []
-        return ["opencode", "run", "--standalone", *stream, *model, "--", prompt], None
+        extra = ["--format", "json"] if outcomes or chat_reply is not None else []
+        return ["opencode", "run", "--standalone", *extra, *model, "--", prompt], None
     args = {"template": prompt, "workspace": workspace, "model": cfg.model}
     return [cfg.binary, *(render(arg, args) for arg in shlex.split(cfg.arguments))], None

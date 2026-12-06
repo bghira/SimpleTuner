@@ -1,12 +1,23 @@
 """Administrator configuration, template editing and run history for notification agents."""
 
+import asyncio
 from shutil import which
 from urllib.parse import urlsplit
 
 import requests
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..services.agents.interact import (
+    ChatRequest,
+    InteractError,
+    InteractStore,
+    ask_cli,
+    backend_ready,
+    environment_context,
+    format_prompt,
+    load_backend,
+)
 from ..services.agents.runner import executable_search_path, ollama_base_url
 from ..services.agents.store import AgentStore
 from ..services.agents.templates import EVENTS, VARIABLES, AgentConfig, AgentTemplate, FailureTrigger, install_info, loopback
@@ -44,7 +55,14 @@ def store_for_request(request: Request) -> AgentStore:
 def config_view(cfg):
     search_path = executable_search_path()
     installed = {name: which(name, path=search_path) is not None for name in ("codex", "claude", "gemini", "opencode")}
-    return dict(**cfg, install=install_info(), events=EVENTS, variables=VARIABLES, installed=installed)
+    return dict(
+        **cfg,
+        install=install_info(),
+        events=EVENTS,
+        variables=VARIABLES,
+        installed=installed,
+        backend_ready=backend_ready(cfg),
+    )
 
 
 @router.get("/config")
@@ -160,3 +178,78 @@ def start_run(payload: RunRequest, store: AgentStore = Depends(store_for_request
         raise HTTPException(404, exc.args[0]) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+def interact_store(request: Request) -> InteractStore:
+    return request.app.state.agent_interact_store
+
+
+@router.get("/interact/{session_id}")
+def interact_history(session_id: str, response: Response, auth=Depends(agent_admin), chat=Depends(interact_store)):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return chat.history(session_id, auth.user.id)
+    except InteractError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+def _prepare_turn(payload: ChatRequest, store: AgentStore):
+    settings = store.config()
+    try:
+        cfg, executable = load_backend(settings)
+    except ValidationError as exc:
+        raise InteractError(409, "Check the agent tool configuration before starting a chat") from exc
+    if executable is None:
+        raise InteractError(409, "Enable and configure an available agent tool before starting a chat")
+    template = None
+    if payload.template_id:
+        if payload.session_id:
+            raise InteractError(422, "Select a template only when starting a new conversation")
+        selected = next((entry for entry in store.templates() if entry["id"] == payload.template_id), None)
+        if selected is None:
+            raise InteractError(404, "Template not found")
+        template = selected["prompt"]
+    context = environment_context(payload.environment) if payload.environment else None
+    return settings, cfg, executable, template, context
+
+
+async def _run_turn(store: AgentStore, settings: dict, cfg: AgentConfig, executable: str, prompt: str):
+    task = asyncio.create_task(ask_cli(cfg, executable, prompt))
+    try:
+        while True:
+            await asyncio.wait({task}, timeout=1)
+            if settings != await asyncio.to_thread(store.config):
+                raise InteractError(409, "The agent configuration changed during this turn. Please try again")
+            if task.done():
+                return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@router.post("/interact")
+async def interact_turn(
+    payload: ChatRequest,
+    response: Response,
+    auth=Depends(agent_admin),
+    chat: InteractStore = Depends(interact_store),
+    store: AgentStore = Depends(store_for_request),
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        settings, cfg, executable, template, context = await asyncio.to_thread(_prepare_turn, payload, store)
+        session_id, lease, template, previous = await asyncio.to_thread(
+            chat.start, auth.user.id, payload.session_id, payload.template_id, template
+        )
+        messages = [*previous, {"role": "user", "content": payload.message}]
+        completed = None
+        try:
+            prompt = format_prompt(template, context, messages)
+            reply, action = await _run_turn(store, settings, cfg, executable, prompt)
+            completed = [*messages, {"role": "assistant", "content": reply}]
+        finally:
+            await asyncio.to_thread(chat.finish, session_id, lease, completed)
+        return {"session_id": session_id, "reply": reply, "action": action}
+    except InteractError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc

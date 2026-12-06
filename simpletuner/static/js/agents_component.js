@@ -1,12 +1,25 @@
-const agentSections = ['configuration', 'templates', 'runs'];
+const agentSections = ['interact', 'runs', 'configuration', 'templates'];
+let agentNavigationWrite = Promise.resolve();
 
 window.agentsComponent = function() {
     const readSection = () => {
         const section = new URLSearchParams(window.location.search).get('agents');
-        return agentSections.includes(section) ? section : 'configuration';
+        return agentSections.includes(section) ? section : null;
     };
     return {
-        agentSection: readSection(),
+        agentSection: 'configuration',
+        backendReady: false,
+        canOpen(section) {
+            return (section !== 'interact' && section !== 'runs') || this.backendReady;
+        },
+        rememberSection(section) {
+            agentNavigationWrite = agentNavigationWrite.then(async () => {
+                const response = await fetch('/api/webui/ui-state/agents', {
+                    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({section}),
+                });
+                if (!response.ok) throw new Error('Could not save your Agents tab preference.');
+            }).catch(error => { this.error = error.message; });
+        },
         agentHref(section) {
             const url = new URL(window.location.href);
             url.searchParams.set('agents', section);
@@ -14,17 +27,25 @@ window.agentsComponent = function() {
             return url.href;
         },
         followAgentLink(event, section) {
+            if (!this.canOpen(section)) { event.preventDefault(); return; }
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             this.switchAgentSection(section);
         },
         switchAgentSection(section) {
-            if (section === this.agentSection) return;
+            if (!this.loaded || !this.canOpen(section) || section === this.agentSection) return;
             window.history.pushState(window.history.state, '', this.agentHref(section));
             this.agentSection = section;
+            this.rememberSection(section);
         },
-        readAgentLocation() {
-            this.agentSection = readSection();
+        readAgentLocation(preferred = null) {
+            if (!this.loaded || window.location.hash !== '#agents') return;
+            const requested = readSection() || preferred || 'configuration';
+            this.agentSection = this.canOpen(requested) ? requested : 'configuration';
+            if (readSection() !== this.agentSection) {
+                window.history.replaceState(window.history.state, '', this.agentHref(this.agentSection));
+            }
+            if (this.agentSection !== preferred) this.rememberSection(this.agentSection);
         },
 
         ...window.HintMixin.createSingleHint({ useApi: false, storageKey: 'agents_easy_mode_dismissed' }),
@@ -125,7 +146,9 @@ window.agentsComponent = function() {
             if (!response.ok) {
                 const details = (await response.json().catch(() => ({}))).detail;
                 const message = Array.isArray(details) ? details.map(item => item.msg).join(' · ') : details;
-                throw new Error(typeof message === 'string' ? message : `Request failed (${response.status}).`);
+                const error = new Error(typeof message === 'string' ? message : `Request failed (${response.status}).`);
+                error.status = response.status;
+                throw error;
             }
             if (response.status !== 204) return response.json();
         },
@@ -149,6 +172,7 @@ window.agentsComponent = function() {
                 this.config[key] = data[key] ?? '';
             }
             this.savedConfig = { ...this.config };
+            this.backendReady = data.backend_ready === true;
             this.installed = data.installed;
             this.install = data.install;
             this.events = data.events;
@@ -272,7 +296,12 @@ window.agentsComponent = function() {
                 this.applyConfig(config);
                 this.templates = templates.templates;
                 this.applyRuns(runs);
+                await agentNavigationWrite;
+                const response = await fetch('/api/webui/ui-state/agents');
+                if (!response.ok) throw new Error('Could not load your Agents tab preference.');
+                const preference = await response.json();
                 this.loaded = true;
+                this.readAgentLocation(preference.section);
             });
         },
 
@@ -318,6 +347,7 @@ window.agentsComponent = function() {
         prepareRun(templateId, previousRun = null) {
             this.error = '';
             this.notice = '';
+            if (!this.canOpen('runs')) return;
             this.runForm.template_id = templateId;
             this.selectEnvironment(previousRun?.config_name || '', previousRun);
             this.switchAgentSection('runs');

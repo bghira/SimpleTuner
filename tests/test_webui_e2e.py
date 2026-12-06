@@ -9791,7 +9791,14 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                             return Response.json({ models: JSON.parse(sessionStorage.ollamaModels) });
                         } else if (resource === 'config') {
                             if (method === 'PUT') Object.assign(store.config, body);
-                            result = store.config;
+                            result = {...store.config, backend_ready: store.config.enabled};
+                        } else if (resource === 'interact') {
+                            if (method === 'POST') {
+                                (store.chatRequests ||= []).push(body);
+                                (store.messages ||= []).push({role: 'user', content: body.message}, {role: 'assistant', content: 'Look for learning rate.'});
+                                store.chatTemplate ||= body.template_id;
+                                result = {session_id: 'conversation', reply: 'Look for learning rate.', action: {type: 'parameter_search', query: 'learning rate'}};
+                            } else result = {messages: store.messages, template_id: store.chatTemplate};
                         } else if (resource === 'templates') {
                             if (method === 'PATCH') {
                                 const template = store.templates.find(t => t.id === id);
@@ -9869,20 +9876,22 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertFalse(driver.find_elements(By.ID, "agents-tab-content"))
         self.assertNotIn("agents=", driver.current_url)
         click_element(driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='agents']"))
-        wait.until(EC.url_contains("#agents"))
-        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".sidebar [data-tab='agents'].active")))
-        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
-        self.assertFalse(driver.find_elements(By.ID, "notifications-tab-content"))
-        self.assertNotIn("Instruction directories", driver.find_element(By.CSS_SELECTOR, root).text)
-        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']"))
-        wait.until(EC.url_contains("agents=templates#agents"))
-        driver.back()
-        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
-        driver.forward()
         wait.until(
             EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
         )
         click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        self.assertFalse(driver.find_elements(By.ID, "notifications-tab-content"))
+        links = driver.find_elements(By.CSS_SELECTOR, f"{root} nav a")
+        self.assertEqual([link.text for link in links], ["Interact", "Runs", "Configuration", "Templates"])
+        self.assertTrue(all(link.get_attribute("aria-disabled") == "true" for link in links[:2]))
+        self.assertNotIn("Instruction directories", driver.find_element(By.CSS_SELECTOR, root).text)
+        driver.back()
+        wait.until(
+            EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
+        )
+        driver.forward()
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
         click_button("Set up an agent")
         driver.execute_cdp_cmd(
             "Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False}
@@ -9934,6 +9943,42 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         status("Agent settings saved.")
         driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
         driver.refresh()
+        click_element(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} nav a[href*='agents=interact']"))))
+        Select(field("agents-chat-template")).select_by_value("job-repair")
+        field("agents-chat-message").send_keys("Find the learning rate parameter")
+        click_button("Send message")
+        wait.until(lambda d: d.find_element(By.ID, "sidebar-search").get_attribute("value") == "learning rate")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Look for learning rate."))
+        sent = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).chatRequests[0]")
+        self.assertEqual(sent["template_id"], "job-repair")
+        self.assertTrue(sent["environment"])
+        self.assertEqual(set(sent), {"message", "environment", "template_id"})
+        driver.get(f"{self.base_url}/web/trainer#agents")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Look for learning rate."))
+        self.assertEqual(Select(field("agents-chat-template")).first_selected_option.get_attribute("value"), "job-repair")
+        self.assertFalse(field("agents-chat-template").is_enabled())
+        consent = driver.find_element(By.CSS_SELECTOR, ".agents-chat input[type=checkbox]")
+        self.assertTrue(consent.is_selected())
+        click_element(consent)
+        driver.execute_cdp_cmd(
+            "Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False}
+        )
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, ".sidebar").rect["x"] < 0)
+        self.assertTrue(
+            driver.execute_script(
+                "const c = document.querySelector('.agents-chat'); return c.scrollWidth <= c.clientWidth + 1"
+            )
+        )
+        field("agents-chat-message").send_keys("Tell me more")
+        click_button("Send message")
+        wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".agents-chat-message")) == 4)
+        sent = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).chatRequests[1]")
+        self.assertEqual(sent, {"message": "Tell me more", "session_id": "conversation"})
+        wait.until(lambda d: "active" in d.find_element(By.CSS_SELECTOR, ".sidebar").get_attribute("class").split())
+        driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+        click_button("New chat")
+        self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".agents-chat-message"))
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
         click_button("Run for a job")
         self.assertEqual(Select(field("agents-run-template")).first_selected_option.get_attribute("value"), "job-repair")
         click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
@@ -10086,7 +10131,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                     window.fetch = async (input, options = {}) => {
                         const path = new URL(input.url || input, location.href).pathname;
                         if (path === '/api/agents/config') return Response.json({
-                            enabled: true, backend: 'custom', install: {}, installed: {}, events: [], variables: [],
+                            enabled: true, backend_ready: true, backend: 'custom', install: {}, installed: {}, events: [], variables: [],
                         });
                         if (path === '/api/agents/templates') return Response.json({templates: []});
                         const acknowledged_at = sessionStorage.agentsAcknowledgement ? 1 : null;
@@ -10233,7 +10278,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             response = requests.get(config_url, timeout=10)
             response.raise_for_status()
             initial_config = response.json()
-            for key in ("install", "events", "variables", "installed"):
+            for key in ("install", "events", "variables", "installed", "backend_ready"):
                 initial_config.pop(key)
 
             def restore_settings():
@@ -10287,3 +10332,57 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             )
 
         self.for_each_browser("live_notification_agents", scenario)
+
+    def test_interact_with_live_cli(self):
+        import shlex
+        import sys
+
+        self._prepare_browser_state()
+        script = self.state_dir / "interact_fixture.py"
+        script.write_text(
+            "import json, sys\n"
+            "prompt = sys.argv[1]\n"
+            "if 'blue otter' not in prompt or 'Use this template as reference' not in prompt: sys.exit(2)\n"
+            "reply = 'Remembered blue otter.' if 'second turn' in prompt else 'Found the field.'\n"
+            "print(json.dumps({'reply': reply, 'action': {'type': 'parameter_search', 'query': 'learning rate'}}))\n",
+            encoding="utf-8",
+        )
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=10).json()
+        original = {
+            key: config[key] for key in ("enabled", "backend", "model", "api_url", "arguments", "binary", "instruction_dirs")
+        }
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=original, timeout=10).raise_for_status())
+        requests.put(
+            f"{api}/config",
+            json={
+                **original,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=10,
+        ).raise_for_status()
+        template = requests.post(
+            f"{api}/templates", json={"name": "Chat fixture", "prompt": "Use this template as reference"}, timeout=10
+        ).json()
+        self.addCleanup(lambda: requests.delete(f"{api}/templates/{template['id']}", timeout=10).raise_for_status())
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            select = wait.until(EC.visibility_of_element_located((By.ID, "agents-chat-template")))
+            Select(select).select_by_visible_text("Chat fixture")
+            for message, reply in (("Find blue otter", "Found the field."), ("second turn", "Remembered blue otter.")):
+                box = wait.until(EC.element_to_be_clickable((By.ID, "agents-chat-message")))
+                box.send_keys(message)
+                button = driver.find_element(By.CSS_SELECTOR, ".agents-chat button[type=submit]")
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+                wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), reply))
+                wait.until(lambda d: d.find_element(By.ID, "sidebar-search").get_attribute("value") == "learning rate")
+                driver.refresh()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Remembered blue otter."))
+
+        self.for_each_browser("interact_live_cli", scenario)
