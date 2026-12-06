@@ -260,3 +260,22 @@ test('the editable transcript follows the message range retained by the server',
     store.addContext(chat, body);
     expect(body.revision).toBe('current');
 });
+
+test('restores the draft and first-turn template only in the originating account', async () => {
+    store.conversation.templateId = 'job-repair';
+    scopeEffect();
+    auth.currentUser = {id: 'bob'};
+    scopeEffect();
+    await store.open();
+    expect(store.conversation.draft).toBe('');
+    expect(store.conversation.templateId).toBe('');
+    auth.currentUser = {id: 'alice'};
+    scopeEffect();
+    await store.open();
+    expect(store.conversation.draft).toBe('How should I train?');
+    expect(store.conversation.templateId).toBe('job-repair');
+    store.resetChat();
+    scopeEffect();
+    expect(sessionStorage.getItem(store.storageKey + '.draft')).toBeNull();
+    expect(sessionStorage.getItem(store.storageKey + '.template')).toBeNull();
+});

@@ -202,7 +202,9 @@ document.addEventListener('alpine:init', () => {
             this.state?.cancelTurn?.();
             const id = sessionStorage.getItem(storageKey);
             this.state = {
-                storageKey, sessionId: '', revision: null, historyChange: null, messages: [], draft: '', templateId: '',
+                storageKey, sessionId: '', revision: null, historyChange: null, messages: [],
+                draft: sessionStorage.getItem(storageKey + '.draft') || '',
+                templateId: id ? '' : sessionStorage.getItem(storageKey + '.template') || '',
                 provideInfo: sessionStorage.getItem(storageKey + '.context') !== 'off',
                 form: null,
                 busy: !!id, progress: id ? 'restoring' : '', chatError: '',
@@ -439,6 +441,14 @@ document.addEventListener('alpine:init', () => {
         if (chat.state && !chat.conversation) {
             chat.state.cancelTurn?.();
             chat.state = null;
+        }
+        const current = chat.conversation;
+        if (current && !current.busy) {
+            const key = current.storageKey;
+            if (current.draft) sessionStorage.setItem(key + '.draft', current.draft);
+            else sessionStorage.removeItem(key + '.draft');
+            if (!current.sessionId && current.templateId) sessionStorage.setItem(key + '.template', current.templateId);
+            else sessionStorage.removeItem(key + '.template');
         }
     });
 });

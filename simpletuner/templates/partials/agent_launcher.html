@@ -2,7 +2,7 @@
      @agent-launcher-state.window="applyState($event.detail)"
      @agent-chat-metadata-changed.window="if (backendReady && (opened || launcherChatLoaded)) loadChat()"
      x-effect="finishWizardHandoff()"
-     @resize.window="scheduleMeasure()" @scroll.window.passive="scheduleMeasure()"
+     @pagehide.window="if (gesture) saveLayout()" @resize.window="scheduleMeasure()" @scroll.window.passive="scheduleMeasure()"
      x-cloak>
     <button id="agent-launcher-button" x-ref="launcher" class="agent-launcher-button btn btn-primary"
             type="button" x-show="visible && !opened && geometry" :style="launcherStyle"

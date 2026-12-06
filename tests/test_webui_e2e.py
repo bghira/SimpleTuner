@@ -11269,10 +11269,22 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             before = bounds(panel)
             ActionChains(driver).drag_and_drop_by_offset(control("resize"), 56, 46).perform()
             wait.until(lambda _: abs(bounds(panel)["width"] - before["width"]) > 20)
+            floating = bounds(panel)
             self.assertTrue(dock_clear(panel))
             # Keep talking while visiting another HTMX tab.
             box = panel.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]")
             box.send_keys("geometry fixture")
+            panel.find_element(By.TAG_NAME, "summary").click()
+            picker = Select(driver.find_element(By.ID, "agent-launcher-chat-template"))
+            picker.select_by_value("job-repair")
+            driver.refresh()
+            panel = control("window")
+            box = wait.until(EC.visibility_of_element_located((By.ID, "agent-launcher-chat-message")))
+            self.assertEqual(box.get_attribute("value"), "geometry fixture")
+            self.assertEqual(driver.find_element(By.ID, "agent-launcher-chat-template").get_attribute("value"), "job-repair")
+            self.assertNotEqual(driver.switch_to.active_element, box)
+            for prop in ("left", "top", "width", "height"):
+                self.assertAlmostEqual(bounds(panel)[prop], floating[prop], delta=2)
             driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='notifications']").click()
             wait.until(EC.visibility_of_element_located((By.ID, "notifications-tab-content")))
             self.assertEqual(box.get_attribute("value"), "geometry fixture")
@@ -11282,10 +11294,17 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             self.assertGreater(bounds(panel)["height"], before["height"])
             content = bounds(driver.find_element(By.ID, "notifications-tab-content"))
             self.assertLessEqual(content["right"], bounds(panel)["left"] + 2)
+            driver.refresh()
+            panel = control("window")
+            wait.until(lambda _: panel.get_attribute("data-docked") == "true")
+            wait.until(lambda _: dock_clear(panel))
             control("dock").click()
             wait.until(lambda _: panel.get_attribute("data-docked") != "true")
+            for prop in ("left", "top", "width", "height"):
+                self.assertAlmostEqual(bounds(panel)[prop], floating[prop], delta=2)
             control("close").click()
             wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-window")))
+            driver.refresh()
             control("button").click()
             panel = control("window")
             self.assertEqual(
@@ -11304,6 +11323,16 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             self.assertEqual(
                 len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-message")), 2
             )
+            # Restoring an open window must resume the saved chat without issuing another turn.
+            control("button").click()
+            panel = control("window")
+            control("dock").click()
+            driver.refresh()
+            panel = control("window")
+            wait.until(lambda _: panel.get_attribute("data-docked") == "true")
+            saved_chat = (By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(saved_chat, "Conversation carried over."))
+            self.assertEqual(len(panel.find_elements(By.CLASS_NAME, "agents-chat-message")), 2)
             # A narrow screen must leave both the composer and Events controls reachable,
             # even when a previously expanded Events panel takes most of the viewport.
             driver.execute_cdp_cmd(
@@ -11313,24 +11342,22 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
                 "localStorage.setItem('eventDockHeight', '650'); localStorage.setItem('eventDockCollapsed', 'false');"
             )
             driver.refresh()
-            launch = control("button")
-            wait.until(lambda _: dock_clear(launch))
-            bar = driver.find_element(By.CSS_SELECTOR, ".event-dock")
-            initial_height = bounds(bar)["height"]
-            launch.click()
             panel = control("window")
+            wait.until(lambda _: panel.get_attribute("data-docked") != "true")
+            bar = driver.find_element(By.CSS_SELECTOR, ".event-dock")
+            wait.until(EC.text_to_be_present_in_element(saved_chat, "Conversation carried over."))
             send = wait.until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher'] button[type=submit]"))
             )
             wait.until(lambda _: dock_clear(panel))
             self.assertFalse(driver.find_element(By.ID, "agent-launcher-dock").is_displayed())
-            self.assertLess(bounds(bar)["height"], initial_height)
+            capped_height = bounds(bar)["height"]
             self.assertGreaterEqual(bounds(panel)["left"], 0)
             self.assertLessEqual(bounds(panel)["right"], 390)
             self.assertLessEqual(bounds(send)["bottom"], bounds(panel)["bottom"])
             self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", panel))
             control("close").click()
-            wait.until(lambda _: abs(bounds(bar)["height"] - initial_height) < 2)
+            wait.until(lambda _: bounds(bar)["height"] > capped_height + 2)
             driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
             driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
             # Exercise both launcher destinations after setup.

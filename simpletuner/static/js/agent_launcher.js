@@ -78,8 +78,45 @@ window.agentLauncher = function () {
             this.chatBackendLabel = '';
             this.chatTemplates = [];
             this.setupHandoff = null;
+            this.docked = false;
+            this.requestedFrame = { ...defaultFrame };
             this.hideWindow(false);
             if (this.allowed) this.loadLauncherState();
+        },
+
+        restoreLayout() {
+            const key = this.scope + '.launcher';
+            const stored = sessionStorage.getItem(key);
+            if (!stored) return;
+            let saved;
+            try {
+                saved = JSON.parse(stored);
+            } catch {
+                sessionStorage.removeItem(key);
+                return;
+            }
+            if (!saved || typeof saved !== 'object') return;
+            this.docked = saved.docked === true;
+            for (const name of ['x', 'y', 'width', 'height']) {
+                if (Number.isFinite(saved.frame?.[name])) this.requestedFrame[name] = saved.frame[name];
+            }
+            if (saved.opened !== true || this.pendingHandoff) return;
+            const wizardWindow = saved.handoffWindow === true;
+            if (this.backendReady && (wizardWindow || (this.visible && this.destination === 'floating'))) {
+                this.handoffWindow = wizardWindow;
+                this.openWindow(false);
+            } else {
+                this.saveLayout();
+            }
+        },
+
+        saveLayout() {
+            if (!this.launcherStateLoaded || !this.scope || this.scope !== this.$store.agentChat.storageKey) return;
+            const {x, y, width, height} = this.requestedFrame;
+            sessionStorage.setItem(this.scope + '.launcher', JSON.stringify({
+                opened: this.opened, docked: this.docked, handoffWindow: this.handoffWindow,
+                frame: {x, y, width, height},
+            }));
         },
 
         async loadLauncherState() {
@@ -135,12 +172,14 @@ window.agentLauncher = function () {
 
         applyState(state) {
             if (!this.allowed || this.scope !== this.$store.agentChat.storageKey) return;
+            const initial = !this.launcherStateLoaded;
             this.settingsRequest++;
             this.launcherStateLoaded = true;
             this.launcherStateError = '';
             this.visible = state.visible === true;
             this.destination = state.destination;
             this.backendReady = state.backend_ready === true;
+            if (initial) this.restoreLayout();
             if (((!this.visible && !this.handoffWindow) || !this.backendReady) && this.opened) this.hideWindow(false);
             this.scheduleMeasure();
             if (this.pendingHandoff) this.routeWizardHandoff();
@@ -175,18 +214,19 @@ window.agentLauncher = function () {
             await this.openWindow();
         },
 
-        async openWindow() {
+        async openWindow(focus = true) {
             if (this.opened) return;
             this.opened = true;
             this.measure();
             if (this.desktop && !this.dockActive && this.requestedFrame.y === undefined) {
                 this.requestedFrame.y = this.geometry.y;
             }
-            this.$nextTick(() => this.focusChat(true));
+            this.saveLayout();
+            if (focus) this.$nextTick(() => this.focusChat(true));
             if (this.backendReady && !this.launcherChatLoaded) {
                 await this.loadChat();
                 this.$nextTick(() => {
-                    if (this.opened && document.activeElement === this.$refs.panel) this.focusChat(false);
+                    if (focus && this.opened && document.activeElement === this.$refs.panel) this.focusChat(false);
                 });
             }
         },
@@ -206,6 +246,7 @@ window.agentLauncher = function () {
             this.handoffWindow = false;
             this.opened = false;
             this.gesture = null;
+            this.saveLayout();
             this.measure();
             if (restoreFocus && this.visible) this.$nextTick(() => this.$refs.launcher.focus({ preventScroll: true }));
         },
@@ -230,6 +271,7 @@ window.agentLauncher = function () {
 
         toggleDock() {
             this.docked = !this.docked;
+            this.saveLayout();
             this.measure();
         },
 
@@ -323,7 +365,9 @@ window.agentLauncher = function () {
         },
 
         endGesture(event) {
-            if (event.pointerId === this.gesture?.pointerId) this.gesture = null;
+            if (event.pointerId !== this.gesture?.pointerId) return;
+            this.gesture = null;
+            this.saveLayout();
         },
     };
 };

@@ -77,3 +77,41 @@ test('ignores readiness results from a previous account', async () => {
     expect(launcher.opened).toBe(false);
     expect(launcher.launcherStateLoaded).toBe(false);
 });
+
+test('resets the frame on account change and restores only the current account after readiness', async () => {
+    sessionStorage.clear();
+    chat.pendingWizardHandoff = null;
+    const state = {visible: true, destination: 'floating', backend_ready: true};
+    launcher.applyState(state);
+    launcher.docked = true;
+    launcher.requestedFrame = {x: 225, y: 73, width: 370, height: 420};
+    launcher.opened = true;
+    launcher.saveLayout();
+    window.requestAgents.mockResolvedValue(state);
+    chat.storageKey = 'agents.interact.bob';
+    launcher.setScope(chat.storageKey);
+    await Promise.resolve();
+    expect(launcher.opened).toBe(false);
+    expect(launcher.docked).toBe(false);
+    expect(launcher.requestedFrame.x).toBeUndefined();
+    chat.storageKey = 'agents.interact.alice';
+    window.requestAgents.mockResolvedValueOnce(state).mockResolvedValueOnce({backend: 'codex', templates: []});
+    launcher.setScope(chat.storageKey);
+    await Promise.resolve();
+    expect(launcher.opened).toBe(true);
+    expect(launcher.docked).toBe(true);
+    expect(launcher.requestedFrame.x).toBe(225);
+});
+
+test.each([
+    {visible: false, destination: 'floating', backend_ready: true},
+    {visible: true, destination: 'floating', backend_ready: false},
+    {visible: true, destination: 'interact', backend_ready: true},
+])('a saved window respects current settings %j', state => {
+    chat.pendingWizardHandoff = null;
+    sessionStorage.setItem(chat.storageKey + '.launcher', JSON.stringify({opened: true, docked: true}));
+    launcher.applyState(state);
+    expect(launcher.opened).toBe(false);
+    expect(JSON.parse(sessionStorage.getItem(chat.storageKey + '.launcher')).opened).toBe(false);
+    expect(window.requestAgents).not.toHaveBeenCalled();
+});
