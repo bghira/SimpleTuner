@@ -377,6 +377,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 开启 **Provide extra info to agent** 后，聊天还会共享当前环境的数据加载器后端摘要，其中包括已配置的路径和分辨率。摘要不会包含存储凭据。在两种聊天视图中，智能体都可以通过一张表单询问多个问题。例如，数据集移动后，可以使用路径选择器在指定后端中选择文件或文件夹。核对后一次性提交答案即可继续对话。关闭表单后，也可以从最近一条回复重新打开。路径选择器可以浏览 WebUI 服务器上的文件以及已配置的 S3 兼容存储桶中的对象。其他后端可手动输入路径。
 
+等待回复时，完整聊天页面和浮动聊天窗口都会显示 CLI 报告的活动。根据后端的不同，你可能会看到助手正在思考、使用工具或准备回复。此时也可以切换聊天视图。使用自定义可执行文件时，界面会显示等待状态，直到收到回复。
+
 点击 Training Events 面板上方的 圆形机器人按钮（**Chat with agent**），即可在操作其他页面时与助手交谈。首次配置前，此按钮会打开 Agents 配置页；配置完成后，默认打开浮动聊天窗口。拖动标题栏可移动窗口，也可调整大小，或使用停靠按钮将窗口固定在内容区域右侧。点击 **View in Interact interface** 可在完整的 Agents 页面继续同一段对话。在 Easy Mode 中，可以使用 **Hide chat button** 或 **Show chat button** 隐藏或显示聊天按钮。在 **Advanced settings** 中，还可以设置按钮直接打开 Interact。
 
 使用 Ollama 时，请从服务器列表中选择可用模型。启用代理后，可在 **Manage automatic runs** 中开启内置修复规则，并选择每次触发修复所需的失败次数。在 **Templates** 中编辑自定义事件和提示词。

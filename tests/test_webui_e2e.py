@@ -10693,6 +10693,71 @@ print(json.dumps(result))
 
         self.for_each_browser("agent_launcher_preferences", scenario)
 
+    def test_live_agent_progress_follows_conversation_between_views(self):
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents/config"
+        config = requests.get(api, timeout=10).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=10).raise_for_status())
+
+        # The isolated Selenium server resolves native CLIs from its test home's bin directory.
+        if Path(sys.executable).with_name("claude").exists():
+            self.skipTest("A venv-local Claude executable takes precedence over the browser fixture")
+        executable = self.home_path / "bin" / "claude"
+        executable.parent.mkdir(exist_ok=True)
+        gate = self.state_dir / "finish_live_chat"
+        executable.write_text(
+            f"""#!{sys.executable}
+import json, sys, time
+from pathlib import Path
+assert 'stream-json' in sys.argv and '--include-partial-messages' in sys.argv
+assert 'status fixture' in sys.stdin.read()
+print(json.dumps({{"type":"stream_event","event":{{"type":"content_block_start","content_block":{{"type":"thinking"}}}}}}), flush=True)
+for _ in range(1200):
+    if Path({str(gate)!r}).exists(): break
+    time.sleep(0.05)
+answer = json.dumps({{"reply":"Live turn finished.", "action":None}})
+print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "result":answer}}))
+""",
+            encoding="utf-8",
+        )
+        executable.chmod(0o700)
+        self.addCleanup(executable.unlink)
+        requests.put(api, json={**saved, "enabled": True, "backend": "claude"}, timeout=10).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            launcher = "[data-agent-chat='launcher']"
+            full = "[data-agent-chat='interact']"
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, launcher + " textarea"))).send_keys(
+                "status fixture"
+            )
+            driver.find_element(By.CSS_SELECTOR, launcher + " button[type=submit]").click()
+            try:
+                for surface in (launcher, full):
+                    if surface == full:
+                        driver.find_element(By.ID, "agent-launcher-interact").click()
+                    indicator = wait.until(
+                        EC.visibility_of_element_located((By.CSS_SELECTOR, surface + " [data-agent-progress]"))
+                    )
+                    wait.until(lambda _: "Agent is thinking" in indicator.text)
+                    self.assertEqual(indicator.get_attribute("role"), "status")
+            finally:
+                gate.touch()
+            history = (By.CSS_SELECTOR, full + " .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Live turn finished."))
+            self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, full + " .agents-chat-message")), 2)
+            wait.until(lambda _: "Agent is thinking" not in driver.find_element(By.CSS_SELECTOR, full).text)
+
+        self.for_each_browser("live_agent_progress", scenario)
+
     def test_floating_chat_geometry_and_conversation_handoff(self):
         import shlex
         import sys

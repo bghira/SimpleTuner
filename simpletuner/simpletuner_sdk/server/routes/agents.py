@@ -1,12 +1,17 @@
 """Administrator configuration, template editing and run history for notification agents."""
 
 import asyncio
+import json
+import logging
+from contextlib import aclosing
 from shutil import which
+from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.responses import StreamingResponse
 
 from ..services.agents.interact import (
     FORM_VALIDATION_TIMEOUT,
@@ -14,6 +19,7 @@ from ..services.agents.interact import (
     FormResponse,
     InteractError,
     InteractStore,
+    ProgressKind,
     ask_cli,
     backend_ready,
     environment_context,
@@ -22,6 +28,7 @@ from ..services.agents.interact import (
     issue_form,
     load_backend,
     pending_form,
+    supports_live_progress,
 )
 from ..services.agents.runner import executable_search_path, ollama_base_url
 from ..services.agents.store import AgentStore
@@ -292,8 +299,17 @@ def _prepare_turn(payload: ChatRequest, store: AgentStore):
     return settings, cfg, executable, template, context
 
 
-async def _run_turn(store: AgentStore, settings: dict, cfg: AgentConfig, executable: str, prompt: str):
-    task = asyncio.create_task(ask_cli(cfg, executable, prompt))
+async def _run_turn(
+    store: AgentStore,
+    settings: dict,
+    cfg: AgentConfig,
+    executable: str,
+    prompt: str,
+    *,
+    on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
+):
+    options = {"on_progress": on_progress} if on_progress is not None else {}
+    task = asyncio.create_task(ask_cli(cfg, executable, prompt, **options))
     try:
         while True:
             await asyncio.wait({task}, timeout=1)
@@ -324,42 +340,142 @@ async def _form_user_message(payload: FormResponse, previous: list[dict]) -> dic
         raise InteractError(504, "The dataset path could not be verified in time") from exc
 
 
+async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=None):
+    settings, cfg, executable, template, context = prepared
+    dataset_scopes = context.pop("dataset_scopes", {}) if context else {}
+    start = asyncio.create_task(asyncio.to_thread(chat.start, owner, payload.session_id, payload.template_id, template))
+    try:
+        session_id, lease, template, previous = await asyncio.shield(start)
+    except asyncio.CancelledError:
+        # A SQLite call already running in the thread can acquire a lease after cancellation.
+        acquired = (await asyncio.gather(start, return_exceptions=True))[0]
+        if not isinstance(acquired, BaseException):
+            await asyncio.to_thread(chat.finish, acquired[0], acquired[1], None)
+        raise
+    completed = None
+    try:
+        if payload.form_response is None:
+            user_message = {"role": "user", "content": payload.message}
+        else:
+            user_message = await _form_user_message(payload.form_response, previous)
+        messages = [*previous, user_message]
+        prompt = format_prompt(template, context, messages)
+        reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
+        assistant_message = {"role": "assistant", "content": reply}
+        if action and action["type"] == "request_form":
+            action, scope = issue_form(action, context["environment"] if context else None, dataset_scopes)
+            assistant_message["action"] = action
+            if scope:
+                assistant_message["form_scope"] = scope
+        completed = [*messages, assistant_message]
+    finally:
+        await asyncio.to_thread(chat.finish, session_id, lease, completed)
+    result = {"session_id": session_id, "reply": reply, "action": action}
+    if payload.form_response is not None:
+        result["user_message"] = user_message
+    return result
+
+
+_NDJSON = "application/x-ndjson"
+_INTERACT_HEADERS = {"Cache-Control": "no-store", "Vary": "Accept"}
+
+
+def _accepts_progress(request: Request) -> bool:
+    for value in request.headers.getlist("accept"):
+        for entry in value.split(","):
+            media_type, *params = entry.split(";")
+            if media_type.strip().lower() != _NDJSON:
+                continue
+            quality = next(
+                (value for key, _, value in (param.partition("=") for param in params) if key.strip().lower() == "q"),
+                "1",
+            )
+            try:
+                if 0 < float(quality) <= 1:
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+async def _turn_events(payload, owner, chat, store, prepared):
+    queue = asyncio.Queue(maxsize=16)
+
+    async def progress(status: ProgressKind):
+        if queue.full():
+            queue.get_nowait()
+        queue.put_nowait(status)
+
+    def frame(**record):
+        return json.dumps(record) + "\n"
+
+    task = asyncio.create_task(_execute_turn(payload, owner, chat, store, prepared, on_progress=progress))
+    next_status = asyncio.create_task(queue.get())
+    try:
+        while True:
+            await asyncio.wait({task, next_status}, return_when=asyncio.FIRST_COMPLETED)
+            if next_status.done():
+                yield frame(type="progress", status=next_status.result())
+                next_status = asyncio.create_task(queue.get())
+            elif task.done():
+                break
+        try:
+            result = task.result()
+        except InteractError as exc:
+            yield frame(type="error", detail=str(exc), status=exc.status)
+        except Exception:
+            logging.getLogger(__name__).exception("Interactive agent turn failed")
+            yield frame(type="error", detail="The agent turn failed", status=500)
+        else:
+            yield frame(type="result", result=result)
+    finally:
+        for pending in (task, next_status):
+            if not pending.done():
+                pending.cancel()
+        await asyncio.gather(task, next_status, return_exceptions=True)
+
+
+class _InteractProgressResponse(StreamingResponse):
+    async def __call__(self, scope, receive, send):
+        # Watch for disconnect even while the CLI is quiet and there is nothing to send.
+        async def stream():
+            async with aclosing(self.body_iterator):
+                try:
+                    await self.stream_response(send)
+                except OSError:
+                    pass  # ASGI servers can also report a closed connection through send().
+
+        sender = asyncio.create_task(stream())
+        disconnected = asyncio.create_task(self.listen_for_disconnect(receive))
+        try:
+            done, _ = await asyncio.wait({sender, disconnected}, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in (sender, disconnected):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(sender, disconnected, return_exceptions=True)
+
+
 @router.post("/interact")
 async def interact_turn(
     payload: ChatRequest,
+    request: Request,
     response: Response,
     auth=Depends(agent_admin),
     chat: InteractStore = Depends(interact_store),
     store: AgentStore = Depends(store_for_request),
 ):
-    response.headers["Cache-Control"] = "no-store"
+    response.headers.update(_INTERACT_HEADERS)
     try:
-        settings, cfg, executable, template, context = await asyncio.to_thread(_prepare_turn, payload, store)
-        dataset_scopes = context.pop("dataset_scopes", {}) if context else {}
-        session_id, lease, template, previous = await asyncio.to_thread(
-            chat.start, auth.user.id, payload.session_id, payload.template_id, template
-        )
-        completed = None
-        try:
-            if payload.form_response is None:
-                user_message = {"role": "user", "content": payload.message}
-            else:
-                user_message = await _form_user_message(payload.form_response, previous)
-            messages = [*previous, user_message]
-            prompt = format_prompt(template, context, messages)
-            reply, action = await _run_turn(store, settings, cfg, executable, prompt)
-            assistant_message = {"role": "assistant", "content": reply}
-            if action and action["type"] == "request_form":
-                action, scope = issue_form(action, context["environment"] if context else None, dataset_scopes)
-                assistant_message["action"] = action
-                if scope:
-                    assistant_message["form_scope"] = scope
-            completed = [*messages, assistant_message]
-        finally:
-            await asyncio.to_thread(chat.finish, session_id, lease, completed)
-        result = {"session_id": session_id, "reply": reply, "action": action}
-        if payload.form_response is not None:
-            result["user_message"] = user_message
-        return result
+        prepared = await asyncio.to_thread(_prepare_turn, payload, store)
+        if _accepts_progress(request) and supports_live_progress(prepared[1].backend):
+            return _InteractProgressResponse(
+                _turn_events(payload, auth.user.id, chat, store, prepared),
+                media_type=_NDJSON,
+                headers={**_INTERACT_HEADERS, "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
+            )
+        return await _execute_turn(payload, auth.user.id, chat, store, prepared)
     except InteractError as exc:
-        raise HTTPException(exc.status, str(exc)) from exc
+        raise HTTPException(exc.status, str(exc), headers=_INTERACT_HEADERS) from exc

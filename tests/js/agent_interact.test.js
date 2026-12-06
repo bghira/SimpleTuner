@@ -1,0 +1,124 @@
+const {TextDecoder, TextEncoder} = require('node:util');
+const {ReadableStream} = require('node:stream/web');
+
+const reply = {session_id: 'session-1', reply: 'Use café settings.'};
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+const responseHeaders = contentType => ({get: () => contentType});
+let store;
+let auth;
+let scopeEffect;
+
+function streamResponse() {
+    let controller;
+    const body = new ReadableStream({
+        start(value) {
+            controller = value;
+        },
+    });
+    fetch.mockResolvedValueOnce({ok: true, headers: responseHeaders('application/x-ndjson; charset=utf-8'), body});
+    return controller;
+}
+
+function emit(controller, event) {
+    controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'));
+}
+
+beforeAll(() => {
+    global.TextDecoder = TextDecoder;
+    require('../../simpletuner/static/js/agent_interact.js');
+});
+
+beforeEach(async () => {
+    fetch.mockReset();
+    sessionStorage.clear();
+    auth = {loaded: true, shouldShowAdminTab: true, currentUser: {id: 'alice'}};
+    global.Alpine = {
+        store(name, value) {
+            if (name === 'agentChat') {
+                if (value) store = value;
+                return store;
+            }
+            return name === 'cloudAuth' ? auth : {};
+        },
+        effect(callback) {
+            scopeEffect = callback;
+        },
+    };
+    document.dispatchEvent(new Event('alpine:init'));
+    await store.open();
+    store.conversation.draft = 'How should I train?';
+});
+
+test('negotiates once, updates only from known statuses, and handles chunked UTF-8 and CRLF', async () => {
+    const controller = streamResponse();
+    const turn = store.sendMessage();
+    expect(store.progressLabel).toBe('Waiting for the agent…');
+    await settle();
+    expect(store.progressLabel).toBe('Agent is working…');
+    await store.sendMessage();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][1].headers.Accept).toBe('application/x-ndjson');
+    emit(controller, {type: 'progress', status: 'tool'});
+    emit(controller, {type: 'progress', status: 'private provider data'});
+    await settle();
+    expect(store.progressLabel).toBe('Agent is using a tool…');
+    const bytes = new TextEncoder().encode(JSON.stringify({type: 'result', result: reply}) + '\r\n');
+    const split = bytes.indexOf(0xc3) + 1;
+    controller.enqueue(bytes.slice(0, split));
+    controller.enqueue(bytes.slice(split));
+    await turn;
+    expect(store.conversation.messages.at(-1).content).toBe(reply.reply);
+    expect(store.progressLabel).toBe('');
+    expect(store.conversation.busy).toBe(false);
+});
+
+test('uses the same POST for a JSON response', async () => {
+    let resolveJSON;
+    fetch.mockResolvedValueOnce({
+        ok: true, headers: responseHeaders('application/json'),
+        json: () => new Promise(resolve => { resolveJSON = resolve; }),
+    });
+    const turn = store.sendMessage();
+    await settle();
+    expect(store.progressLabel).toBe('Waiting for the agent…');
+    resolveJSON(reply);
+    await turn;
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(store.conversation.sessionId).toBe(reply.session_id);
+    expect(store.progressLabel).toBe('');
+});
+
+test.each([
+    ['EOF', controller => controller.close(), 'The agent connection closed before a reply was received.'],
+    ['an oversized frame', controller => controller.enqueue(new Uint8Array(513 * 1024).fill(32)),
+        'The agent returned an invalid progress stream.'],
+    ['a terminal error', controller => emit(controller, {type: 'error', status: 504, detail: 'The agent timed out.'}),
+        'The agent timed out.'],
+])('restores the draft without retrying after %s', async (_name, finish, error) => {
+    const controller = streamResponse();
+    const turn = store.sendMessage();
+    finish(controller);
+    await turn;
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(store.conversation.draft).toBe('How should I train?');
+    expect(store.conversation.messages).toEqual([]);
+    expect(store.conversation.chatError).toBe(error);
+    expect(store.progressLabel).toBe('');
+});
+
+test('does not persist a reply or progress after the account changes', async () => {
+    const controller = streamResponse();
+    const turn = store.sendMessage();
+    await settle();
+    auth.currentUser = {id: 'bob'};
+    scopeEffect();
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+    await store.open();
+    emit(controller, {type: 'progress', status: 'tool'});
+    emit(controller, {type: 'result', result: reply});
+    await turn;
+    expect(store.progressLabel).toBe('');
+    expect(store.conversation.messages).toEqual([]);
+    expect(sessionStorage.getItem('agents.interact.alice')).toBeNull();
+    expect(sessionStorage.getItem('agents.interact.bob')).toBeNull();
+});

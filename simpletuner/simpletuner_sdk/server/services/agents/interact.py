@@ -13,12 +13,13 @@ from contextlib import suppress
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
-from typing import Callable, Literal, Self
+from typing import Awaitable, Callable, Literal, Self
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ..cloud.storage.base import BaseSQLiteStore
+from .interact_progress import NativeChat, ProgressKind, supports_live_progress
 from .runner import executable_search_path, provider_environment
 from .templates import AgentConfig, build_invocation, install_info
 
@@ -395,24 +396,18 @@ def final_text(backend: str, output: bytes) -> str:
         elif backend == "gemini":
             text = json.loads(output)["response"]
         elif backend == "opencode":
-            parts = []
-            terminal = False
-            for line in output.splitlines():
-                event = json.loads(line)
-                kind, part = event.get("type"), event.get("part", {})
-                if kind in {"step_start", "tool_use", "error"}:
-                    parts.clear()
-                    terminal = False
-                elif kind == "text":
-                    parts.append(part["text"])
-                    terminal = False
-                elif kind == "step_finish":
-                    terminal = part.get("reason") == "stop"
-            text = "".join(parts) if terminal else None
+            events = NativeChat(backend)
+            for line in output.split(b"\n"):
+                events.event(line)
+            text = events.text
         else:
             text = output.decode(errors="replace")
     except (ValueError, KeyError, AttributeError, TypeError, RecursionError) as exc:
         raise InteractError(502, "Could not read the final agent reply") from exc
+    return _checked_text(text)
+
+
+def _checked_text(text: str | None) -> str:
     if not isinstance(text, str) or not text.strip():
         raise InteractError(502, "The agent returned an empty reply")
     if len(text.encode(errors="replace")) > MAX_OUTPUT:
@@ -428,7 +423,24 @@ def _stop(proc):
             proc.kill()
 
 
-async def _capture(proc, stdin: str | None, limit: int) -> bytes:
+async def _capture(
+    proc,
+    stdin: str | None,
+    limit: int,
+    progress: tuple[NativeChat, Callable[[ProgressKind], Awaitable[None]]] | None = None,
+) -> bytes:
+    previous: ProgressKind | None = None
+
+    async def consume_event(line: bytes, native: NativeChat, on_progress: Callable[[ProgressKind], Awaitable[None]]):
+        nonlocal previous
+        try:
+            kind = native.event(line)
+        except (ValueError, KeyError, AttributeError, TypeError, RecursionError):
+            raise InteractError(502, "Could not read the final agent reply") from None
+        if kind is not None and kind != previous:
+            previous = kind
+            await on_progress(kind)
+
     async def write_prompt():
         if stdin is not None:
             try:
@@ -441,12 +453,26 @@ async def _capture(proc, stdin: str | None, limit: int) -> bytes:
 
     writer = asyncio.create_task(write_prompt())
     output = bytearray()
+    total = 0
     try:
         if proc.stdout is not None:
             while chunk := await proc.stdout.read(8192):
-                output.extend(chunk)
-                if len(output) > limit:
+                total += len(chunk)
+                if total > limit:
                     raise InteractError(502, "The agent reply exceeded the output limit")
+                if progress is None:
+                    output.extend(chunk)
+                    continue
+                # Frame on the ASCII newline before decoding, including split UTF-8 code points.
+                first, *rest = chunk.split(b"\n")
+                output.extend(first)
+                if rest:
+                    await consume_event(output, *progress)
+                    for line in rest[:-1]:
+                        await consume_event(line, *progress)
+                    output = bytearray(rest[-1])
+        if progress is not None and output:
+            await consume_event(output, *progress)
         await writer
         await proc.wait()
     finally:
@@ -454,16 +480,26 @@ async def _capture(proc, stdin: str | None, limit: int) -> bytes:
             writer.cancel()
             with suppress(asyncio.CancelledError):
                 await writer
-    return output
+    return bytes(output) if progress is None else b""
 
 
-async def ask_cli(cfg: AgentConfig, executable: str, prompt: str) -> tuple[str, dict | None]:
+async def ask_cli(
+    cfg: AgentConfig,
+    executable: str,
+    prompt: str,
+    *,
+    on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
+) -> tuple[str, dict | None]:
+    progress = (
+        (NativeChat(cfg.backend), on_progress) if on_progress is not None and supports_live_progress(cfg.backend) else None
+    )
+    native = progress[0] if progress is not None else None
     env = provider_environment(cfg.backend)
     last_message_file = cfg.backend in {"codex", "ollama"}
     workspace = (await asyncio.to_thread(install_info))["workspace"]
     with TemporaryDirectory(prefix="simpletuner-interact-") as output_dir:
         reply_file = Path(output_dir) / "reply.txt"
-        argv, stdin = build_invocation(cfg, prompt, workspace, chat_reply=reply_file)
+        argv, stdin = build_invocation(cfg, prompt, workspace, chat_reply=reply_file, chat_progress=native is not None)
         proc = None
         try:
             async with asyncio.timeout(TURN_TIMEOUT):
@@ -473,14 +509,16 @@ async def ask_cli(cfg: AgentConfig, executable: str, prompt: str) -> tuple[str, 
                     cwd=workspace,
                     env=env,
                     stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.DEVNULL if last_message_file else asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.DEVNULL if last_message_file and native is None else asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL,
                     start_new_session=os.name == "posix",
                 )
-                output = await _capture(proc, stdin, MAX_OUTPUT if cfg.backend == "custom" else MAX_NATIVE_OUTPUT)
+                output = await _capture(proc, stdin, MAX_OUTPUT if cfg.backend == "custom" else MAX_NATIVE_OUTPUT, progress)
             if proc.returncode:
                 raise InteractError(502, f"The agent CLI exited with status {proc.returncode}")
             if last_message_file:
+                if native is not None and not native.terminal:
+                    raise InteractError(502, "Could not read the final agent reply")
                 with reply_file.open("rb") as file:
                     output = file.read(MAX_OUTPUT + 1)
                 if len(output) > MAX_OUTPUT:
@@ -499,7 +537,7 @@ async def ask_cli(cfg: AgentConfig, executable: str, prompt: str) -> tuple[str, 
                                 pass
                         await proc.wait()
 
-    result = final_text(cfg.backend, output)
+    result = final_text(cfg.backend, output) if native is None or last_message_file else _checked_text(native.text)
     secrets = [value for key, value in env.items() if value and any(marker in key for marker in ("TOKEN", "API_KEY"))]
     reply, action = parse_reply(result)
     encoded_action = json.dumps(action, ensure_ascii=False)

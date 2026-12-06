@@ -26,6 +26,9 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+.agents-progress:has(span:last-child:not(:empty)) {
+    margin-block: .5rem;
+}
 
 .agents-chat-compact-host,
 .agents-chat-compact,

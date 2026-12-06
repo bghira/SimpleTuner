@@ -1,4 +1,5 @@
 {% from "partials/agent_chat_context.html" import context_option %}
+{% from "partials/agent_progress.html" import agent_progress %}
 {% set compact = chat_surface == 'launcher' %}
 {% set chat_id = 'agent-launcher-chat' if compact else 'agents-chat' %}
 {% macro template_picker() %}
@@ -62,7 +63,7 @@
                         </div>
                     </template>
                 </div>
-                <p class="text-muted mt-2 mb-0" role="status" x-show="chat.busy"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Waiting for the agent…</p>
+                {{ agent_progress() }}
                 <p class="alert alert-danger mt-2" role="alert" x-show="chat.chatError" x-text="chat.chatError"></p>
                 <form class="{{ 'agents-chat-compact-composer' if compact else 'mt-3' }}" @submit.prevent="$store.agentChat.sendMessage()">
                     {{ composer() }}

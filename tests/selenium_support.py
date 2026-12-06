@@ -59,6 +59,7 @@ def _run_test_server(port: int, home_path: str, webui_config_path: str, mode: Se
 
     # Ensure the subprocess uses the test's temporary HOME directory
     os.environ["HOME"] = home_path
+    os.environ["PATH"] = os.pathsep.join((str(Path(home_path) / "bin"), os.environ.get("PATH", os.defpath)))
     os.environ["SIMPLETUNER_WEB_UI_CONFIG"] = webui_config_path
     os.environ["SIMPLETUNER_STATE_DIR"] = str(Path(home_path) / ".simpletuner")
     os.environ["TQDM_DISABLE"] = "1"

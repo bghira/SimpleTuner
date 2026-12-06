@@ -1,4 +1,5 @@
 {% from "partials/agent_chat_context.html" import context_option %}
+{% from "partials/agent_progress.html" import agent_progress %}
 <dialog class="agent-form-dialog" data-agent-form x-data="agentFormDialog()" x-effect="syncDialog()"
         aria-labelledby="agent-form-title" @cancel="cancel($event)" @keydown.escape.stop>
     <template x-if="form?.open && action?.form_id === form.id">
@@ -38,7 +39,7 @@
                     <div class="mb-3">{{ context_option("agent-form") }}</div>
                 </fieldset>
                 <p class="alert alert-danger" role="alert" x-show="form.error" data-agent-form-error x-text="form.error"></p>
-                <p role="status" class="text-muted" x-show="busy">Waiting for the agent…</p>
+                {{ agent_progress() }}
                 <div class="d-flex flex-wrap justify-content-end gap-2">
                     <button type="button" class="btn btn-outline-secondary" data-agent-form-dismiss
                             @click="$store.agentChat.dismissForm()">Dismiss</button>

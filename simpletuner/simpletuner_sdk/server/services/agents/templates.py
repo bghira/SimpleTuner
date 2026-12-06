@@ -193,14 +193,14 @@ and leave further repair attempts to the operator.""",
 )
 
 
-def build_invocation(cfg, prompt, workspace, *, outcomes=False, chat_reply=None):
+def build_invocation(cfg, prompt, workspace, *, outcomes=False, chat_reply=None, chat_progress=False):
     dirs = [str(d) for d in cfg.directories()]
     model = ["--model", cfg.model] if cfg.model else []
     if cfg.backend in ("codex", "ollama"):
         argv = [
             "codex",
             "exec",
-            *(["--json"] if outcomes else []),
+            *(["--json"] if outcomes or chat_progress else []),
             "--sandbox",
             "workspace-write",
             "-c",
@@ -217,19 +217,25 @@ def build_invocation(cfg, prompt, workspace, *, outcomes=False, chat_reply=None)
     if cfg.backend == "claude":
         extra = ["--add-dir", *dirs] if dirs else []
         if chat_reply is not None:
-            extra.extend(["--no-session-persistence", "--output-format", "json"])
+            extra.append("--no-session-persistence")
+            if chat_progress:
+                extra.extend(["--output-format", "stream-json", "--verbose", "--include-partial-messages"])
+            else:
+                extra.extend(["--output-format", "json"])
         elif outcomes:
             extra.extend(["--output-format", "stream-json", "--verbose"])
         return ["claude", "--print", "--permission-mode", "acceptEdits", *model, *extra], prompt
     if cfg.backend == "gemini":
         extra = [value for d in dirs for value in ("--include-directories", d)]
         if chat_reply is not None:
-            extra.extend(["--output-format", "json"])
+            extra.extend(["--output-format", "stream-json" if chat_progress else "json"])
         elif outcomes:
             extra.extend(["--output-format", "stream-json"])
         return ["gemini", "--approval-mode", "auto_edit", *model, *extra, "--prompt", prompt], None
     if cfg.backend == "opencode":
         extra = ["--format", "json"] if outcomes or chat_reply is not None else []
+        if chat_progress:
+            extra.append("--thinking")
         return ["opencode", "run", "--standalone", *extra, *model, "--", prompt], None
     args = {"template": prompt, "workspace": workspace, "model": cfg.model}
     return [cfg.binary, *(render(arg, args) for arg in shlex.split(cfg.arguments))], None

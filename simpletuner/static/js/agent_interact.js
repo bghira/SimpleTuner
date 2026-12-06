@@ -3,22 +3,109 @@ window.agentBackendLabels = {
     opencode: 'OpenCode', ollama: 'Ollama (via Codex CLI)', custom: 'Custom CLI',
 };
 
+const agentProgressLabels = new Map([
+    ['restoring', 'Restoring conversation…'],
+    ['waiting', 'Waiting for the agent…'],
+    ['working', 'Agent is working…'],
+    ['thinking', 'Agent is thinking…'],
+    ['tool', 'Agent is using a tool…'],
+    ['responding', 'Agent is preparing a response…'],
+]);
+const agentStreamStatuses = new Set(['working', 'thinking', 'tool', 'responding']);
+const agentStreamType = 'application/x-ndjson';
+const maxAgentFrameLength = 512 * 1024;
+
+function agentRequestError(status, details) {
+    const message = Array.isArray(details) ? details.map(item => item.msg).join(' · ') : details;
+    const error = new Error(typeof message === 'string' ? message : `Request failed (${status}).`);
+    error.status = status;
+    return error;
+}
+
+async function readAgentResponse(response) {
+    if (!response.ok) {
+        const details = (await response.json().catch(() => ({}))).detail;
+        throw agentRequestError(response.status, details);
+    }
+    if (response.status !== 204) return response.json();
+}
+
 window.requestAgents = async function(path, method = 'GET', body) {
     const options = { method };
     if (body !== undefined) {
         options.headers = { 'Content-Type': 'application/json' };
         options.body = JSON.stringify(body);
     }
-    const response = await fetch('/api/agents' + path, options);
-    if (!response.ok) {
-        const details = (await response.json().catch(() => ({}))).detail;
-        const message = Array.isArray(details) ? details.map(item => item.msg).join(' · ') : details;
-        const error = new Error(typeof message === 'string' ? message : `Request failed (${response.status}).`);
-        error.status = response.status;
-        throw error;
-    }
-    if (response.status !== 204) return response.json();
+    return readAgentResponse(await fetch('/api/agents' + path, options));
 };
+
+async function readAgentStream(body, onProgress) {
+    const interrupted = () => new Error('The agent connection closed before a reply was received.');
+    const invalid = () => new Error('The agent returned an invalid progress stream.');
+    if (!body) throw interrupted();
+    const reader = body.getReader();
+    const decoder = new TextDecoder('utf-8', {fatal: true});
+    let pending = '';
+    try {
+        while (true) {
+            const {done, value} = await reader.read().catch(() => { throw interrupted(); });
+            let chunk;
+            try {
+                chunk = done ? decoder.decode() : decoder.decode(value, {stream: true});
+            } catch {
+                throw invalid();
+            }
+            let start = 0;
+            while (start < chunk.length || (done && pending)) {
+                const newline = chunk.indexOf('\n', start);
+                const end = newline === -1 ? chunk.length : newline;
+                if (pending.length + end - start > maxAgentFrameLength) throw invalid();
+                pending += chunk.slice(start, end);
+                if (newline === -1 && !done) break;
+                start = end + 1;
+                const line = pending.trim();
+                pending = '';
+                if (!line) continue;
+                let frame;
+                try {
+                    frame = JSON.parse(line);
+                } catch {
+                    if (done && newline === -1) throw interrupted();
+                    throw invalid();
+                }
+                if (frame?.type === 'progress') {
+                    if (agentStreamStatuses.has(frame.status)) onProgress(frame.status);
+                } else if (frame?.type === 'result' && typeof frame.result?.session_id === 'string' &&
+                           typeof frame.result.reply === 'string') {
+                    return frame.result;
+                } else if (frame?.type === 'error' && Number.isInteger(frame.status) && typeof frame.detail === 'string') {
+                    throw agentRequestError(frame.status, frame.detail);
+                } else {
+                    throw invalid();
+                }
+            }
+            if (done) throw interrupted();
+        }
+    } finally {
+        reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
+}
+
+async function requestAgentTurn(body, onProgress, signal) {
+    const response = await fetch('/api/agents/interact', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'Accept': agentStreamType},
+        body: JSON.stringify(body),
+        signal,
+    });
+    const mediaType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    if (!response.ok || mediaType !== agentStreamType) {
+        return readAgentResponse(response);
+    }
+    onProgress('working');
+    return readAgentStream(response.body, onProgress);
+}
 
 document.addEventListener('alpine:init', () => {
     Alpine.store('agentChat', {
@@ -36,15 +123,19 @@ document.addEventListener('alpine:init', () => {
             const latest = this.conversation?.messages.at(-1);
             return latest?.role === 'assistant' && latest.action?.type === 'request_form' ? latest.action : null;
         },
+        get progressLabel() {
+            return agentProgressLabels.get(this.conversation?.progress) || '';
+        },
         async open() {
             const storageKey = this.storageKey;
             if (!storageKey || this.conversation) return;
+            this.state?.cancelTurn?.();
             const id = sessionStorage.getItem(storageKey);
             this.state = {
                 storageKey, sessionId: '', messages: [], draft: '', templateId: '',
                 provideInfo: sessionStorage.getItem(storageKey + '.context') !== 'off',
                 form: null,
-                busy: !!id, chatError: '',
+                busy: !!id, progress: id ? 'restoring' : '', chatError: '',
             };
             const chat = this.conversation;
             if (!id) return;
@@ -60,6 +151,7 @@ document.addEventListener('alpine:init', () => {
                 chat.chatError = error.message;
             } finally {
                 chat.busy = false;
+                chat.progress = '';
             }
         },
         resetChat() {
@@ -98,6 +190,19 @@ document.addEventListener('alpine:init', () => {
         dismissForm() {
             if (this.conversation?.form) this.conversation.form.open = false;
         },
+        async requestTurn(chat, body) {
+            const controller = new AbortController();
+            chat.cancelTurn = () => controller.abort();
+            chat.progress = 'waiting';
+            try {
+                return await requestAgentTurn(body, status => {
+                    if (chat === this.conversation) chat.progress = status;
+                }, controller.signal);
+            } finally {
+                chat.cancelTurn = null;
+                chat.progress = '';
+            }
+        },
         async submitForm() {
             const chat = this.conversation;
             const form = chat?.form;
@@ -125,7 +230,7 @@ document.addEventListener('alpine:init', () => {
             chat.busy = true;
             chat.chatError = '';
             try {
-                const result = await window.requestAgents('/interact', 'POST', body);
+                const result = await this.requestTurn(chat, body);
                 if (chat !== this.conversation) return;
                 chat.messages.push(result.user_message);
                 this.acceptReply(chat, result);
@@ -172,7 +277,7 @@ document.addEventListener('alpine:init', () => {
             chat.messages.push({role: 'user', content: message});
             chat.draft = '';
             try {
-                const result = await window.requestAgents('/interact', 'POST', body);
+                const result = await this.requestTurn(chat, body);
                 if (chat !== this.conversation) return;
                 this.acceptReply(chat, result);
             } catch (error) {
@@ -189,7 +294,10 @@ document.addEventListener('alpine:init', () => {
     });
     const chat = Alpine.store('agentChat');
     Alpine.effect(() => {
-        if (chat.state && !chat.conversation) chat.state = null;
+        if (chat.state && !chat.conversation) {
+            chat.state.cancelTurn?.();
+            chat.state = null;
+        }
     });
 });
 
