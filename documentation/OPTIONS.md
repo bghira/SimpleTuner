@@ -2196,3 +2196,9 @@ Assistant LoRA and AnyFlow temporarily raise Dynamo’s per-code compile-cache l
 ### `--minimax_h3_prompt_expander_url`
 
 Optionally set `minimax_h3_prompt_expander_url` to an OpenAI-compatible server hosting `MiniMaxAI/MiniMax-H3-Image-PE`. The released text-to-image/editing prompts expand positive captions before caching; reference images are included for edits. Set `MINIMAX_H3_PROMPT_EXPANDER_API_KEY` in the environment if authentication is required. Leave the URL empty to preserve dataset captions. `h3_image` LoRA training automatically loads the frozen assistant from `SimpleTuner/minimax-h3-image-training-assistant` (`pytorch_lora_weights.safetensors`). Override it with `assistant_lora_path` or opt out with `disable_assistant_lora=true`.
+
+## Worker repair commands
+
+For a supervised GPU worker, select the origin branch with `--branch` and pin its full Git SHA with `--expected-revision`. A job retry can require that SHA with `--require-revision`. Reuse the same `--idempotency-key` to recover the same retry job ID, and select `--format json` for scripts.
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)

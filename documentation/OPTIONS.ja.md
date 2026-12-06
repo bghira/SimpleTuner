@@ -2173,3 +2173,9 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 ### `--minimax_h3_prompt_expander_url`
 
 任意で `minimax_h3_prompt_expander_url` に `MiniMaxAI/MiniMax-H3-Image-PE` を提供する OpenAI 互換サーバーを指定します。公式の文生画像・編集プロンプトで正のキャプションをキャッシュ前に展開し、編集時には参照画像も渡します。認証には環境変数 `MINIMAX_H3_PROMPT_EXPANDER_API_KEY` を使用します。URL を空にすると元のキャプションを保持します。`h3_image` の LoRA 学習では、`SimpleTuner/minimax-h3-image-training-assistant` の補助モデル（`pytorch_lora_weights.safetensors`）を自動的に読み込み、凍結します。`assistant_lora_path` で変更するか、`disable_assistant_lora=true` で無効にできます。
+
+## ワーカー修復用のコマンド
+
+監視下の GPU ワーカーを更新するには、`--branch` で origin のブランチを選び、`--expected-revision` に完全な Git SHA を指定します。ジョブの再実行では `--require-revision` で同じ SHA を要求できます。同じ `--idempotency-key` を使うと再実行のジョブ ID を再取得できます。スクリプトでは `--format json` を指定します。
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)

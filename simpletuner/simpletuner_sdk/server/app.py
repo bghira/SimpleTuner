@@ -434,9 +434,10 @@ async def lifespan(app: FastAPI):
 
         remote_access = app.state.remote_access = RemoteAccess(app)
 
+    from .services.cloud.container import get_job_store
+
     worker_manager = None
     try:
-        from simpletuner.simpletuner_sdk.server.services.cloud.container import get_job_store
         from simpletuner.simpletuner_sdk.server.services.sse_manager import get_sse_manager
         from simpletuner.simpletuner_sdk.server.services.worker_manager import initialize_worker_manager
         from simpletuner.simpletuner_sdk.server.services.worker_repository import get_worker_repository
@@ -460,6 +461,17 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Kubeflow scheduling requires an initialized WorkerManager")
         logger.info("Kubeflow single-GPU job service started")
 
+    from .services.agents.interact import InteractStore
+    from .services.agents.runner import dispatch as dispatch_agents
+    from .services.agents.store import AgentStore
+
+    agent_dispatch = None
+    if app.state.mode in (ServerMode.TRAINER, ServerMode.UNIFIED):
+        app.state.agent_store = AgentStore(get_job_store().get_database_path())
+        app.state.agent_interact_store = InteractStore(app.state.agent_store.get_database_path())
+        origin = getattr(app.state, "remote_access_origin", "http://localhost:8001")
+        agent_dispatch = asyncio.create_task(dispatch_agents(app.state.agent_store, origin))
+
     if remote_access:
         remote_access.start()
 
@@ -473,6 +485,10 @@ async def lifespan(app: FastAPI):
 
         if remote_access:
             await remote_access.close()
+
+        if agent_dispatch:
+            agent_dispatch.cancel()
+            await asyncio.gather(agent_dispatch, return_exceptions=True)
 
         # Stop background tasks
         if stop_background_tasks:
@@ -584,9 +600,11 @@ def create_app(
 
         setup_security_middleware(app)
 
+    from .middleware.agent_access import AgentAccessGate
     from .middleware.remote_access import RemoteAccessGate
 
     app.add_middleware(RemoteAccessGate)
+    app.add_middleware(AgentAccessGate)
 
     # Mount avatars directory FIRST (more specific path must come before /static)
     # User-uploaded content stored in SimpleTuner home dir, not package static dir
@@ -745,6 +763,7 @@ def _add_trainer_routes(app: FastAPI):
 
     # Add API routes
     from .routes import global_router
+    from .routes.agents import router as agents_router
     from .routes.caption_filters import router as caption_filters_router
     from .routes.checkpoints import router as checkpoints_router
     from .routes.cloud import router as cloud_router
@@ -768,6 +787,7 @@ def _add_trainer_routes(app: FastAPI):
 
     for router in (
         global_router,
+        agents_router,
         models_router,
         datasets_router,
         dataset_viewer_router,

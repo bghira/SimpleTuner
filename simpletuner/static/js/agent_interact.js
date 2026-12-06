@@ -1,0 +1,519 @@
+window.agentBackendLabels = {
+    codex: 'Codex', claude: 'Claude', gemini: 'Gemini',
+    opencode: 'OpenCode', ollama: 'Ollama (via Codex CLI)', custom: 'Custom CLI',
+};
+
+const agentSearchLabels = new Map([
+    ['selected', 'The sidebar selected the only match.'],
+    ['multiple', 'Several matches. Choose one in the sidebar to open it.'],
+    ['none', 'No matches. Try a different search term.'],
+    ['unavailable', 'The sidebar could not open the search or its result.'],
+    ['interrupted', 'Another search replaced this one.'],
+]);
+
+const agentProgressLabels = new Map([
+    ['restoring', 'Restoring conversation…'],
+    ['waiting', 'Waiting for the agent…'],
+    ['working', 'Agent is working…'],
+    ['thinking', 'Agent is thinking…'],
+    ['tool', 'Agent is using a tool…'],
+    ['responding', 'Agent is preparing a response…'],
+]);
+const agentStreamStatuses = new Set(['working', 'thinking', 'tool', 'responding']);
+const agentStreamType = 'application/x-ndjson';
+const agentWizardSources = new Set(['training-wizard', 'onboarding-environment']);
+const maxAgentMessageLength = 4000;
+function validWizardHandoff(handoff) {
+    return agentWizardSources.has(handoff?.source) && typeof handoff.message === 'string' &&
+        handoff.message.length <= maxAgentMessageLength && !!handoff.message.trim();
+}
+
+const maxAgentFrameLength = 512 * 1024;
+
+function agentRequestError(status, details) {
+    const message = Array.isArray(details) ? details.map(item => item.msg).join(' · ') : details;
+    const error = new Error(typeof message === 'string' ? message : `Request failed (${status}).`);
+    error.status = status;
+    return error;
+}
+
+async function readAgentResponse(response) {
+    if (!response.ok) {
+        const details = (await response.json().catch(() => ({}))).detail;
+        throw agentRequestError(response.status, details);
+    }
+    if (response.status !== 204) return response.json();
+}
+
+window.requestAgents = async function(path, method = 'GET', body) {
+    const options = { method };
+    if (body !== undefined) {
+        options.headers = { 'Content-Type': 'application/json' };
+        options.body = JSON.stringify(body);
+    }
+    return readAgentResponse(await fetch('/api/agents' + path, options));
+};
+
+async function readAgentStream(body, onProgress) {
+    const interrupted = () => new Error('The agent connection closed before a reply was received.');
+    const invalid = () => new Error('The agent returned an invalid progress stream.');
+    if (!body) throw interrupted();
+    const reader = body.getReader();
+    const decoder = new TextDecoder('utf-8', {fatal: true});
+    let pending = '';
+    try {
+        while (true) {
+            const {done, value} = await reader.read().catch(() => { throw interrupted(); });
+            let chunk;
+            try {
+                chunk = done ? decoder.decode() : decoder.decode(value, {stream: true});
+            } catch {
+                throw invalid();
+            }
+            let start = 0;
+            while (start < chunk.length || (done && pending)) {
+                const newline = chunk.indexOf('\n', start);
+                const end = newline === -1 ? chunk.length : newline;
+                if (pending.length + end - start > maxAgentFrameLength) throw invalid();
+                pending += chunk.slice(start, end);
+                if (newline === -1 && !done) break;
+                start = end + 1;
+                const line = pending.trim();
+                pending = '';
+                if (!line) continue;
+                let frame;
+                try {
+                    frame = JSON.parse(line);
+                } catch {
+                    if (done && newline === -1) throw interrupted();
+                    throw invalid();
+                }
+                if (frame?.type === 'progress') {
+                    if (agentStreamStatuses.has(frame.status)) onProgress(frame.status);
+                } else if (frame?.type === 'result' && typeof frame.result?.session_id === 'string' &&
+                           typeof frame.result.reply === 'string') {
+                    return frame.result;
+                } else if (frame?.type === 'error' && Number.isInteger(frame.status) && typeof frame.detail === 'string') {
+                    throw agentRequestError(frame.status, frame.detail);
+                } else {
+                    throw invalid();
+                }
+            }
+            if (done) throw interrupted();
+        }
+    } finally {
+        reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
+}
+
+async function requestAgentTurn(body, onProgress, signal) {
+    const response = await fetch('/api/agents/interact', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'Accept': agentStreamType},
+        body: JSON.stringify(body),
+        signal,
+    });
+    const mediaType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    if (!response.ok || mediaType !== agentStreamType) {
+        return readAgentResponse(response);
+    }
+    onProgress('working');
+    return readAgentStream(response.body, onProgress);
+}
+
+document.addEventListener('alpine:init', () => {
+    Alpine.store('agentChat', {
+        state: null,
+        wizardHandoff: null,
+        wizardScope: null,
+
+        get storageKey() {
+            const auth = Alpine.store('cloudAuth');
+            if (!auth?.shouldShowAdminTab || (!auth.loaded && !auth.currentUser)) return null;
+            return 'agents.interact.' + (auth.currentUser?.id ?? 'local');
+        },
+        get pendingWizardHandoff() {
+            // Track both fields even before auth and the persisted scope agree.
+            const {wizardHandoff, wizardScope} = this;
+            return this.storageKey === wizardScope ? wizardHandoff : null;
+        },
+        get wizardHandoffConflicts() {
+            const chat = this.conversation;
+            return !!(chat?.sessionId || chat?.messages.length || chat?.draft || chat?.templateId || chat?.form ||
+                (this.storageKey && sessionStorage.getItem(this.storageKey)));
+        },
+        syncWizardScope() {
+            const scope = this.storageKey;
+            if (scope === this.wizardScope) return;
+            this.wizardScope = scope;
+            this.wizardHandoff = null;
+            if (!scope) return;
+            const stored = sessionStorage.getItem(scope + '.wizard');
+            if (!stored) return;
+            try {
+                const handoff = JSON.parse(stored);
+                if (validWizardHandoff(handoff)) {
+                    this.wizardHandoff = {source: handoff.source, message: handoff.message};
+                    return;
+                }
+            } catch {
+                // Invalid session storage is not a pending wizard request.
+            }
+            sessionStorage.removeItem(scope + '.wizard');
+        },
+        handoffFromWizard(handoff) {
+            this.syncWizardScope();
+            if (!this.storageKey || !validWizardHandoff(handoff) || this.pendingWizardHandoff) return false;
+            const {source, message} = handoff;
+            const pending = {source, message};
+            sessionStorage.setItem(this.storageKey + '.wizard', JSON.stringify(pending));
+            this.wizardHandoff = pending;
+            return true;
+        },
+        cancelWizardHandoff() {
+            if (!this.pendingWizardHandoff) return;
+            sessionStorage.removeItem(this.storageKey + '.wizard');
+            this.wizardHandoff = null;
+        },
+        sendWizardHandoff(startNew = false) {
+            const handoff = this.pendingWizardHandoff;
+            const chat = this.conversation;
+            if (!handoff || !chat || chat.busy || (this.wizardHandoffConflicts && !startNew)) return false;
+            this.resetChat();
+            chat.draft = handoff.message;
+            this.cancelWizardHandoff();
+            this.sendMessage();
+            return true;
+        },
+        get conversation() {
+            return this.state?.storageKey === this.storageKey ? this.state : null;
+        },
+        get pendingForm() {
+            const latest = this.conversation?.messages.at(-1);
+            return latest?.role === 'assistant' && latest.action?.type === 'request_form' ? latest.action : null;
+        },
+        get progressLabel() {
+            return agentProgressLabels.get(this.conversation?.progress) || '';
+        },
+        async open() {
+            const storageKey = this.storageKey;
+            if (!storageKey || this.conversation) return;
+            this.state?.cancelTurn?.();
+            const id = sessionStorage.getItem(storageKey);
+            this.state = {
+                storageKey, sessionId: '', messages: [], draft: '', templateId: '',
+                provideInfo: sessionStorage.getItem(storageKey + '.context') !== 'off',
+                form: null,
+                busy: !!id, progress: id ? 'restoring' : '', chatError: '',
+            };
+            const chat = this.conversation;
+            if (!id) return;
+            try {
+                const history = await window.requestAgents('/interact/' + encodeURIComponent(id));
+                if (chat !== this.conversation) return;
+                chat.sessionId = id;
+                chat.templateId = history.template_id || '';
+                chat.messages = history.messages;
+                const latest = chat.messages.at(-1);
+                if (latest?.action?.type === 'parameter_search') {
+                    const saved = sessionStorage.getItem(this.searchResultKey(chat, latest.action));
+                    if (agentSearchLabels.has(saved)) {
+                        latest.parameter_search_result = {query: latest.action.query, outcome: saved};
+                    }
+                }
+            } catch (error) {
+                if (chat !== this.conversation) return;
+                if (error.status === 404) sessionStorage.removeItem(storageKey);
+                chat.chatError = error.message;
+            } finally {
+                chat.busy = false;
+                chat.progress = '';
+            }
+        },
+        searchResultKey(chat, action) {
+            return chat.storageKey + '.' + chat.sessionId + '.search.' + action.query;
+        },
+        searchLabel(message) {
+            return agentSearchLabels.get(message.parameter_search_result?.outcome) || '';
+        },
+        clearSearchReceipt(chat, message) {
+            const action = message?.action;
+            if (action?.type === 'parameter_search') sessionStorage.removeItem(this.searchResultKey(chat, action));
+        },
+        resetChat() {
+            const chat = this.conversation;
+            if (!chat || chat.busy) return;
+            this.clearSearchReceipt(chat, chat.messages.at(-1));
+            chat.messages = [];
+            chat.form = null;
+            chat.sessionId = chat.draft = chat.templateId = chat.chatError = '';
+            sessionStorage.removeItem(chat.storageKey);
+        },
+        setContext(checked) {
+            const chat = this.conversation;
+            if (!chat) return;
+            chat.provideInfo = checked;
+            sessionStorage.setItem(chat.storageKey + '.context', checked ? 'on' : 'off');
+        },
+        addContext(chat, body) {
+            const feedback = chat.messages.at(-1)?.parameter_search_result;
+            if (feedback) body.parameter_search_result = feedback;
+            const { activeEnvironment } = Alpine.store('trainer');
+            if (chat.provideInfo && activeEnvironment) {
+                body.environment = activeEnvironment;
+                body.include_datasets = true;
+            }
+        },
+        openForm(formId) {
+            const chat = this.conversation;
+            const action = this.pendingForm;
+            if (!chat || chat.busy || action?.form_id !== formId) return;
+            if (chat.form?.id !== formId) {
+                chat.form = {
+                    id: formId, open: false, error: '',
+                    values: Object.fromEntries(action.fields.map(field => [field.id, ''])),
+                };
+            }
+            chat.form.open = true;
+        },
+        dismissForm() {
+            if (this.conversation?.form) this.conversation.form.open = false;
+        },
+        async requestTurn(chat, body) {
+            const controller = new AbortController();
+            chat.cancelTurn = () => controller.abort();
+            chat.progress = 'waiting';
+            try {
+                return await requestAgentTurn(body, status => {
+                    if (chat === this.conversation) chat.progress = status;
+                }, controller.signal);
+            } finally {
+                chat.cancelTurn = null;
+                chat.progress = '';
+            }
+        },
+        async submitForm() {
+            const chat = this.conversation;
+            const form = chat?.form;
+            const action = this.pendingForm;
+            if (!form?.open || chat.busy || action?.form_id !== form.id) return;
+            form.error = '';
+            const entries = [];
+            for (const field of action.fields) {
+                const rawValue = form.values[field.id];
+                const value = field.type === 'select' || field.type === 'dataset_path' ? rawValue : String(rawValue).trim();
+                if (!String(value).trim()) {
+                    if (!field.required) continue;
+                    form.error = `Enter a value for ${field.label}.`;
+                    return;
+                }
+                const number = Number(value);
+                if (field.type === 'number' && (!Number.isFinite(number) || Math.abs(number) > 1e308)) {
+                    form.error = `Enter a finite number for ${field.label}.`;
+                    return;
+                }
+                entries.push([field.id, field.type === 'number' ? number : value]);
+            }
+            const body = {session_id: chat.sessionId, form_response: {form_id: form.id, values: Object.fromEntries(entries)}};
+            this.addContext(chat, body);
+            chat.busy = true;
+            chat.chatError = '';
+            try {
+                const result = await this.requestTurn(chat, body);
+                if (chat !== this.conversation) return;
+                chat.messages.push(result.user_message);
+                await this.acceptReply(chat, result);
+            } catch (error) {
+                if (chat !== this.conversation) return;
+                if (form.open) form.error = error.message;
+                else chat.chatError = error.message;
+                return;
+            } finally {
+                chat.busy = false;
+            }
+            if (chat !== this.conversation) return;
+            this.maybeOpenReplyForm();
+        },
+        async acceptReply(chat, result) {
+            this.clearSearchReceipt(chat, chat.messages.at(-2));
+            chat.sessionId = result.session_id;
+            sessionStorage.setItem(chat.storageKey, result.session_id);
+            chat.form = null;
+            const action = result.action;
+            chat.messages.push({role: 'assistant', content: result.reply, action});
+            if (!action || !this.hasVisibleChat()) return;
+            if (action.type === 'parameter_search' && typeof action.query === 'string' &&
+                action.query.trim().length >= 2 && action.query.length <= 128) {
+                const detail = {query: action.query.trim(), completion: null};
+                window.dispatchEvent(new CustomEvent('agent-parameter-search', {detail}));
+                let outcome;
+                try {
+                    outcome = await detail.completion;
+                } catch (error) {
+                    console.error('Could not complete the sidebar search:', error);
+                }
+                if (chat !== this.conversation) return;
+                if (!agentSearchLabels.has(outcome)) outcome = 'unavailable';
+                chat.messages.at(-1).parameter_search_result = {query: detail.query, outcome};
+                sessionStorage.setItem(this.searchResultKey(chat, action), outcome);
+            } else if (action.type === 'switch_environment') {
+                const detail = {environment: action.environment, completion: null};
+                window.dispatchEvent(new CustomEvent('agent-switch-environment', {detail}));
+                await detail.completion;
+            }
+        },
+        hasVisibleChat() {
+            return [...document.querySelectorAll('[data-agent-chat]')].some(view => view.getClientRects().length > 0);
+        },
+        maybeOpenReplyForm() {
+            const form = this.pendingForm;
+            if (form && this.hasVisibleChat()) this.openForm(form.form_id);
+        },
+        async sendMessage() {
+            const chat = this.conversation;
+            if (!chat || chat.busy) return;
+            const message = chat.draft.trim();
+            if (!message) return;
+            chat.busy = true;
+            chat.chatError = '';
+            const body = {message};
+            if (chat.sessionId) body.session_id = chat.sessionId;
+            else if (chat.templateId) body.template_id = chat.templateId;
+            this.addContext(chat, body);
+            chat.messages.push({role: 'user', content: message});
+            chat.draft = '';
+            try {
+                const result = await this.requestTurn(chat, body);
+                if (chat !== this.conversation) return;
+                await this.acceptReply(chat, result);
+            } catch (error) {
+                if (chat !== this.conversation) return;
+                chat.messages.pop();
+                chat.draft = message;
+                chat.chatError = error.message;
+                return;
+            } finally {
+                chat.busy = false;
+            }
+            this.maybeOpenReplyForm();
+        },
+    });
+    const chat = Alpine.store('agentChat');
+    Alpine.effect(() => {
+        chat.syncWizardScope();
+        if (chat.state && !chat.conversation) {
+            chat.state.cancelTurn?.();
+            chat.state = null;
+        }
+    });
+});
+
+window.agentInteract = function() {
+    return {
+        get chat() {
+            return this.$store.agentChat.conversation;
+        },
+        resetChat() {
+            this.$store.agentChat.resetChat();
+            this.$nextTick(() => this.$refs.chatInput.focus());
+        },
+        scrollToReply(length) {
+            if (!length) return;
+            this.$nextTick(() => {
+                const history = this.$refs.chatHistory;
+                if (history) history.scrollTop = history.scrollHeight;
+            });
+        },
+    };
+};
+
+window.agentFormDialog = function() {
+    return {
+        picker: null,
+        shownId: null,
+
+        get chat() {
+            return this.$store.agentChat.conversation;
+        },
+        get form() {
+            return this.chat?.form;
+        },
+        get action() {
+            return this.$store.agentChat.pendingForm;
+        },
+        get busy() {
+            return this.chat?.busy;
+        },
+
+        syncDialog() {
+            const nextId = this.form?.open && this.form.id === this.action?.form_id ? this.form.id : null;
+            if (nextId === this.shownId) return;
+            this.shownId = nextId;
+            this.picker = null;
+            this.$nextTick(() => {
+                if (nextId !== this.shownId) return;
+                if (nextId) {
+                    if (!this.$root.open) this.$root.showModal();
+                    this.$root.querySelector('[data-agent-form-field]')?.focus();
+                } else if (this.$root.open) {
+                    this.$root.close();
+                    if (document.activeElement === document.body) {
+                        [...document.querySelectorAll('[data-agent-chat-input]:not(:disabled)')]
+                            .find(input => input.getClientRects().length)?.focus({ preventScroll: true });
+                    }
+                }
+            });
+        },
+        cancel(event) {
+            event.preventDefault();
+            if (this.picker) this.closePicker();
+            else this.$store.agentChat.dismissForm();
+        },
+        async browse(field) {
+            this.picker = {field, data: null, busy: false, error: '', request: 0};
+            this.$nextTick(() => this.$refs.pickerHeading?.focus());
+            await this.loadPaths();
+        },
+        async loadPaths(path, cursor) {
+            const picker = this.picker;
+            const { sessionId } = this.$store.agentChat.conversation;
+            const query = new URLSearchParams({field_id: picker.field.id});
+            if (path !== undefined) query.set('path', path);
+            if (cursor) query.set('cursor', cursor);
+            const request = ++picker.request;
+            picker.busy = true;
+            picker.error = '';
+            try {
+                const data = await window.requestAgents(`/interact/${encodeURIComponent(sessionId)}/forms/${encodeURIComponent(this.form.id)}/browse?${query}`);
+                if (picker === this.picker && request === picker.request) {
+                    picker.data = cursor ? {
+                        ...data,
+                        directories: [...picker.data.directories, ...data.directories],
+                        files: [...picker.data.files, ...data.files],
+                    } : data;
+                }
+            } catch (error) {
+                if (picker === this.picker && request === picker.request) picker.error = error.message;
+            } finally {
+                if (request === picker.request) {
+                    picker.busy = false;
+                    if (picker === this.picker && document.activeElement === document.body) {
+                        this.$refs.pickerHeading?.focus();
+                    }
+                }
+            }
+        },
+        closePicker() {
+            const fieldId = this.picker.field.id;
+            const browse = [...this.$root.querySelectorAll('[data-agent-form-browse]')]
+                .find(button => button.dataset.agentFormBrowse === fieldId);
+            this.picker = null;
+            this.$nextTick(() => browse?.focus());
+        },
+        selectPath(path) {
+            this.form.values[this.picker.field.id] = path;
+            this.closePicker();
+        },
+    };
+};

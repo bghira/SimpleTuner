@@ -359,6 +359,46 @@ class WorkerManager:
             )
             return []
 
+    @staticmethod
+    def _launch_record(workers, *, topology=None, gpu_ids=None):
+        return {
+            "workers": [worker.worker_id for worker in workers],
+            "gpu_ids": gpu_ids,
+            **({"topology": topology} if topology is not None else {}),
+        }
+
+    async def _prepare_replay(self, job, workers, launch):
+        metadata = job.metadata or {}
+        if not metadata.get("parent_job_id"):
+            return True
+        recorded = metadata["replay_launch"]
+        if "topology" in launch and isinstance(recorded.get("topology"), dict):
+            # Rendezvous uses the leader's current address when its process reconnects.
+            topology = {**recorded["topology"], "master_addr": launch["topology"]["master_addr"]}
+            recorded = {**recorded, "topology": topology}
+        if recorded != launch:
+            await self.job_store.update_job(
+                job.job_id,
+                {"status": "failed", "error_message": "Original worker launch topology changed."},
+                expected_status="pending",
+            )
+            return False
+        required = metadata.get("required_worker_revision")
+        return all(
+            worker.gpu_info.get("worker_replay_protocol") == 1 and (not required or worker.revision == required)
+            for worker in workers
+        )
+
+    @staticmethod
+    def _replay_event(job, worker):
+        if not (job.metadata or {}).get("parent_job_id"):
+            return {}
+        return {
+            "expected_worker_revision": job.metadata.get("required_worker_revision") or worker.revision,
+            "replay_input": job.metadata["replay_inputs"][worker.worker_id],
+            "replay_output_nonce": job.metadata["replay_output_nonce"],
+        }
+
     async def _dispatch_group(self, job):
         from ..routes.workers import is_worker_connected, push_group_commands
         from .worker_groups import worker_processes_per_node
@@ -374,6 +414,16 @@ class WorkerManager:
                 {"status": "failed", "error_message": "Update all workers to agents with NCCL support."},
                 expected_status="pending",
             )
+            return
+        topology = {
+            "nnodes": len(ids),
+            "nproc_per_node": worker_processes_per_node(workers),
+            "master_addr": workers[0].distributed_address,
+            "master_port": (job.metadata.get("config") or {}).get("main_process_port") or 29500,
+        }
+        gpu_ids = [worker.gpu_ids[: topology["nproc_per_node"]] if worker.gpu_ids else None for worker in workers]
+        launch = self._launch_record(workers, topology=topology, gpu_ids=gpu_ids)
+        if not await self._prepare_replay(job, workers, launch):
             return
         if not all(is_worker_connected(w.worker_id) for w in workers) or not await self.worker_repository.reserve_group(
             ids, job.job_id
@@ -393,23 +443,24 @@ class WorkerManager:
                 {
                     "status": "running",
                     "started_at": datetime.now(timezone.utc).isoformat(),
-                    "metadata": {"worker_id": ids[0], "worker_ids": ids, "worker_names": [w.name for w in workers]},
+                    "metadata": {
+                        "worker_id": ids[0],
+                        "worker_ids": ids,
+                        "worker_names": [w.name for w in workers],
+                        "worker_launch": launch,
+                        "launch_inputs": None,
+                    },
                 },
                 expected_status="pending",
             )
             if not claimed:
                 return
-            topology = {
-                "nnodes": len(ids),
-                "nproc_per_node": worker_processes_per_node(workers),
-                "master_addr": workers[0].distributed_address,
-                "master_port": event["config"].get("main_process_port") or 29500,
-            }
             delivered = push_group_commands(
                 {
                     worker.worker_id: {
                         **event,
-                        **({"gpu_ids": worker.gpu_ids[: topology["nproc_per_node"]]} if worker.gpu_ids else {}),
+                        **({"gpu_ids": gpu_ids[rank]} if gpu_ids[rank] else {}),
+                        **self._replay_event(job, worker),
                         "distributed": {**topology, "node_rank": rank},
                     }
                     for rank, worker in enumerate(workers)
@@ -522,9 +573,14 @@ class WorkerManager:
                 return False
             event["gpu_ids"] = worker.gpu_ids
 
+        launch = self._launch_record([worker], gpu_ids=[event.get("gpu_ids")])
+        if not await self._prepare_replay(job, [worker], launch):
+            return False
+        event.update(self._replay_event(job, worker))
+
         # Update job with worker assignment in metadata for status check validation
         updated_metadata = dict(job.metadata or {})
-        updated_metadata["worker_id"] = worker.worker_id
+        updated_metadata.update(worker_id=worker.worker_id, worker_launch=launch, launch_inputs=None)
         if not preserve_binding and not await self.worker_repository.reserve_group([worker.worker_id], job.job_id):
             return False
         claimed = False

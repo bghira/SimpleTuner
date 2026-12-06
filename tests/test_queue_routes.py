@@ -443,7 +443,7 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
             result = await submit_local_job(request, user=None)
             submit_remote.assert_not_awaited()
             await submit_local_job(LocalJobSubmitRequest(config_name="test-config", target="worker"), user=None)
-            submit_remote.assert_awaited_once_with("test-config", mock_config, None)
+            submit_remote.assert_awaited_once_with("test-config", mock_config, None, dataloader=None)
 
         # Should fall through to local execution
         self.assertTrue(result.success)

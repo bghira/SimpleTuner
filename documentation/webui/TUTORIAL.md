@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 Once you have the page loaded, you'll be asked onboarding questions to set up your environment.
 
+When you reach **Create Your First Environment**, you can choose **Set up with agent**. If Agents are off, select an installed coding tool and enable it. A floating chat opens with your environment choices and the agent asks what it needs to finish setup.
+
 #### Configuration directory
 
 The special configuration value `configs_dir` is introduced to point to a folder that contains all of your SimpleTuner configurations, which are recommended to be sorted into subdirectories - **the Web UI will do this for you**:
@@ -171,6 +173,8 @@ Use **Manage Configs** to get to the `Environment` tab where a list of your envi
 ### Configuration wizard
 
 I've worked hard to provide a comprehensive setup wizard that will help you configure some of the most important settings in a no-nonsense bootstrap to get started.
+
+At any step, choose **Send to agent** to continue in floating chat with your selections. If you already have a conversation or a draft, you can keep it or start a new chat for the wizard.
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
@@ -369,6 +373,48 @@ On the **Environment** page, you'll see the newly-configured training job, and b
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
+
+## Agents { #notification-agents }
+
+Open **Administration → Agents** as a server administrator. In **Easy Mode**, select **Set up an agent**, choose a coding tool, and check that the server can find it. Sign in to the tool as the account running SimpleTuner. The review step shows which templates can start automatically. On a fresh installation, **Enable agents** allows manual runs only. Select **Run for a job** to choose a training environment or **Manage automatic runs** to configure a trigger. **Advanced settings** opens the full form, including custom programs and instruction directories. The browser remembers your choice of view.
+
+The page opens on **Configuration** the first time and remembers your last tab. Enabling a configured coding tool unlocks **Interact** and **Runs**. In **Interact**, ask about installation, environment setup, or training parameters. Choose a template before sending the first message to use its instructions as context for the conversation. **Provide extra info to agent** is on by default. It adds the active environment name and the names of non-default settings to the next message. Turn it off to omit that context. The assistant can search for a parameter in the sidebar. A single match opens automatically. If several entries match, the search box receives focus so you can choose one. On your next message, the assistant can see how its search turned out.
+
+For example, ask “Switch to my validation environment.” Give the name shown in the environment selector. The selector updates in the same browser, and it asks before discarding unsaved edits.
+
+When **Provide extra info to agent** is on, the chat also shares a summary of the active environment’s dataloader backends, including configured paths and resolutions. Storage credentials stay out of that summary. The agent can ask for several inputs in one form in either chat view. For example, if a dataset has moved, use the path picker to choose a file or folder on the indicated backend. Review the answers and submit them together to continue the conversation. You can dismiss the form and reopen it from the latest reply. The picker can browse files on the WebUI server and objects in a configured S3-compatible bucket. For other backends, enter the path manually.
+
+While a reply is pending, the full and floating chats show the activity reported by the CLI. Depending on the backend, you may see the agent thinking, using a tool, or preparing a reply. You can switch views during a turn. Custom binaries show a waiting indicator until they return their reply.
+
+In Agents configuration, enter the model ID your CLI accepts or leave it blank to use its default. For custom commands, include `{model}` in the arguments to pass the model ID. **Context settings** lets you limit how much input Interact sends per turn. SimpleTuner applies the detected model limit when available and estimates prompt size conservatively. When space runs short, it drops the oldest exchanges from the prompt while keeping them in the chat. If the instructions and your newest message alone exceed the budget, shorten the message or raise the limit. Each turn starts a fresh CLI session. Codex, including the Ollama integration, and Claude disable native session saving. Gemini, OpenCode, and custom commands may keep their own local records.
+
+Use the round robot button (**Chat with agent**) above the Training Events dock to chat while working on another page. Before setup, it opens Agents configuration. After setup, it opens a floating chat by default. Drag the header to move it, resize the window, or use the dock button to place it along the right edge of the content area. **View in Interact interface** opens the same conversation in the full Agents page. In Easy Mode, use **Hide chat button** or **Show chat button**. In **Advanced settings**, you can also set the button to open Interact directly.
+
+For Ollama, choose an available model from the server list. After enabling agents, **Manage automatic runs** lets you turn on the built-in repair rule and choose how many failures trigger each repair. **Templates** contains custom events and prompts.
+
+Codex, Claude, Gemini, and OpenCode use their own tool and approval settings. The Ollama option requires a running local Ollama model and Codex CLI, which supplies the coding tools. An optional model overrides the CLI default. A custom backend takes an executable and arguments containing `{template}`; `{model}` and `{workspace}` are also available. Review the CLI's file, shell, network, and publishing permissions before enabling a template. The agent runs as the server user and can modify its workspace.
+
+Enter existing, colon-separated **Instruction directories** on the server, such as `instructions:team-instructions`. The run lists `AGENTS.md` and `CLAUDE.md` found directly in those directories and at the workspace root. Check **Installation and workspace** for the detected package location and starting directory. Source and editable installs start in their checkout. An installed package starts in the package directory. For a source fix or pull request, use a matching source checkout, not the installed package directory. Leave **Trusted frontend URL** blank for the local server or set it to a trusted HTTPS origin or local HTTP origin.
+
+In **Templates**, write a diagnosis-only prompt, add a description, and choose **Built-in** or **Custom**. Choose **Run manually**, select the training environment by name, and pick a run if the environment has several. Expand **Template contents** to review the description and prompt before starting. Manual runs bypass event thresholds but still require global execution to be enabled. Prompt variables are `{job_id}`, `{config_name}`, `{provider}`, `{status}`, `{worker_ids}`, `{event}`, `{run_id}`, `{api_url}`, `{install_kind}`, `{install_version}`, `{install_revision}`, `{package_path}`, `{workspace}`, and `{instruction_files}`.
+
+> Read {instruction_files}. Inspect the logs for {job_id} on {api_url}. Summarize the failure and suggest a test. Do not edit files, publish changes, restart anything, or retry the job.
+
+To run automatically, enable the template's event triggers and select the events. The threshold counts each selected event separately for each template, job owner, provider, and training configuration, at most once per job per event. Without a configuration name, the job ID separates the counter. A threshold of 2 for `job.failed` runs on the second, fourth, and subsequent even failures in the same series. `job.completed` resets the failure counter even when completion is not selected. Replay jobs do not trigger agents automatically. **Runs → View run** shows the job ID, run ID, trigger, time, outcome, and a bounded tail of CLI output. Refresh to follow progress.
+
+SimpleTuner appends the same outcome instructions to every template. A successful repair must be observed passing the original failure. The agent does not need to wait for the entire training run. **Runs** shows the agent attempt number, outcome, and any reported pull request or commit. The latest unread failure or blocked run adds a warning to the **Runs** tab. Opening that run’s details acknowledges that specific failure for all administrators. Refreshing the list does not acknowledge anything. The next attempt for the same training job receives the previous handoff (`last_context`) and any available references. Keep the handoff concise and use repository-relative paths. A custom CLI must write its final JSON report to stdout as specified in the appended instructions. A zero exit code alone is not a successful outcome.
+
+**Runs → View log** shows the complete session output in order, including plaintext and raw JSON, with recognized credentials redacted. Switch between **Readable events**, which summarizes recognized JSON events and lets you expand their details, and **Raw output**, which shows the original text. Use the page controls for long logs and **Refresh log** to see new output. In **Configuration → Advanced settings**, choose how many distinct training jobs keep their session logs (default 20). The count is based on when an agent most recently started a session for each job. Expiration removes the full logs, not the run history. Runs made before full session logging was added only have the output shown under **View run**.
+
+Disabling a template cancels its queued automatic runs. Deleting it also cancels its queued manual runs. Run history keeps the template name recorded for each run.
+
+Runs use a short-lived SimpleTuner credential for the bound job and its logs, retries created by that run, and update, revision, and resume operations for its assigned workers. It does not grant general administrator API access. The credential can also request an orchestrator shutdown that preserves active jobs. The repair template instructs the agent to verify that a supervisor will restart the service first. This API scope does not restrict the CLI's own filesystem or GitHub access. Review the built-in **Repair a failed training job** prompt before enabling it, since it asks the CLI to publish a pull request using the server's configured `gh`.
+
+For a repair, opt in each [persistent worker](../experimental/server/WORKERS.md#update-a-workers-source) using its dedicated clean checkout. Request the branch and full commit SHA, then verify that every original worker has reconnected in a new session with that exact SHA before resuming scheduling. The retry keeps the original workers in rank order and uses a new output directory. It requires a recorded launch and a verifiable dataset configuration. It rejects ambiguous checkpoint inputs such as `latest`, and checks that an explicitly recorded local checkpoint path still exists without verifying its file contents. Use the returned job ID to follow the retry. In an agent run, use its run ID as the idempotency key.
+
+```bash
+simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
+```
 
 ## Local training metrics
 

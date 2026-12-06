@@ -3,7 +3,16 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Annotated, Any, Dict, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+class WorkerLaunchInput(BaseModel):
+    config_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    dataset_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None
+    checkpoint_kind: Literal["none", "local", "unverifiable"]
+    checkpoint_path_sha256: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None
 
 
 class WorkerType(str, Enum):
@@ -52,6 +61,10 @@ class Worker:
     gpu_ids: list[int] | None = None
 
     drain_requested: bool = False
+    revision: str | None = None
+    session_id: str | None = None
+    update_enabled: bool = False
+    source_update: dict[str, Any] | None = None
 
     @property
     def scheduling_status(self) -> WorkerStatus:
@@ -103,6 +116,9 @@ class Worker:
             "worker_type": self.worker_type.value,
             "status": self.status.value,
             "drain_requested": self.drain_requested,
+            "revision": self.revision,
+            "session_id": self.session_id,
+            "update_enabled": self.update_enabled,
             "user_id": self.user_id,
             "gpu_info": self.gpu_info,
             "gpu_ids": self.gpu_ids,
@@ -148,6 +164,9 @@ class Worker:
             worker_type=WorkerType(data["worker_type"]),
             status=WorkerStatus(data["status"]),
             drain_requested=data.get("drain_requested", False),
+            revision=data.get("revision"),
+            session_id=data.get("session_id"),
+            update_enabled=data.get("update_enabled", False),
             token_hash=data["token_hash"],
             user_id=data["user_id"],
             gpu_info=data.get("gpu_info", {}),

@@ -1,0 +1,125 @@
+#agents-tab-content .agents-chat {
+    max-width: 62rem;
+}
+.agents-chat-history {
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+    overflow-y: auto;
+    max-height: 48vh;
+    padding: .75rem 0;
+}
+.agents-chat-message {
+    align-self: flex-start;
+    max-width: 94%;
+    min-width: 0;
+    padding: .65rem 1rem;
+    border-inline-start: 3px solid var(--bs-secondary);
+}
+.agents-chat-user {
+    align-self: flex-end;
+    border-color: var(--bs-primary);
+    color: var(--text-primary);
+    background: var(--card-bg-elevated);
+}
+.agents-chat-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.agents-progress:has(span:last-child:not(:empty)) {
+    margin-block: .5rem;
+}
+
+.agents-chat-compact-host,
+.agents-chat-compact,
+.agents-chat-compact .notifications-card-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+.agents-chat-compact-host {
+    min-height: 100%;
+    height: 100%;
+}
+.agents-chat-compact .notifications-card-header,
+.agents-chat-compact .notifications-card-body {
+    padding: 0;
+}
+.agents-chat-compact .notifications-card-header {
+    flex: none;
+    margin-bottom: .5rem;
+    border: 0;
+}
+.agents-chat-compact .notifications-card-header h5 {
+    font-size: .9rem;
+}
+.agents-chat-options {
+    flex: none;
+    font-size: .875rem;
+}
+.agents-chat-compact .agents-chat-history {
+    flex: 1;
+    min-height: 3.5rem;
+    max-height: none;
+    padding: .5rem 0;
+    overscroll-behavior: contain;
+}
+.agents-chat-compact .agents-chat-message {
+    padding: .35rem .65rem;
+}
+.agents-chat-compact-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: .5rem;
+    margin-top: .5rem;
+}
+.agents-chat-compact-composer .form-label {
+    margin-bottom: .25rem;
+    font-size: .875rem;
+}
+.agents-chat-compact-composer textarea {
+    font-size: max(1rem, 16px);
+    resize: none;
+}
+
+.agent-form-dialog {
+    width: min(34rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    max-height: calc(100dvh - 2rem);
+    padding: clamp(.85rem, 4vw, 1.5rem);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    background: var(--sidebar-bg);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+}
+.agent-form-dialog::backdrop {
+    background: rgb(0 0 0 / .6);
+}
+.agent-form-dialog input,
+.agent-form-dialog select {
+    font-size: max(1rem, 16px);
+}
+.agent-form-path-list {
+    max-height: 40vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.agent-form-path-list .list-group-item {
+    background: var(--card-bg-elevated);
+    border-color: var(--panel-border);
+}
+.agent-form-path-list .btn {
+    color: var(--text-primary);
+}
+.agent-form-path-list .btn:hover,
+.agent-form-path-list .btn:focus-visible {
+    background: var(--card-bg-hover);
+}
+.agent-form-dialog code {
+    color: var(--text-primary);
+}

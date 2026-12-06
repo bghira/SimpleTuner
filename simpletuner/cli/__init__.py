@@ -504,10 +504,13 @@ def _add_jobs_parser(subparsers):
     # retry
     retry_parser = jobs_subparsers.add_parser(
         "retry",
-        help="Retry a failed job",
+        help="Replay a failed or cancelled worker job",
         description="Resubmit a failed or cancelled job.",
     )
     retry_parser.add_argument("job_id", help="Job ID to retry")
+    retry_parser.add_argument("--require-revision", help="Require all original workers to load this full Git revision")
+    retry_parser.add_argument("--idempotency-key", help="Return the same retry job if this request is repeated")
+    retry_parser.add_argument("--format", choices=["json", "text"], default="text", help="Output format")
 
     # logs
     logs_parser = jobs_subparsers.add_parser(

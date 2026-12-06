@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 
 os.environ.setdefault("SIMPLETUNER_DISABLE_COLORS", "1")
 
+from simpletuner.cog_config import cog_training_config
 from simpletuner.helpers.configuration.loader import load_config
 from simpletuner.helpers.training.trainer import run_trainer_job
 
@@ -305,9 +306,7 @@ class SimpleTunerCogRunner:
         else:
             base_config = self._load_base_config(base_config_path)
 
-        merged_config = dict(base_config)
-        if config_overrides:
-            merged_config.update(config_overrides)
+        merged_config = cog_training_config({**base_config, **(config_overrides or {})})
         if max_train_steps is not None:
             merged_config["--max_train_steps"] = max_train_steps
 

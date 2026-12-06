@@ -42,10 +42,10 @@ For complex content (integrations, setup steps), use the call block:
 <div class="hero-cta hero-cta--{{ theme }}"
      data-theme="{{ theme }}"
      data-icon-shape="{{ icon_shape }}"
-     x-show="{{ show_condition }}"
+     {% if show_condition %}x-show="{{ show_condition }}"
      x-transition:leave="transition ease-in duration-200"
      x-transition:leave-start="opacity-100"
-     x-transition:leave-end="opacity-0">
+     x-transition:leave-end="opacity-0"{% endif %}>
 
     {% if show_dismiss %}
     <button type="button" class="hero-dismiss-btn" @click="{{ dismiss_method }}" title="Dismiss">

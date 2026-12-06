@@ -20,6 +20,8 @@
 
     [:octicons-arrow-right-24: Web UI チュートリアル](webui/TUTORIAL.md)
 
+    [:octicons-arrow-right-24: エージェント](webui/TUTORIAL.md#notification-agents)
+
 -   :material-chart-line:{ .lg .middle } __ローカルメトリクス__
 
     ---

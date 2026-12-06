@@ -89,6 +89,19 @@ class JobRepository(BaseSQLiteStore):
                 """
             )
 
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS worker_job_retries (
+                    principal TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    parent_job_id TEXT NOT NULL,
+                    required_revision TEXT,
+                    job_id TEXT NOT NULL,
+                    PRIMARY KEY (principal, idempotency_key)
+                )
+                """
+            )
+
             # Create indexes for common queries
             cursor.execute(
                 """
@@ -283,51 +296,9 @@ class JobRepository(BaseSQLiteStore):
         def _insert():
             conn = self._get_connection()
             try:
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    INSERT OR IGNORE INTO jobs (
-                        job_id, job_type, provider, status, config_name,
-                        created_at, started_at, completed_at, cost_usd,
-                        hardware_type, error_message, output_url, upload_token, user_id, metadata,
-                        priority, priority_override, queue_position, queued_at,
-                        requires_approval, approval_id, attempt, max_attempts,
-                        team_id, org_id, estimated_cost, allocated_gpus, num_processes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                    (
-                        job.job_id,
-                        job.job_type.value,
-                        job.provider,
-                        job.status,
-                        job.config_name,
-                        job.created_at,
-                        job.started_at,
-                        job.completed_at,
-                        job.cost_usd,
-                        job.hardware_type,
-                        job.error_message,
-                        job.output_url,
-                        job.upload_token,
-                        job.user_id,
-                        json.dumps(job.metadata),
-                        job.priority,
-                        job.priority_override,
-                        job.queue_position,
-                        job.queued_at,
-                        1 if job.requires_approval else 0,
-                        job.approval_id,
-                        job.attempt,
-                        job.max_attempts,
-                        job.team_id,
-                        job.org_id,
-                        job.estimated_cost,
-                        json.dumps(job.allocated_gpus) if job.allocated_gpus else None,
-                        job.num_processes,
-                    ),
-                )
+                inserted = self._insert_job(conn, job)
                 conn.commit()
-                return cursor.rowcount > 0
+                return inserted
             finally:
                 conn.close()
 
@@ -336,6 +307,112 @@ class JobRepository(BaseSQLiteStore):
             if not inserted:
                 logger.debug("Job %s already exists, skipping add", job.job_id)
             return inserted
+
+    @staticmethod
+    def _insert_job(conn, job: UnifiedJob) -> bool:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT OR IGNORE INTO jobs (
+                job_id, job_type, provider, status, config_name,
+                created_at, started_at, completed_at, cost_usd,
+                hardware_type, error_message, output_url, upload_token, user_id, metadata,
+                priority, priority_override, queue_position, queued_at,
+                requires_approval, approval_id, attempt, max_attempts,
+                team_id, org_id, estimated_cost, allocated_gpus, num_processes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+            (
+                job.job_id,
+                job.job_type.value,
+                job.provider,
+                job.status,
+                job.config_name,
+                job.created_at,
+                job.started_at,
+                job.completed_at,
+                job.cost_usd,
+                job.hardware_type,
+                job.error_message,
+                job.output_url,
+                job.upload_token,
+                job.user_id,
+                json.dumps(job.metadata),
+                job.priority,
+                job.priority_override,
+                job.queue_position,
+                job.queued_at,
+                1 if job.requires_approval else 0,
+                job.approval_id,
+                job.attempt,
+                job.max_attempts,
+                job.team_id,
+                job.org_id,
+                job.estimated_cost,
+                json.dumps(job.allocated_gpus) if job.allocated_gpus else None,
+                job.num_processes,
+            ),
+        )
+        return cursor.rowcount > 0
+
+    async def create_worker_retry(
+        self, parent: UnifiedJob, child: UnifiedJob, principal: str, key: str | None, revision: str | None
+    ) -> tuple[str, bool]:
+        """Record replay lineage, deduplication, and the pending job in one transaction."""
+
+        def create(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            if key is not None:
+                existing = conn.execute(
+                    """
+                    SELECT parent_job_id, required_revision, job_id FROM worker_job_retries
+                    WHERE principal = ? AND idempotency_key = ?
+                    """,
+                    (principal, key),
+                ).fetchone()
+                if existing:
+                    if (existing["parent_job_id"], existing["required_revision"]) != (parent.job_id, revision):
+                        raise ValueError("The idempotency key belongs to a different retry request.")
+                    return existing["job_id"], False
+
+            row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (parent.job_id,)).fetchone()
+            if (
+                not row
+                or row["provider"] != "worker"
+                or row["status"] != parent.status
+                or row["user_id"] != parent.user_id
+                or json.loads(row["metadata"]) != parent.metadata
+            ):
+                raise ValueError("The original job changed before the retry could be queued.")
+
+            if not self._insert_job(conn, child):
+                raise ValueError("The new retry job ID already exists.")
+            if key is not None:
+                conn.execute(
+                    "INSERT INTO worker_job_retries VALUES (?, ?, ?, ?, ?)",
+                    (principal, key, parent.job_id, revision, child.job_id),
+                )
+            return child.job_id, True
+
+        (result,) = await self.execute_in_transaction([create])
+        return result
+
+    async def record_worker_launch_input(self, job_id: str, worker_id: str, launch_input: dict) -> None:
+        """Accept the first launch report from each currently assigned rank."""
+
+        def record(conn):
+            conn.execute(
+                """
+                UPDATE jobs SET metadata = json_patch(metadata, ?)
+                WHERE job_id = ? AND provider = 'worker' AND status IN ('starting', 'running', 'training')
+                  AND (json_extract(metadata, '$.worker_id') = ?
+                       OR ? IN (SELECT value FROM json_each(jobs.metadata, '$.worker_ids')))
+                  AND ? NOT IN (SELECT key FROM json_each(jobs.metadata, '$.launch_inputs'))
+                """,
+                (json.dumps({"launch_inputs": {worker_id: launch_input}}), job_id, worker_id, worker_id, worker_id),
+            )
+
+        await self.execute_in_transaction([record])
 
     async def update(
         self,

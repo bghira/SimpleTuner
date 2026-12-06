@@ -845,7 +845,10 @@ async def submit_local_job(
 
         # Dispatch to worker if requested/available
         if use_worker:
-            return await submit_worker_job(request.config_name, config, user)
+            from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
+
+            config, dataloader = resolve_worker_dataset_snapshot(config, config_store.config_dir)
+            return await submit_worker_job(request.config_name, config, user, dataloader=dataloader)
 
         # Get user's org_id for quota checks
         user_org_id = user.org_id if user else None

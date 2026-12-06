@@ -354,6 +354,21 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
 simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 ```
 
+### Worker का सोर्स कोड अपडेट करें { #update-a-workers-source }
+
+अपने नियंत्रण वाले persistent worker के लिए `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` को उसके समर्पित Git checkout पर सेट करें, जिसमें कोई स्थानीय बदलाव न हो। उसी checkout से worker के Python environment में `python -m pip install -e .` चलाएँ और worker को persistent मोड में शुरू करें। यह सुविधा तभी चालू करें जब आप orchestrator के worker प्रशासकों को `origin` से कोड चुनने की अनुमति देना चाहते हों।
+
+`admin.workers` अनुमति वाला प्रशासक ये कमांड चला सकता है:
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+अपडेट का अनुरोध idle worker को नए काम लेने से रोकता है, पुष्टि करता है कि `origin` की निर्दिष्ट branch का नवीनतम commit अपेक्षित SHA ही है, और उस commit पर नई स्थानीय branch बनाता है या मौजूदा स्थानीय branch को केवल fast-forward करता है। फिर यह उसी Python कमांड से worker प्रक्रिया को बदल देता है। यह dependencies इंस्टॉल नहीं करता। स्थानीय बदलाव वाले checkout, केवल स्थानीय commits वाली या किसी दूसरे worktree में सक्रिय branch, और पहले से काम सौंपे गए worker स्वीकार नहीं किए जाते। सफलता या विफलता के बाद भी worker नए काम नहीं लेता।
+
+`simpletuner workers resume WORKER_ID` से शेड्यूलिंग फिर शुरू करने से पहले पुष्टि करें कि `revision` अपेक्षित SHA है, `connected` true है, और `session_id` अपडेट कमांड से मिले मान से अलग है। केवल Git checkout बदलने का अर्थ यह नहीं है कि नई प्रक्रिया चल रही है।
+
 ### Token Rotate करें
 
 Worker का authentication token फिर से जनरेट करें:

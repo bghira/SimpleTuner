@@ -354,6 +354,21 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
 simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 ```
 
+### Update a worker's source { #update-a-workers-source }
+
+On a persistent worker that you manage, set `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` to its dedicated, clean Git checkout. Install SimpleTuner into the worker's Python environment with `python -m pip install -e .` from that checkout and launch the worker in persistent mode. Only opt in if you trust the orchestrator's worker administrators to choose code from the checkout's `origin`.
+
+An administrator with `admin.workers` can run:
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+The update request drains the idle worker, verifies the exact tip of the named branch on `origin`, switches to a new local branch or fast-forwards the existing local branch to that commit, and replaces the worker process using the same Python invocation. It does not install dependencies. Dirty checkouts, branches with unique local commits or checked out in another worktree, and workers with active assignments are rejected. The worker stays drained on success or failure.
+
+Before resuming scheduling with `simpletuner workers resume WORKER_ID`, check that `revision` matches the expected SHA, `connected` is true, and `session_id` differs from the one returned by the update command. A Git checkout change alone is not proof the new process is running.
+
 ### Rotate Token
 
 Regenerate a worker's authentication token:

@@ -9737,3 +9737,1462 @@ class EnvironmentExampleFilterTestCase(_TrainerPageMixin, WebUITestCase):
             self._exercise_filter(driver, form)
 
         self.for_each_browser("onboarding_example_filter", scenario)
+
+
+class NotificationAgentsFlowTestCase(WebUITestCase):
+    BROWSERS = ("chrome",)
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def _reset_browser_state(self, driver):
+        super()._reset_browser_state(driver)
+        # Web Storage belongs to the trainer origin, including the current chat and Easy Mode.
+        driver.get(f"{self.base_url}/health")
+        driver.execute_script("sessionStorage.clear(); localStorage.clear();")
+
+    def _prepare_browser_state(self):
+        from simpletuner.simpletuner_sdk.server.routes.webui_state import _CORE_STEP_DEFINITIONS, _OPTIONAL_STEPS
+
+        steps = {
+            step.id: {"completed_version": step.version} for step in (*_CORE_STEP_DEFINITIONS, *_OPTIONAL_STEPS.values())
+        }
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+
+    def test_configuration_templates_and_manual_run(self):
+        """Test the browser wiring with a fixture that never executes an agent CLI."""
+        self._prepare_browser_state()
+
+        def scenario(driver, _):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    localStorage.setItem('eventDockCollapsed', 'true');
+                    const realFetch = window.fetch.bind(window);
+                    const initialAgents = {
+                        config: {
+                            enabled: false, backend: 'codex', model: '', instruction_dirs: '',
+                            binary: '', arguments: '', api_url: '', log_retention_jobs: 20,
+                            install: {
+                                kind: 'installed package', package_path: '/example/site-packages/simpletuner',
+                                workspace: '/example/agent-workspace',
+                            },
+                            events: ['job.failed'], variables: ['job_id'], installed: {codex: true, claude: false},
+                        },
+                        templates: [{
+                            id: 'job-repair', name: 'Repair training', prompt: 'Inspect {job_id}',
+                            builtin: true, enabled: false, events: ['job.failed'], threshold: 2,
+                        }],
+                        runs: [],
+                    };
+                    window.fetch = async (input, options = {}) => {
+                        const url = new URL(input.url || input, window.location.href);
+                        const path = url.pathname;
+                        if (!path.startsWith('/api/agents/')) return realFetch(input, options);
+                        const store = JSON.parse(sessionStorage.getItem('agentsTest') || 'null') || initialAgents;
+                        const method = options.method || 'GET';
+                        const body = options.body ? JSON.parse(options.body) : null;
+                        const [, , , resource, id, action] = path.split('/');
+                        let result;
+                        if (resource === 'ollama') {
+                            if (!sessionStorage.ollamaModels) return Response.json({ detail: 'Start Ollama.' }, { status: 503 });
+                            return Response.json({ models: JSON.parse(sessionStorage.ollamaModels) });
+                        } else if (resource === 'config') {
+                            if (method === 'PUT') Object.assign(store.config, body);
+                            result = {...store.config, context_window_tokens: store.config.model === 'fixture-coder' ? 16000 : null, backend_ready: store.config.enabled, launcher: {visible:true, destination:'floating', backend_ready:store.config.enabled}};
+                        } else if (resource === 'launcher') {
+                            result = {visible: true, destination: 'floating', backend_ready: store.config.enabled};
+                        } else if (resource === 'interact') {
+                            if (method === 'POST') {
+                                (store.chatRequests ||= []).push(body);
+                                (store.messages ||= []).push({role: 'user', content: body.message}, {role: 'assistant', content: 'Look for learning rate.'});
+                                store.chatTemplate ||= body.template_id;
+                                result = {session_id: 'conversation', reply: 'Look for learning rate.', action: {type: 'parameter_search', query: 'learning rate'}};
+                            } else result = id ? {messages: store.messages, template_id: store.chatTemplate} : {backend: store.config.backend, templates: store.templates};
+                        } else if (resource === 'templates') {
+                            if (method === 'PATCH') {
+                                const template = store.templates.find(t => t.id === id);
+                                Object.assign(template, body);
+                                sessionStorage.setItem('agentsTest', JSON.stringify(store));
+                                return Response.json(template);
+                            }
+                            if (method === 'POST') store.templates.push({ ...body, id: 'new' });
+                            if (method === 'PUT') {
+                                Object.assign(store.templates.find(template => template.id === id), body);
+                            }
+                            if (method === 'DELETE') store.templates = store.templates.filter(template => template.id !== id);
+                            result = { templates: store.templates };
+                        } else if (resource === 'training-jobs') {
+                            result = {jobs: [
+                                {job_id: 'test-job-2', status: 'completed', created_at: '2026-01-02T00:00:00Z'},
+                                {job_id: 'test-job-1', status: 'failed', created_at: '2026-01-01T00:00:00Z'},
+                            ]};
+                        } else if (resource === 'runs') {
+                            if (action === 'log') {
+                                if (sessionStorage.agentLogState) {
+                                    const expired = sessionStorage.agentLogState === 'expired';
+                                    return Response.json({
+                                        status: expired ? 'completed' : 'running',
+                                        retention: expired ? 'expired' : 'retained', text: '', cursor: 0, has_more: false,
+                                    });
+                                }
+                                const after = url.searchParams.get('after');
+                                return Response.json(after === '0' ? {
+                                    status: 'completed', retention: 'retained',
+                                    text: '{"type":"item.completed","item":{"type":"agent_message","text":"Fixture assistant message"}}\\n{"type":',
+                                    cursor: 1, has_more: true, starts_mid_line: false,
+                                } : {
+                                    status: 'completed', retention: 'retained',
+                                    text: '"continuation"}\\n<script>literal log output</script>', cursor: 2, has_more: false, starts_mid_line: true,
+                                });
+                            }
+                            if (body?.job_id === 'unknown') return Response.json({ detail: 'Training job not found' }, { status: 404 });
+                            if (method === 'POST') {
+                                result = {
+                                    ...body, config_name: 'default', id: 'manual-1', status: 'completed', event: 'manual',
+                                    template_name: store.templates.find(t => t.id === body.template_id).name,
+                                    created_at: '2026-01-01T10:00:00Z', output: '<script>literal agent output</script>',
+                                    retry_job_id: 'verification-job-2',
+                                };
+                                store.runs.unshift(result);
+                            } else {
+                                result = id ? store.runs.find(run => run.id === id) : { runs: store.runs };
+                            }
+                        }
+                        sessionStorage.setItem('agentsTest', JSON.stringify(store));
+                        return Response.json(result);
+                    };
+                    """
+                },
+            )
+            try:
+                self._exercise_agents(driver)
+            finally:
+                driver.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", script)
+
+        self.for_each_browser("notification_agents", scenario)
+
+    def _exercise_agents(self, driver):
+        wait = WebDriverWait(driver, 15)
+        root = "#agents-tab-content"
+
+        def field(field_id):
+            return wait.until(EC.visibility_of_element_located((By.ID, field_id)))
+
+        def click_element(element):
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+            element.click()
+
+        def click_button(text):
+            locator = (By.XPATH, f"//*[@id='agents-tab-content']//button[normalize-space()='{text}']")
+            wait.until(lambda d: any(button.is_displayed() and button.is_enabled() for button in d.find_elements(*locator)))
+            button = next(
+                button for button in driver.find_elements(*locator) if button.is_displayed() and button.is_enabled()
+            )
+            click_element(button)
+
+        def status(message):
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .alert-success"), message))
+
+        driver.get(f"{self.base_url}/web/trainer?agents=templates#notifications")
+        wait.until(EC.url_contains("agents=templates#agents"))
+        wait.until(
+            EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
+        )
+        click_element(driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='notifications']"))
+        wait.until(EC.visibility_of_element_located((By.ID, "notifications-tab-content")))
+        self.assertFalse(driver.find_elements(By.ID, "agents-tab-content"))
+        self.assertNotIn("agents=", driver.current_url)
+        click_element(driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='agents']"))
+        wait.until(
+            EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
+        )
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        self.assertFalse(driver.find_elements(By.ID, "notifications-tab-content"))
+        links = driver.find_elements(By.CSS_SELECTOR, f"{root} nav a")
+        self.assertEqual([link.text for link in links], ["Interact", "Runs", "Configuration", "Templates"])
+        self.assertTrue(all(link.get_attribute("aria-disabled") == "true" for link in links[:2]))
+        self.assertNotIn("Instruction directories", driver.find_element(By.CSS_SELECTOR, root).text)
+        driver.back()
+        wait.until(
+            EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
+        )
+        driver.forward()
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        click_button("Set up an agent")
+        driver.execute_cdp_cmd(
+            "Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False}
+        )
+        self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+        picker = Select(field("agent-setup-provider"))
+        self.assertTrue(
+            driver.execute_script(
+                """
+            const hero = document.querySelector('#agents-tab-content .hero-cta');
+            return hero.scrollWidth <= hero.clientWidth + 1 && hero.getBoundingClientRect().right <= innerWidth + 1;
+        """
+            )
+        )
+        picker.select_by_value("claude")
+        self.assertFalse(
+            driver.find_element(By.XPATH, "//*[@id='agents-tab-content']//button[text()='Continue']").is_enabled()
+        )
+        click_button("Check again")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} [role=alert]"), "Tool is still missing."))
+        picker.select_by_value("ollama")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "Start Ollama."))
+        self.assertFalse(
+            driver.find_element(By.XPATH, "//*[@id='agents-tab-content']//button[text()='Continue']").is_enabled()
+        )
+        driver.execute_script("sessionStorage.ollamaModels = '[]'")
+        click_button("Refresh models")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "No models found"))
+        driver.execute_script("sessionStorage.ollamaModels = JSON.stringify(['local-coder', 'another-model'])")
+        click_button("Refresh models")
+        wait.until(lambda d: len(Select(field("agent-setup-model")).options) == 3)
+        Select(field("agent-setup-model")).select_by_value("local-coder")
+        click_button("Continue")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "(local-coder)"))
+        click_button("Advanced settings")
+        self.assertEqual(Select(field("agents-backend")).first_selected_option.get_attribute("value"), "ollama")
+        self.assertEqual(field("agents-model").get_attribute("value"), "local-coder")
+        click_button("Easy Mode")
+        click_button("Set up an agent")
+        picker.select_by_value("codex")
+        click_button("Continue")
+        click_button("Back")
+        click_button("Cancel")
+        self.assertFalse(driver.execute_script("return JSON.parse(sessionStorage.agentsTest).config.enabled"))
+        click_button("Set up an agent")
+        field("agent-setup-model-id").send_keys("fixture-coder")
+        click_element(
+            driver.find_element(By.CSS_SELECTOR, "#agent-setup-context").find_element(
+                By.XPATH, "./ancestor::details/summary"
+            )
+        )
+        field("agent-setup-context").send_keys("8192")
+        click_button("Continue")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "(fixture-coder)"))
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "turn on automatic repairs later"))
+        click_button("Enable agents")
+        status("Agent settings saved.")
+        config = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).config")
+        self.assertEqual((config["model"], config["max_context_tokens"]), ("fixture-coder", 8192))
+        click_button("Change tool")
+        self.assertEqual(field("agent-setup-model-id").get_attribute("value"), "fixture-coder")
+        self.assertEqual(field("agent-setup-context").get_attribute("max"), "16000")
+        field("agent-setup-context").clear()
+        field("agent-setup-context").send_keys("16001")
+        self.assertFalse(
+            driver.find_element(By.XPATH, "//*[@id='agents-tab-content']//button[text()='Continue']").is_enabled()
+        )
+        click_button("Cancel")
+        driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+        driver.refresh()
+        click_element(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} nav a[href*='agents=interact']"))))
+        Select(field("agents-chat-template")).select_by_value("job-repair")
+        field("agents-chat-message").send_keys("Find the learning rate parameter")
+        click_button("Send message")
+        wait.until(lambda d: d.find_element(By.ID, "sidebar-search").get_attribute("value") == "learning rate")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Look for learning rate."))
+        sent = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).chatRequests[0]")
+        self.assertEqual(sent["template_id"], "job-repair")
+        self.assertTrue(sent["environment"])
+        self.assertIs(sent["include_datasets"], True)
+        self.assertEqual(set(sent), {"message", "environment", "template_id", "include_datasets"})
+        driver.get(f"{self.base_url}/web/trainer#agents")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Look for learning rate."))
+        self.assertEqual(Select(field("agents-chat-template")).first_selected_option.get_attribute("value"), "job-repair")
+        self.assertFalse(field("agents-chat-template").is_enabled())
+        consent = driver.find_element(By.CSS_SELECTOR, ".agents-chat input[type=checkbox]")
+        self.assertTrue(consent.is_selected())
+        click_element(consent)
+        driver.execute_cdp_cmd(
+            "Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False}
+        )
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, ".sidebar").rect["x"] < 0)
+        self.assertTrue(
+            driver.execute_script(
+                "const c = document.querySelector('.agents-chat'); return c.scrollWidth <= c.clientWidth + 1"
+            )
+        )
+        field("agents-chat-message").send_keys("Tell me more")
+        click_button("Send message")
+        wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".agents-chat-message")) == 4)
+        sent = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).chatRequests[1]")
+        self.assertEqual(sent, {"message": "Tell me more", "session_id": "conversation"})
+        wait.until(lambda d: "active" in d.find_element(By.CSS_SELECTOR, ".sidebar").get_attribute("class").split())
+        driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+        click_button("New chat")
+        self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".agents-chat-message"))
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
+        click_button("Run for a job")
+        self.assertEqual(Select(field("agents-run-template")).first_selected_option.get_attribute("value"), "job-repair")
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
+        click_button("Manage automatic runs")
+        switch = field("agent-easy-auto-enable")
+        self.assertFalse(switch.is_selected())
+        click_element(switch)
+        count = field("agent-easy-failures")
+        count.clear()
+        count.send_keys("3")
+        click_button("Save automatic repairs")
+        status("Automatic repair settings saved.")
+        wait.until(lambda browser: browser.switch_to.active_element.text == "Manage automatic runs")
+        driver.refresh()
+        click_button("Manage automatic runs")
+        self.assertTrue(field("agent-easy-auto-enable").is_selected())
+        self.assertEqual(field("agent-easy-failures").get_attribute("value"), "3")
+        click_element(field("agent-easy-auto-enable"))
+        click_button("Save automatic repairs")
+        status("Automatic repair settings saved.")
+        click_button("Turn agents off")
+        status("Agent settings saved.")
+        click_button("Advanced settings")
+        driver.refresh()
+        field("agents-enabled")
+        click_button("Easy Mode")
+        click_button("Set up an agent")
+        Select(field("agent-setup-provider")).select_by_value("custom")
+        click_button("Advanced settings")
+        self.assertEqual(Select(field("agents-backend")).first_selected_option.get_attribute("value"), "custom")
+        enabled = field("agents-enabled")
+        self.assertFalse(enabled.is_selected())
+        self.assertIn("/example/agent-workspace", driver.find_element(By.CSS_SELECTOR, root).text)
+        click_element(enabled)
+        Select(field("agents-backend")).select_by_value("custom")
+        field("agents-binary").send_keys("example-agent")
+        field("agents-arguments").send_keys("--prompt {template}")
+        field("agents-instructions").send_keys("team:local")
+        click_button("Save settings")
+        status("Agent settings saved.")
+
+        template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
+        self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")
+        click_element(template_link)
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .list-group"), "Triggers off"))
+        click_button("New template")
+        field("agents-template-name").send_keys("Investigation")
+        Select(field("agents-template-type")).select_by_visible_text("Built-in")
+        field("agents-template-description").send_keys("Investigate this training run.")
+        field("agents-template-prompt").send_keys("Inspect job {job_id}")
+        click_element(field("agents-template-enabled"))
+        click_element(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} input[value='job.failed']"))))
+        field("agents-template-threshold").clear()
+        field("agents-template-threshold").send_keys("3")
+        click_button("Save template")
+        status("Template saved.")
+
+        driver.refresh()
+        row = wait.until(
+            EC.visibility_of_element_located(
+                (By.XPATH, "//*[@id='agents-tab-content']//li[.//strong[text()='Investigation']]")
+            )
+        )
+        self.assertIn("Triggers on", row.text)
+        self.assertIn("Built-in", row.text)
+        click_element(row.find_element(By.XPATH, ".//button[text()='Edit']"))
+        self.assertEqual(field("agents-template-threshold").get_attribute("value"), "3")
+        self.assertEqual(field("agents-template-description").get_attribute("value"), "Investigate this training run.")
+        Select(field("agents-template-type")).select_by_visible_text("Custom")
+        click_button("Save template")
+        status("Template saved.")
+        wait.until(lambda _: "Custom" in row.text)
+        click_element(row.find_element(By.XPATH, ".//button[text()='Run manually']"))
+
+        contents = wait.until(
+            EC.element_to_be_clickable(
+                (By.XPATH, "//*[@id='agents-tab-content']//summary[normalize-space()='Template contents']")
+            )
+        )
+        self.assertEqual(contents.text, "Template contents")
+        click_element(contents)
+        self.assertIn("Investigate this training run.", driver.find_element(By.CSS_SELECTOR, root).text)
+        self.assertIn("Inspect job {job_id}", driver.find_element(By.CSS_SELECTOR, root).text)
+        click_element(contents)
+        Select(field("agents-run-job")).select_by_visible_text("default")
+        Select(field("agents-run-attempt")).select_by_value("test-job-1")
+        click_button("Run agent")
+        status("Agent run submitted.")
+        click_button("View run")
+        wait.until(
+            EC.text_to_be_present_in_element(
+                (By.CSS_SELECTOR, f"{root} section pre"), "<script>literal agent output</script>"
+            )
+        )
+        detail = driver.find_element(By.CSS_SELECTOR, f"{root} section dl").text
+        self.assertIn("Completed", detail)
+        self.assertIn("Verification job ID", detail)
+        self.assertIn("verification-job-2", detail)
+        self.assertFalse(driver.find_elements(By.CSS_SELECTOR, f"{root} pre script"))
+        click_button("View log")
+        log = field("agents-session-log")
+        log_events = (By.ID, "agents-session-log-events")
+        log_output = (By.ID, "agents-session-log-output")
+        wait.until(EC.text_to_be_present_in_element(log_events, "Fixture assistant message"))
+        self.assertIn("agent_message", driver.find_element(*log_events).text)
+        self.assertIn("ends in the middle of a line", driver.find_element(*log_events).text)
+        self.assertEqual(log.get_attribute("aria-labelledby"), "agents-session-log-heading")
+        click_element(log.find_element(By.CSS_SELECTOR, "details summary"))
+        self.assertIn('"type": "item.completed"', log.find_element(By.CSS_SELECTOR, "details pre").text)
+        click_button("Next page")
+        wait.until(EC.text_to_be_present_in_element(log_events, "starts in the middle of a line"))
+        self.assertIn("<script>literal log output</script>", driver.find_element(*log_events).text)
+        self.assertFalse(log.find_elements(By.CSS_SELECTOR, "pre script"))
+        click_button("Raw output")
+        wait.until(EC.visibility_of_element_located(log_output))
+        self.assertEqual(
+            driver.find_element(*log_output).get_property("textContent"),
+            '"continuation"}\n<script>literal log output</script>',
+        )
+        click_button("Previous page")
+        wait.until(EC.text_to_be_present_in_element(log_output, '"type":"agent_message"'))
+        driver.execute_script("sessionStorage.agentLogState = 'waiting'")
+        click_button("Refresh log")
+        wait.until(EC.text_to_be_present_in_element((By.ID, "agents-session-log"), "Waiting for output."))
+        driver.execute_script("sessionStorage.agentLogState = 'expired'")
+        click_button("Refresh log")
+        wait.until(EC.text_to_be_present_in_element((By.ID, "agents-session-log"), "This session log has expired."))
+        click_button("Close log")
+        wait.until(EC.invisibility_of_element_located((By.ID, "agents-session-log")))
+        wait.until(lambda d: d.switch_to.active_element.text == "View log")
+        click_button("Use for another run")
+        wait.until(lambda _: field("agents-run-attempt").get_attribute("value") == "test-job-1")
+        self.assertEqual(field("agents-run-job").get_attribute("value"), "default")
+
+        driver.execute_cdp_cmd(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False},
+        )
+        try:
+            wait.until(
+                lambda d: d.execute_script("return document.querySelector('.sidebar').getBoundingClientRect().right <= 1;")
+            )
+            cards = driver.execute_script(
+                """
+                return Array.from(document.querySelectorAll(arguments[0] + ' .notifications-card'))
+                    .filter(card => card.getClientRects().length)
+                    .map(card => {
+                        const { left, right, top, bottom } = card.getBoundingClientRect();
+                        return {
+                            top, bottom,
+                            fits: left >= 0 && right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1,
+                        };
+                    });
+                """,
+                root,
+            )
+            self.assertEqual(len(cards), 2)
+            self.assertTrue(all(card["fits"] for card in cards), cards)
+            self.assertLessEqual(cards[0]["bottom"], cards[1]["top"])
+        finally:
+            driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+
+        template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
+        self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")
+        click_element(template_link)
+        click_button("Delete")
+        click_button("Confirm delete")
+        status("Template deleted.")
+
+    def test_unread_warning_waits_until_failed_run_details_open(self):
+        self._prepare_browser_state()
+
+        def scenario(driver, _):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    localStorage.setItem('eventDockCollapsed', 'true');
+                    const fetchOriginal = window.fetch.bind(window);
+                    const run = {
+                        id: 'run-failed', job_id: 'job-failed', template_name: 'Repair training',
+                        status: 'failed', attempt: 2, created_at: '2026-01-01T00:00:00Z',
+                        failure_version: '0123456789abcdef0123456789abcdef',
+                        outcome: {status: 'blocked', summary: 'The repair needs operator input'},
+                    };
+                    window.fetch = async (input, options = {}) => {
+                        const path = new URL(input.url || input, location.href).pathname;
+                        if (path === '/api/agents/config') return Response.json({
+                            enabled: true, backend_ready: true, backend: 'custom', install: {}, installed: {}, events: [], variables: [],
+                            launcher: {visible:true, destination:'floating', backend_ready:true},
+                        });
+                        if (path === '/api/agents/templates') return Response.json({templates: []});
+                        const acknowledged_at = sessionStorage.agentsAcknowledgement ? 1 : null;
+                        if (path === '/api/agents/runs') return Response.json({
+                            runs: [run],
+                            unread_failure: acknowledged_at ? null : {
+                                id: run.id, version: run.failure_version, summary: run.outcome.summary,
+                            },
+                        });
+                        if (path === '/api/agents/runs/' + run.id) {
+                            if (!sessionStorage.agentsOpenAllowed) {
+                                return Response.json({detail: 'Details unavailable'}, {status: 503});
+                            }
+                            return Response.json({...run, acknowledged_at});
+                        }
+                        if (path === '/api/agents/runs/' + run.id + '/acknowledge') {
+                            const details = document.querySelector('#agents-selected-run');
+                            if (!details?.getClientRects().length ||
+                                JSON.parse(options.body).version !== run.failure_version) {
+                                return Response.json({detail: 'Wrong details or failure version'}, {status: 409});
+                            }
+                            sessionStorage.agentsAcknowledgement = options.body;
+                            return new Response(null, {status: 204});
+                        }
+                        return fetchOriginal(input, options);
+                    };
+                """
+                },
+            )
+            wait = WebDriverWait(driver, 20)
+            warning = (By.ID, "agents-unread-failure")
+            badge = (By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=runs'] .agents-runs-warning")
+
+            def click(button):
+                element = wait.until(
+                    EC.element_to_be_clickable(
+                        (By.XPATH, f"//*[@id='agents-tab-content']//button[normalize-space()='{button}']")
+                    )
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            try:
+                driver.get(f"{self.base_url}/web/trainer?agents=runs#agents")
+                self.assertIn("The repair needs operator input", wait.until(EC.visibility_of_element_located(warning)).text)
+                self.assertTrue(driver.find_element(*badge).is_displayed())
+                driver.find_element(By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=configuration']").click()
+                wait.until(EC.invisibility_of_element_located(warning))
+                self.assertTrue(driver.find_element(*badge).is_displayed())
+                driver.find_element(By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=runs']").click()
+                wait.until(EC.visibility_of_element_located(warning))
+                click("Refresh")
+                wait.until(EC.visibility_of_element_located(warning))
+                self.assertIsNone(driver.execute_script("return sessionStorage.getItem('agentsAcknowledgement')"))
+                click("View failed run")
+                wait.until(
+                    EC.text_to_be_present_in_element(
+                        (By.CSS_SELECTOR, "#agents-tab-content .alert-danger"), "Details unavailable"
+                    )
+                )
+                self.assertTrue(driver.find_element(*warning).is_displayed())
+                self.assertIsNone(driver.execute_script("return sessionStorage.getItem('agentsAcknowledgement')"))
+
+                driver.execute_script("sessionStorage.agentsOpenAllowed = 'true'")
+                click("View failed run")
+                wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
+                wait.until(EC.invisibility_of_element_located(warning))
+                self.assertFalse(driver.find_element(*badge).is_displayed())
+                self.assertEqual(
+                    json.loads(driver.execute_script("return sessionStorage.agentsAcknowledgement")),
+                    {"version": "0123456789abcdef0123456789abcdef"},
+                )
+                driver.refresh()
+                wait.until(
+                    EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Run history']"))
+                )
+                self.assertFalse(driver.find_element(*warning).is_displayed())
+            finally:
+                driver.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", script)
+
+        self.for_each_browser("notification_agents_warning", scenario)
+
+    def test_live_backend_runs_fixture_cli(self):
+        """Verify the browser, HTTP API, durable job store and CLI runner together."""
+        import asyncio
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+        from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        self._prepare_browser_state()
+        job_id = "agents-browser-smoke"
+        created = datetime.now(timezone.utc).isoformat()
+        job = UnifiedJob(
+            job_id=job_id,
+            job_type=JobType.LOCAL,
+            provider="local",
+            status="completed",
+            config_name="default",
+            created_at=created,
+            completed_at=created,
+        )
+        asyncio.run(JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db").add(job))
+        config_url = f"{self.base_url}/api/agents/config"
+
+        def scenario(driver, _):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    localStorage.setItem('eventDockCollapsed', 'true');
+                    localStorage.removeItem('agents_easy_mode_dismissed');
+                """
+                },
+            )
+            self.addCleanup(driver.execute_cdp_cmd, "Page.removeScriptToEvaluateOnNewDocument", script)
+            wait = WebDriverWait(driver, 20)
+
+            def field(field_id):
+                return wait.until(EC.visibility_of_element_located((By.ID, field_id)))
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            def button(name):
+                return wait.until(
+                    EC.element_to_be_clickable(
+                        (By.XPATH, f"//*[@id='agents-tab-content']//button[normalize-space()='{name}']")
+                    )
+                )
+
+            def open_section(section):
+                click(driver.find_element(By.CSS_SELECTOR, f"#agents-tab-content nav a[href*='agents={section}']"))
+
+            def notice(message):
+                wait.until(
+                    EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#agents-tab-content .alert-success"), message)
+                )
+
+            driver.get(f"{self.base_url}/web/trainer?agents=configuration#agents")
+            click(button("Advanced settings"))
+            enabled = field("agents-enabled")
+            response = requests.get(config_url, timeout=10)
+            response.raise_for_status()
+            config = response.json()
+            initial_config = {key: config[key] for key in AgentConfig.model_fields}
+
+            def restore_settings():
+                requests.put(config_url, json=initial_config, timeout=10).raise_for_status()
+
+            self.addCleanup(restore_settings)
+            self.assertFalse(enabled.is_selected())
+            click(enabled)
+            Select(field("agents-backend")).select_by_value("custom")
+            field("agents-binary").send_keys(sys.executable)
+            arguments = field("agents-arguments")
+            arguments.clear()
+            agent = self.state_dir / "fixture_agent.py"
+            agent.write_text(
+                "import json,sys\n"
+                "prompt = sys.argv[1]\n"
+                "context = json.loads(prompt.split('SimpleTuner runtime context (data):\\n')[1].splitlines()[0])\n"
+                "print(prompt.splitlines()[0])\n"
+                "print(json.dumps(dict(version=1,run_id=context['run_id'],status='success',summary='Fixture',"
+                "original_failure_passed=None,last_context=None,pull_request=None,commit=None)))\n"
+            )
+            arguments.send_keys(f'"{agent}" {{template}}')
+            click(button("Save settings"))
+            notice("Agent settings saved.")
+
+            open_section("templates")
+            click(button("New template"))
+            field("agents-template-name").send_keys("CLI smoke template")
+            field("agents-template-prompt").send_keys("Fixture CLI confirmed job {job_id}")
+            click(button("Save template"))
+            notice("Template saved.")
+
+            open_section("runs")
+            Select(field("agents-run-template")).select_by_visible_text("CLI smoke template")
+            Select(field("agents-run-job")).select_by_visible_text("default")
+            wait.until(EC.text_to_be_present_in_element((By.ID, "agents-job-help"), job_id))
+            click(button("Run agent"))
+            notice("Agent run submitted.")
+
+            def completed(browser):
+                pre = browser.find_elements(By.CSS_SELECTOR, "#agents-tab-content section pre")
+                if pre and f"Fixture CLI confirmed job {job_id}" in pre[0].text:
+                    return True
+                click(button("Refresh"))
+                return False
+
+            wait.until(completed)
+            self.assertIn(
+                f"Fixture CLI confirmed job {job_id}",
+                driver.find_element(By.CSS_SELECTOR, "#agents-tab-content section pre").text,
+            )
+
+            click(button("View log"))
+            wait.until(
+                EC.text_to_be_present_in_element((By.ID, "agents-session-log-events"), f"Fixture CLI confirmed job {job_id}")
+            )
+
+        self.for_each_browser("live_notification_agents", scenario)
+
+    def test_first_environment_handoff_selects_tool_then_opens_floating_chat(self):
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.routes.webui_state import _CORE_STEP_DEFINITIONS
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self.seed_defaults()
+        steps = {step.id: {"completed_version": step.version} for step in _CORE_STEP_DEFINITIONS}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+        self._set_launcher_preferences(visible=False, destination="interact")
+        config_url = f"{self.base_url}/api/agents/config"
+        config = requests.get(config_url, timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(config_url, json=saved, timeout=5).raise_for_status())
+        requests.put(config_url, json={**saved, "enabled": False}, timeout=5).raise_for_status()
+        if Path(sys.executable).with_name("claude").exists():
+            self.skipTest("A venv-local Claude executable takes precedence over the browser fixture")
+        executable = self.home_path / "bin" / "claude"
+        executable.parent.mkdir(exist_ok=True)
+        executable.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "prompt = sys.stdin.read()\n"
+            "assert 'my-first-training-env' in prompt and 'stream-json' in sys.argv\n"
+            "result = json.dumps({'reply':'Which model would you like to train?', 'action':None})\n"
+            "print(json.dumps({'type':'result','subtype':'success','is_error':False,'result':result}))\n",
+            encoding="utf-8",
+        )
+        executable.chmod(0o700)
+        self.addCleanup(executable.unlink)
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 25)
+
+            def button(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+                element.click()
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            form = "[x-ref='onboardingEnvironmentForm']"
+            wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, form + " input[placeholder='my-first-project']"))
+            ).send_keys("my-first-training-env")
+            cta = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Set up with agent']")))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", cta)
+            cta.click()
+            picker = (By.ID, "agent-setup-provider")
+            wait.until(EC.visibility_of_element_located(picker))
+            driver.refresh()
+            Select(wait.until(EC.visibility_of_element_located(picker))).select_by_value("claude")
+            button("[data-agent-handoff-continue]")
+            button("[data-agent-handoff-enable]")
+            history = (By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Which model would you like to train?"))
+            self.assertEqual(
+                len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-message")), 2
+            )
+            self.assertIn("my-first-training-env", driver.find_element(*history).text)
+            self.assertNotIn(
+                "my-first-training-env",
+                [config["name"] for config in requests.get(f"{self.base_url}/api/configs/", timeout=5).json()["configs"]],
+            )
+            button("#agent-launcher-close")
+            self.assertFalse(driver.find_element(By.ID, "agent-launcher-button").is_displayed())
+
+        self.for_each_browser("first_environment_agent_handoff", scenario)
+
+    def test_configuration_wizard_hands_current_choices_to_configured_agent(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences(visible=False, destination="interact")
+        api = f"{self.base_url}/api/agents/config"
+        config = requests.get(api, timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=5).raise_for_status())
+        script = self.state_dir / "wizard-handoff-fixture.py"
+        script.write_text(
+            "import json, sys\n"
+            "message = json.loads(sys.argv[1].split('\\n\\n', 1)[1])['messages'][-1]['content']\n"
+            "assert 'flux' in message.lower()\n"
+            "print(json.dumps({'reply':'Which dataset should we configure?', 'action':None}))\n",
+            encoding="utf-8",
+        )
+        requests.put(
+            api,
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "model": "",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=5,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 25)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".wizard-launch-btn"))).click()
+            modal = driver.find_element(By.CSS_SELECTOR, ".training-wizard-modal")
+            cta = (By.XPATH, ".//button[normalize-space()='Send to agent']")
+            wait.until(lambda _: modal.find_element(*cta).is_displayed())
+            card = wait.until(
+                EC.element_to_be_clickable(
+                    (
+                        By.XPATH,
+                        "//div[contains(@class,'wizard-option-card')][h6[contains(translate(.,'FLUX','flux'),'flux')]]",
+                    )
+                )
+            )
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", card)
+            card.click()
+            target = wait.until(lambda _: modal.find_element(*cta))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", target)
+            target.click()
+            wait.until(EC.invisibility_of_element(modal))
+            history = (By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Which dataset should we configure?"))
+            self.assertEqual(
+                len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-message")), 2
+            )
+            driver.find_element(By.ID, "agent-launcher-close").click()
+            driver.find_element(By.CSS_SELECTOR, ".wizard-launch-btn").click()
+            wait.until(EC.visibility_of(modal))
+            self.assertTrue(driver.execute_script("return !!Alpine.$data(arguments[0]).answers.model_family", modal))
+
+        self.for_each_browser("configuration_wizard_agent_handoff", scenario)
+
+    def test_interact_with_live_cli(self):
+        import shlex
+        import sys
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        script = self.state_dir / "interact_fixture.py"
+        script.write_text(
+            """import json, sys
+prompt = sys.argv[1]
+assert 'blue otter' in prompt and 'Use this template as reference' in prompt
+messages = json.loads(prompt.split('\\n\\n', 1)[1])['messages']
+message = messages[-1]['content']
+if message == 'Find blue otter':
+    query, reply = 'learning rate', 'Look in the sidebar.'
+elif message == 'second turn':
+    assert messages[-2]['parameter_search_result'] == {'query':'learning rate','outcome':'multiple'}
+    query, reply = 'gradient_accumulation_steps', 'Remembered blue otter.'
+else:
+    assert messages[-2]['parameter_search_result'] == {'query':'gradient_accumulation_steps','outcome':'selected'}
+    query, reply = 'zzzzzzzzz', 'Trying another search.'
+print(json.dumps({'reply':reply, 'action':{'type':'parameter_search', 'query':query}}))
+""",
+            encoding="utf-8",
+        )
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=10).json()
+        original = {
+            key: config[key] for key in ("enabled", "backend", "model", "api_url", "arguments", "binary", "instruction_dirs")
+        }
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=original, timeout=10).raise_for_status())
+        requests.put(
+            f"{api}/config",
+            json={
+                **original,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=10,
+        ).raise_for_status()
+        template = requests.post(
+            f"{api}/templates", json={"name": "Chat fixture", "prompt": "Use this template as reference"}, timeout=10
+        ).json()
+        self.addCleanup(lambda: requests.delete(f"{api}/templates/{template['id']}", timeout=10).raise_for_status())
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            select = wait.until(EC.visibility_of_element_located((By.ID, "agents-chat-template")))
+            Select(select).select_by_visible_text("Chat fixture")
+
+            def send(view, message):
+                chat = f"[data-agent-chat='{view}']"
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, chat + " textarea"))).send_keys(message)
+                button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, chat + " button[type=submit]")))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+
+            driver.execute_script("localStorage.setItem('st_training_hints', JSON.stringify({ez_mode: true}))")
+            original_size = driver.get_window_size()
+            driver.set_window_size(900, 900)
+            send("interact", "Find blue otter")
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Several matches"))
+            search = driver.find_element(By.ID, "sidebar-search")
+            self.assertEqual(search, driver.switch_to.active_element)
+            self.assertGreater(sum(el.is_displayed() for el in driver.find_elements(By.CLASS_NAME, "search-result-item")), 1)
+            self.assertTrue(driver.find_element(By.CSS_SELECTOR, ".sidebar.active").is_displayed())
+            driver.set_window_size(original_size["width"], original_size["height"])
+            driver.refresh()
+            send("interact", "second turn")
+            wait.until(
+                EC.visibility_of_element_located(
+                    (By.CSS_SELECTOR, ".search-highlighted-field-primary[name*='gradient_accumulation_steps']")
+                )
+            )
+            self.assertTrue(driver.execute_script("return JSON.parse(localStorage.st_training_hints).ez_mode"))
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            send("launcher", "Find an absent setting")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".search-no-results")))
+            self.assertEqual(driver.find_element(By.ID, "sidebar-search"), driver.switch_to.active_element)
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Remembered blue otter."))
+            self.assertEqual(driver.find_element(By.ID, "sidebar-search").get_attribute("value"), "")
+
+        self.for_each_browser("interact_live_cli", scenario)
+
+    def test_interact_switches_saved_environment_from_both_chat_views(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self.with_sample_environment()
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents/config"
+        saved = requests.get(api, timeout=10).json()
+        saved = {key: saved[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=10).raise_for_status())
+        script = self.state_dir / "switch_environment.py"
+        script.write_text(
+            """import json, sys
+prompt = sys.argv[1]
+rules, payload = prompt.split('\\n\\n', 1)
+assert '"type":"switch_environment"' in rules
+turn = json.loads(payload)
+message = turn["messages"][-1]["content"]
+if message == "current":
+    result = {"reply": "Viewing " + turn["environment_context"]["environment"], "action": None}
+else:
+    target = message.split()[-1]
+    result = {"reply": "Requesting " + target, "action": {"type": "switch_environment", "environment": target}}
+print(json.dumps(result))
+""",
+            encoding="utf-8",
+        )
+        requests.put(
+            api,
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+
+            def send(surface, message):
+                host = f"[data-agent-chat='{surface}']"
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, host + " textarea"))).send_keys(message)
+                button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, host + " button[type=submit]")))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+
+            def active():
+                return driver.execute_script("return Alpine.store('trainer').activeEnvironment")
+
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            wait.until(EC.visibility_of_element_located((By.ID, "agents-chat-message")))
+            wait.until(lambda _: active() == "test-config")
+            send("interact", "Switch to default")
+            wait.until(lambda _: active() == "default")
+            send("interact", "current")
+            history = (By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Viewing default"))
+
+            driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='basic']").click()
+            basic = BasicConfigTab(driver, base_url=self.base_url)
+            basic.set_output_dir("output/unsaved-agent-switch")
+            wait.until(lambda _: driver.execute_script("return Alpine.store('trainer').formDirty"))
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            send("launcher", "Switch to test-config")
+            prompt = wait.until(EC.alert_is_present())
+            self.assertIn("test-config", prompt.text)
+            prompt.dismiss()
+            self.assertEqual(active(), "default")
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            self.assertEqual(basic.get_output_dir(), "output/unsaved-agent-switch")
+            send("launcher", "Switch to test-config")
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: active() == "test-config")
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".config-selector button"), "test-config"))
+            self.assertEqual(requests.get(f"{self.base_url}/api/configs/", timeout=5).json()["active"], "test-config")
+
+            send("launcher", "Switch to missing-env")
+            wait.until(EC.text_to_be_present_in_element((By.TAG_NAME, "body"), "unavailable in the selector"))
+            self.assertEqual(active(), "test-config")
+            requests.post(f"{self.base_url}/api/configs/default/activate", timeout=5).raise_for_status()
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            wait.until(EC.text_to_be_present_in_element(history, "Requesting test-config"))
+            self.assertEqual(active(), "default")
+
+        self.for_each_browser("interact_switch_environment", scenario)
+
+    def _set_launcher_preferences(self, visible=True, destination="floating"):
+        url = f"{self.base_url}/api/agents/launcher"
+        original = requests.get(url, timeout=10)
+        original.raise_for_status()
+        prefs = original.json()
+        self.addCleanup(
+            lambda: requests.put(
+                url, json={"visible": prefs["visible"], "destination": prefs["destination"]}, timeout=10
+            ).raise_for_status()
+        )
+        requests.put(url, json={"visible": visible, "destination": destination}, timeout=10).raise_for_status()
+
+    def test_agent_input_form_moves_between_chat_views_and_browses_dataset(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        datasets = self.state_dir / "datasets"
+        directory = datasets / "relocated"
+        directory.mkdir(parents=True)
+        manifest = directory / "manifest.csv"
+        manifest.write_text("file,caption\n", encoding="utf-8")
+        self.seed_defaults(datasets_dir=datasets)
+        config_file = self.config_dir / "default" / "multidatabackend.json"
+        config_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "id": "photo-fixture",
+                        "type": "local",
+                        "dataset_type": "image",
+                        "instance_data_dir": str(datasets / "old-location"),
+                        "resolution": 768,
+                        "aws_secret_access_key": "fixture-must-stay-in-config",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=10).json()
+        saved = {name: config[name] for name in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=10).raise_for_status())
+        fixture = self.state_dir / "form_cli.py"
+        fixture.write_text(
+            """import json, sys
+payload = json.loads(sys.argv[1].split("\\n\\n", 1)[1])
+message = payload["messages"][-1]["content"]
+context = json.dumps(payload["environment_context"])
+assert "fixture-must-stay-in-config" not in context
+if message == "Locate my dataset":
+    assert "photo-fixture" in context and "768" in context and "old-location" in context
+    result = {"reply": "Which manifest should I use?", "action": {"type": "request_form", "title": "Choose training inputs", "fields": [
+        {"id": "manifest", "type": "dataset_path", "backend_id": "photo-fixture", "label": "Dataset manifest", "required": True},
+        {"id": "skip", "type": "number", "label": "Rows to skip", "required": True},
+        {"id": "format", "type": "select", "label": "Format", "options": ["CSV", "JSON"], "required": True},
+        {"id": "note", "type": "text", "label": "Notes", "required": False},
+    ]}}
+else:
+    answers = payload["messages"][-1]["answers"]
+    assert answers["manifest"].endswith("manifest.csv") and answers["format"] == "CSV" and answers["skip"] == 0
+    assert "note" not in answers and "Rows to skip" in message
+    assert payload["environment_context"] is None
+    result = {"reply": "Received the manifest and row count.", "action": None}
+print(json.dumps(result))
+""",
+            encoding="utf-8",
+        )
+        requests.put(
+            f"{api}/config",
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(fixture))} {{template}}",
+            },
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+
+            def visible(css):
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, css)))
+
+            def click(css):
+                el = visible(css)
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", el)
+                el.click()
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            toggle = visible('[aria-label="Toggle events panel"]')
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                toggle.click()
+            click("#agent-launcher-button")
+            click("[data-agent-chat='launcher'] summary")
+            label = "Provide extra info to agent"
+            self.assertEqual(visible("[data-agent-chat='launcher'] input[type=checkbox]").accessible_name, label)
+            click("[data-agent-chat='launcher'] summary")
+            visible("[data-agent-chat='launcher'] textarea").send_keys("Locate my dataset")
+            click("[data-agent-chat='launcher'] button[type=submit]")
+            modal = visible("[data-agent-form][open]")
+            self.assertIn("Choose training inputs", modal.text)
+            self.assertEqual(modal.find_element(By.CSS_SELECTOR, "input[type=checkbox]").accessible_name, label)
+            click("[data-agent-form-dismiss]")
+            click("#agent-launcher-interact")
+            full = "[data-agent-chat='interact']"
+            visible(full + " [data-agent-form-reopen]")
+            driver.refresh()
+            # Opt out for the answer turn. The user can still explicitly provide a chosen path.
+            self.assertEqual(visible(full + " input[type=checkbox]").accessible_name, label)
+            click(full + " input[type=checkbox]")
+            driver.execute_cdp_cmd(
+                "Emulation.setDeviceMetricsOverride",
+                {
+                    "width": 390,
+                    "height": 740,
+                    "deviceScaleFactor": 1,
+                    "mobile": False,
+                },
+            )
+            self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            click(full + " [data-agent-form-reopen]")
+            modal = visible("[data-agent-form][open]")
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                const el = arguments[0], rect = el.getBoundingClientRect();
+                return rect.x >= 0 && rect.right <= innerWidth && rect.y >= 0 && rect.bottom <= innerHeight
+                    && el.clientWidth >= el.scrollWidth;
+            """,
+                    modal,
+                )
+            )
+            click("[data-agent-form-submit]")
+            self.assertTrue(visible("[data-agent-form][open]").is_displayed())
+            visible('[data-agent-form-field="skip"]').send_keys("0")
+            Select(visible('[data-agent-form-field="format"]')).select_by_visible_text("CSV")
+            click("[data-agent-form-browse]")
+            directory_choice = wait.until(
+                EC.element_to_be_clickable((By.XPATH, "//*[@data-agent-form-directory and contains(., 'relocated')]"))
+            )
+            directory_choice.click()
+            file_choice = wait.until(
+                EC.element_to_be_clickable((By.XPATH, "//*[@data-agent-form-file and contains(., 'manifest.csv')]"))
+            )
+            file_choice.click()
+            wait.until(
+                lambda _: visible('[data-agent-form-field="manifest"]').get_attribute("value") == str(manifest.resolve())
+            )
+            wait.until(
+                lambda browser: browser.switch_to.active_element.get_attribute("data-agent-form-browse") == "manifest"
+            )
+            click("[data-agent-form-submit]")
+            wait.until(
+                EC.text_to_be_present_in_element(
+                    (By.CSS_SELECTOR, full + " .agents-chat-history"), "Received the manifest and row count."
+                )
+            )
+            self.assertFalse(
+                driver.find_elements(By.CSS_SELECTOR, full + " [data-agent-form-reopen]:not([style*='display: none'])")
+            )
+            driver.refresh()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, full + " .agents-chat-history"), "manifest.csv"))
+
+        self.for_each_browser("agent_dataset_form", scenario)
+
+    def test_launcher_setup_and_preferences(self):
+        from selenium.webdriver.common.action_chains import ActionChains
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+
+            def control(name):
+                return wait.until(EC.visibility_of_element_located((By.ID, name)))
+
+            def reveal(element):
+                wait.until(
+                    lambda browser: browser.execute_script(
+                        "const el = arguments[0]; el.scrollIntoView({block:'center', behavior:'instant'}); "
+                        "const rect = el.getBoundingClientRect(); "
+                        "return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));",
+                        element,
+                    )
+                )
+
+            def click(element):
+                reveal(element)
+                ActionChains(driver).move_to_element(element).click().perform()
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            toggle_events = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Toggle events panel"]')))
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                toggle_events.click()
+            wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".event-dock").size["height"] <= 57)
+            launcher = control("agent-launcher-button")
+            self.assertEqual(launcher.accessible_name, "Chat with agent")
+            self.assertEqual(launcher.get_attribute("title"), "Chat with agent")
+            self.assertFalse(launcher.text.strip())
+            self.assertTrue(launcher.find_element(By.CSS_SELECTOR, ".fa-robot").is_displayed())
+            self.assertEqual(launcher.size, {"width": 44, "height": 44})
+            self.assertEqual(launcher.value_of_css_property("border-top-left-radius"), "50%")
+            click(launcher)
+            wait.until(EC.url_contains("agents=configuration#agents"))
+            easy = control("agent-easy-launcher-toggle")
+            self.assertEqual(easy.text, "Hide chat button")
+            self.assertFalse(driver.find_element(By.ID, "agents-launcher-destination").is_displayed())
+            click(easy)
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-button")))
+            driver.refresh()
+            self.assertEqual(control("agent-easy-launcher-toggle").text, "Show chat button")
+            self.assertFalse(driver.find_element(By.ID, "agents-launcher-visible").is_displayed())
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-button")))
+            advanced = (By.XPATH, "//*[@id='agents-tab-content']//button[normalize-space()='Advanced settings']")
+            click(wait.until(EC.element_to_be_clickable(advanced)))
+            self.assertFalse(control("agents-launcher-visible").is_selected())
+            click(control("agents-launcher-visible"))
+            destination = control("agents-launcher-destination")
+            reveal(destination)
+            Select(destination).select_by_value("interact")
+            click(control("agents-launcher-save"))
+            control("agent-launcher-button")
+            driver.refresh()
+            self.assertTrue(control("agents-launcher-visible").is_selected())
+            self.assertEqual(
+                Select(control("agents-launcher-destination")).first_selected_option.get_attribute("value"), "interact"
+            )
+            click(driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='basic']"))
+            click(control("agent-launcher-button"))
+            wait.until(EC.url_contains("agents=configuration#agents"))
+
+        self.for_each_browser("agent_launcher_preferences", scenario)
+
+    def test_live_agent_progress_follows_conversation_between_views(self):
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents/config"
+        config = requests.get(api, timeout=10).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=10).raise_for_status())
+
+        # The isolated Selenium server resolves native CLIs from its test home's bin directory.
+        if Path(sys.executable).with_name("claude").exists():
+            self.skipTest("A venv-local Claude executable takes precedence over the browser fixture")
+        executable = self.home_path / "bin" / "claude"
+        executable.parent.mkdir(exist_ok=True)
+        gate = self.state_dir / "finish_live_chat"
+        executable.write_text(
+            f"""#!{sys.executable}
+import json, sys, time
+from pathlib import Path
+assert 'stream-json' in sys.argv and '--include-partial-messages' in sys.argv
+assert 'status fixture' in sys.stdin.read()
+print(json.dumps({{"type":"stream_event","event":{{"type":"content_block_start","content_block":{{"type":"thinking"}}}}}}), flush=True)
+for _ in range(1200):
+    if Path({str(gate)!r}).exists(): break
+    time.sleep(0.05)
+answer = json.dumps({{"reply":"Live turn finished.", "action":None}})
+print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "result":answer}}))
+""",
+            encoding="utf-8",
+        )
+        executable.chmod(0o700)
+        self.addCleanup(executable.unlink)
+        requests.put(api, json={**saved, "enabled": True, "backend": "claude"}, timeout=10).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            launcher = "[data-agent-chat='launcher']"
+            full = "[data-agent-chat='interact']"
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, launcher + " textarea"))).send_keys(
+                "status fixture"
+            )
+            driver.find_element(By.CSS_SELECTOR, launcher + " button[type=submit]").click()
+            try:
+                for surface in (launcher, full):
+                    if surface == full:
+                        driver.find_element(By.ID, "agent-launcher-interact").click()
+                    indicator = wait.until(
+                        EC.visibility_of_element_located((By.CSS_SELECTOR, surface + " [data-agent-progress]"))
+                    )
+                    wait.until(lambda _: "Agent is thinking" in indicator.text)
+                    self.assertEqual(indicator.get_attribute("role"), "status")
+            finally:
+                gate.touch()
+            history = (By.CSS_SELECTOR, full + " .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Live turn finished."))
+            self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, full + " .agents-chat-message")), 2)
+            wait.until(lambda _: "Agent is thinking" not in driver.find_element(By.CSS_SELECTOR, full).text)
+
+        self.for_each_browser("live_agent_progress", scenario)
+
+    def test_floating_chat_geometry_and_conversation_handoff(self):
+        import shlex
+        import sys
+
+        from selenium.webdriver.common.action_chains import ActionChains
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents"
+        cfg = requests.get(f"{api}/config", timeout=10).json()
+        saved = {k: cfg[k] for k in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=10).raise_for_status())
+        script = self.state_dir / "launcher_chat.py"
+        gate = self.state_dir / "release_chat_turn"
+        script.write_text(
+            "import json, sys, time\nfrom pathlib import Path\n"
+            "for _ in range(1200):\n"
+            "    if Path(sys.argv[1]).exists(): break\n"
+            "    time.sleep(0.05)\n"
+            "if 'geometry fixture' not in sys.argv[2]: sys.exit(2)\n"
+            "print(json.dumps({'reply':'Conversation carried over.', 'action':None}))\n",
+            encoding="utf-8",
+        )
+        args = f"{shlex.quote(str(script))} {shlex.quote(str(gate))} {{template}}"
+        requests.put(
+            f"{api}/config",
+            json={**saved, "enabled": True, "backend": "custom", "binary": sys.executable, "arguments": args},
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 18)
+
+            def control(name):
+                return wait.until(EC.visibility_of_element_located((By.ID, "agent-launcher-" + name)))
+
+            def bounds(element):
+                return driver.execute_script("return arguments[0].getBoundingClientRect().toJSON()", element)
+
+            def dock_clear(element):
+                return driver.execute_script(
+                    """
+                    const rect = arguments[0].getBoundingClientRect(), bar = document.querySelector('.event-dock').getBoundingClientRect();
+                    const button = document.querySelector('[aria-label="Toggle events panel"]'), b = button.getBoundingClientRect();
+                    return rect.bottom <= bar.top + 1 && button.contains(document.elementFromPoint(b.x+b.width/2, b.y+b.height/2));
+                """,
+                    element,
+                )
+
+            driver.set_window_size(1440, 1000)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            launch = control("button")
+            self.assertTrue(dock_clear(launch))
+            toggle = driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]')
+            toggle.click()
+            wait.until(lambda _: dock_clear(launch))
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                toggle.click()
+            launch.click()
+            panel = control("window")
+            wait.until(lambda _: dock_clear(panel))
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher'] textarea")))
+            wait.until(
+                lambda _: driver.execute_script(
+                    """
+                const box = document.querySelector('#agent-launcher-drag'), r = box.getBoundingClientRect();
+                return box.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+            """
+                )
+            )
+            start = bounds(panel)
+            ActionChains(driver).drag_and_drop_by_offset(control("drag"), -155, -100).perform()
+            wait.until(lambda _: bounds(panel)["left"] < start["left"] - 45)
+            before = bounds(panel)
+            ActionChains(driver).drag_and_drop_by_offset(control("resize"), 56, 46).perform()
+            wait.until(lambda _: abs(bounds(panel)["width"] - before["width"]) > 20)
+            self.assertTrue(dock_clear(panel))
+            # Keep talking while visiting another HTMX tab.
+            box = panel.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]")
+            box.send_keys("geometry fixture")
+            driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='notifications']").click()
+            wait.until(EC.visibility_of_element_located((By.ID, "notifications-tab-content")))
+            self.assertEqual(box.get_attribute("value"), "geometry fixture")
+            control("dock").click()
+            wait.until(lambda _: panel.get_attribute("data-docked") == "true")
+            self.assertTrue(dock_clear(panel))
+            self.assertGreater(bounds(panel)["height"], before["height"])
+            content = bounds(driver.find_element(By.ID, "notifications-tab-content"))
+            self.assertLessEqual(content["right"], bounds(panel)["left"] + 2)
+            control("dock").click()
+            wait.until(lambda _: panel.get_attribute("data-docked") != "true")
+            control("close").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-window")))
+            control("button").click()
+            panel = control("window")
+            self.assertEqual(
+                panel.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").get_attribute("value"), "geometry fixture"
+            )
+            panel.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+            control("interact").click()
+            try:
+                wait.until(EC.url_contains("agents=interact#agents"))
+                history = (By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-history")
+                wait.until(EC.text_to_be_present_in_element(history, "geometry fixture"))
+                self.assertTrue(driver.find_element(By.ID, "agents-chat-message").get_property("disabled"))
+            finally:
+                gate.touch()
+            wait.until(EC.text_to_be_present_in_element(history, "Conversation carried over."))
+            self.assertEqual(
+                len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-message")), 2
+            )
+            # A narrow screen must leave both the composer and Events controls reachable,
+            # even when a previously expanded Events panel takes most of the viewport.
+            driver.execute_cdp_cmd(
+                "Emulation.setDeviceMetricsOverride", {"width": 390, "height": 780, "deviceScaleFactor": 1, "mobile": False}
+            )
+            driver.execute_script(
+                "localStorage.setItem('eventDockHeight', '650'); localStorage.setItem('eventDockCollapsed', 'false');"
+            )
+            driver.refresh()
+            launch = control("button")
+            wait.until(lambda _: dock_clear(launch))
+            bar = driver.find_element(By.CSS_SELECTOR, ".event-dock")
+            initial_height = bounds(bar)["height"]
+            launch.click()
+            panel = control("window")
+            send = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher'] button[type=submit]"))
+            )
+            wait.until(lambda _: dock_clear(panel))
+            self.assertFalse(driver.find_element(By.ID, "agent-launcher-dock").is_displayed())
+            self.assertLess(bounds(bar)["height"], initial_height)
+            self.assertGreaterEqual(bounds(panel)["left"], 0)
+            self.assertLessEqual(bounds(panel)["right"], 390)
+            self.assertLessEqual(bounds(send)["bottom"], bounds(panel)["bottom"])
+            self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", panel))
+            control("close").click()
+            wait.until(lambda _: abs(bounds(bar)["height"] - initial_height) < 2)
+            driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+            # Exercise both launcher destinations after setup.
+            driver.get(f"{self.base_url}/web/trainer?agents=configuration#agents")
+            advanced = (By.XPATH, "//*[@id='agents-tab-content']//button[normalize-space()='Advanced settings']")
+            wait.until(EC.element_to_be_clickable(advanced)).click()
+            destination = wait.until(EC.visibility_of_element_located((By.ID, "agents-launcher-destination")))
+            Select(destination).select_by_value("interact")
+            driver.find_element(By.ID, "agents-launcher-save").click()
+            wait.until(lambda _: requests.get(f"{api}/launcher", timeout=5).json()["destination"] == "interact")
+            driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='basic']").click()
+            control("button").click()
+            wait.until(EC.text_to_be_present_in_element(history, "Conversation carried over."))
+
+        self.for_each_browser("floating_agent_chat", scenario)

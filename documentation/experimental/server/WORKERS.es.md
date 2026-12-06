@@ -354,6 +354,21 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
 simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 ```
 
+### Actualizar el código de un worker { #update-a-workers-source }
+
+En un worker persistente que administres, configura `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` con su copia de trabajo Git exclusiva y limpia. Instala SimpleTuner en el entorno Python del worker con `python -m pip install -e .` desde esa copia y arranca el worker en modo persistente. Habilita esta opción únicamente si confías en que los administradores de workers del orquestador pueden elegir código del remoto `origin`.
+
+Un administrador con el permiso `admin.workers` puede ejecutar:
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+La solicitud impide que el worker inactivo reciba nuevos trabajos, comprueba la revisión exacta de la rama indicada en `origin`, crea una rama local en ese commit o avanza la rama local existente sin combinar historiales y reemplaza el proceso con la misma invocación de Python. No instala dependencias. Se rechazan las copias con cambios locales, las ramas con commits locales exclusivos o en uso en otra copia de trabajo y los workers con trabajos asignados. El worker no vuelve a recibir trabajos de forma automática, sin importar el resultado.
+
+Antes de reanudar la asignación con `simpletuner workers resume WORKER_ID`, verifica que `revision` coincida con el SHA esperado, que `connected` sea verdadero y que `session_id` difiera del valor que devolvió la actualización. Cambiar la copia de trabajo no demuestra que esté ejecutándose el nuevo proceso.
+
 ### Rotar token
 
 Regenera el token de autenticación de un worker:

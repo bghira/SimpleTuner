@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 Assim que a pagina carregar, voce vera perguntas de onboarding para configurar seu ambiente.
 
+Na etapa **Create Your First Environment**, você pode escolher **Set up with agent**. Se Agents estiver desativado, selecione uma ferramenta de programação instalada e habilite-a. Um chat flutuante abrirá com as opções do ambiente, e o agente perguntará o que falta para concluir a configuração.
+
 #### Diretorio de configuracao
 
 O valor especial de configuracao `configs_dir` aponta para uma pasta que contem todas as configuracoes do SimpleTuner, recomendadas para serem organizadas em subdiretorios - **a Web UI faz isso por voce**:
@@ -171,6 +173,8 @@ Use **Manage Configs** para ir para a aba `Environment`, onde uma lista dos seus
 ### Wizard de configuracao
 
 Trabalhei bastante para fornecer um wizard de setup abrangente que ajuda a configurar alguns dos ajustes mais importantes em um bootstrap objetivo para comecar.
+
+Em qualquer etapa, escolha **Send to agent** para continuar no chat flutuante com as opções já selecionadas. Se houver uma conversa ou um rascunho, você pode mantê-lo ou iniciar um novo chat para o assistente de configuração.
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
@@ -367,6 +371,48 @@ Na pagina **Environment**, voce vera o job configurado e botoes para baixar ou d
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 Em **Training Events**, filtre os logs por worker ou abra uma imagem de validação concluída na galeria. Ao desligar o servidor, **Stop local jobs** vem marcado e **Stop worker jobs** é opcional. Desmarque **Stop local jobs** para manter os treinos locais em execução e reconectá-los após reiniciar o servidor.
+
+## Agentes { #notification-agents }
+
+Abra **Administration → Agents** como administrador do servidor. No **Easy Mode**, selecione **Set up an agent**, escolha uma ferramenta e confira se o servidor a encontrou. Faça login na ferramenta com a conta que executa o SimpleTuner. A etapa de revisão mostra quais modelos de instruções podem iniciar automaticamente. Em uma instalação nova, **Enable agents** permite apenas execuções manuais. Use **Run for a job** para escolher um ambiente de treinamento ou **Manage automatic runs** para configurar um evento. **Advanced settings** abre o formulário completo, incluindo programas personalizados e diretórios de instruções. O navegador lembra a visualização escolhida.
+
+A página abre em **Configuration** na primeira visita e lembra a última aba usada. Ativar uma ferramenta configurada habilita **Interact** e **Runs**. Em **Interact**, faça perguntas sobre instalação, ambientes ou parâmetros de treinamento. Escolha um modelo antes da primeira mensagem para usá-lo como contexto. **Provide extra info to agent** vem ativado e inclui na próxima mensagem o nome do ambiente ativo e os nomes das opções diferentes do padrão. Desative-o para omitir esse contexto. Ao pedir que o assistente procure um parâmetro, uma única correspondência abre automaticamente. Se houver várias, o foco vai para a busca na barra lateral para você escolher uma delas. O assistente recebe o resultado da busca na sua próxima mensagem.
+
+Por exemplo, peça “Mude para o ambiente de validação” e informe o nome exibido no seletor de ambientes. A troca ocorre no mesmo navegador, que pede confirmação antes de descartar alterações não salvas.
+
+Com **Provide extra info to agent** ativado, o chat também compartilha um resumo dos backends do carregador de dados do ambiente ativo, incluindo caminhos e resoluções configurados. As credenciais de armazenamento ficam fora desse resumo. Nas duas visualizações do chat, o agente pode pedir vários dados em um único formulário. Se um conjunto de dados mudou de lugar, por exemplo, use o seletor de caminhos para escolher um arquivo ou uma pasta no backend indicado. Revise e envie as respostas juntas para continuar a conversa. Você pode fechar o formulário e reabri-lo pela resposta mais recente. O seletor permite navegar pelos arquivos do servidor da WebUI e pelos objetos de um bucket compatível com S3 já configurado. Para outros backends, digite o caminho.
+
+Enquanto você aguarda a resposta, o chat na página e a janela flutuante mostram a atividade informada pela CLI. Dependendo do backend, você pode ver se o agente está pensando, usando uma ferramenta ou preparando a resposta. É possível alternar entre as duas visualizações durante a conversa. Com um executável personalizado, o indicador de espera permanece até a resposta chegar.
+
+Na configuração de Agents, informe o ID do modelo aceito pela CLI ou deixe o campo vazio para usar o modelo padrão. Em comandos personalizados, inclua `{model}` nos argumentos para passar o ID. **Context settings** limita a entrada que o Interact envia por turno. O SimpleTuner aplica o limite do modelo quando consegue detectá-lo e estima o tamanho da entrada com margem de segurança. Quando falta espaço, as trocas mais antigas deixam de ser enviadas, mas continuam no chat. Se as instruções e a mensagem mais recente já excederem o limite, encurte a mensagem ou aumente o limite. Cada turno inicia uma nova sessão da CLI. Codex, inclusive com Ollama, e Claude desativam o salvamento de sessões. Gemini, OpenCode e comandos personalizados podem manter registros locais.
+
+Use o botão circular com o ícone de robô (**Chat with agent**), acima do painel Training Events, para conversar enquanto trabalha em outra página. Antes da configuração inicial, o botão abre a configuração de Agents. Depois, ele abre um chat flutuante por padrão. Arraste o cabeçalho para mover a janela, ajuste seu tamanho ou use o botão de encaixe para fixá-la à borda direita da área de conteúdo. **View in Interact interface** abre a mesma conversa na página completa de Agents. No Easy Mode, use **Hide chat button** ou **Show chat button**. Em **Advanced settings**, também é possível configurar o botão para abrir o Interact diretamente.
+
+Para usar o Ollama, escolha um modelo disponível na lista do servidor. Depois de habilitar os agentes, use **Manage automatic runs** para ativar a regra de reparo incluída e escolher quantas falhas acionam cada reparo. Edite os eventos e as instruções personalizados em **Templates**.
+
+Codex, Claude, Gemini e OpenCode usam suas próprias configurações de ferramentas e aprovações. A opção Ollama exige um modelo local do Ollama em execução e a CLI do Codex, que fornece as ferramentas de programação. O modelo é opcional. Um backend personalizado recebe um executável e argumentos com `{template}`, além de aceitar `{model}` e `{workspace}`. Revise as permissões de arquivos, terminal, rede e publicação. O agente roda como usuário do servidor e pode modificar seu workspace.
+
+Em **Instruction directories**, indique diretórios existentes no servidor, separados por dois-pontos, como `instructions:team-instructions`. A execução lista os arquivos `AGENTS.md` e `CLAUDE.md` que estão diretamente nesses diretórios e na raiz do workspace. Veja o local do pacote e o diretório inicial em **Installation and workspace**. Instalações editáveis e a partir do código-fonte iniciam no checkout. Um pacote instalado inicia em seu próprio diretório. Para corrigir o código ou abrir um pull request, use um checkout correspondente à versão instalada. Deixe **Trusted frontend URL** em branco para usar o servidor local ou informe uma origem HTTPS confiável ou uma origem HTTP local.
+
+Em **Templates**, escreva um prompt de diagnóstico, adicione uma descrição e escolha **Built-in** ou **Custom**. Em **Run manually**, selecione o ambiente de treinamento pelo nome. Se houver várias execuções, escolha uma. Abra **Template contents** para conferir a descrição e o prompt antes de começar. A execução manual ignora o limite de eventos, mas precisa da execução global habilitada. Variáveis do prompt: `{job_id}`, `{config_name}`, `{provider}`, `{status}`, `{worker_ids}`, `{event}`, `{run_id}`, `{api_url}`, `{install_kind}`, `{install_version}`, `{install_revision}`, `{package_path}`, `{workspace}` e `{instruction_files}`.
+
+> Leia {instruction_files}. Consulte os logs de {job_id} em {api_url}. Resuma a falha e proponha um teste. Não edite arquivos, publique alterações, reinicie serviços nem reexecute o job.
+
+Para executar automaticamente, habilite os gatilhos no template e selecione os eventos. O limite conta cada evento selecionado separadamente por template, proprietário, provedor e configuração de treinamento, no máximo uma vez por job por evento. Sem nome de configuração, o ID do job separa o contador. Um limite de 2 para `job.failed` executa o agente na segunda, quarta e demais falhas pares da mesma série. `job.completed` zera a contagem de falhas mesmo quando não selecionado. Reexecuções não disparam agentes automaticamente. **Runs → View run** mostra o ID do job, o ID e o horário da execução, o gatilho, o resultado e um trecho final da saída da CLI. Atualize a página para acompanhar.
+
+O SimpleTuner acrescenta as mesmas instruções de resultado a todos os templates. Para confirmar um reparo, observe se a reexecução passa do ponto da falha original. Não é preciso esperar o treinamento terminar. **Runs** exibe o número da tentativa do agente, o resultado e, quando informados, o pull request ou o commit. A falha ou execução bloqueada não lida mais recente gera um aviso na aba **Runs**. Abrir os detalhes daquela execução marca apenas essa falha como lida para todos os administradores. Atualizar a lista não a marca como lida. A próxima tentativa do mesmo job recebe as notas anteriores (`last_context`) e as referências disponíveis. Mantenha as notas curtas e use caminhos relativos ao repositório. Uma CLI personalizada deve gravar o relatório JSON final na saída padrão, conforme as instruções acrescentadas. Um código de saída zero não basta para indicar sucesso.
+
+**Runs → View log** mostra toda a saída da sessão em ordem, incluindo texto simples e JSON bruto, com as credenciais reconhecidas ocultadas. Alterne entre **Readable events**, que resume os eventos JSON reconhecidos e permite expandir os detalhes, e **Raw output**, que mostra o texto original. Use os controles de página para logs longos e **Refresh log** para ver novas saídas. Em **Configuration → Advanced settings**, escolha para quantos jobs de treinamento distintos os logs de sessão serão mantidos (padrão de 20). Os jobs são ordenados pela sessão de agente iniciada mais recentemente. A expiração remove os logs completos, mas não o histórico de execuções. As execuções anteriores ao recurso têm apenas a saída de **View run**.
+
+Desativar um modelo cancela suas execuções automáticas na fila. Excluí-lo também cancela as execuções manuais na fila. O histórico preserva o nome do modelo registrado para cada execução.
+
+A execução recebe uma credencial temporária do SimpleTuner para o job vinculado e seus logs, as reexecuções criadas nessa execução e as operações de atualização, consulta de revisão e retomada dos workers associados. Ela não dá acesso administrativo geral à API. A credencial também permite solicitar o desligamento do orquestrador sem interromper os jobs ativos. O template de reparo orienta o agente a verificar primeiro se um supervisor reiniciará o serviço. O escopo da API não limita o acesso próprio da CLI ao sistema de arquivos ou ao GitHub. Revise o template **Repair a failed training job** antes de habilitá-lo, pois ele pede à CLI que publique um pull request usando o `gh` configurado no servidor.
+
+Para um reparo, habilite a atualização de cada [worker persistente](../experimental/server/WORKERS.md#update-a-workers-source) em um checkout dedicado e limpo. Solicite o branch e o SHA completo do commit. Antes de retomar o agendamento, confirme que todos os workers originais se reconectaram em novas sessões com esse SHA exato. A reexecução mantém os workers na ordem original de ranks e usa outro diretório de saída. Ela exige um registro do lançamento e configuração verificável do dataset. Checkpoints ambíguos como `latest` são rejeitados. Um checkpoint local explícito deve continuar presente no caminho original, mas o conteúdo dos arquivos não é verificado. Use o ID retornado para acompanhar o novo job. Use o ID da execução do agente como chave de idempotência.
+
+```bash
+simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
+```
 
 ## Métricas locais de treinamento
 

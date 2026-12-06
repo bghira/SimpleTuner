@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 页面加载后，您将被询问引导问题以设置您的环境。
 
+在 **Create Your First Environment** 步骤中，可以选择 **Set up with agent**。如果尚未启用 Agents，请选择一个已安装的编程工具并启用它。浮动聊天会带上你已选的环境设置，助手会询问完成配置所需的其他信息。
+
 #### 配置目录
 
 引入了特殊配置值 `configs_dir`，指向包含所有 SimpleTuner 配置的文件夹，建议将这些配置整理到子目录中 - **Web 界面将为您完成此操作**：
@@ -171,6 +173,8 @@ configs/
 ### 配置向导
 
 我努力提供了一个全面的设置向导，帮助您以简洁的方式配置一些最重要的设置以开始使用。
+
+在任一步骤选择 **Send to agent**，即可带着当前选项在浮动聊天中继续设置。如果已有对话或草稿，你可以保留它，也可以为向导新建聊天。
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
@@ -368,6 +372,48 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 在 **Training Events** 中，可按工作节点筛选日志或在图库中打开已完成的验证图像。关闭服务器时默认选中 **Stop local jobs**，可另选 **Stop worker jobs**。取消勾选 **Stop local jobs** 可让本地训练继续，并在服务器重启后重新连接。
+
+## 代理 { #notification-agents }
+
+以服务器管理员身份打开 **Administration → Agents**。在 **Easy Mode** 中选择 **Set up an agent**，选择编码工具并确认服务器能找到它。请用运行 SimpleTuner 的账户登录该工具。确认步骤会列出可以自动运行的模板。首次安装时，**Enable agents** 仅启用手动运行。使用 **Run for a job** 选择训练环境，或使用 **Manage automatic runs** 配置触发条件。**Advanced settings** 打开完整表单，可指定自定义程序和指令目录。浏览器会记住你选择的视图。
+
+首次打开时会显示 **Configuration**，以后会记住上次使用的标签页。启用已配置的编码工具后，即可使用 **Interact** 和 **Runs**。在 **Interact** 中可以咨询安装、环境配置和训练参数。发送首条消息前可选择一个模板作为对话背景。默认开启的 **Provide extra info to agent** 会在下一条消息中附上当前环境的名称以及与默认值不同的设置名称。关闭它即可省略这些信息。请助手查找参数时，如果只有一个匹配项，界面会自动打开它。如果有多个匹配项，光标会移到侧边栏的搜索框，方便你选择。发送下一条消息时，助手会收到这次搜索的结果。
+
+例如，可以说“切换到验证环境”，并给出环境选择器中显示的名称。切换会在当前浏览器中完成。如果有尚未保存的修改，浏览器会先请你确认是否放弃。
+
+开启 **Provide extra info to agent** 后，聊天还会共享当前环境的数据加载器后端摘要，其中包括已配置的路径和分辨率。摘要不会包含存储凭据。在两种聊天视图中，智能体都可以通过一张表单询问多个问题。例如，数据集移动后，可以使用路径选择器在指定后端中选择文件或文件夹。核对后一次性提交答案即可继续对话。关闭表单后，也可以从最近一条回复重新打开。路径选择器可以浏览 WebUI 服务器上的文件以及已配置的 S3 兼容存储桶中的对象。其他后端可手动输入路径。
+
+等待回复时，完整聊天页面和浮动聊天窗口都会显示 CLI 报告的活动。根据后端的不同，你可能会看到助手正在思考、使用工具或准备回复。此时也可以切换聊天视图。使用自定义可执行文件时，界面会显示等待状态，直到收到回复。
+
+在 Agents 配置中填写 CLI 支持的模型 ID，留空则使用默认模型。自定义命令可通过参数中的 `{model}` 接收模型 ID。**Context settings** 可限制 Interact 每轮发送的输入量。SimpleTuner 会在能够检测到模型上限时应用该上限，并保守估算输入大小。空间不足时，会先从本轮输入中移除最早的对话，但仍保留聊天记录。如果指令和最新消息本身就超出上限，请缩短消息或调高上限。每轮都会启动新的 CLI 会话。Codex（包括使用 Ollama 时）和 Claude 会禁用 CLI 会话保存。Gemini、OpenCode 或自定义命令可能保留本地记录。
+
+点击 Training Events 面板上方的 圆形机器人按钮（**Chat with agent**），即可在操作其他页面时与助手交谈。首次配置前，此按钮会打开 Agents 配置页；配置完成后，默认打开浮动聊天窗口。拖动标题栏可移动窗口，也可调整大小，或使用停靠按钮将窗口固定在内容区域右侧。点击 **View in Interact interface** 可在完整的 Agents 页面继续同一段对话。在 Easy Mode 中，可以使用 **Hide chat button** 或 **Show chat button** 隐藏或显示聊天按钮。在 **Advanced settings** 中，还可以设置按钮直接打开 Interact。
+
+使用 Ollama 时，请从服务器列表中选择可用模型。启用代理后，可在 **Manage automatic runs** 中开启内置修复规则，并选择每次触发修复所需的失败次数。在 **Templates** 中编辑自定义事件和提示词。
+
+Codex、Claude、Gemini 和 OpenCode 使用各自的工具和审批设置。Ollama 选项需要正在运行的本地 Ollama 模型以及提供编码工具的 Codex CLI。模型可留空以采用 CLI 默认值。自定义后端需指定可执行文件和包含 `{template}` 的参数，还可使用 `{model}` 和 `{workspace}`。启用模板前检查 CLI 的文件、终端、网络和发布权限。代理以服务器用户身份运行，并可修改工作区。
+
+在 **Instruction directories** 中填写服务器上已存在的目录，用冒号分隔，例如 `instructions:team-instructions`。运行时会列出这些目录和工作区根目录直属的 `AGENTS.md` 和 `CLAUDE.md`。在 **Installation and workspace** 查看软件包位置和启动目录。从源码启动或使用可编辑安装时以源码仓库为工作区，使用已安装的软件包时以软件包目录为工作区。修复或提交拉取请求应使用匹配的源码仓库，而非软件包目录。**Trusted frontend URL** 留空时使用本地服务器，也可指定可信 HTTPS 源或本地 HTTP 源。
+
+在 **Templates** 中编写诊断提示词、填写说明，然后选择 **Built-in** 或 **Custom**。点击 **Run manually**，按名称选择训练环境。如果该环境有多条运行记录，请选择其中一条。开始前可展开 **Template contents** 查看说明和提示词。手动运行不受事件阈值限制，但仍需启用全局执行。可用变量有 `{job_id}`、`{config_name}`、`{provider}`、`{status}`、`{worker_ids}`、`{event}`、`{run_id}`、`{api_url}`、`{install_kind}`、`{install_version}`、`{install_revision}`、`{package_path}`、`{workspace}` 和 `{instruction_files}`。
+
+> 阅读 {instruction_files}，在 {api_url} 查看任务 {job_id} 的日志。总结失败原因并建议一项测试。不要编辑文件、发布改动、重启或重试任务。
+
+要自动运行，请启用模板的事件触发器并选择事件。阈值按模板、任务所有者、提供商和训练配置统计每种选定的事件，每个任务的同一种事件最多统计一次。没有配置名称时，按任务 ID 分开计数。`job.failed` 的阈值为 2 时，同一组中的第 2 次、第 4 次等偶数次失败会触发代理。即使未选中 `job.completed`，它也会重置失败计数。重试任务不会自动触发代理。**Runs → View run** 显示任务 ID、运行 ID、触发原因、时间、结果和 CLI 输出的末尾。刷新可查看进度。
+
+SimpleTuner 会向每个模板追加相同的结果报告说明。只有观察到重试运行越过原来的失败点，才能将该修复标为成功，无需等待整个训练结束。**Runs** 显示代理尝试次数、结果以及报告的拉取请求或提交。最新的未读失败或受阻运行会让 **Runs** 标签显示警告。打开该次运行的详情后，这条失败会为所有管理员标为已读，刷新列表不会标记已读。同一训练任务的下一次尝试会收到先前的交接说明（`last_context`）和可用的引用。请保持说明简洁，并只使用相对于仓库的路径。自定义 CLI 必须按追加说明将最终 JSON 报告写入标准输出。退出码为零并不代表任务成功。
+
+**Runs → View log** 按顺序显示完整的会话输出，包括纯文本和原始 JSON，并遮盖已识别的凭据。可在 **Readable events**（汇总已识别的 JSON 事件，可展开详情）和 **Raw output**（显示原始文本）之间切换。日志较长时可使用分页控件，点击 **Refresh log** 可查看新输出。在 **Configuration → Advanced settings** 中设置保留会话日志的不同训练任务数（默认 20）。任务按代理最近一次开始会话的时间排序。日志过期会删除完整日志，但不会删除运行历史。引入完整会话日志之前的运行只能在 **View run** 中查看原有输出。
+
+停用模板会取消其排队中的自动运行。删除模板还会取消排队中的手动运行。运行历史保留每次运行记录的模板名称。
+
+每次运行都会获得短期 SimpleTuner 凭据，可读取绑定任务及其日志，访问本次运行创建的重试，并对指定工作节点执行更新、查询版本和恢复调度。凭据不提供通用管理员 API 权限。凭据还可用于请求关闭编排器，同时保留运行中的任务。修复模板指示代理首先确认进程管理器会重新启动服务。API 范围不会约束 CLI 自身对文件系统或 GitHub 的访问。启用内置 **Repair a failed training job** 之前请检查提示词，它会要求 CLI 使用服务器已配置的 `gh` 发布拉取请求。
+
+修复时应使用干净的专用仓库为每个[持久工作节点](../experimental/server/WORKERS.md#update-a-workers-source)启用更新。提交分支和完整提交 SHA，并确认所有原工作节点均以该精确 SHA 在新会话中重新连接，再恢复调度。重试保留原始 rank 顺序和工作节点，写入新的输出目录。任务必须有启动记录和可验证的数据集配置。它会拒绝 `latest` 等不明确的检查点；对于明确记录的本地检查点，只验证原路径仍然存在，不检查文件内容。通过返回的任务 ID 跟踪重试，并使用代理运行 ID 作为幂等键。
+
+```bash
+simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
+```
 
 ## 本地训练指标
 

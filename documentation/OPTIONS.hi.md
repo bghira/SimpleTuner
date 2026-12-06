@@ -2170,3 +2170,9 @@ Assistant LoRA और AnyFlow, teacher, training और validation variants क�
 ### `--minimax_h3_prompt_expander_url`
 
 वैकल्पिक रूप से `minimax_h3_prompt_expander_url` को `MiniMaxAI/MiniMax-H3-Image-PE` होस्ट करने वाले OpenAI-compatible server पर सेट करें। आधिकारिक text-to-image और editing prompts कैशिंग से पहले positive captions का विस्तार करते हैं; editing में reference images भी भेजी जाती हैं। प्रमाणीकरण के लिए environment variable `MINIMAX_H3_PROMPT_EXPANDER_API_KEY` उपयोग करें। मूल captions रखने के लिए URL खाली छोड़ें। `h3_image` LoRA प्रशिक्षण में `SimpleTuner/minimax-h3-image-training-assistant` का frozen assistant (`pytorch_lora_weights.safetensors`) अपने आप लोड होता है। इसे `assistant_lora_path` से बदलें या `disable_assistant_lora=true` से बंद करें।
+
+## वर्कर की मरम्मत के लिए कमांड
+
+पर्यवेक्षित GPU वर्कर को अपडेट करते समय `--branch` से origin की शाखा चुनें और `--expected-revision` से पूरा Git SHA तय करें। जॉब दोबारा चलाते समय `--require-revision` से वही SHA माँगें। उसी प्रयास का जॉब ID पाने के लिए वही `--idempotency-key` दोबारा दें। स्क्रिप्ट में `--format json` का उपयोग करें।
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)

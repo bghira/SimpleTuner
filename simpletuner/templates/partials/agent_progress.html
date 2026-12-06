@@ -1,0 +1,6 @@
+{% macro agent_progress() %}
+<div class="agents-progress small text-muted" role="status" aria-live="polite" aria-atomic="true" data-agent-progress>
+    <span class="spinner-border spinner-border-sm me-1" x-show="$store.agentChat.progressLabel" aria-hidden="true"></span>
+    <span x-text="$store.agentChat.progressLabel"></span>
+</div>
+{% endmacro %}

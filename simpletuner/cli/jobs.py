@@ -6,8 +6,9 @@ Handles list, cancel, submit, delete, retry, logs, get, status, and approval for
 
 import json
 
-from .cloud.api import cloud_api_request
+from .cloud.api import CloudAPIError, cloud_api_request
 from .cloud.job_control import cancel_job, cmd_manual_action, show_job_logs
+from .common import print_json
 
 
 def cmd_jobs(args) -> int:
@@ -794,17 +795,28 @@ def _jobs_retry(args) -> int:
         print("Usage: simpletuner jobs retry <job_id>")
         return 1
 
-    result = cloud_api_request("POST", f"/api/cloud/jobs/{job_id}/retry")
+    from urllib.parse import quote
 
-    if result.get("success"):
-        new_job_id = result.get("job_id", "unknown")
-        print("Job resubmitted successfully!")
-        print(f"  New Job ID: {new_job_id}")
-        print(f"  Status: {result.get('status', 'unknown')}")
-        return 0
+    data = {
+        field: value
+        for field in ("require_revision", "idempotency_key")
+        if (value := getattr(args, field, None)) is not None
+    }
+    json_output = getattr(args, "format", "text") == "json"
+    try:
+        result = cloud_api_request("POST", f"/api/cloud/jobs/{quote(job_id, safe='')}/retry", data, raise_errors=json_output)
+    except CloudAPIError as exc:
+        print_json({"success": False, "detail": str(exc), "http_status": exc.status})
+        return 1
+    if json_output:
+        print_json(result)
+    elif result.get("success"):
+        print(f"Queued retry {result['job_id']} for {result['parent_job_id']} ({result['status']}).")
+        if result["checkpoint_verification"] == "path_only":
+            print("The checkpoint path is pinned. Checkpoint contents were not verified.")
     else:
         print(f"Error: {result.get('detail', 'Failed to retry job')}")
-        return 1
+    return 0 if result.get("success") else 1
 
 
 def _jobs_logs(args) -> int:

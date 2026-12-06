@@ -27,6 +27,12 @@ def add_workers_parser(subparsers):
     configure.add_argument(
         "--gpu-ids", nargs="*", type=int, help="Ordered CUDA device IDs. Omit values to restore agent defaults."
     )
+    revision = actions.add_parser("revision", help="Show the connected process revision and update state")
+    revision.add_argument("worker_id")
+    update = actions.add_parser("update", help="Drain an idle opted-in worker and update its source")
+    update.add_argument("worker_id")
+    update.add_argument("--branch", required=True)
+    update.add_argument("--expected-revision", required=True)
     for action in ("drain", "resume"):
         command = actions.add_parser(action, help=f"{action.title()} worker scheduling")
         command.add_argument("worker_id")
@@ -76,6 +82,16 @@ def cmd_workers(args) -> int:
                 return 0 if result["status"] == "completed" else 1
             time.sleep(1)
     worker_path = f"/api/admin/workers/{quote(args.worker_id, safe='')}"
+    if args.worker_action == "revision":
+        print_json(cloud_api_request("GET", f"{worker_path}/revision"))
+        return 0
+    if args.worker_action == "update":
+        print_json(
+            cloud_api_request(
+                "POST", f"{worker_path}/update", data={"branch": args.branch, "expected_revision": args.expected_revision}
+            )
+        )
+        return 0
     if args.worker_action == "configure":
         changes = {}
         if args.address is not None:

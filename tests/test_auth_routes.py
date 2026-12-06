@@ -782,6 +782,16 @@ class TestSingleUserModeInvalidation(unittest.IsolatedAsyncioTestCase):
         # Should not raise
         invalidate_single_user_mode()
 
+    async def test_concurrent_initial_requests_share_the_local_user(self) -> None:
+        import asyncio
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import AuthMiddleware
+
+        middleware = AuthMiddleware(self.store)
+        users = await asyncio.gather(*(middleware._ensure_single_user_mode() for _ in range(4)))
+        self.assertTrue(all(user and user.username == "local" for user in users))
+        self.assertEqual(len({user.id for user in users}), 1)
+
     async def test_middleware_rechecks_after_invalidation(self) -> None:
         """Test that middleware re-evaluates single-user mode after cache invalidation."""
         import simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware as middleware_module

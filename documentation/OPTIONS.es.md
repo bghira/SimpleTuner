@@ -2173,3 +2173,9 @@ Assistant LoRA y AnyFlow elevan temporalmente el límite de caché de compilaci�
 ### `--minimax_h3_prompt_expander_url`
 
 Opcionalmente, configura `minimax_h3_prompt_expander_url` con un servidor compatible con OpenAI que sirva `MiniMaxAI/MiniMax-H3-Image-PE`. Los prompts oficiales de generación y edición amplían las leyendas positivas antes del almacenamiento en caché e incluyen referencias para la edición. Para autenticación, usa la variable `MINIMAX_H3_PROMPT_EXPANDER_API_KEY`. Deja la URL vacía para conservar las leyendas originales. El entrenamiento LoRA de `h3_image` carga automáticamente el asistente congelado de `SimpleTuner/minimax-h3-image-training-assistant` (`pytorch_lora_weights.safetensors`). Cámbialo con `assistant_lora_path` o desactívalo con `disable_assistant_lora=true`.
+
+## Comandos de reparación de workers
+
+Para actualizar un worker de GPU supervisado, selecciona la rama de origin con `--branch` y fija el SHA completo con `--expected-revision`. Al reintentar el trabajo, exige ese SHA con `--require-revision`. Reutiliza la misma `--idempotency-key` para recuperar el ID del reintento y usa `--format json` en scripts.
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)

@@ -111,7 +111,8 @@ class TestWorkerRepository(unittest.TestCase):
             for row in (worker, idle, kubeflow):
                 await self.repo.create_worker(row)
             with self.repo.transaction() as conn:
-                conn.execute("ALTER TABLE workers DROP COLUMN drain_requested")
+                for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update"):
+                    conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
                 conn.execute("UPDATE schema_version SET version = 5")
             self.repo._init_schema()
 
@@ -881,14 +882,15 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 6)
+            self.assertEqual(version["version"], 7)
         finally:
             conn.close()
 
     def test_worker_system_sample_round_trips_and_v2_database_migrates(self) -> None:
         asyncio.run(self.repo.create_worker(self.test_worker))
         with self.repo.transaction() as conn:
-            conn.execute("ALTER TABLE workers DROP COLUMN drain_requested")
+            for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update"):
+                conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_ids")
             conn.execute("ALTER TABLE workers DROP COLUMN system_sample")
             conn.execute("ALTER TABLE workers DROP COLUMN distributed_address_override")

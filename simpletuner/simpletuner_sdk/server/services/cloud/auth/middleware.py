@@ -168,6 +168,7 @@ class AuthMiddleware:
 
     def __init__(self, store: Optional[UserStore] = None):
         self._store = store
+        self._single_user_lock = asyncio.Lock()
         self._single_user_checked = False
         self._single_user_mode = False
         self._local_admin: Optional[User] = None
@@ -194,9 +195,12 @@ class AuthMiddleware:
 
         Returns the local admin user if in single-user mode, None otherwise.
         """
-        if self._single_user_checked:
-            return self._local_admin if self._single_user_mode else None
+        async with self._single_user_lock:
+            if self._single_user_checked:
+                return self._local_admin if self._single_user_mode else None
+            return await self._load_single_user_mode()
 
+    async def _load_single_user_mode(self) -> Optional[User]:
         self._single_user_checked = True
 
         try:
@@ -535,7 +539,7 @@ def require_permission(permission: str) -> Callable:
                 detail="Authentication required",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        if not user.has_permission(permission):
+        if not auth.has_permission(permission):
             _raise_permission_denied(permission, user, auth.client_ip, str(request.url.path))
         return user
 

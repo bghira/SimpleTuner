@@ -1,0 +1,7 @@
+<template x-if="loaded && backendReady && agentSection === 'interact'">
+    <div x-data="{ get chatBackendLabel() { return backends[savedConfig.backend] }, get chatTemplates() { return templates } }">
+        {% with chat_surface='interact' %}
+            {% include 'partials/agent_chat.html' %}
+        {% endwith %}
+    </div>
+</template>
