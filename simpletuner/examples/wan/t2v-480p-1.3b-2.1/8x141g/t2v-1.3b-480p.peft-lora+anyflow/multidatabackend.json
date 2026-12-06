@@ -1,0 +1,50 @@
+[
+  {
+    "caption_strategy": "webshart",
+    "cache_dir_vae": "cache/wan21-anyflow-openvid/vae",
+    "crop": true,
+    "crop_aspect": "closest",
+    "crop_aspect_buckets": [
+      1.7333333333333334
+    ],
+    "crop_style": "random",
+    "dataset_type": "video",
+    "id": "wan21-anyflow-openvid-81f-832x480",
+    "image_processing_batch_size": 4,
+    "max_num_samples": 8192,
+    "metadata": "webshart/OpenVid-1M-webshart-indices",
+    "metadata_backend": "webshart",
+    "minimum_image_size": 0.1,
+    "resolution": 0.39936,
+    "resolution_type": "area",
+    "read_batch_size": 4,
+    "source": "Dev-Jahn/OpenVid-1M-wds",
+    "text_embeds": "wan21-anyflow-openvid-text",
+    "type": "webshart",
+    "vae_batch_size": 1,
+    "video": {
+      "fps": 16,
+      "is_i2v": false,
+      "max_frames": 5000,
+      "min_frames": 81,
+      "num_frames": 81
+    },
+    "webshart": {
+      "buffer_size": 64,
+      "cache_dir": "cache/wan21-anyflow-openvid/webshart",
+      "max_file_size": 536870912,
+      "metadata_cache_dir": "cache/wan21-anyflow-openvid/webshart/metadata",
+      "parallel_downloads": 8,
+      "shard_cache_dir": "cache/wan21-anyflow-openvid/webshart/shards",
+      "shard_cache_gb": 0
+    },
+    "write_batch_size": 4
+  },
+  {
+    "cache_dir": "cache/wan21-anyflow-openvid/text",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "id": "wan21-anyflow-openvid-text",
+    "type": "local"
+  }
+]
