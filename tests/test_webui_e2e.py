@@ -10272,7 +10272,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                     EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#agents-tab-content .alert-success"), message)
                 )
 
-            driver.get(f"{self.base_url}/web/trainer#agents")
+            driver.get(f"{self.base_url}/web/trainer?agents=configuration#agents")
             click(button("Advanced settings"))
             enabled = field("agents-enabled")
             response = requests.get(config_url, timeout=10)
