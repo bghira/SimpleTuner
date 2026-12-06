@@ -59,6 +59,14 @@ class Worker:
     system_sample: Optional[Dict[str, Any]] = None
     distributed_address_override: str | None = None
     gpu_ids: list[int] | None = None
+    gpu_circuit_breaker_enabled: bool = True
+    gpu_slowdown_polls: int = 1
+
+    def gpu_breaker_options(self) -> dict[str, bool | int]:
+        return {
+            "gpu_circuit_breaker_enabled": self.gpu_circuit_breaker_enabled,
+            "gpu_slowdown_polls": self.gpu_slowdown_polls,
+        }
 
     drain_requested: bool = False
     revision: str | None = None
@@ -122,6 +130,7 @@ class Worker:
             "user_id": self.user_id,
             "gpu_info": self.gpu_info,
             "gpu_ids": self.gpu_ids,
+            **self.gpu_breaker_options(),
             "distributed_address_override": self.distributed_address_override,
             "provider": self.provider,
             "labels": self.labels,
@@ -171,6 +180,8 @@ class Worker:
             user_id=data["user_id"],
             gpu_info=data.get("gpu_info", {}),
             gpu_ids=data.get("gpu_ids"),
+            gpu_circuit_breaker_enabled=data.get("gpu_circuit_breaker_enabled", True),
+            gpu_slowdown_polls=data.get("gpu_slowdown_polls", 1),
             distributed_address_override=data.get("distributed_address_override"),
             provider=data.get("provider"),
             labels=data.get("labels", {}),

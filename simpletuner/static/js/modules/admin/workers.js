@@ -160,18 +160,27 @@ window.adminWorkerMethods = {
     showConfigureWorkerModal(worker) {
         this.workerConfig = {
             worker, address: worker.distributed_address_override || '',
-            ids: [...(worker.gpu_ids || [])], saving: false, error: '',
+            ids: [...(worker.gpu_ids || [])],
+            breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
+            slowdownPolls: worker.gpu_slowdown_polls ?? 1,
+            saving: false, error: '',
         };
         this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
     },
 
     workerConfigChanges() {
-        const {worker, address, ids} = this.workerConfig;
+        const {worker, address, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
         const changes = {};
         if (address.trim() !== (worker.distributed_address_override || '')) {
             changes.distributed_address_override = address.trim() || null;
         }
         if (JSON.stringify(ids) !== JSON.stringify(worker.gpu_ids || [])) changes.gpu_ids = ids.length ? ids : null;
+        if (breakerEnabled !== (worker.gpu_circuit_breaker_enabled ?? true)) {
+            changes.gpu_circuit_breaker_enabled = breakerEnabled;
+        }
+        if (breakerEnabled && slowdownPolls !== (worker.gpu_slowdown_polls ?? 1)) {
+            changes.gpu_slowdown_polls = slowdownPolls;
+        }
         return changes;
     },
 

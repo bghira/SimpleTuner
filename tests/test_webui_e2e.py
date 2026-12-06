@@ -209,7 +209,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_drain_resume", scenario)
 
-    def test_change_and_clear_rendezvous_address(self):
+    def test_save_and_reopen_worker_launch_settings(self):
         name = "Rendezvous test worker"
         reported = "agent.internal"
         override = "training.internal"
@@ -259,11 +259,16 @@ class ConfigureWorkerTestCase(WebUITestCase):
             gpu = "fieldset label:nth-of-type(4) input"
             dialog.find_element(By.CSS_SELECTOR, gpu).click()
             address.send_keys(override)
+            threshold = dialog.find_element(By.NAME, "gpu_slowdown_polls")
+            self.assertEqual(threshold.get_property("value"), "1")
+            threshold.send_keys(Keys.END, Keys.BACKSPACE, "3")
             dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
             wait.until(EC.invisibility_of_element_located(dialog_locator))
             self.assertEqual(launch_address(), override)
 
-            self.assertEqual(requests.get(worker_url, timeout=5).json()["workers"][0]["gpu_ids"], [3])
+            saved = requests.get(worker_url, timeout=5).json()["workers"][0]
+            self.assertEqual(saved["gpu_ids"], [3])
+            self.assertEqual(saved["gpu_slowdown_polls"], 3)
             driver.refresh()
             dialog, address = open_settings()
             self.assertTrue(dialog.find_element(By.CSS_SELECTOR, gpu).is_selected())
@@ -276,9 +281,23 @@ class ConfigureWorkerTestCase(WebUITestCase):
             dialog, address = open_settings()
             self.assertEqual(address.get_property("value"), override)
             address.send_keys(Keys.END, Keys.BACKSPACE * len(override))
+            dialog.find_element(By.NAME, "gpu_circuit_breaker_enabled").click()
+            self.assertFalse(dialog.find_element(By.NAME, "gpu_slowdown_polls").is_enabled())
             dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
             wait.until(EC.invisibility_of_element_located(dialog_locator))
             self.assertEqual(launch_address(), reported)
+
+            driver.refresh()
+            dialog, _ = open_settings()
+            enabled = dialog.find_element(By.NAME, "gpu_circuit_breaker_enabled")
+            self.assertFalse(enabled.is_selected())
+            enabled.click()
+            threshold = dialog.find_element(By.NAME, "gpu_slowdown_polls")
+            self.assertTrue(threshold.is_enabled())
+            self.assertEqual(threshold.get_property("value"), "3")
+            dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
+            wait.until(EC.invisibility_of_element_located(dialog_locator))
+            self.assertTrue(requests.get(worker_url, timeout=5).json()["workers"][0]["gpu_circuit_breaker_enabled"])
 
         self.for_each_browser("configure_worker", scenario)
 

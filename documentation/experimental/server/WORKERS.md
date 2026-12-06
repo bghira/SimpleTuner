@@ -245,6 +245,8 @@ In **GPU Workers**, open **Configure Worker** on the host you plan to use as ran
 
 Under **Training GPU IDs**, select devices in the order you want the worker to use them. IDs refer to the CUDA devices visible to that agent. Clear all selections to restore worker defaults. A group uses the same process count on every host, taking the first assigned GPUs up to the smallest available count. When you select remote workers in **Hardware**, use **GPU Workers** to edit their assignments.
 
+In **Configure Worker**, use **GPU circuit breaker** to control the software breaker for future launches on that worker. The default is enabled with one hardware slowdown poll. Raise **Consecutive hardware slowdown polls** to require repeated `hw_slowdown` readings from the same GPU at five-second intervals. Power-brake faults, the ECC error threshold, and temperatures near shutdown can still trip the enabled breaker on the first reading. Use an updated worker agent.
+
 The **Remove worker** button checks which saved environments and active training jobs use the worker. If the worker has no assignments, tick the confirmation box. If the dialog lists an environment or job, review it and type **DELETE** in uppercase. Removing a worker can interrupt training. Update the worker selection in any listed environments before starting them again.
 
 The **Checkpoints** tab follows the active training environment automatically. For a remote run, its cards show checkpoints from the lead worker’s output directory (rank 0 for multi-node jobs). The tab uses the active run when available, or the most recent run that started in that environment. The lead agent must be connected. Finished remote runs can be browsed while the worker retains the job config and output directory.

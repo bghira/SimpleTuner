@@ -459,6 +459,7 @@ class WorkerManager:
                 {
                     worker.worker_id: {
                         **event,
+                        **worker.gpu_breaker_options(),
                         **({"gpu_ids": gpu_ids[rank]} if gpu_ids[rank] else {}),
                         **self._replay_event(job, worker),
                         "distributed": {**topology, "node_rank": rank},
@@ -562,6 +563,7 @@ class WorkerManager:
         from datetime import datetime, timezone
 
         event = await self._submit_event(job)
+        event.update(worker.gpu_breaker_options())
 
         if worker.gpu_ids:
             try:

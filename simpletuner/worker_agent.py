@@ -34,7 +34,13 @@ from uuid import uuid4
 import httpx
 
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
-from simpletuner.worker_protocol import WORKER_HEARTBEAT_SECONDS, WORKER_LOG_TAIL_SIZE, redact_dataset_config
+from simpletuner.worker_protocol import (
+    GPU_CIRCUIT_BREAKER_ENABLED_ENV,
+    GPU_SLOWDOWN_POLLS_ENV,
+    WORKER_HEARTBEAT_SECONDS,
+    WORKER_LOG_TAIL_SIZE,
+    redact_dataset_config,
+)
 from simpletuner.worker_throughput import ThroughputEndpoint
 from simpletuner.worker_update import clean_revision, restart_worker, update_worker_checkout, worker_checkout
 
@@ -763,6 +769,10 @@ class WorkerAgent:
                 "SIMPLETUNER_CONFIG_BACKEND": "json",
             }
         )
+        if "gpu_circuit_breaker_enabled" in event:
+            env[GPU_CIRCUIT_BREAKER_ENABLED_ENV] = str(int(event["gpu_circuit_breaker_enabled"]))
+        if "gpu_slowdown_polls" in event:
+            env[GPU_SLOWDOWN_POLLS_ENV] = str(event["gpu_slowdown_polls"])
         if gpu_ids:
             mask = env.get("CUDA_VISIBLE_DEVICES")
             visible = mask.split(",") if mask is not None else None

@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from simpletuner.cli.jobs import _jobs_retry
+from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.routes.cloud.jobs import retry_submitter, router
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
@@ -154,16 +155,25 @@ class TestWorkerRetry(unittest.IsolatedAsyncioTestCase):
 
     async def test_group_replay_only_pushes_when_every_rank_has_revision(self):
         workers = [
-            SimpleNamespace(
-                worker_id=id,
-                name=id,
+            Worker(
+                worker_id=worker_id,
+                name=worker_id,
+                worker_type=WorkerType.PERSISTENT,
+                status=WorkerStatus.IDLE,
+                token_hash="unused",
+                user_id=1,
                 gpu_ids=[0],
-                multinode_gpus=1,
-                distributed_address=id,
+                distributed_address_override=worker_id,
                 revision=revision,
-                gpu_info={"worker_replay_protocol": 1},
+                gpu_info={
+                    "worker_replay_protocol": 1,
+                    "accelerator": "cuda",
+                    "name": "H100",
+                    "count": 1,
+                    "devices": [{"index": 0}],
+                },
             )
-            for id, revision in [("first", REVISION), ("second", "2" * 40)]
+            for worker_id, revision in [("first", REVISION), ("second", "2" * 40)]
         ]
         topo = {"nnodes": 2, "nproc_per_node": 1, "master_addr": "first", "master_port": 29500}
         launch = WorkerManager._launch_record(workers, topology=topo, gpu_ids=[[0], [0]])
@@ -192,11 +202,17 @@ class TestWorkerRetry(unittest.IsolatedAsyncioTestCase):
             repo.reserve_group.assert_not_awaited()
             push.assert_not_called()
             workers[1].revision = REVISION
-            workers[0].distributed_address = "replacement-address"
+            workers[0].distributed_address_override = "replacement-address"
+            workers[0].gpu_circuit_breaker_enabled = False
+            workers[1].gpu_slowdown_polls = 3
             await manager._dispatch_group(job)
         repo.reserve_group.assert_awaited_once_with(["first", "second"], job.job_id)
         commands = push.call_args.args[0]
         self.assertEqual(list(commands), ["first", "second"])
+        self.assertFalse(commands["first"]["gpu_circuit_breaker_enabled"])
+        self.assertTrue(commands["second"]["gpu_circuit_breaker_enabled"])
+        self.assertEqual(commands["first"]["gpu_slowdown_polls"], 1)
+        self.assertEqual(commands["second"]["gpu_slowdown_polls"], 3)
         for rank, event in enumerate(commands.values()):
             self.assertEqual(event["expected_worker_revision"], REVISION)
             self.assertEqual(event["distributed"]["node_rank"], rank)

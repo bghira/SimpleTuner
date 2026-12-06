@@ -21,7 +21,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -63,7 +63,9 @@ class WorkerRepository(BaseSQLiteStore):
                     revision TEXT,
                     session_id TEXT,
                     update_enabled INTEGER NOT NULL DEFAULT 0,
-                    source_update TEXT
+                    source_update TEXT,
+                    gpu_circuit_breaker_enabled INTEGER NOT NULL DEFAULT 1,
+                    gpu_slowdown_polls INTEGER NOT NULL DEFAULT 1
                 )
             """
             )
@@ -144,6 +146,12 @@ class WorkerRepository(BaseSQLiteStore):
             cursor.execute("ALTER TABLE workers ADD COLUMN update_enabled INTEGER NOT NULL DEFAULT 0")
             cursor.execute("ALTER TABLE workers ADD COLUMN source_update TEXT")
 
+        if from_version < 8 <= to_version:
+            columns = {row["name"] for row in cursor.execute("PRAGMA table_info(workers)")}
+            for column in ("gpu_circuit_breaker_enabled", "gpu_slowdown_polls"):
+                if column not in columns:
+                    cursor.execute(f"ALTER TABLE workers ADD COLUMN {column} INTEGER NOT NULL DEFAULT 1")
+
     async def create_worker(self, worker: Worker) -> Worker:
         """Create a new worker.
 
@@ -167,8 +175,9 @@ class WorkerRepository(BaseSQLiteStore):
                     INSERT INTO workers (
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
-                        distributed_address_override, gpu_ids, drain_requested, revision, session_id, update_enabled, source_update
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        distributed_address_override, gpu_ids, drain_requested, revision, session_id, update_enabled,
+                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -191,6 +200,8 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.session_id,
                         worker.update_enabled,
                         json.dumps(worker.source_update) if worker.source_update is not None else None,
+                        worker.gpu_circuit_breaker_enabled,
+                        worker.gpu_slowdown_polls,
                     ),
                 )
                 conn.commit()
@@ -587,6 +598,8 @@ class WorkerRepository(BaseSQLiteStore):
             gpu_info=gpu_info,
             distributed_address_override=row["distributed_address_override"],
             gpu_ids=json.loads(row["gpu_ids"]) if row["gpu_ids"] else None,
+            gpu_circuit_breaker_enabled=bool(row["gpu_circuit_breaker_enabled"]),
+            gpu_slowdown_polls=row["gpu_slowdown_polls"],
             provider=row["provider"],
             labels=labels,
             current_job_id=row["current_job_id"],

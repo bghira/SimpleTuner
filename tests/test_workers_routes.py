@@ -1466,7 +1466,27 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         run_async(self.repo.update_worker("node", {"gpu_info": {}}))
         self.assertEqual(self.client.get("/api/admin/workers").json()["workers"][0]["gpu_ids"], [3, 1])
         response = self.client.patch(self.url, json={"gpu_ids": None})
-        self.assertEqual(response.json(), {"gpu_ids": None, "distributed_address_override": "leader"})
+        self.assertIsNone(response.json()["gpu_ids"])
+        self.assertEqual(response.json()["distributed_address_override"], "leader")
+
+    def test_gpu_breaker_settings_round_trip_and_partial_updates(self):
+        for changes in (
+            {"gpu_slowdown_polls": 0},
+            {"gpu_slowdown_polls": 1.5},
+            {"gpu_slowdown_polls": True},
+            {"gpu_circuit_breaker_enabled": "false"},
+            {"gpu_circuit_breaker_enabled": None},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.client.patch(self.url, json=changes).status_code, 422)
+        self.assertEqual(self.client.patch(self.url, json={"gpu_slowdown_polls": 3}).status_code, 200)
+        response = self.client.patch(self.url, json={"gpu_circuit_breaker_enabled": False})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["gpu_circuit_breaker_enabled"])
+        self.assertEqual(response.json()["gpu_slowdown_polls"], 3)
+        worker = self.client.get("/api/admin/workers").json()["workers"][0]
+        self.assertFalse(worker["gpu_circuit_breaker_enabled"])
+        self.assertEqual(worker["gpu_slowdown_polls"], 3)
 
     def test_invalid_address_permissions_and_unavailable_worker(self):
         for value in ("https://node", "node:1234", "node/path", "999.0.0.1", "a..b"):
