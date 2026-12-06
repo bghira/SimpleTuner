@@ -712,12 +712,13 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.register_job("dock-b", "Worker B", "H200")
             self.register_job("dock-peer", "Silent worker", "L40S")
             self.register_job("dock-c", "Validation worker", "H200")
+            plain_message = "Plain output with <em> and [ERROR] in its message." + " More log output." * 8
             a_log = (
                 "[RANK 3] [INFO] Dock A info\n"
                 "[RANK 2] [INFO] [RANK 5] Peer status\n"
                 "[RANK 0] 2026-11-29 14:16:01,921 [WARNING] [RANK 0] Dock A warning\n"
                 "11/29/2026 14:16:02 - CRITICAL - Dock A error\n"
-                "Plain output with <em> and [ERROR] in its message\n"
+                f"{plain_message}\n"
             )
             report_log("dock-a", a_log)
             report_log("dock-b", "[WARNING] Dock B warning\n")
@@ -750,7 +751,7 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertNotEqual(row.value_of_css_property("border-left-color"), "rgba(0, 0, 0, 0)")
 
             plain = driver.find_element(By.XPATH, "//div[@class='event-message' and starts-with(text(), 'Plain output')]")
-            self.assertEqual(plain.text, "Plain output with <em> and [ERROR] in its message")
+            self.assertEqual(plain.text, plain_message)
             self.assertEqual(plain.find_elements(By.CSS_SELECTOR, "em"), [])
             plain_row = plain.find_element(By.XPATH, "..")
             self.assertEqual(plain_row.get_dom_attribute("data-severity"), "info")
@@ -759,14 +760,20 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
                 By.XPATH, "//div[@class='event-message' and text()='Dock local message']/parent::div"
             )
 
+            driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='notifications']").click()
+            wait.until(EC.visibility_of_element_located((By.ID, "notifications-tab-content")))
+            wait.until(lambda d: d.execute_script("return !!document.getElementById('css-notifications')?.sheet"))
+
             def assert_header_alignment():
-                centres = driver.execute_script(
+                positions = driver.execute_script(
                     """
                     return Array.from(arguments, row => {
                         const range = document.createRange();
                         range.selectNodeContents(row.querySelector('.event-type'));
                         const label = range.getBoundingClientRect();
-                        return label.x + label.width / 2;
+                        const header = row.querySelector('.event-header').getBoundingClientRect();
+                        const message = row.querySelector('.event-message').getBoundingClientRect();
+                        return [label.x + label.width / 2, header.bottom, message.top];
                     });
                     """,
                     local_row,
@@ -774,6 +781,9 @@ class TrainingEventsWorkerFilterTestCase(_TrainingWorkerFixture, WebUITestCase):
                     error,
                     plain_row,
                 )
+                centres = [centre for centre, _, _ in positions]
+                for _, header_bottom, message_top in positions:
+                    self.assertGreaterEqual(message_top, header_bottom, "Log message overlaps the metadata row")
                 self.assertLessEqual(max(centres) - min(centres), 1)
 
             assert_header_alignment()
