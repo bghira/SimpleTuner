@@ -11041,6 +11041,252 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
 
         self.for_each_browser("live_agent_progress", scenario)
 
+    def test_recent_chats_open_in_overlay_switch_and_rename(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences(visible=False, destination="interact")
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=5).raise_for_status())
+        script = self.state_dir / "picker_fixture.py"
+        script.write_text("import json,sys\nprint(json.dumps({'reply':'Ready','action':None}))\n")
+        requests.put(
+            f"{api}/config",
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=5,
+        ).raise_for_status()
+        ids = []
+        for name in ("Image dataset", "Video dataset"):
+            resp = requests.post(f"{api}/interact", json={"message": name}, timeout=10)
+            resp.raise_for_status()
+            ids.append(resp.json()["session_id"])
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+
+            def visible(selector):
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, selector)))
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+                element.click()
+
+            def button(root, text):
+                return root.find_element(By.XPATH, f".//button[normalize-space()='{text}']")
+
+            def messages(surface):
+                return (By.CSS_SELECTOR, f"[data-agent-chat='{surface}'] .agents-chat-history")
+
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            full = visible("[data-agent-chat='interact']")
+            click(button(full, "Chats"))
+            dialog = visible("[data-agent-chat='interact'] dialog[open]")
+            click(
+                wait.until(
+                    lambda _: dialog.find_element(By.CSS_SELECTOR, "[aria-label='Open in floating chat: Image dataset']")
+                )
+            )
+            overlay = visible("[data-agent-chat='launcher']")
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Image dataset"))
+            click(overlay.find_element(By.CSS_SELECTOR, "[aria-label='Rename current chat']"))
+            name = visible("#agent-launcher-chat-name")
+            name.clear()
+            name.send_keys("Dataset repair")
+            click(button(overlay, "Save name"))
+            wait.until(lambda _: full.find_element(By.CLASS_NAME, "agents-session-title").text == "Dataset repair")
+            draft = overlay.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]")
+            draft.send_keys("unsent notes")
+            click(button(overlay, "Chats"))
+            dialog = visible("[data-agent-chat='launcher'] dialog[open]")
+            previous = wait.until(lambda _: dialog.find_element(By.XPATH, ".//button[span[text()='Video dataset']]"))
+            click(previous)
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertEqual(draft.get_attribute("value"), "unsent notes")
+            click(previous)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Video dataset"))
+            self.assertEqual(draft.get_attribute("value"), "")
+            driver.refresh()
+            overlay = visible("[data-agent-chat='launcher']")
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Video dataset"))
+            click(button(overlay, "Chats"))
+            dialog = visible("[data-agent-chat='launcher'] dialog[open]")
+            click(wait.until(lambda _: dialog.find_element(By.XPATH, ".//button[span[text()='Dataset repair']]")))
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Image dataset"))
+            self.assertEqual(driver.execute_script("return Alpine.store('agentChat').conversation.sessionId"), ids[0])
+            self.assertEqual(len(overlay.find_elements(By.CLASS_NAME, "agents-chat-message")), 2)
+
+            click(driver.find_element(By.ID, "agent-launcher-close"))
+            click(driver.find_element(By.CSS_SELECTOR, "[aria-label='Open current chat in floating window']"))
+            overlay = visible("[data-agent-chat='launcher']")
+            overlay.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").send_keys("Continue this repair")
+            click(overlay.find_element(By.CSS_SELECTOR, "button[type='submit']"))
+            wait.until(lambda _: len(overlay.find_elements(By.CLASS_NAME, "agents-chat-message")) == 4)
+            self.assertEqual(len(requests.get(f"{api}/interact/{ids[1]}", timeout=5).json()["messages"]), 2)
+
+        self.for_each_browser("recent_agent_chats", scenario)
+
+    def test_edit_and_rewind_chat_context_across_views(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=5).raise_for_status())
+        cli = self.state_dir / "history_echo.py"
+        cli.write_text(
+            "import json,sys\n"
+            "messages = json.loads(sys.argv[1].split('\\n\\n', 1)[1])['messages']\n"
+            "print(json.dumps({'reply':' | '.join(m['content'] for m in messages), 'action':None}))\n",
+            encoding="utf-8",
+        )
+        requests.put(
+            f"{api}/config",
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(cli))} {{template}}",
+            },
+            timeout=5,
+        ).raise_for_status()
+        first = requests.post(f"{api}/interact", json={"message": "wrong dataset"}, timeout=10).json()
+        sid = first["session_id"]
+        requests.post(f"{api}/interact", json={"session_id": sid, "message": "obsolete plan"}, timeout=10).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+                element.click()
+
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            wait.until(EC.visibility_of_element_located((By.ID, "agents-chat-message")))
+            driver.execute_script(
+                "sessionStorage.setItem(Alpine.store('agentChat').storageKey, arguments[0]); localStorage.setItem('eventDockCollapsed','true')",
+                sid,
+            )
+            driver.refresh()
+            wait.until(
+                EC.text_to_be_present_in_element(
+                    (By.CSS_SELECTOR, "[data-agent-chat='interact'] [role='log']"), "obsolete plan"
+                )
+            )
+            click(driver.find_element(By.ID, "agent-launcher-button"))
+            floating = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher']")))
+            row = floating.find_elements(By.CLASS_NAME, "agents-chat-message")[0]
+            click(row.find_element(By.CSS_SELECTOR, "[aria-label='Edit message']"))
+            editor = wait.until(lambda _: row.find_element(By.TAG_NAME, "textarea"))
+            editor.clear()
+            editor.send_keys("correct dataset")
+            click(row.find_element(By.XPATH, ".//button[text()='Save edit']"))
+            wait.until(lambda _: row.find_element(By.CLASS_NAME, "agents-chat-text").text == "correct dataset")
+            click(driver.find_element(By.ID, "agent-launcher-interact"))
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-window")))
+            full = driver.find_element(By.CSS_SELECTOR, "[data-agent-chat='interact']")
+            self.assertEqual(len(full.find_elements(By.CLASS_NAME, "agents-chat-message")), 4)
+            row = full.find_elements(By.CLASS_NAME, "agents-chat-message")[0]
+            click(row.find_element(By.CSS_SELECTOR, "[aria-label='Rewind to this message']"))
+            click(row.find_element(By.XPATH, ".//button[text()='Cancel']"))
+            self.assertEqual(len(full.find_elements(By.CLASS_NAME, "agents-chat-message")), 4)
+            click(row.find_element(By.CSS_SELECTOR, "[aria-label='Rewind to this message']"))
+            click(row.find_element(By.XPATH, ".//button[text()='Rewind']"))
+            wait.until(lambda _: len(full.find_elements(By.CLASS_NAME, "agents-chat-message")) == 1)
+            driver.refresh()
+            full = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='interact']")))
+            wait.until(lambda _: full.find_element(By.CLASS_NAME, "agents-chat-text").text == "correct dataset")
+            full.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").send_keys("continue")
+            click(full.find_element(By.CSS_SELECTOR, "button[type=submit]"))
+            wait.until(
+                lambda _: full.find_elements(By.CLASS_NAME, "agents-chat-text")[-1].text == "correct dataset | continue"
+            )
+
+        self.for_each_browser("edit_and_rewind_chat", scenario)
+
+    def test_scroll_to_latest_message_in_both_chat_views(self):
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents/config"
+        config = requests.get(api, timeout=10).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=10).raise_for_status())
+        requests.put(
+            api, json={**saved, "backend": "custom", "binary": sys.executable, "enabled": True}, timeout=10
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+
+            def add_messages(count):
+                driver.execute_script(
+                    """
+                    const messages = Alpine.store('agentChat').conversation.messages;
+                    for (let i = 0; i < arguments[0]; i++) {
+                        messages.push({role: 'assistant', content: 'Message ' + (messages.length + 1)});
+                    }
+                    """,
+                    count,
+                )
+
+            for surface in ("launcher", "interact"):
+                if surface == "interact":
+                    driver.find_element(By.ID, "agent-launcher-interact").click()
+                view = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"[data-agent-chat='{surface}']")))
+                history = view.find_element(By.CSS_SELECTOR, "[role='log']")
+                jump = view.find_element(By.CSS_SELECTOR, "button[aria-label='Scroll to latest message']")
+                if surface == "launcher":
+                    self.assertFalse(jump.is_displayed())
+                    add_messages(32)
+
+                def at_bottom(_):
+                    return driver.execute_script(
+                        "const h=arguments[0]; return h.scrollTop > 0 && h.scrollHeight-h.scrollTop-h.clientHeight <= 1;",
+                        history,
+                    )
+
+                wait.until(at_bottom)
+                self.assertFalse(jump.is_displayed())
+                driver.execute_script("arguments[0].scrollTop = 25", history)
+                wait.until(lambda _: jump.is_displayed())
+                count = len(view.find_elements(By.CLASS_NAME, "agents-chat-message"))
+                add_messages(1)
+                wait.until(lambda _: len(view.find_elements(By.CLASS_NAME, "agents-chat-message")) == count + 1)
+                self.assertEqual(history.get_property("scrollTop"), 25)
+                self.assertTrue(jump.find_element(By.CSS_SELECTOR, ".fa-angle-double-down").is_displayed())
+                jump.click()
+                wait.until(at_bottom)
+                wait.until(lambda _: not jump.is_displayed())
+                self.assertEqual(driver.switch_to.active_element, history)
+                add_messages(1)
+                wait.until(lambda _: len(view.find_elements(By.CLASS_NAME, "agents-chat-message")) == count + 2)
+                wait.until(at_bottom)
+
+        self.for_each_browser("scroll_to_latest_agent_message", scenario)
+
     def test_floating_chat_geometry_and_conversation_handoff(self):
         import shlex
         import sys
@@ -11119,10 +11365,22 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             before = bounds(panel)
             ActionChains(driver).drag_and_drop_by_offset(control("resize"), 56, 46).perform()
             wait.until(lambda _: abs(bounds(panel)["width"] - before["width"]) > 20)
+            floating = bounds(panel)
             self.assertTrue(dock_clear(panel))
             # Keep talking while visiting another HTMX tab.
             box = panel.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]")
             box.send_keys("geometry fixture")
+            panel.find_element(By.TAG_NAME, "summary").click()
+            picker = Select(driver.find_element(By.ID, "agent-launcher-chat-template"))
+            picker.select_by_value("job-repair")
+            driver.refresh()
+            panel = control("window")
+            box = wait.until(EC.visibility_of_element_located((By.ID, "agent-launcher-chat-message")))
+            self.assertEqual(box.get_attribute("value"), "geometry fixture")
+            self.assertEqual(driver.find_element(By.ID, "agent-launcher-chat-template").get_attribute("value"), "job-repair")
+            self.assertNotEqual(driver.switch_to.active_element, box)
+            for prop in ("left", "top", "width", "height"):
+                self.assertAlmostEqual(bounds(panel)[prop], floating[prop], delta=2)
             driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='notifications']").click()
             wait.until(EC.visibility_of_element_located((By.ID, "notifications-tab-content")))
             self.assertEqual(box.get_attribute("value"), "geometry fixture")
@@ -11132,10 +11390,17 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             self.assertGreater(bounds(panel)["height"], before["height"])
             content = bounds(driver.find_element(By.ID, "notifications-tab-content"))
             self.assertLessEqual(content["right"], bounds(panel)["left"] + 2)
+            driver.refresh()
+            panel = control("window")
+            wait.until(lambda _: panel.get_attribute("data-docked") == "true")
+            wait.until(lambda _: dock_clear(panel))
             control("dock").click()
             wait.until(lambda _: panel.get_attribute("data-docked") != "true")
+            for prop in ("left", "top", "width", "height"):
+                self.assertAlmostEqual(bounds(panel)[prop], floating[prop], delta=2)
             control("close").click()
             wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-window")))
+            driver.refresh()
             control("button").click()
             panel = control("window")
             self.assertEqual(
@@ -11154,6 +11419,16 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             self.assertEqual(
                 len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-message")), 2
             )
+            # Restoring an open window must resume the saved chat without issuing another turn.
+            control("button").click()
+            panel = control("window")
+            control("dock").click()
+            driver.refresh()
+            panel = control("window")
+            wait.until(lambda _: panel.get_attribute("data-docked") == "true")
+            saved_chat = (By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(saved_chat, "Conversation carried over."))
+            self.assertEqual(len(panel.find_elements(By.CLASS_NAME, "agents-chat-message")), 2)
             # A narrow screen must leave both the composer and Events controls reachable,
             # even when a previously expanded Events panel takes most of the viewport.
             driver.execute_cdp_cmd(
@@ -11163,24 +11438,22 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
                 "localStorage.setItem('eventDockHeight', '650'); localStorage.setItem('eventDockCollapsed', 'false');"
             )
             driver.refresh()
-            launch = control("button")
-            wait.until(lambda _: dock_clear(launch))
-            bar = driver.find_element(By.CSS_SELECTOR, ".event-dock")
-            initial_height = bounds(bar)["height"]
-            launch.click()
             panel = control("window")
+            wait.until(lambda _: panel.get_attribute("data-docked") != "true")
+            bar = driver.find_element(By.CSS_SELECTOR, ".event-dock")
+            wait.until(EC.text_to_be_present_in_element(saved_chat, "Conversation carried over."))
             send = wait.until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher'] button[type=submit]"))
             )
             wait.until(lambda _: dock_clear(panel))
             self.assertFalse(driver.find_element(By.ID, "agent-launcher-dock").is_displayed())
-            self.assertLess(bounds(bar)["height"], initial_height)
+            capped_height = bounds(bar)["height"]
             self.assertGreaterEqual(bounds(panel)["left"], 0)
             self.assertLessEqual(bounds(panel)["right"], 390)
             self.assertLessEqual(bounds(send)["bottom"], bounds(panel)["bottom"])
             self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", panel))
             control("close").click()
-            wait.until(lambda _: abs(bounds(bar)["height"] - initial_height) < 2)
+            wait.until(lambda _: bounds(bar)["height"] > capped_height + 2)
             driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
             driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
             # Exercise both launcher destinations after setup.

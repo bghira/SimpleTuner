@@ -145,7 +145,11 @@ sys.exit({exit_code})
 
             _, outgoing, task = await self.request({"message": "Again", "session_id": sid}, accept=f"{NDJSON};q=0")
             self.assertEqual(dict((await self.next_message(outgoing))["headers"])[b"content-type"], b"application/json")
-            self.assertEqual(json.loads((await self.next_message(outgoing))["body"]), result)
+            following = json.loads((await self.next_message(outgoing))["body"])
+            self.assertEqual(
+                following, {**result, "retained_messages": 4, "revision": self.chat.history(sid, self.user.id)["revision"]}
+            )
+            self.assertNotEqual(result["revision"], following["revision"])
             await asyncio.wait_for(task, 5)
         self.assert_lease_released()
 
@@ -160,7 +164,16 @@ sys.exit({exit_code})
         self.assertEqual(dict((await self.next_message(outgoing))["headers"])[b"content-type"], b"application/json")
         response = json.loads((await self.next_message(outgoing))["body"])
         await asyncio.wait_for(task, 5)
-        self.assertEqual(response, {"session_id": response["session_id"], **REPLY})
+        sid = response["session_id"]
+        self.assertEqual(
+            response,
+            {
+                "session_id": sid,
+                **REPLY,
+                "revision": self.chat.history(sid, self.user.id)["revision"],
+                "retained_messages": 2,
+            },
+        )
         self.assertEqual(count.read_text(), "1")
 
     async def test_cli_failure_returns_one_terminal_error_and_releases_lease(self):

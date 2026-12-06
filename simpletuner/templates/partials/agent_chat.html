@@ -24,18 +24,76 @@
     </div>
 {% endmacro %}
 {% macro submit_button() %}
-    <button class="btn btn-primary {{ 'btn-sm' if compact }}" type="submit" :disabled="chat.busy || !chat.draft.trim()">Send message</button>
+    <button class="btn btn-primary {{ 'btn-sm' if compact }}" type="submit" :disabled="chat.busy || chat.historyChange || !chat.draft.trim()">Send message</button>
 {% endmacro %}
-<div class="{{ 'agents-chat-compact-host' if compact }}" x-data="agentInteract()" x-effect="$store.agentChat.open()">
-    <template x-if="chat">
+<div class="{{ 'agents-chat-compact-host' if compact }}" x-effect="$store.agentChat.open()">
+    <template x-if="$store.agentChat.conversation">
         <section class="{{ 'agents-chat agents-chat-compact' if compact else 'notifications-card agents-chat' }}"
                  data-agent-chat="{{ chat_surface }}" aria-labelledby="{{ chat_id }}-title"
-                 x-effect="scrollToReply(chat.messages.length)">
+                 x-data="agentInteract()"
+                 {% if not compact %}@scroll.window.passive="positionJumpButton()" @resize.window="positionJumpButton()"{% endif %}>
             <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
-                <h5 class="mb-0" id="{{ chat_id }}-title">Chat with <span x-text="chatBackendLabel"></span></h5>
-                <button class="btn btn-sm btn-outline-secondary" type="button" @click="resetChat()"
-                        :disabled="chat.busy || (!chat.messages.length && !chat.draft && !chat.templateId && !chat.chatError)">New chat</button>
+                <div class="agents-chat-heading">
+                    <h5 class="mb-0" id="{{ chat_id }}-title">Chat with <span x-text="chatBackendLabel"></span></h5>
+                    <button type="button" class="agents-session-title" x-show="chat.sessionId" :disabled="chat.busy || chat.historyChange"
+                            title="Rename current chat" aria-label="Rename current chat" @click="editSessionName()">
+                        <span x-text="sessionLabel"></span><i class="fas fa-pen" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-1">
+                    {% if not compact %}
+                        <button type="button" class="agents-history-tool" aria-label="Open current chat in floating window"
+                                title="Open current chat in floating window" @click="chooseSession(null, true)">
+                            <i class="fas fa-up-right-from-square" aria-hidden="true"></i>
+                        </button>
+                    {% endif %}
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="showSessions()">Chats</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" @click="resetChat()"
+                            :disabled="chat.busy || chat.historyChange || (!chat.messages.length && !chat.draft && !chat.templateId && !chat.chatError)">New chat</button>
+                </div>
             </div>
+            <dialog class="agent-form-dialog" x-ref="sessionPicker" aria-labelledby="{{ chat_id }}-sessions-title" @keydown.escape.stop>
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h5 id="{{ chat_id }}-sessions-title" class="mb-0">Recent chats</h5>
+                    <button type="button" class="agents-history-tool" aria-label="Close recent chats" @click="$refs.sessionPicker.close()">
+                        <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <p x-show="sessionsLoading" role="status">Loading chats…</p>
+                <p x-show="sessionError" role="alert" x-text="sessionError"></p>
+                <p x-show="!sessionsLoading && !sessionError && !sessions.length">No recent chats. Send a message to start a conversation.</p>
+                <ul class="list-unstyled mb-0">
+                    <template x-for="session in sessions" :key="session.id">
+                        <li class="d-flex align-items-center gap-2 py-1 border-top">
+                            <button type="button" class="agents-session-choice" :aria-current="session.id === chat.sessionId ? 'true' : null"
+                                    :disabled="session.id !== chat.sessionId && (chat.busy || chat.historyChange)"
+                                    @click="chooseSession(session.id, false)">
+                                <span x-text="session.title"></span>
+                                <small class="text-muted" x-text="(session.id === chat.sessionId ? 'Current · ' : '') + new Date(session.touched * 1000).toLocaleString()"></small>
+                            </button>
+                            {% if not compact %}
+                                <button type="button" class="agents-history-tool" title="Open in floating chat"
+                                        :aria-label="'Open in floating chat: ' + session.title"
+                                        :disabled="session.id !== chat.sessionId && (chat.busy || chat.historyChange)"
+                                        @click="chooseSession(session.id, true)">
+                                    <i class="fas fa-up-right-from-square" aria-hidden="true"></i>
+                                </button>
+                            {% endif %}
+                        </li>
+                    </template>
+                </ul>
+            </dialog>
+            <dialog class="agent-form-dialog" x-ref="renameDialog" aria-labelledby="{{ chat_id }}-rename-title" @keydown.escape.stop>
+                <h5 id="{{ chat_id }}-rename-title">Rename current chat</h5>
+                <label class="form-label" for="{{ chat_id }}-name">Chat name</label>
+                <input class="form-control" id="{{ chat_id }}-name" x-ref="sessionName" type="text" maxlength="80"
+                       x-model="nameDraft" :disabled="chat.busy" @keydown.enter.prevent="saveSessionName()">
+                <p class="text-danger" role="alert" x-show="sessionError" x-text="sessionError"></p>
+                <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="$refs.renameDialog.close()">Cancel</button>
+                    <button type="button" class="btn btn-sm btn-primary" :disabled="chat.busy || !nameDraft.trim()" @click="saveSessionName()">Save name</button>
+                </div>
+            </dialog>
             <div class="notifications-card-body">
                 {% if compact %}
                     <details class="agents-chat-options">
@@ -48,22 +106,64 @@
                 {% else %}
                     <div class="mb-3">{{ template_picker() }}</div>
                 {% endif %}
-                <div class="agents-chat-history" role="log" aria-label="Conversation" x-ref="chatHistory">
-                    <p x-show="!chat.messages.length && !chat.busy" class="text-muted mb-0">Ask about installing SimpleTuner, configuring a training environment, or finding a parameter.</p>
-                    <template x-for="(message, index) in chat.messages" :key="index">
-                        <div class="agents-chat-message" :class="{'agents-chat-user': message.role === 'user'}">
-                            <strong class="small" x-text="message.role === 'user' ? 'You' : chatBackendLabel"></strong>
-                            <div class="agents-chat-text" x-text="message.content"></div>
-                            <small class="text-muted" x-show="message.parameter_search_result"
-                                   x-text="$store.agentChat.searchLabel(message)"></small>
-                            <template x-if="index === chat.messages.length - 1 && $store.agentChat.pendingForm">
-                                <button type="button" class="btn btn-sm btn-outline-primary mt-2" data-agent-form-reopen
-                                        :disabled="chat.busy" @click="$store.agentChat.openForm(message.action.form_id)">
-                                    Open form
-                                </button>
+                <div class="agents-chat-history-frame">
+                    <div class="agents-chat-history" role="log" aria-label="Conversation" x-ref="chatHistory" tabindex="0"
+                         @scroll.passive="updateScrollPosition()">
+                        <div class="agents-chat-messages" x-init="observeChatHistory($el, {{ 'false' if compact else 'true' }})">
+                            <p x-show="!chat.messages.length && !chat.busy" class="text-muted mb-0">Ask about installing SimpleTuner, configuring a training environment, or finding a parameter.</p>
+                            <template x-for="(message, index) in chat.messages" :key="index">
+                                <div class="agents-chat-message" :class="{'agents-chat-user': message.role === 'user'}">
+                                    <div class="d-flex align-items-center flex-wrap gap-2">
+                                        <strong class="small me-auto" x-text="message.role === 'user' ? 'You' : chatBackendLabel"></strong>
+                                        <template x-if="chat.revision && !chat.historyChange">
+                                            <div class="d-flex gap-1">
+                                                <button type="button" class="agents-history-tool" title="Edit message" aria-label="Edit message"
+                                                        :disabled="chat.busy" @click="beginHistoryChange($el, index, 'edit')">
+                                                    <i class="fas fa-pen" aria-hidden="true"></i>
+                                                </button>
+                                                <button type="button" class="agents-history-tool" title="Rewind to this message" aria-label="Rewind to this message"
+                                                        x-show="index < chat.messages.length - 1" :disabled="chat.busy"
+                                                        @click="beginHistoryChange($el, index, 'rewind')">
+                                                    <i class="fas fa-backward" aria-hidden="true"></i>
+                                                </button>
+                                            </div>
+                                        </template>
+                                    </div>
+                                    <div class="agents-chat-text" x-show="!(chat.historyChange?.index === index && chat.historyChange.operation === 'edit')" x-text="message.content"></div>
+                                    <template x-if="chat.historyChange?.index === index">
+                                        <div class="agents-history-editor" @keydown.escape.stop="finishHistoryChange($el, false)">
+                                            <template x-if="chat.historyChange.operation === 'edit'">
+                                                <label class="w-100">Edit message
+                                                    <textarea class="form-control" rows="3" :maxlength="message.role === 'user' ? 4000 : 12000"
+                                                              x-model="chat.historyChange.content" :disabled="chat.busy"></textarea>
+                                                </label>
+                                            </template>
+                                            <p class="small my-1" x-show="chat.historyChange.operation === 'rewind'"
+                                               x-text="'Keep this message and remove ' + (chat.messages.length - index - 1) + ' later ' + (chat.messages.length - index === 2 ? 'message?' : 'messages?')"></p>
+                                            <p class="small text-danger" role="alert" x-show="chat.historyChange.error" x-text="chat.historyChange.error"></p>
+                                            <div class="d-flex flex-wrap gap-2 mt-1">
+                                                <button type="button" class="btn btn-sm btn-primary" :disabled="chat.busy || (chat.historyChange.operation === 'edit' && (!chat.historyChange.content.trim() || chat.historyChange.content.trim() === message.content))"
+                                                        @click="finishHistoryChange($el, true)" x-text="chat.historyChange.operation === 'edit' ? 'Save edit' : 'Rewind'"></button>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="chat.busy" @click="finishHistoryChange($el, false)">Cancel</button>
+                                            </div>
+                                        </div>
+                                    </template>
+                                    <small class="text-muted" x-show="message.parameter_search_result"
+                                           x-text="$store.agentChat.searchLabel(message)"></small>
+                                    <template x-if="index === chat.messages.length - 1 && $store.agentChat.pendingForm">
+                                        <button type="button" class="btn btn-sm btn-outline-primary mt-2" data-agent-form-reopen
+                                                :disabled="chat.busy || chat.historyChange" @click="$store.agentChat.openForm(message.action.form_id)">
+                                            Open form
+                                        </button>
+                                    </template>
+                                </div>
                             </template>
                         </div>
-                    </template>
+                    </div>
+                    <button type="button" class="btn btn-primary agents-chat-jump" x-show="awayFromBottom" x-cloak
+                            aria-label="Scroll to latest message" title="Scroll to latest message" @click="jumpToLatest()">
+                        <i class="fas fa-angle-double-down" aria-hidden="true"></i>
+                    </button>
                 </div>
                 {{ agent_progress() }}
                 <p class="alert alert-danger mt-2" role="alert" x-show="chat.chatError" x-text="chat.chatError"></p>

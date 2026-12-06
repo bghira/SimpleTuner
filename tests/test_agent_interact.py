@@ -57,6 +57,36 @@ class AgentInteractTest(unittest.TestCase):
             AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{cli}" "{{template}}"')
         )
 
+    def test_list_and_rename_retained_sessions_are_owner_scoped(self):
+        def create(owner, label):
+            sid, lease, *_ = self.chats.start(owner, None, None, None)
+            self.chats.finish(sid, lease, [{"role": "user", "content": label}, {"role": "assistant", "content": "Reply"}])
+            return sid
+
+        first = create(1, "First")
+        second = create(1, "Second")
+        other = create(2, "Private")
+        expired = create(1, "Expired")
+        with self.chats.transaction() as db:
+            db.execute("UPDATE agent_conversations SET touched=0 WHERE id=?", (expired,))
+            # Exercise the migration against the previous schema with populated rows.
+            db.execute("ALTER TABLE agent_conversations DROP COLUMN title")
+        self.chats._init_schema()
+        sessions = self.client.get(self.url + "/sessions")
+        self.assertEqual(sessions.headers["Cache-Control"], "no-store")
+        self.assertEqual(
+            [(r["id"], r["title"]) for r in sessions.json()["sessions"]], [(second, "Second"), (first, "First")]
+        )
+        for sid in (other, expired):
+            self.assertEqual(self.client.put(f"{self.url}/{sid}/title", json={"title": "Private"}).status_code, 404)
+        for title in (" ", "x" * 81):
+            self.assertEqual(self.client.put(f"{self.url}/{first}/title", json={"title": title}).status_code, 422)
+        before = self.chats.history(first, 1)
+        self.assertEqual(self.client.put(f"{self.url}/{first}/title", json={"title": "  Debug dataset  "}).status_code, 204)
+        self.assertEqual(self.client.get(f"{self.url}/{first}").json(), {**before, "title": "Debug dataset"})
+        self.chats._init_schema()
+        self.assertEqual(self.client.get(self.url + "/sessions").json()["sessions"][1]["title"], "Debug dataset")
+
     def test_real_cli_multiturn_template_roles_and_owner_scope(self):
         self.configure(
             """import json, os, sys
@@ -90,7 +120,13 @@ else:
             second = self.client.post(self.url, json={"message": "Find the learning rate", "session_id": sid})
         self.assertEqual(
             second.json(),
-            {"session_id": sid, "reply": "second reply", "action": {"type": "parameter_search", "query": "learning_rate"}},
+            {
+                "session_id": sid,
+                "reply": "second reply",
+                "action": {"type": "parameter_search", "query": "learning_rate"},
+                "revision": self.chats.history(sid, self.user.id)["revision"],
+                "retained_messages": 4,
+            },
         )
         # A fresh store instance still reads the same persisted conversation.
         interact.InteractStore.reset_instance()
@@ -106,6 +142,80 @@ else:
         self.user = User(id=2, email="other@example.com", username="other", is_admin=True)
         self.assertEqual(self.client.get(f"{self.url}/{sid}").status_code, 404)
         self.assertEqual(self.client.post(self.url, json={"message": "take over", "session_id": sid}).status_code, 404)
+
+    def test_history_changes_are_owner_scoped_versioned_and_used_on_next_turn(self):
+        self.configure(
+            """import json,sys
+messages = json.loads(sys.argv[1].split("\\n\\n", 1)[1])["messages"]
+print(json.dumps({"reply": ", ".join(m["content"] for m in messages), "action": None}))
+"""
+        )
+        first = self.client.post(self.url, json={"message": "first"}).json()
+        sid = first["session_id"]
+        second = self.client.post(self.url, json={"session_id": sid, "message": "second"}).json()
+        url = f"{self.url}/{sid}"
+        edit = {"operation": "edit", "index": 1, "content": "corrected reply", "revision": second["revision"]}
+        self.user = User(id=2, email="other@example.com", username="other", is_admin=True)
+        self.assertEqual(self.client.patch(url, json=edit).status_code, 404)
+        self.user = User(id=1, email="admin@example.com", username="admin", is_admin=True)
+        _, lease, *_ = self.chats.start(1, sid, None, None)
+        self.assertEqual(self.client.patch(url, json=edit).status_code, 409)
+        self.chats.finish(sid, lease, None)
+        edited = self.client.patch(url, json=edit)
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(edited.json()["messages"][1], {"role": "assistant", "content": "corrected reply"})
+        self.assertEqual(len(edited.json()["messages"]), 4)
+        self.assertEqual(self.client.patch(url, json=edit).status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                self.url, json={"session_id": sid, "message": "stale", "revision": second["revision"]}
+            ).status_code,
+            409,
+        )
+        rewind = self.client.patch(
+            url, json={"operation": "rewind", "index": 1, "revision": edited.json()["revision"]}
+        ).json()
+        self.assertEqual(self.client.get(url).json(), rewind)
+        self.assertEqual(len(rewind["messages"]), 2)
+        turn = self.client.post(self.url, json={"session_id": sid, "message": "next", "revision": rewind["revision"]}).json()
+        self.assertEqual(turn["reply"], "first, corrected reply, next")
+        rewind = self.client.patch(url, json={"operation": "rewind", "index": 0, "revision": turn["revision"]}).json()
+        self.assertEqual(len(rewind["messages"]), 1)
+        recent = self.client.post(self.url, json={"session_id": sid, "message": "new direction"}).json()
+        self.assertEqual(recent["reply"], "first, new direction")
+
+    def test_edit_drops_hidden_tool_metadata_and_rewind_removes_pending_form(self):
+        sid, lease, _, _ = self.chats.start(1, None, None, None)
+        self.chats.finish(
+            sid,
+            lease,
+            [
+                {"role": "user", "content": "Dataset", "form_response": {"values": {"path": "old path"}}},
+                {
+                    "role": "assistant",
+                    "content": "Pick a path",
+                    "action": {"type": "request_form", "form_id": "old"},
+                    "form_scope": {"environment": "private"},
+                },
+            ],
+        )
+        url = f"{self.url}/{sid}"
+        rev = self.client.get(url).json()["revision"]
+        edited = self.client.patch(
+            url, json={"operation": "edit", "index": 0, "content": "Updated dataset", "revision": rev}
+        ).json()
+        self.assertEqual(edited["messages"][0], {"role": "user", "content": "Updated dataset"})
+        self.assertNotIn("form_scope", edited["messages"][1])
+        for body in (
+            {"operation": "edit", "index": 0, "content": " "},
+            {"operation": "rewind", "index": 2},
+            {"operation": "edit", "index": 0, "content": "a" * 4001},
+        ):
+            self.assertEqual(self.client.patch(url, json={**body, "revision": edited["revision"]}).status_code, 422)
+        rewound = self.client.patch(url, json={"operation": "rewind", "index": 0, "revision": edited["revision"]}).json()
+        self.assertEqual(rewound["messages"], [{"role": "user", "content": "Updated dataset"}])
+        with self.assertRaises(interact.InteractError):
+            self.chats.pending_form(sid, 1, "old")
 
     def test_context_budget_compacts_replay_without_deleting_history(self):
         self.configure(
