@@ -11,7 +11,9 @@
     <!-- Modal content - positioned above backdrop -->
     <div class="modal-dialog modal-xl training-wizard-modal"
          style="position: fixed; z-index: 10001; top: 50%; left: 50%; transform: translate(-50%, -50%); max-height: 90vh; overflow-y: auto;"
-         @click.stop @mousedown.stop>
+         @click.stop @mousedown.stop
+         @input.capture="recordHandoffAnswer($event.target.dataset.handoffAnswer)"
+         @change.capture="recordHandoffAnswer($event.target.dataset.handoffAnswer)">
         <!-- Header with title and close button -->
         <div class="modal-header">
             <h5 class="modal-title">
@@ -135,6 +137,7 @@
                            :max="loraRankOptions.length - 1"
                            :value="getLoraRankIndex()"
                            list="lora-rank-options"
+                           data-handoff-answer="lora_rank"
                            @input="setLoraRankFromIndex($event.target.value)">
                     <datalist id="lora-rank-options">
                         <template x-for="(rank, idx) in loraRankOptions" :key="rank">
@@ -158,7 +161,7 @@
                         <div class="mb-3" x-show="quantizationFields.base">
                             <label class="form-label" x-text="quantizationFields.base ? quantizationFields.base.label : 'Base Model Precision'"></label>
                             <select class="form-select"
-                                    x-model="answers.base_model_precision">
+                                    x-model="answers.base_model_precision" data-handoff-answer="base_model_precision">
                                 <template x-for="choice in (quantizationFields.base ? quantizationFields.base.choices : [])" :key="choice.value">
                                     <option :value="choice.value" x-text="choice.label"></option>
                                 </template>
@@ -170,7 +173,7 @@
                             <div class="mb-3">
                                 <label class="form-label" x-text="encoderField.label"></label>
                                 <select class="form-select"
-                                        x-model="answers[encoderField.id]">
+                                        x-model="answers[encoderField.id]" :data-handoff-answer="encoderField.id">
                                     <template x-for="choice in encoderField.choices" :key="choice.value">
                                         <option :value="choice.value" x-text="choice.label"></option>
                                     </template>
@@ -182,7 +185,7 @@
                         <div class="mb-0" x-show="quantizationFields.quantizeVia && hasAnyPrecisionChanged()">
                             <label class="form-label" x-text="quantizationFields.quantizeVia ? quantizationFields.quantizeVia.label : 'Quantization Device'"></label>
                             <select class="form-select"
-                                    x-model="answers.quantize_via">
+                                    x-model="answers.quantize_via" data-handoff-answer="quantize_via">
                                 <template x-for="choice in (quantizationFields.quantizeVia ? quantizationFields.quantizeVia.choices : [])" :key="choice.value">
                                     <option :value="choice.value" x-text="choice.label"></option>
                                 </template>
@@ -206,19 +209,19 @@
                         <button type="button"
                                 class="btn btn-outline-secondary"
                                 :class="{ 'active': answers.full_training_strategy === 'none' }"
-                                @click.prevent="selectFullTrainingStrategy('none')">
+                                @click.prevent="recordHandoffAnswer('full_training_strategy'); selectFullTrainingStrategy('none')">
                             None
                         </button>
                         <button type="button"
                                 class="btn btn-outline-secondary"
                                 :class="{ 'active': answers.full_training_strategy === 'deepspeed' }"
-                                @click.prevent="selectFullTrainingStrategy('deepspeed')">
+                                @click.prevent="recordHandoffAnswer('full_training_strategy'); selectFullTrainingStrategy('deepspeed')">
                             DeepSpeed
                         </button>
                         <button type="button"
                                 class="btn btn-outline-secondary"
                                 :class="{ 'active': answers.full_training_strategy === 'fsdp2' }"
-                                @click.prevent="selectFullTrainingStrategy('fsdp2')">
+                                @click.prevent="recordHandoffAnswer('full_training_strategy'); selectFullTrainingStrategy('fsdp2')">
                             FSDP2
                         </button>
                     </div>
@@ -241,25 +244,25 @@
                             <button type="button"
                                     class="btn btn-outline-secondary"
                                     :class="{ 'active': answers.deepspeed_preset === 'disabled' }"
-                                    @click.prevent="selectDeepSpeedPreset('disabled')">
+                                    @click.prevent="recordHandoffAnswer('deepspeed_preset'); selectDeepSpeedPreset('disabled')">
                                 Disabled
                             </button>
                             <button type="button"
                                     class="btn btn-outline-secondary"
                                     :class="{ 'active': answers.deepspeed_preset === 'stage1' }"
-                                    @click.prevent="selectDeepSpeedPreset('stage1')">
+                                    @click.prevent="recordHandoffAnswer('deepspeed_preset'); selectDeepSpeedPreset('stage1')">
                                 ZeRO Stage 1
                             </button>
                             <button type="button"
                                     class="btn btn-outline-secondary"
                                     :class="{ 'active': answers.deepspeed_preset === 'stage2' }"
-                                    @click.prevent="selectDeepSpeedPreset('stage2')">
+                                    @click.prevent="recordHandoffAnswer('deepspeed_preset'); selectDeepSpeedPreset('stage2')">
                                 ZeRO Stage 2
                             </button>
                             <button type="button"
                                     class="btn btn-outline-secondary"
                                     :class="{ 'active': answers.deepspeed_preset === 'stage3' }"
-                                    @click.prevent="selectDeepSpeedPreset('stage3')">
+                                    @click.prevent="recordHandoffAnswer('deepspeed_preset'); selectDeepSpeedPreset('stage3')">
                                 ZeRO Stage 3
                             </button>
                         </div>
@@ -268,7 +271,7 @@
                             <div class="col-md-6">
                                 <label class="form-label">Parameter Offload</label>
                                 <select class="form-select"
-                                        x-model="answers.deepspeed_offload_param"
+                                        x-model="answers.deepspeed_offload_param" data-handoff-answer="deepspeed_offload_param"
                                         @change="updateDeepSpeedConfig()"
                                         :disabled="answers.deepspeed_preset === 'disabled'">
                                     <option value="none">None</option>
@@ -280,7 +283,7 @@
                             <div class="col-md-6">
                                 <label class="form-label">Optimizer Offload</label>
                                 <select class="form-select"
-                                        x-model="answers.deepspeed_offload_optimizer"
+                                        x-model="answers.deepspeed_offload_optimizer" data-handoff-answer="deepspeed_offload_optimizer"
                                         @change="updateDeepSpeedConfig()"
                                         :disabled="answers.deepspeed_preset === 'disabled'">
                                     <option value="none">None</option>
@@ -299,6 +302,7 @@
                                    placeholder="/mnt/nvme/simpletuner"
                                    :disabled="answers.deepspeed_preset === 'disabled'"
                                    :value="answers.deepspeed_offload_path"
+                                   data-handoff-answer="deepspeed_offload_path"
                                    @input="answers.deepspeed_offload_path = $event.target.value; updateDeepSpeedConfig()">
                             <div class="form-text">Matches <code>--offload_param_path</code>. Leave blank to require a path before training starts.</div>
                         </div>
@@ -308,7 +312,7 @@
                             <input class="form-check-input"
                                    type="checkbox"
                                    id="deepspeed-zero3-init"
-                                   x-model="answers.deepspeed_zero3_init"
+                                   x-model="answers.deepspeed_zero3_init" data-handoff-answer="deepspeed_zero3_init"
                                    @change="updateDeepSpeedConfig()">
                             <label class="form-check-label" for="deepspeed-zero3-init">
                                 Enable zero.Init for ZeRO Stage 3 (build massive models)
@@ -346,7 +350,7 @@
                             <div class="col-md-6">
                                 <label class="form-label">Checkpoint Format</label>
                                 <select class="form-select"
-                                        x-model="answers.fsdp_state_dict_type">
+                                        x-model="answers.fsdp_state_dict_type" data-handoff-answer="fsdp_state_dict_type">
                                     <option value="SHARDED_STATE_DICT">Sharded (recommended)</option>
                                     <option value="FULL_STATE_DICT">Full state dict</option>
                                 </select>
@@ -358,7 +362,7 @@
                             <input class="form-check-input"
                                    type="checkbox"
                                    id="fsdp-reshard"
-                                   x-model="answers.fsdp_reshard_after_forward">
+                                   x-model="answers.fsdp_reshard_after_forward" data-handoff-answer="fsdp_reshard_after_forward">
                             <label class="form-check-label" for="fsdp-reshard">
                                 Reshard parameters after forward pass (lower VRAM, more communication)
                             </label>
@@ -368,7 +372,7 @@
                             <input class="form-check-input"
                                    type="checkbox"
                                    id="fsdp-cpu-loading"
-                                   x-model="answers.fsdp_cpu_ram_efficient_loading">
+                                   x-model="answers.fsdp_cpu_ram_efficient_loading" data-handoff-answer="fsdp_cpu_ram_efficient_loading">
                             <label class="form-check-label" for="fsdp-cpu-loading">
                                 CPU RAM efficient checkpoint loading
                             </label>
@@ -377,7 +381,7 @@
                         <div class="mt-3">
                             <label class="form-label">Auto Wrap Policy</label>
                             <select class="form-select"
-                                    x-model="answers.fsdp_auto_wrap_policy">
+                                    x-model="answers.fsdp_auto_wrap_policy" data-handoff-answer="fsdp_auto_wrap_policy">
                                 <option value="TRANSFORMER_BASED_WRAP">Transformer based (recommended)</option>
                                 <option value="SIZE_BASED_WRAP">Size based</option>
                                 <option value="NO_WRAP">No wrap</option>
@@ -390,7 +394,7 @@
                             <input type="text"
                                    class="form-control"
                                    placeholder="TransformerBlock,DiffusionTransformerLayer"
-                                   x-model="answers.fsdp_transformer_layer_cls_to_wrap">
+                                   x-model="answers.fsdp_transformer_layer_cls_to_wrap" data-handoff-answer="fsdp_transformer_layer_cls_to_wrap">
                             <div class="form-text">Override Accelerate&rsquo;s detected layer classes when validation errors request a specific module.</div>
                         </div>
                     </div>
@@ -405,7 +409,7 @@
                                 <input type="number"
                                        min="1"
                                        class="form-control"
-                                       x-model.number="answers.context_parallel_size">
+                                       x-model.number="answers.context_parallel_size" data-handoff-answer="context_parallel_size">
                                 <div class="form-text">Set &gt; 1 to shard attention context across GPUs. Without FSDP2, each CP group keeps replicated model weights.</div>
                             </div>
                         </div>
@@ -462,23 +466,23 @@
                         <label class="form-label fw-semibold">Quantization Level</label>
                         <div class="btn-group w-100" role="group">
                             <input type="radio" class="btn-check" name="memoryQuantLevel" id="quant-disabled"
-                                   value="disabled" x-model="memoryQuantLevel">
+                                   value="disabled" x-model="memoryQuantLevel" data-handoff-answer="memoryQuantLevel">
                             <label class="btn btn-outline-secondary" for="quant-disabled">Disabled</label>
 
                             <input type="radio" class="btn-check" name="memoryQuantLevel" id="quant-int8"
-                                   value="int8-torchao" x-model="memoryQuantLevel">
+                                   value="int8-torchao" x-model="memoryQuantLevel" data-handoff-answer="memoryQuantLevel">
                             <label class="btn btn-outline-secondary" for="quant-int8">INT8</label>
 
                             <input type="radio" class="btn-check" name="memoryQuantLevel" id="quant-sdnq"
-                                   value="int8-sdnq" x-model="memoryQuantLevel">
+                                   value="int8-sdnq" x-model="memoryQuantLevel" data-handoff-answer="memoryQuantLevel">
                             <label class="btn btn-outline-secondary" for="quant-sdnq">SDNQ</label>
 
                             <input type="radio" class="btn-check" name="memoryQuantLevel" id="quant-nf4"
-                                   value="nf4-bnb" x-model="memoryQuantLevel">
+                                   value="nf4-bnb" x-model="memoryQuantLevel" data-handoff-answer="memoryQuantLevel">
                             <label class="btn btn-outline-secondary" for="quant-nf4">NF4</label>
 
                             <input type="radio" class="btn-check" name="memoryQuantLevel" id="quant-int4"
-                                   value="int4-quanto" x-model="memoryQuantLevel">
+                                   value="int4-quanto" x-model="memoryQuantLevel" data-handoff-answer="memoryQuantLevel">
                             <label class="btn btn-outline-secondary" for="quant-int4">INT4</label>
                         </div>
                         <div class="form-text mt-2">
@@ -539,7 +543,7 @@
                         </label>
                         <input type="range" class="form-range"
                                min="0" :max="maxSwappableBlocks"
-                               x-model.number="customBlockSwapCount"
+                               x-model.number="customBlockSwapCount" data-handoff-answer="customBlockSwapCount"
                                @input="if (customBlockSwapCount > 0) { delete selectedPresets['RAMTORCH']; selectedPresets = {...selectedPresets}; }">
                         <div class="form-text">
                             Set a custom number of blocks to swap if presets don't match your needs.
@@ -564,13 +568,13 @@
                     <div class="col-md-6">
                         <div class="wizard-option-card h-100"
                              :class="{ 'selected': answers.training_length_mode === 'epochs' }"
-                             @click="answers.training_length_mode = 'epochs'">
+                             @click="selectAnswer('training_length_mode', 'epochs')">
                             <div class="form-check">
                                 <input class="form-check-input"
                                        type="radio"
                                        id="training-length-epochs"
                                        value="epochs"
-                                       x-model="answers.training_length_mode">
+                                       x-model="answers.training_length_mode" data-handoff-answer="training_length_mode">
                                 <label class="form-check-label fw-semibold" for="training-length-epochs">
                                     Train for a number of epochs
                                 </label>
@@ -583,7 +587,7 @@
                                    min="1"
                                    step="0.25"
                                    class="form-control"
-                                   x-model="answers.num_train_epochs"
+                                   x-model="answers.num_train_epochs" data-handoff-answer="num_train_epochs"
                                    @focus="answers.training_length_mode = 'epochs'">
                             <div class="form-text">
                                 Steps will be derived automatically from dataset size and batch settings.
@@ -593,13 +597,13 @@
                     <div class="col-md-6">
                         <div class="wizard-option-card h-100"
                              :class="{ 'selected': answers.training_length_mode === 'steps' }"
-                             @click="answers.training_length_mode = 'steps'">
+                             @click="selectAnswer('training_length_mode', 'steps')">
                             <div class="form-check">
                                 <input class="form-check-input"
                                        type="radio"
                                        id="training-length-steps"
                                        value="steps"
-                                       x-model="answers.training_length_mode">
+                                       x-model="answers.training_length_mode" data-handoff-answer="training_length_mode">
                                 <label class="form-check-label fw-semibold" for="training-length-steps">
                                     Train for a fixed number of steps
                                 </label>
@@ -612,7 +616,7 @@
                                    min="1"
                                    step="1"
                                    class="form-control"
-                                   x-model="answers.max_train_steps"
+                                   x-model="answers.max_train_steps" data-handoff-answer="max_train_steps"
                                    @focus="answers.training_length_mode = 'steps'">
                             <div class="form-text">
                                 When steps are set, epochs will be inferred so training stops exactly at this count.
@@ -662,7 +666,7 @@
                         <input class="form-check-input"
                                type="checkbox"
                                id="push-to-hub-background"
-                               x-model="answers.push_to_hub_background">
+                               x-model="answers.push_to_hub_background" data-handoff-answer="push_to_hub_background">
                         <label class="form-check-label" for="push-to-hub-background">
                             Upload in background while training continues
                         </label>
@@ -675,7 +679,7 @@
                         <label class="form-label">Hub Repository ID</label>
                         <input type="text"
                                class="form-control"
-                               x-model="answers.hub_model_id"
+                               x-model="answers.hub_model_id" data-handoff-answer="hub_model_id"
                                placeholder="username/project-name">
                         <div class="form-text">
                             Provide the destination repo, e.g. <code>yourname/awesome-lora</code>. Required when publishing.
@@ -685,21 +689,21 @@
                     <div class="mt-3">
                         <label class="form-label">Model Card Note (optional)</label>
                         <textarea class="form-control"
-                                  x-model="answers.model_card_note"
+                                  x-model="answers.model_card_note" data-handoff-answer="model_card_note"
                                   rows="3"
                                   placeholder="Add release notes or usage tips..."></textarea>
                         <div class="form-text">This note appears at the top of the auto-generated model card.</div>
                     </div>
 
                     <div class="form-check mt-3">
-                        <input class="form-check-input" type="checkbox" id="model-card-sfw" x-model="answers.model_card_safe_for_work">
+                        <input class="form-check-input" type="checkbox" id="model-card-sfw" x-model="answers.model_card_safe_for_work" data-handoff-answer="model_card_safe_for_work">
                         <label class="form-check-label" for="model-card-sfw">
                             Mark model card as safe for work
                         </label>
                     </div>
 
                     <div class="form-check mt-2">
-                        <input class="form-check-input" type="checkbox" id="model-card-private" x-model="answers.model_card_private">
+                        <input class="form-check-input" type="checkbox" id="model-card-private" x-model="answers.model_card_private" data-handoff-answer="model_card_private">
                         <label class="form-check-label" for="model-card-private">
                             Make the Hub repo private (requires private access)
                         </label>
@@ -716,7 +720,7 @@
                     <label>Save every N steps:</label>
                     <input type="number"
                            class="form-control"
-                           x-model.number="answers.checkpoint_step_interval"
+                           x-model.number="answers.checkpoint_step_interval" data-handoff-answer="checkpoint_step_interval"
                            @input="wizardNavigateToField('checkpoint_step_interval')"
                            min="50"
                            step="50"
@@ -734,7 +738,7 @@
                     <label>Optionally also save every N epochs:</label>
                     <input type="number"
                            class="form-control"
-                           x-model.number="answers.checkpoint_epoch_interval"
+                           x-model.number="answers.checkpoint_epoch_interval" data-handoff-answer="checkpoint_epoch_interval"
                            @input="wizardNavigateToField('checkpoint_epoch_interval')"
                            min="1"
                            step="1"
@@ -748,7 +752,7 @@
                     <label>Maximum checkpoints to keep:</label>
                     <input type="number"
                            class="form-control"
-                           x-model.number="answers.checkpoints_total_limit"
+                           x-model.number="answers.checkpoints_total_limit" data-handoff-answer="checkpoints_total_limit"
                            @input="wizardNavigateToField('checkpoints_total_limit')"
                            min="0"
                            step="1"
@@ -784,7 +788,7 @@
                         <label class="form-label">Run validation every N steps</label>
                         <input type="number"
                                class="form-control"
-                               x-model.number="answers.validation_steps"
+                               x-model.number="answers.validation_steps" data-handoff-answer="validation_steps"
                                min="10"
                                step="10"
                                placeholder="100">
@@ -794,7 +798,7 @@
                     <div class="mb-3">
                         <label class="form-label">Validation Prompt</label>
                         <textarea class="form-control"
-                                  x-model="answers.validation_prompt"
+                                  x-model="answers.validation_prompt" data-handoff-answer="validation_prompt"
                                   @input="wizardNavigateToField('validation_prompt')"
                                   rows="3"
                                   placeholder="Describe the output you expect during normal use"></textarea>
@@ -809,7 +813,7 @@
                             <span class="badge bg-info-subtle text-info-emphasis ms-2">Audio Model</span>
                         </label>
                         <textarea class="form-control"
-                                  x-model="answers.validation_lyrics"
+                                  x-model="answers.validation_lyrics" data-handoff-answer="validation_lyrics"
                                   @input="wizardNavigateToField('validation_lyrics')"
                                   rows="5"
                                   placeholder="[Verse]&#10;First line of the verse&#10;Second line of the verse&#10;&#10;[Chorus]&#10;Chorus lyrics sung here&#10;More chorus lyrics"></textarea>
@@ -823,7 +827,7 @@
                             <label class="form-label">Validation Resolution</label>
                             <input type="text"
                                    class="form-control"
-                                   x-model="answers.validation_resolution"
+                                   x-model="answers.validation_resolution" data-handoff-answer="validation_resolution"
                                    placeholder="1024x1024">
                             <div class="form-text">Match the aspect ratios or sizes you plan to render (supports comma-separated values).</div>
                         </div>
@@ -831,7 +835,7 @@
                             <label class="form-label">Validation Inference Steps</label>
                             <input type="number"
                                    class="form-control"
-                                   x-model.number="answers.validation_num_inference_steps"
+                                   x-model.number="answers.validation_num_inference_steps" data-handoff-answer="validation_num_inference_steps"
                                    min="1"
                                    step="1"
                                    placeholder="20">
@@ -844,7 +848,7 @@
                             <input class="form-check-input"
                                    type="checkbox"
                                    id="validation_preview_check"
-                                   x-model="answers.validation_preview">
+                                   x-model="answers.validation_preview" data-handoff-answer="validation_preview">
                             <label class="form-check-label" for="validation_preview_check">
                                 Stream validation previews
                             </label>
@@ -857,7 +861,7 @@
                             <label class="form-label">Preview Step Interval</label>
                             <input type="number"
                                    class="form-control"
-                                   x-model.number="answers.validation_preview_steps"
+                                   x-model.number="answers.validation_preview_steps" data-handoff-answer="validation_preview_steps"
                                    min="1"
                                    step="1"
                                    placeholder="1">
@@ -913,7 +917,7 @@
                             <label class="form-label">Project Name (optional)</label>
                             <input type="text"
                                    class="form-control"
-                                   x-model="answers.tracker_project_name"
+                                   x-model="answers.tracker_project_name" data-handoff-answer="tracker_project_name"
                                    :placeholder="trackerFieldDefaults.project.placeholder">
                             <div class="form-text">
                                 Defaults to <span x-text="trackerFieldDefaults.project.defaultValue"></span> when left blank.
@@ -923,7 +927,7 @@
                             <label class="form-label">Run Name (optional)</label>
                             <input type="text"
                                    class="form-control"
-                                   x-model="answers.tracker_run_name"
+                                   x-model="answers.tracker_run_name" data-handoff-answer="tracker_run_name"
                                    :placeholder="trackerFieldDefaults.run.placeholder">
                             <div class="form-text">
                                 Leave empty to auto-generate a timestamped name for each run.
@@ -935,7 +939,7 @@
                             <label class="form-label">Custom Tracker Module</label>
                             <input type="text"
                                    class="form-control"
-                                   x-model="answers.custom_tracker"
+                                   x-model="answers.custom_tracker" data-handoff-answer="custom_tracker"
                                    placeholder="my_tracker">
                             <div class="form-text">
                                 File name from <code>simpletuner/custom-trackers</code> (without .py), which must expose a single <code>GeneralTracker</code> subclass.
@@ -994,7 +998,7 @@
                         <label class="form-label">Learning Rate</label>
                         <input type="number"
                                class="form-control"
-                               x-model.number="answers.learning_rate"
+                               x-model.number="answers.learning_rate" data-handoff-answer="learning_rate"
                                min="0"
                                step="any"
                                placeholder="e.g. 0.0001">
@@ -1005,7 +1009,7 @@
                         <label class="form-label">Training Batch Size</label>
                         <input type="number"
                                class="form-control"
-                               x-model.number="answers.train_batch_size"
+                               x-model.number="answers.train_batch_size" data-handoff-answer="train_batch_size"
                                min="1"
                                step="1"
                                placeholder="e.g. 2">
@@ -1015,7 +1019,7 @@
                         <label class="form-label">Gradient Accumulation Steps</label>
                         <input type="number"
                                class="form-control"
-                               x-model.number="answers.gradient_accumulation_steps"
+                               x-model.number="answers.gradient_accumulation_steps" data-handoff-answer="gradient_accumulation_steps"
                                min="1"
                                step="1"
                                placeholder="e.g. 1 or 4"
@@ -1028,7 +1032,7 @@
                     <div class="mb-0">
                         <label class="form-label">Optimizer</label>
                         <select class="form-select"
-                                x-model="answers.optimizer"
+                                x-model="answers.optimizer" data-handoff-answer="optimizer"
                                 :disabled="optimizerChoices.length === 0">
                             <template x-for="choice in optimizerChoices" :key="choice.value">
                                 <option :value="choice.value" x-text="choice.label"></option>
@@ -1132,6 +1136,13 @@
 
         <!-- Footer with navigation buttons -->
         <div class="modal-footer">
+            <button type="button" class="btn btn-outline-primary"
+                    x-show="$store.agentChat.storageKey"
+                    title="Share your wizard selections and continue setup in agent chat"
+                    @click="sendToAgent()">
+                <i class="fas fa-robot me-2"></i>Send to agent
+            </button>
+
             <button type="button"
                     class="btn btn-outline-secondary"
                     @click="previousStep()"

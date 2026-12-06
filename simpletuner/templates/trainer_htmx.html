@@ -903,6 +903,8 @@ function trainerComponent() {
         configJsonError: '',
         _modelDetailsCache: {},
          overlayVisible: false,
+         onboardingAgentPaused: false,
+         onboardingHandoffEdits: {},
          overlaySaving: false,
          overlayError: '',
          onboardingSteps: [],
@@ -4478,7 +4480,7 @@ function trainerComponent() {
                this.preserveDefaultsOption = normalizedDefaults.auto_preserve_defaults;
                this.onboardingSteps = onboarding.steps || [];
                this.overlayVisible = Boolean(onboarding.overlay_required);
-                await this.setActiveOnboardingStep();
+                await this.setActiveOnboardingStep({ restoreAgentHandoff: true });
                 if (typeof window.applyTheme === 'function' && normalizedDefaults.theme) {
                     window.applyTheme(normalizedDefaults.theme);
                 }
@@ -4678,8 +4680,9 @@ function trainerComponent() {
 
             return payload;
         },
-        async setActiveOnboardingStep() {
+        async setActiveOnboardingStep({ restoreAgentHandoff = false } = {}) {
             const nextStep = this.onboardingSteps.find(step => !step.is_complete && step.required);
+            this.onboardingAgentPaused = false;
             if (nextStep) {
                 this.activeOnboardingStep = nextStep;
                 const fallback = nextStep.applies_to_default && this.defaults
@@ -4692,7 +4695,12 @@ function trainerComponent() {
                 } else {
                     this.onboardingForm.value = nextStep.value || fallback || '';
                 }
-                this.overlayVisible = true;
+                if (restoreAgentHandoff && nextStep.input_type === 'environment') {
+                    const chat = Alpine.store('agentChat');
+                    chat.syncWizardScope();
+                    this.onboardingAgentPaused = chat.pendingWizardHandoff?.source === 'onboarding-environment';
+                }
+                this.overlayVisible = !this.onboardingAgentPaused;
                 this.overlayError = '';
                 trainerNextTick(async () => {
                     if (this.$refs.onboardingInput && nextStep.input_type === 'directory') {
@@ -4855,6 +4863,7 @@ function trainerComponent() {
                 this.onboardingSteps = data.onboarding.steps || [];
                 this.overlayVisible = Boolean(data.onboarding.overlay_required);
                 this.onboardingForm = { value: '' };
+                this.onboardingHandoffEdits = {};
                 this.onboardingAccelerate = { mode: 'auto', manualCount: 1, deviceIds: [] };
                 await this.setActiveOnboardingStep();
 
@@ -6348,7 +6357,9 @@ function trainerComponent() {
                 <p class="step-description" x-text="activeOnboardingStep ? activeOnboardingStep.prompt : ''"></p>
             </div>
 
-            <form @submit.prevent="submitOnboardingStep">
+            <form @submit.prevent="submitOnboardingStep"
+                  @input.capture="if (['directory', 'accelerate_auto'].includes(activeOnboardingStep?.input_type)) onboardingHandoffEdits[activeOnboardingStep.id] = true"
+                  @change.capture="if (activeOnboardingStep?.input_type === 'accelerate_auto') onboardingHandoffEdits[activeOnboardingStep.id] = true">
                 <!-- Directory Input -->
                 <div class="onboarding-form-section" x-show="activeOnboardingStep && activeOnboardingStep.input_type === 'directory'">
                     <div class="mb-3">
@@ -6505,6 +6516,8 @@ function trainerComponent() {
                         <template x-if="!envCreated">
                             <div x-data="createEnvironmentFormComponent({ resetOnSuccess: false, autoLoad: false })"
                                  x-ref="onboardingEnvironmentForm"
+                                 @input.capture="recordEnvironmentHandoffChoice($event.target.dataset.handoffChoice)"
+                                 @change.capture="recordEnvironmentHandoffChoice($event.target.dataset.handoffChoice)"
                                  @environment-created="envCreated = true; createdEnvName = $event.detail?.environment?.name || $event.detail?.payload?.name; handleOnboardingEnvironmentCreated($event.detail)">
                                 <template x-if="loadingInitialData">
                                     <div class="alert alert-info d-flex align-items-center gap-2">
@@ -6547,7 +6560,7 @@ function trainerComponent() {
                                             </label>
                                             <select class="form-select"
                                                     :class="{'is-invalid': !newEnvironment.model_family}"
-                                                    x-model="newEnvironment.model_family"
+                                                    x-model="newEnvironment.model_family" data-handoff-choice="model_family"
                                                     required
                                                     @change="handleModelFamilyChange($event.target.value)">
                                                 <option value="" disabled>Select model...</option>
@@ -6561,7 +6574,7 @@ function trainerComponent() {
                                                 <span class="field-badge field-badge--optional">2b</span>
                                                 Model Flavour
                                             </label>
-                                            <select class="form-select" x-model="newEnvironment.model_flavour" :disabled="exampleLocked">
+                                            <select class="form-select" x-model="newEnvironment.model_flavour" data-handoff-choice="model_flavour" :disabled="exampleLocked">
                                                 <option value="">Default</option>
                                                 <template x-for="flavour in modelFlavours" :key="flavour">
                                                     <option :value="flavour" x-text="flavour"></option>
@@ -6576,7 +6589,7 @@ function trainerComponent() {
                                                 Bootstrap From Example
                                             </label>
                                             <select class="form-select"
-                                                    x-model="newEnvironment.example"
+                                                    x-model="newEnvironment.example" data-handoff-choice="example"
                                                     @change="handleExampleSelection($event.target.value)">
                                                 <option value="">Start fresh (manual configuration)</option>
                                                 <template x-for="example in filteredExamples" :key="example.name">
@@ -6606,7 +6619,7 @@ function trainerComponent() {
                                                 Training Type
                                             </label>
                                             <select class="form-select"
-                                                    x-model="newEnvironment.model_type"
+                                                    x-model="newEnvironment.model_type" data-handoff-choice="model_type"
                                                     :disabled="exampleLocked"
                                                     @change="handleModelTypeChange($event.target.value)">
                                                 <template x-for="type in modelTypes" :key="type.value">
@@ -6619,7 +6632,7 @@ function trainerComponent() {
                                                 <span class="field-badge field-badge--optional">4b</span>
                                                 LoRA Type
                                             </label>
-                                            <select class="form-select" x-model="newEnvironment.lora_type" :disabled="exampleLocked">
+                                            <select class="form-select" x-model="newEnvironment.lora_type" data-handoff-choice="lora_type" :disabled="exampleLocked">
                                                 <template x-for="lora in loraTypes" :key="lora.value">
                                                     <option :value="lora.value" :disabled="lora.disabled" x-text="lora.label"></option>
                                                 </template>
@@ -6637,6 +6650,7 @@ function trainerComponent() {
                                             <div class="form-check mb-2" :class="{ 'opacity-50': !exampleHasDataloader }">
                                                 <input class="form-check-input" type="radio" name="onb-dataset-choice" id="onb-dataset-example"
                                                        value="example"
+                                                       data-handoff-choice="dataset"
                                                        :checked="getDatasetChoice() === 'example'"
                                                        :disabled="!exampleHasDataloader"
                                                        @change="setDatasetChoice('example')">
@@ -6655,6 +6669,7 @@ function trainerComponent() {
                                             <div class="form-check mb-2">
                                                 <input class="form-check-input" type="radio" name="onb-dataset-choice" id="onb-dataset-new"
                                                        value="new"
+                                                       data-handoff-choice="dataset"
                                                        :checked="getDatasetChoice() === 'new'"
                                                        @change="setDatasetChoice('new')">
                                                 <label class="form-check-label" for="onb-dataset-new">
@@ -6665,6 +6680,7 @@ function trainerComponent() {
                                                            class="form-control form-control-sm"
                                                            placeholder="Leave blank for default path"
                                                            :value="newEnvironment.dataloader_path"
+                                                           data-handoff-choice="dataloader_path"
                                                            @input="markEnvironmentPathTouched(); newEnvironment.dataloader_path = $event.target.value">
                                                     <small class="text-muted">Path relative to configs directory</small>
                                                 </div>
@@ -6674,6 +6690,7 @@ function trainerComponent() {
                                             <div class="form-check mb-2" x-show="dataloaderConfigs.length > 0">
                                                 <input class="form-check-input" type="radio" name="onb-dataset-choice" id="onb-dataset-existing"
                                                        value="existing"
+                                                       data-handoff-choice="dataset"
                                                        :checked="getDatasetChoice() === 'existing'"
                                                        @change="setDatasetChoice('existing')">
                                                 <label class="form-check-label" for="onb-dataset-existing">
@@ -6681,7 +6698,7 @@ function trainerComponent() {
                                                 </label>
                                                 <div class="ms-4 mt-1" x-show="getDatasetChoice() === 'existing'">
                                                     <select class="form-select form-select-sm"
-                                                            x-model="selectedDataloaderPath"
+                                                            x-model="selectedDataloaderPath" data-handoff-choice="dataset_config"
                                                             @change="selectExistingDataloader($event.target.value)">
                                                         <template x-for="config in dataloaderConfigs" :key="config.path">
                                                             <option :value="config.path"
@@ -6704,14 +6721,21 @@ function trainerComponent() {
                                                 <span class="field-badge field-badge--optional">6</span>
                                                 Description
                                             </label>
-                                            <textarea class="form-control" rows="2" x-model="newEnvironment.description" placeholder="Optional: describe what this environment is for"></textarea>
+                                            <textarea class="form-control" rows="2" x-model="newEnvironment.description" data-handoff-choice="description" placeholder="Optional: describe what this environment is for"></textarea>
                                         </div>
                                     </div>
                                 </div>
                                 <template x-if="error">
                                     <div class="alert alert-danger mt-3 mb-0 py-2 px-3" x-text="error"></div>
                                 </template>
-                                <div class="d-flex justify-content-end gap-2 mt-3">
+                                <div class="d-flex justify-content-end flex-wrap gap-2 mt-3">
+                                    <button type="button" class="btn btn-outline-primary btn-lg"
+                                            x-show="$store.agentChat.storageKey"
+                                            :disabled="submitting || loadingInitialData"
+                                            title="Share your setup selections and continue in agent chat"
+                                            @click="if (sendOnboardingToAgent(onboardingSteps, onboardingHandoffEdits)) { onboardingAgentPaused = true; overlayVisible = false }">
+                                        <i class="fas fa-robot me-2"></i>Set up with agent
+                                    </button>
                                     <button type="button"
                                             class="btn btn-primary btn-lg"
                                             :disabled="submitting || loadingInitialData || !newEnvironment.name || !newEnvironment.model_family"
@@ -6794,6 +6818,14 @@ function trainerComponent() {
                 </a>
             </div>
         </div>
+    </div>
+
+    <div class="alert alert-info mx-3 mt-3" x-cloak x-show="onboardingAgentPaused && !overlayVisible">
+        First environment setup is paused.
+        <button type="button" class="btn btn-sm btn-outline-primary ms-2"
+                @click="onboardingAgentPaused = false; overlayVisible = true">
+            Resume setup
+        </button>
     </div>
 
     <!-- Mobile sidebar backdrop - click to close -->

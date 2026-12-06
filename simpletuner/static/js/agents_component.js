@@ -93,10 +93,38 @@ window.agentsComponent = function() {
             if (readSection() !== this.agentSection) {
                 window.history.replaceState(window.history.state, '', this.agentHref(this.agentSection));
             }
-            if (this.agentSection !== preferred) this.rememberSection(this.agentSection);
+            if (this.agentSection !== preferred && !this.wizardSetupPending) this.rememberSection(this.agentSection);
         },
 
         ...window.HintMixin.createSingleHint({ useApi: false, storageKey: 'agents_easy_mode_dismissed' }),
+        wizardSetup: null,
+        wizardSetupAdvanced: false,
+        get wizardSetupPending() {
+            return !!this.$store.agentChat.pendingWizardHandoff && !this.backendReady;
+        },
+        get showEasySetup() {
+            return this.wizardSetup ? !this.wizardSetupAdvanced : this.showHeroCTA;
+        },
+        syncWizardSetup() {
+            const handoff = this.$store.agentChat.pendingWizardHandoff;
+            if (!handoff) {
+                this.wizardSetup = null;
+                return;
+            }
+            if (!this.loaded || this.backendReady || this.agentSection !== 'configuration' || this.wizardSetup === handoff) return;
+            this.wizardSetup = handoff;
+            this.wizardSetupAdvanced = false;
+            this.failureRule = null;
+            this.startSetup();
+        },
+        cancelSetup() {
+            this.$store.agentChat.cancelWizardHandoff();
+            if (this.showHeroCTA) this.goToSetupStep(0);
+            else {
+                this.setupStep = 0;
+                this.$nextTick(() => this.$refs.easySwitch.focus());
+            }
+        },
         setupStep: 0,
         setupBackend: 'codex',
         setupModel: '',
@@ -327,10 +355,11 @@ window.agentsComponent = function() {
         async finishSetup() {
             const model = this.setupBackend === 'ollama' ? this.setupModel :
                 (this.setupBackend === this.savedConfig.backend ? this.savedConfig.model : '');
+            const wizardSetup = this.wizardSetup;
             await this.saveConfig({ ...this.savedConfig, backend: this.setupBackend, model, enabled: true });
-            if (!this.error) {
+            if (!this.error && (!wizardSetup || this.backendReady)) {
                 this.setupStep = 0;
-                this.$nextTick(() => this.$refs.setupStart.focus());
+                if (!wizardSetup) this.$nextTick(() => this.$refs.setupStart.focus());
             }
         },
 
@@ -343,11 +372,12 @@ window.agentsComponent = function() {
             this.setupStep = 0;
             this.failureRule = null;
             this.error = this.notice = '';
+            if (this.wizardSetup) this.wizardSetupAdvanced = advanced;
             if (advanced) {
-                this.dismissHeroCTA();
+                if (!this.wizardSetup) this.dismissHeroCTA();
                 this.$nextTick(() => this.$refs.easySwitch.focus());
             } else {
-                this.restoreHeroCTA();
+                if (!this.wizardSetup) this.restoreHeroCTA();
                 this.$nextTick(() => this.$refs.setupStart.focus());
             }
         },

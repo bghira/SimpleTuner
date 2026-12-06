@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 Assim que a pagina carregar, voce vera perguntas de onboarding para configurar seu ambiente.
 
+Na etapa **Create Your First Environment**, você pode escolher **Set up with agent**. Se Agents estiver desativado, selecione uma ferramenta de programação instalada e habilite-a. Um chat flutuante abrirá com as opções do ambiente, e o agente perguntará o que falta para concluir a configuração.
+
 #### Diretorio de configuracao
 
 O valor especial de configuracao `configs_dir` aponta para uma pasta que contem todas as configuracoes do SimpleTuner, recomendadas para serem organizadas em subdiretorios - **a Web UI faz isso por voce**:
@@ -171,6 +173,8 @@ Use **Manage Configs** para ir para a aba `Environment`, onde uma lista dos seus
 ### Wizard de configuracao
 
 Trabalhei bastante para fornecer um wizard de setup abrangente que ajuda a configurar alguns dos ajustes mais importantes em um bootstrap objetivo para comecar.
+
+Em qualquer etapa, escolha **Send to agent** para continuar no chat flutuante com as opções já selecionadas. Se houver uma conversa ou um rascunho, você pode mantê-lo ou iniciar um novo chat para o assistente de configuração.
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 

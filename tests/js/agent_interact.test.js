@@ -156,3 +156,77 @@ test('a reply received after hiding chat does not switch the environment', async
         window.removeEventListener('agent-switch-environment', listener);
     }
 });
+
+const wizardRequest = {source: 'training-wizard', message: 'Help me set up this training run.'};
+
+test('keeps the wizard request in the initiating admin scope across reload and clears it on cancel', async () => {
+    expect(store.handoffFromWizard(wizardRequest)).toBe(true);
+    expect(store.handoffFromWizard({source: 'onboarding-environment', message: 'Another request'})).toBe(false);
+    expect(store.pendingWizardHandoff).toEqual(wizardRequest);
+
+    document.dispatchEvent(new Event('alpine:init'));
+    scopeEffect();
+    expect(store.pendingWizardHandoff).toEqual(wizardRequest);
+    auth.currentUser = {id: 'bob'};
+    scopeEffect();
+    expect(store.pendingWizardHandoff).toBeNull();
+    auth.currentUser = {id: 'alice'};
+    auth.shouldShowAdminTab = false;
+    scopeEffect();
+    expect(store.pendingWizardHandoff).toBeNull();
+    expect(store.handoffFromWizard(wizardRequest)).toBe(false);
+
+    auth.shouldShowAdminTab = true;
+    scopeEffect();
+    store.cancelWizardHandoff();
+    expect(store.pendingWizardHandoff).toBeNull();
+    expect(sessionStorage.getItem('agents.interact.alice.wizard')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+});
+
+test('opens a fresh wizard conversation only after permission to replace an existing conversation', async () => {
+    const chat = store.conversation;
+    chat.sessionId = 'prior-session';
+    sessionStorage.setItem(chat.storageKey, chat.sessionId);
+    expect(store.handoffFromWizard(wizardRequest)).toBe(true);
+    expect(store.sendWizardHandoff()).toBe(false);
+    expect(chat.draft).toBe('How should I train?');
+    expect(chat.sessionId).toBe('prior-session');
+    expect(fetch).not.toHaveBeenCalled();
+
+    const stream = streamResponse();
+    expect(store.sendWizardHandoff(true)).toBe(true);
+    expect(store.sendWizardHandoff(true)).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({message: wizardRequest.message});
+    expect(sessionStorage.getItem(chat.storageKey + '.wizard')).toBeNull();
+
+    emit(stream, {type: 'result', result: reply});
+    await settle();
+    expect(chat.sessionId).toBe(reply.session_id);
+    expect(chat.messages.map(message => message.content)).toEqual([wizardRequest.message, reply.reply]);
+});
+
+test('automatically sends from an empty chat but leaves an editable draft on ambiguous failure', async () => {
+    store.conversation.draft = '';
+    expect(store.handoffFromWizard(wizardRequest)).toBe(true);
+    const stream = streamResponse();
+    expect(store.sendWizardHandoff()).toBe(true);
+    stream.close();
+    await settle();
+    expect(store.conversation.draft).toBe(wizardRequest.message);
+    expect(store.conversation.chatError).toMatch(/connection closed/);
+    expect(store.sendWizardHandoff()).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test('does not replace a conversation or send while another turn is running', async () => {
+    const stream = streamResponse();
+    const turn = store.sendMessage();
+    expect(store.handoffFromWizard(wizardRequest)).toBe(true);
+    expect(store.sendWizardHandoff(true)).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(store.pendingWizardHandoff).toEqual(wizardRequest);
+    emit(stream, {type: 'result', result: reply});
+    await turn;
+});

@@ -21,6 +21,13 @@ const agentProgressLabels = new Map([
 ]);
 const agentStreamStatuses = new Set(['working', 'thinking', 'tool', 'responding']);
 const agentStreamType = 'application/x-ndjson';
+const agentWizardSources = new Set(['training-wizard', 'onboarding-environment']);
+const maxAgentMessageLength = 4000;
+function validWizardHandoff(handoff) {
+    return agentWizardSources.has(handoff?.source) && typeof handoff.message === 'string' &&
+        handoff.message.length <= maxAgentMessageLength && !!handoff.message.trim();
+}
+
 const maxAgentFrameLength = 512 * 1024;
 
 function agentRequestError(status, details) {
@@ -118,11 +125,66 @@ async function requestAgentTurn(body, onProgress, signal) {
 document.addEventListener('alpine:init', () => {
     Alpine.store('agentChat', {
         state: null,
+        wizardHandoff: null,
+        wizardScope: null,
 
         get storageKey() {
             const auth = Alpine.store('cloudAuth');
             if (!auth?.shouldShowAdminTab || (!auth.loaded && !auth.currentUser)) return null;
             return 'agents.interact.' + (auth.currentUser?.id ?? 'local');
+        },
+        get pendingWizardHandoff() {
+            // Track both fields even before auth and the persisted scope agree.
+            const {wizardHandoff, wizardScope} = this;
+            return this.storageKey === wizardScope ? wizardHandoff : null;
+        },
+        get wizardHandoffConflicts() {
+            const chat = this.conversation;
+            return !!(chat?.sessionId || chat?.messages.length || chat?.draft || chat?.templateId || chat?.form ||
+                (this.storageKey && sessionStorage.getItem(this.storageKey)));
+        },
+        syncWizardScope() {
+            const scope = this.storageKey;
+            if (scope === this.wizardScope) return;
+            this.wizardScope = scope;
+            this.wizardHandoff = null;
+            if (!scope) return;
+            const stored = sessionStorage.getItem(scope + '.wizard');
+            if (!stored) return;
+            try {
+                const handoff = JSON.parse(stored);
+                if (validWizardHandoff(handoff)) {
+                    this.wizardHandoff = {source: handoff.source, message: handoff.message};
+                    return;
+                }
+            } catch {
+                // Invalid session storage is not a pending wizard request.
+            }
+            sessionStorage.removeItem(scope + '.wizard');
+        },
+        handoffFromWizard(handoff) {
+            this.syncWizardScope();
+            if (!this.storageKey || !validWizardHandoff(handoff) || this.pendingWizardHandoff) return false;
+            const {source, message} = handoff;
+            const pending = {source, message};
+            sessionStorage.setItem(this.storageKey + '.wizard', JSON.stringify(pending));
+            this.wizardHandoff = pending;
+            return true;
+        },
+        cancelWizardHandoff() {
+            if (!this.pendingWizardHandoff) return;
+            sessionStorage.removeItem(this.storageKey + '.wizard');
+            this.wizardHandoff = null;
+        },
+        sendWizardHandoff(startNew = false) {
+            const handoff = this.pendingWizardHandoff;
+            const chat = this.conversation;
+            if (!handoff || !chat || chat.busy || (this.wizardHandoffConflicts && !startNew)) return false;
+            this.resetChat();
+            chat.draft = handoff.message;
+            this.cancelWizardHandoff();
+            this.sendMessage();
+            return true;
         },
         get conversation() {
             return this.state?.storageKey === this.storageKey ? this.state : null;
@@ -339,6 +401,7 @@ document.addEventListener('alpine:init', () => {
     });
     const chat = Alpine.store('agentChat');
     Alpine.effect(() => {
+        chat.syncWizardScope();
         if (chat.state && !chat.conversation) {
             chat.state.cancelTurn?.();
             chat.state = null;

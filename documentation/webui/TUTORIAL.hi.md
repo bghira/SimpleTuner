@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 पेज लोड होने के बाद, आपके environment को सेटअप करने के लिए onboarding प्रश्न पूछे जाएंगे।
 
+**Create Your First Environment** चरण में आप **Set up with agent** चुन सकते हैं। यदि Agents बंद है, तो कोई इंस्टॉल किया हुआ कोडिंग टूल चुनकर उसे चालू करें। आपके चुने विकल्पों के साथ फ़्लोटिंग चैट खुलेगी और सेटअप पूरा करने के लिए एजेंट बाकी जानकारी पूछेगा।
+
 #### Configuration directory
 
 विशेष configuration मान `configs_dir` एक फ़ोल्डर की ओर इंगित करता है जिसमें आपकी सभी SimpleTuner configurations होती हैं, जिन्हें subdirectories में व्यवस्थित करने की सलाह है - **Web UI यह आपके लिए कर देगा**:
@@ -171,6 +173,8 @@ configs/
 ### Configuration wizard
 
 मैंने एक व्यापक setup wizard बनाने पर काफी मेहनत की है, जो आपको सबसे महत्वपूर्ण सेटिंग्स को आसानी से कॉन्फ़िगर करने में मदद करेगा।
+
+किसी भी चरण में **Send to agent** चुनकर अपने चयन के साथ फ़्लोटिंग चैट में आगे बढ़ें। अगर कोई बातचीत या ड्राफ़्ट पहले से है, तो आप उसे रख सकते हैं या विज़ार्ड के लिए नई चैट शुरू कर सकते हैं।
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 

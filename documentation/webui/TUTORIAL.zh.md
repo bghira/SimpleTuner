@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 页面加载后，您将被询问引导问题以设置您的环境。
 
+在 **Create Your First Environment** 步骤中，可以选择 **Set up with agent**。如果尚未启用 Agents，请选择一个已安装的编程工具并启用它。浮动聊天会带上你已选的环境设置，助手会询问完成配置所需的其他信息。
+
 #### 配置目录
 
 引入了特殊配置值 `configs_dir`，指向包含所有 SimpleTuner 配置的文件夹，建议将这些配置整理到子目录中 - **Web 界面将为您完成此操作**：
@@ -171,6 +173,8 @@ configs/
 ### 配置向导
 
 我努力提供了一个全面的设置向导，帮助您以简洁的方式配置一些最重要的设置以开始使用。
+
+在任一步骤选择 **Send to agent**，即可带着当前选项在浮动聊天中继续设置。如果已有对话或草稿，你可以保留它，也可以为向导新建聊天。
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 

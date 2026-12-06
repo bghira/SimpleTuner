@@ -2,7 +2,8 @@
 <link rel="stylesheet" href="/static/css/notifications.css" id="css-agents">
 
 <section id="agents-tab-content" class="tab-fragment" data-tab-name="agents"
-         x-data="agentsComponent()" @popstate.window="readAgentLocation()" aria-labelledby="agents-title">
+         x-data="agentsComponent()" @popstate.window="readAgentLocation()"
+         @agent-wizard-setup.window="readAgentLocation('configuration')" x-effect="syncWizardSetup()" aria-labelledby="agents-title">
     <div class="notifications-header mb-3">
         <h4 id="agents-title"><i class="fas fa-robot me-2" aria-hidden="true"></i>Agents</h4>
         <p class="text-muted mb-0">Chat with your coding assistant and manage how it responds to training jobs.</p>
@@ -38,8 +39,14 @@
     </div>
 
     <div x-show="loaded" x-cloak>
+        <div class="alert alert-info d-flex flex-wrap align-items-center gap-2"
+             x-show.important="agentSection === 'configuration' && wizardSetupPending" role="status" data-agent-handoff-setup>
+            <span>Choose a coding tool to send your wizard request to the agent.</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-agent-handoff-cancel-setup
+                    :disabled="!!pending" @click="cancelSetup()">Cancel handoff</button>
+        </div>
         {% include 'partials/agent_interact.html' %}
-        <div x-show="agentSection === 'configuration' && showHeroCTA">
+        <div x-show="agentSection === 'configuration' && showEasySetup">
             {% from 'partials/hero_cta.html' import hero_cta %}
             {% call hero_cta(theme='indigo', icon_class='fa-robot', icon_shape='rounded',
                              title='Get help with failed training jobs',
@@ -120,8 +127,8 @@
                     <p x-show="setupBackend === 'custom'" class="mt-2">Open Advanced settings to enter the program and its arguments.</p>
                     <div class="hero-actions">
                         <button type="button" class="btn btn-primary" x-show="setupBackend !== 'custom'"
-                                :disabled="!setupReady" @click="goToSetupStep(2)">Continue</button>
-                        <button type="button" class="btn btn-outline-secondary" @click="goToSetupStep(0)">Cancel</button>
+                                data-agent-handoff-continue :disabled="!setupReady" @click="goToSetupStep(2)">Continue</button>
+                        <button type="button" class="btn btn-outline-secondary" @click="cancelSetup()">Cancel</button>
                     </div>
                 </div>
                 <div x-show="setupStep === 2">
@@ -129,7 +136,7 @@
                     <p><strong x-text="backends[setupBackend]"></strong><span x-show="setupBackend === 'ollama'" x-text="' (' + setupModel + ')'"></span> will run as the SimpleTuner server user. It can read job logs and change files in the workspace.</p>
                     <p x-text="automaticTemplates.length ? 'These templates will run automatically when their rules match: ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'You choose when to run the agent. You can turn on automatic repairs later.'"></p>
                     <div class="hero-actions">
-                        <button type="button" class="btn btn-primary" @click="finishSetup()" x-text="savedConfig.enabled ? 'Save tool' : 'Enable agents'"></button>
+                        <button type="button" class="btn btn-primary" data-agent-handoff-enable @click="finishSetup()" x-text="savedConfig.enabled ? 'Save tool' : 'Enable agents'"></button>
                         <button type="button" class="btn btn-outline-secondary" @click="goToSetupStep(1)">Back</button>
                     </div>
                 </div>
@@ -137,13 +144,13 @@
             </fieldset>
             {% endcall %}
         </div>
-        <div x-show="agentSection === 'configuration' && !showHeroCTA">
+        <div x-show="agentSection === 'configuration' && !showEasySetup">
             <button x-ref="easySwitch" type="button" class="btn btn-outline-primary mb-3"
                     :disabled="!!pending" @click="switchSetupMode(false)"><i class="fas fa-magic me-1" aria-hidden="true"></i> Easy Mode</button>
             {% include 'partials/agent_launcher_preferences.html' %}
         </div>
 
-        <div x-show="agentSection === 'configuration' && !showHeroCTA" class="row g-3">
+        <div x-show="agentSection === 'configuration' && !showEasySetup" class="row g-3">
             <div class="col-lg-7">
                 <form class="notifications-card" @submit.prevent="saveConfig()">
                     <div class="notifications-card-header"><h5 class="mb-0">Agent settings</h5></div>

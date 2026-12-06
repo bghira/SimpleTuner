@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 Once you have the page loaded, you'll be asked onboarding questions to set up your environment.
 
+When you reach **Create Your First Environment**, you can choose **Set up with agent**. If Agents are off, select an installed coding tool and enable it. A floating chat opens with your environment choices and the agent asks what it needs to finish setup.
+
 #### Configuration directory
 
 The special configuration value `configs_dir` is introduced to point to a folder that contains all of your SimpleTuner configurations, which are recommended to be sorted into subdirectories - **the Web UI will do this for you**:
@@ -171,6 +173,8 @@ Use **Manage Configs** to get to the `Environment` tab where a list of your envi
 ### Configuration wizard
 
 I've worked hard to provide a comprehensive setup wizard that will help you configure some of the most important settings in a no-nonsense bootstrap to get started.
+
+At any step, choose **Send to agent** to continue in floating chat with your selections. If you already have a conversation or a draft, you can keep it or start a new chat for the wizard.
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 

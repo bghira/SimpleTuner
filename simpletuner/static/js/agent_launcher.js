@@ -4,6 +4,14 @@ window.agentLauncher = function () {
     const defaultFrame = { width: 420, height: 530 };
     return {
         allowed: false,
+        scope: null,
+        launcherStateLoaded: false,
+        launcherStateError: '',
+        handoffWindow: false,
+        setupHandoff: null,
+        get pendingHandoff() {
+            return this.$store.agentChat.pendingWizardHandoff;
+        },
         visible: false,
         destination: 'floating',
         backendReady: false,
@@ -14,6 +22,7 @@ window.agentLauncher = function () {
         requestedFrame: { ...defaultFrame },
         gesture: null,
         launcherChatLoaded: false,
+        launcherChatLoading: false,
         launcherChatError: '',
         chatBackendLabel: '',
         chatTemplates: [],
@@ -39,8 +48,9 @@ window.agentLauncher = function () {
             this.observer.observe(this.events);
             this.viewport?.addEventListener('resize', this.scheduleMeasure);
             this.viewport?.addEventListener('scroll', this.scheduleMeasure);
-            this.$watch('$store.cloudAuth.shouldShowAdminTab', value => this.setAllowed(value));
-            this.setAllowed(this.$store.cloudAuth.shouldShowAdminTab);
+            this.$watch('$store.agentChat.storageKey', scope => this.setScope(scope));
+            this.$watch('$store.agentChat.pendingWizardHandoff', () => this.routeWizardHandoff());
+            this.setScope(this.$store.agentChat.storageKey);
         },
 
         destroy() {
@@ -52,49 +62,107 @@ window.agentLauncher = function () {
             this.chatRequest++;
         },
 
-        async setAllowed(value) {
-            if (this.allowed === value) return;
-            this.allowed = value;
+        setScope(scope) {
+            if (this.scope === scope) return;
+            this.scope = scope;
+            this.allowed = !!scope;
+            this.settingsRequest++;
+            this.chatRequest++;
+            this.visible = false;
+            this.backendReady = false;
+            this.launcherStateLoaded = false;
+            this.launcherStateError = '';
+            this.launcherChatLoaded = false;
+            this.launcherChatLoading = false;
+            this.launcherChatError = '';
+            this.chatBackendLabel = '';
+            this.chatTemplates = [];
+            this.setupHandoff = null;
+            this.hideWindow(false);
+            if (this.allowed) this.loadLauncherState();
+        },
+
+        async loadLauncherState() {
             const request = ++this.settingsRequest;
-            if (!value) {
-                this.visible = false;
-                this.backendReady = false;
-                this.closeWindow(false);
-                this.chatRequest++;
-                this.launcherChatLoaded = false;
-                this.chatBackendLabel = '';
-                this.chatTemplates = [];
-                return;
-            }
+            const scope = this.scope;
+            this.launcherStateError = '';
             try {
                 const state = await window.requestAgents('/launcher');
-                if (request === this.settingsRequest) this.applyState(state);
-            } catch {
-                // The launcher stays hidden unless preferences can be read.
+                if (request === this.settingsRequest && scope === this.$store.agentChat.storageKey) this.applyState(state);
+            } catch (error) {
+                if (request !== this.settingsRequest || scope !== this.$store.agentChat.storageKey) return;
+                this.launcherStateError = error.message;
+                this.routeWizardHandoff();
             }
         },
 
+        routeWizardHandoff() {
+            const handoff = this.pendingHandoff;
+            if (!handoff) {
+                this.setupHandoff = null;
+                return;
+            }
+            if (!this.allowed || this.scope !== this.$store.agentChat.storageKey) return;
+            if (!this.launcherStateLoaded) {
+                if (this.launcherStateError) {
+                    this.handoffWindow = true;
+                    this.openWindow();
+                }
+                return;
+            }
+            if (!this.backendReady) {
+                if (handoff !== this.setupHandoff) {
+                    this.setupHandoff = handoff;
+                    this.viewInAgents('configuration', true);
+                }
+                return;
+            }
+            this.handoffWindow = true;
+            if (!this.opened) this.openWindow();
+            else if (!this.launcherChatLoaded && !this.launcherChatLoading) this.loadChat();
+        },
+
+        finishWizardHandoff(startNew = false) {
+            if (!this.opened || !this.handoffWindow || !this.backendReady ||
+                !this.launcherChatLoaded || this.launcherChatLoading || this.launcherChatError) return;
+            if (this.$store.agentChat.sendWizardHandoff(startNew)) this.$nextTick(() => this.focusChat(true));
+        },
+
+        cancelWizardHandoff() {
+            this.$store.agentChat.cancelWizardHandoff();
+            if (!this.visible || !this.backendReady || this.destination === 'interact') this.hideWindow();
+        },
+
         applyState(state) {
-            if (!this.allowed) return;
+            if (!this.allowed || this.scope !== this.$store.agentChat.storageKey) return;
             this.settingsRequest++;
+            this.launcherStateLoaded = true;
+            this.launcherStateError = '';
             this.visible = state.visible === true;
             this.destination = state.destination;
             this.backendReady = state.backend_ready === true;
-            if ((!this.visible || !this.backendReady) && this.opened) this.closeWindow(false);
+            if (((!this.visible && !this.handoffWindow) || !this.backendReady) && this.opened) this.hideWindow(false);
             this.scheduleMeasure();
+            if (this.pendingHandoff) this.routeWizardHandoff();
         },
 
         async loadChat() {
             const request = ++this.chatRequest;
+            const scope = this.scope;
             this.launcherChatError = '';
+            this.launcherChatLoading = true;
             try {
                 const data = await window.requestAgents('/interact');
-                if (request !== this.chatRequest) return;
+                if (request !== this.chatRequest || scope !== this.$store.agentChat.storageKey) return;
                 this.chatBackendLabel = window.agentBackendLabels[data.backend];
                 this.chatTemplates = data.templates;
                 this.launcherChatLoaded = true;
             } catch (error) {
-                if (request === this.chatRequest) this.launcherChatError = error.message;
+                if (request === this.chatRequest && scope === this.$store.agentChat.storageKey) {
+                    this.launcherChatError = error.message;
+                }
+            } finally {
+                if (request === this.chatRequest) this.launcherChatLoading = false;
             }
         },
 
@@ -104,13 +172,18 @@ window.agentLauncher = function () {
                 this.viewInAgents();
                 return;
             }
+            await this.openWindow();
+        },
+
+        async openWindow() {
+            if (this.opened) return;
             this.opened = true;
             this.measure();
             if (this.desktop && !this.dockActive && this.requestedFrame.y === undefined) {
                 this.requestedFrame.y = this.geometry.y;
             }
             this.$nextTick(() => this.focusChat(true));
-            if (!this.launcherChatLoaded) {
+            if (this.backendReady && !this.launcherChatLoaded) {
                 await this.loadChat();
                 this.$nextTick(() => {
                     if (this.opened && document.activeElement === this.$refs.panel) this.focusChat(false);
@@ -124,19 +197,24 @@ window.agentLauncher = function () {
             (input || (usePanel ? this.$refs.panel : null))?.focus({ preventScroll: true });
         },
 
-        closeWindow(restoreFocus = true) {
+        closeWindow() {
+            if (this.handoffWindow) this.$store.agentChat.cancelWizardHandoff();
+            this.hideWindow();
+        },
+
+        hideWindow(restoreFocus = true) {
+            this.handoffWindow = false;
             this.opened = false;
             this.gesture = null;
             this.measure();
             if (restoreFocus && this.visible) this.$nextTick(() => this.$refs.launcher.focus({ preventScroll: true }));
         },
 
-        viewInAgents() {
-            const section = this.backendReady ? 'interact' : 'configuration';
+        viewInAgents(section = this.backendReady ? 'interact' : 'configuration', setup = false) {
             const trainer = this.$store.trainer;
             const panel = document.getElementById('tab-content');
             const link = panel.querySelector('#agents-tab-content nav a[href*="agents=' + section + '"]');
-            if (trainer.activeTab === 'agents' && link) {
+            if (!setup && trainer.activeTab === 'agents' && link) {
                 link.click();
             } else {
                 const url = new URL(window.location.href);
@@ -144,8 +222,9 @@ window.agentLauncher = function () {
                 url.searchParams.set('agents', section);
                 window.history.replaceState(window.history.state, '', url);
                 if (trainer.activeTab !== 'agents') trainer.activateTab('agents');
+                else if (setup) window.dispatchEvent(new Event('agent-wizard-setup'));
             }
-            this.closeWindow(false);
+            this.hideWindow(false);
             panel.focus({ preventScroll: true });
         },
 

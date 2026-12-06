@@ -1,6 +1,7 @@
 <div class="agent-launcher" x-data="agentLauncher()"
      @agent-launcher-state.window="applyState($event.detail)"
      @agent-chat-metadata-changed.window="if (backendReady && (opened || launcherChatLoaded)) loadChat()"
+     x-effect="finishWizardHandoff()"
      @resize.window="scheduleMeasure()" @scroll.window.passive="scheduleMeasure()"
      x-cloak>
     <button id="agent-launcher-button" x-ref="launcher" class="agent-launcher-button btn btn-primary"
@@ -12,7 +13,7 @@
 
     <section id="agent-launcher-window" x-ref="panel" class="agent-launcher-window"
              role="dialog" aria-labelledby="agent-launcher-title" tabindex="-1"
-             x-show="visible && opened && geometry" :style="panelStyle" :data-open="opened" :data-docked="dockActive"
+             x-show="allowed && opened && geometry" :style="panelStyle" :data-open="opened" :data-docked="dockActive"
              @keydown.escape.stop.prevent="closeWindow()">
         <header class="agent-launcher-toolbar">
             <div id="agent-launcher-drag" class="agent-launcher-title"
@@ -24,7 +25,7 @@
             </div>
             <button id="agent-launcher-interact" class="btn btn-sm btn-outline-secondary agent-launcher-icon"
                     type="button" aria-label="View in Interact interface" title="View in Interact interface"
-                    @click="viewInAgents()">
+                    x-show="backendReady && !pendingHandoff" @click="viewInAgents()">
                 <i class="fas fa-arrows-alt-h" aria-hidden="true"></i>
             </button>
             <button id="agent-launcher-dock" class="btn btn-sm btn-outline-secondary agent-launcher-icon"
@@ -42,10 +43,24 @@
             </button>
         </header>
         <div class="agent-launcher-content">
-            <p class="text-muted m-2" role="status" x-show="!launcherChatLoaded && !launcherChatError">Loading Agent chat…</p>
-            <div class="m-2" x-show="launcherChatError">
-                <p role="alert" x-text="launcherChatError"></p>
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="loadChat()">Try again</button>
+            <p class="text-muted m-2" role="status" x-show="!launcherChatLoaded && !launcherChatError && !launcherStateError">Loading Agent chat…</p>
+            <div class="m-2" x-show="launcherChatError || launcherStateError">
+                <p role="alert" x-text="launcherStateError || launcherChatError"></p>
+                <button type="button" data-agent-handoff-retry class="btn btn-sm btn-outline-secondary"
+                        @click="launcherStateLoaded ? loadChat() : loadLauncherState()">Try again</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" x-show="pendingHandoff"
+                        @click="cancelWizardHandoff()">Cancel handoff</button>
+            </div>
+            <div class="alert alert-info m-2" role="status"
+                 x-show="handoffWindow && pendingHandoff && launcherChatLoaded && $store.agentChat.wizardHandoffConflicts">
+                Start a new chat to send the wizard request. This replaces the current conversation or unsent draft.
+                <div class="mt-2">
+                    <button type="button" class="btn btn-sm btn-primary" data-agent-handoff-new-chat
+                            :disabled="!$store.agentChat.conversation || $store.agentChat.conversation.busy"
+                            @click="finishWizardHandoff(true)">Start new chat</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-agent-handoff-cancel
+                            @click="cancelWizardHandoff()">Keep current chat</button>
+                </div>
             </div>
             <template x-if="opened && launcherChatLoaded">
                 {% with chat_surface='launcher' %}

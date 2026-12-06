@@ -29,10 +29,15 @@ const OptimizerPresets = (() => {
 })();
 
 function trainingWizardComponent() {
+    const handoff = window.SimpleTunerWizardHandoff || require('./wizard-handoff.js');
     return {
         // State
         wizardOpen: false,
         currentStepIndex: 0,
+        handoffAnswers: {},
+        handoffSteps: {},
+        handoffPaused: false,
+        handoffEnvironment: null,
         modelsLoading: true,
         modelsError: null,
         modelFlavours: [],
@@ -636,6 +641,13 @@ function trainingWizardComponent() {
         async openWizard() {
             console.log('[TRAINING WIZARD] Opening wizard');
             this.wizardOpen = true;
+            if (this.handoffPaused && this.handoffEnvironment === Alpine.store('trainer')?.activeEnvironment) {
+                this.handoffPaused = false;
+                return;
+            }
+            this.handoffPaused = false;
+            this.handoffAnswers = {};
+            this.handoffSteps = {};
             this.currentStepIndex = 0;
 
             // Load model families if not already loaded
@@ -903,6 +915,129 @@ function trainingWizardComponent() {
             return mergedConfig;
         },
 
+        recordHandoffAnswer(key) {
+            if (key) this.handoffAnswers[key] = true;
+        },
+
+        buildAgentHandoff(environment) {
+            const { answers } = this;
+            const activeEnvironment = handoff.safeScalar(environment);
+            const completed = this.visibleSteps
+                .filter(step => this.handoffSteps[step.id] === 'completed')
+                .map(step => step.label);
+            const skipped = this.visibleSteps
+                .filter(step => this.handoffSteps[step.id] === 'skipped')
+                .map(step => step.label);
+            const coreChoices = [];
+            const choices = [];
+            const datasetChoices = [];
+            const coreKeys = new Set([
+                'model_family', 'model_flavour', 'model_type', 'dataset preference', 'training_length_mode',
+                'num_train_epochs', 'max_train_steps', 'full_training_strategy', 'DeepSpeed configuration file',
+                'DeepSpeed NVMe offload path', 'learning_rate', 'optimizer', 'optimizer preset', 'train_batch_size',
+                'gradient_accumulation_steps',
+            ]);
+            const add = (key, value) => {
+                const group = coreKeys.has(key) ? coreChoices : choices;
+                group.push(handoff.setting(key, value));
+            };
+
+            for (const key of Object.keys(this.handoffAnswers)) {
+                if (key === 'model_flavour' && !this.needsModelFlavour()) continue;
+                if ((key === 'max_train_steps' && answers.training_length_mode !== 'steps') ||
+                    (key === 'num_train_epochs' && answers.training_length_mode !== 'epochs')) continue;
+                if (!answers.push_to_hub &&
+                    (key.startsWith('push_') && key !== 'push_to_hub' ||
+                     key === 'hub_model_id' || key.startsWith('model_card_'))) continue;
+                if (!answers.enable_validations && key.startsWith('validation_')) continue;
+                if (key === 'validation_preview_steps' && !answers.validation_preview) continue;
+                if (!this.loggingEnabled && (key.startsWith('tracker_') || key === 'custom_tracker')) continue;
+                if (key === 'custom_tracker' && answers.report_to !== 'custom-tracker') continue;
+                if (answers.model_type === 'full' &&
+                    (key.endsWith('_precision') || key === 'quantize_via' || key === 'lora_rank')) continue;
+                if (answers.model_type !== 'full' &&
+                    (key === 'full_training_strategy' || key.startsWith('deepspeed_') ||
+                     key.startsWith('fsdp_') || key === 'context_parallel_size')) continue;
+                if (key.startsWith('deepspeed_') && answers.full_training_strategy !== 'deepspeed') continue;
+                if (key.startsWith('deepspeed_offload_') && answers.deepspeed_preset === 'disabled') continue;
+                if (key === 'deepspeed_zero3_init' && answers.deepspeed_preset !== 'stage3') continue;
+                if ((key.startsWith('fsdp_') || key === 'context_parallel_size') &&
+                    answers.full_training_strategy !== 'fsdp2') continue;
+
+                if (key === 'createNewDataset') {
+                    add('dataset preference', answers[key] ? 'create a new dataset configuration' : 'reuse the existing dataset configuration');
+                } else if (key === 'deepspeed_config') {
+                    const config = this.getDeepSpeedConfigStoreValue(answers[key]);
+                    add('DeepSpeed configuration file', handoff.safePath(
+                        typeof config === 'string' ? config : config?.deepspeed_config_file
+                    ));
+                } else if (key === 'deepspeed_offload_path') {
+                    if (answers.deepspeed_offload_param === 'nvme' || answers.deepspeed_offload_optimizer === 'nvme') {
+                        add('DeepSpeed NVMe offload path', handoff.safePath(answers[key]));
+                    }
+                } else if (key === 'memoryQuantLevel') {
+                    add('memory quantization', this.memoryQuantLevel);
+                } else if (key === 'customBlockSwapCount') {
+                    add('custom block swap count', this.customBlockSwapCount);
+                } else {
+                    add(key, answers[key]);
+                }
+            }
+            for (const [backend, level] of Object.entries(this.selectedPresets)) {
+                add(`memory preset ${backend}`, level);
+            }
+            if (this.selectedPreset) add('optimizer preset', this.selectedPreset);
+            if (this.advancedMode === 'manual' && this.handoffAnswers.manualOptimizer) {
+                add('optimizer configuration preference', 'manual');
+            }
+            for (const dataset of this.pendingDatasetPlan || []) {
+                const metadata = {
+                    id: handoff.safeScalar(dataset.id),
+                    backend: handoff.safeScalar(dataset.type),
+                    type: handoff.safeScalar(dataset.dataset_type),
+                    resolution: handoff.safeScalar(dataset.resolution),
+                    resolution_type: handoff.safeScalar(dataset.resolution_type),
+                    local_folder: dataset.type === 'local' ? handoff.safePath(dataset.instance_data_dir) : undefined,
+                };
+                const description = Object.entries(metadata)
+                    .filter(([, value]) => value !== undefined)
+                    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+                    .join(', ');
+                if (description) datasetChoices.push(`- ${description}`);
+            }
+
+            return {
+                source: 'training-wizard',
+                message: handoff.message([
+                    'Help me finish configuring a SimpleTuner training run interactively.',
+                    typeof activeEnvironment === 'string' && activeEnvironment.length <= 256
+                        ? `Environment: ${JSON.stringify(activeEnvironment)}.` : '',
+                    `I am at ${this.currentStepTitle}.`,
+                    completed.length ? `Steps I continued through: ${completed.join(', ')}.` : '',
+                    skipped.length ? `Steps I skipped: ${skipped.join(', ')}.` : '',
+                    this.pendingDatasetPlan?.length ? 'The wizard staged a dataset configuration that has not been saved.' : '',
+                ], [
+                    ['My selections:', coreChoices],
+                    ['Staged dataset details:', datasetChoices],
+                    ['Other selections:', choices],
+                ], 'Inspect the current configuration and ask me about missing or ambiguous choices before making changes. Do not start training yet.'),
+            };
+        },
+
+        sendToAgent() {
+            const environment = Alpine.store('trainer')?.activeEnvironment;
+            const chat = Alpine.store('agentChat');
+            if (chat.handoffFromWizard(this.buildAgentHandoff(environment))) {
+                this.handoffPaused = true;
+                this.handoffEnvironment = environment;
+                this.wizardOpen = false;
+            } else {
+                window.showToast?.(chat.pendingWizardHandoff
+                    ? 'An agent handoff is already pending.'
+                    : 'Could not send wizard selections to the agent.', 'warning');
+            }
+        },
+
         closeWizard() {
             if (this.currentStepIndex > 0 && this.currentStepIndex < this.visibleSteps.length - 1) {
                 if (!confirm('Exit wizard? Your progress will be lost.')) {
@@ -912,11 +1047,13 @@ function trainingWizardComponent() {
             this.wizardOpen = false;
         },
 
-        nextStep() {
+        nextStep(skipped = false) {
             if (!this.canProceed) {
                 window.showToast && window.showToast('Please complete this step before continuing', 'warning');
                 return;
             }
+
+            this.handoffSteps[this.currentStep.id] = skipped ? 'skipped' : 'completed';
 
             // Apply current answer to form
             this.applyAnswersToForm();
@@ -940,7 +1077,7 @@ function trainingWizardComponent() {
                 return;
             }
             this.currentStep.skipped = true;
-            this.nextStep();
+            this.nextStep(true);
         },
 
         goToStep(index) {
@@ -1092,6 +1229,15 @@ function trainingWizardComponent() {
 
         // Answer management
         async selectAnswer(key, value) {
+            if (key === 'model_family' && this.answers.model_family !== value) {
+                for (const dependentKey of Object.keys(this.handoffAnswers)) {
+                    if (dependentKey === 'model_flavour' || dependentKey.endsWith('_precision') ||
+                        ['memoryQuantLevel', 'customBlockSwapCount'].includes(dependentKey)) {
+                        delete this.handoffAnswers[dependentKey];
+                    }
+                }
+            }
+            this.recordHandoffAnswer(key);
             this.answers[key] = value;
             console.log(`[TRAINING WIZARD] Answer set: ${key} = ${value}`);
 
@@ -1996,6 +2142,7 @@ function trainingWizardComponent() {
         },
 
         activateManualAdvanced() {
+            this.recordHandoffAnswer('manualOptimizer');
             this.advancedMode = 'manual';
             this.selectedPreset = null;
 
@@ -2278,6 +2425,7 @@ function trainingWizardComponent() {
                 return;
             }
             this._handlingDeepSpeedBuilderUpdate = true;
+            this.recordHandoffAnswer('deepspeed_config');
             try {
                 if (rawValue === null || rawValue === undefined) {
                     this.inferDeepSpeedFromConfig(null);

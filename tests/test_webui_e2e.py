@@ -10399,6 +10399,140 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
         self.for_each_browser("live_notification_agents", scenario)
 
+    def test_first_environment_handoff_selects_tool_then_opens_floating_chat(self):
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.routes.webui_state import _CORE_STEP_DEFINITIONS
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self.seed_defaults()
+        steps = {step.id: {"completed_version": step.version} for step in _CORE_STEP_DEFINITIONS}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+        self._set_launcher_preferences(visible=False, destination="interact")
+        config_url = f"{self.base_url}/api/agents/config"
+        config = requests.get(config_url, timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(config_url, json=saved, timeout=5).raise_for_status())
+        requests.put(config_url, json={**saved, "enabled": False}, timeout=5).raise_for_status()
+        if Path(sys.executable).with_name("claude").exists():
+            self.skipTest("A venv-local Claude executable takes precedence over the browser fixture")
+        executable = self.home_path / "bin" / "claude"
+        executable.parent.mkdir(exist_ok=True)
+        executable.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "prompt = sys.stdin.read()\n"
+            "assert 'my-first-training-env' in prompt and 'stream-json' in sys.argv\n"
+            "result = json.dumps({'reply':'Which model would you like to train?', 'action':None})\n"
+            "print(json.dumps({'type':'result','subtype':'success','is_error':False,'result':result}))\n",
+            encoding="utf-8",
+        )
+        executable.chmod(0o700)
+        self.addCleanup(executable.unlink)
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 25)
+
+            def button(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+                element.click()
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            form = "[x-ref='onboardingEnvironmentForm']"
+            wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, form + " input[placeholder='my-first-project']"))
+            ).send_keys("my-first-training-env")
+            cta = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Set up with agent']")))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", cta)
+            cta.click()
+            picker = (By.ID, "agent-setup-provider")
+            wait.until(EC.visibility_of_element_located(picker))
+            driver.refresh()
+            Select(wait.until(EC.visibility_of_element_located(picker))).select_by_value("claude")
+            button("[data-agent-handoff-continue]")
+            button("[data-agent-handoff-enable]")
+            history = (By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Which model would you like to train?"))
+            self.assertEqual(
+                len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-message")), 2
+            )
+            self.assertIn("my-first-training-env", driver.find_element(*history).text)
+            self.assertNotIn(
+                "my-first-training-env",
+                [config["name"] for config in requests.get(f"{self.base_url}/api/configs/", timeout=5).json()["configs"]],
+            )
+            button("#agent-launcher-close")
+            self.assertFalse(driver.find_element(By.ID, "agent-launcher-button").is_displayed())
+
+        self.for_each_browser("first_environment_agent_handoff", scenario)
+
+    def test_configuration_wizard_hands_current_choices_to_configured_agent(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences(visible=False, destination="interact")
+        api = f"{self.base_url}/api/agents/config"
+        config = requests.get(api, timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=5).raise_for_status())
+        script = self.state_dir / "wizard-handoff-fixture.py"
+        script.write_text(
+            "import json, sys\n"
+            "message = json.loads(sys.argv[1].split('\\n\\n', 1)[1])['messages'][-1]['content']\n"
+            "assert 'flux' in message.lower()\n"
+            "print(json.dumps({'reply':'Which dataset should we configure?', 'action':None}))\n",
+            encoding="utf-8",
+        )
+        requests.put(
+            api,
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "model": "",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=5,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 25)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".wizard-launch-btn"))).click()
+            modal = driver.find_element(By.CSS_SELECTOR, ".training-wizard-modal")
+            cta = (By.XPATH, ".//button[normalize-space()='Send to agent']")
+            wait.until(lambda _: modal.find_element(*cta).is_displayed())
+            card = wait.until(
+                EC.element_to_be_clickable(
+                    (
+                        By.XPATH,
+                        "//div[contains(@class,'wizard-option-card')][h6[contains(translate(.,'FLUX','flux'),'flux')]]",
+                    )
+                )
+            )
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", card)
+            card.click()
+            target = wait.until(lambda _: modal.find_element(*cta))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", target)
+            target.click()
+            wait.until(EC.invisibility_of_element(modal))
+            history = (By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(history, "Which dataset should we configure?"))
+            self.assertEqual(
+                len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-message")), 2
+            )
+            driver.find_element(By.ID, "agent-launcher-close").click()
+            driver.find_element(By.CSS_SELECTOR, ".wizard-launch-btn").click()
+            wait.until(EC.visibility_of(modal))
+            self.assertTrue(driver.execute_script("return !!Alpine.$data(arguments[0]).answers.model_family", modal))
+
+        self.for_each_browser("configuration_wizard_agent_handoff", scenario)
+
     def test_interact_with_live_cli(self):
         import shlex
         import sys
