@@ -30,13 +30,13 @@
                 <i class="fas fa-arrows-alt-h" aria-hidden="true"></i>
             </button>
             <button id="agent-launcher-dock" class="btn btn-sm btn-outline-secondary agent-launcher-icon"
-                    type="button" x-show="desktop" :aria-pressed="dockActive"
-                    :aria-label="dockActive ? 'Undock Agent chat' : 'Dock Agent chat to the right'"
-                    :title="dockActive ? 'Undock Agent chat' : 'Dock Agent chat to the right'" @click="toggleDock()">
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                    type="button" :aria-pressed="desktop ? dockActive : null"
+                    :aria-label="layoutAction" :title="layoutAction" @click="toggleLayout()">
+                <svg x-show="desktop" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                     <rect x="1" y="2" width="14" height="12" rx="2" fill="none" stroke="currentColor"/>
                     <path fill="currentColor" d="M9 2h3a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H9Z"/>
                 </svg>
+                <i x-show="!desktop" class="fas" :class="narrowFloating ? 'fa-expand-alt' : 'fa-compress-alt'" aria-hidden="true"></i>
             </button>
             <button id="agent-launcher-close" class="btn btn-sm btn-outline-secondary agent-launcher-icon"
                     type="button" aria-label="Close Agent chat" title="Close Agent chat" @click="closeWindow()">

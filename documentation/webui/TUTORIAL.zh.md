@@ -387,7 +387,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 在 Agents 配置中填写 CLI 支持的模型 ID，留空则使用默认模型。自定义命令可通过参数中的 `{model}` 接收模型 ID。**Context settings** 可限制 Interact 每轮发送的输入量。SimpleTuner 会在能够检测到模型上限时应用该上限，并保守估算输入大小。空间不足时，会先从本轮输入中移除最早的对话，但仍保留聊天记录。如果指令和最新消息本身就超出上限，请缩短消息或调高上限。每轮都会启动新的 CLI 会话。Codex（包括使用 Ollama 时）和 Claude 会禁用 CLI 会话保存。Gemini、OpenCode 或自定义命令可能保留本地记录。
 
-点击 Training Events 面板上方的 圆形机器人按钮（**Chat with agent**），即可在操作其他页面时与助手交谈。首次配置前，此按钮会打开 Agents 配置页；配置完成后，默认打开浮动聊天窗口。拖动标题栏可移动窗口，也可调整大小，或使用停靠按钮将窗口固定在内容区域右侧。点击 **View in Interact interface** 可在完整的 Agents 页面继续同一段对话。在 Easy Mode 中，可以使用 **Hide chat button** 或 **Show chat button** 隐藏或显示聊天按钮。在 **Advanced settings** 中，还可以设置按钮直接打开 Interact。 刷新同一浏览器标签页时，会恢复当前对话、聊天窗口的开关和停靠状态，以及浮动窗口的位置和大小。未发送的草稿和所选模板也会按账号保存在该标签页中。
+点击 Training Events 面板上方的 圆形机器人按钮（**Chat with agent**），即可在操作其他页面时与助手交谈。首次配置前，此按钮会打开 Agents 配置页；配置完成后，默认打开浮动聊天窗口。拖动标题栏可移动窗口，也可调整大小，或使用停靠按钮将窗口固定在内容区域右侧。点击 **View in Interact interface** 可在完整的 Agents 页面继续同一段对话。在 Easy Mode 中，可以使用 **Hide chat button** 或 **Show chat button** 隐藏或显示聊天按钮。在 **Advanced settings** 中，还可以设置按钮直接打开 Interact。 刷新同一浏览器标签页时，会恢复当前对话、聊天窗口的开关和停靠状态，以及浮动窗口的位置和大小。未发送的草稿和所选模板也会按账号保存在该标签页中。 在较窄的窗口中，点击 **Float Agent chat** 可将聊天移到右下角的小窗口，点击 **Expand Agent chat** 可恢复全宽显示。
 
 在 Interact 或浮动窗口中选择 **Chats**，即可重新打开最近的对话。在 Interact 列表中，点击聊天旁的弹出图标即可在浮动窗口中直接打开该对话。点击当前聊天名称旁的铅笔可重命名，两个视图都会显示新名称。列表仅显示本账号过去 24 小时内仍保留的对话。
 

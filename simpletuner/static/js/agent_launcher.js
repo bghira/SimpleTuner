@@ -17,6 +17,7 @@ window.agentLauncher = function () {
         backendReady: false,
         opened: false,
         docked: false,
+        narrowFloating: false,
         desktop: false,
         geometry: null,
         requestedFrame: { ...defaultFrame },
@@ -79,6 +80,7 @@ window.agentLauncher = function () {
             this.chatTemplates = [];
             this.setupHandoff = null;
             this.docked = false;
+            this.narrowFloating = false;
             this.requestedFrame = { ...defaultFrame };
             this.hideWindow(false);
             if (this.allowed) this.loadLauncherState();
@@ -97,6 +99,7 @@ window.agentLauncher = function () {
             }
             if (!saved || typeof saved !== 'object') return;
             this.docked = saved.docked === true;
+            this.narrowFloating = saved.narrowFloating === true;
             for (const name of ['x', 'y', 'width', 'height']) {
                 if (Number.isFinite(saved.frame?.[name])) this.requestedFrame[name] = saved.frame[name];
             }
@@ -114,7 +117,8 @@ window.agentLauncher = function () {
             if (!this.launcherStateLoaded || !this.scope || this.scope !== this.$store.agentChat.storageKey) return;
             const {x, y, width, height} = this.requestedFrame;
             sessionStorage.setItem(this.scope + '.launcher', JSON.stringify({
-                opened: this.opened, docked: this.docked, explicitWindow: this.explicitWindow,
+                opened: this.opened, docked: this.docked, narrowFloating: this.narrowFloating,
+                explicitWindow: this.explicitWindow,
                 frame: {x, y, width, height},
             }));
         },
@@ -280,10 +284,20 @@ window.agentLauncher = function () {
             panel.focus({ preventScroll: true });
         },
 
-        toggleDock() {
-            this.docked = !this.docked;
+        toggleLayout() {
+            if (this.desktop) {
+                this.docked = !this.docked;
+            } else {
+                this.narrowFloating = !this.narrowFloating;
+                this.docked = false;
+            }
             this.saveLayout();
             this.measure();
+        },
+
+        get layoutAction() {
+            if (this.desktop) return this.dockActive ? 'Undock Agent chat' : 'Dock Agent chat to the right';
+            return this.narrowFloating ? 'Expand Agent chat' : 'Float Agent chat';
         },
 
         get dockActive() {
@@ -332,6 +346,11 @@ window.agentLauncher = function () {
                 height = Math.max(1, eventTop - chatTop);
                 x = right - width;
                 y = chatTop;
+            } else if (!this.desktop && this.narrowFloating) {
+                width = Math.min(widthAvailable, 360, Math.max(240, Math.round(widthAvailable * 0.85)));
+                height = Math.min(heightAvailable, 380, Math.max(240, Math.round(heightAvailable * 0.8)));
+                x = right - width - gap;
+                y = usableBottom - height;
             } else {
                 const requested = this.requestedFrame;
                 width = Math.min(widthAvailable, this.desktop ? Math.max(320, requested.width) : widthAvailable);
