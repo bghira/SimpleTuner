@@ -825,13 +825,12 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
-    def test_traceback_stays_in_one_error_event_across_heartbeats(self):
+    def register_traceback_worker(self, job_id):
         import asyncio
 
         from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
         from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
 
-        job_id = "dock-traceback"
         self.register_job(job_id, "Traceback worker", "H200")
         cloud_dir = self.home_path / ".simpletuner" / "cloud"
 
@@ -840,6 +839,23 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
             asyncio.run(WorkerRepository(cloud_dir / "workers.db").delete_worker(f"worker-{job_id}"))
 
         self.addCleanup(remove_fixture)
+
+    def report_worker_log(self, job_id, lines):
+        requests.post(
+            f"{self.base_url}/api/workers/heartbeat",
+            headers={"X-Worker-Token": job_id + "-token"},
+            json={
+                "worker_id": f"worker-{job_id}",
+                "status": "busy",
+                "current_job_id": job_id,
+                "log_tail": "\n".join(lines) + "\n",
+            },
+            timeout=10,
+        ).raise_for_status()
+
+    def test_traceback_stays_in_one_error_event_across_heartbeats(self):
+        job_id = "dock-traceback"
+        self.register_traceback_worker(job_id)
         header = "Traceback (most recent call last):"
         rank11 = [
             f"[rank11]: {header}",
@@ -861,19 +877,6 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
         first_tail = [progress + rank11[0], rank11[1], rank7[0], rank11[2]]
         warning = "Worker cleanup complete"
 
-        def report_log(lines):
-            requests.post(
-                f"{self.base_url}/api/workers/heartbeat",
-                headers={"X-Worker-Token": job_id + "-token"},
-                json={
-                    "worker_id": f"worker-{job_id}",
-                    "status": "busy",
-                    "current_job_id": job_id,
-                    "log_tail": "\n".join(lines) + "\n",
-                },
-                timeout=10,
-            ).raise_for_status()
-
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer")
             self.dismiss_onboarding(driver)
@@ -883,7 +886,7 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
             def messages():
                 return [element.get_property("textContent") for element in driver.find_elements(By.CSS_SELECTOR, selector)]
 
-            report_log(first_tail)
+            self.report_worker_log(job_id, first_tail)
             partial = "\n".join(rank11[:3])
             wait.until(lambda _: any(rank11[2] in message for message in messages()))
             self.assertCountEqual(messages(), [partial, rank7[0]])
@@ -892,7 +895,9 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
             self.assertCountEqual(messages(), [partial, rank7[0]])
 
             # The rolling snapshot repeats some of the first heartbeat and adds frames for both ranks.
-            report_log(first_tail[1:] + [rank7[1], rank11[3], rank7[2], *rank11[4:], f"[WARNING] {warning}"])
+            self.report_worker_log(
+                job_id, first_tail[1:] + [rank7[1], rank11[3], rank7[2], *rank11[4:], f"[WARNING] {warning}"]
+            )
             complete = "\n".join(rank11)
             wait.until(lambda _: any(rank11[-1] in message for message in messages()))
             self.assertCountEqual(messages(), [complete, "\n".join(rank7)])
@@ -913,7 +918,7 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
                     trailing_logs = [
                         f"[INFO] Worker exit log {index}" for index in range(50 + first_visible_line - len(rank11))
                     ]
-                    report_log(rank11 + trailing_logs)
+                    self.report_worker_log(job_id, rank11 + trailing_logs)
                     driver.refresh()
                     clipped_trace = "\n".join(rank11[first_visible_line:])
                     wait.until(lambda _: any(rank11[-1] in message for message in messages()))
@@ -924,6 +929,86 @@ class TrainingEventsWorkerTracebackTestCase(_TrainingWorkerFixture, WebUITestCas
             Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("all")
 
         self.for_each_browser("training_events_worker_traceback", scenario)
+
+    def test_torchelastic_report_stays_in_one_error_row_after_refresh_and_tail_clipping(self):
+        job_id = "dock-elastic"
+        self.register_traceback_worker(job_id)
+        border = "=" * 60
+        section = "-" * 60
+        root = [
+            "[0]:",
+            "  time      : 2026-12-02_05:50:21",
+            "  host      : gpu-peer.example",
+            "  rank      : 26 (local_rank: 2)",
+            "  exitcode  : 1 (pid: 1842)",
+            "  error_file: <N/A>",
+            "  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html",
+            border,
+        ]
+        report = [
+            "Traceback (most recent call last):",
+            '  File "launch.py", line 12, in main',
+            "    run()",
+            "torch.distributed.elastic.multiprocessing.errors.ChildFailedError:",
+            border,
+            "simpletuner.train FAILED",
+            section,
+            "Failures:",
+            "[1]:",
+            "  time      : 2026-12-02_05:50:22",
+            "  host      : gpu-peer.example",
+            "  rank      : 27 (local_rank: 3)",
+            "  exitcode  : 1 (pid: 1843)",
+            "  error_file: worker-error.json",
+            "  traceback : Traceback (most recent call last):",
+            '    File "trainer.py", line 20, in train',
+            "      run_step()",
+            "  ValueError: Invalid batch",
+            section,
+            "Root Cause (first observed failure):",
+            *root,
+        ]
+        cutoff = report.index(root[3]) + 1
+        ordinary = "  host: cleanup finished"
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 25)
+            selector = f'#eventList .event-item[data-worker-id="worker-{job_id}"]:not([hidden])'
+
+            def rows():
+                return [
+                    (
+                        row.get_dom_attribute("data-severity"),
+                        row.find_element(By.CLASS_NAME, "event-message").get_property("textContent"),
+                    )
+                    for row in driver.find_elements(By.CSS_SELECTOR, selector)
+                ]
+
+            first = "\n".join(report[:cutoff])
+            self.report_worker_log(job_id, report[:cutoff])
+            wait.until(lambda _: rows() == [("error", first)])
+
+            complete = "\n".join(report)
+            self.report_worker_log(job_id, [*report[2:], ordinary])
+            wait.until(lambda _: rows() == [("info", ordinary), ("error", complete)])
+
+            Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("error")
+            self.assertEqual(rows(), [("error", complete)])
+            self.assertIn(complete, driver.execute_script("return eventHandler.buildClipboardPayload()"))
+
+            first_field = report.index(root[2], report.index("Root Cause (first observed failure):"))
+            clipped = "\n".join(report[first_field:])
+            trailing_logs = [f"[INFO] Cleanup message {i}" for i in range(50 - len(report[first_field:]))]
+            self.report_worker_log(job_id, report + trailing_logs)
+            driver.refresh()
+            wait.until(lambda _: rows() == [("error", clipped)])
+            Select(driver.find_element(By.ID, "eventSeverityFilter")).select_by_value("all")
+            all_rows = driver.find_elements(By.CSS_SELECTOR, f'#eventList .event-item[data-worker-id="worker-{job_id}"]')
+            self.assertEqual(len(all_rows), len(trailing_logs) + 1)
+
+        self.for_each_browser("training_events_elastic_report", scenario)
 
 
 class TrainingEventsClearTestCase(WebUITestCase):

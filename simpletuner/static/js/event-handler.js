@@ -1,6 +1,43 @@
 // Event handling system with improved CORS and connection management
 const workerLogPrefix = /^(?:(?<rank>\[RANK \d+\])\s+)?(?:(?<timestamp>(?:\d{4}-\d{2}-\d{2}|\d{2}\/\d{2}\/\d{4})[ T]\d{2}:\d{2}:\d{2}(?:[,.]\d+)?)\s+)?(?:\[(?<bracketLevel>[A-Z]+)\]|-\s+(?<dashLevel>[A-Z]+)\s+-)\s*/;
 
+const elasticFailureField = /^ {2}(?:time {2,}: \d{4}-\d{2}-\d{2}_|host {2,}: \S|rank {2,}: \d+ \(local_rank: \d+\)|exitcode {2,}: -?\d+ \(pid: \d+\)|error_file: |traceback :)/;
+const elasticFailureTitle = /^\S+ FAILED$/;
+const elasticFailureSection = /^-{3,}$/;
+const elasticFailureEntry = /^\[\d+\]:$/;
+const elasticRootCause = 'Root Cause (first observed failure):';
+
+function elasticTracePhase(content, phase, nextLine) {
+    const inReport = phase === 'elastic-heading' || phase === 'elastic-body';
+    if (/^(?:torch\.distributed\.elastic\.multiprocessing\.errors\.)?ChildFailedError:/.test(content)) {
+        return 'elastic-heading';
+    }
+    if (content === elasticRootCause || elasticFailureField.test(content) || /^ {4}File ".+", line \d+/.test(content)) {
+        return 'elastic-body';
+    }
+    if (/^={3,}$/.test(content)) {
+        if (phase === 'elastic-body') return 'ended';
+        return inReport || elasticFailureTitle.test(nextLine) ? 'elastic-heading' : null;
+    }
+
+    const section = elasticFailureSection.test(content);
+    const failures = content === 'Failures:';
+    const entry = elasticFailureEntry.test(content);
+    if (inReport && (section || failures || entry || elasticFailureTitle.test(content) || /^\s/.test(content))) {
+        return phase;
+    }
+    // A fresh rolling tail can begin at a report heading or numbered failure.
+    if (
+        (elasticFailureTitle.test(content) && elasticFailureSection.test(nextLine)) ||
+        (section && (nextLine === 'Failures:' || nextLine === elasticRootCause)) ||
+        (failures && (elasticFailureEntry.test(nextLine) || nextLine === '  <NO_OTHER_FAILURES>')) ||
+        (entry && elasticFailureField.test(nextLine))
+    ) {
+        return 'elastic-heading';
+    }
+    return null;
+}
+
 class EventHandler {
     constructor() {
         this.lastEventIndex = 0;
@@ -489,7 +526,8 @@ class EventHandler {
                 this.workerLogTails.delete(this.workerLogTails.keys().next().value);
             }
 
-            for (const message of lines.slice(overlap)) {
+            for (let index = overlap; index < lines.length; index++) {
+                const message = lines[index];
                 const prefix = message.match(/^\[rank\s*(\d+)\](?:: ?| ?)/i);
                 const rank = prefix?.[1] || '';
                 const content = prefix ? message.slice(prefix[0].length) : message;
@@ -499,14 +537,16 @@ class EventHandler {
                 const chain = content === 'During handling of the above exception, another exception occurred:' ||
                     content === 'The above exception was the direct cause of the following exception:';
                 const trace = tracebacks.get(rank);
+                const elasticPhase = elasticTracePhase(content, trace?.phase, lines[index + 1] || '');
                 const exception = /^[a-z_][\w.]*(?::\s.*|:)?$/i.test(content);
                 const continues = trace && (
                     chain ||
                     (trace.phase === 'frames' && (/^\s/.test(content) || exception)) ||
-                    (trace.phase === 'chained' && header)
+                    (trace.phase === 'chained' && header) ||
+                    (elasticPhase && trace.phase.startsWith('elastic-'))
                 );
 
-                if (header || frame || chain || continues) {
+                if (header || frame || chain || elasticPhase || continues) {
                     let item = continues ? trace.item : null;
                     if (item && (item.parentElement === this.eventList || items.includes(item))) {
                         item.lastElementChild.append('\n', message);
@@ -515,7 +555,7 @@ class EventHandler {
                         item.classList.add('event-item-traceback');
                         items.push(item);
                     }
-                    const phase = chain ? 'chained' : exception ? 'ended' : 'frames';
+                    const phase = elasticPhase || (chain ? 'chained' : exception ? 'ended' : 'frames');
                     tracebacks.set(rank, {item, phase});
                 } else {
                     tracebacks.delete(rank);
