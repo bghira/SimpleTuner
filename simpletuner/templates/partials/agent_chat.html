@@ -33,10 +33,67 @@
                  x-data="agentInteract()"
                  {% if not compact %}@scroll.window.passive="positionJumpButton()" @resize.window="positionJumpButton()"{% endif %}>
             <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
-                <h5 class="mb-0" id="{{ chat_id }}-title">Chat with <span x-text="chatBackendLabel"></span></h5>
-                <button class="btn btn-sm btn-outline-secondary" type="button" @click="resetChat()"
-                        :disabled="chat.busy || chat.historyChange || (!chat.messages.length && !chat.draft && !chat.templateId && !chat.chatError)">New chat</button>
+                <div class="agents-chat-heading">
+                    <h5 class="mb-0" id="{{ chat_id }}-title">Chat with <span x-text="chatBackendLabel"></span></h5>
+                    <button type="button" class="agents-session-title" x-show="chat.sessionId" :disabled="chat.busy || chat.historyChange"
+                            title="Rename current chat" aria-label="Rename current chat" @click="editSessionName()">
+                        <span x-text="sessionLabel"></span><i class="fas fa-pen" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-1">
+                    {% if not compact %}
+                        <button type="button" class="agents-history-tool" aria-label="Open current chat in floating window"
+                                title="Open current chat in floating window" @click="chooseSession(null, true)">
+                            <i class="fas fa-up-right-from-square" aria-hidden="true"></i>
+                        </button>
+                    {% endif %}
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="showSessions()">Chats</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" @click="resetChat()"
+                            :disabled="chat.busy || chat.historyChange || (!chat.messages.length && !chat.draft && !chat.templateId && !chat.chatError)">New chat</button>
+                </div>
             </div>
+            <dialog class="agent-form-dialog" x-ref="sessionPicker" aria-labelledby="{{ chat_id }}-sessions-title" @keydown.escape.stop>
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h5 id="{{ chat_id }}-sessions-title" class="mb-0">Recent chats</h5>
+                    <button type="button" class="agents-history-tool" aria-label="Close recent chats" @click="$refs.sessionPicker.close()">
+                        <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <p x-show="sessionsLoading" role="status">Loading chats…</p>
+                <p x-show="sessionError" role="alert" x-text="sessionError"></p>
+                <p x-show="!sessionsLoading && !sessionError && !sessions.length">No recent chats. Send a message to start a conversation.</p>
+                <ul class="list-unstyled mb-0">
+                    <template x-for="session in sessions" :key="session.id">
+                        <li class="d-flex align-items-center gap-2 py-1 border-top">
+                            <button type="button" class="agents-session-choice" :aria-current="session.id === chat.sessionId ? 'true' : null"
+                                    :disabled="session.id !== chat.sessionId && (chat.busy || chat.historyChange)"
+                                    @click="chooseSession(session.id, false)">
+                                <span x-text="session.title"></span>
+                                <small class="text-muted" x-text="(session.id === chat.sessionId ? 'Current · ' : '') + new Date(session.touched * 1000).toLocaleString()"></small>
+                            </button>
+                            {% if not compact %}
+                                <button type="button" class="agents-history-tool" title="Open in floating chat"
+                                        :aria-label="'Open in floating chat: ' + session.title"
+                                        :disabled="session.id !== chat.sessionId && (chat.busy || chat.historyChange)"
+                                        @click="chooseSession(session.id, true)">
+                                    <i class="fas fa-up-right-from-square" aria-hidden="true"></i>
+                                </button>
+                            {% endif %}
+                        </li>
+                    </template>
+                </ul>
+            </dialog>
+            <dialog class="agent-form-dialog" x-ref="renameDialog" aria-labelledby="{{ chat_id }}-rename-title" @keydown.escape.stop>
+                <h5 id="{{ chat_id }}-rename-title">Rename current chat</h5>
+                <label class="form-label" for="{{ chat_id }}-name">Chat name</label>
+                <input class="form-control" id="{{ chat_id }}-name" x-ref="sessionName" type="text" maxlength="80"
+                       x-model="nameDraft" :disabled="chat.busy" @keydown.enter.prevent="saveSessionName()">
+                <p class="text-danger" role="alert" x-show="sessionError" x-text="sessionError"></p>
+                <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="$refs.renameDialog.close()">Cancel</button>
+                    <button type="button" class="btn btn-sm btn-primary" :disabled="chat.busy || !nameDraft.trim()" @click="saveSessionName()">Save name</button>
+                </div>
+            </dialog>
             <div class="notifications-card-body">
                 {% if compact %}
                     <details class="agents-chat-options">

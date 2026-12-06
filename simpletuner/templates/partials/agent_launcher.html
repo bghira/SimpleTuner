@@ -1,4 +1,5 @@
 <div class="agent-launcher" x-data="agentLauncher()"
+     @agent-open-chat-window.window="$event.detail.completion = openFromInteract()"
      @agent-launcher-state.window="applyState($event.detail)"
      @agent-chat-metadata-changed.window="if (backendReady && (opened || launcherChatLoaded)) loadChat()"
      x-effect="finishWizardHandoff()"
@@ -52,7 +53,7 @@
                         @click="cancelWizardHandoff()">Cancel handoff</button>
             </div>
             <div class="alert alert-info m-2" role="status"
-                 x-show="handoffWindow && pendingHandoff && launcherChatLoaded && $store.agentChat.wizardHandoffConflicts">
+                 x-show="explicitWindow && pendingHandoff && launcherChatLoaded && $store.agentChat.wizardHandoffConflicts">
                 Start a new chat to send the wizard request. This replaces the current conversation or unsent draft.
                 <div class="mt-2">
                     <button type="button" class="btn btn-sm btn-primary" data-agent-handoff-new-chat

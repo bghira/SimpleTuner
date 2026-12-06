@@ -149,17 +149,40 @@ def backend_ready(config: dict) -> bool:
 class InteractStore(BaseSQLiteStore):
     def _init_schema(self):
         with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 """CREATE TABLE IF NOT EXISTS agent_conversations(
                     id TEXT PRIMARY KEY, owner INTEGER NOT NULL, template_id TEXT, template TEXT,
-                    messages TEXT NOT NULL DEFAULT '[]', touched REAL NOT NULL, lease TEXT, deadline REAL
+                    messages TEXT NOT NULL DEFAULT '[]', touched REAL NOT NULL, lease TEXT, deadline REAL, title TEXT
                 )"""
             )
+
+            if "title" not in {row["name"] for row in db.execute("PRAGMA table_info(agent_conversations)")}:
+                db.execute("ALTER TABLE agent_conversations ADD COLUMN title TEXT")
+
+    def sessions(self, owner: int) -> list[dict]:
+        with self.transaction() as db:
+            rows = db.execute(
+                """SELECT id, COALESCE(title, substr(json_extract(messages, '$[0].content'), 1, 80)) AS title, touched
+                   FROM agent_conversations WHERE owner=? AND touched>=? AND messages!='[]'
+                   ORDER BY touched DESC, id""",
+                (owner, time.time() - SESSION_TTL),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def rename(self, session_id: str, owner: int, title: str):
+        with self.transaction() as db:
+            if not db.execute(
+                """UPDATE agent_conversations SET title=?
+                   WHERE id=? AND owner=? AND touched>=? AND messages!='[]'""",
+                (title, session_id, owner, time.time() - SESSION_TTL),
+            ).rowcount:
+                raise InteractError(404, "Conversation not found")
 
     @staticmethod
     def _conversation(db, session_id: str, owner: int):
         row = db.execute(
-            """SELECT template_id,messages,deadline FROM agent_conversations
+            """SELECT template_id,messages,deadline,title FROM agent_conversations
                WHERE id=? AND owner=? AND touched>=? AND messages!='[]'""",
             (session_id, owner, time.time() - SESSION_TTL),
         ).fetchone()
@@ -170,13 +193,14 @@ class InteractStore(BaseSQLiteStore):
     def history(self, session_id: str, owner: int) -> dict:
         with self.transaction() as db:
             row = self._conversation(db, session_id, owner)
-        return self._history_view(row["template_id"], row["messages"])
+        return self._history_view(row, row["messages"])
 
     @staticmethod
-    def _history_view(template_id: str | None, encoded: str) -> dict:
+    def _history_view(row, encoded: str) -> dict:
         messages = json.loads(encoded)
         return {
-            "template_id": template_id,
+            "template_id": row["template_id"],
+            "title": row["title"],
             "revision": history_revision(encoded),
             "messages": [{key: value for key, value in msg.items() if key != "form_scope"} for msg in messages],
         }
@@ -206,7 +230,7 @@ class InteractStore(BaseSQLiteStore):
                 "UPDATE agent_conversations SET messages=?,touched=?,lease=NULL,deadline=NULL WHERE id=?",
                 (encoded, now, session_id),
             )
-            return self._history_view(row["template_id"], encoded)
+            return self._history_view(row, encoded)
 
     def pending_form(self, session_id: str, owner: int, form_id: str) -> tuple[dict, str | None, dict[str, str]]:
         with self.transaction() as db:

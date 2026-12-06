@@ -202,24 +202,41 @@ document.addEventListener('alpine:init', () => {
             this.state?.cancelTurn?.();
             const id = sessionStorage.getItem(storageKey);
             this.state = {
-                storageKey, sessionId: '', revision: null, historyChange: null, messages: [],
+                storageKey, sessionId: '', title: '', revision: null, historyChange: null, messages: [],
                 draft: sessionStorage.getItem(storageKey + '.draft') || '',
                 templateId: id ? '' : sessionStorage.getItem(storageKey + '.template') || '',
                 provideInfo: sessionStorage.getItem(storageKey + '.context') !== 'off',
                 form: null,
                 busy: !!id, progress: id ? 'restoring' : '', chatError: '',
             };
+            if (id) await this.loadSession(id, true);
+        },
+        async loadSession(id, restoring = false) {
             const chat = this.conversation;
-            if (!id) return;
+            if (!chat) return false;
+            if (id === chat.sessionId) return true;
+            if (!restoring) {
+                if (chat.busy || chat.historyChange) return false;
+                if ((chat.draft || chat.form || (!chat.sessionId && chat.templateId)) &&
+                    !window.confirm('Switch chats and discard the unsent input in this chat?')) return false;
+            }
+            chat.busy = true;
+            chat.progress = 'restoring';
+            chat.chatError = '';
             try {
                 const history = await window.requestAgents('/interact/' + encodeURIComponent(id));
-                if (chat !== this.conversation) return;
+                if (chat !== this.conversation) return false;
+                if (!restoring) chat.draft = '';
+                chat.form = null;
                 chat.sessionId = id;
                 this.applyHistory(chat, history);
+                sessionStorage.setItem(chat.storageKey, id);
+                return true;
             } catch (error) {
-                if (chat !== this.conversation) return;
-                if (error.status === 404) sessionStorage.removeItem(storageKey);
+                if (chat !== this.conversation) return false;
+                if (restoring && error.status === 404) sessionStorage.removeItem(chat.storageKey);
                 chat.chatError = error.message;
+                return false;
             } finally {
                 chat.busy = false;
                 chat.progress = '';
@@ -227,6 +244,7 @@ document.addEventListener('alpine:init', () => {
         },
         applyHistory(chat, history) {
             chat.revision = history.revision;
+            chat.title = history.title || '';
             chat.templateId = history.template_id || '';
             chat.messages = history.messages;
             const latest = chat.messages.at(-1);
@@ -278,7 +296,7 @@ document.addEventListener('alpine:init', () => {
             chat.messages = [];
             chat.historyChange = chat.revision = null;
             chat.form = null;
-            chat.sessionId = chat.draft = chat.templateId = chat.chatError = '';
+            chat.sessionId = chat.title = chat.draft = chat.templateId = chat.chatError = '';
             sessionStorage.removeItem(chat.storageKey);
         },
         setContext(checked) {
@@ -457,6 +475,66 @@ window.agentInteract = function() {
     return {
         get chat() {
             return this.$store.agentChat.conversation;
+        },
+        sessions: [],
+        sessionsLoading: false,
+        sessionError: '',
+        nameDraft: '',
+        get sessionLabel() {
+            return this.chat.title || this.chat.messages[0]?.content.slice(0, 80) || 'New chat';
+        },
+        async showSessions() {
+            const chat = this.chat;
+            this.$refs.sessionPicker.showModal();
+            if (this.sessionsLoading) return;
+            this.sessionError = '';
+            this.sessions = [];
+            this.sessionsLoading = true;
+            try {
+                const data = await window.requestAgents('/interact/sessions');
+                if (chat === this.chat) this.sessions = data.sessions;
+            } catch (error) {
+                if (chat === this.chat) this.sessionError = error.message;
+            } finally {
+                this.sessionsLoading = false;
+            }
+        },
+        async chooseSession(id, floating) {
+            const chat = this.chat;
+            if (id && !await this.$store.agentChat.loadSession(id)) {
+                if (chat === this.chat) this.sessionError = chat.chatError;
+                return;
+            }
+            if (!chat || chat !== this.chat) return;
+            this.$refs.sessionPicker.close();
+            if (floating) {
+                const detail = {completion: null};
+                window.dispatchEvent(new CustomEvent('agent-open-chat-window', {detail}));
+                if (!await detail.completion && chat === this.chat) chat.chatError = 'The floating chat is unavailable.';
+            }
+        },
+        editSessionName() {
+            this.nameDraft = this.sessionLabel;
+            this.sessionError = '';
+            this.$refs.renameDialog.showModal();
+            this.$refs.sessionName.select();
+        },
+        async saveSessionName() {
+            const chat = this.chat;
+            const title = this.nameDraft.trim();
+            if (!chat?.sessionId || chat.busy || !title || title.length > 80) return;
+            chat.busy = true;
+            this.sessionError = '';
+            try {
+                await window.requestAgents('/interact/' + encodeURIComponent(chat.sessionId) + '/title', 'PUT', {title});
+                if (chat !== this.chat) return;
+                chat.title = title;
+                this.$refs.renameDialog.close();
+            } catch (error) {
+                if (chat === this.chat) this.sessionError = error.message;
+            } finally {
+                chat.busy = false;
+            }
         },
         resetChat() {
             this.$store.agentChat.resetChat();

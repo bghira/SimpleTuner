@@ -7,7 +7,7 @@ window.agentLauncher = function () {
         scope: null,
         launcherStateLoaded: false,
         launcherStateError: '',
-        handoffWindow: false,
+        explicitWindow: false,
         setupHandoff: null,
         get pendingHandoff() {
             return this.$store.agentChat.pendingWizardHandoff;
@@ -101,9 +101,9 @@ window.agentLauncher = function () {
                 if (Number.isFinite(saved.frame?.[name])) this.requestedFrame[name] = saved.frame[name];
             }
             if (saved.opened !== true || this.pendingHandoff) return;
-            const wizardWindow = saved.handoffWindow === true;
-            if (this.backendReady && (wizardWindow || (this.visible && this.destination === 'floating'))) {
-                this.handoffWindow = wizardWindow;
+            const explicit = (saved.explicitWindow ?? saved.handoffWindow) === true;
+            if (this.backendReady && (explicit || (this.visible && this.destination === 'floating'))) {
+                this.explicitWindow = explicit;
                 this.openWindow(false);
             } else {
                 this.saveLayout();
@@ -114,7 +114,7 @@ window.agentLauncher = function () {
             if (!this.launcherStateLoaded || !this.scope || this.scope !== this.$store.agentChat.storageKey) return;
             const {x, y, width, height} = this.requestedFrame;
             sessionStorage.setItem(this.scope + '.launcher', JSON.stringify({
-                opened: this.opened, docked: this.docked, handoffWindow: this.handoffWindow,
+                opened: this.opened, docked: this.docked, explicitWindow: this.explicitWindow,
                 frame: {x, y, width, height},
             }));
         },
@@ -142,7 +142,7 @@ window.agentLauncher = function () {
             if (!this.allowed || this.scope !== this.$store.agentChat.storageKey) return;
             if (!this.launcherStateLoaded) {
                 if (this.launcherStateError) {
-                    this.handoffWindow = true;
+                    this.explicitWindow = true;
                     this.openWindow();
                 }
                 return;
@@ -154,13 +154,13 @@ window.agentLauncher = function () {
                 }
                 return;
             }
-            this.handoffWindow = true;
+            this.explicitWindow = true;
             if (!this.opened) this.openWindow();
             else if (!this.launcherChatLoaded && !this.launcherChatLoading) this.loadChat();
         },
 
         finishWizardHandoff(startNew = false) {
-            if (!this.opened || !this.handoffWindow || !this.backendReady ||
+            if (!this.opened || !this.explicitWindow || !this.backendReady ||
                 !this.launcherChatLoaded || this.launcherChatLoading || this.launcherChatError) return;
             if (this.$store.agentChat.sendWizardHandoff(startNew)) this.$nextTick(() => this.focusChat(true));
         },
@@ -180,7 +180,7 @@ window.agentLauncher = function () {
             this.destination = state.destination;
             this.backendReady = state.backend_ready === true;
             if (initial) this.restoreLayout();
-            if (((!this.visible && !this.handoffWindow) || !this.backendReady) && this.opened) this.hideWindow(false);
+            if (((!this.visible && !this.explicitWindow) || !this.backendReady) && this.opened) this.hideWindow(false);
             this.scheduleMeasure();
             if (this.pendingHandoff) this.routeWizardHandoff();
         },
@@ -214,6 +214,17 @@ window.agentLauncher = function () {
             await this.openWindow();
         },
 
+        async openFromInteract() {
+            const scope = this.scope;
+            if (!scope || scope !== this.$store.agentChat.storageKey || this.pendingHandoff) return false;
+            if (!this.launcherStateLoaded) await this.loadLauncherState();
+            if (!this.backendReady || scope !== this.scope || scope !== this.$store.agentChat.storageKey) return false;
+            this.explicitWindow = true;
+            if (this.opened) this.focusChat(true);
+            else await this.openWindow();
+            return true;
+        },
+
         async openWindow(focus = true) {
             if (this.opened) return;
             this.opened = true;
@@ -238,12 +249,12 @@ window.agentLauncher = function () {
         },
 
         closeWindow() {
-            if (this.handoffWindow) this.$store.agentChat.cancelWizardHandoff();
+            if (this.explicitWindow) this.$store.agentChat.cancelWizardHandoff();
             this.hideWindow();
         },
 
         hideWindow(restoreFocus = true) {
-            this.handoffWindow = false;
+            this.explicitWindow = false;
             this.opened = false;
             this.gesture = null;
             this.saveLayout();

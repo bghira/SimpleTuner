@@ -11041,6 +11041,102 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
 
         self.for_each_browser("live_agent_progress", scenario)
 
+    def test_recent_chats_open_in_overlay_switch_and_rename(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences(visible=False, destination="interact")
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=5).raise_for_status())
+        script = self.state_dir / "picker_fixture.py"
+        script.write_text("import json,sys\nprint(json.dumps({'reply':'Ready','action':None}))\n")
+        requests.put(
+            f"{api}/config",
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(script))} {{template}}",
+            },
+            timeout=5,
+        ).raise_for_status()
+        ids = []
+        for name in ("Image dataset", "Video dataset"):
+            resp = requests.post(f"{api}/interact", json={"message": name}, timeout=10)
+            resp.raise_for_status()
+            ids.append(resp.json()["session_id"])
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+
+            def visible(selector):
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, selector)))
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+                element.click()
+
+            def button(root, text):
+                return root.find_element(By.XPATH, f".//button[normalize-space()='{text}']")
+
+            def messages(surface):
+                return (By.CSS_SELECTOR, f"[data-agent-chat='{surface}'] .agents-chat-history")
+
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            full = visible("[data-agent-chat='interact']")
+            click(button(full, "Chats"))
+            dialog = visible("[data-agent-chat='interact'] dialog[open]")
+            click(
+                wait.until(
+                    lambda _: dialog.find_element(By.CSS_SELECTOR, "[aria-label='Open in floating chat: Image dataset']")
+                )
+            )
+            overlay = visible("[data-agent-chat='launcher']")
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Image dataset"))
+            click(overlay.find_element(By.CSS_SELECTOR, "[aria-label='Rename current chat']"))
+            name = visible("#agent-launcher-chat-name")
+            name.clear()
+            name.send_keys("Dataset repair")
+            click(button(overlay, "Save name"))
+            wait.until(lambda _: full.find_element(By.CLASS_NAME, "agents-session-title").text == "Dataset repair")
+            draft = overlay.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]")
+            draft.send_keys("unsent notes")
+            click(button(overlay, "Chats"))
+            dialog = visible("[data-agent-chat='launcher'] dialog[open]")
+            previous = wait.until(lambda _: dialog.find_element(By.XPATH, ".//button[span[text()='Video dataset']]"))
+            click(previous)
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertEqual(draft.get_attribute("value"), "unsent notes")
+            click(previous)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Video dataset"))
+            self.assertEqual(draft.get_attribute("value"), "")
+            driver.refresh()
+            overlay = visible("[data-agent-chat='launcher']")
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Video dataset"))
+            click(button(overlay, "Chats"))
+            dialog = visible("[data-agent-chat='launcher'] dialog[open]")
+            click(wait.until(lambda _: dialog.find_element(By.XPATH, ".//button[span[text()='Dataset repair']]")))
+            wait.until(EC.text_to_be_present_in_element(messages("launcher"), "Image dataset"))
+            self.assertEqual(driver.execute_script("return Alpine.store('agentChat').conversation.sessionId"), ids[0])
+            self.assertEqual(len(overlay.find_elements(By.CLASS_NAME, "agents-chat-message")), 2)
+
+            click(driver.find_element(By.ID, "agent-launcher-close"))
+            click(driver.find_element(By.CSS_SELECTOR, "[aria-label='Open current chat in floating window']"))
+            overlay = visible("[data-agent-chat='launcher']")
+            overlay.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").send_keys("Continue this repair")
+            click(overlay.find_element(By.CSS_SELECTOR, "button[type='submit']"))
+            wait.until(lambda _: len(overlay.find_elements(By.CLASS_NAME, "agents-chat-message")) == 4)
+            self.assertEqual(len(requests.get(f"{api}/interact/{ids[1]}", timeout=5).json()["messages"]), 2)
+
+        self.for_each_browser("recent_agent_chats", scenario)
+
     def test_edit_and_rewind_chat_context_across_views(self):
         import shlex
         import sys

@@ -279,3 +279,26 @@ test('restores the draft and first-turn template only in the originating account
     expect(sessionStorage.getItem(store.storageKey + '.draft')).toBeNull();
     expect(sessionStorage.getItem(store.storageKey + '.template')).toBeNull();
 });
+
+test('an unavailable selection leaves the active session and its draft intact', async () => {
+    const chat = store.conversation;
+    chat.sessionId = 'original';
+    sessionStorage.setItem(chat.storageKey, 'original');
+    jest.spyOn(window, 'confirm').mockReturnValueOnce(true);
+    fetch.mockResolvedValueOnce({ok: false, status: 404, json: async () => ({detail: 'Conversation not found'})});
+    expect(await store.loadSession('expired')).toBe(false);
+    expect(chat.chatError).toBe('Conversation not found');
+    expect(chat.draft).toBe('How should I train?');
+    expect(sessionStorage.getItem(chat.storageKey)).toBe('original');
+    expect(chat.busy).toBe(false);
+    window.confirm.mockRestore();
+});
+
+test('a running turn cannot be switched to another session', async () => {
+    const chat = store.conversation;
+    chat.sessionId = 'current';
+    chat.busy = true;
+    expect(await store.loadSession('different')).toBe(false);
+    expect(await store.loadSession('current')).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+});

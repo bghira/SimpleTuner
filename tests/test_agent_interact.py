@@ -57,6 +57,36 @@ class AgentInteractTest(unittest.TestCase):
             AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{cli}" "{{template}}"')
         )
 
+    def test_list_and_rename_retained_sessions_are_owner_scoped(self):
+        def create(owner, label):
+            sid, lease, *_ = self.chats.start(owner, None, None, None)
+            self.chats.finish(sid, lease, [{"role": "user", "content": label}, {"role": "assistant", "content": "Reply"}])
+            return sid
+
+        first = create(1, "First")
+        second = create(1, "Second")
+        other = create(2, "Private")
+        expired = create(1, "Expired")
+        with self.chats.transaction() as db:
+            db.execute("UPDATE agent_conversations SET touched=0 WHERE id=?", (expired,))
+            # Exercise the migration against the previous schema with populated rows.
+            db.execute("ALTER TABLE agent_conversations DROP COLUMN title")
+        self.chats._init_schema()
+        sessions = self.client.get(self.url + "/sessions")
+        self.assertEqual(sessions.headers["Cache-Control"], "no-store")
+        self.assertEqual(
+            [(r["id"], r["title"]) for r in sessions.json()["sessions"]], [(second, "Second"), (first, "First")]
+        )
+        for sid in (other, expired):
+            self.assertEqual(self.client.put(f"{self.url}/{sid}/title", json={"title": "Private"}).status_code, 404)
+        for title in (" ", "x" * 81):
+            self.assertEqual(self.client.put(f"{self.url}/{first}/title", json={"title": title}).status_code, 422)
+        before = self.chats.history(first, 1)
+        self.assertEqual(self.client.put(f"{self.url}/{first}/title", json={"title": "  Debug dataset  "}).status_code, 204)
+        self.assertEqual(self.client.get(f"{self.url}/{first}").json(), {**before, "title": "Debug dataset"})
+        self.chats._init_schema()
+        self.assertEqual(self.client.get(self.url + "/sessions").json()["sessions"][1]["title"], "Debug dataset")
+
     def test_real_cli_multiturn_template_roles_and_owner_scope(self):
         self.configure(
             """import json, os, sys

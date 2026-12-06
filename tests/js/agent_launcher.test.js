@@ -30,7 +30,7 @@ test.each([
     window.requestAgents.mockResolvedValue({backend: 'codex', templates: []});
     launcher.applyState({...preferences, backend_ready: true});
     expect(launcher.opened).toBe(true);
-    expect(launcher.handoffWindow).toBe(true);
+    expect(launcher.explicitWindow).toBe(true);
     expect(launcher.viewInAgents).not.toHaveBeenCalled();
     launcher.finishWizardHandoff();
     expect(chat.sendWizardHandoff).not.toHaveBeenCalled();

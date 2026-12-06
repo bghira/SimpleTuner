@@ -252,6 +252,25 @@ def interact_metadata(response: Response, store: AgentStore = Depends(store_for_
     }
 
 
+@router.get("/interact/sessions")
+def interact_sessions(response: Response, auth=Depends(agent_admin), chat=Depends(interact_store)):
+    response.headers["Cache-Control"] = "no-store"
+    return {"sessions": chat.sessions(auth.user.id)}
+
+
+class SessionTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=80)
+
+
+@router.put("/interact/{session_id}/title", status_code=204)
+def rename_interact_session(session_id: str, payload: SessionTitle, auth=Depends(agent_admin), chat=Depends(interact_store)):
+    try:
+        chat.rename(session_id, auth.user.id, payload.title)
+    except InteractError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
 @router.get("/interact/{session_id}")
 def interact_history(session_id: str, response: Response, auth=Depends(agent_admin), chat=Depends(interact_store)):
     response.headers["Cache-Control"] = "no-store"

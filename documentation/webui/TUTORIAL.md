@@ -390,6 +390,8 @@ In Agents configuration, enter the model ID your CLI accepts or leave it blank t
 
 Use the round robot button (**Chat with agent**) above the Training Events dock to chat while working on another page. Before setup, it opens Agents configuration. After setup, it opens a floating chat by default. Drag the header to move it, resize the window, or use the dock button to place it along the right edge of the content area. **View in Interact interface** opens the same conversation in the full Agents page. In Easy Mode, use **Hide chat button** or **Show chat button**. In **Advanced settings**, you can also set the button to open Interact directly. Refreshing the same browser tab restores the open or closed chat window, its docked or floating position and size, and the active conversation. An unsent draft and its selected template are also kept for that account in the tab.
 
+Choose **Chats** in Interact or in the floating window to reopen a recent conversation. In the Interact list, the pop-out icon beside a chat opens it directly in the floating window. Select the pencil beside the current chat name to rename it in both views. The list shows your account’s retained conversations from the past 24 hours.
+
 Use the pencil beside a message to edit its text and keep the later conversation. To discard a detour, select **Rewind to this message** and confirm. The next turn uses the saved history. Rewinding affects the chat only. Files and other actions already completed by the agent stay as they are.
 
 For Ollama, choose an available model from the server list. After enabling agents, **Manage automatic runs** lets you turn on the built-in repair rule and choose how many failures trigger each repair. **Templates** contains custom events and prompts.

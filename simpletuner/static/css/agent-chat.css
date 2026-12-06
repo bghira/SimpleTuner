@@ -1,6 +1,40 @@
 #agents-tab-content .agents-chat {
     max-width: 62rem;
 }
+.agents-chat-heading {
+    flex: 1 1 8rem;
+    min-width: 0;
+}
+.agents-session-title, .agents-session-choice {
+    border: 0;
+    color: var(--text-primary);
+    background: transparent;
+    text-align: start;
+}
+.agents-session-title {
+    max-width: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: .4rem;
+    font-size: .85rem;
+    padding: 0;
+}
+.agents-session-title span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.agents-session-choice {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    padding: .45rem;
+    overflow-wrap: anywhere;
+    border-radius: .25rem;
+}
+.agents-session-choice:hover, .agents-session-choice:focus-visible {
+    background: var(--card-bg-hover);
+}
 .agents-chat-history-frame {
     position: relative;
     display: grid;
