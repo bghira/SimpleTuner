@@ -371,7 +371,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 ## エージェント { #notification-agents }
 
-サーバー管理者として **Administration → Agents** を開きます。**Easy Mode** で **Set up an agent** を押し、コーディングツールを選んでサーバーが検出できることを確認します。SimpleTuner を実行するアカウントでツールにログインしてください。確認画面には自動実行されるテンプレートが表示されます。新規インストールでは **Enable agents** で手動実行のみが有効になります。**Run for a job** で最近のジョブを選択し、**Manage automatic runs** でトリガーを設定できます。**Advanced settings** を開くと、カスタムプログラムや指示ディレクトリを含むすべての設定を編集できます。ブラウザーは選択した表示モードを記憶します。
+サーバー管理者として **Administration → Agents** を開きます。**Easy Mode** で **Set up an agent** を押し、コーディングツールを選んでサーバーが検出できることを確認します。SimpleTuner を実行するアカウントでツールにログインしてください。確認画面には自動実行されるテンプレートが表示されます。新規インストールでは **Enable agents** で手動実行のみが有効になります。**Run for a job** で学習環境を選択し、**Manage automatic runs** でトリガーを設定できます。**Advanced settings** を開くと、カスタムプログラムや指示ディレクトリを含むすべての設定を編集できます。ブラウザーは選択した表示モードを記憶します。
 
 Ollama を使う場合は、サーバー上の利用可能なモデルを一覧から選びます。エージェントを有効にした後、**Manage automatic runs** で組み込みの修復ルールを有効にし、修復を開始するまでの失敗回数を指定します。独自のイベントやプロンプトは **Templates** で編集できます。
 
@@ -379,7 +379,7 @@ Codex、Claude、Gemini、OpenCode は、それぞれのツール設定や承認
 
 **Instruction directories** にはサーバー上の既存のディレクトリを `instructions:team-instructions` のようにコロンで区切って入力します。実行時には各ディレクトリの直下とワークスペースのルートにある `AGENTS.md` と `CLAUDE.md` がリストされます。**Installation and workspace** でパッケージの場所と開始ディレクトリを確認できます。ソースから直接実行する場合や編集可能インストールではチェックアウトから、パッケージインストールではそのパッケージディレクトリから起動します。コード修正やプルリクエストには、インストールと一致するソースチェックアウトを使ってください。**Trusted frontend URL** を空欄にするとローカルサーバーを使用します。指定する場合は、信頼できる HTTPS オリジンまたはローカル HTTP オリジンを入力します。
 
-**Templates** で診断のみを行うプロンプトを作り、既存の学習ジョブ ID を指定して **Run manually** を試します。手動実行にはイベントのしきい値は適用されませんが、実行の全体設定は有効である必要があります。プロンプト変数は `{job_id}`、`{config_name}`、`{provider}`、`{status}`、`{worker_ids}`、`{event}`、`{run_id}`、`{api_url}`、`{install_kind}`、`{install_version}`、`{install_revision}`、`{package_path}`、`{workspace}`、`{instruction_files}` です。
+**Templates** で診断用のプロンプトと説明を入力し、**Built-in** または **Custom** を選びます。**Run manually** で学習環境を名前で選び、実行履歴が複数ある場合は対象の実行を選びます。開始前に **Template contents** を開くと、説明とプロンプトを確認できます。手動実行にはイベントのしきい値は適用されませんが、実行の全体設定は有効である必要があります。プロンプト変数は `{job_id}`、`{config_name}`、`{provider}`、`{status}`、`{worker_ids}`、`{event}`、`{run_id}`、`{api_url}`、`{install_kind}`、`{install_version}`、`{install_revision}`、`{package_path}`、`{workspace}`、`{instruction_files}` です。
 
 > {instruction_files} を読み、{api_url} でジョブ {job_id} のログを確認してください。失敗を要約し、テストを提案してください。編集、公開、再起動、ジョブの再実行は行わないでください。
 

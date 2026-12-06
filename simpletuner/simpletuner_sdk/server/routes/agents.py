@@ -31,6 +31,7 @@ async def agent_admin(request: Request):
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).netloc != request.url.netloc:
         raise HTTPException(403, "Cross-origin agent administration is unavailable")
+    return auth
 
 
 router = APIRouter(prefix="/api/agents", tags=["agents"], dependencies=[Depends(agent_admin)])
@@ -75,15 +76,19 @@ def templates(store: AgentStore = Depends(store_for_request)):
     return {"templates": store.templates()}
 
 
+class TemplateRequest(AgentTemplate):
+    builtin: bool | None = Field(default=None, exclude=True)
+
+
 @router.post("/templates", status_code=201)
-def create_template(payload: AgentTemplate, store: AgentStore = Depends(store_for_request)):
-    return store.save_template(payload)
+def create_template(payload: TemplateRequest, store: AgentStore = Depends(store_for_request)):
+    return store.save_template(payload, builtin=payload.builtin)
 
 
 @router.put("/templates/{template_id}")
-def update_template(template_id: str, payload: AgentTemplate, store: AgentStore = Depends(store_for_request)):
+def update_template(template_id: str, payload: TemplateRequest, store: AgentStore = Depends(store_for_request)):
     try:
-        return store.save_template(payload, template_id)
+        return store.save_template(payload, template_id, builtin=payload.builtin)
     except KeyError as exc:
         raise HTTPException(404, exc.args[0]) from exc
 
@@ -105,6 +110,12 @@ def delete_template(template_id: str, store: AgentStore = Depends(store_for_requ
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"success": True}
+
+
+@router.get("/training-jobs")
+def training_jobs(environment: str, auth=Depends(agent_admin), store: AgentStore = Depends(store_for_request)):
+    owner = None if auth.has_permission("job.view.all") else auth.user.id
+    return {"jobs": store.training_jobs(environment, owner)}
 
 
 @router.get("/runs")

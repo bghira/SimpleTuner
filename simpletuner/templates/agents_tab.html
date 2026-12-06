@@ -40,7 +40,7 @@
                         <p><strong x-text="backends[savedConfig.backend]"></strong> is enabled.
                            <span x-text="automaticTemplates.length ? 'Automatic runs are enabled for ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'Runs start only when you request one.'"></span></p>
                         <div class="d-flex flex-wrap gap-2 justify-content-center mb-3">
-                            <button type="button" class="btn btn-primary" @click="prepareRun(templates.find(t => t.builtin)?.id || '')">Run for a job</button>
+                            <button type="button" class="btn btn-primary" @click="prepareRun(templates.find(t => t.id === 'job-repair')?.id || '')">Run for a job</button>
                             <button type="button" class="btn btn-outline-secondary" x-ref="manageRuns" @click="manageAutomaticRuns()">Manage automatic runs</button>
                             <button type="button" class="btn btn-outline-secondary"
                                     @click="saveConfig({ ...savedConfig, enabled: false })">Turn agents off</button>
@@ -217,7 +217,7 @@
                         <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                             <div class="text-break">
                                 <strong x-text="template.name"></strong>
-                                <span x-show="template.builtin" class="badge bg-secondary">Built in</span>
+                                <span class="badge bg-secondary" x-text="template.builtin ? 'Built-in' : 'Custom'"></span>
                                 <span class="badge" :class="template.enabled ? 'bg-success' : 'bg-secondary'"
                                       x-text="template.enabled ? 'Triggers on' : 'Triggers off'"></span>
                                 <div class="small text-muted" x-text="template.events.join(', ') || 'No event triggers'"></div>
@@ -245,6 +245,18 @@
                             <div class="mb-3">
                                 <label for="agents-template-name" class="form-label">Name</label>
                                 <input id="agents-template-name" x-ref="templateName" class="form-control" x-model.trim="editor.name" required>
+                            </div>
+                            <div class="mb-3">
+                                <label for="agents-template-type" class="form-label">Template type</label>
+                                <select id="agents-template-type" class="form-select" x-model.boolean="editor.builtin">
+                                    <option value="false">Custom</option>
+                                    <option value="true">Built-in</option>
+                                </select>
+                            </div>
+                            <div class="mb-3">
+                                <label for="agents-template-description" class="form-label">Description</label>
+                                <textarea id="agents-template-description" class="form-control" rows="2" maxlength="2000"
+                                          x-model.trim="editor.description"></textarea>
                             </div>
                             <div class="mb-3">
                                 <label for="agents-template-prompt" class="form-label">Prompt</label>
@@ -302,25 +314,35 @@
                                 </template>
                             </select>
                         </div>
-                        <template x-if="templates.find(t => t.id === runForm.template_id)?.builtin">
+                        <template x-if="runTemplate">
                             <details class="mb-3">
-                                <summary>What the repair agent can do</summary>
-                                <p class="form-text">The built-in instructions ask the agent to edit code, open a pull request, and retry eligible worker jobs.</p>
-                                <pre class="text-reset" x-text="templates.find(t => t.id === runForm.template_id).prompt"></pre>
+                                <summary>Template contents</summary>
+                                <p class="form-text" x-show="runTemplate.description" x-text="runTemplate.description"></p>
+                                <pre class="text-reset" x-text="runTemplate.prompt"></pre>
                             </details>
                         </template>
                         <div class="mb-3">
                             <label for="agents-run-job" class="form-label">Training job</label>
-                            <input id="agents-run-job" x-ref="runJob" class="form-control" x-model.trim="runForm.job_id" required
-                                   list="agents-recent-jobs" autocomplete="off" aria-describedby="agents-job-help">
-                            <datalist id="agents-recent-jobs">
-                                <template x-for="job in recentJobs" :key="job.job_id">
-                                    <option :value="job.job_id" :label="[job.config_name, job.status].filter(Boolean).join(' · ')"></option>
+                            <select id="agents-run-job" x-ref="runJob" class="form-select" :value="runEnvironment"
+                                    @change="selectEnvironment($event.target.value)" aria-describedby="agents-job-help">
+                                <option value="" x-text="!runEnvironment && runForm.job_id ? 'Previous job · ' + runForm.job_id : 'Choose an environment'"></option>
+                                <template x-for="name in runEnvironments" :key="name">
+                                    <option :value="name" :selected="name === runEnvironment" x-text="name"></option>
                                 </template>
-                            </datalist>
-                            <div id="agents-job-help" class="form-text" x-text="jobsMessage || 'Choose a recent job by name, or enter its job ID.'"></div>
+                            </select>
+                            <div id="agents-job-help" role="status" class="form-text" x-text="jobsMessage || (trainingJobs.length === 1 ? trainingJobs[0].status + ' · ' + trainingJobs[0].job_id : '')"></div>
                         </div>
-                        <button type="submit" class="btn btn-primary" :disabled="!savedConfig.enabled || !templates.length">Run agent</button>
+                        <div class="mb-3" x-show="trainingJobs.length > 1 || (trainingJobs.length && !runForm.job_id)">
+                            <label for="agents-run-attempt" class="form-label">Training run</label>
+                            <select id="agents-run-attempt" class="form-select" x-model="runForm.job_id">
+                                <option value="" x-show="!runForm.job_id">Choose a run</option>
+                                <template x-for="job in trainingJobs" :key="job.job_id">
+                                    <option :value="job.job_id" :selected="runForm.job_id === job.job_id"
+                                            x-text="[new Date(job.created_at).toLocaleString(), job.status, job.job_id].join(' · ')"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <button type="submit" class="btn btn-primary" :disabled="!savedConfig.enabled || !runTemplate || !runForm.job_id">Run agent</button>
                     </fieldset>
                 </form>
             </div>
@@ -352,7 +374,7 @@
                                     <h6 id="agents-selected-run" class="mb-0" x-text="selectedRun.template_name"></h6>
                                     <button type="button" class="btn btn-sm btn-outline-primary"
                                             x-show="templates.some(template => template.id === selectedRun.template_id)"
-                                            @click="prepareRun(selectedRun.template_id, selectedRun.job_id)" :disabled="!!pending">Use for another run</button>
+                                            @click="prepareRun(selectedRun.template_id, selectedRun)" :disabled="!!pending">Use for another run</button>
                                 </div>
                                 <dl>
                                     <dt>Outcome</dt><dd class="text-capitalize" x-text="selectedRun.status"></dd>

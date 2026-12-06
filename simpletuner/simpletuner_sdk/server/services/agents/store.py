@@ -42,8 +42,14 @@ class AgentStore(BaseSQLiteStore):
                 CREATE INDEX IF NOT EXISTS agent_run_status ON agent_runs(status,created_at);
             """
             )
-            db.execute("INSERT OR IGNORE INTO agent_config VALUES(1,?)", (AgentConfig().model_dump_json(),))
-            db.execute("INSERT OR IGNORE INTO agent_templates VALUES('job-repair',1,?)", (REPAIR.model_dump_json(),))
+            if db.execute("INSERT OR IGNORE INTO agent_config VALUES(1,?)", (AgentConfig().model_dump_json(),)).rowcount:
+                db.execute("INSERT INTO agent_templates VALUES('job-repair',1,?)", (REPAIR.model_dump_json(),))
+            db.execute(
+                """UPDATE agent_templates SET data = json_set(data, '$.description',
+                       CASE WHEN id = 'job-repair' AND json_extract(data, '$.prompt') = ? THEN ? ELSE '' END)
+                   WHERE json_type(data, '$.description') IS NULL""",
+                (REPAIR.prompt, REPAIR.description),
+            )
             cases = " ".join(f"WHEN '{status}' THEN '{event}'" for status, event in STATUS_EVENTS.items())
             state_event = f"(CASE NEW.status {cases} END)"
             for name, operation, event in (
@@ -88,24 +94,30 @@ class AgentStore(BaseSQLiteStore):
                 for r in db.execute("SELECT * FROM agent_templates ORDER BY builtin DESC, json_extract(data,'$.name')")
             ]
 
-    def save_template(self, template, template_id=None):
+    def save_template(self, template, template_id=None, *, builtin=None):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             if template_id is None:
                 template_id = uuid4().hex
-                builtin = False
-                db.execute("INSERT INTO agent_templates VALUES(?,0,?)", (template_id, template.model_dump_json()))
+                builtin = bool(builtin)
+                db.execute("INSERT INTO agent_templates VALUES(?,?,?)", (template_id, builtin, template.model_dump_json()))
             else:
                 row = db.execute("SELECT data,builtin FROM agent_templates WHERE id=?", (template_id,)).fetchone()
                 if row is None:
                     raise KeyError("Template no longer exists")
-                builtin = bool(row["builtin"])
+                if builtin is None:
+                    builtin = bool(row["builtin"])
                 previous = AgentTemplate.model_validate_json(row["data"])
                 if isinstance(template, FailureTrigger):
                     if previous.events != ["job.failed"]:
                         raise ValueError("This template uses custom events. Edit its triggers in Templates.")
                     template = previous.model_copy(update=template.model_dump())
-                db.execute("UPDATE agent_templates SET data=? WHERE id=?", (template.model_dump_json(), template_id))
+                elif "description" not in template.model_fields_set:
+                    template = template.model_copy(update={"description": previous.description})
+                db.execute(
+                    "UPDATE agent_templates SET data=?, builtin=? WHERE id=?",
+                    (template.model_dump_json(), builtin, template_id),
+                )
                 if (
                     previous.enabled != template.enabled
                     or previous.threshold != template.threshold
@@ -136,6 +148,18 @@ class AgentStore(BaseSQLiteStore):
             (run_id, template_id, job_id, event, template),
         )
         return run_id
+
+    def training_jobs(self, environment, user_id):
+        with self.transaction() as db:
+            rows = db.execute(
+                """SELECT job_id, status, created_at FROM jobs
+                   WHERE config_name = ? AND (? IS NULL OR user_id = ?)
+                     AND COALESCE(provider, '') != 'captionflow'
+                     AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
+                   ORDER BY created_at DESC, rowid DESC""",
+                (environment, user_id, user_id),
+            )
+            return [dict(row) for row in rows]
 
     def manual(self, template_id, job_id):
         with self.transaction() as db:
@@ -204,7 +228,12 @@ class AgentStore(BaseSQLiteStore):
 
     def run(self, run_id):
         with self.transaction() as db:
-            row = db.execute(f"SELECT {RUN_SUMMARY},output FROM agent_runs WHERE id=?", (run_id,)).fetchone()
+            row = db.execute(
+                f"""SELECT {RUN_SUMMARY},output,
+                    (SELECT config_name FROM jobs WHERE jobs.job_id=agent_runs.job_id) AS config_name
+                    FROM agent_runs WHERE id=?""",
+                (run_id,),
+            ).fetchone()
             if not row:
                 raise KeyError("Agent run does not exist")
             return dict(row, retry_job_id=self._retry_id(db, run_id, row["job_id"]))

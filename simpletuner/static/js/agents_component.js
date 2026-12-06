@@ -43,7 +43,9 @@ window.agentsComponent = function() {
             gemini: 'https://geminicli.com/docs/get-started/installation/',
             opencode: 'https://opencode.ai/docs/',
         },
-        recentJobs: [],
+        runEnvironment: '',
+        trainingJobs: [],
+        jobRequest: 0,
         jobsMessage: '',
         config: {
             enabled: false, backend: 'codex', model: '', instruction_dirs: '',
@@ -75,21 +77,40 @@ window.agentsComponent = function() {
             }
             await this.loadHeroCTAState();
             await this.loadAgents();
-            this.$watch('agentSection', section => {
-                if (section === 'runs') this.loadRecentJobs();
-            });
-            if (this.agentSection === 'runs') await this.loadRecentJobs();
         },
 
-        async loadRecentJobs() {
+        get runEnvironments() {
+            const names = new Set(this.$store.trainer.environments.map(env => env.name));
+            if (this.runEnvironment) names.add(this.runEnvironment);
+            return [...names];
+        },
+
+        get runTemplate() {
+            return this.templates.find(template => template.id === this.runForm.template_id);
+        },
+
+        async selectEnvironment(environment, previousRun = null) {
+            const request = ++this.jobRequest;
+            this.runEnvironment = environment;
+            this.runForm.job_id = '';
+            this.trainingJobs = [];
+            this.jobsMessage = '';
+            if (!environment) {
+                if (previousRun) this.runForm.job_id = previousRun.job_id;
+                return;
+            }
+            this.jobsMessage = 'Loading training runs…';
             try {
-                const response = await fetch('/api/cloud/jobs?limit=30&summary=true');
-                if (!response.ok) throw new Error();
-                this.recentJobs = (await response.json()).jobs;
-                this.jobsMessage = this.recentJobs.length ? '' : 'No recent jobs found. You can also enter a job ID.';
-            } catch {
-                this.recentJobs = [];
-                this.jobsMessage = 'Recent jobs could not be loaded. Enter a job ID to continue.';
+                const { jobs } = await this.request('/training-jobs?' + new URLSearchParams({ environment }));
+                if (request !== this.jobRequest) return;
+                this.trainingJobs = jobs;
+                this.runForm.job_id = previousRun
+                    ? (jobs.find(job => job.job_id === previousRun.job_id)?.job_id || '')
+                    : (jobs[0]?.job_id || '');
+                this.jobsMessage = !jobs.length ? 'This environment has no recorded training runs.' :
+                    (previousRun && !this.runForm.job_id ? 'The previous job is unavailable. Choose a run.' : '');
+            } catch (error) {
+                if (request === this.jobRequest) this.jobsMessage = error.message;
             }
         },
 
@@ -160,7 +181,7 @@ window.agentsComponent = function() {
         },
 
         get repairTemplate() {
-            return this.templates.find(t => t.builtin && t.events.length === 1 && t.events[0] === 'job.failed');
+            return this.templates.find(t => t.id === 'job-repair' && t.events.length === 1 && t.events[0] === 'job.failed');
         },
 
         manageAutomaticRuns() {
@@ -264,7 +285,7 @@ window.agentsComponent = function() {
         editTemplate(template) {
             this.deletingTemplate = null;
             this.editor = template ? { ...template, events: [...template.events] } : {
-                name: '', prompt: '', enabled: false, events: [], threshold: 1,
+                name: '', description: '', builtin: false, prompt: '', enabled: false, events: [], threshold: 1,
             };
             this.error = '';
             this.notice = '';
@@ -273,7 +294,7 @@ window.agentsComponent = function() {
 
         async saveTemplate() {
             await this.work('Saving template…', async () => {
-                const { id, builtin, ...form } = this.editor;
+                const { id, ...form } = this.editor;
                 await this.request(id ? `/templates/${encodeURIComponent(id)}` : '/templates', id ? 'PUT' : 'POST', form);
                 this.editor = null;
                 this.templates = (await this.request('/templates')).templates;
@@ -293,10 +314,11 @@ window.agentsComponent = function() {
             });
         },
 
-        prepareRun(templateId, jobId = '') {
+        prepareRun(templateId, previousRun = null) {
             this.error = '';
             this.notice = '';
-            this.runForm = { template_id: templateId, job_id: jobId };
+            this.runForm.template_id = templateId;
+            this.selectEnvironment(previousRun?.config_name || '', previousRun);
             this.switchAgentSection('runs');
             this.$nextTick(() => this.$refs.runJob.focus());
         },

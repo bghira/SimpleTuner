@@ -9773,7 +9773,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                             events: ['job.failed'], variables: ['job_id'], installed: {codex: true, claude: false},
                         },
                         templates: [{
-                            id: 'repair', name: 'Repair training', prompt: 'Inspect {job_id}',
+                            id: 'job-repair', name: 'Repair training', prompt: 'Inspect {job_id}',
                             builtin: true, enabled: false, events: ['job.failed'], threshold: 2,
                         }],
                         runs: [],
@@ -9799,17 +9799,22 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                 sessionStorage.setItem('agentsTest', JSON.stringify(store));
                                 return Response.json(template);
                             }
-                            if (method === 'POST') store.templates.push({ ...body, id: 'new', builtin: false });
+                            if (method === 'POST') store.templates.push({ ...body, id: 'new' });
                             if (method === 'PUT') {
                                 Object.assign(store.templates.find(template => template.id === id), body);
                             }
                             if (method === 'DELETE') store.templates = store.templates.filter(template => template.id !== id);
                             result = { templates: store.templates };
+                        } else if (resource === 'training-jobs') {
+                            result = {jobs: [
+                                {job_id: 'test-job-2', status: 'completed', created_at: '2026-01-02T00:00:00Z'},
+                                {job_id: 'test-job-1', status: 'failed', created_at: '2026-01-01T00:00:00Z'},
+                            ]};
                         } else if (resource === 'runs') {
                             if (body?.job_id === 'unknown') return Response.json({ detail: 'Training job not found' }, { status: 404 });
                             if (method === 'POST') {
                                 result = {
-                                    ...body, id: 'manual-1', status: 'completed', event: 'manual',
+                                    ...body, config_name: 'default', id: 'manual-1', status: 'completed', event: 'manual',
                                     template_name: store.templates.find(t => t.id === body.template_id).name,
                                     created_at: '2026-01-01T10:00:00Z', output: '<script>literal agent output</script>',
                                     retry_job_id: 'verification-job-2',
@@ -9930,7 +9935,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
         driver.refresh()
         click_button("Run for a job")
-        self.assertEqual(Select(field("agents-run-template")).first_selected_option.get_attribute("value"), "repair")
+        self.assertEqual(Select(field("agents-run-template")).first_selected_option.get_attribute("value"), "job-repair")
         click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
         click_button("Manage automatic runs")
         switch = field("agent-easy-auto-enable")
@@ -9975,6 +9980,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .list-group"), "Triggers off"))
         click_button("New template")
         field("agents-template-name").send_keys("Investigation")
+        Select(field("agents-template-type")).select_by_visible_text("Built-in")
+        field("agents-template-description").send_keys("Investigate this training run.")
         field("agents-template-prompt").send_keys("Inspect job {job_id}")
         click_element(field("agents-template-enabled"))
         click_element(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} input[value='job.failed']"))))
@@ -9990,22 +9997,31 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             )
         )
         self.assertIn("Triggers on", row.text)
+        self.assertIn("Built-in", row.text)
         click_element(row.find_element(By.XPATH, ".//button[text()='Edit']"))
         self.assertEqual(field("agents-template-threshold").get_attribute("value"), "3")
-        click_button("Cancel")
+        self.assertEqual(field("agents-template-description").get_attribute("value"), "Investigate this training run.")
+        Select(field("agents-template-type")).select_by_visible_text("Custom")
+        click_button("Save template")
+        status("Template saved.")
+        wait.until(lambda _: "Custom" in row.text)
         click_element(row.find_element(By.XPATH, ".//button[text()='Run manually']"))
 
-        job = field("agents-run-job")
-        job.send_keys("unknown")
-        click_button("Run agent")
-        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} [role=alert]"), "Training job not found"))
-        job.clear()
-        job.send_keys("test-job-1")
+        contents = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} details summary")))
+        self.assertEqual(contents.text, "Template contents")
+        click_element(contents)
+        self.assertIn("Investigate this training run.", driver.find_element(By.CSS_SELECTOR, root).text)
+        self.assertIn("Inspect job {job_id}", driver.find_element(By.CSS_SELECTOR, root).text)
+        click_element(contents)
+        Select(field("agents-run-job")).select_by_visible_text("default")
+        Select(field("agents-run-attempt")).select_by_value("test-job-1")
         click_button("Run agent")
         status("Agent run submitted.")
         click_button("View run")
         wait.until(
-            EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} pre"), "<script>literal agent output</script>")
+            EC.text_to_be_present_in_element(
+                (By.CSS_SELECTOR, f"{root} section pre"), "<script>literal agent output</script>"
+            )
         )
         detail = driver.find_element(By.CSS_SELECTOR, f"{root} section dl").text
         self.assertIn("Completed", detail)
@@ -10013,7 +10029,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertIn("verification-job-2", detail)
         self.assertFalse(driver.find_elements(By.CSS_SELECTOR, f"{root} pre script"))
         click_button("Use for another run")
-        self.assertEqual(field("agents-run-job").get_attribute("value"), "test-job-1")
+        wait.until(lambda _: field("agents-run-attempt").get_attribute("value") == "test-job-1")
+        self.assertEqual(field("agents-run-job").get_attribute("value"), "default")
 
         driver.execute_cdp_cmd(
             "Emulation.setDeviceMetricsOverride",
@@ -10140,18 +10157,13 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
             open_section("runs")
             Select(field("agents-run-template")).select_by_visible_text("CLI smoke template")
-            wait.until(
-                lambda d: any(
-                    opt.get_attribute("value") == job_id
-                    for opt in d.find_elements(By.CSS_SELECTOR, "#agents-recent-jobs option")
-                )
-            )
-            field("agents-run-job").send_keys(job_id)
+            Select(field("agents-run-job")).select_by_visible_text("default")
+            wait.until(EC.text_to_be_present_in_element((By.ID, "agents-job-help"), job_id))
             click(button("Run agent"))
             notice("Agent run submitted.")
 
             def completed(browser):
-                pre = browser.find_elements(By.CSS_SELECTOR, "#agents-tab-content pre")
+                pre = browser.find_elements(By.CSS_SELECTOR, "#agents-tab-content section pre")
                 if pre and f"Fixture CLI confirmed job {job_id}" in pre[0].text:
                     return True
                 click(button("Refresh"))
@@ -10159,7 +10171,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
             wait.until(completed)
             self.assertIn(
-                f"Fixture CLI confirmed job {job_id}", driver.find_element(By.CSS_SELECTOR, "#agents-tab-content pre").text
+                f"Fixture CLI confirmed job {job_id}",
+                driver.find_element(By.CSS_SELECTOR, "#agents-tab-content section pre").text,
             )
 
         self.for_each_browser("live_notification_agents", scenario)

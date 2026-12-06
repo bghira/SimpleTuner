@@ -135,6 +135,7 @@ class FailureTrigger(BaseModel):
 class AgentTemplate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=128)
+    description: str = Field(default="", max_length=2000)
     prompt: str = Field(min_length=1, max_length=24000)
     enabled: bool = False
     events: list[str] = Field(default_factory=list)
@@ -152,6 +153,7 @@ class AgentTemplate(BaseModel):
 
 REPAIR = AgentTemplate(
     name="Repair a failed training job",
+    description="Investigate a failed training job, prepare a fix, open a pull request, and retry eligible worker jobs.",
     events=["job.failed"],
     threshold=2,
     prompt="""Diagnose the failure of training job {job_id}. Read the repository instructions and inspect

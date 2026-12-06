@@ -44,12 +44,12 @@ class AgentTest(unittest.TestCase):
         self.jobs = JobRepository(db)
         self.store = AgentStore(db)
 
-    def job(self, job_id, status="pending", user_id=1, **metadata):
+    def job(self, job_id, status="pending", user_id=1, config_name="example", **metadata):
         with self.jobs.transaction() as db:
             db.execute(
                 """INSERT INTO jobs(job_id,job_type,provider,status,config_name,created_at,user_id,metadata)
-                       VALUES(?,'local','worker',?,'example','now',?,?)""",
-                (job_id, status, user_id, json.dumps(metadata)),
+                       VALUES(?,'local','worker',?,?,'now',?,?)""",
+                (job_id, status, config_name, user_id, json.dumps(metadata)),
             )
 
     def update(self, job_id, status):
@@ -352,13 +352,64 @@ class AgentTest(unittest.TestCase):
             catalog.side_effect = requests.ConnectionError()
             self.assertEqual(client.get(path).status_code, 503)
 
+    def test_template_metadata_survives_legacy_edits_and_restart(self):
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        user = User(id=3, email="admin@example.com", username="admin", is_admin=True)
+        path = "/api/agents/templates"
+        legacy = {"name": "Inspect", "prompt": "Inspect {job_id}"}
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            created = client.post(path, json={**legacy, "builtin": True, "description": "Read the logs"}).json()
+            url = f"{path}/{created['id']}"
+            retained = client.put(url, json=legacy).json()
+            self.assertTrue(retained["builtin"])
+            self.assertEqual(retained["description"], "Read the logs")
+            changed = client.put(url, json={**legacy, "builtin": False, "description": ""}).json()
+            self.assertFalse(changed["builtin"])
+            self.assertEqual(changed["description"], "")
+            client.put(f"{path}/job-repair", json={**legacy, "builtin": False}).raise_for_status()
+            client.delete(f"{path}/job-repair").raise_for_status()
+        AgentStore.reset_instance()
+        self.assertEqual(AgentStore(self.store.get_database_path()).templates(), [changed])
+
+    def test_existing_templates_gain_descriptions(self):
+        preset = self.store.templates()[0]
+        self.assertTrue(preset["description"])
+        self.store.save_template(AgentTemplate(name="Other", prompt="Read {job_id}"))
+        with self.store.transaction() as db:
+            db.execute("UPDATE agent_templates SET data = json_remove(data, '$.description')")
+        AgentStore.reset_instance()
+        migrated = AgentStore(self.store.get_database_path()).templates()
+        self.assertEqual(migrated[0], preset)
+        self.assertEqual(migrated[1]["description"], "")
+
+    def test_training_job_choices_match_environment_and_owner(self):
+        self.job("old")
+        for i in range(31):
+            self.job(f"other-env-{i}", config_name="another")
+        self.job("other-owner", user_id=2)
+        self.job("group-check", group_check=True)
+        self.job("new")
+        self.assertEqual([job["job_id"] for job in self.store.training_jobs("example", 1)], ["new", "old"])
+        self.assertEqual([job["job_id"] for job in self.store.training_jobs("example", None)], ["new", "other-owner", "old"])
+        self.assertEqual(self.store.training_jobs("unused", None), [])
+
     def test_easy_mode_edits_only_the_failure_rule(self):
         app = FastAPI()
         app.state.agent_store = self.store
         app.include_router(router)
         user = User(id=3, email="admin@example.com", username="admin", is_admin=True)
         path = "/api/agents/templates/job-repair/failure-trigger"
-        edited = AgentTemplate(name="Custom repair", prompt="Diagnose {job_id}", events=["job.failed"])
+        edited = AgentTemplate(
+            name="Custom repair", description="Diagnose only", prompt="Diagnose {job_id}", events=["job.failed"]
+        )
         with (
             TestClient(app) as client,
             patch(

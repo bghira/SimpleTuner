@@ -371,7 +371,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 ## 代理 { #notification-agents }
 
-以服务器管理员身份打开 **Administration → Agents**。在 **Easy Mode** 中选择 **Set up an agent**，选择编码工具并确认服务器能找到它。请用运行 SimpleTuner 的账户登录该工具。确认步骤会列出可以自动运行的模板。首次安装时，**Enable agents** 仅启用手动运行。使用 **Run for a job** 选择最近的任务，或使用 **Manage automatic runs** 配置触发条件。**Advanced settings** 打开完整表单，可指定自定义程序和指令目录。浏览器会记住你选择的视图。
+以服务器管理员身份打开 **Administration → Agents**。在 **Easy Mode** 中选择 **Set up an agent**，选择编码工具并确认服务器能找到它。请用运行 SimpleTuner 的账户登录该工具。确认步骤会列出可以自动运行的模板。首次安装时，**Enable agents** 仅启用手动运行。使用 **Run for a job** 选择训练环境，或使用 **Manage automatic runs** 配置触发条件。**Advanced settings** 打开完整表单，可指定自定义程序和指令目录。浏览器会记住你选择的视图。
 
 使用 Ollama 时，请从服务器列表中选择可用模型。启用代理后，可在 **Manage automatic runs** 中开启内置修复规则，并选择每次触发修复所需的失败次数。在 **Templates** 中编辑自定义事件和提示词。
 
@@ -379,7 +379,7 @@ Codex、Claude、Gemini 和 OpenCode 使用各自的工具和审批设置。Olla
 
 在 **Instruction directories** 中填写服务器上已存在的目录，用冒号分隔，例如 `instructions:team-instructions`。运行时会列出这些目录和工作区根目录直属的 `AGENTS.md` 和 `CLAUDE.md`。在 **Installation and workspace** 查看软件包位置和启动目录。从源码启动或使用可编辑安装时以源码仓库为工作区，使用已安装的软件包时以软件包目录为工作区。修复或提交拉取请求应使用匹配的源码仓库，而非软件包目录。**Trusted frontend URL** 留空时使用本地服务器，也可指定可信 HTTPS 源或本地 HTTP 源。
 
-建议先在 **Templates** 创建仅用于诊断的提示词，并使用 **Run manually** 选择已有的训练任务 ID。手动运行不受事件阈值限制，但仍需启用全局执行。可用变量有 `{job_id}`、`{config_name}`、`{provider}`、`{status}`、`{worker_ids}`、`{event}`、`{run_id}`、`{api_url}`、`{install_kind}`、`{install_version}`、`{install_revision}`、`{package_path}`、`{workspace}` 和 `{instruction_files}`。
+在 **Templates** 中编写诊断提示词、填写说明，然后选择 **Built-in** 或 **Custom**。点击 **Run manually**，按名称选择训练环境。如果该环境有多条运行记录，请选择其中一条。开始前可展开 **Template contents** 查看说明和提示词。手动运行不受事件阈值限制，但仍需启用全局执行。可用变量有 `{job_id}`、`{config_name}`、`{provider}`、`{status}`、`{worker_ids}`、`{event}`、`{run_id}`、`{api_url}`、`{install_kind}`、`{install_version}`、`{install_revision}`、`{package_path}`、`{workspace}` 和 `{instruction_files}`。
 
 > 阅读 {instruction_files}，在 {api_url} 查看任务 {job_id} 的日志。总结失败原因并建议一项测试。不要编辑文件、发布改动、重启或重试任务。
 
