@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from simpletuner.cog_config import cog_training_config
+
 from .base import CloudJobInfo, CloudJobStatus, CloudTrainerService
 from .replicate_profiles import (
     DEFAULT_REPLICATE_HARDWARE_PROFILE,
@@ -379,7 +381,7 @@ class ReplicateCogClient(CloudTrainerService):
             prediction_input: Dict[str, Any] = {}
 
             # Serialize config to JSON string
-            prediction_input["config_json"] = json.dumps(config)
+            prediction_input["config_json"] = json.dumps(cog_training_config(config))
 
             # Serialize dataloader config to JSON string
             prediction_input["dataloader_json"] = json.dumps(dataloader)

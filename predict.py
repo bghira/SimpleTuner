@@ -100,7 +100,10 @@ class Predictor(BasePredictor):
             default=None,
         ),
         config_json: Optional[str] = Input(
-            description="Training config: either a JSON string or path to config.json. Defaults to config/config.json if present.",
+            description=(
+                "Training config as JSON or a path. Defaults to config/config.json if present. "
+                "Agent automation runs only on the SimpleTuner orchestrator."
+            ),
             default=None,
         ),
         dataloader_json: Optional[str] = Input(
