@@ -9979,7 +9979,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         sent = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).chatRequests[0]")
         self.assertEqual(sent["template_id"], "job-repair")
         self.assertTrue(sent["environment"])
-        self.assertEqual(set(sent), {"message", "environment", "template_id"})
+        self.assertIs(sent["include_datasets"], True)
+        self.assertEqual(set(sent), {"message", "environment", "template_id", "include_datasets"})
         driver.get(f"{self.base_url}/web/trainer#agents")
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Look for learning rate."))
         self.assertEqual(Select(field("agents-chat-template")).first_selected_option.get_attribute("value"), "job-repair")
@@ -10463,6 +10464,159 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             ).raise_for_status()
         )
         requests.put(url, json={"visible": visible, "destination": destination}, timeout=10).raise_for_status()
+
+    def test_agent_input_form_moves_between_chat_views_and_browses_dataset(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        datasets = self.state_dir / "datasets"
+        directory = datasets / "relocated"
+        directory.mkdir(parents=True)
+        manifest = directory / "manifest.csv"
+        manifest.write_text("file,caption\n", encoding="utf-8")
+        self.seed_defaults(datasets_dir=datasets)
+        config_file = self.config_dir / "default" / "multidatabackend.json"
+        config_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "id": "photo-fixture",
+                        "type": "local",
+                        "dataset_type": "image",
+                        "instance_data_dir": str(datasets / "old-location"),
+                        "resolution": 768,
+                        "aws_secret_access_key": "fixture-must-stay-in-config",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=10).json()
+        saved = {name: config[name] for name in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=10).raise_for_status())
+        fixture = self.state_dir / "form_cli.py"
+        fixture.write_text(
+            """import json, sys
+payload = json.loads(sys.argv[1].split("\\n\\n", 1)[1])
+message = payload["messages"][-1]["content"]
+context = json.dumps(payload["environment_context"])
+assert "fixture-must-stay-in-config" not in context
+if message == "Locate my dataset":
+    assert "photo-fixture" in context and "768" in context and "old-location" in context
+    result = {"reply": "Which manifest should I use?", "action": {"type": "request_form", "title": "Choose training inputs", "fields": [
+        {"id": "manifest", "type": "dataset_path", "backend_id": "photo-fixture", "label": "Dataset manifest", "required": True},
+        {"id": "skip", "type": "number", "label": "Rows to skip", "required": True},
+        {"id": "format", "type": "select", "label": "Format", "options": ["CSV", "JSON"], "required": True},
+        {"id": "note", "type": "text", "label": "Notes", "required": False},
+    ]}}
+else:
+    answers = payload["messages"][-1]["answers"]
+    assert answers["manifest"].endswith("manifest.csv") and answers["format"] == "CSV" and answers["skip"] == 0
+    assert "note" not in answers and "Rows to skip" in message
+    assert payload["environment_context"] is None
+    result = {"reply": "Received the manifest and row count.", "action": None}
+print(json.dumps(result))
+""",
+            encoding="utf-8",
+        )
+        requests.put(
+            f"{api}/config",
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(fixture))} {{template}}",
+            },
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 20)
+
+            def visible(css):
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, css)))
+
+            def click(css):
+                el = visible(css)
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", el)
+                el.click()
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            toggle = visible('[aria-label="Toggle events panel"]')
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                toggle.click()
+            click("#agent-launcher-button")
+            visible("[data-agent-chat='launcher'] textarea").send_keys("Locate my dataset")
+            click("[data-agent-chat='launcher'] button[type=submit]")
+            modal = visible("[data-agent-form][open]")
+            self.assertIn("Choose training inputs", modal.text)
+            click("[data-agent-form-dismiss]")
+            click("#agent-launcher-interact")
+            full = "[data-agent-chat='interact']"
+            visible(full + " [data-agent-form-reopen]")
+            driver.refresh()
+            # Opt out for the answer turn. The user can still explicitly provide a chosen path.
+            click(full + " input[type=checkbox]")
+            driver.execute_cdp_cmd(
+                "Emulation.setDeviceMetricsOverride",
+                {
+                    "width": 390,
+                    "height": 740,
+                    "deviceScaleFactor": 1,
+                    "mobile": False,
+                },
+            )
+            self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            click(full + " [data-agent-form-reopen]")
+            modal = visible("[data-agent-form][open]")
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                const el = arguments[0], rect = el.getBoundingClientRect();
+                return rect.x >= 0 && rect.right <= innerWidth && rect.y >= 0 && rect.bottom <= innerHeight
+                    && el.clientWidth >= el.scrollWidth;
+            """,
+                    modal,
+                )
+            )
+            click("[data-agent-form-submit]")
+            self.assertTrue(visible("[data-agent-form][open]").is_displayed())
+            visible('[data-agent-form-field="skip"]').send_keys("0")
+            Select(visible('[data-agent-form-field="format"]')).select_by_visible_text("CSV")
+            click("[data-agent-form-browse]")
+            directory_choice = wait.until(
+                EC.element_to_be_clickable((By.XPATH, "//*[@data-agent-form-directory and contains(., 'relocated')]"))
+            )
+            directory_choice.click()
+            file_choice = wait.until(
+                EC.element_to_be_clickable((By.XPATH, "//*[@data-agent-form-file and contains(., 'manifest.csv')]"))
+            )
+            file_choice.click()
+            wait.until(
+                lambda _: visible('[data-agent-form-field="manifest"]').get_attribute("value") == str(manifest.resolve())
+            )
+            wait.until(
+                lambda browser: browser.switch_to.active_element.get_attribute("data-agent-form-browse") == "manifest"
+            )
+            click("[data-agent-form-submit]")
+            wait.until(
+                EC.text_to_be_present_in_element(
+                    (By.CSS_SELECTOR, full + " .agents-chat-history"), "Received the manifest and row count."
+                )
+            )
+            self.assertFalse(
+                driver.find_elements(By.CSS_SELECTOR, full + " [data-agent-form-reopen]:not([style*='display: none'])")
+            )
+            driver.refresh()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, full + " .agents-chat-history"), "manifest.csv"))
+
+        self.for_each_browser("agent_dataset_form", scenario)
 
     def test_launcher_setup_and_preferences(self):
         from selenium.webdriver.common.action_chains import ActionChains

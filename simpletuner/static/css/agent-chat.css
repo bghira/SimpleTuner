@@ -80,3 +80,43 @@
     font-size: max(1rem, 16px);
     resize: none;
 }
+
+.agent-form-dialog {
+    width: min(34rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    max-height: calc(100dvh - 2rem);
+    padding: clamp(.85rem, 4vw, 1.5rem);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    background: var(--sidebar-bg);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+}
+.agent-form-dialog::backdrop {
+    background: rgb(0 0 0 / .6);
+}
+.agent-form-dialog input,
+.agent-form-dialog select {
+    font-size: max(1rem, 16px);
+}
+.agent-form-path-list {
+    max-height: 40vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.agent-form-path-list .list-group-item {
+    background: var(--card-bg-elevated);
+    border-color: var(--panel-border);
+}
+.agent-form-path-list .btn {
+    color: var(--text-primary);
+}
+.agent-form-path-list .btn:hover,
+.agent-form-path-list .btn:focus-visible {
+    background: var(--card-bg-hover);
+}
+.agent-form-dialog code {
+    color: var(--text-primary);
+}

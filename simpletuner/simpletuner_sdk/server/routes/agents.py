@@ -9,14 +9,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..services.agents.interact import (
+    FORM_VALIDATION_TIMEOUT,
     ChatRequest,
+    FormResponse,
     InteractError,
     InteractStore,
     ask_cli,
     backend_ready,
     environment_context,
+    form_answer,
     format_prompt,
+    issue_form,
     load_backend,
+    pending_form,
 )
 from ..services.agents.runner import executable_search_path, ollama_base_url
 from ..services.agents.store import AgentStore
@@ -240,6 +245,31 @@ def interact_history(session_id: str, response: Response, auth=Depends(agent_adm
         raise HTTPException(exc.status, str(exc)) from exc
 
 
+@router.get("/interact/{session_id}/forms/{form_id}/browse")
+def interact_browse_dataset(
+    session_id: str,
+    form_id: str,
+    response: Response,
+    field_id: str = Query(min_length=1, max_length=128),
+    path: str | None = Query(default=None, max_length=1024),
+    cursor: str | None = Query(default=None, max_length=4096),
+    auth=Depends(agent_admin),
+    chat: InteractStore = Depends(interact_store),
+):
+    from ..services.agents.interact_datasets import browse_dataset_path
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        action, environment, scopes = chat.pending_form(session_id, auth.user.id, form_id)
+        field = next((field for field in action["fields"] if field["id"] == field_id), None)
+        backend_id = field.get("backend_id") if field and field["type"] == "dataset_path" else None
+        if not environment or not backend_id or backend_id not in scopes:
+            raise InteractError(404, "Dataset path field not found.")
+        return browse_dataset_path(environment, backend_id, path, scope=scopes[backend_id], cursor=cursor)
+    except InteractError as exc:
+        raise HTTPException(exc.status, str(exc), headers={"Cache-Control": "no-store"}) from exc
+
+
 def _prepare_turn(payload: ChatRequest, store: AgentStore):
     settings = store.config()
     try:
@@ -256,7 +286,9 @@ def _prepare_turn(payload: ChatRequest, store: AgentStore):
         if selected is None:
             raise InteractError(404, "Template not found")
         template = selected["prompt"]
-    context = environment_context(payload.environment) if payload.environment else None
+    context = (
+        environment_context(payload.environment, include_datasets=payload.include_datasets) if payload.environment else None
+    )
     return settings, cfg, executable, template, context
 
 
@@ -275,6 +307,23 @@ async def _run_turn(store: AgentStore, settings: dict, cfg: AgentConfig, executa
         await asyncio.gather(task, return_exceptions=True)
 
 
+async def _form_user_message(payload: FormResponse, previous: list[dict]) -> dict:
+    form, environment, scopes = pending_form(previous, payload.form_id)
+    if environment is None:
+        return form_answer(form, payload)
+
+    from ..services.agents.interact_datasets import validate_dataset_path
+
+    def validate_path(backend_id: str, value: str) -> str:
+        return validate_dataset_path(environment, backend_id, value, scope=scopes[backend_id])
+
+    try:
+        async with asyncio.timeout(FORM_VALIDATION_TIMEOUT):
+            return await asyncio.to_thread(form_answer, form, payload, validate_path)
+    except TimeoutError as exc:
+        raise InteractError(504, "The dataset path could not be verified in time") from exc
+
+
 @router.post("/interact")
 async def interact_turn(
     payload: ChatRequest,
@@ -286,17 +335,31 @@ async def interact_turn(
     response.headers["Cache-Control"] = "no-store"
     try:
         settings, cfg, executable, template, context = await asyncio.to_thread(_prepare_turn, payload, store)
+        dataset_scopes = context.pop("dataset_scopes", {}) if context else {}
         session_id, lease, template, previous = await asyncio.to_thread(
             chat.start, auth.user.id, payload.session_id, payload.template_id, template
         )
-        messages = [*previous, {"role": "user", "content": payload.message}]
         completed = None
         try:
+            if payload.form_response is None:
+                user_message = {"role": "user", "content": payload.message}
+            else:
+                user_message = await _form_user_message(payload.form_response, previous)
+            messages = [*previous, user_message]
             prompt = format_prompt(template, context, messages)
             reply, action = await _run_turn(store, settings, cfg, executable, prompt)
-            completed = [*messages, {"role": "assistant", "content": reply}]
+            assistant_message = {"role": "assistant", "content": reply}
+            if action and action["type"] == "request_form":
+                action, scope = issue_form(action, context["environment"] if context else None, dataset_scopes)
+                assistant_message["action"] = action
+                if scope:
+                    assistant_message["form_scope"] = scope
+            completed = [*messages, assistant_message]
         finally:
             await asyncio.to_thread(chat.finish, session_id, lease, completed)
-        return {"session_id": session_id, "reply": reply, "action": action}
+        result = {"session_id": session_id, "reply": reply, "action": action}
+        if payload.form_response is not None:
+            result["user_message"] = user_message
+        return result
     except InteractError as exc:
         raise HTTPException(exc.status, str(exc)) from exc

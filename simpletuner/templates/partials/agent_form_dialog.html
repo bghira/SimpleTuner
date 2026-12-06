@@ -1,0 +1,95 @@
+{% from "partials/agent_chat_context.html" import context_option %}
+<dialog class="agent-form-dialog" data-agent-form x-data="agentFormDialog()" x-effect="syncDialog()"
+        aria-labelledby="agent-form-title" @cancel="cancel($event)" @keydown.escape.stop>
+    <template x-if="form?.open && action?.form_id === form.id">
+        <div>
+            <h2 class="h5" id="agent-form-title" x-text="action.title"></h2>
+            <form x-show="!picker" @submit.prevent="$store.agentChat.submitForm()">
+                <p class="form-text">These answers will be sent to the agent.</p>
+                <fieldset :disabled="busy">
+                    <template x-for="field in action.fields" :key="action.form_id + ':' + field.id">
+                        <div class="mb-3">
+                            <label class="form-label" :for="'agent-form-field-' + field.id">
+                                <span x-text="field.label"></span>
+                                <span class="text-muted small" x-show="!field.required">(optional)</span>
+                            </label>
+                            <template x-if="field.type === 'select'">
+                                <select class="form-select" :id="'agent-form-field-' + field.id" :data-agent-form-field="field.id"
+                                        :required="field.required" x-model="form.values[field.id]">
+                                    <option value="">Choose an option</option>
+                                    <template x-for="option in field.options" :key="option">
+                                        <option :value="option" x-text="option"></option>
+                                    </template>
+                                </select>
+                            </template>
+                            <template x-if="field.type !== 'select'">
+                                <div :class="{'input-group': field.type === 'dataset_path' && field.backend_id}">
+                                    <input class="form-control" :id="'agent-form-field-' + field.id" :data-agent-form-field="field.id"
+                                           :type="field.type === 'number' ? 'number' : 'text'" :required="field.required"
+                                           step="any" maxlength="2048" x-model="form.values[field.id]">
+                                    <template x-if="field.type === 'dataset_path' && field.backend_id">
+                                        <button type="button" class="btn btn-outline-secondary" :data-agent-form-browse="field.id"
+                                                @click="browse(field)">Browse</button>
+                                    </template>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                    <div class="mb-3">{{ context_option("agent-form") }}</div>
+                </fieldset>
+                <p class="alert alert-danger" role="alert" x-show="form.error" data-agent-form-error x-text="form.error"></p>
+                <p role="status" class="text-muted" x-show="busy">Waiting for the agent…</p>
+                <div class="d-flex flex-wrap justify-content-end gap-2">
+                    <button type="button" class="btn btn-outline-secondary" data-agent-form-dismiss
+                            @click="$store.agentChat.dismissForm()">Dismiss</button>
+                    <button type="submit" class="btn btn-primary" data-agent-form-submit :disabled="busy">Send answers</button>
+                </div>
+            </form>
+            <template x-if="picker">
+                <section aria-labelledby="agent-form-picker-title">
+                    <h3 class="h6" id="agent-form-picker-title" tabindex="-1" x-ref="pickerHeading" x-text="'Browse ' + picker.field.label"></h3>
+                    <p class="small text-muted">Dataset backend <strong x-text="picker.field.backend_id"></strong><span x-show="picker.data" x-text="' · ' + (picker.data?.storageLabel || '')"></span></p>
+                    <p role="status" x-show="picker.busy">Loading paths…</p>
+                    <p class="alert alert-danger" role="alert" x-show="picker.error" x-text="picker.error"></p>
+                    <template x-if="picker.data">
+                        <div>
+                            <p class="small text-muted" x-show="picker.data.notice" x-text="picker.data.notice"></p>
+                            <p class="small">Current folder <code x-text="picker.data.currentPath || '(bucket root)'"></code></p>
+                            <button type="button" class="btn btn-sm btn-outline-secondary mb-2" data-agent-form-parent
+                                    :disabled="picker.busy || !picker.data.canGoUp" @click="loadPaths(picker.data.parentPath)">Parent folder</button>
+                            <ul class="list-group agent-form-path-list" aria-label="Folders and files">
+                                <template x-for="directory in picker.data.directories" :key="directory.path">
+                                    <li class="list-group-item p-0">
+                                        <button class="btn w-100 text-start" type="button" data-agent-form-directory :disabled="picker.busy"
+                                                @click="loadPaths(directory.path)">
+                                            <i class="fas fa-folder me-2" aria-hidden="true"></i><span class="visually-hidden">Folder </span><span x-text="directory.name"></span>
+                                        </button>
+                                    </li>
+                                </template>
+                                <template x-for="file in picker.data.files" :key="file.path">
+                                    <li class="list-group-item p-0">
+                                        <button class="btn w-100 text-start" type="button" data-agent-form-file :disabled="picker.busy"
+                                                @click="selectPath(file.path)">
+                                            <i class="fas fa-file me-2" aria-hidden="true"></i><span class="visually-hidden">File </span><span x-text="file.name"></span>
+                                        </button>
+                                    </li>
+                                </template>
+                            </ul>
+                            <p class="small text-muted" x-show="!picker.data.directories.length && !picker.data.files?.length">No folders or files here.</p>
+                            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-agent-form-load-more
+                                    x-show="picker.data.nextCursor" :disabled="picker.busy"
+                                    @click="loadPaths(picker.data.currentPath, picker.data.nextCursor)">Load more</button>
+                            <p class="small text-muted" x-show="picker.data.truncated && !picker.data.nextCursor">Only part of this folder is shown.</p>
+                        </div>
+                    </template>
+                    <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+                        <button type="button" class="btn btn-outline-secondary" data-agent-form-picker-back @click="closePicker()">Back to form</button>
+                        <button type="button" class="btn btn-primary" data-agent-form-select-path
+                                :disabled="picker.busy || !picker.data?.selectionPath"
+                                @click="selectPath(picker.data.selectionPath)">Use this folder</button>
+                    </div>
+                </section>
+            </template>
+        </div>
+    </template>
+</dialog>

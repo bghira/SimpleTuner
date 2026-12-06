@@ -1,3 +1,4 @@
+{% from "partials/agent_chat_context.html" import context_option %}
 {% set compact = chat_surface == 'launcher' %}
 {% set chat_id = 'agent-launcher-chat' if compact else 'agents-chat' %}
 {% macro template_picker() %}
@@ -12,16 +13,6 @@
                 <option :value="chat.templateId" selected>Previously selected template</option>
             </template>
         </select>
-    </div>
-{% endmacro %}
-{% macro context_option() %}
-    <div>
-        <label class="form-check mb-0">
-            <input type="checkbox" class="form-check-input" :checked="chat.provideInfo" aria-describedby="{{ chat_id }}-context-help"
-                   @change="$store.agentChat.setContext($event.target.checked)">
-            Provide more information
-        </label>
-        <div id="{{ chat_id }}-context-help" class="form-text">Include the active environment name and the names of settings that differ from their defaults.</div>
     </div>
 {% endmacro %}
 {% macro composer() %}
@@ -50,7 +41,7 @@
                         <summary>Chat options <span class="text-muted" x-text="chat.provideInfo ? '(environment context on)' : '(environment context off)'"></span></summary>
                         <div class="d-grid gap-2 mt-2">
                             {{ template_picker() }}
-                            {{ context_option() }}
+                            {{ context_option(chat_id) }}
                         </div>
                     </details>
                 {% else %}
@@ -62,6 +53,12 @@
                         <div class="agents-chat-message" :class="{'agents-chat-user': message.role === 'user'}">
                             <strong class="small" x-text="message.role === 'user' ? 'You' : chatBackendLabel"></strong>
                             <div class="agents-chat-text" x-text="message.content"></div>
+                            <template x-if="index === chat.messages.length - 1 && $store.agentChat.pendingForm">
+                                <button type="button" class="btn btn-sm btn-outline-primary mt-2" data-agent-form-reopen
+                                        :disabled="chat.busy" @click="$store.agentChat.openForm(message.action.form_id)">
+                                    Open form
+                                </button>
+                            </template>
                         </div>
                     </template>
                 </div>
@@ -73,7 +70,7 @@
                         {{ submit_button() }}
                     {% else %}
                         <div class="d-flex flex-wrap align-items-start justify-content-between mt-3 gap-3">
-                            {{ context_option() }}
+                            {{ context_option(chat_id) }}
                             {{ submit_button() }}
                         </div>
                     {% endif %}
