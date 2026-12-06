@@ -418,12 +418,45 @@ window.agentInteract = function() {
             this.$store.agentChat.resetChat();
             this.$nextTick(() => this.$refs.chatInput.focus());
         },
-        scrollToReply(length) {
-            if (!length) return;
-            this.$nextTick(() => {
-                const history = this.$refs.chatHistory;
-                if (history) history.scrollTop = history.scrollHeight;
+        awayFromBottom: false,
+        historyObserver: null,
+        eventsDock: null,
+        observeChatHistory(messages, fullView) {
+            const history = this.$refs.chatHistory;
+            this.historyObserver = new ResizeObserver(() => {
+                if (!this.awayFromBottom) history.scrollTop = history.scrollHeight;
+                this.updateScrollPosition();
+                this.positionJumpButton();
             });
+            if (fullView) {
+                this.eventsDock = document.querySelector('.event-dock');
+                this.historyObserver.observe(this.eventsDock);
+            }
+            this.historyObserver.observe(history);
+            this.historyObserver.observe(messages);
+        },
+        updateScrollPosition() {
+            const history = this.$refs.chatHistory;
+            if (history.clientHeight) {
+                const away = history.scrollHeight - history.clientHeight - history.scrollTop > 1;
+                if (away && !this.awayFromBottom) this.positionJumpButton();
+                this.awayFromBottom = away;
+            }
+        },
+        positionJumpButton() {
+            if (!this.eventsDock) return;
+            const history = this.$refs.chatHistory;
+            const covered = Math.max(0, history.getBoundingClientRect().bottom - this.eventsDock.getBoundingClientRect().top);
+            history.parentElement.style.setProperty('--chat-history-covered', covered + 'px');
+        },
+        jumpToLatest() {
+            const history = this.$refs.chatHistory;
+            history.scrollTop = history.scrollHeight;
+            history.focus({ preventScroll: true });
+            this.updateScrollPosition();
+        },
+        destroy() {
+            this.historyObserver?.disconnect();
         },
     };
 };

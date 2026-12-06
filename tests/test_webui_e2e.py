@@ -11041,6 +11041,72 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
 
         self.for_each_browser("live_agent_progress", scenario)
 
+    def test_scroll_to_latest_message_in_both_chat_views(self):
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents/config"
+        config = requests.get(api, timeout=10).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(api, json=saved, timeout=10).raise_for_status())
+        requests.put(
+            api, json={**saved, "backend": "custom", "binary": sys.executable, "enabled": True}, timeout=10
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+
+            def add_messages(count):
+                driver.execute_script(
+                    """
+                    const messages = Alpine.store('agentChat').conversation.messages;
+                    for (let i = 0; i < arguments[0]; i++) {
+                        messages.push({role: 'assistant', content: 'Message ' + (messages.length + 1)});
+                    }
+                    """,
+                    count,
+                )
+
+            for surface in ("launcher", "interact"):
+                if surface == "interact":
+                    driver.find_element(By.ID, "agent-launcher-interact").click()
+                view = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"[data-agent-chat='{surface}']")))
+                history = view.find_element(By.CSS_SELECTOR, "[role='log']")
+                jump = view.find_element(By.CSS_SELECTOR, "button[aria-label='Scroll to latest message']")
+                if surface == "launcher":
+                    self.assertFalse(jump.is_displayed())
+                    add_messages(32)
+
+                def at_bottom(_):
+                    return driver.execute_script(
+                        "const h=arguments[0]; return h.scrollTop > 0 && h.scrollHeight-h.scrollTop-h.clientHeight <= 1;",
+                        history,
+                    )
+
+                wait.until(at_bottom)
+                self.assertFalse(jump.is_displayed())
+                driver.execute_script("arguments[0].scrollTop = 25", history)
+                wait.until(lambda _: jump.is_displayed())
+                count = len(view.find_elements(By.CLASS_NAME, "agents-chat-message"))
+                add_messages(1)
+                wait.until(lambda _: len(view.find_elements(By.CLASS_NAME, "agents-chat-message")) == count + 1)
+                self.assertEqual(history.get_property("scrollTop"), 25)
+                self.assertTrue(jump.find_element(By.CSS_SELECTOR, ".fa-angle-double-down").is_displayed())
+                jump.click()
+                wait.until(at_bottom)
+                wait.until(lambda _: not jump.is_displayed())
+                self.assertEqual(driver.switch_to.active_element, history)
+                add_messages(1)
+                wait.until(lambda _: len(view.find_elements(By.CLASS_NAME, "agents-chat-message")) == count + 2)
+                wait.until(at_bottom)
+
+        self.for_each_browser("scroll_to_latest_agent_message", scenario)
+
     def test_floating_chat_geometry_and_conversation_handoff(self):
         import shlex
         import sys
