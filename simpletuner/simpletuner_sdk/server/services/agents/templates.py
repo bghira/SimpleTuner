@@ -130,6 +130,12 @@ class AgentConfig(BaseModel):
         return self
 
 
+class AgentLauncherPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    visible: bool = True
+    destination: Literal["floating", "interact"] = "floating"
+
+
 class FailureTrigger(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool

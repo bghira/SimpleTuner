@@ -32,6 +32,9 @@
 <!-- Streaming validation lightbox -->
 <link href="/static/css/streaming-validation-lightbox.css" rel="stylesheet" id="css-streaming-validation-lightbox">
 <script>document.getElementById('css-streaming-validation-lightbox').href = '/static/css/streaming-validation-lightbox.css?t=' + cssTimestamp;</script>
+<link href="/static/css/agent-launcher.css?v={{ asset_version }}" rel="stylesheet">
+<link href="/static/css/agent-chat.css?v={{ asset_version }}" rel="stylesheet">
+<script src="/static/js/agent_launcher.js?v={{ asset_version }}"></script>
 {% endblock %}
 
 {% block body %}
@@ -3633,7 +3636,7 @@ function trainerComponent() {
         get eventDockPaddingStyle() {
             return this.eventDockCollapsed
                 ? 'padding-bottom: 4rem;'
-                : `padding-bottom: calc(${this.eventDockHeight}px + 3rem);`;
+                : `padding-bottom: calc(min(${this.eventDockHeight}px, var(--agent-events-height-cap, 90vh)) + 3rem);`;
         },
         systemStatus: null,
         systemStatusLoading: false,
@@ -6812,7 +6815,7 @@ function trainerComponent() {
             <p class="sidebar-version" x-show="sidebarVersionText()" x-text="sidebarVersionText()"></p>
         </div>
 
-        <nav class="sidebar-nav"
+        <nav class="sidebar-nav" hx-sync="#tab-content:replace"
              x-init="$nextTick(() => {
                  const el = $el;
                  let startY = 0;
@@ -7613,7 +7616,7 @@ function trainerComponent() {
             <!-- Training Form -->
             <form id="trainer-form">
                 <!-- Tab Content -->
-                <div id="tab-content" class="tab-content-wrapper">
+                <div id="tab-content" class="tab-content-wrapper" tabindex="-1">
                     <!-- Default basic config content will be loaded via HTMX -->
                     <div class="text-center py-5">
                         <i class="fas fa-spinner fa-spin fa-2x"></i>
@@ -7787,7 +7790,7 @@ function trainerComponent() {
     </div>
 
     <!-- Training Events Dock -->
-    <div class="event-dock-shell">
+    <div class="event-dock-shell" :class="{ 'agent-launcher-manual-menu': !!manualMenu }">
         <div class="event-dock"
              :class="{
                  'collapsed': eventDockCollapsed,
@@ -7942,6 +7945,7 @@ function trainerComponent() {
         </div>
     </div>
 
+    {% include 'partials/agent_launcher.html' %}
 </div>
 {% endblock %}
 

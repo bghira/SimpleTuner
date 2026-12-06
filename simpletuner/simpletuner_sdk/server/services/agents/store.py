@@ -9,7 +9,14 @@ from uuid import uuid4
 
 from ..cloud.storage.base import BaseSQLiteStore
 from .outcomes import Outcome
-from .templates import DEFAULT_LOG_RETENTION_JOBS, REPAIR, AgentConfig, AgentTemplate, FailureTrigger
+from .templates import (
+    DEFAULT_LOG_RETENTION_JOBS,
+    REPAIR,
+    AgentConfig,
+    AgentLauncherPreferences,
+    AgentTemplate,
+    FailureTrigger,
+)
 
 RUN_SUMMARY = (
     "id,template_id,json_extract(template,'$.name') AS template_name,job_id,event,status,created_at,attempt,failure_version"
@@ -31,6 +38,7 @@ class AgentStore(BaseSQLiteStore):
             db.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS agent_config(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS agent_launcher(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS agent_templates(id TEXT PRIMARY KEY, builtin INTEGER NOT NULL, data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS agent_signals(
                     seq INTEGER PRIMARY KEY, template_id TEXT NOT NULL, job_id TEXT NOT NULL, event TEXT NOT NULL,
@@ -78,6 +86,7 @@ class AgentStore(BaseSQLiteStore):
                 )
             if db.execute("INSERT OR IGNORE INTO agent_config VALUES(1,?)", (AgentConfig().model_dump_json(),)).rowcount:
                 db.execute("INSERT INTO agent_templates VALUES('job-repair',1,?)", (REPAIR.model_dump_json(),))
+            db.execute("INSERT OR IGNORE INTO agent_launcher VALUES(1,?)", (AgentLauncherPreferences().model_dump_json(),))
             db.execute(
                 """UPDATE agent_templates SET data = json_set(data, '$.description',
                        CASE WHEN id = 'job-repair' AND json_extract(data, '$.prompt') = ? THEN ? ELSE '' END)
@@ -123,6 +132,15 @@ class AgentStore(BaseSQLiteStore):
                 db.execute("DELETE FROM agent_signals WHERE processed=0")
                 db.execute("DELETE FROM agent_streaks")
                 db.execute("UPDATE agent_runs SET status='cancelled',token_hash=NULL WHERE status IN ('queued','running')")
+
+    def launcher_preferences(self) -> AgentLauncherPreferences:
+        with self.transaction() as db:
+            data = db.execute("SELECT data FROM agent_launcher WHERE id=1").fetchone()[0]
+            return AgentLauncherPreferences.model_validate_json(data)
+
+    def save_launcher_preferences(self, preferences: AgentLauncherPreferences):
+        with self.transaction() as db:
+            db.execute("UPDATE agent_launcher SET data=? WHERE id=1", (preferences.model_dump_json(),))
 
     def templates(self):
         with self.transaction() as db:

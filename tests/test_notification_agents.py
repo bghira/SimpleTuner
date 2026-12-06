@@ -578,6 +578,11 @@ class AgentTest(unittest.TestCase):
             ),
         ):
             self.assertEqual(c.get("/api/agents/config").status_code, 403)
+            self.assertEqual(c.get("/api/agents/launcher").status_code, 403)
+            self.assertEqual(
+                c.put("/api/agents/launcher", json={"visible": False, "destination": "interact"}).status_code,
+                403,
+            )
             user.is_admin = True
             self.assertEqual(c.get("/api/agents/config").status_code, 200)
             self.assertEqual(

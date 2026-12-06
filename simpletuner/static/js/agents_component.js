@@ -105,6 +105,8 @@ window.agentsComponent = function() {
         modelError: '',
         failureRule: null,
         savedConfig: {},
+        launcherPreferences: { visible: true, destination: 'floating' },
+        savedLauncherPreferences: { visible: true, destination: 'floating' },
         installed: {},
         setupGuides: {
             codex: 'https://developers.openai.com/codex/cli/',
@@ -120,10 +122,7 @@ window.agentsComponent = function() {
             enabled: false, backend: 'codex', model: '', instruction_dirs: '',
             binary: '', arguments: '', api_url: '', log_retention_jobs: 20,
         },
-        backends: {
-            codex: 'Codex', claude: 'Claude', gemini: 'Gemini',
-            opencode: 'OpenCode', ollama: 'Ollama (via Codex CLI)', custom: 'Custom CLI',
-        },
+        backends: window.agentBackendLabels,
         install: {},
         events: [],
         variables: [],
@@ -194,22 +193,7 @@ window.agentsComponent = function() {
             }
         },
 
-        async request(path, method = 'GET', body) {
-            const options = { method };
-            if (body !== undefined) {
-                options.headers = { 'Content-Type': 'application/json' };
-                options.body = JSON.stringify(body);
-            }
-            const response = await fetch('/api/agents' + path, options);
-            if (!response.ok) {
-                const details = (await response.json().catch(() => ({}))).detail;
-                const message = Array.isArray(details) ? details.map(item => item.msg).join(' · ') : details;
-                const error = new Error(typeof message === 'string' ? message : `Request failed (${response.status}).`);
-                error.status = response.status;
-                throw error;
-            }
-            if (response.status !== 204) return response.json();
-        },
+        request: window.requestAgents,
 
         async work(message, action) {
             if (this.pending) return;
@@ -235,6 +219,27 @@ window.agentsComponent = function() {
             this.install = data.install;
             this.events = data.events;
             this.variables = data.variables;
+            this.applyLauncherState({ ...data.launcher, backend_ready: this.backendReady });
+            window.dispatchEvent(new Event('agent-chat-metadata-changed'));
+        },
+
+        get launcherPreferencesDirty() {
+            return this.launcherPreferences.visible !== this.savedLauncherPreferences.visible ||
+                this.launcherPreferences.destination !== this.savedLauncherPreferences.destination;
+        },
+
+        applyLauncherState({ visible, destination, backend_ready }, preserveDraft = true) {
+            const keepDraft = preserveDraft && this.launcherPreferencesDirty;
+            this.savedLauncherPreferences = { visible, destination };
+            if (!keepDraft) this.launcherPreferences = { visible, destination };
+            window.dispatchEvent(new CustomEvent('agent-launcher-state', { detail: { visible, destination, backend_ready } }));
+        },
+
+        async saveLauncherPreferences() {
+            await this.work('Saving chat launcher preferences…', async () => {
+                this.applyLauncherState(await this.request('/launcher', 'PUT', this.launcherPreferences), false);
+                this.notice = 'Chat launcher preferences saved.';
+            });
         },
 
         get setupTool() {
@@ -384,6 +389,7 @@ window.agentsComponent = function() {
             await this.work('Saving template…', async () => {
                 const { id, ...form } = this.editor;
                 await this.request(id ? `/templates/${encodeURIComponent(id)}` : '/templates', id ? 'PUT' : 'POST', form);
+                window.dispatchEvent(new Event('agent-chat-metadata-changed'));
                 this.editor = null;
                 this.templates = (await this.request('/templates')).templates;
                 this.notice = 'Template saved.';
@@ -394,6 +400,7 @@ window.agentsComponent = function() {
             await this.work('Deleting template…', async () => {
                 const { id } = this.deletingTemplate;
                 await this.request(`/templates/${encodeURIComponent(id)}`, 'DELETE');
+                window.dispatchEvent(new Event('agent-chat-metadata-changed'));
                 this.deletingTemplate = null;
                 if (this.editor?.id === id) this.editor = null;
                 if (this.runForm.template_id === id) this.runForm.template_id = '';

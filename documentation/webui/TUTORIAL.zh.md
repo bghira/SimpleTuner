@@ -375,6 +375,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 首次打开时会显示 **Configuration**，以后会记住上次使用的标签页。启用已配置的编码工具后，即可使用 **Interact** 和 **Runs**。在 **Interact** 中可以咨询安装、环境配置和训练参数。发送首条消息前可选择一个模板作为对话背景。默认开启的 **Provide more information** 会在下一条消息中附上当前环境的名称以及与默认值不同的设置名称。关闭它即可省略这些信息。助手还可以在侧边栏中搜索参数。
 
+点击 Training Events 面板上方的 **Chat with agent**，即可在操作其他页面时与助手交谈。首次配置前，此按钮会打开 Agents 配置页；配置完成后，默认打开浮动聊天窗口。拖动标题栏可移动窗口，也可调整大小，或使用停靠按钮将窗口固定在内容区域右侧。点击 **View in Interact interface** 可在完整的 Agents 页面继续同一段对话。在 Configuration 的两种模式下，都可以隐藏聊天按钮，或将它设为直接打开 Interact。
+
 使用 Ollama 时，请从服务器列表中选择可用模型。启用代理后，可在 **Manage automatic runs** 中开启内置修复规则，并选择每次触发修复所需的失败次数。在 **Templates** 中编辑自定义事件和提示词。
 
 Codex、Claude、Gemini 和 OpenCode 使用各自的工具和审批设置。Ollama 选项需要正在运行的本地 Ollama 模型以及提供编码工具的 Codex CLI。模型可留空以采用 CLI 默认值。自定义后端需指定可执行文件和包含 `{template}` 的参数，还可使用 `{model}` 和 `{workspace}`。启用模板前检查 CLI 的文件、终端、网络和发布权限。代理以服务器用户身份运行，并可修改工作区。

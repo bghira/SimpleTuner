@@ -1,79 +1,132 @@
-window.agentInteract = function() {
-    return {
-        sessionId: '',
-        messages: [],
-        draft: '',
-        templateId: '',
-        provideInfo: true,
-        busy: false,
-        chatError: '',
+window.agentBackendLabels = {
+    codex: 'Codex', claude: 'Claude', gemini: 'Gemini',
+    opencode: 'OpenCode', ollama: 'Ollama (via Codex CLI)', custom: 'Custom CLI',
+};
+
+window.requestAgents = async function(path, method = 'GET', body) {
+    const options = { method };
+    if (body !== undefined) {
+        options.headers = { 'Content-Type': 'application/json' };
+        options.body = JSON.stringify(body);
+    }
+    const response = await fetch('/api/agents' + path, options);
+    if (!response.ok) {
+        const details = (await response.json().catch(() => ({}))).detail;
+        const message = Array.isArray(details) ? details.map(item => item.msg).join(' · ') : details;
+        const error = new Error(typeof message === 'string' ? message : `Request failed (${response.status}).`);
+        error.status = response.status;
+        throw error;
+    }
+    if (response.status !== 204) return response.json();
+};
+
+document.addEventListener('alpine:init', () => {
+    Alpine.store('agentChat', {
+        state: null,
 
         get storageKey() {
-            return 'agents.interact.' + (this.$store.cloudAuth.currentUser?.id ?? 'local');
+            const auth = Alpine.store('cloudAuth');
+            if (!auth?.shouldShowAdminTab || (!auth.loaded && !auth.currentUser)) return null;
+            return 'agents.interact.' + (auth.currentUser?.id ?? 'local');
         },
-        async init() {
-            const id = sessionStorage.getItem(this.storageKey);
-            this.provideInfo = sessionStorage.getItem(this.storageKey + '.context') !== 'off';
+        get conversation() {
+            return this.state?.storageKey === this.storageKey ? this.state : null;
+        },
+        async open() {
+            const storageKey = this.storageKey;
+            if (!storageKey || this.conversation) return;
+            const id = sessionStorage.getItem(storageKey);
+            this.state = {
+                storageKey, sessionId: '', messages: [], draft: '', templateId: '',
+                provideInfo: sessionStorage.getItem(storageKey + '.context') !== 'off',
+                busy: !!id, chatError: '',
+            };
+            const chat = this.conversation;
             if (!id) return;
-            this.busy = true;
             try {
-                const chat = await this.request('/interact/' + encodeURIComponent(id));
-                this.sessionId = id;
-                this.templateId = chat.template_id || '';
-                this.messages = chat.messages;
-                this.scrollToReply();
+                const history = await window.requestAgents('/interact/' + encodeURIComponent(id));
+                if (chat !== this.conversation) return;
+                chat.sessionId = id;
+                chat.templateId = history.template_id || '';
+                chat.messages = history.messages;
             } catch (error) {
-                if (error.status === 404) sessionStorage.removeItem(this.storageKey);
-                this.chatError = error.message;
+                if (chat !== this.conversation) return;
+                if (error.status === 404) sessionStorage.removeItem(storageKey);
+                chat.chatError = error.message;
             } finally {
-                this.busy = false;
+                chat.busy = false;
             }
         },
         resetChat() {
-            if (this.busy) return;
-            this.messages = [];
-            this.sessionId = this.draft = this.templateId = this.chatError = '';
-            sessionStorage.removeItem(this.storageKey);
+            const chat = this.conversation;
+            if (!chat || chat.busy) return;
+            chat.messages = [];
+            chat.sessionId = chat.draft = chat.templateId = chat.chatError = '';
+            sessionStorage.removeItem(chat.storageKey);
+        },
+        setContext(checked) {
+            const chat = this.conversation;
+            if (!chat) return;
+            chat.provideInfo = checked;
+            sessionStorage.setItem(chat.storageKey + '.context', checked ? 'on' : 'off');
+        },
+        async sendMessage() {
+            const chat = this.conversation;
+            if (!chat || chat.busy) return;
+            const message = chat.draft.trim();
+            if (!message) return;
+            chat.busy = true;
+            chat.chatError = '';
+            const body = {message};
+            if (chat.sessionId) body.session_id = chat.sessionId;
+            else if (chat.templateId) body.template_id = chat.templateId;
+            const { activeEnvironment } = Alpine.store('trainer');
+            if (chat.provideInfo && activeEnvironment) body.environment = activeEnvironment;
+            chat.messages.push({role: 'user', content: message});
+            chat.draft = '';
+            try {
+                const result = await window.requestAgents('/interact', 'POST', body);
+                if (chat !== this.conversation) return;
+                chat.sessionId = result.session_id;
+                sessionStorage.setItem(chat.storageKey, result.session_id);
+                chat.messages.push({role: 'assistant', content: result.reply});
+                const action = result.action;
+                if (action?.type === 'parameter_search' && typeof action.query === 'string' &&
+                        action.query.trim().length >= 2 && action.query.length <= 128 &&
+                        [...document.querySelectorAll('[data-agent-chat]')].some(view => view.getClientRects().length > 0)) {
+                    window.dispatchEvent(new CustomEvent('agent-parameter-search', {detail: {query: action.query.trim()}}));
+                }
+            } catch (error) {
+                if (chat !== this.conversation) return;
+                chat.messages.pop();
+                chat.draft = message;
+                chat.chatError = error.message;
+            } finally {
+                chat.busy = false;
+            }
+        },
+    });
+    const chat = Alpine.store('agentChat');
+    Alpine.effect(() => {
+        if (chat.state && !chat.conversation) chat.state = null;
+    });
+});
+
+window.agentInteract = function() {
+    return {
+        get chat() {
+            return this.$store.agentChat.conversation;
+        },
+        resetChat() {
+            this.$store.agentChat.resetChat();
             this.$nextTick(() => this.$refs.chatInput.focus());
         },
-        scrollToReply() {
+        scrollToReply(length) {
+            if (!length) return;
             this.$nextTick(() => {
                 const history = this.$refs.chatHistory;
                 if (history) history.scrollTop = history.scrollHeight;
             });
-        },
-        async sendMessage() {
-            const message = this.draft.trim();
-            if (!message || this.busy || !this.backendReady) return;
-            this.busy = true;
-            this.chatError = '';
-            const body = {message};
-            if (this.sessionId) body.session_id = this.sessionId;
-            else if (this.templateId) body.template_id = this.templateId;
-            if (this.provideInfo && this.$store.trainer.activeEnvironment) {
-                body.environment = this.$store.trainer.activeEnvironment;
-            }
-            this.messages.push({role: 'user', content: message});
-            this.draft = '';
-            this.scrollToReply();
-            try {
-                const result = await this.request('/interact', 'POST', body);
-                this.sessionId = result.session_id;
-                sessionStorage.setItem(this.storageKey, result.session_id);
-                this.messages.push({role: 'assistant', content: result.reply});
-                this.scrollToReply();
-                const action = result.action;
-                if (this.$el.isConnected && this.agentSection === 'interact' && action?.type === 'parameter_search' &&
-                        typeof action.query === 'string' && action.query.trim().length >= 2 && action.query.length <= 128) {
-                    this.$dispatch('agent-parameter-search', {query: action.query.trim()});
-                }
-            } catch (error) {
-                this.messages.pop();
-                this.draft = message;
-                this.chatError = error.message;
-            } finally {
-                this.busy = false;
-            }
         },
     };
 };

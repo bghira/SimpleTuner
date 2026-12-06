@@ -9792,14 +9792,16 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                             return Response.json({ models: JSON.parse(sessionStorage.ollamaModels) });
                         } else if (resource === 'config') {
                             if (method === 'PUT') Object.assign(store.config, body);
-                            result = {...store.config, backend_ready: store.config.enabled};
+                            result = {...store.config, backend_ready: store.config.enabled, launcher: {visible:true, destination:'floating', backend_ready:store.config.enabled}};
+                        } else if (resource === 'launcher') {
+                            result = {visible: true, destination: 'floating', backend_ready: store.config.enabled};
                         } else if (resource === 'interact') {
                             if (method === 'POST') {
                                 (store.chatRequests ||= []).push(body);
                                 (store.messages ||= []).push({role: 'user', content: body.message}, {role: 'assistant', content: 'Look for learning rate.'});
                                 store.chatTemplate ||= body.template_id;
                                 result = {session_id: 'conversation', reply: 'Look for learning rate.', action: {type: 'parameter_search', query: 'learning rate'}};
-                            } else result = {messages: store.messages, template_id: store.chatTemplate};
+                            } else result = id ? {messages: store.messages, template_id: store.chatTemplate} : {backend: store.config.backend, templates: store.templates};
                         } else if (resource === 'templates') {
                             if (method === 'PATCH') {
                                 const template = store.templates.find(t => t.id === id);
@@ -10182,6 +10184,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                         const path = new URL(input.url || input, location.href).pathname;
                         if (path === '/api/agents/config') return Response.json({
                             enabled: true, backend_ready: true, backend: 'custom', install: {}, installed: {}, events: [], variables: [],
+                            launcher: {visible:true, destination:'floating', backend_ready:true},
                         });
                         if (path === '/api/agents/templates') return Response.json({templates: []});
                         const acknowledged_at = sessionStorage.agentsAcknowledgement ? 1 : null;
@@ -10328,7 +10331,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             response = requests.get(config_url, timeout=10)
             response.raise_for_status()
             initial_config = response.json()
-            for key in ("install", "events", "variables", "installed", "backend_ready"):
+            for key in ("install", "events", "variables", "installed", "backend_ready", "launcher"):
                 initial_config.pop(key)
 
             def restore_settings():
@@ -10441,3 +10444,229 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Remembered blue otter."))
 
         self.for_each_browser("interact_live_cli", scenario)
+
+    def _set_launcher_preferences(self, visible=True, destination="floating"):
+        url = f"{self.base_url}/api/agents/launcher"
+        original = requests.get(url, timeout=10)
+        original.raise_for_status()
+        prefs = original.json()
+        self.addCleanup(
+            lambda: requests.put(
+                url, json={"visible": prefs["visible"], "destination": prefs["destination"]}, timeout=10
+            ).raise_for_status()
+        )
+        requests.put(url, json={"visible": visible, "destination": destination}, timeout=10).raise_for_status()
+
+    def test_launcher_setup_and_preferences(self):
+        from selenium.webdriver.common.action_chains import ActionChains
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+
+            def control(name):
+                return wait.until(EC.visibility_of_element_located((By.ID, name)))
+
+            def reveal(element):
+                wait.until(
+                    lambda browser: browser.execute_script(
+                        "const el = arguments[0]; el.scrollIntoView({block:'center', behavior:'instant'}); "
+                        "const rect = el.getBoundingClientRect(); "
+                        "return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));",
+                        element,
+                    )
+                )
+
+            def click(element):
+                reveal(element)
+                ActionChains(driver).move_to_element(element).click().perform()
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            toggle_events = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Toggle events panel"]')))
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                toggle_events.click()
+            wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".event-dock").size["height"] <= 57)
+            click(control("agent-launcher-button"))
+            wait.until(EC.url_contains("agents=configuration#agents"))
+            visible = control("agents-launcher-visible")
+            self.assertTrue(visible.is_selected())
+            click(visible)
+            click(control("agents-launcher-save"))
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-button")))
+            driver.refresh()
+            self.assertFalse(control("agents-launcher-visible").is_selected())
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-button")))
+            advanced = (By.XPATH, "//*[@id='agents-tab-content']//button[normalize-space()='Advanced settings']")
+            click(wait.until(EC.element_to_be_clickable(advanced)))
+            click(control("agents-launcher-visible"))
+            destination = control("agents-launcher-destination")
+            reveal(destination)
+            Select(destination).select_by_value("interact")
+            click(control("agents-launcher-save"))
+            control("agent-launcher-button")
+            driver.refresh()
+            self.assertTrue(control("agents-launcher-visible").is_selected())
+            self.assertEqual(
+                Select(control("agents-launcher-destination")).first_selected_option.get_attribute("value"), "interact"
+            )
+            click(driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='basic']"))
+            click(control("agent-launcher-button"))
+            wait.until(EC.url_contains("agents=configuration#agents"))
+
+        self.for_each_browser("agent_launcher_preferences", scenario)
+
+    def test_floating_chat_geometry_and_conversation_handoff(self):
+        import shlex
+        import sys
+
+        from selenium.webdriver.common.action_chains import ActionChains
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents"
+        cfg = requests.get(f"{api}/config", timeout=10).json()
+        saved = {k: cfg[k] for k in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=10).raise_for_status())
+        script = self.state_dir / "launcher_chat.py"
+        gate = self.state_dir / "release_chat_turn"
+        script.write_text(
+            "import json, sys, time\nfrom pathlib import Path\n"
+            "for _ in range(1200):\n"
+            "    if Path(sys.argv[1]).exists(): break\n"
+            "    time.sleep(0.05)\n"
+            "if 'geometry fixture' not in sys.argv[2]: sys.exit(2)\n"
+            "print(json.dumps({'reply':'Conversation carried over.', 'action':None}))\n",
+            encoding="utf-8",
+        )
+        args = f"{shlex.quote(str(script))} {shlex.quote(str(gate))} {{template}}"
+        requests.put(
+            f"{api}/config",
+            json={**saved, "enabled": True, "backend": "custom", "binary": sys.executable, "arguments": args},
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 18)
+
+            def control(name):
+                return wait.until(EC.visibility_of_element_located((By.ID, "agent-launcher-" + name)))
+
+            def bounds(element):
+                return driver.execute_script("return arguments[0].getBoundingClientRect().toJSON()", element)
+
+            def dock_clear(element):
+                return driver.execute_script(
+                    """
+                    const rect = arguments[0].getBoundingClientRect(), bar = document.querySelector('.event-dock').getBoundingClientRect();
+                    const button = document.querySelector('[aria-label="Toggle events panel"]'), b = button.getBoundingClientRect();
+                    return rect.bottom <= bar.top + 1 && button.contains(document.elementFromPoint(b.x+b.width/2, b.y+b.height/2));
+                """,
+                    element,
+                )
+
+            driver.set_window_size(1440, 1000)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            launch = control("button")
+            self.assertTrue(dock_clear(launch))
+            toggle = driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]')
+            toggle.click()
+            wait.until(lambda _: dock_clear(launch))
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                toggle.click()
+            launch.click()
+            panel = control("window")
+            wait.until(lambda _: dock_clear(panel))
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher'] textarea")))
+            wait.until(
+                lambda _: driver.execute_script(
+                    """
+                const box = document.querySelector('#agent-launcher-drag'), r = box.getBoundingClientRect();
+                return box.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+            """
+                )
+            )
+            start = bounds(panel)
+            ActionChains(driver).drag_and_drop_by_offset(control("drag"), -155, -100).perform()
+            wait.until(lambda _: bounds(panel)["left"] < start["left"] - 45)
+            before = bounds(panel)
+            ActionChains(driver).drag_and_drop_by_offset(control("resize"), 56, 46).perform()
+            wait.until(lambda _: abs(bounds(panel)["width"] - before["width"]) > 20)
+            self.assertTrue(dock_clear(panel))
+            # Keep talking while visiting another HTMX tab.
+            box = panel.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]")
+            box.send_keys("geometry fixture")
+            driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='notifications']").click()
+            wait.until(EC.visibility_of_element_located((By.ID, "notifications-tab-content")))
+            self.assertEqual(box.get_attribute("value"), "geometry fixture")
+            control("dock").click()
+            wait.until(lambda _: panel.get_attribute("data-docked") == "true")
+            self.assertTrue(dock_clear(panel))
+            self.assertGreater(bounds(panel)["height"], before["height"])
+            content = bounds(driver.find_element(By.ID, "notifications-tab-content"))
+            self.assertLessEqual(content["right"], bounds(panel)["left"] + 2)
+            control("dock").click()
+            wait.until(lambda _: panel.get_attribute("data-docked") != "true")
+            control("close").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-window")))
+            control("button").click()
+            panel = control("window")
+            self.assertEqual(
+                panel.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").get_attribute("value"), "geometry fixture"
+            )
+            panel.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+            control("interact").click()
+            try:
+                wait.until(EC.url_contains("agents=interact#agents"))
+                history = (By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-history")
+                wait.until(EC.text_to_be_present_in_element(history, "geometry fixture"))
+                self.assertTrue(driver.find_element(By.ID, "agents-chat-message").get_property("disabled"))
+            finally:
+                gate.touch()
+            wait.until(EC.text_to_be_present_in_element(history, "Conversation carried over."))
+            self.assertEqual(
+                len(driver.find_elements(By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-message")), 2
+            )
+            # A narrow screen must leave both the composer and Events controls reachable,
+            # even when a previously expanded Events panel takes most of the viewport.
+            driver.execute_cdp_cmd(
+                "Emulation.setDeviceMetricsOverride", {"width": 390, "height": 780, "deviceScaleFactor": 1, "mobile": False}
+            )
+            driver.execute_script(
+                "localStorage.setItem('eventDockHeight', '650'); localStorage.setItem('eventDockCollapsed', 'false');"
+            )
+            driver.refresh()
+            launch = control("button")
+            wait.until(lambda _: dock_clear(launch))
+            bar = driver.find_element(By.CSS_SELECTOR, ".event-dock")
+            initial_height = bounds(bar)["height"]
+            launch.click()
+            panel = control("window")
+            send = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher'] button[type=submit]"))
+            )
+            wait.until(lambda _: dock_clear(panel))
+            self.assertFalse(driver.find_element(By.ID, "agent-launcher-dock").is_displayed())
+            self.assertLess(bounds(bar)["height"], initial_height)
+            self.assertGreaterEqual(bounds(panel)["left"], 0)
+            self.assertLessEqual(bounds(panel)["right"], 390)
+            self.assertLessEqual(bounds(send)["bottom"], bounds(panel)["bottom"])
+            self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", panel))
+            control("close").click()
+            wait.until(lambda _: abs(bounds(bar)["height"] - initial_height) < 2)
+            driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+            # Exercise both launcher destinations after setup.
+            driver.get(f"{self.base_url}/web/trainer?agents=configuration#agents")
+            destination = wait.until(EC.visibility_of_element_located((By.ID, "agents-launcher-destination")))
+            Select(destination).select_by_value("interact")
+            driver.find_element(By.ID, "agents-launcher-save").click()
+            wait.until(lambda _: requests.get(f"{api}/launcher", timeout=5).json()["destination"] == "interact")
+            driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='basic']").click()
+            control("button").click()
+            wait.until(EC.text_to_be_present_in_element(history, "Conversation carried over."))
+
+        self.for_each_browser("floating_agent_chat", scenario)

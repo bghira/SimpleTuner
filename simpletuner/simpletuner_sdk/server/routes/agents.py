@@ -20,7 +20,16 @@ from ..services.agents.interact import (
 )
 from ..services.agents.runner import executable_search_path, ollama_base_url
 from ..services.agents.store import AgentStore
-from ..services.agents.templates import EVENTS, VARIABLES, AgentConfig, AgentTemplate, FailureTrigger, install_info, loopback
+from ..services.agents.templates import (
+    EVENTS,
+    VARIABLES,
+    AgentConfig,
+    AgentLauncherPreferences,
+    AgentTemplate,
+    FailureTrigger,
+    install_info,
+    loopback,
+)
 from ..services.cloud.auth.middleware import get_auth_context
 
 
@@ -52,7 +61,7 @@ def store_for_request(request: Request) -> AgentStore:
     return request.app.state.agent_store
 
 
-def config_view(cfg):
+def config_view(cfg, launcher: AgentLauncherPreferences):
     search_path = executable_search_path()
     installed = {name: which(name, path=search_path) is not None for name in ("codex", "claude", "gemini", "opencode")}
     return dict(
@@ -62,12 +71,26 @@ def config_view(cfg):
         variables=VARIABLES,
         installed=installed,
         backend_ready=backend_ready(cfg),
+        launcher=launcher.model_dump(),
     )
 
 
 @router.get("/config")
 def config(store: AgentStore = Depends(store_for_request)):
-    return config_view(store.config())
+    return config_view(store.config(), store.launcher_preferences())
+
+
+@router.get("/launcher")
+def launcher(response: Response, store: AgentStore = Depends(store_for_request)):
+    response.headers["Cache-Control"] = "no-store"
+    return dict(**store.launcher_preferences().model_dump(), backend_ready=backend_ready(store.config()))
+
+
+@router.put("/launcher")
+def save_launcher(payload: AgentLauncherPreferences, response: Response, store: AgentStore = Depends(store_for_request)):
+    response.headers["Cache-Control"] = "no-store"
+    store.save_launcher_preferences(payload)
+    return dict(**payload.model_dump(), backend_ready=backend_ready(store.config()))
 
 
 @router.get("/ollama/models")
@@ -86,7 +109,7 @@ def ollama_models():
 @router.put("/config")
 def save_config(payload: AgentConfig, store: AgentStore = Depends(store_for_request)):
     store.save_config(payload)
-    return config_view(payload.model_dump())
+    return config_view(payload.model_dump(), store.launcher_preferences())
 
 
 @router.get("/templates")
@@ -197,6 +220,15 @@ def start_run(payload: RunRequest, store: AgentStore = Depends(store_for_request
 
 def interact_store(request: Request) -> InteractStore:
     return request.app.state.agent_interact_store
+
+
+@router.get("/interact")
+def interact_metadata(response: Response, store: AgentStore = Depends(store_for_request)):
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "backend": store.config()["backend"],
+        "templates": [{"id": item["id"], "name": item["name"]} for item in store.templates()],
+    }
 
 
 @router.get("/interact/{session_id}")

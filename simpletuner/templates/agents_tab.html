@@ -138,6 +138,9 @@
             <button x-ref="easySwitch" type="button" class="btn btn-outline-primary mb-3"
                     :disabled="!!pending" @click="switchSetupMode(false)"><i class="fas fa-magic me-1" aria-hidden="true"></i> Easy Mode</button>
         </div>
+
+        {% include 'partials/agent_launcher_preferences.html' %}
+
         <div x-show="agentSection === 'configuration' && !showHeroCTA" class="row g-3">
             <div class="col-lg-7">
                 <form class="notifications-card" @submit.prevent="saveConfig()">

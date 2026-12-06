@@ -1,49 +1,7 @@
-<template x-if="loaded && backendReady">
-    <section x-data="agentInteract()" x-show="agentSection === 'interact'" class="notifications-card agents-chat" aria-labelledby="agents-chat-title">
-        <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
-            <h5 class="mb-0" id="agents-chat-title">Chat with <span x-text="backends[savedConfig.backend]"></span></h5>
-            <button class="btn btn-sm btn-outline-secondary" type="button" @click="resetChat()" :disabled="busy || !messages.length">New chat</button>
-        </div>
-        <div class="notifications-card-body">
-            <div class="mb-3">
-                <label for="agents-chat-template" class="form-label">Conversation template (optional)</label>
-                <select id="agents-chat-template" class="form-select" x-model="templateId" :disabled="busy || !!sessionId">
-                    <option value="">General SimpleTuner help</option>
-                    <template x-for="item in templates" :key="item.id">
-                        <option :value="item.id" :selected="item.id === templateId" x-text="item.name"></option>
-                    </template>
-                    <template x-if="templateId && !templates.some(item => item.id === templateId)">
-                        <option :value="templateId" selected>Previously selected template</option>
-                    </template>
-                </select>
-            </div>
-            <div class="agents-chat-history" role="log" aria-label="Conversation" x-ref="chatHistory">
-                <p x-show="!messages.length && !busy" class="text-muted mb-0">Ask about installing SimpleTuner, configuring a training environment, or finding a parameter.</p>
-                <template x-for="(message, index) in messages" :key="index">
-                    <div class="agents-chat-message" :class="{'agents-chat-user': message.role === 'user'}">
-                        <strong class="small" x-text="message.role === 'user' ? 'You' : backends[savedConfig.backend]"></strong>
-                        <div class="agents-chat-text" x-text="message.content"></div>
-                    </div>
-                </template>
-            </div>
-            <p class="text-muted mt-2 mb-0" role="status" x-show="busy"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Waiting for the agent…</p>
-            <p class="alert alert-danger mt-2" role="alert" x-show="chatError" x-text="chatError"></p>
-            <form class="mt-3" @submit.prevent="sendMessage()">
-                <label for="agents-chat-message" class="form-label">Your message</label>
-                <textarea id="agents-chat-message" x-ref="chatInput" x-model="draft" class="form-control" rows="3" required
-                          maxlength="4000" :disabled="busy" @keydown.ctrl.enter.prevent="sendMessage()" @keydown.meta.enter.prevent="sendMessage()"></textarea>
-                <div class="d-flex flex-wrap align-items-start justify-content-between mt-3 gap-3">
-                    <div>
-                        <label class="form-check mb-0">
-                            <input type="checkbox" class="form-check-input" x-model="provideInfo" aria-describedby="agents-chat-context-help"
-                                   @change="sessionStorage.setItem(storageKey + '.context', $event.target.checked ? 'on' : 'off')">
-                            Provide more information
-                        </label>
-                        <div id="agents-chat-context-help" class="form-text">Include the active environment name and the names of settings that differ from their defaults.</div>
-                    </div>
-                    <button class="btn btn-primary" type="submit" :disabled="busy || !draft.trim()">Send message</button>
-                </div>
-            </form>
-        </div>
-    </section>
+<template x-if="loaded && backendReady && agentSection === 'interact'">
+    <div x-data="{ get chatBackendLabel() { return backends[savedConfig.backend] }, get chatTemplates() { return templates } }">
+        {% with chat_surface='interact' %}
+            {% include 'partials/agent_chat.html' %}
+        {% endwith %}
+    </div>
 </template>

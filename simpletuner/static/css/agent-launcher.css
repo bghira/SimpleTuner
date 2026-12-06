@@ -1,0 +1,97 @@
+.agent-launcher-button,
+.agent-launcher-window {
+    position: fixed;
+    z-index: 1040;
+}
+
+.agent-launcher-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    height: 44px;
+    padding: 0 .875rem;
+    border-radius: 999px;
+    box-shadow: var(--shadow-lg);
+}
+
+.agent-launcher-window {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: var(--text-primary);
+    background: var(--dark-bg);
+    border: 1px solid var(--event-dock-border);
+    border-radius: 12px;
+    box-shadow: var(--shadow-event-dock);
+    overflow: hidden;
+}
+
+.agent-launcher-window[data-docked="true"] {
+    border-radius: 0;
+}
+
+.dashboard-wrapper:has(.agent-launcher-window[data-docked="true"]) .main-content {
+    margin-right: var(--agent-docked-width, 0px);
+}
+
+.dashboard-wrapper:has(.agent-launcher-window[data-open="true"]) .event-dock-shell.agent-launcher-manual-menu {
+    z-index: 1045;
+}
+
+.agent-launcher-toolbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: .375rem;
+    padding: .375rem .5rem;
+    border-bottom: 1px solid var(--event-dock-border);
+}
+
+.agent-launcher-title {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: .5rem;
+    align-self: stretch;
+}
+
+.agent-launcher-title[data-draggable="true"] {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.agent-launcher-title h2 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.agent-launcher-icon {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
+    color: var(--text-primary);
+}
+
+.agent-launcher-content {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: .625rem;
+}
+
+#agent-launcher-resize {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    touch-action: none;
+    background: linear-gradient(135deg, transparent 55%, var(--event-dock-border) 55%, var(--event-dock-border) 68%, transparent 68%, transparent 78%, var(--event-dock-border) 78%);
+}

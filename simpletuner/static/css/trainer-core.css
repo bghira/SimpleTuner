@@ -152,6 +152,7 @@
 .event-dock {
     width: 100%;
     max-width: calc(1400px + 4rem);
+    max-height: var(--agent-events-height-cap, 90vh);
     background: var(--event-dock-bg);
     border: 1px solid var(--event-dock-border);
     border-bottom: none;
@@ -465,11 +466,6 @@
         padding: 0 0.5rem;
     }
 
-    /* Allow event dock to resize up to 90% of viewport */
-    .event-dock {
-        max-height: 90vh !important;
-    }
-
     .event-dock-toolbar {
         padding: var(--spacing-xs) var(--spacing-sm);
         flex-wrap: nowrap;
@@ -626,10 +622,6 @@
 
 /* Very small screens - further simplification */
 @media (max-width: 480px) {
-    .event-dock {
-        max-height: 90vh !important;
-    }
-
     .event-dock-toolbar {
         padding: var(--spacing-xs);
     }

@@ -104,6 +104,20 @@ else:
         self.assertEqual(self.client.get(f"{self.url}/{sid}").status_code, 404)
         self.assertEqual(self.client.post(self.url, json={"message": "take over", "session_id": sid}).status_code, 404)
 
+    def test_chat_metadata_is_admin_only_and_omits_prompts(self):
+        self.configure("print('hello')")
+        template = self.agents.save_template(AgentTemplate(name="Guidance", prompt="Administrator guidance"))
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        metadata = response.json()
+        self.assertEqual(metadata["backend"], "custom")
+        self.assertIn({"id": template["id"], "name": "Guidance"}, metadata["templates"])
+        self.assertTrue(all(set(item) == {"id", "name"} for item in metadata["templates"]))
+
+        self.user.is_admin = False
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
     def test_access_readiness_and_payload_validation(self):
         self.assertFalse(self.client.get("/api/agents/config").json()["backend_ready"])
         self.assertEqual(self.client.post(self.url, json={"message": "hello"}).status_code, 409)
@@ -213,6 +227,48 @@ print(json.dumps({"reply":json.dumps(json.loads(raw.split("\\n\\n",1)[1])["envir
                 self.assertEqual(turn.result().status_code, 200)
         history = self.client.get(f"{self.url}/{sid}").json()["messages"]
         self.assertEqual([msg["content"] for msg in history], ["start", "first", "continue", "second"])
+
+    def test_launcher_preferences_are_independent_of_backend_configuration(self):
+        url = "/api/agents/launcher"
+        with patch("simpletuner.simpletuner_sdk.server.routes.agents.install_info") as install_info:
+            response = self.client.get(url)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(response.json(), {"visible": True, "destination": "floating", "backend_ready": False})
+            preferences = {"visible": False, "destination": "interact"}
+            self.assertEqual(self.client.put(url, json=preferences).json(), {**preferences, "backend_ready": False})
+            install_info.assert_not_called()
+
+        self.configure("print('ready')")
+        original = self.agents.config()
+        self.assertEqual(self.client.get(url).json(), {**preferences, "backend_ready": True})
+        self.assertEqual(self.client.get("/api/agents/config").json()["launcher"], preferences)
+        self.assertEqual(self.client.put(url, json={**preferences, "enabled": False}).status_code, 422)
+        self.assertEqual(self.client.put(url, json={**preferences, "destination": "invalid"}).status_code, 422)
+        self.assertEqual(self.agents.config(), original)
+
+        AgentStore.reset_instance()
+        self.app.state.agent_store = AgentStore(self.root / "jobs.db")
+        self.assertEqual(self.client.get(url).json(), {**preferences, "backend_ready": True})
+
+    def test_saving_launcher_preferences_does_not_interrupt_chat(self):
+        self.configure("print('ready')")
+        started, release = threading.Event(), threading.Event()
+
+        async def held_turn(*args):
+            started.set()
+            await asyncio.to_thread(release.wait, 5)
+            return "finished", None
+
+        with patch("simpletuner.simpletuner_sdk.server.routes.agents.ask_cli", held_turn), ThreadPoolExecutor() as pool:
+            turn = pool.submit(self.client.post, self.url, json={"message": "start"})
+            try:
+                self.assertTrue(started.wait(5))
+                response = self.client.put("/api/agents/launcher", json={"visible": False, "destination": "interact"})
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.json()["backend_ready"])
+            finally:
+                release.set()
+            self.assertEqual(turn.result(timeout=5).json()["reply"], "finished")
 
     def test_timeout_and_output_limit(self):
         self.configure("import time; time.sleep(5)")
