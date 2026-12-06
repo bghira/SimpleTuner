@@ -373,7 +373,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 以服务器管理员身份打开 **Administration → Agents**。在 **Easy Mode** 中选择 **Set up an agent**，选择编码工具并确认服务器能找到它。请用运行 SimpleTuner 的账户登录该工具。确认步骤会列出可以自动运行的模板。首次安装时，**Enable agents** 仅启用手动运行。使用 **Run for a job** 选择训练环境，或使用 **Manage automatic runs** 配置触发条件。**Advanced settings** 打开完整表单，可指定自定义程序和指令目录。浏览器会记住你选择的视图。
 
-首次打开时会显示 **Configuration**，以后会记住上次使用的标签页。启用已配置的编码工具后，即可使用 **Interact** 和 **Runs**。在 **Interact** 中可以咨询安装、环境配置和训练参数。发送首条消息前可选择一个模板作为对话背景。默认开启的 **Provide extra info to agent** 会在下一条消息中附上当前环境的名称以及与默认值不同的设置名称。关闭它即可省略这些信息。助手还可以在侧边栏中搜索参数。
+首次打开时会显示 **Configuration**，以后会记住上次使用的标签页。启用已配置的编码工具后，即可使用 **Interact** 和 **Runs**。在 **Interact** 中可以咨询安装、环境配置和训练参数。发送首条消息前可选择一个模板作为对话背景。默认开启的 **Provide extra info to agent** 会在下一条消息中附上当前环境的名称以及与默认值不同的设置名称。关闭它即可省略这些信息。请助手查找参数时，如果只有一个匹配项，界面会自动打开它。如果有多个匹配项，光标会移到侧边栏的搜索框，方便你选择。发送下一条消息时，助手会收到这次搜索的结果。
 
 例如，可以说“切换到验证环境”，并给出环境选择器中显示的名称。切换会在当前浏览器中完成。如果有尚未保存的修改，浏览器会先请你确认是否放弃。
 

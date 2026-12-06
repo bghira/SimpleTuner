@@ -54,6 +54,8 @@
                         <div class="agents-chat-message" :class="{'agents-chat-user': message.role === 'user'}">
                             <strong class="small" x-text="message.role === 'user' ? 'You' : chatBackendLabel"></strong>
                             <div class="agents-chat-text" x-text="message.content"></div>
+                            <small class="text-muted" x-show="message.parameter_search_result"
+                                   x-text="$store.agentChat.searchLabel(message)"></small>
                             <template x-if="index === chat.messages.length - 1 && $store.agentChat.pendingForm">
                                 <button type="button" class="btn btn-sm btn-outline-primary mt-2" data-agent-form-reopen
                                         :disabled="chat.busy" @click="$store.agentChat.openForm(message.action.form_id)">

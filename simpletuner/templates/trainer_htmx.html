@@ -6838,7 +6838,7 @@ function trainerComponent() {
 
                 <!-- Search Box -->
                 <div class="sidebar-search" x-data="searchComponent()"
-                     @agent-parameter-search.window="query = $event.detail.query; handleSearch(); if (window.matchMedia('(max-width: 1024px)').matches) sidebarOpen = true">
+                     @agent-parameter-search.window="$event.detail.completion = searchFromAgent($event.detail.query)">
                     <div class="search-input-wrapper">
                         <i class="fas fa-search search-icon"></i>
                         <input
@@ -6865,7 +6865,7 @@ function trainerComponent() {
                     </div>
 
                     <!-- Search Results Dropdown -->
-                    <div class="search-results" x-show="showResults && (results.tabs.length > 0 || results.fields.length > 0)" x-transition>
+                    <div class="search-results" x-show="showResults && query.length >= 2" x-transition>
                         <div class="search-section" x-show="results.tabs.length > 0">
                             <div class="search-section-title">Tabs</div>
                             <template x-for="(result, index) in results.tabs" :key="`tab-${index}`">

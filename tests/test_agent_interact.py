@@ -98,7 +98,10 @@ else:
         history = self.client.get(f"{self.url}/{sid}")
         self.assertEqual(history.headers["Cache-Control"], "no-store")
         self.assertEqual(history.json()["template_id"], template["id"])
-        self.assertEqual(history.json()["messages"][-1], {"role": "assistant", "content": "second reply"})
+        self.assertEqual(
+            history.json()["messages"][-1],
+            {"role": "assistant", "content": "second reply", "action": second.json()["action"]},
+        )
 
         self.user = User(id=2, email="other@example.com", username="other", is_admin=True)
         self.assertEqual(self.client.get(f"{self.url}/{sid}").status_code, 404)
@@ -276,6 +279,24 @@ print(json.dumps({"reply":json.dumps(json.loads(raw.split("\\n\\n",1)[1])["envir
             self.assertEqual(self.client.post(self.url, json={"message": "wait"}).status_code, 504)
         self.configure("print('A' * 100000)")
         self.assertEqual(self.client.post(self.url, json={"message": "large response"}).status_code, 502)
+
+    def test_search_feedback_must_match_the_preceding_action(self):
+        self.configure(
+            """import sys, json
+turns = json.loads(sys.argv[-1].split('\\n\\n', 1)[1])["messages"]
+assert all("parameter_search_result" not in turn for turn in turns)
+print(json.dumps({"reply":"Look here.", "action":{"type":"parameter_search", "query":"learning_rate"}}))
+"""
+        )
+        sid = self.client.post(self.url, json={"message": "Find a field"}).json()["session_id"]
+        body = {
+            "session_id": sid,
+            "message": "Continue",
+            "parameter_search_result": {"query": "unrelated", "outcome": "none"},
+        }
+        self.assertEqual(self.client.post(self.url, json=body).status_code, 200)
+        body["parameter_search_result"]["outcome"] = "unstructured browser text"
+        self.assertEqual(self.client.post(self.url, json=body).status_code, 422)
 
     def test_rejects_invalid_browser_actions(self):
         for candidate in (

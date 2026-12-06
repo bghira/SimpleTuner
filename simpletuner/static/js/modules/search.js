@@ -10,12 +10,13 @@ function searchComponent() {
         showResults: false,
         highlightedIndex: -1,
         searchTimeout: null,
-        isLoading: false,
+        searchVersion: 0,
 
         init() {
             // Hide results when clicking outside
             document.addEventListener('click', (e) => {
                 if (!this.$el.contains(e.target)) {
+                    this.cancelPendingSearch();
                     this.showResults = false;
                     this.highlightedIndex = -1;
                 }
@@ -23,6 +24,7 @@ function searchComponent() {
 
             // Hide results on escape key
             document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') this.cancelPendingSearch();
                 if (e.key === 'Escape' && this.showResults) {
                     this.showResults = false;
                     this.highlightedIndex = -1;
@@ -80,29 +82,44 @@ function searchComponent() {
             });
         },
 
-        async handleSearch() {
-            // Clear previous timeout
-            if (this.searchTimeout) {
-                clearTimeout(this.searchTimeout);
-            }
+        cancelPendingSearch() {
+            clearTimeout(this.searchTimeout);
+            return ++this.searchVersion;
+        },
 
-            // Don't search for very short queries
+        handleSearch() {
+            const version = this.cancelPendingSearch();
             if (this.query.length < 2) {
-                // Clear highlights and filtering but keep results for potential re-showing
                 this.clearAllHighlights();
                 this.clearFiltering();
                 this.showResults = false;
                 this.highlightedIndex = -1;
                 return;
             }
+            this.searchTimeout = setTimeout(() => this.performSearch(version), 300);
+        },
 
-            // Debounce search with 300ms delay
-            this.searchTimeout = setTimeout(async () => {
-                await this.performSearch();
-            }, 300);
+        async searchFromAgent(query) {
+            const version = this.cancelPendingSearch();
+            this.query = query;
+            const status = await this.performSearch(version);
+            if (status !== 'ready') return status;
+            if (version !== this.searchVersion) return 'interrupted';
+
+            if (this.totalResults === 1) {
+                this.highlightedIndex = 0;
+                return (await this.selectHighlighted()) ? 'selected' : 'unavailable';
+            }
+
+            if (window.matchMedia('(max-width: 1024px)').matches) Alpine.store('trainer').sidebarOpen = true;
+            await this.$nextTick();
+            if (version !== this.searchVersion) return 'interrupted';
+            this.$el.querySelector('.search-input').focus();
+            return this.hasResults ? 'multiple' : 'none';
         },
 
         resetSearchState() {
+            this.cancelPendingSearch();
             // Clear all highlights and filtering
             this.clearAllHighlights();
             this.clearFiltering();
@@ -118,52 +135,28 @@ function searchComponent() {
             console.log('Search state reset completed');
         },
 
-        async performSearch() {
-            if (this.isLoading) return;
-
-            this.isLoading = true;
-
+        async performSearch(version) {
             try {
-                console.log('🔍 SEARCHING FOR:', this.query);
                 const response = await fetch(`/web/trainer/search?q=${encodeURIComponent(this.query)}&limit=10`);
-
-                if (!response.ok) {
-                    throw new Error('Search failed');
-                }
-
+                if (!response.ok) throw new Error('Search failed');
                 const data = await response.json();
-                this.results = data.results || { tabs: [], fields: [] };
-
-                console.log('📋 RAW SEARCH RESULTS:', data);
-                console.log('📋 PROCESSED RESULTS:', this.results);
-                console.log('📊 TABS FOUND:', this.results.tabs.length, this.results.tabs);
-                console.log('📊 FIELDS FOUND:', this.results.fields.length, this.results.fields);
-
-                // Log all field details for debugging
-                this.results.fields.forEach((field, index) => {
-                    console.log(`  📝 FIELD ${index + 1}: ${field.name} (${field.title}) in ${field.context?.tab}`);
-                });
-
+                if (version !== this.searchVersion) return 'interrupted';
+                if (data.error) throw new Error('Search failed');
+                this.results = data.results;
                 this.showResults = true;
                 this.highlightedIndex = -1;
-
-                // No result limiting - keep all fields since we don't have that many
-                const totalTabs = this.results.tabs.length;
-                const totalFields = this.results.fields.length;
-
-                console.log(`📊 TOTAL RESULTS: ${totalTabs} tabs + ${totalFields} fields = ${totalTabs + totalFields} total (no limiting)`);
-                console.log(`� KEEPING ALL ${totalTabs} tabs and ${totalFields} fields`);
-
+                return 'ready';
             } catch (error) {
+                if (version !== this.searchVersion) return 'interrupted';
                 console.error('Search error:', error);
                 this.results = { tabs: [], fields: [] };
                 this.showResults = false;
-            } finally {
-                this.isLoading = false;
+                return 'unavailable';
             }
         },
 
         clearSearch() {
+            this.cancelPendingSearch();
             console.log('🧹 CLEARING SEARCH - removing all highlights and tab styling');
 
             this.query = '';
@@ -231,25 +224,25 @@ function searchComponent() {
             if (this.highlightedIndex < totalTabs) {
                 // Select tab
                 const tab = this.results.tabs[this.highlightedIndex];
-                this.selectTab(tab.name);
+                return this.selectTab(tab.name);
             } else {
                 // Select field
                 const fieldIndex = this.highlightedIndex - totalTabs;
                 const field = this.results.fields[fieldIndex];
-                this.selectField(field);
+                return this.selectField(field);
             }
         },
 
         selectTab(tabName) {
             // Use simple tab switching - let the existing system handle it
             const tabButton = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
-            if (tabButton) {
-                tabButton.click();
-            }
+            if (!tabButton) return false;
+            tabButton.click();
 
             // Hide search results after selection
             this.showResults = false;
             this.highlightedIndex = -1;
+            return true;
         },
 
         selectField(fieldResult) {
@@ -268,15 +261,11 @@ function searchComponent() {
             console.log('✅ STORED PRIMARY FIELD:', this.primarySelectedField);
 
             // First switch to the correct tab
-            this.selectTab(fieldResult.context.tab);
+            if (!this.selectTab(fieldResult.context.tab)) return false;
 
             // Wait for HTMX to settle before highlighting
             // HTMX replaces DOM content after tab switch, so we need to wait
-            this.waitForHtmxAndHighlight(fieldResult.name);
-
-            // Hide search results after selection
-            this.showResults = false;
-            this.highlightedIndex = -1;
+            return this.waitForHtmxAndHighlight(fieldResult.name);
         },
 
         // Apply search highlighting to current tab (for when user switches tabs manually)
@@ -466,88 +455,42 @@ function searchComponent() {
          * Wait for HTMX to settle after tab switch, then highlight the field.
          * This handles the race condition where HTMX replaces DOM content after we try to highlight.
          */
-        waitForHtmxAndHighlight(fieldName) {
-            console.log('⏳ WAITING FOR HTMX TO SETTLE before highlighting:', fieldName);
+        async waitForHtmxAndHighlight(fieldName) {
+            const version = this.searchVersion;
+            const selectedTab = this.primarySelectedField.tabName;
+            const tab = document.querySelector(`.tab-btn[data-tab="${selectedTab}"]`);
+            // A tab click starts its HTMX request synchronously, even for the current tab.
+            if (tab?.classList.contains('htmx-request')) {
+                const loaded = await new Promise(resolve => {
+                    const finish = (event) => {
+                        if (event.detail.requestConfig?.elt !== tab) return;
+                        for (const type of events) document.removeEventListener(type, finish);
+                        resolve(event.type === 'htmx:afterSettle');
+                    };
+                    const events = ['htmx:afterSettle', 'htmx:responseError', 'htmx:sendError', 'htmx:sendAbort', 'htmx:timeout', 'htmx:swapError'];
+                    for (const type of events) document.addEventListener(type, finish);
+                });
+                if (!loaded) return false;
+            }
+            await this.$nextTick();
+            if (this.searchVersion !== version || !tab?.classList.contains('active')) return false;
+            const element = this.findFieldElements(fieldName)[0];
+            if (!element) return false;
 
-            // Track if we've already handled this (to avoid double-handling)
-            let handled = false;
-
-            const doHighlight = () => {
-                if (handled) return;
-                handled = true;
-
-                console.log('🔍 HTMX SETTLED - NOW LOOKING FOR FIELD:', fieldName);
-                const fieldElements = this.findFieldElements(fieldName);
-                console.log('  - Found', fieldElements.length, 'elements');
-
-                if (fieldElements.length > 0) {
-                    const targetElement = fieldElements[0];
-                    let expandedToggles = [];
-
-                    try {
-                        // Expand any collapsed sections containing this field
-                        console.log('🔓 CHECKING FOR COLLAPSED SECTIONS...');
-                        expandedToggles = this.expandCollapsedSections(targetElement);
-
-                        if (expandedToggles.length > 0) {
-                            console.log(`🔓 EXPANDED ${expandedToggles.length} COLLAPSED SECTION(S)`);
-                            // Highlight the toggle buttons that were expanded
-                            this.highlightToggleButtons(expandedToggles);
-                        }
-                    } catch (expandError) {
-                        console.warn('⚠️ Error expanding collapsed sections:', expandError);
-                    }
-
-                    // Wait a bit for expansion animation to complete before scrolling
-                    setTimeout(() => {
-                        try {
-                            // Re-find element in case DOM changed during expansion
-                            const freshElements = this.findFieldElements(fieldName);
-                            const element = freshElements.length > 0 ? freshElements[0] : targetElement;
-
-                            // Set flag to indicate primary highlight was set by search result click
-                            this.hasPrimaryHighlight = true;
-
-                            // Scroll to and highlight the field
-                            this.scrollToElement(element);
-                            this.highlightPrimaryField(element);
-
-                            // Focus the field
-                            try {
-                                this.focusField(element);
-                            } catch (focusError) {
-                                console.warn('Failed to focus field:', focusError);
-                            }
-
-                            console.log('✅ FIELD HIGHLIGHTED SUCCESSFULLY:', fieldName);
-                        } catch (highlightError) {
-                            console.warn('⚠️ Error highlighting field:', highlightError);
-                        }
-                    }, expandedToggles.length > 0 ? 200 : 50);
-                } else {
-                    console.warn('❌ NO FIELD ELEMENTS FOUND FOR:', fieldName);
-                }
-            };
-
-            // Listen for HTMX afterSettle event (fires when content is fully loaded)
-            const htmxHandler = (event) => {
-                console.log('📡 HTMX afterSettle event received');
-                document.removeEventListener('htmx:afterSettle', htmxHandler);
-                // Small additional delay to ensure all form initialization is complete
-                setTimeout(doHighlight, 100);
-            };
-
-            document.addEventListener('htmx:afterSettle', htmxHandler);
-
-            // Fallback: if HTMX doesn't fire within 1 second, proceed anyway
-            // This handles cases where the tab is already loaded (no HTMX request)
-            setTimeout(() => {
-                if (!handled) {
-                    console.log('⚠️ HTMX timeout - proceeding with highlight');
-                    document.removeEventListener('htmx:afterSettle', htmxHandler);
-                    doHighlight();
-                }
-            }, 1000);
+            const fullForm = element.closest('[data-search-full-form]');
+            if (fullForm && !fullForm.getClientRects().length) {
+                Alpine.$data(fullForm).hints.ez_mode = false;
+                await this.$nextTick();
+            }
+            const toggles = this.expandCollapsedSections(element);
+            if (toggles.length) this.highlightToggleButtons(toggles);
+            await this.$nextTick();
+            if (!element.getClientRects().length) return false;
+            this.hasPrimaryHighlight = true;
+            this.highlightPrimaryField(element);
+            this.scrollToElement(element);
+            this.focusField(element);
+            return true;
         },
 
         /**

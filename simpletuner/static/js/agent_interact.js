@@ -3,6 +3,14 @@ window.agentBackendLabels = {
     opencode: 'OpenCode', ollama: 'Ollama (via Codex CLI)', custom: 'Custom CLI',
 };
 
+const agentSearchLabels = new Map([
+    ['selected', 'The sidebar selected the only match.'],
+    ['multiple', 'Several matches. Choose one in the sidebar to open it.'],
+    ['none', 'No matches. Try a different search term.'],
+    ['unavailable', 'The sidebar could not open the search or its result.'],
+    ['interrupted', 'Another search replaced this one.'],
+]);
+
 const agentProgressLabels = new Map([
     ['restoring', 'Restoring conversation…'],
     ['waiting', 'Waiting for the agent…'],
@@ -145,6 +153,13 @@ document.addEventListener('alpine:init', () => {
                 chat.sessionId = id;
                 chat.templateId = history.template_id || '';
                 chat.messages = history.messages;
+                const latest = chat.messages.at(-1);
+                if (latest?.action?.type === 'parameter_search') {
+                    const saved = sessionStorage.getItem(this.searchResultKey(chat, latest.action));
+                    if (agentSearchLabels.has(saved)) {
+                        latest.parameter_search_result = {query: latest.action.query, outcome: saved};
+                    }
+                }
             } catch (error) {
                 if (chat !== this.conversation) return;
                 if (error.status === 404) sessionStorage.removeItem(storageKey);
@@ -154,9 +169,20 @@ document.addEventListener('alpine:init', () => {
                 chat.progress = '';
             }
         },
+        searchResultKey(chat, action) {
+            return chat.storageKey + '.' + chat.sessionId + '.search.' + action.query;
+        },
+        searchLabel(message) {
+            return agentSearchLabels.get(message.parameter_search_result?.outcome) || '';
+        },
+        clearSearchReceipt(chat, message) {
+            const action = message?.action;
+            if (action?.type === 'parameter_search') sessionStorage.removeItem(this.searchResultKey(chat, action));
+        },
         resetChat() {
             const chat = this.conversation;
             if (!chat || chat.busy) return;
+            this.clearSearchReceipt(chat, chat.messages.at(-1));
             chat.messages = [];
             chat.form = null;
             chat.sessionId = chat.draft = chat.templateId = chat.chatError = '';
@@ -169,6 +195,8 @@ document.addEventListener('alpine:init', () => {
             sessionStorage.setItem(chat.storageKey + '.context', checked ? 'on' : 'off');
         },
         addContext(chat, body) {
+            const feedback = chat.messages.at(-1)?.parameter_search_result;
+            if (feedback) body.parameter_search_result = feedback;
             const { activeEnvironment } = Alpine.store('trainer');
             if (chat.provideInfo && activeEnvironment) {
                 body.environment = activeEnvironment;
@@ -246,6 +274,7 @@ document.addEventListener('alpine:init', () => {
             this.maybeOpenReplyForm();
         },
         async acceptReply(chat, result) {
+            this.clearSearchReceipt(chat, chat.messages.at(-2));
             chat.sessionId = result.session_id;
             sessionStorage.setItem(chat.storageKey, result.session_id);
             chat.form = null;
@@ -254,7 +283,18 @@ document.addEventListener('alpine:init', () => {
             if (!action || !this.hasVisibleChat()) return;
             if (action.type === 'parameter_search' && typeof action.query === 'string' &&
                 action.query.trim().length >= 2 && action.query.length <= 128) {
-                window.dispatchEvent(new CustomEvent('agent-parameter-search', {detail: {query: action.query.trim()}}));
+                const detail = {query: action.query.trim(), completion: null};
+                window.dispatchEvent(new CustomEvent('agent-parameter-search', {detail}));
+                let outcome;
+                try {
+                    outcome = await detail.completion;
+                } catch (error) {
+                    console.error('Could not complete the sidebar search:', error);
+                }
+                if (chat !== this.conversation) return;
+                if (!agentSearchLabels.has(outcome)) outcome = 'unavailable';
+                chat.messages.at(-1).parameter_search_result = {query: detail.query, outcome};
+                sessionStorage.setItem(this.searchResultKey(chat, action), outcome);
             } else if (action.type === 'switch_environment') {
                 const detail = {environment: action.environment, completion: null};
                 window.dispatchEvent(new CustomEvent('agent-switch-environment', {detail}));

@@ -358,6 +358,11 @@ async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=No
             user_message = {"role": "user", "content": payload.message}
         else:
             user_message = await _form_user_message(payload.form_response, previous)
+        feedback = payload.parameter_search_result
+        if feedback is not None:
+            last_action = previous[-1].get("action") if previous else None
+            if last_action == {"type": "parameter_search", "query": feedback.query}:
+                previous[-1]["parameter_search_result"] = feedback.model_dump()
         messages = [*previous, user_message]
         prompt = format_prompt(template, context, messages)
         reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
@@ -367,6 +372,8 @@ async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=No
             assistant_message["action"] = action
             if scope:
                 assistant_message["form_scope"] = scope
+        elif action and action["type"] == "parameter_search":
+            assistant_message["action"] = action
         completed = [*messages, assistant_message]
     finally:
         await asyncio.to_thread(chat.finish, session_id, lease, completed)

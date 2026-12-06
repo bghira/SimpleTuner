@@ -10404,13 +10404,24 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         import sys
 
         self._prepare_browser_state()
+        self._set_launcher_preferences()
         script = self.state_dir / "interact_fixture.py"
         script.write_text(
-            "import json, sys\n"
-            "prompt = sys.argv[1]\n"
-            "if 'blue otter' not in prompt or 'Use this template as reference' not in prompt: sys.exit(2)\n"
-            "reply = 'Remembered blue otter.' if 'second turn' in prompt else 'Found the field.'\n"
-            "print(json.dumps({'reply': reply, 'action': {'type': 'parameter_search', 'query': 'learning rate'}}))\n",
+            """import json, sys
+prompt = sys.argv[1]
+assert 'blue otter' in prompt and 'Use this template as reference' in prompt
+messages = json.loads(prompt.split('\\n\\n', 1)[1])['messages']
+message = messages[-1]['content']
+if message == 'Find blue otter':
+    query, reply = 'learning rate', 'Look in the sidebar.'
+elif message == 'second turn':
+    assert messages[-2]['parameter_search_result'] == {'query':'learning rate','outcome':'multiple'}
+    query, reply = 'gradient_accumulation_steps', 'Remembered blue otter.'
+else:
+    assert messages[-2]['parameter_search_result'] == {'query':'gradient_accumulation_steps','outcome':'selected'}
+    query, reply = 'zzzzzzzzz', 'Trying another search.'
+print(json.dumps({'reply':reply, 'action':{'type':'parameter_search', 'query':query}}))
+""",
             encoding="utf-8",
         )
         api = f"{self.base_url}/api/agents"
@@ -10440,16 +10451,39 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
             select = wait.until(EC.visibility_of_element_located((By.ID, "agents-chat-template")))
             Select(select).select_by_visible_text("Chat fixture")
-            for message, reply in (("Find blue otter", "Found the field."), ("second turn", "Remembered blue otter.")):
-                box = wait.until(EC.element_to_be_clickable((By.ID, "agents-chat-message")))
-                box.send_keys(message)
-                button = driver.find_element(By.CSS_SELECTOR, ".agents-chat button[type=submit]")
+
+            def send(view, message):
+                chat = f"[data-agent-chat='{view}']"
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, chat + " textarea"))).send_keys(message)
+                button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, chat + " button[type=submit]")))
                 driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
                 button.click()
-                wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), reply))
-                wait.until(lambda d: d.find_element(By.ID, "sidebar-search").get_attribute("value") == "learning rate")
-                driver.refresh()
+
+            driver.execute_script("localStorage.setItem('st_training_hints', JSON.stringify({ez_mode: true}))")
+            original_size = driver.get_window_size()
+            driver.set_window_size(900, 900)
+            send("interact", "Find blue otter")
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Several matches"))
+            search = driver.find_element(By.ID, "sidebar-search")
+            self.assertEqual(search, driver.switch_to.active_element)
+            self.assertGreater(sum(el.is_displayed() for el in driver.find_elements(By.CLASS_NAME, "search-result-item")), 1)
+            self.assertTrue(driver.find_element(By.CSS_SELECTOR, ".sidebar.active").is_displayed())
+            driver.set_window_size(original_size["width"], original_size["height"])
+            driver.refresh()
+            send("interact", "second turn")
+            wait.until(
+                EC.visibility_of_element_located(
+                    (By.CSS_SELECTOR, ".search-highlighted-field-primary[name*='gradient_accumulation_steps']")
+                )
+            )
+            self.assertTrue(driver.execute_script("return JSON.parse(localStorage.st_training_hints).ez_mode"))
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            send("launcher", "Find an absent setting")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".search-no-results")))
+            self.assertEqual(driver.find_element(By.ID, "sidebar-search"), driver.switch_to.active_element)
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
             wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".agents-chat-history"), "Remembered blue otter."))
+            self.assertEqual(driver.find_element(By.ID, "sidebar-search").get_attribute("value"), "")
 
         self.for_each_browser("interact_live_cli", scenario)
 
