@@ -504,10 +504,12 @@ class JobRepository(BaseSQLiteStore):
                     "UPDATE jobs SET metadata = json_patch(metadata, ?) WHERE job_id = ?",
                     (json.dumps({"check_results": {worker_id: status}}), job_id),
                 )
-            if row["status"] not in {"starting", "running", "training"} or worker_id in completed:
+            if row["status"] not in {"starting", "running", "training", "failed"} or worker_id in completed:
                 return False
-            if log_tail is not None:
+            if log_tail:
                 self._write_worker_log_tail(conn, job_id, log_tail, worker_id)
+            if row["status"] == "failed":
+                return False
             if status == "completed":
                 completed.add(worker_id)
                 conn.execute(

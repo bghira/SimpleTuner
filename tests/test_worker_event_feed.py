@@ -81,3 +81,9 @@ class WorkerEventFeedTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertIsNone(await feed.poll())
+
+        self.assertFalse(await jobs.finish_group_member("visible", "lead", "failed", "late error", "origin traceback"))
+        self.assertFalse(await jobs.finish_group_member("visible", "private", "failed", "other", "unassigned worker"))
+        tails = await jobs.get_worker_log_tails("visible")
+        self.assertEqual(tails, {"lead": "origin traceback", "peer": "[ERROR] Peer failed"})
+        self.assertEqual((await jobs.get("visible")).error_message, "failed")

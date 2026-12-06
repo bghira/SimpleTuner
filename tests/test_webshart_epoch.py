@@ -117,6 +117,22 @@ def _run_rank_owned_stream(rank, rendezvous):
                 if repeated.position != 4:
                     raise AssertionError("Auxiliary dataset restarted with stale peer availability")
             readers.stop.set()
+
+        readers = DistributedShardReaders.attach({"test": backend})
+        if rank == 1:
+
+            def fail():
+                raise OSError("truncated shard read")
+
+            with unittest.TestCase().assertRaisesRegex(OSError, "truncated shard read"):
+                readers.fetch(fail)
+        else:
+            with closing(opened()) as cursor, unittest.TestCase().assertRaises(RuntimeError) as peer:
+                readers.fetch(backend.sampler.shard_availability.can_fetch, cursor)
+            assert "Original traceback from rank 1" in str(peer.exception)
+            assert "OSError: truncated shard read" in str(peer.exception)
+            assert "in fail" in str(peer.exception)
+        readers.stop.set()
     finally:
         dist.destroy_process_group()
 
