@@ -600,6 +600,17 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 </details>
 
+
+### Replay a failed worker job
+
+The job owner or a server administrator with submission permission can retry a failed or cancelled worker job by ID. The retry has a new ID and points to the original with `parent_job_id`. It uses the recorded configuration and original workers in rank order, and writes to a new sibling output directory. If supplied, the full Git revision must be loaded on every worker before dispatch. Reuse the same idempotency key to retrieve the same retry instead of creating another job.
+
+```bash
+simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
+```
+
+Replay verifies the dataset **configuration**, not the underlying data. A concrete local checkpoint is read from its original directory and must still exist on each worker. Its file contents are not verified. Runs with `latest`, ambiguous checkpoints, external publishing, or missing launch records cannot be replayed.
+
 ### Worker Selection
 
 Jobs can specify label requirements for worker matching:

@@ -354,6 +354,21 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
 simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 ```
 
+### ワーカーのソースを更新する { #update-a-workers-source }
+
+自分で管理する永続ワーカーでは、`SIMPLETUNER_WORKER_UPDATE_CHECKOUT` に、そのワーカー専用の変更のない Git チェックアウトを指定します。そのディレクトリから `python -m pip install -e .` を実行してワーカーの Python 環境に SimpleTuner をインストールし、永続モードで起動します。オーケストレーターのワーカー管理者が `origin` のコードを選ぶことを信頼できる場合にのみ有効にしてください。
+
+`admin.workers` 権限を持つ管理者は次のコマンドを実行できます。
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+更新要求はアイドル状態のワーカーへの新規割り当てを停止し、`origin` 上の指定ブランチの先端が期待したコミットと完全に一致することを確認します。そのコミットを指すローカルブランチに切り替えます。既存のブランチはファストフォワードできる場合にのみ更新し、同じ Python コマンドでワーカープロセスを置き換えます。依存関係はインストールしません。未保存の変更やアクティブな割り当てがある場合、または対象ブランチにローカルにしかないコミットがあるか別のワークツリーで使われている場合は拒否します。成功・失敗にかかわらず、新規割り当ては停止したままです。
+
+`simpletuner workers resume WORKER_ID` で割り当てを再開する前に、`revision` が期待する SHA と一致し、`connected` が true で、`session_id` が更新要求で返された値と異なることを確認してください。Git チェックアウトが更新されただけでは、新しいプロセスの起動は確認できません。
+
 ### トークンのローテーション
 
 ワーカーの認証トークンを再生成：

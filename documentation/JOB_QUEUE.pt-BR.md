@@ -600,6 +600,17 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 </details>
 
+
+### Reexecutar um job de worker com falha
+
+O proprietário do job ou um administrador do servidor com permissão de envio pode reexecutar por ID um job de worker com falha ou cancelado. A nova execução tem outro ID e referencia o job original com `parent_job_id`. Ela usa a configuração registrada e os workers originais na mesma ordem de ranks, e grava em um novo diretório de saída ao lado do original. Se uma revisão completa do Git for informada, todos os workers precisam carregá-la antes do despacho. Reutilize a mesma chave de idempotência para recuperar a mesma execução sem criar outro job.
+
+```bash
+simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
+```
+
+A reexecução verifica a **configuração** do dataset, não os dados. Um checkpoint local específico é lido do diretório original e precisa continuar existindo em cada worker. O conteúdo dos arquivos não é verificado. Execuções com `latest`, checkpoints ambíguos, publicação externa ou sem registro de início não podem ser reexecutadas.
+
 ### Selecao de workers
 
 Jobs podem especificar requisitos de labels para combinacao de workers:

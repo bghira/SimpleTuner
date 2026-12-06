@@ -365,3 +365,21 @@
         flex-direction: column;
     }
 }
+
+#notification-agents fieldset,
+#notification-agents .notifications-card,
+#notification-agents .list-group-item > div {
+    min-width: 0;
+}
+
+#notification-agents pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow: auto;
+}
+
+#notification-agents .agents-easy-form {
+    max-width: 34rem;
+    min-width: 0;
+}

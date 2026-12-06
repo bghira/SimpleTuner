@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,15 +11,15 @@ from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
 
 class ResumeLRSchedulerTests(unittest.TestCase):
     @patch("simpletuner.helpers.training.trainer.AttentionBackendController.on_load_checkpoint")
-    def test_constant_with_warmup_resume_restores_configured_lr(self, mock_attention_backend):
+    def test_worker_replay_resumes_from_original_directory_and_restores_configured_lr(self, mock_attention_backend):
         with tempfile.TemporaryDirectory() as tmpdir:
             checkpoint_dir = Path(tmpdir, "checkpoint-100")
             checkpoint_dir.mkdir()
             trainer = object.__new__(Trainer)
             trainer.model = SimpleNamespace(reset_flow_custom_timestep_cursor=Mock())
             trainer.config = SimpleNamespace(
-                output_dir=tmpdir,
-                resume_from_checkpoint=str(checkpoint_dir),
+                output_dir=str(Path(tmpdir, "isolated-output")),
+                resume_from_checkpoint=checkpoint_dir.name,
                 total_steps_remaining_at_start=100,
                 global_resume_step=1,
                 num_train_epochs=1,
@@ -50,6 +51,7 @@ class ResumeLRSchedulerTests(unittest.TestCase):
             )
 
             with (
+                patch.dict(os.environ, {"SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT": str(checkpoint_dir)}),
                 patch("simpletuner.helpers.training.state_tracker.StateTracker.get_datasets", return_value={}),
                 patch("simpletuner.helpers.training.state_tracker.StateTracker.get_global_step", return_value=100),
                 patch("simpletuner.helpers.training.state_tracker.StateTracker.set_global_resume_step"),

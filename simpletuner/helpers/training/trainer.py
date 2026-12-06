@@ -5077,7 +5077,12 @@ class Trainer:
 
         while True:
             checkpoint_dir = None
-            if resume_value != "latest" and self._resume_path_is_remote(resume_value):
+            if replay_checkpoint := os.environ.get("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"):
+                if os.path.basename(replay_checkpoint) != resume_value or not os.path.isdir(replay_checkpoint):
+                    raise ValueError("The recorded replay checkpoint is unavailable.")
+                checkpoint_dir = replay_checkpoint
+                path = resume_value
+            elif resume_value != "latest" and self._resume_path_is_remote(resume_value):
                 checkpoint_dir = self._download_remote_checkpoint(resume_value)
                 path = os.path.basename(checkpoint_dir.rstrip("/"))
             elif resume_value != "latest":

@@ -369,6 +369,32 @@ En la página **Environment**, verás el trabajo de entrenamiento recién config
 
 En **Training Events**, filtra los logs por worker o abre una imagen de validación terminada en la galería. Al apagar el servidor, **Stop local jobs** está marcado por defecto y **Stop worker jobs** es opcional. Desmarca **Stop local jobs** para que los entrenamientos locales continúen y el servidor vuelva a conectarse al reiniciar.
 
+## Agentes de notificaciones { #notification-agents }
+
+Abre **Notifications → Agents** como administrador del servidor. En **Easy Mode**, pulsa **Set up an agent**, elige una herramienta y comprueba que el servidor la detecta. Inicia sesión en la herramienta con la cuenta que ejecuta SimpleTuner. El paso de revisión muestra qué plantillas pueden iniciarse automáticamente. En una instalación nueva, **Enable agents** solo habilita la ejecución manual. Usa **Run for a job** para elegir un trabajo reciente o **Manage automatic runs** para configurar un evento. **Advanced settings** abre el formulario completo, incluidos los programas personalizados y los directorios de instrucciones. El navegador recuerda la vista elegida.
+
+Para Ollama, elige uno de los modelos disponibles en la lista del servidor. Una vez habilitados los agentes, **Manage automatic runs** permite activar la regla de reparación incluida y elegir cuántos fallos deben ocurrir antes de cada reparación. Los eventos y las instrucciones personalizados se editan en **Templates**.
+
+Codex, Claude, Gemini y OpenCode usan su propia configuración de herramientas y aprobaciones. La opción Ollama necesita un modelo local de Ollama en ejecución y la CLI de Codex, que aporta las herramientas de programación. Puedes cambiar el modelo predeterminado. Un backend personalizado recibe un ejecutable y argumentos con `{template}`; también admite `{model}` y `{workspace}`. Revisa los permisos de archivos, terminal, red y publicación de la CLI. El agente se ejecuta como usuario del servidor y puede modificar su espacio de trabajo.
+
+En **Instruction directories**, indica directorios existentes del servidor separados por dos puntos, por ejemplo `instructions:team-instructions`. La ejecución enumera los archivos `AGENTS.md` y `CLAUDE.md` que se encuentran directamente en esos directorios y en la raíz del espacio de trabajo. **Installation and workspace** muestra la ubicación del paquete y el directorio inicial. Las instalaciones desde el código fuente y las editables empiezan en su repositorio. Una instalación como paquete empieza en su directorio de paquetes. Para corregir el código o preparar una pull request, usa un repositorio que corresponda a la versión instalada. Deja **Trusted frontend URL** en blanco para usar el servidor local, o indica un origen HTTPS de confianza o un origen HTTP local.
+
+En **Templates**, empieza con un prompt de diagnóstico y usa **Run manually** con el ID de un trabajo existente. La ejecución manual omite el umbral de eventos, pero requiere que la ejecución global esté activa. Variables del prompt disponibles: `{job_id}`, `{config_name}`, `{provider}`, `{status}`, `{worker_ids}`, `{event}`, `{run_id}`, `{api_url}`, `{install_kind}`, `{install_version}`, `{install_revision}`, `{package_path}`, `{workspace}` y `{instruction_files}`.
+
+> Lee {instruction_files}. Consulta los registros de {job_id} en {api_url}. Resume el fallo y sugiere una prueba. No edites archivos, publiques cambios, reinicies servicios ni repitas el trabajo.
+
+Para automatizar la ejecución, activa los disparadores de la plantilla y elige los eventos. El umbral cuenta cada evento seleccionado por separado para cada plantilla, propietario del trabajo, proveedor y configuración de entrenamiento, como máximo una vez por trabajo y evento. Si la configuración no tiene nombre, el ID del trabajo separa el contador. Un umbral de 2 para `job.failed` ejecuta el agente en el segundo, cuarto y siguientes fallos pares de la serie. `job.completed` pone a cero el contador de fallos, incluso si no se ha seleccionado como evento. Los reintentos no activan agentes automáticamente. **Runs → View run** muestra el ID del trabajo, el ID de ejecución, el disparador, la hora, el resultado y un fragmento final de la salida de la CLI. Actualiza la vista para seguir el progreso.
+
+Al desactivar una plantilla se cancelan sus ejecuciones automáticas en cola. Al eliminarla también se cancelan las ejecuciones manuales en cola. El historial conserva el nombre de la plantilla registrado para cada ejecución.
+
+Cada ejecución recibe una credencial temporal de SimpleTuner para el trabajo vinculado y sus registros, los reintentos de esa ejecución y las operaciones de actualización, consulta de revisión y reanudación de sus workers asignados. No concede acceso administrativo general a la API. La credencial también permite pedir el apagado del orquestador sin detener los trabajos activos. La plantilla de reparación indica que primero se debe verificar que un supervisor pueda reiniciar el servicio. El alcance de la API no limita los propios permisos de la CLI en el sistema de archivos o GitHub. Revisa la plantilla **Repair a failed training job** antes de activarla, porque pide a la CLI publicar una pull request con el `gh` del servidor.
+
+Para reparar, habilita la actualización en cada [worker persistente](../experimental/server/WORKERS.md#update-a-workers-source) desde su repositorio dedicado y limpio. Solicita la rama y el SHA completo del commit. Antes de reanudar la planificación, comprueba que todos los workers originales se hayan reconectado en sesiones nuevas con ese SHA exacto. El reintento conserva los workers y el orden de sus rangos, pero usa un nuevo directorio de salida. Requiere el registro del lanzamiento y una configuración verificable del dataset. Rechaza checkpoints ambiguos como `latest` y comprueba que la ruta de un checkpoint local concreto siga existiendo, sin verificar el contenido de los archivos. Usa el ID devuelto para seguir el reintento. Usa el ID de ejecución del agente como clave de idempotencia.
+
+```bash
+simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
+```
+
 ## Métricas locales de entrenamiento
 
 Elige **SimpleTuner (Local)** como plataforma de logging y abre **Metrics → Training Runs**. Consulta [Métricas locales](LOCAL_METRICS.md) para conocer los archivos, el informe offline, la compresión y la API.

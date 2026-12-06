@@ -21,7 +21,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -59,7 +59,11 @@ class WorkerRepository(BaseSQLiteStore):
                     system_sample TEXT,
                     distributed_address_override TEXT,
                     gpu_ids TEXT,
-                    drain_requested INTEGER NOT NULL DEFAULT 0
+                    drain_requested INTEGER NOT NULL DEFAULT 0,
+                    revision TEXT,
+                    session_id TEXT,
+                    update_enabled INTEGER NOT NULL DEFAULT 0,
+                    source_update TEXT
                 )
             """
             )
@@ -134,6 +138,12 @@ class WorkerRepository(BaseSQLiteStore):
                 "WHERE status = 'draining' AND COALESCE(provider, '') != 'kubeflow'"
             )
 
+        if from_version < 7 <= to_version:
+            cursor.execute("ALTER TABLE workers ADD COLUMN revision TEXT")
+            cursor.execute("ALTER TABLE workers ADD COLUMN session_id TEXT")
+            cursor.execute("ALTER TABLE workers ADD COLUMN update_enabled INTEGER NOT NULL DEFAULT 0")
+            cursor.execute("ALTER TABLE workers ADD COLUMN source_update TEXT")
+
     async def create_worker(self, worker: Worker) -> Worker:
         """Create a new worker.
 
@@ -157,8 +167,8 @@ class WorkerRepository(BaseSQLiteStore):
                     INSERT INTO workers (
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
-                        distributed_address_override, gpu_ids, drain_requested
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        distributed_address_override, gpu_ids, drain_requested, revision, session_id, update_enabled, source_update
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -177,6 +187,10 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.distributed_address_override,
                         json.dumps(worker.gpu_ids) if worker.gpu_ids else None,
                         worker.drain_requested,
+                        worker.revision,
+                        worker.session_id,
+                        worker.update_enabled,
+                        json.dumps(worker.source_update) if worker.source_update is not None else None,
                     ),
                 )
                 conn.commit()
@@ -286,7 +300,14 @@ class WorkerRepository(BaseSQLiteStore):
         return await loop.run_in_executor(None, _list)
 
     async def update_worker(
-        self, worker_id: str, updates: Dict[str, Any], *, expected_job_id: str | None | EllipsisType = ...
+        self,
+        worker_id: str,
+        updates: Dict[str, Any],
+        *,
+        expected_job_id: str | None | EllipsisType = ...,
+        expected_idle_session: str | None = None,
+        expected_source_update: dict | None | EllipsisType = ...,
+        expected_drain_requested: bool | None = None,
     ) -> Optional[Worker]:
         """Update an existing worker.
 
@@ -294,6 +315,9 @@ class WorkerRepository(BaseSQLiteStore):
             worker_id: The worker ID to update.
             updates: Dictionary of field updates.
             expected_job_id: When supplied, update only the observed job assignment.
+            expected_idle_session: Require an idle, unassigned worker with this session ID.
+            expected_source_update: Require the current persisted source update record.
+            expected_drain_requested: Require the current drain setting.
 
         Returns:
             The updated worker if found, None otherwise.
@@ -309,7 +333,9 @@ class WorkerRepository(BaseSQLiteStore):
                 values = []
                 for key, value in updates.items():
                     # Handle special types
-                    if key in ("gpu_info", "labels", "system_sample", "gpu_ids") and isinstance(value, (dict, list)):
+                    if key in ("gpu_info", "labels", "system_sample", "gpu_ids", "source_update") and isinstance(
+                        value, (dict, list)
+                    ):
                         set_clauses.append(f"{key} = ?")
                         values.append(json.dumps(value))
                     elif key == "last_heartbeat" and isinstance(value, datetime):
@@ -336,6 +362,15 @@ class WorkerRepository(BaseSQLiteStore):
                 if expected_job_id is not ...:
                     query += " AND current_job_id IS ?"
                     values.append(expected_job_id)
+                if expected_idle_session is not None:
+                    query += " AND session_id = ? AND status = 'idle' AND current_job_id IS NULL"
+                    values.append(expected_idle_session)
+                if expected_source_update is not ...:
+                    query += " AND source_update IS ?"
+                    values.append(json.dumps(expected_source_update) if expected_source_update is not None else None)
+                if expected_drain_requested is not None:
+                    query += " AND drain_requested = ?"
+                    values.append(expected_drain_requested)
                 cursor.execute(query, values)
                 conn.commit()
 
@@ -543,6 +578,10 @@ class WorkerRepository(BaseSQLiteStore):
             worker_type=WorkerType(row["worker_type"].lower()),
             status=WorkerStatus(row["status"].lower()),
             drain_requested=bool(row["drain_requested"]),
+            revision=row["revision"],
+            session_id=row["session_id"],
+            update_enabled=bool(row["update_enabled"]),
+            source_update=json.loads(row["source_update"]) if row["source_update"] is not None else None,
             token_hash=row["token_hash"],
             user_id=row["user_id"],
             gpu_info=gpu_info,

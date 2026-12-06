@@ -34,6 +34,7 @@ class RemoteAccessGate:
                             "/api/workers/latency-result",
                             "/api/workers/throughput-result",
                             "/api/workers/dataset-preflight-result",
+                            "/api/workers/update-failed",
                         }
                         or re.fullmatch(r"/api/workers/job/[^/]+/(status|validation|datasets|checkpoints)", path)
                     )

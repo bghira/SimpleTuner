@@ -370,6 +370,32 @@ On the **Environment** page, you'll see the newly-configured training job, and b
 
 In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
 
+## Notification agents { #notification-agents }
+
+Open **Notifications → Agents** as a server administrator. In **Easy Mode**, select **Set up an agent**, choose a coding tool, and check that the server can find it. Sign in to the tool as the account running SimpleTuner. The review step shows which templates can start automatically. On a fresh installation, **Enable agents** allows manual runs only. Select **Run for a job** to choose a recent job or **Manage automatic runs** to configure a trigger. **Advanced settings** opens the full form, including custom programs and instruction directories. The browser remembers your choice of view.
+
+For Ollama, choose an available model from the server list. After enabling agents, **Manage automatic runs** lets you turn on the built-in repair rule and choose how many failures trigger each repair. **Templates** contains custom events and prompts.
+
+Codex, Claude, Gemini, and OpenCode use their own tool and approval settings. The Ollama option requires a running local Ollama model and Codex CLI, which supplies the coding tools. An optional model overrides the CLI default. A custom backend takes an executable and arguments containing `{template}`; `{model}` and `{workspace}` are also available. Review the CLI's file, shell, network, and publishing permissions before enabling a template. The agent runs as the server user and can modify its workspace.
+
+Enter existing, colon-separated **Instruction directories** on the server, such as `instructions:team-instructions`. The run lists `AGENTS.md` and `CLAUDE.md` found directly in those directories and at the workspace root. Check **Installation and workspace** for the detected package location and starting directory. Source and editable installs start in their checkout. An installed package starts in the package directory. For a source fix or pull request, use a matching source checkout, not the installed package directory. Leave **Trusted frontend URL** blank for the local server or set it to a trusted HTTPS origin or local HTTP origin.
+
+In **Templates**, start with a diagnosis-only prompt and use **Run manually** with an existing training job ID. Manual runs bypass event thresholds but still require global execution to be enabled. Prompt variables are `{job_id}`, `{config_name}`, `{provider}`, `{status}`, `{worker_ids}`, `{event}`, `{run_id}`, `{api_url}`, `{install_kind}`, `{install_version}`, `{install_revision}`, `{package_path}`, `{workspace}`, and `{instruction_files}`.
+
+> Read {instruction_files}. Inspect the logs for {job_id} on {api_url}. Summarize the failure and suggest a test. Do not edit files, publish changes, restart anything, or retry the job.
+
+To run automatically, enable the template's event triggers and select the events. The threshold counts each selected event separately for each template, job owner, provider, and training configuration, at most once per job per event. Without a configuration name, the job ID separates the counter. A threshold of 2 for `job.failed` runs on the second, fourth, and subsequent even failures in the same series. `job.completed` resets the failure counter even when completion is not selected. Replay jobs do not trigger agents automatically. **Runs → View run** shows the job ID, run ID, trigger, time, outcome, and a bounded tail of CLI output. Refresh to follow progress.
+
+Disabling a template cancels its queued automatic runs. Deleting it also cancels its queued manual runs. Run history keeps the template name recorded for each run.
+
+Runs use a short-lived SimpleTuner credential for the bound job and its logs, retries created by that run, and update, revision, and resume operations for its assigned workers. It does not grant general administrator API access. The credential can also request an orchestrator shutdown that preserves active jobs. The repair template instructs the agent to verify that a supervisor will restart the service first. This API scope does not restrict the CLI's own filesystem or GitHub access. Review the built-in **Repair a failed training job** prompt before enabling it, since it asks the CLI to publish a pull request using the server's configured `gh`.
+
+For a repair, opt in each [persistent worker](../experimental/server/WORKERS.md#update-a-workers-source) using its dedicated clean checkout. Request the branch and full commit SHA, then verify that every original worker has reconnected in a new session with that exact SHA before resuming scheduling. The retry keeps the original workers in rank order and uses a new output directory. It requires a recorded launch and a verifiable dataset configuration. It rejects ambiguous checkpoint inputs such as `latest`, and checks that an explicitly recorded local checkpoint path still exists without verifying its file contents. Use the returned job ID to follow the retry. In an agent run, use its run ID as the idempotency key.
+
+```bash
+simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
+```
+
 ## Local training metrics
 
 Choose **SimpleTuner (Local)** as the logging platform to record scalar charts and validation media in the output directory. Open **Metrics → Training Runs** to inspect them. See [Local training metrics](LOCAL_METRICS.md) for the file contract, offline report, compression options, and API.

@@ -13,9 +13,10 @@ import logging
 import secrets
 import shlex
 import time
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Dict, Literal, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -28,11 +29,12 @@ from simpletuner.worker_protocol import (
     normalize_worker_address,
     redact_dataset_config,
 )
+from simpletuner.worker_update import BRANCH_PATTERN, REVISION_PATTERN
 
-from ..models.worker import Worker, WorkerStatus, WorkerType
+from ..models.worker import Worker, WorkerLaunchInput, WorkerStatus, WorkerType
 from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
-from ..services.cloud.auth import User, get_optional_user
+from ..services.cloud.auth import User, get_optional_user, require_permission
 from ..services.worker_credentials import generate_worker_token, hash_token
 from ..services.worker_dataset_preflight import (
     DatasetPreflightReply,
@@ -51,8 +53,16 @@ admin_router = APIRouter(prefix="/api/admin/workers", tags=["admin-workers"])
 
 class WorkerStream(asyncio.Queue):
 
-    def __init__(self, worker_uptime_seconds: float | None, throughput_test: bool = False, dataset_preflight: bool = False):
+    def __init__(
+        self,
+        worker_uptime_seconds: float | None,
+        throughput_test: bool = False,
+        dataset_preflight: bool = False,
+        session_id: str | None = None,
+    ):
         super().__init__()
+        self.session_id = session_id
+        self.update_request_id: str | None = None
         self.throughput_test = throughput_test
         self.dataset_preflight = dataset_preflight
         self.opened_at = time.monotonic()
@@ -78,6 +88,9 @@ class WorkerRegistrationRequest(BaseModel):
     provider: Optional[str] = None
     labels: Dict[str, str] = Field(default_factory=dict)
     current_job_id: Optional[str] = None
+    revision: Annotated[str, StringConstraints(pattern=REVISION_PATTERN)] | None = None
+    session_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
+    update_enabled: bool = False
 
 
 class WorkerRegistrationResponse(BaseModel):
@@ -119,6 +132,8 @@ class JobStatusUpdate(BaseModel):
     log_tail: str | None = Field(default=None, max_length=WORKER_LOG_TAIL_SIZE)
     validation: WorkerValidationUpdate | None = None
     dataloader: list[dict[str, Any]] | None = None
+
+    launch_input: WorkerLaunchInput | None = None
 
     @field_validator("status")
     @classmethod
@@ -466,6 +481,9 @@ async def register_worker(
     updates = {
         "name": request.name,
         "gpu_info": request.gpu_info,
+        "revision": request.revision,
+        "session_id": request.session_id,
+        "update_enabled": bool(request.update_enabled and request.revision and request.session_id and request.persistent),
         "status": WorkerStatus.CONNECTING if worker.is_job_bound else WorkerStatus.IDLE,
         "worker_type": worker_type,
         "labels": request.labels,
@@ -547,6 +565,7 @@ async def worker_stream(
     worker_uptime_seconds: Annotated[FiniteFloat | None, Query(ge=0)] = None,
     throughput_test: bool = False,
     dataset_preflight: bool = False,
+    session_id: str | None = None,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -568,10 +587,15 @@ async def worker_stream(
             detail="Worker ID mismatch",
         )
 
+    if session_id != worker.session_id:
+        raise HTTPException(409, "Worker stream does not match the registered process session.")
+
     logger.info("Worker %s connected to SSE stream", worker_id)
 
     # Create queue for this worker
-    queue = WorkerStream(worker_uptime_seconds, throughput_test, dataset_preflight and worker.worker_type != WorkerType.PEER)
+    queue = WorkerStream(
+        worker_uptime_seconds, throughput_test, dataset_preflight and worker.worker_type != WorkerType.PEER, session_id
+    )
     previous = worker_streams.get(worker_id)
     if previous is not None:
         disconnect_dataset_preflight(worker_id, previous)
@@ -598,6 +622,15 @@ async def worker_stream(
         checkpoint_browsing_workers.discard(worker_id)
 
     from ..services.worker_manager import get_worker_manager
+
+    if session_id is not None:
+        from ..services.worker_repository import get_worker_repository
+
+        # The update can be committed while the worker is reconnecting, or the
+        # orchestrator can restart after committing it but before publishing SSE.
+        current = await get_worker_repository().get_worker(worker_id)
+        if current is not None and worker_streams.get(worker_id) is queue:
+            _enqueue_pending_update(current, queue)
 
     worker_manager = get_worker_manager()
     if worker_manager:
@@ -948,6 +981,10 @@ async def update_job_status(
     job = await _assigned_job(
         job_repo, job_id, worker, reports_progress=bool(request.progress) and request.status in (None, "running")
     )
+    if request.status == "starting" and request.launch_input and not job.metadata.get("group_check"):
+        await job_repo.record_worker_launch_input(
+            job_id, worker.worker_id, request.launch_input.model_dump(exclude_none=True)
+        )
     group = (job.metadata or {}).get("worker_ids", [])
     group_finished = False
     if group:
@@ -1449,13 +1486,182 @@ async def delete_worker(
     return {"success": True, "worker_id": worker_id}
 
 
+class WorkerUpdateRequest(BaseModel, extra="forbid"):
+    branch: Annotated[str, StringConstraints(pattern=BRANCH_PATTERN)]
+    expected_revision: Annotated[str, StringConstraints(pattern=REVISION_PATTERN)]
+
+
+class WorkerUpdateFailure(BaseModel):
+    request_id: str
+    session_id: str
+    error: Annotated[str, StringConstraints(max_length=512)]
+
+
+@dataclass
+class WorkerUpdate:
+    request_id: str
+    session_id: str
+    expected_revision: str
+    branch: str
+    deadline: float
+    error: str | None = None
+    agent_run_id: str | None = None
+
+    def state(self, worker: Worker, connected: bool) -> dict:
+        if connected and worker.session_id != self.session_id:
+            if worker.revision == self.expected_revision:
+                return {"status": "completed", "error": None}
+            return {"status": "failed", "error": "The worker registered at a different revision."}
+        if self.error:
+            return {"status": "failed", "error": self.error}
+        if time.time() >= self.deadline:
+            return {"status": "failed", "error": "No fresh worker session was confirmed within ten minutes."}
+        return {"status": "pending", "error": None}
+
+
+worker_scheduling_lock = asyncio.Lock()
+
+
+def _enqueue_pending_update(worker: Worker, stream: WorkerStream) -> None:
+    if not worker.source_update or stream.session_id != worker.session_id or not worker.drain_requested:
+        return
+    operation = WorkerUpdate(**worker.source_update)
+    if operation.session_id != stream.session_id or stream.update_request_id == operation.request_id:
+        return
+    if worker.status != WorkerStatus.IDLE or worker.current_job_id or operation.state(worker, True)["status"] != "pending":
+        return
+    stream.update_request_id = operation.request_id
+    stream.put_nowait(
+        {
+            "type": "worker_update",
+            "request_id": operation.request_id,
+            "session_id": operation.session_id,
+            "branch": operation.branch,
+            "expected_revision": operation.expected_revision,
+            "deadline": operation.deadline,
+        }
+    )
+
+
+def _revision_state(worker: Worker) -> dict:
+    stream = worker_streams.get(worker.worker_id)
+    connected = stream is not None and worker.session_id == getattr(stream, "session_id", None)
+    operation = WorkerUpdate(**worker.source_update) if worker.source_update is not None else None
+    return {
+        "worker_id": worker.worker_id,
+        "revision": worker.revision,
+        "session_id": worker.session_id,
+        "update_enabled": worker.update_enabled,
+        "connected": connected,
+        "status": worker.scheduling_status.value,
+        "drain_requested": worker.drain_requested,
+        "current_job_id": worker.current_job_id,
+        "last_update": (
+            {
+                "request_id": operation.request_id,
+                "session_id": operation.session_id,
+                "expected_revision": operation.expected_revision,
+                **operation.state(worker, connected),
+            }
+            if operation
+            else None
+        ),
+    }
+
+
+def _source_update_agent(user: User | None) -> str | None:
+    if user is None or user.id != -1:
+        return None
+    run_id = user.metadata.get("agent_run_id")
+    if not isinstance(run_id, str) or not run_id:
+        raise HTTPException(403, "Worker source update requires an authenticated agent run.")
+    return run_id
+
+
+worker_operator = require_permission("admin.workers")
+
+
+@admin_router.get("/{worker_id}/revision")
+async def get_worker_revision(worker_id: str, user: User | None = Depends(worker_operator)):
+    _, worker = await _get_worker_for_removal(worker_id, user)
+    return _revision_state(worker)
+
+
+@admin_router.post("/{worker_id}/update", status_code=202)
+async def request_worker_update(worker_id: str, body: WorkerUpdateRequest, user: User | None = Depends(worker_operator)):
+    async with worker_scheduling_lock:
+        repo, worker = await _get_worker_for_removal(worker_id, user)
+        state = _revision_state(worker)
+        agent_run_id = _source_update_agent(user)
+        if not worker.persistent or not worker.update_enabled or worker.session_id is None:
+            raise HTTPException(409, "Source updates are not enabled for this persistent worker.")
+        if worker.source_update is not None:
+            previous = WorkerUpdate(**worker.source_update)
+            previous_status = state["last_update"]["status"]
+            same_owner = agent_run_id is None or previous.agent_run_id == agent_run_id
+            same_request = (previous.branch, previous.expected_revision) == (body.branch, body.expected_revision)
+            ready_to_resume = agent_run_id is not None and worker.drain_requested and previous_status == "completed"
+            if same_owner and same_request and (previous_status == "pending" or ready_to_resume):
+                return {"worker_id": worker_id, "request_id": previous.request_id, "session_id": previous.session_id}
+            if previous_status == "pending":
+                raise HTTPException(409, "This worker already has an update pending.")
+        if agent_run_id is not None and worker.drain_requested:
+            raise HTTPException(409, "This worker is already drained. Leave its scheduling state unchanged.")
+        if worker.status != WorkerStatus.IDLE or worker.current_job_id or not state["connected"]:
+            raise HTTPException(409, "The worker must be idle and connected.")
+        operation = WorkerUpdate(
+            uuid4().hex,
+            worker.session_id,
+            body.expected_revision,
+            body.branch,
+            time.time() + 600,
+            agent_run_id=agent_run_id,
+        )
+        # Reservation and drain both write the same row. Only one can win.
+        drained = await repo.update_worker(
+            worker_id,
+            {"drain_requested": True, "source_update": asdict(operation)},
+            expected_idle_session=operation.session_id,
+            expected_source_update=worker.source_update,
+            expected_drain_requested=False if agent_run_id is not None else None,
+        )
+        if drained is None:
+            raise HTTPException(409, "Worker availability changed before it could be drained.")
+        stream = worker_streams.get(worker_id)
+        if stream is not None:
+            _enqueue_pending_update(drained, stream)
+        return {"worker_id": worker_id, "request_id": operation.request_id, "session_id": operation.session_id}
+
+
+@router.post("/update-failed")
+async def report_worker_update_failure(body: WorkerUpdateFailure, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    from ..services.worker_repository import get_worker_repository
+
+    worker = await validate_worker_token(x_worker_token)
+    operation = WorkerUpdate(**worker.source_update) if worker.source_update is not None else None
+    if operation is None or (operation.request_id, operation.session_id) != (body.request_id, body.session_id):
+        raise HTTPException(409, "Worker update request does not match.")
+    if worker.session_id != body.session_id:
+        raise HTTPException(409, "Worker update session is no longer current.")
+    operation.error = body.error
+    updated = await get_worker_repository().update_worker(
+        worker.worker_id,
+        {"source_update": asdict(operation)},
+        expected_idle_session=body.session_id,
+        expected_source_update=worker.source_update,
+    )
+    if updated is None:
+        raise HTTPException(409, "Worker update request changed.")
+    return {"success": True}
+
+
 @admin_router.post("/{worker_id}/drain")
-async def drain_worker(worker_id: str, http_request: Request, user: Optional[User] = Depends(get_optional_user)):
+async def drain_worker(worker_id: str, http_request: Request, user: Optional[User] = Depends(worker_operator)):
     return await _set_drain(worker_id, True, http_request, user)
 
 
 @admin_router.post("/{worker_id}/resume")
-async def resume_worker(worker_id: str, http_request: Request, user: Optional[User] = Depends(get_optional_user)):
+async def resume_worker(worker_id: str, http_request: Request, user: Optional[User] = Depends(worker_operator)):
     return await _set_drain(worker_id, False, http_request, user)
 
 
@@ -1467,14 +1673,35 @@ async def _set_drain(worker_id: str, requested: bool, request: Request, user: Us
     if not user or not user.has_permission("admin.workers"):
         raise HTTPException(403, "Permission denied: admin.workers")
     repo = get_worker_repository()
-    worker = await repo.get_worker(worker_id)
-    if worker is None:
-        raise HTTPException(404, "Worker not found")
-    if worker.worker_type == WorkerType.PEER or worker.is_job_bound:
-        raise HTTPException(409, "This worker is bound to an existing job.")
-    updated = await repo.update_worker(worker_id, {"drain_requested": requested})
+    async with worker_scheduling_lock:
+        worker = await repo.get_worker(worker_id)
+        if worker is None:
+            raise HTTPException(404, "Worker not found")
+        if worker.worker_type == WorkerType.PEER or worker.is_job_bound:
+            raise HTTPException(409, "This worker is bound to an existing job.")
+        last_update = _revision_state(worker)["last_update"]
+        agent_run_id = _source_update_agent(user)
+        if agent_run_id is not None and (
+            requested
+            or not worker.source_update
+            or worker.source_update.get("agent_run_id") != agent_run_id
+            or last_update["status"] != "completed"
+        ):
+            raise HTTPException(403, "An agent can only resume a worker after its own successful source update.")
+        if not requested and last_update and last_update["status"] == "pending":
+            raise HTTPException(409, "Wait for the worker source update to finish before resuming scheduling.")
+        changes = {"drain_requested": requested}
+        if worker.source_update and worker.source_update.get("agent_run_id"):
+            # Explicit scheduling changes consume the update's authority to release this drain.
+            changes["source_update"] = {**worker.source_update, "agent_run_id": None}
+        updated = await repo.update_worker(
+            worker_id,
+            changes,
+            expected_source_update=worker.source_update,
+            expected_drain_requested=worker.drain_requested,
+        )
     if updated is None:
-        raise HTTPException(404, "Worker not found")
+        raise HTTPException(409, "The worker or its source update changed. Check worker status and retry.")
     await audit_log(
         AuditEventType.CONFIG_CHANGED,
         f"Worker '{worker_id}' scheduling updated",

@@ -369,6 +369,32 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 在 **Training Events** 中，可按工作节点筛选日志或在图库中打开已完成的验证图像。关闭服务器时默认选中 **Stop local jobs**，可另选 **Stop worker jobs**。取消勾选 **Stop local jobs** 可让本地训练继续，并在服务器重启后重新连接。
 
+## 通知代理 { #notification-agents }
+
+以服务器管理员身份打开 **Notifications → Agents**。在 **Easy Mode** 中选择 **Set up an agent**，选择编码工具并确认服务器能找到它。请用运行 SimpleTuner 的账户登录该工具。确认步骤会列出可以自动运行的模板。首次安装时，**Enable agents** 仅启用手动运行。使用 **Run for a job** 选择最近的任务，或使用 **Manage automatic runs** 配置触发条件。**Advanced settings** 打开完整表单，可指定自定义程序和指令目录。浏览器会记住你选择的视图。
+
+使用 Ollama 时，请从服务器列表中选择可用模型。启用代理后，可在 **Manage automatic runs** 中开启内置修复规则，并选择每次触发修复所需的失败次数。在 **Templates** 中编辑自定义事件和提示词。
+
+Codex、Claude、Gemini 和 OpenCode 使用各自的工具和审批设置。Ollama 选项需要正在运行的本地 Ollama 模型以及提供编码工具的 Codex CLI。模型可留空以采用 CLI 默认值。自定义后端需指定可执行文件和包含 `{template}` 的参数，还可使用 `{model}` 和 `{workspace}`。启用模板前检查 CLI 的文件、终端、网络和发布权限。代理以服务器用户身份运行，并可修改工作区。
+
+在 **Instruction directories** 中填写服务器上已存在的目录，用冒号分隔，例如 `instructions:team-instructions`。运行时会列出这些目录和工作区根目录直属的 `AGENTS.md` 和 `CLAUDE.md`。在 **Installation and workspace** 查看软件包位置和启动目录。从源码启动或使用可编辑安装时以源码仓库为工作区，使用已安装的软件包时以软件包目录为工作区。修复或提交拉取请求应使用匹配的源码仓库，而非软件包目录。**Trusted frontend URL** 留空时使用本地服务器，也可指定可信 HTTPS 源或本地 HTTP 源。
+
+建议先在 **Templates** 创建仅用于诊断的提示词，并使用 **Run manually** 选择已有的训练任务 ID。手动运行不受事件阈值限制，但仍需启用全局执行。可用变量有 `{job_id}`、`{config_name}`、`{provider}`、`{status}`、`{worker_ids}`、`{event}`、`{run_id}`、`{api_url}`、`{install_kind}`、`{install_version}`、`{install_revision}`、`{package_path}`、`{workspace}` 和 `{instruction_files}`。
+
+> 阅读 {instruction_files}，在 {api_url} 查看任务 {job_id} 的日志。总结失败原因并建议一项测试。不要编辑文件、发布改动、重启或重试任务。
+
+要自动运行，请启用模板的事件触发器并选择事件。阈值按模板、任务所有者、提供商和训练配置统计每种选定的事件，每个任务的同一种事件最多统计一次。没有配置名称时，按任务 ID 分开计数。`job.failed` 的阈值为 2 时，同一组中的第 2 次、第 4 次等偶数次失败会触发代理。即使未选中 `job.completed`，它也会重置失败计数。重试任务不会自动触发代理。**Runs → View run** 显示任务 ID、运行 ID、触发原因、时间、结果和 CLI 输出的末尾。刷新可查看进度。
+
+停用模板会取消其排队中的自动运行。删除模板还会取消排队中的手动运行。运行历史保留每次运行记录的模板名称。
+
+每次运行都会获得短期 SimpleTuner 凭据，可读取绑定任务及其日志，访问本次运行创建的重试，并对指定工作节点执行更新、查询版本和恢复调度。凭据不提供通用管理员 API 权限。凭据还可用于请求关闭编排器，同时保留运行中的任务。修复模板指示代理首先确认进程管理器会重新启动服务。API 范围不会约束 CLI 自身对文件系统或 GitHub 的访问。启用内置 **Repair a failed training job** 之前请检查提示词，它会要求 CLI 使用服务器已配置的 `gh` 发布拉取请求。
+
+修复时应使用干净的专用仓库为每个[持久工作节点](../experimental/server/WORKERS.md#update-a-workers-source)启用更新。提交分支和完整提交 SHA，并确认所有原工作节点均以该精确 SHA 在新会话中重新连接，再恢复调度。重试保留原始 rank 顺序和工作节点，写入新的输出目录。任务必须有启动记录和可验证的数据集配置。它会拒绝 `latest` 等不明确的检查点；对于明确记录的本地检查点，只验证原路径仍然存在，不检查文件内容。通过返回的任务 ID 跟踪重试，并使用代理运行 ID 作为幂等键。
+
+```bash
+simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
+```
+
 ## 本地训练指标
 
 选择 **SimpleTuner (Local)** 作为 logging platform，然后打开 **Metrics → Training Runs**。文件格式、离线报告、压缩和 API 请参阅[本地训练指标](LOCAL_METRICS.md)。

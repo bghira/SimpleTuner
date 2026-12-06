@@ -9737,3 +9737,412 @@ class EnvironmentExampleFilterTestCase(_TrainerPageMixin, WebUITestCase):
             self._exercise_filter(driver, form)
 
         self.for_each_browser("onboarding_example_filter", scenario)
+
+
+class NotificationAgentsFlowTestCase(WebUITestCase):
+    BROWSERS = ("chrome",)
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def _prepare_browser_state(self):
+        from simpletuner.simpletuner_sdk.server.routes.webui_state import _CORE_STEP_DEFINITIONS, _OPTIONAL_STEPS
+
+        steps = {
+            step.id: {"completed_version": step.version} for step in (*_CORE_STEP_DEFINITIONS, *_OPTIONAL_STEPS.values())
+        }
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+
+    def test_configuration_templates_and_manual_run(self):
+        """Test the browser wiring with a fixture that never executes an agent CLI."""
+        self._prepare_browser_state()
+
+        def scenario(driver, _):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    localStorage.setItem('eventDockCollapsed', 'true');
+                    const realFetch = window.fetch.bind(window);
+                    const initialAgents = {
+                        config: {
+                            enabled: false, backend: 'codex', model: '', instruction_dirs: '',
+                            binary: '', arguments: '', api_url: '',
+                            install: {
+                                kind: 'installed package', package_path: '/example/site-packages/simpletuner',
+                                workspace: '/example/agent-workspace',
+                            },
+                            events: ['job.failed'], variables: ['job_id'], installed: {codex: true, claude: false},
+                        },
+                        templates: [{
+                            id: 'repair', name: 'Repair training', prompt: 'Inspect {job_id}',
+                            builtin: true, enabled: false, events: ['job.failed'], threshold: 2,
+                        }],
+                        runs: [],
+                    };
+                    window.fetch = async (input, options = {}) => {
+                        const path = new URL(input.url || input, window.location.href).pathname;
+                        if (!path.startsWith('/api/agents/')) return realFetch(input, options);
+                        const store = JSON.parse(sessionStorage.getItem('agentsTest') || 'null') || initialAgents;
+                        const method = options.method || 'GET';
+                        const body = options.body ? JSON.parse(options.body) : null;
+                        const [, , , resource, id] = path.split('/');
+                        let result;
+                        if (resource === 'ollama') {
+                            if (!sessionStorage.ollamaModels) return Response.json({ detail: 'Start Ollama.' }, { status: 503 });
+                            return Response.json({ models: JSON.parse(sessionStorage.ollamaModels) });
+                        } else if (resource === 'config') {
+                            if (method === 'PUT') Object.assign(store.config, body);
+                            result = store.config;
+                        } else if (resource === 'templates') {
+                            if (method === 'PATCH') {
+                                const template = store.templates.find(t => t.id === id);
+                                Object.assign(template, body);
+                                sessionStorage.setItem('agentsTest', JSON.stringify(store));
+                                return Response.json(template);
+                            }
+                            if (method === 'POST') store.templates.push({ ...body, id: 'new', builtin: false });
+                            if (method === 'PUT') {
+                                Object.assign(store.templates.find(template => template.id === id), body);
+                            }
+                            if (method === 'DELETE') store.templates = store.templates.filter(template => template.id !== id);
+                            result = { templates: store.templates };
+                        } else if (resource === 'runs') {
+                            if (body?.job_id === 'unknown') return Response.json({ detail: 'Training job not found' }, { status: 404 });
+                            if (method === 'POST') {
+                                result = {
+                                    ...body, id: 'manual-1', status: 'completed', event: 'manual',
+                                    template_name: store.templates.find(t => t.id === body.template_id).name,
+                                    created_at: '2026-01-01T10:00:00Z', output: '<script>literal agent output</script>',
+                                    retry_job_id: 'verification-job-2',
+                                };
+                                store.runs.unshift(result);
+                            } else {
+                                result = id ? store.runs.find(run => run.id === id) : { runs: store.runs };
+                            }
+                        }
+                        sessionStorage.setItem('agentsTest', JSON.stringify(store));
+                        return Response.json(result);
+                    };
+                    """
+                },
+            )
+            try:
+                self._exercise_agents(driver)
+            finally:
+                driver.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", script)
+
+        self.for_each_browser("notification_agents", scenario)
+
+    def _exercise_agents(self, driver):
+        wait = WebDriverWait(driver, 15)
+        root = "#notification-agents"
+
+        def field(field_id):
+            return wait.until(EC.visibility_of_element_located((By.ID, field_id)))
+
+        def click_element(element):
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+            element.click()
+
+        def click_button(text):
+            locator = (By.XPATH, f"//*[@id='notification-agents']//button[normalize-space()='{text}']")
+            wait.until(lambda d: any(button.is_displayed() and button.is_enabled() for button in d.find_elements(*locator)))
+            button = next(
+                button for button in driver.find_elements(*locator) if button.is_displayed() and button.is_enabled()
+            )
+            click_element(button)
+
+        def status(message):
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .alert-success"), message))
+
+        driver.get(f"{self.base_url}/web/trainer?agents=configuration#notifications")
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        self.assertNotIn("Instruction directories", driver.find_element(By.CSS_SELECTOR, root).text)
+        click_button("Set up an agent")
+        driver.execute_cdp_cmd(
+            "Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False}
+        )
+        self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+        picker = Select(field("agent-setup-provider"))
+        self.assertTrue(
+            driver.execute_script(
+                """
+            const hero = document.querySelector('#notification-agents .hero-cta');
+            return hero.scrollWidth <= hero.clientWidth + 1 && hero.getBoundingClientRect().right <= innerWidth + 1;
+        """
+            )
+        )
+        picker.select_by_value("claude")
+        self.assertFalse(
+            driver.find_element(By.XPATH, "//*[@id='notification-agents']//button[text()='Continue']").is_enabled()
+        )
+        click_button("Check again")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} [role=alert]"), "Tool is still missing."))
+        picker.select_by_value("ollama")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "Start Ollama."))
+        self.assertFalse(
+            driver.find_element(By.XPATH, "//*[@id='notification-agents']//button[text()='Continue']").is_enabled()
+        )
+        driver.execute_script("sessionStorage.ollamaModels = '[]'")
+        click_button("Refresh models")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "No models found"))
+        driver.execute_script("sessionStorage.ollamaModels = JSON.stringify(['local-coder', 'another-model'])")
+        click_button("Refresh models")
+        wait.until(lambda d: len(Select(field("agent-setup-model")).options) == 3)
+        Select(field("agent-setup-model")).select_by_value("local-coder")
+        click_button("Continue")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "(local-coder)"))
+        click_button("Advanced settings")
+        self.assertEqual(Select(field("agents-backend")).first_selected_option.get_attribute("value"), "ollama")
+        self.assertEqual(field("agents-model").get_attribute("value"), "local-coder")
+        click_button("Easy Mode")
+        click_button("Set up an agent")
+        picker.select_by_value("codex")
+        click_button("Continue")
+        click_button("Back")
+        click_button("Cancel")
+        self.assertFalse(driver.execute_script("return JSON.parse(sessionStorage.agentsTest).config.enabled"))
+        click_button("Set up an agent")
+        click_button("Continue")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "turn on automatic repairs later"))
+        click_button("Enable agents")
+        status("Agent settings saved.")
+        driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+        driver.refresh()
+        click_button("Run for a job")
+        self.assertEqual(Select(field("agents-run-template")).first_selected_option.get_attribute("value"), "repair")
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
+        click_button("Manage automatic runs")
+        switch = field("agent-easy-auto-enable")
+        self.assertFalse(switch.is_selected())
+        click_element(switch)
+        count = field("agent-easy-failures")
+        count.clear()
+        count.send_keys("3")
+        click_button("Save automatic repairs")
+        status("Automatic repair settings saved.")
+        driver.refresh()
+        click_button("Manage automatic runs")
+        self.assertTrue(field("agent-easy-auto-enable").is_selected())
+        self.assertEqual(field("agent-easy-failures").get_attribute("value"), "3")
+        click_element(field("agent-easy-auto-enable"))
+        click_button("Save automatic repairs")
+        status("Automatic repair settings saved.")
+        click_button("Turn agents off")
+        status("Agent settings saved.")
+        click_button("Advanced settings")
+        driver.refresh()
+        field("agents-enabled")
+        click_button("Easy Mode")
+        click_button("Set up an agent")
+        Select(field("agent-setup-provider")).select_by_value("custom")
+        click_button("Advanced settings")
+        self.assertEqual(Select(field("agents-backend")).first_selected_option.get_attribute("value"), "custom")
+        enabled = field("agents-enabled")
+        self.assertFalse(enabled.is_selected())
+        self.assertIn("/example/agent-workspace", driver.find_element(By.CSS_SELECTOR, root).text)
+        click_element(enabled)
+        Select(field("agents-backend")).select_by_value("custom")
+        field("agents-binary").send_keys("example-agent")
+        field("agents-arguments").send_keys("--prompt {template}")
+        field("agents-instructions").send_keys("team:local")
+        click_button("Save settings")
+        status("Agent settings saved.")
+
+        template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
+        self.assertEqual(
+            template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#notifications"
+        )
+        click_element(template_link)
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .list-group"), "Triggers off"))
+        click_button("New template")
+        field("agents-template-name").send_keys("Investigation")
+        field("agents-template-prompt").send_keys("Inspect job {job_id}")
+        click_element(field("agents-template-enabled"))
+        click_element(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} input[value='job.failed']"))))
+        field("agents-template-threshold").clear()
+        field("agents-template-threshold").send_keys("3")
+        click_button("Save template")
+        status("Template saved.")
+
+        driver.refresh()
+        row = wait.until(
+            EC.visibility_of_element_located(
+                (By.XPATH, "//*[@id='notification-agents']//li[.//strong[text()='Investigation']]")
+            )
+        )
+        self.assertIn("Triggers on", row.text)
+        click_element(row.find_element(By.XPATH, ".//button[text()='Edit']"))
+        self.assertEqual(field("agents-template-threshold").get_attribute("value"), "3")
+        click_button("Cancel")
+        click_element(row.find_element(By.XPATH, ".//button[text()='Run manually']"))
+
+        job = field("agents-run-job")
+        job.send_keys("unknown")
+        click_button("Run agent")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} [role=alert]"), "Training job not found"))
+        job.clear()
+        job.send_keys("test-job-1")
+        click_button("Run agent")
+        status("Agent run submitted.")
+        click_button("View run")
+        wait.until(
+            EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} pre"), "<script>literal agent output</script>")
+        )
+        detail = driver.find_element(By.CSS_SELECTOR, f"{root} section dl").text
+        self.assertIn("Completed", detail)
+        self.assertIn("Verification job ID", detail)
+        self.assertIn("verification-job-2", detail)
+        self.assertFalse(driver.find_elements(By.CSS_SELECTOR, f"{root} pre script"))
+        click_button("Use for another run")
+        self.assertEqual(field("agents-run-job").get_attribute("value"), "test-job-1")
+
+        driver.execute_cdp_cmd(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False},
+        )
+        try:
+            wait.until(
+                lambda d: d.execute_script("return document.querySelector('.sidebar').getBoundingClientRect().right <= 1;")
+            )
+            cards = driver.execute_script(
+                """
+                return Array.from(document.querySelectorAll(arguments[0] + ' .notifications-card'))
+                    .filter(card => card.getClientRects().length)
+                    .map(card => {
+                        const { left, right, top, bottom } = card.getBoundingClientRect();
+                        return {
+                            top, bottom,
+                            fits: left >= 0 && right <= innerWidth + 1 && card.scrollWidth <= card.clientWidth + 1,
+                        };
+                    });
+                """,
+                root,
+            )
+            self.assertEqual(len(cards), 2)
+            self.assertTrue(all(card["fits"] for card in cards), cards)
+            self.assertLessEqual(cards[0]["bottom"], cards[1]["top"])
+        finally:
+            driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+
+        template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
+        self.assertEqual(
+            template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#notifications"
+        )
+        click_element(template_link)
+        click_button("Delete")
+        click_button("Confirm delete")
+        status("Template deleted.")
+
+    def test_live_backend_runs_fixture_cli(self):
+        """Verify the browser, HTTP API, durable job store and CLI runner together."""
+        import asyncio
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        self._prepare_browser_state()
+        job_id = "agents-browser-smoke"
+        created = datetime.now(timezone.utc).isoformat()
+        job = UnifiedJob(
+            job_id=job_id,
+            job_type=JobType.LOCAL,
+            provider="local",
+            status="completed",
+            config_name="default",
+            created_at=created,
+            completed_at=created,
+        )
+        asyncio.run(JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db").add(job))
+        config_url = f"{self.base_url}/api/agents/config"
+
+        def scenario(driver, _):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    localStorage.setItem('eventDockCollapsed', 'true');
+                    localStorage.removeItem('agents_easy_mode_dismissed');
+                """
+                },
+            )
+            self.addCleanup(driver.execute_cdp_cmd, "Page.removeScriptToEvaluateOnNewDocument", script)
+            wait = WebDriverWait(driver, 20)
+
+            def field(field_id):
+                return wait.until(EC.visibility_of_element_located((By.ID, field_id)))
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            def button(name):
+                return wait.until(
+                    EC.element_to_be_clickable(
+                        (By.XPATH, f"//*[@id='notification-agents']//button[normalize-space()='{name}']")
+                    )
+                )
+
+            def open_section(section):
+                click(driver.find_element(By.CSS_SELECTOR, f"#notification-agents nav a[href*='agents={section}']"))
+
+            def notice(message):
+                wait.until(
+                    EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#notification-agents .alert-success"), message)
+                )
+
+            driver.get(f"{self.base_url}/web/trainer?agents=configuration#notifications")
+            click(button("Advanced settings"))
+            enabled = field("agents-enabled")
+            response = requests.get(config_url, timeout=10)
+            response.raise_for_status()
+            initial_config = response.json()
+            for key in ("install", "events", "variables", "installed"):
+                initial_config.pop(key)
+
+            def restore_settings():
+                requests.put(config_url, json=initial_config, timeout=10).raise_for_status()
+
+            self.addCleanup(restore_settings)
+            self.assertFalse(enabled.is_selected())
+            click(enabled)
+            Select(field("agents-backend")).select_by_value("custom")
+            field("agents-binary").send_keys(sys.executable)
+            arguments = field("agents-arguments")
+            arguments.clear()
+            arguments.send_keys("-c 'import sys; print(sys.argv[1].splitlines()[0])' {template}")
+            click(button("Save settings"))
+            notice("Agent settings saved.")
+
+            open_section("templates")
+            click(button("New template"))
+            field("agents-template-name").send_keys("CLI smoke template")
+            field("agents-template-prompt").send_keys("Fixture CLI confirmed job {job_id}")
+            click(button("Save template"))
+            notice("Template saved.")
+
+            open_section("runs")
+            Select(field("agents-run-template")).select_by_visible_text("CLI smoke template")
+            wait.until(
+                lambda d: any(
+                    opt.get_attribute("value") == job_id
+                    for opt in d.find_elements(By.CSS_SELECTOR, "#agents-recent-jobs option")
+                )
+            )
+            field("agents-run-job").send_keys(job_id)
+            click(button("Run agent"))
+            notice("Agent run submitted.")
+
+            def completed(browser):
+                pre = browser.find_elements(By.CSS_SELECTOR, "#notification-agents pre")
+                if pre and f"Fixture CLI confirmed job {job_id}" in pre[0].text:
+                    return True
+                click(button("Refresh"))
+                return False
+
+            wait.until(completed)
+            self.assertIn(
+                f"Fixture CLI confirmed job {job_id}", driver.find_element(By.CSS_SELECTOR, "#notification-agents pre").text
+            )
+
+        self.for_each_browser("live_notification_agents", scenario)

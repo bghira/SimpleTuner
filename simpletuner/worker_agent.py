@@ -26,16 +26,20 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from time import monotonic
+from tempfile import NamedTemporaryFile
+from time import monotonic, sleep, time
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 import httpx
 
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
 from simpletuner.worker_protocol import WORKER_HEARTBEAT_SECONDS, WORKER_LOG_TAIL_SIZE, redact_dataset_config
 from simpletuner.worker_throughput import ThroughputEndpoint
+from simpletuner.worker_update import clean_revision, restart_worker, update_worker_checkout, worker_checkout
 
 logger = logging.getLogger(__name__)
+PROCESS_SESSION_ID = uuid4().hex
 
 
 @dataclass
@@ -130,6 +134,11 @@ class WorkerAgent:
     def __init__(self, config: WorkerConfig):
         self.config = config
         self._started_at = monotonic()
+        self.session_id = PROCESS_SESSION_ID
+        configured_checkout = os.environ.get("SIMPLETUNER_WORKER_UPDATE_CHECKOUT")
+        if configured_checkout is not None and not config.persistent:
+            raise ValueError("Source updates require a persistent worker.")
+        self._update_checkout, self.revision = worker_checkout(Path(__file__), configured_checkout)
         self._throughput = ThroughputEndpoint()
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
@@ -211,6 +220,7 @@ class WorkerAgent:
         """Register with orchestrator"""
         gpu_info = detect_gpu_info()
         gpu_info["hostname"] = socket.gethostname()
+        gpu_info["worker_replay_protocol"] = 1
         logger.info(f"Detected GPU: {gpu_info}")
 
         async with httpx.AsyncClient() as client:
@@ -221,6 +231,9 @@ class WorkerAgent:
                     "name": self.config.name,
                     "gpu_info": gpu_info,
                     "persistent": self.config.persistent,
+                    "revision": self.revision,
+                    "session_id": self.session_id,
+                    "update_enabled": self._update_checkout is not None,
                     "current_job_id": self.current_job["job_id"] if self.current_job else None,
                 },
                 timeout=30,
@@ -251,6 +264,7 @@ class WorkerAgent:
                     headers={"X-Worker-Token": self.config.worker_token},
                     params={
                         "worker_id": self.worker_id,
+                        "session_id": self.session_id,
                         "worker_uptime_seconds": monotonic() - self._started_at,
                         "manual_controls": "true",
                         "latency_test": "true",
@@ -302,6 +316,8 @@ class WorkerAgent:
                 await self._report_job_status("failed", error=str(exc))
                 self.current_job = None
                 self.training_process = None
+        elif event_type == "worker_update":
+            await self._update_source(event)
         elif event_type == "job_manual_action":
             self._signal_manual_action(event)
         elif event_type == "job_dataset_config":
@@ -332,6 +348,47 @@ class WorkerAgent:
             self.shutdown_requested = True
         elif event_type == "ping":
             pass  # Keepalive, no action needed
+
+    async def _update_source(self, event: dict) -> None:
+        if event.get("session_id") != self.session_id:
+            return
+        try:
+            if time() >= event["deadline"]:
+                raise ValueError("The source update request expired before reaching the worker.")
+            if self._update_checkout is None or self.revision is None:
+                raise ValueError("Source updates are not enabled for this worker.")
+            if (
+                self.shutdown_requested
+                or self.current_job is not None
+                or (self.training_process is not None and self._is_process_running(self.training_process))
+                or (self._dataset_preflight_task is not None and not self._dataset_preflight_task.done())
+            ):
+                raise ValueError("The worker is not idle.")
+            await asyncio.to_thread(
+                update_worker_checkout, self._update_checkout, event["branch"], event["expected_revision"], self.revision
+            )
+            if self.shutdown_requested:
+                raise ValueError("The worker shut down before it could restart.")
+            restart_worker()
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            if isinstance(exc, OSError):
+                message = "The worker could not update or restart its process."
+            elif isinstance(exc, subprocess.TimeoutExpired):
+                message = "A Git command timed out."
+            else:
+                message = str(exc)
+            logger.error("Worker source update failed: %s", message)
+            try:
+                async with httpx.AsyncClient() as client:
+                    response = await client.post(
+                        f"{self.config.orchestrator_url}/api/workers/update-failed",
+                        headers={"X-Worker-Token": self.config.worker_token},
+                        json={"request_id": event["request_id"], "session_id": self.session_id, "error": message},
+                        timeout=10,
+                    )
+                    response.raise_for_status()
+            except httpx.HTTPError:
+                logger.warning("Could not report the worker source update failure.")
 
     async def _send_latency_result(self, event: dict) -> None:
         from simpletuner.worker_latency import ping_peers
@@ -532,6 +589,94 @@ class WorkerAgent:
         pending.write_text(json.dumps(counts))
         pending.replace(path)
 
+    @staticmethod
+    def _claim_replay_output(path: Path, nonce: str, rank: int) -> None:
+        """Let each assigned rank enter a new, server-identified output directory once."""
+        if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            raise ValueError("Invalid worker replay output identity.")
+        marker = path / f".simpletuner-replay-{nonce}"
+        try:
+            path.mkdir(parents=True)
+        except FileExistsError:
+            if path.is_symlink() or not path.is_dir():
+                raise ValueError("The retry output path already exists and is not a regular directory.") from None
+            # The rank that won mkdir publishes the marker immediately. A process
+            # interrupted before doing so leaves an unclaimed directory, which must not be reused.
+            deadline = monotonic() + 1
+            while not marker.is_file() and monotonic() < deadline:
+                sleep(0.025)
+            if marker.is_symlink() or not marker.is_file():
+                raise ValueError("The retry output directory is not owned by this replay.") from None
+        else:
+            marker.touch(exist_ok=False)
+
+        try:
+            marker.with_name(f"{marker.name}-rank-{rank}").touch(exist_ok=False)
+        except FileExistsError:
+            raise ValueError("This rank has already claimed the retry output directory.") from None
+
+    @staticmethod
+    def _prepare_replay_inputs(event, config, job_dir):
+        """Record the effective launch input, then verify it before applying replay-only output changes."""
+        from hashlib import sha256
+
+        from simpletuner.helpers.configuration.json_file import normalize_args, worker_dataloader_path
+        from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
+
+        args = dict(arg.removeprefix("--").partition("=")[::2] for arg in normalize_args(config))
+        output_dir = Path(args.get("output_dir") or field_registry.get_field("output_dir").default_value).resolve()
+        resume = args.get("resume_from_checkpoint")
+        checkpoint = None
+        details = {"checkpoint_kind": "none"}
+        if resume not in (None, "", "None"):
+            # The normal trainer resolves a bare checkpoint name inside output_dir.
+            details["checkpoint_kind"] = "unverifiable"
+            if resume not in {"latest", ".", ".."} and Path(resume).name == resume:
+                candidate = (output_dir / resume).resolve()
+                if candidate.is_dir() and candidate.parent == output_dir:
+                    details.update(
+                        checkpoint_kind="local", checkpoint_path_sha256=sha256(os.fsencode(candidate)).hexdigest()
+                    )
+                    checkpoint = candidate
+
+        data = event.get("dataloader")
+        local_data = None
+        if data is not None:
+            dataset_bytes = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+        else:
+            path = worker_dataloader_path(config)
+            try:
+                local_data = path.read_bytes() if path.is_file() else None
+            except FileNotFoundError:
+                local_data = None
+            dataset_bytes = local_data
+        if dataset_bytes is not None:
+            details["dataset_sha256"] = sha256(dataset_bytes).hexdigest()
+        launch_settings = [sorted(args.items()), str(output_dir), os.environ.get("CUDA_VISIBLE_DEVICES")]
+        details["config_sha256"] = sha256(json.dumps(launch_settings).encode()).hexdigest()
+
+        replay = event.get("replay_input")
+        if replay is not None:
+            if replay != details:
+                raise ValueError("Original worker launch config, dataset config, or checkpoint input changed.")
+            if details["checkpoint_kind"] == "unverifiable" or dataset_bytes is None:
+                raise ValueError("The original worker launch input cannot be verified.")
+            replay_output = output_dir.with_name(f"{output_dir.name}-retry-{event['job_id']}")
+            rank = (event.get("distributed") or {}).get("node_rank", 0)
+            WorkerAgent._claim_replay_output(replay_output, event["replay_output_nonce"], rank)
+            config.pop("--output_dir", None)
+            config["output_dir"] = str(replay_output)
+            config.pop("--delete_invalid_checkpoints", None)
+            config["delete_invalid_checkpoints"] = False
+
+        if local_data is not None:
+            with NamedTemporaryFile(dir=job_dir, prefix="worker-dataloader-", suffix=".json", delete=False) as handle:
+                handle.write(local_data)
+            config.pop("--data_backend_config", None)
+            config["data_backend_config"] = handle.name
+        event["launch_input"] = details
+        return checkpoint if replay is not None else None
+
     async def _start_job(self, event: Dict[str, Any]):
         """Start a training job received from the orchestrator.
 
@@ -541,6 +686,18 @@ class WorkerAgent:
         if self.current_job:
             logger.warning("Already running a job, ignoring new job request")
             return
+
+        expected_revision = event.get("expected_worker_revision")
+        if expected_revision is not None or self._update_checkout is not None:
+            self.current_job = event
+            if expected_revision is not None and self.revision != expected_revision:
+                raise ValueError("The worker is not running the required source revision.")
+            if self._update_checkout is not None:
+                revision = await asyncio.to_thread(clean_revision, self._update_checkout)
+            else:
+                _, revision = await asyncio.to_thread(worker_checkout, Path(__file__), None)
+            if revision != self.revision:
+                raise ValueError("The worker checkout no longer matches the running process revision.")
 
         credentials = event.pop("dataset_token_env", {})
         self.current_job = event
@@ -556,6 +713,9 @@ class WorkerAgent:
         config_path = job_dir / "config.json"
         is_kubeflow_job = event.get("provider") == "kubeflow"
         job_config = copy.deepcopy(event["config"])
+        checkpoint = None
+        if event.get("provider") == "worker" and not event.get("group_check"):
+            checkpoint = await asyncio.to_thread(self._prepare_replay_inputs, event, job_config, job_dir)
         dataloader = event.get("dataloader")
         if event.get("provider") in ("kubeflow", "worker") and dataloader is not None:
             dataloader_path = job_dir / "dataloader.json"
@@ -588,6 +748,9 @@ class WorkerAgent:
 
         # Set up environment
         env = os.environ.copy()
+        env.pop("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT", None)
+        if checkpoint is not None:
+            env["SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"] = str(checkpoint)
         env.update(
             {
                 "SIMPLETUNER_UPLOAD_ENDPOINT": f"{self.config.orchestrator_url}{event['upload_endpoint']}",
@@ -763,6 +926,8 @@ class WorkerAgent:
         job_id = self.current_job["job_id"]
         payload = {"status": status, "error": error}
         job = self.current_job
+        if status == "starting" and job.get("launch_input"):
+            payload["launch_input"] = job["launch_input"]
         config_path = self._job_config_path
         if (
             status == "starting"

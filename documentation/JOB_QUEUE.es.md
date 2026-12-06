@@ -600,6 +600,17 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 </details>
 
+
+### Repetir un trabajo fallido de un worker
+
+El propietario del trabajo o un administrador del servidor con permiso de envío puede repetir por ID un trabajo de worker fallido o cancelado. El reintento tiene un ID nuevo y referencia al original mediante `parent_job_id`. Usa la configuración registrada y los workers originales en orden de rango, y escribe en un nuevo directorio de salida junto al anterior. Si se especifica una revisión completa de Git, todos los workers deben cargarla antes del despacho. Reutiliza la misma clave de idempotencia para recuperar el reintento sin crear otro trabajo.
+
+```bash
+simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
+```
+
+La repetición verifica la **configuración** del dataset, no sus datos. Un checkpoint local concreto se lee del directorio original y debe seguir existiendo en cada worker. No se verifica el contenido de sus archivos. No se pueden repetir ejecuciones con `latest`, checkpoints ambiguos, publicación externa o sin registro de inicio.
+
 ### Selección de workers
 
 Los trabajos pueden especificar requisitos de etiquetas para el matching de workers:

@@ -1,0 +1,399 @@
+import asyncio
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+import requests
+from fastapi import Depends, FastAPI, Request
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from simpletuner.simpletuner_sdk.server.middleware.agent_access import AgentAccessGate
+from simpletuner.simpletuner_sdk.server.middleware.remote_access import RemoteAccessGate
+from simpletuner.simpletuner_sdk.server.routes.agents import router
+from simpletuner.simpletuner_sdk.server.services.agents.runner import MODULE, TOKEN_PREFIX, execute, run_environment
+from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
+from simpletuner.simpletuner_sdk.server.services.agents.templates import (
+    AgentConfig,
+    AgentTemplate,
+    build_invocation,
+    install_info,
+    render,
+)
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import AuthContext, get_current_user
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import APIKey, User
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+
+class AgentTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        db = self.root / "jobs.db"
+        for store in (JobRepository, AgentStore):
+            store.reset_instance()
+            self.addCleanup(store.reset_instance)
+        self.jobs = JobRepository(db)
+        self.store = AgentStore(db)
+
+    def job(self, job_id, status="pending", user_id=1, **metadata):
+        with self.jobs.transaction() as db:
+            db.execute(
+                """INSERT INTO jobs(job_id,job_type,provider,status,config_name,created_at,user_id,metadata)
+                       VALUES(?,'local','worker',?,'example','now',?,?)""",
+                (job_id, status, user_id, json.dumps(metadata)),
+            )
+
+    def update(self, job_id, status):
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE jobs SET status=? WHERE job_id=?", (status, job_id))
+
+    def test_event_threshold_survives_restart_and_ignores_descendants(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.store.save_template(
+            AgentTemplate(name="repair", prompt="inspect {job_id}", enabled=True, threshold=2, events=["job.failed"]),
+            "job-repair",
+        )
+        self.job("first", "failed")
+        self.job("other-owner", "failed", 2)
+        self.job("repaired", "failed", parent_job_id="first")
+        self.assertIsNone(self.store.next_run())
+        self.job("success", "completed")
+        self.job("second")
+        self.update("second", "failed")
+        self.update("second", "failed")
+        self.assertIsNone(self.store.next_run())
+        self.job("third", "failed")
+        AgentStore.reset_instance()
+        restarted = AgentStore(self.store.get_database_path())
+        run_id = restarted.next_run()
+        self.assertEqual(restarted.run(run_id)["job_id"], "third")
+        self.assertIsNotNone(restarted.claim(run_id, "stag_once"))
+        self.assertIsNone(restarted.claim(run_id, "stag_twice"))
+        self.assertIsNone(restarted.next_run())
+        self.assertEqual(len(restarted.runs()), 1)
+
+    def test_template_edits_preserve_streaks_and_stop_queued_automatic_runs(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        template = AgentTemplate(name="Before", prompt="inspect {job_id}", enabled=True, threshold=2, events=["job.failed"])
+        template_id = self.store.save_template(template)["id"]
+        self.job("first", "failed")
+        self.assertIsNone(self.store.next_run())
+        self.job("second", "failed")
+        template.name = "After"
+        self.store.save_template(template, template_id)
+        automatic = self.store.next_run()
+        manual = self.store.manual(template_id, "second")["id"]
+        template.enabled = False
+        self.store.save_template(template, template_id)
+        self.assertEqual(self.store.run(automatic)["status"], "cancelled")
+        self.assertEqual(self.store.next_run(), manual)
+        self.store.delete_template(template_id)
+        self.assertIsNone(self.store.next_run())
+        self.assertEqual(self.store.run(manual)["status"], "cancelled")
+        self.assertEqual([r["template_name"] for r in self.store.runs()], ["After", "After"])
+
+    def test_can_switch_off_when_instruction_directory_has_disappeared(self):
+        directory = self.root / "instructions"
+        directory.mkdir()
+        original = AgentConfig(enabled=True, instruction_dirs=str(directory))
+        self.store.save_config(original)
+        directory.rmdir()
+        self.store.save_config(AgentConfig(**{**self.store.config(), "enabled": False}))
+        with self.assertRaises(ValidationError):
+            AgentConfig(**{**self.store.config(), "enabled": True})
+
+    def test_default_and_disabled_template(self):
+        self.job("one", "failed")
+        with self.assertRaisesRegex(ValueError, "Enable agents"):
+            self.store.manual("job-repair", "one")
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("two", "failed")
+        self.assertIsNone(self.store.next_run())
+        run = self.store.manual("job-repair", "two")
+        self.store.save_config(AgentConfig())
+        self.assertEqual(self.store.run(run["id"])["status"], "cancelled")
+
+    def test_disabling_agent_execution_revokes_an_active_run(self):
+        self.job("old")
+        self.store.save_config(AgentConfig(enabled=True))
+        run_id = self.store.manual("job-repair", "old")["id"]
+        key = TOKEN_PREFIX + "fixture"
+        self.store.claim(run_id, key)
+        self.assertIsNotNone(self.store.authorize(key))
+        self.store.save_config(AgentConfig(enabled=False))
+        self.store.save_config(AgentConfig(enabled=True))
+        self.assertIsNone(self.store.authorize(key))
+        self.assertFalse(self.store.progress(run_id, "late completion", "completed"))
+        self.assertEqual(self.store.run(run_id)["status"], "cancelled")
+
+    def test_templates_and_cli_contracts(self):
+        with self.assertRaises(ValidationError):
+            AgentTemplate(name="bad", prompt="{undefined_variable}")
+        with self.assertRaises(ValidationError):
+            AgentConfig(api_url="http://remote.example")
+        with self.assertRaises(ValidationError):
+            AgentConfig(backend="custom", binary="bad", arguments="--shell")
+        self.assertEqual(render("{job_id} {event}", {"job_id": "{event}", "event": "manual"}), "{event} manual")
+        prompt = '-; $(touch anything) "quoted"'
+        for backend in ("codex", "ollama", "claude", "gemini", "opencode", "custom"):
+            with self.subTest(backend=backend):
+                cfg = AgentConfig(backend=backend, binary="fixture", model="my-model", instruction_dirs=str(self.root))
+                argv, stdin = build_invocation(cfg, prompt, str(self.root))
+                self.assertTrue(prompt in argv or prompt == stdin)
+                if backend in ("codex", "claude", "gemini", "ollama"):
+                    self.assertIn(str(self.root.resolve()), argv)
+                if backend == "ollama":
+                    self.assertIn("--local-provider", argv)
+        self.assertTrue(Path(install_info()["package_path"]).is_dir())
+
+    def test_wheel_provenance_uses_its_package_directory(self):
+        package = self.root / "site-packages" / "simpletuner"
+        package.mkdir(parents=True)
+        dist = Mock(version="5.0.0")
+        dist.read_text.return_value = None
+        with (
+            patch("simpletuner.__file__", str(package / "__init__.py")),
+            patch("importlib.metadata.distribution", return_value=dist),
+        ):
+            self.assertEqual(
+                install_info(),
+                {
+                    "kind": "installed package",
+                    "workspace": str(package.resolve()),
+                    "package_path": str(package.resolve()),
+                    "version": "5.0.0",
+                    "revision": None,
+                },
+            )
+
+    def test_timeout_releases_run_and_revokes_key(self):
+        self.store.save_config(
+            AgentConfig(
+                enabled=True,
+                backend="custom",
+                binary=sys.executable,
+                arguments='-c "import time; time.sleep(30)" "{template}"',
+            )
+        )
+        self.job("slow")
+        run = self.store.manual("job-repair", "slow")
+        with patch("simpletuner.simpletuner_sdk.server.services.agents.runner.TIMEOUT", 0):
+            asyncio.run(execute(self.store, run["id"], "http://localhost:8001"))
+        result = self.store.run(run["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("execution limit", result["output"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups")
+    def test_timeout_stops_cli_descendants_after_the_cli_exits(self):
+        import psutil
+
+        provider = self.root / "provider.py"
+        provider.write_text(
+            "import subprocess,sys\n"
+            "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])\n"
+            "print(child.pid,flush=True)\n"
+        )
+        self.store.save_config(
+            AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{provider}" "{{template}}"')
+        )
+        self.job("original")
+        run = self.store.manual("job-repair", "original")
+        with patch("simpletuner.simpletuner_sdk.server.services.agents.runner.TIMEOUT", 1):
+            asyncio.run(execute(self.store, run["id"], "http://localhost:8001"))
+        result = self.store.run(run["id"])
+        self.assertEqual(result["status"], "failed")
+        pid = int(result["output"].splitlines()[0])
+        for _ in range(100):
+            try:
+                if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                    return
+            except psutil.NoSuchProcess:
+                return
+            time.sleep(0.01)
+        os.kill(pid, signal.SIGKILL)
+        self.fail("The timed-out CLI left its child running")
+
+    def test_external_process_uses_run_context_and_masks_credential(self):
+        script = self.root / "client.py"
+        script.write_text("import os,sys\nprint(os.environ['SIMPLETUNER_API_KEY'],sys.argv[1])\n")
+        self.store.save_config(
+            AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{script}" "{{template}}"')
+        )
+        self.job("original")
+        t = self.store.save_template(AgentTemplate(name="echo", prompt="study {job_id} via {api_url}"))
+        run = self.store.manual(t["id"], "original")
+        subprocess.run(
+            [sys.executable, "-m", MODULE, str(self.store.get_database_path()), run["id"], "http://localhost:4321"],
+            check=True,
+            timeout=30,
+        )
+        result = self.store.run(run["id"])
+        self.assertEqual(result["status"], "completed", result["output"])
+        self.assertIn("study original via http://localhost:4321", result["output"])
+        self.assertIn("[redacted]", result["output"])
+        self.assertNotIn(TOKEN_PREFIX, result["output"])
+
+    def test_provider_launch_error_is_visible(self):
+        self.store.save_config(AgentConfig(enabled=True, backend="custom", binary=str(self.root / "missing")))
+        self.job("original")
+        run = self.store.manual("job-repair", "original")
+        asyncio.run(execute(self.store, run["id"], "http://localhost:8001"))
+        self.assertEqual(self.store.run(run["id"])["status"], "failed")
+        self.assertIn("missing", self.store.run(run["id"])["output"])
+
+    def test_run_scope_applies_under_explicit_auth_and_is_revoked(self):
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.state.remote_access_auth_required = True
+        app.include_router(router)
+        from simpletuner.simpletuner_sdk.server.routes import system
+
+        app.include_router(system.router)
+        app.add_middleware(RemoteAccessGate)
+        app.add_middleware(AgentAccessGate)
+
+        @app.get("/api/cloud/jobs/{job_id}/logs")
+        def logs(job_id, request: Request, user=Depends(get_current_user)):
+            return {"name": user.username, "run": request.scope["simpletuner_agent_run"]["id"]}
+
+        self.job("original", worker_ids=["leader", "peer"])
+        self.store.save_config(AgentConfig(enabled=True))
+        run = self.store.manual("job-repair", "original")
+        key = TOKEN_PREFIX + "test"
+        self.store.claim(run["id"], key)
+        self.job("verified", parent_job_id="original", agent_run_id=run["id"])
+        with self.jobs.transaction() as db:
+            db.execute(
+                "INSERT INTO worker_job_retries VALUES(?,?,?,?,?)",
+                (f"agent:{run['id']}", run["id"], "original", "a" * 40, "verified"),
+            )
+        self.assertEqual(self.store.run(run["id"])["retry_job_id"], "verified")
+        with TestClient(app, headers={"X-API-Key": key}) as c:
+            for job in ("original", "verified"):
+                r = c.get(f"/api/cloud/jobs/{job}/logs")
+                self.assertEqual(r.json(), {"name": "simpletuner-agent", "run": run["id"]})
+            for method, path in (
+                ("get", "/api/agents/config"),
+                ("get", "/api/cloud/jobs/other/logs"),
+                ("post", "/api/admin/workers/other/update"),
+                ("post", "/api/cloud/jobs/verified/retry"),
+            ):
+                self.assertEqual(getattr(c, method)(path).status_code, 403)
+            with (
+                patch.object(system, "_SHUTDOWN_IN_PROGRESS", False),
+                patch.object(system, "_initiate_shutdown_sequence", new_callable=AsyncMock) as stop,
+                patch("simpletuner.simpletuner_sdk.process_keeper.detach_training_processes") as detach,
+            ):
+                self.assertEqual(c.post("/api/system/shutdown", json={"stop_local_jobs": True}).status_code, 403)
+                self.assertEqual(c.post("/api/system/shutdown", json={"stop_worker_jobs": True}).status_code, 403)
+                self.assertEqual(c.post("/api/system/shutdown").status_code, 200)
+                self.assertFalse(stop.await_args.args[0].stop_local_jobs)
+                self.assertFalse(stop.await_args.args[0].stop_worker_jobs)
+                detach.assert_called_once()
+            self.store.progress(run["id"], "done", "completed")
+            self.assertEqual(c.get("/api/cloud/jobs/original/logs").status_code, 401)
+
+    def test_repair_routes_respect_api_key_scope_for_an_administrator(self):
+        from simpletuner.simpletuner_sdk.server.routes.cloud.jobs import router as jobs
+        from simpletuner.simpletuner_sdk.server.routes.workers import admin_router
+
+        user = User(id=7, email="admin@example.com", username="admin", is_admin=True)
+        key = APIKey(id=1, user_id=7, name="viewer", key_prefix="test", created_at="", scoped_permissions={"job.view.all"})
+        app = FastAPI()
+        app.include_router(admin_router)
+        app.include_router(jobs, prefix="/api/cloud")
+
+        @app.middleware("http")
+        async def authenticated(request, call_next):
+            request.scope["remote_access_auth"] = AuthContext(user=user, api_key=key, is_authenticated=True)
+            return await call_next(request)
+
+        with TestClient(app) as client:
+            for method, route, body in [
+                ("GET", "/api/admin/workers/worker/revision", None),
+                ("POST", "/api/admin/workers/worker/update", {"branch": "fix", "expected_revision": "a" * 40}),
+                ("POST", "/api/admin/workers/worker/resume", None),
+                ("POST", "/api/cloud/jobs/failed/retry", {}),
+            ]:
+                with self.subTest(route=route):
+                    self.assertEqual(client.request(method, route, json=body).status_code, 403)
+
+    def test_easy_mode_ollama_catalog_matches_runner_and_reports_missing_service(self):
+        app = FastAPI()
+        app.include_router(router)
+        user = User(id=3, email="admin@example.com", username="admin", is_admin=True)
+        env = {"OLLAMA_HOST": "model-host:12345"}
+        with (
+            TestClient(app) as client,
+            patch.dict(os.environ, env, clear=True),
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+            patch("simpletuner.simpletuner_sdk.server.routes.agents.requests.get") as catalog,
+        ):
+            url = run_environment("http://localhost:8001", "token", "ollama")["CODEX_OSS_BASE_URL"]
+            self.assertEqual(url, "http://model-host:12345/v1")
+            path = "/api/agents/ollama/models"
+            catalog.return_value.json.return_value = {"data": [{"id": "coder:small"}, {"id": "coder:large"}]}
+            self.assertEqual(client.get(path).json(), {"models": ["coder:large", "coder:small"]})
+            catalog.assert_called_once_with(url + "/models", timeout=(2, 4), allow_redirects=False)
+            catalog.return_value.json.return_value = {"data": []}
+            self.assertEqual(client.get(path).json(), {"models": []})
+            catalog.side_effect = requests.ConnectionError()
+            self.assertEqual(client.get(path).status_code, 503)
+
+    def test_easy_mode_edits_only_the_failure_rule(self):
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        user = User(id=3, email="admin@example.com", username="admin", is_admin=True)
+        path = "/api/agents/templates/job-repair/failure-trigger"
+        edited = AgentTemplate(name="Custom repair", prompt="Diagnose {job_id}", events=["job.failed"])
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            self.store.save_template(edited, "job-repair")
+            res = client.patch(path, json={"enabled": True, "threshold": 4})
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(
+                res.json(), {**edited.model_dump(), "id": "job-repair", "builtin": True, "enabled": True, "threshold": 4}
+            )
+            edited.events = ["job.completed"]
+            self.store.save_template(edited, "job-repair")
+            self.assertEqual(client.patch(path, json={"enabled": True, "threshold": 1}).status_code, 409)
+            self.assertFalse(self.store.templates()[0]["enabled"])
+            self.assertEqual(client.patch(path, json={"enabled": True, "threshold": 0}).status_code, 422)
+
+    def test_configuration_requires_an_administrator(self):
+        user = User(id=2, email="user@example.com", username="user")
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        with (
+            TestClient(app) as c,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            self.assertEqual(c.get("/api/agents/config").status_code, 403)
+            user.is_admin = True
+            self.assertEqual(c.get("/api/agents/config").status_code, 200)
+            self.assertEqual(
+                c.put("/api/agents/config", json={"enabled": True}, headers={"Origin": "https://other.invalid"}).status_code,
+                403,
+            )

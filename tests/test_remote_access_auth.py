@@ -36,6 +36,18 @@ class RemoteGateTests(unittest.TestCase):
         self.auth.return_value = AuthContext(user=user, is_authenticated=True)
         self.assertEqual(self.client.get("/private").status_code, 200)
 
+    def test_worker_update_failure_uses_worker_auth_on_published_listener(self):
+        path = "/api/workers/update-failed"
+        payload = {"request_id": "request", "session_id": "session", "error": "Update failed."}
+        self.assertEqual(self.client.post(path, json=payload).status_code, 422)
+        worker = SimpleNamespace(source_update=None)
+        with patch(
+            "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", new=AsyncMock(return_value=worker)
+        ) as authenticate:
+            response = self.client.post(path, headers={"X-Worker-Token": "test-worker"}, json=payload)
+        self.assertEqual(response.status_code, 409)
+        authenticate.assert_awaited_once_with("test-worker")
+
     def test_worker_checkpoint_reply_uses_worker_auth_on_published_listener(self):
         from uuid import uuid4
 

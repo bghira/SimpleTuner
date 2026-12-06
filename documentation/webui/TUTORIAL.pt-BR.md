@@ -368,6 +368,32 @@ Na pagina **Environment**, voce vera o job configurado e botoes para baixar ou d
 
 Em **Training Events**, filtre os logs por worker ou abra uma imagem de validação concluída na galeria. Ao desligar o servidor, **Stop local jobs** vem marcado e **Stop worker jobs** é opcional. Desmarque **Stop local jobs** para manter os treinos locais em execução e reconectá-los após reiniciar o servidor.
 
+## Agentes de notificações { #notification-agents }
+
+Abra **Notifications → Agents** como administrador do servidor. No **Easy Mode**, selecione **Set up an agent**, escolha uma ferramenta e confira se o servidor a encontrou. Faça login na ferramenta com a conta que executa o SimpleTuner. A etapa de revisão mostra quais modelos de instruções podem iniciar automaticamente. Em uma instalação nova, **Enable agents** permite apenas execuções manuais. Use **Run for a job** para escolher um trabalho recente ou **Manage automatic runs** para configurar um evento. **Advanced settings** abre o formulário completo, incluindo programas personalizados e diretórios de instruções. O navegador lembra a visualização escolhida.
+
+Para usar o Ollama, escolha um modelo disponível na lista do servidor. Depois de habilitar os agentes, use **Manage automatic runs** para ativar a regra de reparo incluída e escolher quantas falhas acionam cada reparo. Edite os eventos e as instruções personalizados em **Templates**.
+
+Codex, Claude, Gemini e OpenCode usam suas próprias configurações de ferramentas e aprovações. A opção Ollama exige um modelo local do Ollama em execução e a CLI do Codex, que fornece as ferramentas de programação. O modelo é opcional. Um backend personalizado recebe um executável e argumentos com `{template}`, além de aceitar `{model}` e `{workspace}`. Revise as permissões de arquivos, terminal, rede e publicação. O agente roda como usuário do servidor e pode modificar seu workspace.
+
+Em **Instruction directories**, indique diretórios existentes no servidor, separados por dois-pontos, como `instructions:team-instructions`. A execução lista os arquivos `AGENTS.md` e `CLAUDE.md` que estão diretamente nesses diretórios e na raiz do workspace. Veja o local do pacote e o diretório inicial em **Installation and workspace**. Instalações editáveis e a partir do código-fonte iniciam no checkout. Um pacote instalado inicia em seu próprio diretório. Para corrigir o código ou abrir um pull request, use um checkout correspondente à versão instalada. Deixe **Trusted frontend URL** em branco para usar o servidor local ou informe uma origem HTTPS confiável ou uma origem HTTP local.
+
+Em **Templates**, comece com um prompt de diagnóstico e use **Run manually** com o ID de um job existente. A execução manual ignora o limite de eventos, mas precisa da execução global habilitada. Variáveis do prompt: `{job_id}`, `{config_name}`, `{provider}`, `{status}`, `{worker_ids}`, `{event}`, `{run_id}`, `{api_url}`, `{install_kind}`, `{install_version}`, `{install_revision}`, `{package_path}`, `{workspace}` e `{instruction_files}`.
+
+> Leia {instruction_files}. Consulte os logs de {job_id} em {api_url}. Resuma a falha e proponha um teste. Não edite arquivos, publique alterações, reinicie serviços nem reexecute o job.
+
+Para executar automaticamente, habilite os gatilhos no template e selecione os eventos. O limite conta cada evento selecionado separadamente por template, proprietário, provedor e configuração de treinamento, no máximo uma vez por job por evento. Sem nome de configuração, o ID do job separa o contador. Um limite de 2 para `job.failed` executa o agente na segunda, quarta e demais falhas pares da mesma série. `job.completed` zera a contagem de falhas mesmo quando não selecionado. Reexecuções não disparam agentes automaticamente. **Runs → View run** mostra o ID do job, o ID e o horário da execução, o gatilho, o resultado e um trecho final da saída da CLI. Atualize a página para acompanhar.
+
+Desativar um modelo cancela suas execuções automáticas na fila. Excluí-lo também cancela as execuções manuais na fila. O histórico preserva o nome do modelo registrado para cada execução.
+
+A execução recebe uma credencial temporária do SimpleTuner para o job vinculado e seus logs, as reexecuções criadas nessa execução e as operações de atualização, consulta de revisão e retomada dos workers associados. Ela não dá acesso administrativo geral à API. A credencial também permite solicitar o desligamento do orquestrador sem interromper os jobs ativos. O template de reparo orienta o agente a verificar primeiro se um supervisor reiniciará o serviço. O escopo da API não limita o acesso próprio da CLI ao sistema de arquivos ou ao GitHub. Revise o template **Repair a failed training job** antes de habilitá-lo, pois ele pede à CLI que publique um pull request usando o `gh` configurado no servidor.
+
+Para um reparo, habilite a atualização de cada [worker persistente](../experimental/server/WORKERS.md#update-a-workers-source) em um checkout dedicado e limpo. Solicite o branch e o SHA completo do commit. Antes de retomar o agendamento, confirme que todos os workers originais se reconectaram em novas sessões com esse SHA exato. A reexecução mantém os workers na ordem original de ranks e usa outro diretório de saída. Ela exige um registro do lançamento e configuração verificável do dataset. Checkpoints ambíguos como `latest` são rejeitados. Um checkpoint local explícito deve continuar presente no caminho original, mas o conteúdo dos arquivos não é verificado. Use o ID retornado para acompanhar o novo job. Use o ID da execução do agente como chave de idempotência.
+
+```bash
+simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
+```
+
 ## Métricas locais de treinamento
 
 Escolha **SimpleTuner (Local)** como plataforma de logging e abra **Metrics → Training Runs**. Consulte [Métricas locais](LOCAL_METRICS.md) para ver os arquivos, relatório offline, compressão e API.

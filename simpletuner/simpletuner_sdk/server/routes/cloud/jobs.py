@@ -17,13 +17,13 @@ from typing import Annotated, Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from simpletuner.helpers.utils.log_text import new_log_lines
 
 from ...services.callback_presenter import CallbackPresenter
 from ...services.cloud import CloudJobStatus, JobType, UnifiedJob
-from ...services.cloud.auth import get_current_user, get_optional_user
+from ...services.cloud.auth import get_current_user, get_optional_user, require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.commands import CommandContext, SubmitJobCommand
 from ...services.cloud.exceptions import PermissionDeniedError
@@ -193,6 +193,35 @@ async def get_job(
 
     enriched = await enrich_jobs_with_queue_info([job])
     return JobResponse(job=enriched[0])
+
+
+class WorkerRetryRequest(BaseModel):
+    require_revision: str | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+retry_submitter = require_permission("job.submit")
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_worker_job(
+    job_id: str,
+    request: Request,
+    body: WorkerRetryRequest | None = None,
+    user: User = Depends(retry_submitter),
+) -> Dict[str, Any]:
+    from ...services.worker_retry import retry_worker_job as replay
+
+    body = body or WorkerRetryRequest()
+    run = request.scope.get("simpletuner_agent_run") or {}
+    return await replay(
+        job_id,
+        user,
+        require_revision=body.require_revision,
+        idempotency_key=body.idempotency_key,
+        agent_run_id=run.get("id"),
+        bound_job_id=run.get("job_id"),
+    )
 
 
 _CANCELLABLE_STATES = ("pending", "uploading", "queued", "running", "starting", "training")

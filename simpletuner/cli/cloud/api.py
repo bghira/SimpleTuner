@@ -63,7 +63,7 @@ def cloud_api_request(
         body = json.dumps(data).encode("utf-8")
 
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    if api_key := os.environ.get("SIMPLETUNER_API_KEY"):
+    if api_key := os.environ.get("SIMPLETUNER_API_KEY") or os.environ.get("SIMPLETUNER_AGENT_CREDENTIAL"):
         req.add_unredirected_header("X-API-Key", api_key)
 
     # Handle SSL verification

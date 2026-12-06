@@ -1,0 +1,248 @@
+"""Launch one external CLI per run, independently of the supervised web process."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .store import AgentStore
+from .templates import AgentConfig, build_invocation, install_info, render
+
+MODULE = "simpletuner.simpletuner_sdk.server.services.agents.runner"
+TOKEN_PREFIX = "stag_"
+MAX_OUTPUT = 32_768
+TIMEOUT = 4 * 60 * 60
+
+
+async def dispatch(store, origin):
+    while True:
+        run_id = await asyncio.to_thread(store.next_run)
+        if run_id:
+            # A separate process owns the lease and survives a web server restart.
+            try:
+                proc = subprocess.Popen(
+                    [sys.executable, "-m", MODULE, str(store.get_database_path()), run_id, origin],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    start_new_session=os.name == "posix",
+                )
+            except OSError as exc:
+                await asyncio.to_thread(store.launch_failed, run_id, f"Could not start agent runner: {exc}")
+                continue
+            while proc.poll() is None:
+                await asyncio.sleep(1)
+            if proc.returncode:
+                await asyncio.to_thread(store.launch_failed, run_id, f"Agent runner exited with status {proc.returncode}")
+        else:
+            await asyncio.sleep(2)
+
+
+def executable_search_path():
+    return os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", os.defpath)))
+
+
+def ollama_base_url():
+    configured = os.environ.get("CODEX_OSS_BASE_URL")
+    if configured:
+        return configured.rstrip("/")
+    host = os.environ.get("OLLAMA_HOST") or "127.0.0.1:11434"
+    if "://" not in host:
+        address = urlsplit("//" + host)
+        if address.port is None:
+            host = address.netloc + ":11434" + address.path
+        host = "http://" + host
+    return host.rstrip("/") + "/v1"
+
+
+def run_environment(api_url, token, backend):
+    url = urlsplit(api_url)
+    # Only expose host settings and credentials for the selected CLI tools.
+    keep = {
+        "PATH",
+        "HOME",
+        "USER",
+        "LANG",
+        "LC_ALL",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "SYSTEMROOT",
+        "APPDATA",
+        "SSH_AUTH_SOCK",
+        "GH_TOKEN",
+        "GH_HOST",
+        "GITHUB_TOKEN",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+    }
+    provider_settings = {
+        "codex": {"CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
+        "ollama": {"CODEX_HOME", "OLLAMA_HOST"},
+        "claude": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR"},
+        "gemini": {"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT"},
+        "opencode": {"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"},
+    }
+    keep.update(provider_settings.get(backend, ()))
+    env = {k: v for k, v in os.environ.items() if k in keep}
+    if backend == "ollama":
+        env["CODEX_OSS_BASE_URL"] = ollama_base_url()
+    env["PATH"] = executable_search_path()
+    env.update(
+        SIMPLETUNER_API_KEY=token,
+        SIMPLETUNER_AGENT_CREDENTIAL=token,
+        SIMPLETUNER_AGENT_API_URL=api_url,
+        SIMPLETUNER_HOST=f"[{url.hostname}]" if ":" in url.hostname else url.hostname,
+        SIMPLETUNER_PORT=str(url.port or (443 if url.scheme == "https" else 80)),
+        SIMPLETUNER_SSL_ENABLED=str(url.scheme == "https").lower(),
+    )
+    return env
+
+
+async def execute(store, run_id, origin):
+    token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    record = store.claim(run_id, token)
+    if not record:
+        return
+    proc = None
+    succeeded = False
+    buffer = bytearray()
+    env = {}
+
+    def output():
+        msg = buffer.decode(errors="replace")
+        for key, value in env.items():
+            if value and any(k in key for k in ("TOKEN", "API_KEY", "AGENT_CREDENTIAL")):
+                msg = msg.replace(value, "[redacted]")
+                # A process may flush in the middle of writing a credential.
+                for size in range(min(len(value) - 1, len(msg)), 3, -1):
+                    if msg.endswith(value[:size]):
+                        msg = msg[:-size] + "[redacted]"
+                        break
+        return msg[-MAX_OUTPUT:]
+
+    try:
+        cfg = AgentConfig(**store.config())
+        if not cfg.enabled:
+            raise ValueError("Agents were disabled before launch")
+        installation = install_info()
+        workspace = installation["workspace"]
+        files = [
+            str(d / name)
+            for d in dict.fromkeys([Path(workspace), *cfg.directories()])
+            for name in ("AGENTS.md", "CLAUDE.md")
+            if (d / name).is_file()
+        ]
+        api_url = (cfg.api_url or origin).rstrip("/")
+        context = dict(
+            **store.job_context(record["job_id"]),
+            job_id=record["job_id"],
+            event=record["event"],
+            run_id=run_id,
+            api_url=api_url,
+            install_kind=installation["kind"],
+            install_version=installation["version"],
+            install_revision=installation["revision"],
+            workspace=workspace,
+            package_path=installation["package_path"],
+            instruction_files=files,
+        )
+        # JSON context keeps substituted values distinct from operator-authored instructions.
+        prompt = render(json.loads(record["template"])["prompt"], context)
+        prompt += "\n\nSimpleTuner runtime context (data):\n" + json.dumps(context, ensure_ascii=False)
+        prompt += (
+            "\nUse the configured server origin only for API credentials. Read the listed instruction files. "
+            "Keep private details out of published changes. CLI tools can use SIMPLETUNER_AGENT_CREDENTIAL "
+            "for the X-API-Key header when the tool environment filters SIMPLETUNER_API_KEY."
+        )
+        argv, stdin = build_invocation(cfg, prompt, workspace)
+        env = run_environment(api_url, token, cfg.backend)
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=workspace,
+            env=env,
+            stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            start_new_session=os.name == "posix",
+        )
+
+        async def write_prompt():
+            if stdin:
+                try:
+                    proc.stdin.write(stdin.encode())
+                    await proc.stdin.drain()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # A CLI may reject its arguments before reading the prompt.
+                finally:
+                    proc.stdin.close()
+
+        async def read_output():
+            while chunk := await proc.stdout.read(8192):
+                buffer.extend(chunk)
+                del buffer[: max(0, len(buffer) - MAX_OUTPUT * 2)]
+
+        async def capture():
+            async with asyncio.TaskGroup() as group:
+                group.create_task(write_prompt())
+                group.create_task(read_output())
+            return await proc.wait()
+
+        task = asyncio.create_task(capture())
+        try:
+            deadline = time.monotonic() + TIMEOUT
+            while not task.done():
+                await asyncio.wait([task], timeout=2)
+                if not store.config()["enabled"]:
+                    raise ValueError("Agent execution disabled by administrator")
+                if time.monotonic() > deadline:
+                    raise TimeoutError("Agent exceeded the four-hour execution limit")
+                if not store.progress(run_id, output()):
+                    raise RuntimeError("Agent run lease expired")
+            code = task.result()
+            if code:
+                raise RuntimeError(f"External CLI exited with status {code}")
+            store.progress(run_id, output(), "completed")
+            succeeded = True
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+    except Exception as exc:
+        store.progress(run_id, (output() + "\n" + str(exc)).strip(), "failed")
+    finally:
+        if proc and not succeeded:
+            with contextlib.suppress(ProcessLookupError):
+                if os.name == "posix":
+                    os.killpg(proc.pid, signal.SIGKILL)
+                elif proc.returncode is None:
+                    proc.kill()
+            try:
+                # A helper detached by the CLI may retain the output pipe after its parent exits.
+                async with asyncio.timeout(5):
+                    while await proc.stdout.read(8192):
+                        pass
+                    await proc.wait()
+            except TimeoutError:
+                logging.getLogger(__name__).warning("CLI output pipe did not close after stopping agent run %s", run_id)
+
+
+if __name__ == "__main__":
+    db, run_id, origin = sys.argv[1:]
+    asyncio.run(execute(AgentStore(Path(db)), run_id, origin))

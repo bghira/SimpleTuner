@@ -354,6 +354,21 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
 simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 ```
 
+### 更新 Worker 的源代码 { #update-a-workers-source }
+
+对于自行管理的持久 Worker，将 `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` 设置为该 Worker 独占且没有本地修改的 Git 工作目录。在该目录中运行 `python -m pip install -e .`，将 SimpleTuner 安装到 Worker 的 Python 环境，然后以持久模式启动 Worker。只有在信任编排器的 Worker 管理员可以从该目录的 `origin` 选择代码时，才启用此功能。
+
+具有 `admin.workers` 权限的管理员可以运行：
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+更新请求会让空闲的 Worker 停止接收新任务，验证 `origin` 上指定分支的最新提交与预期 SHA 完全一致，然后切换到指向该提交的新本地分支，或以快进方式更新并切换到已有本地分支，并用原来的 Python 启动方式替换 Worker 进程。此操作不安装依赖项。如果工作目录有本地更改、分支有仅存在于本地的提交、分支被另一个工作树使用，或 Worker 已获分配任务，则拒绝更新。无论更新成功还是失败，Worker 都不会自动恢复接收任务。
+
+使用 `simpletuner workers resume WORKER_ID` 恢复调度前，确认 `revision` 匹配预期 SHA、`connected` 为 true，且 `session_id` 与更新命令返回的值不同。只有 Git 工作目录发生变化，并不能证明新进程已经运行。
+
 ### 轮换 Token
 
 重新生成 Worker 认证 token：

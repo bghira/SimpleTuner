@@ -1,0 +1,373 @@
+<section id="notification-agents" x-data="notificationAgents()" aria-labelledby="agents-title">
+    <div class="notifications-header mb-3">
+        <h4 id="agents-title"><i class="fas fa-robot me-2" aria-hidden="true"></i>Agents</h4>
+        <p class="text-muted mb-0">Manage how coding assistants respond to your training jobs.</p>
+    </div>
+
+    <nav class="nav nav-tabs flex-wrap mb-3" aria-label="Agents">
+        <template x-for="[section, label] in Object.entries({configuration: 'Configuration', templates: 'Templates', runs: 'Runs'})" :key="section">
+            <a class="nav-link" :class="{ active: agentSection === section }"
+               :aria-current="agentSection === section ? 'page' : null"
+               :href="agentHref(section)" @click="followAgentLink($event, section)" x-text="label"></a>
+        </template>
+    </nav>
+
+    <p x-show="pending" class="text-muted" role="status">
+        <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span><span x-text="pending"></span>
+    </p>
+    <p x-show="notice" class="alert alert-success" role="status" x-text="notice"></p>
+    <div x-show="error" class="alert alert-danger">
+        <div role="alert" x-text="error"></div>
+        <button type="button" class="btn btn-sm btn-outline-danger mt-2" x-show="!loaded && !pending && $store.cloudAuth.shouldShowAdminTab"
+                @click="loadAgents()">Try again</button>
+    </div>
+
+    <div x-show="loaded" x-cloak>
+        <div x-show="agentSection === 'configuration' && showHeroCTA">
+            {% from 'partials/hero_cta.html' import hero_cta %}
+            {% call hero_cta(theme='indigo', icon_class='fa-robot', icon_shape='rounded',
+                             title='Get help with failed training jobs',
+                             description='A coding assistant can read a job’s logs, investigate a failure, and prepare a fix.',
+                             show_condition=none, show_dismiss=false) %}
+            <fieldset :disabled="!!pending" class="agents-easy-form mx-auto">
+                <div x-show="setupStep === 0 && !failureRule">
+                    <p x-show="!savedConfig.enabled">Agents are off. Connect a coding tool to get started.</p>
+                    <div x-show="savedConfig.enabled">
+                        <p><strong x-text="backends[savedConfig.backend]"></strong> is enabled.
+                           <span x-text="automaticTemplates.length ? 'Automatic runs are enabled for ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'Runs start only when you request one.'"></span></p>
+                        <div class="d-flex flex-wrap gap-2 justify-content-center mb-3">
+                            <button type="button" class="btn btn-primary" @click="prepareRun(templates.find(t => t.builtin)?.id || '')">Run for a job</button>
+                            <button type="button" class="btn btn-outline-secondary" x-ref="manageRuns" @click="manageAutomaticRuns()">Manage automatic runs</button>
+                            <button type="button" class="btn btn-outline-secondary"
+                                    @click="saveConfig({ ...savedConfig, enabled: false })">Turn agents off</button>
+                        </div>
+                    </div>
+                    <button type="button" x-ref="setupStart" :class="savedConfig.enabled ? 'btn btn-outline-secondary' : 'btn btn-primary'"
+                            @click="startSetup()" x-text="savedConfig.enabled ? 'Change tool' : 'Set up an agent'"></button>
+                </div>
+                <template x-if="failureRule && repairTemplate">
+                    <form @submit.prevent="saveFailureRule()" class="text-start">
+                        <h3 class="h5">Automatic repairs</h3>
+                        <p>The agent follows <strong x-text="repairTemplate.name"></strong> when the same training configuration fails repeatedly. A successful run resets the count.</p>
+                        <details class="mb-3">
+                            <summary>Review the repair instructions</summary>
+                            <pre class="text-reset mt-2" x-text="repairTemplate.prompt"></pre>
+                        </details>
+                        <label class="form-check form-switch mb-3">
+                            <input id="agent-easy-auto-enable" type="checkbox" class="form-check-input" x-ref="automaticSwitch" x-model="failureRule.enabled">
+                            Turn on automatic repairs
+                        </label>
+                        <div x-show="failureRule.enabled" class="mb-3">
+                            <label for="agent-easy-failures" class="form-label">Number of failures before each repair</label>
+                            <input id="agent-easy-failures" class="form-control" type="number" min="1" max="100" step="1"
+                                   :disabled="!failureRule.enabled" required x-model.number="failureRule.threshold">
+                        </div>
+                        <div class="hero-actions">
+                            <button type="submit" class="btn btn-primary">Save automatic repairs</button>
+                            <button type="button" class="btn btn-outline-secondary"
+                                    @click="failureRule = null; $nextTick(() => $refs.manageRuns.focus())">Cancel</button>
+                        </div>
+                    </form>
+                </template>
+                <div x-show="setupStep === 1">
+                    <label for="agent-setup-provider" class="form-label"><strong>1 of 2 · Choose your coding tool</strong></label>
+                    <select id="agent-setup-provider" x-ref="setupProvider" class="form-select" x-model="setupBackend" @change="notice = error = ''; if ($event.target.value === 'ollama') loadOllamaModels()">
+                        <template x-for="[id, label] in Object.entries(backends)" :key="id">
+                            <option :value="id" x-text="installed[id] ? label + ' · Installed' : label"></option>
+                        </template>
+                    </select>
+                    <div x-show="setupBackend !== 'custom'" class="mt-2" aria-live="polite">
+                        <p x-show="installed[setupTool]" class="mb-2">
+                            <i class="fas fa-check text-success" aria-hidden="true"></i>
+                            <span x-text="backends[setupTool]"></span> found on the server.
+                            <span x-show="setupBackend !== 'ollama'">Sign in to the tool as the account running SimpleTuner before your first run. <a :href="setupGuides[setupTool]" target="_blank" rel="noopener">Setup guide</a></span>
+                        </p>
+                        <div x-show="!installed[setupTool]">
+                            <p class="mb-1">Install <strong x-text="backends[setupTool]"></strong> on the computer running SimpleTuner, then check again. <a :href="setupGuides[setupTool]" target="_blank" rel="noopener">Installation guide</a></p>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @click="checkSetupTools()">Check again</button>
+                        </div>
+                    </div>
+                    <div x-show="setupBackend === 'ollama'" class="mt-3">
+                        <label for="agent-setup-model" class="form-label">Ollama model</label>
+                        <select id="agent-setup-model" class="form-select" x-model="setupModel" :disabled="loadingModels || !ollamaModels.length">
+                            <option value="">Choose a model</option>
+                            <template x-for="name in ollamaModels" :key="name"><option :value="name" x-text="name"></option></template>
+                        </select>
+                        <p class="form-text" role="status" x-text="loadingModels ? 'Looking for models…' : modelError ||
+                            (ollamaModels.length ? 'Choose a model with coding and tool support.' : 'No models found. Download a model in Ollama, then refresh the list.')"></p>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="loadingModels" @click="loadOllamaModels()">Refresh models</button>
+                        <a class="ms-2" href="https://docs.ollama.com/quickstart" target="_blank" rel="noopener">Ollama setup guide</a>
+                    </div>
+                    <p x-show="setupBackend === 'custom'" class="mt-2">Open Advanced settings to enter the program and its arguments.</p>
+                    <div class="hero-actions">
+                        <button type="button" class="btn btn-primary" x-show="setupBackend !== 'custom'"
+                                :disabled="!setupReady" @click="goToSetupStep(2)">Continue</button>
+                        <button type="button" class="btn btn-outline-secondary" @click="goToSetupStep(0)">Cancel</button>
+                    </div>
+                </div>
+                <div x-show="setupStep === 2">
+                    <h3 class="h5" x-ref="setupReview" tabindex="-1">2 of 2 · Review and enable</h3>
+                    <p><strong x-text="backends[setupBackend]"></strong><span x-show="setupBackend === 'ollama'" x-text="' (' + setupModel + ')'"></span> will run as the SimpleTuner server user. It can read job logs and change files in the workspace.</p>
+                    <p x-text="automaticTemplates.length ? 'These templates will run automatically when their rules match: ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'You choose when to run the agent. You can turn on automatic repairs later.'"></p>
+                    <div class="hero-actions">
+                        <button type="button" class="btn btn-primary" @click="finishSetup()" x-text="savedConfig.enabled ? 'Save tool' : 'Enable agents'"></button>
+                        <button type="button" class="btn btn-outline-secondary" @click="goToSetupStep(1)">Back</button>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-link mt-3" @click="switchSetupMode(true)">Advanced settings</button>
+            </fieldset>
+            {% endcall %}
+        </div>
+        <div x-show="agentSection === 'configuration' && !showHeroCTA">
+            <button x-ref="easySwitch" type="button" class="btn btn-outline-primary mb-3"
+                    :disabled="!!pending" @click="switchSetupMode(false)"><i class="fas fa-magic me-1" aria-hidden="true"></i> Easy Mode</button>
+        </div>
+        <div x-show="agentSection === 'configuration' && !showHeroCTA" class="row g-3">
+            <div class="col-lg-7">
+                <form class="notifications-card" @submit.prevent="saveConfig()">
+                    <div class="notifications-card-header"><h5 class="mb-0">Agent settings</h5></div>
+                    <fieldset class="notifications-card-body" :disabled="!!pending">
+                        <div class="mb-3">
+                            <div class="form-check form-switch">
+                                <input id="agents-enabled" type="checkbox" class="form-check-input" x-model="config.enabled"
+                                       aria-describedby="agents-access">
+                                <label for="agents-enabled" class="form-check-label">Enable agent execution</label>
+                            </div>
+                            <div id="agents-access" class="form-text">Off by default. Administrators only. Enabled agents run as the server user and can make changes in the workspace.</div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="agents-backend" class="form-label">Agent CLI</label>
+                            <select id="agents-backend" class="form-select" x-model="config.backend">
+                                <template x-for="[id, label] in Object.entries(backends)" :key="id">
+                                    <option :value="id" x-text="label"></option>
+                                </template>
+                            </select>
+                            <div class="form-text" x-show="config.backend !== 'ollama'">Install and authenticate the CLI on the server before running an agent.</div>
+                            <div class="form-text" x-show="config.backend === 'ollama'">Requires Codex CLI and a local Ollama model. The model runs locally and Codex supplies the coding tools.</div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="agents-model" class="form-label">Model (optional)</label>
+                            <input id="agents-model" class="form-control" x-model.trim="config.model">
+                            <div class="form-text">Leave blank to use the CLI's default model.</div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="agents-instructions" class="form-label">Instruction directories</label>
+                            <input id="agents-instructions" class="form-control" x-model.trim="config.instruction_dirs"
+                                   placeholder="instructions:team-instructions">
+                            <div class="form-text">Separate existing server directory paths with colons.</div>
+                        </div>
+                        <div x-show="config.backend === 'custom'">
+                            <div class="mb-3">
+                                <label for="agents-binary" class="form-label">Executable</label>
+                                <input id="agents-binary" class="form-control" x-model.trim="config.binary"
+                                       :required="config.backend === 'custom'">
+                            </div>
+                            <div class="mb-3">
+                                <label for="agents-arguments" class="form-label">Arguments</label>
+                                <input id="agents-arguments" class="form-control" x-model.trim="config.arguments"
+                                       :required="config.backend === 'custom'">
+                                <div class="form-text">Use <code>{template}</code> where the agent should receive the rendered prompt. <code>{model}</code> and <code>{workspace}</code> are also available.</div>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="agents-api-url" class="form-label">Trusted frontend URL (optional)</label>
+                            <input id="agents-api-url" type="url" class="form-control" x-model.trim="config.api_url">
+                            <div class="form-text">Use the HTTPS origin of this frontend or a local HTTP origin. Leave blank to use the local URL.</div>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Save settings</button>
+                    </fieldset>
+                </form>
+            </div>
+            <div class="col-lg-5">
+                <div class="notifications-card">
+                    <div class="notifications-card-header"><h5 class="mb-0">Installation and workspace</h5></div>
+                    <div class="notifications-card-body">
+                        <dl class="mb-0">
+                            <dt>Installation type</dt>
+                            <dd x-text="{editable: 'Editable checkout', 'source checkout': 'Source checkout', 'installed package': 'Installed package (for example, PyPI)'}[install.kind] || install.kind"></dd>
+                            <dt x-show="install.version">Version</dt>
+                            <dd x-show="install.version" x-text="install.version"></dd>
+                            <dt x-show="install.revision">Source revision</dt>
+                            <dd x-show="install.revision"><code class="text-break user-select-all" x-text="install.revision"></code></dd>
+                            <dt>Package location</dt>
+                            <dd><code class="text-break" x-text="install.package_path"></code></dd>
+                            <dt>Agent workspace</dt>
+                            <dd><code class="text-break" x-text="install.workspace"></code></dd>
+                        </dl>
+                        <p class="text-muted small mb-0">The CLI starts in the workspace shown above. An editable install uses its source checkout, while an installed package uses its package directory.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div x-show="agentSection === 'templates'" class="notifications-card">
+            <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                <h5 class="mb-0">Prompt templates</h5>
+                <button type="button" class="btn btn-sm btn-primary" @click="editTemplate()" :disabled="!!pending">New template</button>
+            </div>
+            <div class="notifications-card-body">
+                <p class="text-muted">Templates only run automatically if both agent execution and their event triggers are enabled.</p>
+                <p x-show="!templates.length" class="text-muted">No templates yet.</p>
+                <ul class="list-group list-group-flush mb-3">
+                    <template x-for="template in templates" :key="template.id">
+                        <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                            <div class="text-break">
+                                <strong x-text="template.name"></strong>
+                                <span x-show="template.builtin" class="badge bg-secondary">Built in</span>
+                                <span class="badge" :class="template.enabled ? 'bg-success' : 'bg-secondary'"
+                                      x-text="template.enabled ? 'Triggers on' : 'Triggers off'"></span>
+                                <div class="small text-muted" x-text="template.events.join(', ') || 'No event triggers'"></div>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-primary" @click="editTemplate(template)" :disabled="!!pending">Edit</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" @click="prepareRun(template.id)" :disabled="!!pending">Run manually</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger" x-show="!template.builtin"
+                                        @click="deletingTemplate = template; editor = null" :disabled="!!pending">Delete</button>
+                            </div>
+                        </li>
+                    </template>
+                </ul>
+                <template x-if="deletingTemplate">
+                    <div class="alert alert-warning">
+                        <p>Delete <strong x-text="deletingTemplate.name"></strong>?</p>
+                        <button type="button" class="btn btn-sm btn-danger" @click="deleteTemplate()" :disabled="!!pending">Confirm delete</button>
+                        <button type="button" class="btn btn-sm btn-secondary" @click="deletingTemplate = null" :disabled="!!pending">Cancel</button>
+                    </div>
+                </template>
+                <template x-if="editor">
+                    <form @submit.prevent="saveTemplate()" class="border rounded p-3">
+                        <fieldset :disabled="!!pending">
+                            <legend class="h6" x-text="editor.id ? 'Edit template' : 'New template'"></legend>
+                            <div class="mb-3">
+                                <label for="agents-template-name" class="form-label">Name</label>
+                                <input id="agents-template-name" x-ref="templateName" class="form-control" x-model.trim="editor.name" required>
+                            </div>
+                            <div class="mb-3">
+                                <label for="agents-template-prompt" class="form-label">Prompt</label>
+                                <textarea id="agents-template-prompt" class="form-control font-monospace" rows="6"
+                                          x-model="editor.prompt" required aria-describedby="agents-variables"></textarea>
+                                <div id="agents-variables" class="form-text">
+                                    Available variables
+                                    <template x-for="variable in variables" :key="variable">
+                                        <code class="me-1 text-break" x-text="'{' + variable + '}'"></code>
+                                    </template>
+                                </div>
+                            </div>
+                            <div class="form-check form-switch mb-3">
+                                <input id="agents-template-enabled" type="checkbox" class="form-check-input" x-model="editor.enabled">
+                                <label for="agents-template-enabled" class="form-check-label">Enable automatic event triggers</label>
+                            </div>
+                            <fieldset class="mb-3">
+                                <legend class="form-label fs-6">Trigger events</legend>
+                                <div class="d-flex flex-wrap gap-3">
+                                    <template x-for="event in events" :key="event">
+                                        <label class="form-check-label text-break">
+                                            <input type="checkbox" class="form-check-input me-1" :value="event" x-model="editor.events">
+                                            <span x-text="event"></span>
+                                        </label>
+                                    </template>
+                                </div>
+                            </fieldset>
+                            <div class="mb-3">
+                                <label for="agents-template-threshold" class="form-label">Trigger threshold</label>
+                                <input id="agents-template-threshold" class="form-control" type="number" min="1" max="100" step="1"
+                                       x-model.number="editor.threshold" required>
+                                <div class="form-text">Matching events are counted separately for each training configuration and provider. A successful job resets the failure count.</div>
+                            </div>
+                            <button type="submit" class="btn btn-primary">Save template</button>
+                            <button type="button" class="btn btn-secondary" @click="editor = null">Cancel</button>
+                        </fieldset>
+                    </form>
+                </template>
+            </div>
+        </div>
+
+        <div x-show="agentSection === 'runs'" class="row g-3">
+            <div class="col-lg-5">
+                <form class="notifications-card" @submit.prevent="submitRun()">
+                    <div class="notifications-card-header"><h5 class="mb-0">Run an agent</h5></div>
+                    <fieldset class="notifications-card-body" :disabled="!!pending">
+                        <p x-show="!savedConfig.enabled" class="alert alert-warning">Enable agent execution in Configuration before running a template.</p>
+                        <p x-show="!templates.length" class="text-muted">Create a template first.</p>
+                        <div class="mb-3">
+                            <label for="agents-run-template" class="form-label">Template</label>
+                            <select id="agents-run-template" class="form-select" x-model="runForm.template_id" required>
+                                <option value="">Choose a template</option>
+                                <template x-for="template in templates" :key="template.id">
+                                    <option :value="template.id" x-text="template.name"></option>
+                                </template>
+                            </select>
+                        </div>
+                        <template x-if="templates.find(t => t.id === runForm.template_id)?.builtin">
+                            <details class="mb-3">
+                                <summary>What the repair agent can do</summary>
+                                <p class="form-text">The built-in instructions ask the agent to edit code, open a pull request, and retry eligible worker jobs.</p>
+                                <pre class="text-reset" x-text="templates.find(t => t.id === runForm.template_id).prompt"></pre>
+                            </details>
+                        </template>
+                        <div class="mb-3">
+                            <label for="agents-run-job" class="form-label">Training job</label>
+                            <input id="agents-run-job" x-ref="runJob" class="form-control" x-model.trim="runForm.job_id" required
+                                   list="agents-recent-jobs" autocomplete="off" aria-describedby="agents-job-help">
+                            <datalist id="agents-recent-jobs">
+                                <template x-for="job in recentJobs" :key="job.job_id">
+                                    <option :value="job.job_id" :label="[job.config_name, job.status].filter(Boolean).join(' · ')"></option>
+                                </template>
+                            </datalist>
+                            <div id="agents-job-help" class="form-text" x-text="jobsMessage || 'Choose a recent job by name, or enter its job ID.'"></div>
+                        </div>
+                        <button type="submit" class="btn btn-primary" :disabled="!savedConfig.enabled || !templates.length">Run agent</button>
+                    </fieldset>
+                </form>
+            </div>
+            <div class="col-lg-7">
+                <div class="notifications-card">
+                    <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                        <h5 class="mb-0">Run history</h5>
+                        <button type="button" class="btn btn-sm btn-outline-primary" @click="refreshRuns()" :disabled="!!pending">Refresh</button>
+                    </div>
+                    <div class="notifications-card-body">
+                        <p class="text-muted" x-show="!runs.length">No agent runs yet.</p>
+                        <ul class="list-group list-group-flush mb-3">
+                            <template x-for="run in runs" :key="run.id">
+                                <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">
+                                    <div class="text-break">
+                                        <strong x-text="run.template_name"></strong>
+                                        <span class="badge bg-secondary text-capitalize" x-text="run.status"></span>
+                                        <div class="small text-muted" x-text="run.job_id"></div>
+                                    </div>
+                                    <button type="button" class="btn btn-sm btn-outline-primary"
+                                            :aria-pressed="selectedRun?.id === run.id"
+                                            @click="openRun(run.id)" :disabled="!!pending">View run</button>
+                                </li>
+                            </template>
+                        </ul>
+                        <template x-if="selectedRun">
+                            <section class="border rounded p-3 text-break" aria-labelledby="agents-selected-run">
+                                <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
+                                    <h6 id="agents-selected-run" class="mb-0" x-text="selectedRun.template_name"></h6>
+                                    <button type="button" class="btn btn-sm btn-outline-primary"
+                                            x-show="templates.some(template => template.id === selectedRun.template_id)"
+                                            @click="prepareRun(selectedRun.template_id, selectedRun.job_id)" :disabled="!!pending">Use for another run</button>
+                                </div>
+                                <dl>
+                                    <dt>Outcome</dt><dd class="text-capitalize" x-text="selectedRun.status"></dd>
+                                    <dt>Run ID</dt><dd x-text="selectedRun.id"></dd>
+                                    <dt>Training job ID</dt><dd x-text="selectedRun.job_id"></dd>
+                                    <dt x-show="selectedRun.retry_job_id">Verification job ID</dt>
+                                    <dd x-show="selectedRun.retry_job_id"><code class="text-break user-select-all" x-text="selectedRun.retry_job_id"></code></dd>
+                                    <dt>Triggered by</dt><dd x-text="selectedRun.event && selectedRun.event !== 'manual' ? selectedRun.event : 'Manual request'"></dd>
+                                    <dt>Created</dt><dd><time :datetime="selectedRun.created_at" x-text="new Date(selectedRun.created_at).toLocaleString()"></time></dd>
+                                </dl>
+                                <h6>Agent output</h6>
+                                <pre class="text-reset mb-0" x-show="selectedRun.output" x-text="selectedRun.output"></pre>
+                                <p class="text-muted mb-0" x-show="!selectedRun.output"
+                                   x-text="['queued', 'running'].includes(selectedRun.status) ? 'Waiting for output. Refresh to check progress.' : 'No output recorded.'"></p>
+                            </section>
+                        </template>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
