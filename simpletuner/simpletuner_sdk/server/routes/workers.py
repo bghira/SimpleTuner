@@ -226,6 +226,8 @@ class ConfigureWorkerRequest(BaseModel):
 
     distributed_address_override: Annotated[str, StringConstraints(strip_whitespace=True, max_length=253)] | None = None
     gpu_ids: Annotated[list[Annotated[int, Field(strict=True, ge=0)]], Field(min_length=1)] | None = None
+    gpu_circuit_breaker_enabled: Annotated[bool, Field(strict=True)] = True
+    gpu_slowdown_polls: Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)] = 1
 
     @field_validator("gpu_ids")
     @classmethod
@@ -260,6 +262,8 @@ class WorkerListItem(BaseModel):
     connection_uptime_seconds: float | None = None
     worker_uptime_seconds: float | None = None
     distributed_address_override: str | None = None
+    gpu_circuit_breaker_enabled: bool = True
+    gpu_slowdown_polls: int = 1
 
 
 class WorkerListResponse(BaseModel):
@@ -1178,6 +1182,7 @@ async def list_workers(
                     else None
                 ),
                 distributed_address_override=worker.distributed_address_override,
+                **worker.gpu_breaker_options(),
             )
         )
 
@@ -1355,7 +1360,11 @@ async def configure_worker(
         target_id=worker_id,
         details=changes,
     )
-    return ConfigureWorkerRequest(distributed_address_override=updated.distributed_address_override, gpu_ids=updated.gpu_ids)
+    return ConfigureWorkerRequest(
+        distributed_address_override=updated.distributed_address_override,
+        gpu_ids=updated.gpu_ids,
+        **updated.gpu_breaker_options(),
+    )
 
 
 class WorkerRemovalJob(BaseModel):

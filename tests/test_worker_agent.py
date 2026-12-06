@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 from simpletuner.worker_agent import WorkerAgent, WorkerConfig
-from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
+from simpletuner.worker_protocol import GPU_CIRCUIT_BREAKER_ENABLED_ENV, GPU_SLOWDOWN_POLLS_ENV, WORKER_LOG_TAIL_SIZE
 
 
 class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
@@ -324,6 +324,8 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             "job_id": job_id,
             "provider": "worker",
             "config": {"num_processes": 1},
+            "gpu_circuit_breaker_enabled": False,
+            "gpu_slowdown_polls": 4,
             "upload_endpoint": "/api/cloud/storage",
             "distributed": {"nnodes": 2, "nproc_per_node": 8, "node_rank": 1, "master_addr": "leader", "master_port": 29501},
         }
@@ -348,7 +350,10 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
                 "simpletuner.train",
             ],
         )
-        config = json.loads(Path(popen.call_args.kwargs["env"]["CONFIG_PATH"]).read_text())
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(env[GPU_CIRCUIT_BREAKER_ENABLED_ENV], "0")
+        self.assertEqual(env[GPU_SLOWDOWN_POLLS_ENV], "4")
+        config = json.loads(Path(env["CONFIG_PATH"]).read_text())
         self.assertEqual((config["num_machines"], config["num_processes"]), (2, 16))
 
     async def test_nccl_check_reports_timeout_and_releases_ephemeral_worker(self):

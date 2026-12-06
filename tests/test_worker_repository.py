@@ -882,7 +882,7 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 7)
+            self.assertEqual(version["version"], 8)
         finally:
             conn.close()
 
@@ -892,6 +892,8 @@ class TestWorkerRepository(unittest.TestCase):
             for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update"):
                 conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_ids")
+            conn.execute("ALTER TABLE workers DROP COLUMN gpu_circuit_breaker_enabled")
+            conn.execute("ALTER TABLE workers DROP COLUMN gpu_slowdown_polls")
             conn.execute("ALTER TABLE workers DROP COLUMN system_sample")
             conn.execute("ALTER TABLE workers DROP COLUMN distributed_address_override")
             conn.execute("UPDATE schema_version SET version = 2")
@@ -900,12 +902,26 @@ class TestWorkerRepository(unittest.TestCase):
         updated = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertIsNone(updated.distributed_address_override)
         self.assertIsNone(updated.gpu_ids)
+        self.assertTrue(updated.gpu_circuit_breaker_enabled)
+        self.assertEqual(updated.gpu_slowdown_polls, 1)
         self.assertIsNone(updated.system_sample)
         snapshot = {"sampled_at": datetime.now(timezone.utc).isoformat(), "metrics": {"system/cpu_percent": 20.0}}
         asyncio.run(self.repo.update_worker(self.test_worker.worker_id, {"system_sample": snapshot}))
         updated = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertEqual(updated.system_sample, snapshot)
         self.assertNotIn("system_sample", updated.to_dict())
+
+    def test_worker_breaker_migration_resumes_after_adding_enabled_column(self) -> None:
+        asyncio.run(self.repo.create_worker(self.test_worker))
+        with self.repo.transaction() as conn:
+            conn.execute("ALTER TABLE workers DROP COLUMN gpu_slowdown_polls")
+            conn.execute("UPDATE workers SET gpu_circuit_breaker_enabled = 0")
+            conn.execute("UPDATE schema_version SET version = 7")
+        self.repo._init_schema()
+
+        worker = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
+        self.assertFalse(worker.gpu_circuit_breaker_enabled)
+        self.assertEqual(worker.gpu_slowdown_polls, 1)
 
     def test_created_at_ordering(self) -> None:
         """Test that list_workers returns workers ordered by created_at descending."""

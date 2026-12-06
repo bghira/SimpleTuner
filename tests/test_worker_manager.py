@@ -170,6 +170,35 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             expected_status="pending",
         )
 
+    async def test_group_dispatch_sends_each_workers_breaker_settings(self):
+        job = self._create_job(metadata={"target_worker_ids": ["a", "b"]})
+        workers = [self._create_worker(worker_id=worker_id) for worker_id in ("a", "b")]
+        for worker in workers:
+            worker.gpu_info = {
+                "accelerator": "cuda",
+                "name": "Test GPU",
+                "count": 2,
+                "distributed_address": worker.worker_id,
+            }
+        workers[1].gpu_circuit_breaker_enabled = False
+        workers[1].gpu_slowdown_polls = 3
+        workers_module = "simpletuner.simpletuner_sdk.server.routes.workers"
+        services = "simpletuner.simpletuner_sdk.server.services"
+        with (
+            patch(f"{services}.cloud.auth.user_store.UserStore.get_user", new=AsyncMock()),
+            patch(f"{services}.worker_groups.launch_inventory", return_value=workers),
+            patch(f"{workers_module}.is_worker_connected", return_value=True),
+            patch(f"{workers_module}.push_group_commands", return_value=True) as send,
+        ):
+            await self.worker_manager._dispatch_group(job)
+        payloads = send.call_args.args[0]
+        self.assertEqual(payloads["a"]["distributed"]["node_rank"], 0)
+        self.assertEqual(payloads["b"]["distributed"]["node_rank"], 1)
+        self.assertTrue(payloads["a"]["gpu_circuit_breaker_enabled"])
+        self.assertEqual(payloads["a"]["gpu_slowdown_polls"], 1)
+        self.assertFalse(payloads["b"]["gpu_circuit_breaker_enabled"])
+        self.assertEqual(payloads["b"]["gpu_slowdown_polls"], 3)
+
     async def test_start_and_stop(self) -> None:
         """Test starting and stopping the worker manager."""
         await self.worker_manager.start()
@@ -637,6 +666,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         worker = self._create_worker(worker_id="worker-1", status=WorkerStatus.IDLE)
 
         worker.gpu_ids = [2]
+        worker.gpu_slowdown_polls = 3
         worker.gpu_info = {"devices": [{"index": 2, "name": "GPU"}]}
         with patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True):
             with patch(
@@ -655,7 +685,10 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertIn("started_at", updates)
         self.assertIn("metadata", updates)
         self.assertEqual(updates["metadata"]["worker_id"], "worker-1")
-        self.assertEqual(mock_push.call_args.args[1]["gpu_ids"], [2])
+        payload = mock_push.call_args.args[1]
+        self.assertEqual(payload["gpu_ids"], [2])
+        self.assertTrue(payload["gpu_circuit_breaker_enabled"])
+        self.assertEqual(payload["gpu_slowdown_polls"], 3)
 
     async def test_dispatch_skips_job_reclaimed_by_original_worker(self) -> None:
         job = self._create_job(job_id="job-1", status="pending")

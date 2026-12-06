@@ -69,6 +69,22 @@
                 <div class="form-text" x-show="devices.length">Select the GPUs for future launches. Clear the selection to use the worker defaults.</div>
                 <div class="form-text" x-show="!devices.length">GPU selection requires a CUDA worker reporting individual devices. Update and reconnect its agent to refresh the list.</div>
             </fieldset>
+            <fieldset class="mb-3">
+                <legend class="form-label float-none">GPU circuit breaker</legend>
+                <label class="form-check form-switch mb-2">
+                    <input type="checkbox" name="gpu_circuit_breaker_enabled" class="form-check-input"
+                           x-model="workerConfig.breakerEnabled">
+                    <span class="form-check-label">Stop training on GPU health faults</span>
+                </label>
+                <label class="form-label w-100">
+                    Consecutive hardware slowdown polls
+                    <input type="number" name="gpu_slowdown_polls" class="form-control form-control-sm"
+                           x-model.number="workerConfig.slowdownPolls" :disabled="!workerConfig.breakerEnabled"
+                           min="1" max="9007199254740991" step="1" required>
+                </label>
+                <div class="form-text">The breaker polls every 5 seconds. The threshold applies to consecutive
+                    <code>hw_slowdown</code> readings on the same GPU. Changes apply on the next launch with an updated agent.</div>
+            </fieldset>
             <p role="alert" class="text-danger small" x-show="workerConfig.error" x-text="workerConfig.error"></p>
             <div class="d-flex gap-2 justify-content-end">
                 <button type="button" class="btn btn-sm btn-secondary" :disabled="workerConfig.saving"

@@ -30,6 +30,7 @@ from simpletuner.helpers.training.gpu_circuit_breaker import (
     reset_gpu_circuit_breaker,
 )
 from simpletuner.helpers.webhooks.events import gpu_fault_event
+from simpletuner.worker_protocol import GPU_CIRCUIT_BREAKER_ENABLED_ENV, GPU_SLOWDOWN_POLLS_ENV
 
 
 class TestIsCudaError(unittest.TestCase):
@@ -282,6 +283,55 @@ class TestGPUCircuitBreakerHealthMonitor(unittest.TestCase):
     def tearDown(self):
         """Clean up test fixtures."""
         reset_gpu_circuit_breaker()
+
+    def _mock_nvml(self):
+        nvml = self.enterContext(patch("simpletuner.helpers.training.gpu_circuit_breaker.pynvml"))
+        nvml.nvmlDeviceGetCount.return_value = 2
+        nvml.nvmlDeviceGetHandleByIndex.side_effect = lambda index: index
+        nvml.nvmlDeviceGetTotalEccErrors.return_value = 0
+        nvml.nvmlDeviceGetTemperature.return_value = 70
+        nvml.nvmlDeviceGetTemperatureThreshold.return_value = 95
+        nvml.nvmlDeviceGetMemoryInfo.return_value.total = 0
+        return nvml
+
+    def test_slowdown_requires_consecutive_polls_on_one_gpu(self):
+        nvml = self._mock_nvml()
+        breaker = GPUCircuitBreaker(hw_slowdown_polls=3)
+        self.addCleanup(breaker.stop_monitoring)
+        for masks, healthy in [((8, 0), True), ((0, 8), True), ((8, 0), True), ((8, 0), True), ((8, 0), False)]:
+            with self.subTest(masks=masks, healthy=healthy):
+                nvml.nvmlDeviceGetCurrentClocksThrottleReasons.side_effect = masks.__getitem__
+                self.assertEqual(breaker.check_health(), healthy)
+        self.assertTrue(breaker.is_open)
+        self.assertEqual(breaker.get_status()["last_failure_gpu_index"], 0)
+        self.assertIn("hw_slowdown", breaker.get_status()["last_failure_reason"])
+
+    def test_first_slowdown_poll_still_trips_with_default_settings(self):
+        nvml = self._mock_nvml()
+        nvml.nvmlDeviceGetCurrentClocksThrottleReasons.return_value = 8
+        breaker = GPUCircuitBreaker()
+        self.addCleanup(breaker.stop_monitoring)
+        self.assertFalse(breaker.check_health())
+        self.assertTrue(breaker.is_open)
+
+    def test_power_brake_still_trips_on_first_poll(self):
+        nvml = self._mock_nvml()
+        nvml.nvmlDeviceGetCurrentClocksThrottleReasons.return_value = 0x80 | 8
+        breaker = GPUCircuitBreaker(hw_slowdown_polls=5)
+        self.addCleanup(breaker.stop_monitoring)
+        self.assertFalse(breaker.check_health())
+        self.assertIn("hw_power_brake_slowdown", breaker.get_status()["last_failure_reason"])
+
+    def test_launch_settings_disable_software_breaker(self):
+        nvml = self._mock_nvml()
+        with patch.dict("os.environ", {GPU_CIRCUIT_BREAKER_ENABLED_ENV: "0", GPU_SLOWDOWN_POLLS_ENV: "4"}):
+            breaker = get_gpu_circuit_breaker()
+        self.assertEqual(breaker.hw_slowdown_polls, 4)
+        self.assertTrue(breaker.check_health())
+        breaker.start_monitoring()
+        breaker.record_cuda_error(RuntimeError("CUDA error"), 0)
+        self.assertFalse(breaker.is_open)
+        nvml.nvmlInit.assert_not_called()
 
     @patch("simpletuner.helpers.training.gpu_circuit_breaker.pynvml", None)
     def test_no_nvml_graceful_degradation(self):
