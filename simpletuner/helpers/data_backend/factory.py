@@ -469,6 +469,7 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
             "repacked_cache_gb",
             "sampling_policy",
             "sampling_order",
+            "window_shards",
             "shuffle_seed",
             "parallel_downloads",
             "buffer_size",

@@ -918,6 +918,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
 
     def test_configured_window_width_preserves_carry_and_guards_resume(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.data_backend.factory import init_backend_config
         from simpletuner.helpers.metadata.preparation import TrainingPreparation
         from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
 
@@ -946,6 +947,8 @@ class TestWebshartParquetBackend(unittest.TestCase):
                     self.subTest(width=width, published=published),
                     closing(DatasetRuntime.from_config(cfg, args, accel)) as runtime,
                 ):
+                    training_config = init_backend_config(cfg, args, accel)["config"]
+                    self.assertEqual(training_config["webshart"].get("window_shards"), width)
                     meta = runtime.metadata_backend
                     self.assertEqual(meta.window_shards, width or 4)
                     if published:
