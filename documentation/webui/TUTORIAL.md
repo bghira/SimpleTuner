@@ -390,6 +390,8 @@ In Agents configuration, enter the model ID your CLI accepts or leave it blank t
 
 Use the round robot button (**Chat with agent**) above the Training Events dock to chat while working on another page. Before setup, it opens Agents configuration. After setup, it opens a floating chat by default. Drag the header to move it, resize the window, or use the dock button to place it along the right edge of the content area. **View in Interact interface** opens the same conversation in the full Agents page. In Easy Mode, use **Hide chat button** or **Show chat button**. In **Advanced settings**, you can also set the button to open Interact directly.
 
+Use the pencil beside a message to edit its text and keep the later conversation. To discard a detour, select **Rewind to this message** and confirm. The next turn uses the saved history. Rewinding affects the chat only. Files and other actions already completed by the agent stay as they are.
+
 For Ollama, choose an available model from the server list. After enabling agents, **Manage automatic runs** lets you turn on the built-in repair rule and choose how many failures trigger each repair. **Templates** contains custom events and prompts.
 
 Codex, Claude, Gemini, and OpenCode use their own tool and approval settings. The Ollama option requires a running local Ollama model and Codex CLI, which supplies the coding tools. An optional model overrides the CLI default. A custom backend takes an executable and arguments containing `{template}`; `{model}` and `{workspace}` are also available. Review the CLI's file, shell, network, and publishing permissions before enabling a template. The agent runs as the server user and can modify its workspace.

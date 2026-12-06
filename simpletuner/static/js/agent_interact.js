@@ -202,7 +202,7 @@ document.addEventListener('alpine:init', () => {
             this.state?.cancelTurn?.();
             const id = sessionStorage.getItem(storageKey);
             this.state = {
-                storageKey, sessionId: '', messages: [], draft: '', templateId: '',
+                storageKey, sessionId: '', revision: null, historyChange: null, messages: [], draft: '', templateId: '',
                 provideInfo: sessionStorage.getItem(storageKey + '.context') !== 'off',
                 form: null,
                 busy: !!id, progress: id ? 'restoring' : '', chatError: '',
@@ -213,15 +213,7 @@ document.addEventListener('alpine:init', () => {
                 const history = await window.requestAgents('/interact/' + encodeURIComponent(id));
                 if (chat !== this.conversation) return;
                 chat.sessionId = id;
-                chat.templateId = history.template_id || '';
-                chat.messages = history.messages;
-                const latest = chat.messages.at(-1);
-                if (latest?.action?.type === 'parameter_search') {
-                    const saved = sessionStorage.getItem(this.searchResultKey(chat, latest.action));
-                    if (agentSearchLabels.has(saved)) {
-                        latest.parameter_search_result = {query: latest.action.query, outcome: saved};
-                    }
-                }
+                this.applyHistory(chat, history);
             } catch (error) {
                 if (chat !== this.conversation) return;
                 if (error.status === 404) sessionStorage.removeItem(storageKey);
@@ -229,6 +221,42 @@ document.addEventListener('alpine:init', () => {
             } finally {
                 chat.busy = false;
                 chat.progress = '';
+            }
+        },
+        applyHistory(chat, history) {
+            chat.revision = history.revision;
+            chat.templateId = history.template_id || '';
+            chat.messages = history.messages;
+            const latest = chat.messages.at(-1);
+            if (latest?.action?.type === 'parameter_search') {
+                const saved = sessionStorage.getItem(this.searchResultKey(chat, latest.action));
+                if (agentSearchLabels.has(saved)) {
+                    latest.parameter_search_result = {query: latest.action.query, outcome: saved};
+                }
+            }
+        },
+        async saveHistoryChange() {
+            const chat = this.conversation;
+            const change = chat?.historyChange;
+            if (!change || chat.busy) return;
+            chat.busy = true;
+            change.error = '';
+            const {index, operation} = change;
+            const body = {index, operation, revision: chat.revision};
+            if (operation === 'edit') body.content = change.content.trim();
+            try {
+                const history = await window.requestAgents('/interact/' + encodeURIComponent(chat.sessionId), 'PATCH', body);
+                if (chat !== this.conversation) return;
+                if (operation === 'rewind' || index === chat.messages.length - 1) {
+                    this.clearSearchReceipt(chat, chat.messages.at(-1));
+                }
+                this.applyHistory(chat, history);
+                if (chat.form?.id !== this.pendingForm?.form_id) chat.form = null;
+                chat.historyChange = null;
+            } catch (error) {
+                change.error = error.message;
+            } finally {
+                chat.busy = false;
             }
         },
         searchResultKey(chat, action) {
@@ -246,6 +274,7 @@ document.addEventListener('alpine:init', () => {
             if (!chat || chat.busy) return;
             this.clearSearchReceipt(chat, chat.messages.at(-1));
             chat.messages = [];
+            chat.historyChange = chat.revision = null;
             chat.form = null;
             chat.sessionId = chat.draft = chat.templateId = chat.chatError = '';
             sessionStorage.removeItem(chat.storageKey);
@@ -257,6 +286,7 @@ document.addEventListener('alpine:init', () => {
             sessionStorage.setItem(chat.storageKey + '.context', checked ? 'on' : 'off');
         },
         addContext(chat, body) {
+            if (chat.revision) body.revision = chat.revision;
             const feedback = chat.messages.at(-1)?.parameter_search_result;
             if (feedback) body.parameter_search_result = feedback;
             const { activeEnvironment } = Alpine.store('trainer');
@@ -342,6 +372,10 @@ document.addEventListener('alpine:init', () => {
             chat.form = null;
             const action = result.action;
             chat.messages.push({role: 'assistant', content: result.reply, action});
+            chat.revision = result.revision;
+            if (chat.messages.length > result.retained_messages) {
+                chat.messages.splice(0, chat.messages.length - result.retained_messages);
+            }
             if (!action || !this.hasVisibleChat()) return;
             if (action.type === 'parameter_search' && typeof action.query === 'string' &&
                 action.query.trim().length >= 2 && action.query.length <= 128) {
@@ -372,7 +406,7 @@ document.addEventListener('alpine:init', () => {
         },
         async sendMessage() {
             const chat = this.conversation;
-            if (!chat || chat.busy) return;
+            if (!chat || chat.busy || chat.historyChange) return;
             const message = chat.draft.trim();
             if (!message) return;
             chat.busy = true;
@@ -417,6 +451,22 @@ window.agentInteract = function() {
         resetChat() {
             this.$store.agentChat.resetChat();
             this.$nextTick(() => this.$refs.chatInput.focus());
+        },
+        beginHistoryChange(button, index, operation) {
+            const chat = this.chat;
+            if (!chat?.revision || chat.busy || chat.historyChange) return;
+            const row = button.closest('.agents-chat-message');
+            chat.historyChange = {index, operation, content: chat.messages[index].content, error: ''};
+            this.$nextTick(() => row.querySelector('.agents-history-editor textarea, .agents-history-editor button')?.focus());
+        },
+        async finishHistoryChange(element, save) {
+            if (this.chat.busy) return;
+            const row = element.closest('.agents-chat-message');
+            if (save) await this.$store.agentChat.saveHistoryChange();
+            else this.chat.historyChange = null;
+            if (row.isConnected && this.chat && !this.chat.historyChange) {
+                this.$nextTick(() => row.querySelector('.agents-history-tool')?.focus({preventScroll: true}));
+            }
         },
         awayFromBottom: false,
         historyObserver: null,

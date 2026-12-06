@@ -11041,6 +11041,90 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
 
         self.for_each_browser("live_agent_progress", scenario)
 
+    def test_edit_and_rewind_chat_context_across_views(self):
+        import shlex
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        api = f"{self.base_url}/api/agents"
+        config = requests.get(f"{api}/config", timeout=5).json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(f"{api}/config", json=saved, timeout=5).raise_for_status())
+        cli = self.state_dir / "history_echo.py"
+        cli.write_text(
+            "import json,sys\n"
+            "messages = json.loads(sys.argv[1].split('\\n\\n', 1)[1])['messages']\n"
+            "print(json.dumps({'reply':' | '.join(m['content'] for m in messages), 'action':None}))\n",
+            encoding="utf-8",
+        )
+        requests.put(
+            f"{api}/config",
+            json={
+                **saved,
+                "enabled": True,
+                "backend": "custom",
+                "binary": sys.executable,
+                "arguments": f"{shlex.quote(str(cli))} {{template}}",
+            },
+            timeout=5,
+        ).raise_for_status()
+        first = requests.post(f"{api}/interact", json={"message": "wrong dataset"}, timeout=10).json()
+        sid = first["session_id"]
+        requests.post(f"{api}/interact", json={"session_id": sid, "message": "obsolete plan"}, timeout=10).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", element)
+                element.click()
+
+            driver.get(f"{self.base_url}/web/trainer?agents=interact#agents")
+            wait.until(EC.visibility_of_element_located((By.ID, "agents-chat-message")))
+            driver.execute_script(
+                "sessionStorage.setItem(Alpine.store('agentChat').storageKey, arguments[0]); localStorage.setItem('eventDockCollapsed','true')",
+                sid,
+            )
+            driver.refresh()
+            wait.until(
+                EC.text_to_be_present_in_element(
+                    (By.CSS_SELECTOR, "[data-agent-chat='interact'] [role='log']"), "obsolete plan"
+                )
+            )
+            click(driver.find_element(By.ID, "agent-launcher-button"))
+            floating = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher']")))
+            row = floating.find_elements(By.CLASS_NAME, "agents-chat-message")[0]
+            click(row.find_element(By.CSS_SELECTOR, "[aria-label='Edit message']"))
+            editor = wait.until(lambda _: row.find_element(By.TAG_NAME, "textarea"))
+            editor.clear()
+            editor.send_keys("correct dataset")
+            click(row.find_element(By.XPATH, ".//button[text()='Save edit']"))
+            wait.until(lambda _: row.find_element(By.CLASS_NAME, "agents-chat-text").text == "correct dataset")
+            click(driver.find_element(By.ID, "agent-launcher-interact"))
+            wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-window")))
+            full = driver.find_element(By.CSS_SELECTOR, "[data-agent-chat='interact']")
+            self.assertEqual(len(full.find_elements(By.CLASS_NAME, "agents-chat-message")), 4)
+            row = full.find_elements(By.CLASS_NAME, "agents-chat-message")[0]
+            click(row.find_element(By.CSS_SELECTOR, "[aria-label='Rewind to this message']"))
+            click(row.find_element(By.XPATH, ".//button[text()='Cancel']"))
+            self.assertEqual(len(full.find_elements(By.CLASS_NAME, "agents-chat-message")), 4)
+            click(row.find_element(By.CSS_SELECTOR, "[aria-label='Rewind to this message']"))
+            click(row.find_element(By.XPATH, ".//button[text()='Rewind']"))
+            wait.until(lambda _: len(full.find_elements(By.CLASS_NAME, "agents-chat-message")) == 1)
+            driver.refresh()
+            full = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='interact']")))
+            wait.until(lambda _: full.find_element(By.CLASS_NAME, "agents-chat-text").text == "correct dataset")
+            full.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").send_keys("continue")
+            click(full.find_element(By.CSS_SELECTOR, "button[type=submit]"))
+            wait.until(
+                lambda _: full.find_elements(By.CLASS_NAME, "agents-chat-text")[-1].text == "correct dataset | continue"
+            )
+
+        self.for_each_browser("edit_and_rewind_chat", scenario)
+
     def test_scroll_to_latest_message_in_both_chat_views(self):
         import sys
 

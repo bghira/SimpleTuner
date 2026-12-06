@@ -230,3 +230,33 @@ test('does not replace a conversation or send while another turn is running', as
     emit(stream, {type: 'result', result: reply});
     await turn;
 });
+
+test('history conflicts leave the selected edit and unsent draft available', async () => {
+    const chat = store.conversation;
+    chat.messages = [{role: 'assistant', content: 'Earlier reply'}];
+    chat.revision = 'old';
+    chat.sessionId = 'session-1';
+    chat.historyChange = {index: 0, operation: 'edit', content: 'New wording'};
+    fetch.mockResolvedValueOnce({ok: false, status: 409, json: async () => ({detail: 'Conversation changed.'})});
+
+    await store.saveHistoryChange();
+
+    expect(chat.historyChange.error).toBe('Conversation changed.');
+    expect(chat.historyChange.content).toBe('New wording');
+    expect(chat.messages[0].content).toBe('Earlier reply');
+    expect(chat.draft).toBe('How should I train?');
+    expect(chat.busy).toBe(false);
+    await store.sendMessage();
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test('the editable transcript follows the message range retained by the server', async () => {
+    const chat = store.conversation;
+    chat.messages = [{role: 'user', content: 'Expired'}, {role: 'assistant', content: 'Old reply'}, {role: 'user', content: 'Latest'}];
+    await store.acceptReply(chat, {...reply, revision: 'current', retained_messages: 2});
+    expect(chat.revision).toBe('current');
+    expect(chat.messages.map(item => item.content)).toEqual(['Latest', reply.reply]);
+    const body = {};
+    store.addContext(chat, body);
+    expect(body.revision).toBe('current');
+});

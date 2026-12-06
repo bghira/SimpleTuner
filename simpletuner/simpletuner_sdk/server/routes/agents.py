@@ -20,6 +20,7 @@ from ..services.agents.interact import (
     MAX_STDIN_PROMPT,
     ChatRequest,
     FormResponse,
+    HistoryChange,
     InteractError,
     InteractStore,
     ProgressKind,
@@ -260,6 +261,17 @@ def interact_history(session_id: str, response: Response, auth=Depends(agent_adm
         raise HTTPException(exc.status, str(exc)) from exc
 
 
+@router.patch("/interact/{session_id}")
+def change_interact_history(
+    session_id: str, payload: HistoryChange, response: Response, auth=Depends(agent_admin), chat=Depends(interact_store)
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return chat.change_history(session_id, auth.user.id, payload)
+    except InteractError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
 @router.get("/interact/{session_id}/forms/{form_id}/browse")
 def interact_browse_dataset(
     session_id: str,
@@ -351,7 +363,9 @@ async def _form_user_message(payload: FormResponse, previous: list[dict]) -> dic
 async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=None):
     settings, cfg, executable, template, context = prepared
     dataset_scopes = context.pop("dataset_scopes", {}) if context else {}
-    start = asyncio.create_task(asyncio.to_thread(chat.start, owner, payload.session_id, payload.template_id, template))
+    start = asyncio.create_task(
+        asyncio.to_thread(chat.start, owner, payload.session_id, payload.template_id, template, payload.revision)
+    )
     try:
         session_id, lease, template, previous = await asyncio.shield(start)
     except asyncio.CancelledError:
@@ -386,8 +400,8 @@ async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=No
             assistant_message["action"] = action
         completed = [*messages, assistant_message]
     finally:
-        await asyncio.to_thread(chat.finish, session_id, lease, completed)
-    result = {"session_id": session_id, "reply": reply, "action": action}
+        saved = await asyncio.to_thread(chat.finish, session_id, lease, completed)
+    result = {"session_id": session_id, "reply": reply, "action": action, **saved}
     if payload.form_response is not None:
         result["user_message"] = user_message
     return result

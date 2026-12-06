@@ -35,6 +35,23 @@
     padding: .65rem 1rem;
     border-inline-start: 3px solid var(--bs-secondary);
 }
+.agents-history-tool {
+    display: grid;
+    place-items: center;
+    min-width: 1.75rem;
+    min-height: 1.75rem;
+    border: 0;
+    border-radius: .25rem;
+    background: transparent;
+    color: var(--text-secondary);
+}
+.agents-history-tool:hover, .agents-history-tool:focus-visible {
+    background: var(--card-bg-hover);
+    color: var(--text-primary);
+}
+.agents-chat-message:has(.agents-history-editor) {
+    width: min(100%, 32rem);
+}
 .agents-chat-user {
     align-self: flex-end;
     border-color: var(--bs-primary);

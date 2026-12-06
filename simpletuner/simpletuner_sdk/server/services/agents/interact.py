@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -83,9 +84,29 @@ class ParameterSearchResult(BaseModel):
     outcome: Literal["selected", "multiple", "none", "unavailable", "interrupted"]
 
 
+class HistoryChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+    operation: Literal["edit", "rewind"]
+    index: int = Field(ge=0, lt=MAX_MESSAGES)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    content: str | None = Field(default=None, min_length=1, max_length=MAX_REPLY)
+
+    @model_validator(mode="after")
+    def validate_content(self) -> Self:
+        if (self.operation == "edit") != (self.content is not None):
+            raise ValueError("Only an edit takes replacement text")
+        return self
+
+
+def history_revision(encoded: str) -> str:
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
+    revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     message: str | None = Field(default=None, min_length=1, max_length=MAX_MESSAGE)
     form_response: FormResponse | None = None
     parameter_search_result: ParameterSearchResult | None = None
@@ -135,30 +156,66 @@ class InteractStore(BaseSQLiteStore):
                 )"""
             )
 
-    def _conversation(self, session_id: str, owner: int):
-        with self.transaction() as db:
-            row = db.execute(
-                """SELECT template_id,messages FROM agent_conversations
-                   WHERE id=? AND owner=? AND touched>=? AND messages!='[]'""",
-                (session_id, owner, time.time() - SESSION_TTL),
-            ).fetchone()
+    @staticmethod
+    def _conversation(db, session_id: str, owner: int):
+        row = db.execute(
+            """SELECT template_id,messages,deadline FROM agent_conversations
+               WHERE id=? AND owner=? AND touched>=? AND messages!='[]'""",
+            (session_id, owner, time.time() - SESSION_TTL),
+        ).fetchone()
         if row is None:
             raise InteractError(404, "Conversation not found")
         return row
 
     def history(self, session_id: str, owner: int) -> dict:
-        row = self._conversation(session_id, owner)
-        messages = json.loads(row["messages"])
+        with self.transaction() as db:
+            row = self._conversation(db, session_id, owner)
+        return self._history_view(row["template_id"], row["messages"])
+
+    @staticmethod
+    def _history_view(template_id: str | None, encoded: str) -> dict:
+        messages = json.loads(encoded)
         return {
-            "template_id": row["template_id"],
+            "template_id": template_id,
+            "revision": history_revision(encoded),
             "messages": [{key: value for key, value in msg.items() if key != "form_scope"} for msg in messages],
         }
 
+    def change_history(self, session_id: str, owner: int, change: HistoryChange) -> dict:
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            row = self._conversation(db, session_id, owner)
+            if row["deadline"] and row["deadline"] > now:
+                raise InteractError(409, "Wait for the current agent reply before changing history")
+            encoded = row["messages"]
+            if change.revision != history_revision(encoded):
+                raise InteractError(409, "Conversation changed. Refresh the page to load its latest history.")
+            messages = json.loads(encoded)
+            if change.index >= len(messages):
+                raise InteractError(422, "Message is outside the retained conversation")
+            if change.operation == "rewind":
+                del messages[change.index + 1 :]
+            else:
+                role = messages[change.index]["role"]
+                if role == "user" and len(change.content) > MAX_MESSAGE:
+                    raise InteractError(422, f"User messages must be at most {MAX_MESSAGE} characters")
+                messages[change.index] = {"role": role, "content": change.content}
+            encoded = json.dumps(messages)
+            db.execute(
+                "UPDATE agent_conversations SET messages=?,touched=?,lease=NULL,deadline=NULL WHERE id=?",
+                (encoded, now, session_id),
+            )
+            return self._history_view(row["template_id"], encoded)
+
     def pending_form(self, session_id: str, owner: int, form_id: str) -> tuple[dict, str | None, dict[str, str]]:
-        row = self._conversation(session_id, owner)
+        with self.transaction() as db:
+            row = self._conversation(db, session_id, owner)
         return pending_form(json.loads(row["messages"]), form_id)
 
-    def start(self, owner: int, session_id: str | None, template_id: str | None, template: str | None):
+    def start(
+        self, owner: int, session_id: str | None, template_id: str | None, template: str | None, revision: str | None = None
+    ):
         now = time.time()
         lease = uuid4().hex
         with self.transaction() as db:
@@ -175,6 +232,8 @@ class InteractStore(BaseSQLiteStore):
                 ).fetchone()
                 if row is None:
                     raise InteractError(404, "Conversation not found")
+                if revision is not None and revision != history_revision(row["messages"]):
+                    raise InteractError(409, "Conversation changed. Refresh the page to load its latest history.")
                 previous = json.loads(row["messages"])
                 template = row["template"]
             else:
@@ -212,12 +271,15 @@ class InteractStore(BaseSQLiteStore):
                     "UPDATE agent_conversations SET lease=NULL,deadline=NULL WHERE id=? AND lease=?", (session_id, lease)
                 )
                 return
+            retained = messages[-MAX_MESSAGES:]
+            encoded = json.dumps(retained)
             if not db.execute(
                 """UPDATE agent_conversations SET messages=?,touched=?,lease=NULL,deadline=NULL
                    WHERE id=? AND lease=?""",
-                (json.dumps(messages[-MAX_MESSAGES:]), time.time(), session_id, lease),
+                (encoded, time.time(), session_id, lease),
             ).rowcount:
                 raise InteractError(409, "The chat turn expired")
+            return {"revision": history_revision(encoded), "retained_messages": len(retained)}
 
 
 def environment_context(environment: str, include_datasets: bool = False) -> dict:
@@ -274,7 +336,9 @@ def format_prompt(
         if "parameter_search_result" in message:
             turn["parameter_search_result"] = message["parameter_search_result"]
         turns.append(turn)
-    for offset in range(0, len(turns), 2):
+    for offset, turn in enumerate(turns):
+        if offset and turn["role"] != "user":
+            continue
         payload = {"template": template, "environment_context": context, "messages": turns[offset:]}
         prompt = CHAT_INSTRUCTIONS + "\n\n" + json.dumps(payload, ensure_ascii=True)
         # Use UTF-8 bytes as a conservative token estimate without downloading a tokenizer.

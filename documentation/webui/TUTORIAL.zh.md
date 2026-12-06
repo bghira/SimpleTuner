@@ -389,6 +389,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 点击 Training Events 面板上方的 圆形机器人按钮（**Chat with agent**），即可在操作其他页面时与助手交谈。首次配置前，此按钮会打开 Agents 配置页；配置完成后，默认打开浮动聊天窗口。拖动标题栏可移动窗口，也可调整大小，或使用停靠按钮将窗口固定在内容区域右侧。点击 **View in Interact interface** 可在完整的 Agents 页面继续同一段对话。在 Easy Mode 中，可以使用 **Hide chat button** 或 **Show chat button** 隐藏或显示聊天按钮。在 **Advanced settings** 中，还可以设置按钮直接打开 Interact。
 
+点击消息旁的铅笔可编辑文本并保留后续对话。要舍弃某条消息之后的对话，请选择 **Rewind to this message** 并确认。下一轮将使用保存后的记录。回退仅影响聊天记录，代理已修改的文件或已执行的操作会保留。
+
 使用 Ollama 时，请从服务器列表中选择可用模型。启用代理后，可在 **Manage automatic runs** 中开启内置修复规则，并选择每次触发修复所需的失败次数。在 **Templates** 中编辑自定义事件和提示词。
 
 Codex、Claude、Gemini 和 OpenCode 使用各自的工具和审批设置。Ollama 选项需要正在运行的本地 Ollama 模型以及提供编码工具的 Codex CLI。模型可留空以采用 CLI 默认值。自定义后端需指定可执行文件和包含 `{template}` 的参数，还可使用 `{model}` 和 `{workspace}`。启用模板前检查 CLI 的文件、终端、网络和发布权限。代理以服务器用户身份运行，并可修改工作区。
