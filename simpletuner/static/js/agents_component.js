@@ -1,6 +1,54 @@
 const agentSections = ['interact', 'runs', 'configuration', 'templates'];
 let agentNavigationWrite = Promise.resolve();
 
+function agentLogEntries(page) {
+    if (!page?.text) return [];
+    const entries = [];
+    const lines = page.text.split('\n');
+    const trailingPartial = (page.has_more || ['queued', 'running'].includes(page.status)) && !page.text.endsWith('\n');
+    const addText = (text) => {
+        if (entries.at(-1)?.type === 'text') entries.at(-1).text += text;
+        else entries.push({ type: 'text', text });
+    };
+    let events = 0;
+    for (const [index, line] of lines.entries()) {
+        const last = index === lines.length - 1;
+        if (events >= 200) {
+            entries.push({ type: 'notice', text: 'The remaining lines on this page are shown as terminal text.' });
+            addText(lines.slice(index).join('\n'));
+            break;
+        }
+        const partial = (index === 0 && page.starts_mid_line) || (last && trailingPartial);
+        if (!partial && /^\s*[\[{]/.test(line)) {
+            try {
+                const data = JSON.parse(line);
+                const item = data.item ?? data.part ?? {};
+                const message = data.message ?? {};
+                const label = item.type ?? message.role ?? data.role ?? data.type ?? 'JSON event';
+                const content = item.text ?? item.command ?? message.content ?? data.content ?? data.text;
+                const tool = item.tool ?? item.name ?? data.tool_name ??
+                    (Array.isArray(content) ? content.find(block => block?.type === 'tool_use')?.name : null);
+                const text = Array.isArray(content)
+                    ? content.map(block => block?.text ?? '').filter(Boolean).join('\n')
+                    : typeof content === 'string' ? content : '';
+                entries.push({
+                    type: 'event', label: [label, tool].filter(part => typeof part === 'string').join(' · '),
+                    text, details: JSON.stringify(data, null, 2),
+                });
+                events++;
+                continue;
+            } catch {
+                // Non-JSON CLI output is shown without interpreting it.
+            }
+        }
+        if (line || !last) addText(line + (last ? '' : '\n'));
+    }
+    if (trailingPartial) {
+        entries.push({ type: 'notice', text: 'This page ends in the middle of a line. The fragment is shown as terminal text.' });
+    }
+    return entries;
+}
+
 window.agentsComponent = function() {
     const readSection = () => {
         const section = new URLSearchParams(window.location.search).get('agents');
@@ -70,7 +118,7 @@ window.agentsComponent = function() {
         jobsMessage: '',
         config: {
             enabled: false, backend: 'codex', model: '', instruction_dirs: '',
-            binary: '', arguments: '', api_url: '',
+            binary: '', arguments: '', api_url: '', log_retention_jobs: 20,
         },
         backends: {
             codex: 'Codex', claude: 'Claude', gemini: 'Gemini',
@@ -85,6 +133,16 @@ window.agentsComponent = function() {
         editor: null,
         deletingTemplate: null,
         selectedRun: null,
+        logRun: null,
+        logPage: null,
+        logView: 'readable',
+        logEntries: [],
+        logCursors: [0],
+        logPageNumber: 0,
+        logRequest: 0,
+        logLoading: false,
+        logError: '',
+        logTrigger: null,
         runForm: { template_id: '', job_id: '' },
         pending: '',
         loaded: false,
@@ -379,6 +437,56 @@ window.agentsComponent = function() {
                 }
                 this.applyRuns(await this.request('/runs'));
             });
+        },
+
+        openLog(run, trigger) {
+            this.logRun = run;
+            this.logTrigger = trigger;
+            this.logPage = null;
+            this.logView = 'readable';
+            this.logCursors = [0];
+            this.logPageNumber = 0;
+            this.$refs.sessionLog.showModal();
+            this.loadLogPage(0);
+        },
+
+        closeLog() {
+            this.logRequest++;
+            this.logRun = null;
+            this.logPage = null;
+            this.logEntries = [];
+            this.logError = '';
+            this.logLoading = false;
+            this.logTrigger?.focus();
+            this.logTrigger = null;
+        },
+
+        async loadLogPage(page, cursor = this.logCursors[page]) {
+            if (!this.logRun || this.logLoading) return;
+            const request = ++this.logRequest;
+            this.logLoading = true;
+            this.logError = '';
+            try {
+                const result = await this.request(`/runs/${encodeURIComponent(this.logRun.id)}/log?` +
+                    new URLSearchParams({ after: cursor }));
+                if (request !== this.logRequest) return;
+                this.logCursors[page] = cursor;
+                this.logPageNumber = page;
+                this.logPage = result;
+                this.logEntries = agentLogEntries(result);
+            } catch (error) {
+                if (request === this.logRequest) this.logError = error.message;
+            } finally {
+                if (request === this.logRequest) this.logLoading = false;
+            }
+        },
+
+        get emptyLogMessage() {
+            if (!this.logPage) return '';
+            if (this.logPage.retention === 'expired') return 'This session log has expired.';
+            if (['queued', 'running'].includes(this.logPage.status)) return 'Waiting for output. Refresh log to check again.';
+            if (this.logPage.retention === 'not_recorded') return 'A full session log was not recorded for this run.';
+            return 'This run produced no session output.';
         },
 
         async refreshRuns() {

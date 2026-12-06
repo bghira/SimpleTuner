@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .outcomes import OUTCOME_INSTRUCTIONS, FinalResponse, Outcome
+from .session_output import SessionRedactor
 from .store import AgentStore
 from .templates import REPAIR, AgentConfig, build_invocation, install_info, render
 
@@ -125,22 +126,24 @@ async def execute(store, run_id, origin):
         return
     proc = None
     succeeded = False
-    buffer = bytearray()
+    preview = ""
+    failure = None
     env = {}
+    redactors = {}
 
     def redact(msg):
-        for key, value in env.items():
-            if value and any(k in key for k in ("TOKEN", "API_KEY", "AGENT_CREDENTIAL")):
-                msg = msg.replace(value, "[redacted]")
-                # A process may flush in the middle of writing a credential.
-                for size in range(min(len(value) - 1, len(msg)), 3, -1):
-                    if msg.endswith(value[:size]):
-                        msg = msg[:-size] + "[redacted]"
-                        break
-        return msg
+        return SessionRedactor(env).feed(msg.encode(), final=True)
 
-    def output():
-        return redact(buffer.decode(errors="replace"))[-MAX_OUTPUT:]
+    def record_output(redactor, chunk, *, final=False):
+        nonlocal preview
+        text = redactor.feed(chunk, final=final)
+        store.append_log(run_id, text)
+        preview = (preview + text)[-MAX_OUTPUT:]
+
+    def finish_stream(stream):
+        redactor = redactors.pop(stream, None)
+        if redactor is not None:
+            record_output(redactor, b"", final=True)
 
     try:
         cfg = AgentConfig(**store.config())
@@ -192,6 +195,8 @@ async def execute(store, run_id, origin):
             start_new_session=os.name == "posix",
         )
 
+        redactors = {proc.stdout: SessionRedactor(env), proc.stderr: SessionRedactor(env)}
+
         async def write_prompt():
             if stdin:
                 try:
@@ -206,8 +211,8 @@ async def execute(store, run_id, origin):
             while chunk := await stream.read(8192):
                 if stdout:
                     final_response.feed(chunk)
-                buffer.extend(chunk)
-                del buffer[: max(0, len(buffer) - MAX_OUTPUT * 2)]
+                record_output(redactors[stream], chunk)
+            finish_stream(stream)
 
         async def capture():
             async with asyncio.TaskGroup() as group:
@@ -225,7 +230,7 @@ async def execute(store, run_id, origin):
                     raise ValueError("Agent execution disabled by administrator")
                 if time.monotonic() > deadline:
                     raise TimeoutError("Agent exceeded the four-hour execution limit")
-                if not store.progress(run_id, output()):
+                if not store.progress(run_id, preview):
                     raise RuntimeError("Agent run lease expired")
             code = task.result()
             outcome = final_response.outcome(run_id, redact)
@@ -238,7 +243,7 @@ async def execute(store, run_id, origin):
             succeeded = bool(
                 store.progress(
                     run_id,
-                    output() + (f"\nExternal CLI exited with status {code}" if code else ""),
+                    preview + (f"\nExternal CLI exited with status {code}" if code else ""),
                     "completed" if outcome.status == "success" else "failed",
                     outcome=outcome,
                 )
@@ -255,9 +260,7 @@ async def execute(store, run_id, origin):
             summary = "Agent could not complete with a verified outcome. See output."
         else:
             summary = "Agent runner encountered an unexpected error. See output."
-        store.progress(
-            run_id, redact(output() + "\n" + str(exc)).strip(), "failed", outcome=Outcome.runner_failure(run_id, summary)
-        )
+        failure = (redact(str(exc)), Outcome.runner_failure(run_id, summary))
     finally:
         if proc and not succeeded:
             with contextlib.suppress(ProcessLookupError):
@@ -274,6 +277,11 @@ async def execute(store, run_id, origin):
                         group.create_task(proc.wait())
             except TimeoutError:
                 logging.getLogger(__name__).warning("CLI output pipe did not close after stopping agent run %s", run_id)
+        for stream in tuple(redactors):
+            finish_stream(stream)
+        if failure is not None:
+            error, outcome = failure
+            store.progress(run_id, (preview + "\n" + error).strip(), "failed", outcome=outcome)
 
 
 if __name__ == "__main__":

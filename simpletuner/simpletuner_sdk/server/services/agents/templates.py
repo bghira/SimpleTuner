@@ -86,6 +86,9 @@ def loopback(host):
         return False
 
 
+DEFAULT_LOG_RETENTION_JOBS = 20
+
+
 class AgentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool = False
@@ -95,6 +98,7 @@ class AgentConfig(BaseModel):
     binary: str = Field(default="", max_length=4096)
     arguments: str = Field(default='--prompt "{template}"', max_length=8192)
     api_url: str = Field(default="", max_length=2048)
+    log_retention_jobs: int = Field(default=DEFAULT_LOG_RETENTION_JOBS, ge=1, le=1000)
 
     def directories(self):
         return list(dict.fromkeys(Path(entry).expanduser().resolve() for entry in self.instruction_dirs.split(":") if entry))

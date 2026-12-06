@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..cloud.storage.base import BaseSQLiteStore
 from .outcomes import Outcome
-from .templates import REPAIR, AgentConfig, AgentTemplate, FailureTrigger
+from .templates import DEFAULT_LOG_RETENTION_JOBS, REPAIR, AgentConfig, AgentTemplate, FailureTrigger
 
 RUN_SUMMARY = (
     "id,template_id,json_extract(template,'$.name') AS template_name,job_id,event,status,created_at,attempt,failure_version"
@@ -43,6 +43,14 @@ class AgentStore(BaseSQLiteStore):
                     status TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
                     template TEXT NOT NULL, output TEXT NOT NULL DEFAULT '', token_hash TEXT UNIQUE, touched REAL);
                 CREATE INDEX IF NOT EXISTS agent_run_status ON agent_runs(status,created_at);
+                CREATE TABLE IF NOT EXISTS agent_log_sessions(
+                    run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id) ON DELETE CASCADE,
+                    job_id TEXT NOT NULL, expired INTEGER NOT NULL DEFAULT 0);
+                CREATE INDEX IF NOT EXISTS agent_log_active_jobs ON agent_log_sessions(job_id) WHERE expired=0;
+                CREATE TABLE IF NOT EXISTS agent_log_chunks(
+                    seq INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES agent_log_sessions(run_id) ON DELETE CASCADE,
+                    text TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS agent_log_chunks_run ON agent_log_chunks(run_id,seq);
             """
             )
             db.execute("BEGIN IMMEDIATE")
@@ -103,11 +111,14 @@ class AgentStore(BaseSQLiteStore):
 
     def config(self):
         with self.transaction() as db:
-            return json.loads(db.execute("SELECT data FROM agent_config WHERE id=1").fetchone()[0])
+            cfg = json.loads(db.execute("SELECT data FROM agent_config WHERE id=1").fetchone()[0])
+            cfg.setdefault("log_retention_jobs", DEFAULT_LOG_RETENTION_JOBS)
+            return cfg
 
     def save_config(self, cfg):
         with self.transaction() as db:
             db.execute("UPDATE agent_config SET data=? WHERE id=1", (cfg.model_dump_json(),))
+            self._prune_logs(db, cfg.log_retention_jobs)
             if not cfg.enabled:
                 db.execute("DELETE FROM agent_signals WHERE processed=0")
                 db.execute("DELETE FROM agent_streaks")
@@ -315,7 +326,59 @@ class AgentStore(BaseSQLiteStore):
                 (self.token_hash(token), time.time(), run_id),
             ).fetchone()
             if row:
+                db.execute("INSERT INTO agent_log_sessions(run_id,job_id) VALUES(?,?)", (run_id, row["job_id"]))
+                cfg = json.loads(db.execute("SELECT data FROM agent_config WHERE id=1").fetchone()[0])
+                self._prune_logs(db, cfg.get("log_retention_jobs", DEFAULT_LOG_RETENTION_JOBS))
                 return dict(row)
+
+    @staticmethod
+    def _prune_logs(db, retention):
+        expired = db.execute(
+            """UPDATE agent_log_sessions SET expired=1 WHERE expired=0 AND job_id NOT IN (
+                   SELECT job_id FROM agent_log_sessions WHERE expired=0
+                   GROUP BY job_id ORDER BY MAX(rowid) DESC LIMIT ?
+               ) RETURNING run_id""",
+            (retention,),
+        )
+        db.executemany("DELETE FROM agent_log_chunks WHERE run_id=?", expired.fetchall())
+
+    def append_log(self, run_id, text):
+        if text:
+            with self.transaction() as db:
+                db.execute(
+                    """INSERT INTO agent_log_chunks(run_id,text)
+                       SELECT run_id,? FROM agent_log_sessions WHERE run_id=? AND expired=0""",
+                    (text, run_id),
+                )
+
+    def session_log(self, run_id, after, limit):
+        with self.transaction() as db:
+            db.execute("BEGIN")
+            row = db.execute(
+                """SELECT r.status,s.expired FROM agent_runs r LEFT JOIN agent_log_sessions s ON s.run_id=r.id
+                   WHERE r.id=?""",
+                (run_id,),
+            ).fetchone()
+            if not row:
+                raise KeyError("Agent run does not exist")
+            chunks = db.execute(
+                "SELECT seq,text FROM agent_log_chunks WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?",
+                (run_id, after, limit + 1),
+            ).fetchall()
+            page = chunks[:limit]
+            previous = None
+            if after:
+                previous = db.execute(
+                    "SELECT text FROM agent_log_chunks WHERE run_id=? AND seq=?", (run_id, after)
+                ).fetchone()
+            return {
+                "status": row["status"],
+                "retention": {None: "not_recorded", 0: "retained", 1: "expired"}[row["expired"]],
+                "text": "".join(chunk["text"] for chunk in page),
+                "cursor": page[-1]["seq"] if page else after,
+                "has_more": len(chunks) > limit,
+                "starts_mid_line": previous is not None and not previous[0].endswith("\n"),
+            }
 
     @staticmethod
     def token_hash(token):

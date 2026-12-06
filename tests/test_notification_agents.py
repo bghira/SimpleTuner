@@ -585,6 +585,183 @@ class AgentTest(unittest.TestCase):
                 403,
             )
 
+    def test_session_log_retains_distinct_jobs_and_keeps_run_history(self):
+        self.store.save_config(AgentConfig(enabled=True, log_retention_jobs=2))
+
+        def complete(job_id):
+            run_id = self.store.manual("job-repair", job_id)["id"]
+            self.store.claim(run_id, run_id)
+            self.store.append_log(run_id, job_id)
+            self.store.progress(run_id, "preview", "completed")
+            return run_id
+
+        for job_id in ("first", "second", "third"):
+            self.job(job_id)
+
+        first = complete("first")
+        second = complete("second")
+        first_again = complete("first")
+        third = complete("third")
+        self.assertEqual(self.store.session_log(second, 0, 1)["retention"], "expired")
+        for run_id in (first, first_again, third):
+            self.assertEqual(self.store.session_log(run_id, 0, 1)["retention"], "retained")
+        self.assertEqual(len(self.store.runs()), 4)
+
+        self.store.save_config(AgentConfig(enabled=True, log_retention_jobs=1))
+        self.assertEqual(self.store.session_log(first, 0, 1)["retention"], "expired")
+        self.assertEqual(self.store.session_log(first_again, 0, 1)["text"], "")
+        self.assertEqual(self.store.run(first)["output"], "preview")
+        second_again = complete("second")
+        self.assertEqual(self.store.session_log(second, 0, 1)["retention"], "expired")
+        self.assertEqual(self.store.session_log(second_again, 0, 1)["text"], "second")
+
+    def test_session_log_schema_upgrade_preserves_legacy_run_details(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("original")
+        run_id = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(run_id, "stag_old")
+        self.store.progress(run_id, "original output", "completed")
+        with self.store.transaction() as db:
+            db.execute("UPDATE agent_config SET data=json_remove(data,'$.log_retention_jobs')")
+            db.execute("DROP TABLE agent_log_chunks")
+            db.execute("DROP TABLE agent_log_sessions")
+        db_path = self.store.get_database_path()
+        AgentStore.reset_instance()
+        restarted = AgentStore(db_path)
+        self.assertEqual(restarted.config()["log_retention_jobs"], 20)
+        self.assertEqual(restarted.run(run_id)["output"], "original output")
+        self.assertEqual(restarted.session_log(run_id, 0, 1)["retention"], "not_recorded")
+
+    def test_session_log_api_paginates_running_output_and_requires_admin(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("original")
+        run_id = self.store.manual("job-repair", "original")["id"]
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        user = User(id=2, email="user@example.com", username="user")
+        with (
+            TestClient(app) as c,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            path = f"/api/agents/runs/{run_id}/log"
+            self.assertEqual(c.get(path).status_code, 403)
+            user.is_admin = True
+            self.assertEqual(c.get("/api/agents/runs/unknown/log").status_code, 404)
+            self.assertEqual(c.get(path, params={"limit": 65}).status_code, 422)
+            response = c.get(path)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            queued = response.json()
+            self.assertEqual((queued["status"], queued["text"]), ("queued", ""))
+            self.store.claim(run_id, "stag_fixture")
+            self.store.append_log(run_id, '{"type":')
+            self.store.append_log(run_id, '"event"}\ntext')
+            page = c.get(path, params={"limit": 1}).json()
+            self.assertEqual(page["retention"], "retained")
+            self.assertEqual(page["status"], "running")
+            self.assertEqual(page["text"], '{"type":')
+            self.assertTrue(page["has_more"])
+            self.assertFalse(page["starts_mid_line"])
+            last = c.get(path, params={"after": page["cursor"], "limit": 1}).json()
+            self.assertEqual(last["text"], '"event"}\ntext')
+            self.assertFalse(last["has_more"])
+            self.assertTrue(last["starts_mid_line"])
+            self.store.append_log(run_id, " and final partial line")
+            self.store.progress(run_id, "done", "failed")
+            final = c.get(path, params={"after": last["cursor"]}).json()
+            self.assertEqual(final["text"], " and final partial line")
+            self.assertEqual(final["status"], "failed")
+
+    def test_session_log_preserves_full_output_and_redacts_independent_streams(self):
+        script = self.root / "full_output.py"
+        script.write_text(
+            "import json,os,sys,time\n"
+            "prompt = sys.argv[1]\n"
+            "context = json.loads(prompt.split('SimpleTuner runtime context (data):\\n')[1].splitlines()[0])\n"
+            "secret = os.environ['SIMPLETUNER_AGENT_CREDENTIAL'].encode()\n"
+            "os.write(2, b'stderr start: ' + secret[:6])\n"
+            "time.sleep(0.1)\n"
+            'os.write(1, b\'{"type":"event"}\\n\')\n'
+            "for _ in range(20):\n"
+            "    os.write(1, b'A' * 4096)\n"
+            "os.write(1, b'\\nstdout after payload\\n')\n"
+            "os.write(2, secret[6:] + b'\\nstderr final partial line')\n"
+            "report = dict(version=1,run_id=context['run_id'],status='success',summary='Checked',"
+            "original_failure_passed=None,last_context=None,pull_request=None,commit=None)\n"
+            "print(json.dumps(report))\n"
+        )
+        self.store.save_config(
+            AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{script}" "{{template}}"')
+        )
+        self.job("original")
+        template = self.store.save_template(AgentTemplate(name="Inspect", prompt="Inspect {job_id}"))
+        run_id = self.store.manual(template["id"], "original")["id"]
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.agents.runner.secrets.token_urlsafe", return_value="fixturekey"
+        ):
+            asyncio.run(execute(self.store, run_id, "http://localhost:8001"))
+        db_path = self.store.get_database_path()
+        AgentStore.reset_instance()
+        reopened = AgentStore(db_path)
+        result = reopened.run(run_id)
+        self.assertEqual(result["outcome"]["status"], "success")
+        self.assertNotIn('{"type":', result["output"])
+        cursor, output = 0, []
+        while True:
+            page = reopened.session_log(run_id, cursor, 3)
+            output.append(page["text"])
+            if not page["has_more"]:
+                break
+            self.assertGreater(page["cursor"], cursor)
+            cursor = page["cursor"]
+        self.assertEqual(page["status"], "completed")
+        transcript = "".join(output)
+        # The two pipes may interleave, but output from each pipe remains in order.
+        self.assertEqual(transcript.count("A"), 4096 * 20)
+        self.assertLess(transcript.index('{"type":"event"}'), transcript.index("stdout after payload"))
+        self.assertLess(transcript.index("stderr start:"), transcript.index("stderr final partial line"))
+        self.assertIn("[redacted]\nstderr final partial line", transcript)
+        self.assertNotIn(TOKEN_PREFIX, transcript)
+        self.assertNotIn("xturekey", transcript)
+
+
+class SessionRedactorTest(unittest.TestCase):
+    def test_all_boundaries_preserve_utf8_and_hide_credentials(self):
+        from simpletuner.simpletuner_sdk.server.services.agents.session_output import SessionRedactor
+
+        env = {
+            "GITHUB_TOKEN": "fixture-credential",
+            "HTTPS_PROXY": "http://user:pa%40ss@example.com",
+            "SIMPLETUNER_AGENT_CREDENTIAL": "stag_split_token",
+        }
+        transcript = "start 😀\nfixture-credential stag_split_token ghp_someOtherToken pa%40ss pa@ss\nno newline".encode()
+        expected = "start 😀\n[redacted] [redacted] [redacted] [redacted] [redacted]\nno newline"
+        for split in range(len(transcript)):
+            with self.subTest(split=split):
+                redact = SessionRedactor(env)
+                text = redact.feed(transcript[:split]) + redact.feed(transcript[split:]) + redact.feed(b"", final=True)
+                self.assertEqual(text, expected)
+        redact = SessionRedactor(env)
+        result = "".join(redact.feed(bytes([byte])) for byte in transcript) + redact.feed(b"", final=True)
+        self.assertEqual(result, expected)
+
+    def test_unambiguous_partial_line_is_ready_before_eof(self):
+        from simpletuner.simpletuner_sdk.server.services.agents.session_output import SessionRedactor
+
+        redact = SessionRedactor({"GITHUB_TOKEN": "fixture-credential"})
+        self.assertEqual(redact.feed(b"short output"), "short output")
+        self.assertEqual(redact.feed(b" line fixture-"), " line ")
+        self.assertEqual(redact.feed(b"credential"), "[redacted]")
+
+    def test_redacts_a_credential_truncated_at_eof(self):
+        from simpletuner.simpletuner_sdk.server.services.agents.session_output import SessionRedactor
+
+        redact = SessionRedactor({"GITHUB_TOKEN": "fixture-credential"})
+        self.assertEqual(redact.feed(b"log: fixture-cred", final=True), "log: [redacted]")
+
 
 class FinalResponseTest(unittest.TestCase):
     def setUp(self):

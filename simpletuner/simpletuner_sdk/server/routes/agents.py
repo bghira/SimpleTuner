@@ -5,7 +5,7 @@ from shutil import which
 from urllib.parse import urlsplit
 
 import requests
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..services.agents.interact import (
@@ -162,6 +162,21 @@ def acknowledge_run(run_id: str, payload: AcknowledgeRunRequest, store: AgentSto
         raise HTTPException(404, exc.args[0]) from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/runs/{run_id}/log")
+def session_log(
+    run_id: str,
+    response: Response,
+    after: int = Query(default=0, ge=0, le=2**63 - 1),
+    limit: int = Query(default=32, ge=1, le=64),
+    store: AgentStore = Depends(store_for_request),
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return store.session_log(run_id, after, limit)
+    except KeyError as exc:
+        raise HTTPException(404, exc.args[0]) from exc
 
 
 class RunRequest(BaseModel):

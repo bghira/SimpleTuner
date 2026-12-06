@@ -9765,7 +9765,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                     const initialAgents = {
                         config: {
                             enabled: false, backend: 'codex', model: '', instruction_dirs: '',
-                            binary: '', arguments: '', api_url: '',
+                            binary: '', arguments: '', api_url: '', log_retention_jobs: 20,
                             install: {
                                 kind: 'installed package', package_path: '/example/site-packages/simpletuner',
                                 workspace: '/example/agent-workspace',
@@ -9779,12 +9779,13 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                         runs: [],
                     };
                     window.fetch = async (input, options = {}) => {
-                        const path = new URL(input.url || input, window.location.href).pathname;
+                        const url = new URL(input.url || input, window.location.href);
+                        const path = url.pathname;
                         if (!path.startsWith('/api/agents/')) return realFetch(input, options);
                         const store = JSON.parse(sessionStorage.getItem('agentsTest') || 'null') || initialAgents;
                         const method = options.method || 'GET';
                         const body = options.body ? JSON.parse(options.body) : null;
-                        const [, , , resource, id] = path.split('/');
+                        const [, , , resource, id, action] = path.split('/');
                         let result;
                         if (resource === 'ollama') {
                             if (!sessionStorage.ollamaModels) return Response.json({ detail: 'Start Ollama.' }, { status: 503 });
@@ -9818,6 +9819,24 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                 {job_id: 'test-job-1', status: 'failed', created_at: '2026-01-01T00:00:00Z'},
                             ]};
                         } else if (resource === 'runs') {
+                            if (action === 'log') {
+                                if (sessionStorage.agentLogState) {
+                                    const expired = sessionStorage.agentLogState === 'expired';
+                                    return Response.json({
+                                        status: expired ? 'completed' : 'running',
+                                        retention: expired ? 'expired' : 'retained', text: '', cursor: 0, has_more: false,
+                                    });
+                                }
+                                const after = url.searchParams.get('after');
+                                return Response.json(after === '0' ? {
+                                    status: 'completed', retention: 'retained',
+                                    text: '{"type":"item.completed","item":{"type":"agent_message","text":"Fixture assistant message"}}\\n{"type":',
+                                    cursor: 1, has_more: true, starts_mid_line: false,
+                                } : {
+                                    status: 'completed', retention: 'retained',
+                                    text: '"continuation"}\\n<script>literal log output</script>', cursor: 2, has_more: false, starts_mid_line: true,
+                                });
+                            }
                             if (body?.job_id === 'unknown') return Response.json({ detail: 'Training job not found' }, { status: 404 });
                             if (method === 'POST') {
                                 result = {
@@ -10073,6 +10092,37 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertIn("Verification job ID", detail)
         self.assertIn("verification-job-2", detail)
         self.assertFalse(driver.find_elements(By.CSS_SELECTOR, f"{root} pre script"))
+        click_button("View log")
+        log = field("agents-session-log")
+        log_events = (By.ID, "agents-session-log-events")
+        log_output = (By.ID, "agents-session-log-output")
+        wait.until(EC.text_to_be_present_in_element(log_events, "Fixture assistant message"))
+        self.assertIn("agent_message", driver.find_element(*log_events).text)
+        self.assertIn("ends in the middle of a line", driver.find_element(*log_events).text)
+        self.assertEqual(log.get_attribute("aria-labelledby"), "agents-session-log-heading")
+        click_element(log.find_element(By.CSS_SELECTOR, "details summary"))
+        self.assertIn('"type": "item.completed"', log.find_element(By.CSS_SELECTOR, "details pre").text)
+        click_button("Next page")
+        wait.until(EC.text_to_be_present_in_element(log_events, "starts in the middle of a line"))
+        self.assertIn("<script>literal log output</script>", driver.find_element(*log_events).text)
+        self.assertFalse(log.find_elements(By.CSS_SELECTOR, "pre script"))
+        click_button("Raw output")
+        wait.until(EC.visibility_of_element_located(log_output))
+        self.assertEqual(
+            driver.find_element(*log_output).get_property("textContent"),
+            '"continuation"}\n<script>literal log output</script>',
+        )
+        click_button("Previous page")
+        wait.until(EC.text_to_be_present_in_element(log_output, '"type":"agent_message"'))
+        driver.execute_script("sessionStorage.agentLogState = 'waiting'")
+        click_button("Refresh log")
+        wait.until(EC.text_to_be_present_in_element((By.ID, "agents-session-log"), "Waiting for output."))
+        driver.execute_script("sessionStorage.agentLogState = 'expired'")
+        click_button("Refresh log")
+        wait.until(EC.text_to_be_present_in_element((By.ID, "agents-session-log"), "This session log has expired."))
+        click_button("Close log")
+        wait.until(EC.invisibility_of_element_located((By.ID, "agents-session-log")))
+        wait.until(lambda d: d.switch_to.active_element.text == "View log")
         click_button("Use for another run")
         wait.until(lambda _: field("agents-run-attempt").get_attribute("value") == "test-job-1")
         self.assertEqual(field("agents-run-job").get_attribute("value"), "default")
@@ -10329,6 +10379,11 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             self.assertIn(
                 f"Fixture CLI confirmed job {job_id}",
                 driver.find_element(By.CSS_SELECTOR, "#agents-tab-content section pre").text,
+            )
+
+            click(button("View log"))
+            wait.until(
+                EC.text_to_be_present_in_element((By.ID, "agents-session-log-events"), f"Fixture CLI confirmed job {job_id}")
             )
 
         self.for_each_browser("live_notification_agents", scenario)
