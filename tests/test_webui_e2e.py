@@ -9798,7 +9798,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                             return Response.json({ models: JSON.parse(sessionStorage.ollamaModels) });
                         } else if (resource === 'config') {
                             if (method === 'PUT') Object.assign(store.config, body);
-                            result = {...store.config, backend_ready: store.config.enabled, launcher: {visible:true, destination:'floating', backend_ready:store.config.enabled}};
+                            result = {...store.config, context_window_tokens: store.config.model === 'fixture-coder' ? 16000 : null, backend_ready: store.config.enabled, launcher: {visible:true, destination:'floating', backend_ready:store.config.enabled}};
                         } else if (resource === 'launcher') {
                             result = {visible: true, destination: 'floating', backend_ready: store.config.enabled};
                         } else if (resource === 'interact') {
@@ -9964,10 +9964,29 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         click_button("Cancel")
         self.assertFalse(driver.execute_script("return JSON.parse(sessionStorage.agentsTest).config.enabled"))
         click_button("Set up an agent")
+        field("agent-setup-model-id").send_keys("fixture-coder")
+        click_element(
+            driver.find_element(By.CSS_SELECTOR, "#agent-setup-context").find_element(
+                By.XPATH, "./ancestor::details/summary"
+            )
+        )
+        field("agent-setup-context").send_keys("8192")
         click_button("Continue")
+        wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "(fixture-coder)"))
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "turn on automatic repairs later"))
         click_button("Enable agents")
         status("Agent settings saved.")
+        config = driver.execute_script("return JSON.parse(sessionStorage.agentsTest).config")
+        self.assertEqual((config["model"], config["max_context_tokens"]), ("fixture-coder", 8192))
+        click_button("Change tool")
+        self.assertEqual(field("agent-setup-model-id").get_attribute("value"), "fixture-coder")
+        self.assertEqual(field("agent-setup-context").get_attribute("max"), "16000")
+        field("agent-setup-context").clear()
+        field("agent-setup-context").send_keys("16001")
+        self.assertFalse(
+            driver.find_element(By.XPATH, "//*[@id='agents-tab-content']//button[text()='Continue']").is_enabled()
+        )
+        click_button("Cancel")
         driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
         driver.refresh()
         click_element(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} nav a[href*='agents=interact']"))))
@@ -10081,7 +10100,11 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         wait.until(lambda _: "Custom" in row.text)
         click_element(row.find_element(By.XPATH, ".//button[text()='Run manually']"))
 
-        contents = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f"{root} details summary")))
+        contents = wait.until(
+            EC.element_to_be_clickable(
+                (By.XPATH, "//*[@id='agents-tab-content']//summary[normalize-space()='Template contents']")
+            )
+        )
         self.assertEqual(contents.text, "Template contents")
         click_element(contents)
         self.assertIn("Investigate this training run.", driver.find_element(By.CSS_SELECTOR, root).text)

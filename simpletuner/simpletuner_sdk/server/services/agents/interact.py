@@ -19,6 +19,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from ..cloud.storage.base import BaseSQLiteStore
+from .context_window import claude_result_context, native_context_override, remember_claude_context
 from .interact_progress import NativeChat, ProgressKind, supports_live_progress
 from .runner import executable_search_path, provider_environment
 from .templates import AgentConfig, build_invocation, install_info
@@ -29,7 +30,8 @@ MAX_MESSAGE = 4_000
 MAX_REPLY = 12_000
 MAX_OUTPUT = 64 * 1024
 MAX_NATIVE_OUTPUT = 2 * 1024 * 1024
-MAX_PROMPT = 96 * 1024
+MAX_ARGV_PROMPT = 96 * 1024
+MAX_STDIN_PROMPT = 512 * 1024
 MAX_MESSAGES = 24
 MAX_SESSIONS = 128
 MAX_RUNNING = 4
@@ -255,7 +257,14 @@ def environment_context(environment: str, include_datasets: bool = False) -> dic
     return context
 
 
-def format_prompt(template: str | None, context: dict | None, messages: list[dict]) -> str:
+def format_prompt(
+    template: str | None,
+    context: dict | None,
+    messages: list[dict],
+    *,
+    budget_tokens: int | None = None,
+    byte_limit: int = MAX_ARGV_PROMPT,
+) -> str:
     # Keep the latest user message and drop old exchanges as necessary to fit CLI argument limits.
     turns = []
     for message in messages:
@@ -268,9 +277,11 @@ def format_prompt(template: str | None, context: dict | None, messages: list[dic
     for offset in range(0, len(turns), 2):
         payload = {"template": template, "environment_context": context, "messages": turns[offset:]}
         prompt = CHAT_INSTRUCTIONS + "\n\n" + json.dumps(payload, ensure_ascii=True)
-        if len(prompt) <= MAX_PROMPT:
+        # Use UTF-8 bytes as a conservative token estimate without downloading a tokenizer.
+        size = len(prompt.encode("utf-8"))
+        if size <= byte_limit and (budget_tokens is None or size <= budget_tokens):
             return prompt
-    raise InteractError(422, "The selected template and message are too large for the agent")
+    raise InteractError(422, "The instructions, selected context and latest message exceed the agent prompt budget")
 
 
 class ParameterSearch(BaseModel):
@@ -512,15 +523,25 @@ async def ask_cli(
     on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
 ) -> tuple[str, dict | None]:
     progress = (
-        (NativeChat(cfg.backend), on_progress) if on_progress is not None and supports_live_progress(cfg.backend) else None
+        (NativeChat(cfg.backend, cfg.model), on_progress)
+        if on_progress is not None and supports_live_progress(cfg.backend)
+        else None
     )
     native = progress[0] if progress is not None else None
     env = provider_environment(cfg.backend)
     last_message_file = cfg.backend in {"codex", "ollama"}
     workspace = (await asyncio.to_thread(install_info))["workspace"]
+    native_context = await asyncio.to_thread(native_context_override, cfg, workspace)
     with TemporaryDirectory(prefix="simpletuner-interact-") as output_dir:
         reply_file = Path(output_dir) / "reply.txt"
-        argv, stdin = build_invocation(cfg, prompt, workspace, chat_reply=reply_file, chat_progress=native is not None)
+        argv, stdin = build_invocation(
+            cfg,
+            prompt,
+            workspace,
+            chat_reply=reply_file,
+            chat_progress=native is not None,
+            native_context_tokens=native_context,
+        )
         proc = None
         try:
             async with asyncio.timeout(TURN_TIMEOUT):
@@ -559,6 +580,9 @@ async def ask_cli(
                         await proc.wait()
 
     result = final_text(cfg.backend, output) if native is None or last_message_file else _checked_text(native.text)
+    if cfg.backend == "claude":
+        limit = claude_result_context(json.loads(output), cfg.model) if native is None else native.context_window
+        remember_claude_context(cfg.model, limit)
     secrets = [value for key, value in env.items() if value and any(marker in key for marker in ("TOKEN", "API_KEY"))]
     reply, action = parse_reply(result)
     encoded_action = json.dumps(action, ensure_ascii=False)

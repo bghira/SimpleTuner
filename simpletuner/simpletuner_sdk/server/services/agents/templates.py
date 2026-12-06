@@ -94,6 +94,7 @@ class AgentConfig(BaseModel):
     enabled: bool = False
     backend: Literal["codex", "claude", "gemini", "opencode", "ollama", "custom"] = "codex"
     model: str = Field(default="", max_length=256)
+    max_context_tokens: int | None = Field(default=None, strict=True, ge=1, le=2_147_483_647)
     instruction_dirs: str = Field(default="", max_length=8192)
     binary: str = Field(default="", max_length=4096)
     arguments: str = Field(default='--prompt "{template}"', max_length=8192)
@@ -193,7 +194,9 @@ and leave further repair attempts to the operator.""",
 )
 
 
-def build_invocation(cfg, prompt, workspace, *, outcomes=False, chat_reply=None, chat_progress=False):
+def build_invocation(
+    cfg, prompt, workspace, *, outcomes=False, chat_reply=None, chat_progress=False, native_context_tokens=None
+):
     dirs = [str(d) for d in cfg.directories()]
     model = ["--model", cfg.model] if cfg.model else []
     if cfg.backend in ("codex", "ollama"):
@@ -207,8 +210,12 @@ def build_invocation(cfg, prompt, workspace, *, outcomes=False, chat_reply=None,
             "sandbox_workspace_write.network_access=true",
             "--skip-git-repo-check",
         ]
+        if outcomes or chat_reply is not None:
+            argv.append("--ephemeral")
         if chat_reply is not None:
-            argv.extend(["--ephemeral", "--output-last-message", str(chat_reply)])
+            argv.extend(["--output-last-message", str(chat_reply)])
+        if cfg.backend == "codex" and chat_reply is not None and native_context_tokens is not None:
+            argv.extend(["-c", f"model_context_window={native_context_tokens}"])
         if cfg.backend == "ollama":
             argv.extend(["--oss", "--local-provider", "ollama"])
         for directory in dirs:
@@ -216,8 +223,9 @@ def build_invocation(cfg, prompt, workspace, *, outcomes=False, chat_reply=None,
         return [*argv, *model, "-"], prompt
     if cfg.backend == "claude":
         extra = ["--add-dir", *dirs] if dirs else []
-        if chat_reply is not None:
+        if outcomes or chat_reply is not None:
             extra.append("--no-session-persistence")
+        if chat_reply is not None:
             if chat_progress:
                 extra.extend(["--output-format", "stream-json", "--verbose", "--include-partial-messages"])
             else:

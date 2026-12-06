@@ -13,8 +13,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.responses import StreamingResponse
 
+from ..services.agents.context_window import context_window_tokens, prompt_budget
 from ..services.agents.interact import (
     FORM_VALIDATION_TIMEOUT,
+    MAX_ARGV_PROMPT,
+    MAX_STDIN_PROMPT,
     ChatRequest,
     FormResponse,
     InteractError,
@@ -73,7 +76,7 @@ def store_for_request(request: Request) -> AgentStore:
     return request.app.state.agent_store
 
 
-def config_view(cfg, launcher: AgentLauncherPreferences):
+def config_view(cfg, launcher: AgentLauncherPreferences, context_limit: int | None):
     search_path = executable_search_path()
     installed = {name: which(name, path=search_path) is not None for name in ("codex", "claude", "gemini", "opencode")}
     return dict(
@@ -83,13 +86,15 @@ def config_view(cfg, launcher: AgentLauncherPreferences):
         variables=VARIABLES,
         installed=installed,
         backend_ready=backend_ready(cfg),
+        context_window_tokens=context_limit,
         launcher=launcher.model_dump(),
     )
 
 
 @router.get("/config")
 def config(store: AgentStore = Depends(store_for_request)):
-    return config_view(store.config(), store.launcher_preferences())
+    cfg = store.config()
+    return config_view(cfg, store.launcher_preferences(), context_window_tokens(AgentConfig.model_validate(cfg)))
 
 
 @router.get("/launcher")
@@ -120,8 +125,11 @@ def ollama_models():
 
 @router.put("/config")
 def save_config(payload: AgentConfig, store: AgentStore = Depends(store_for_request)):
+    limit = context_window_tokens(payload)
+    if limit is not None and payload.max_context_tokens is not None and payload.max_context_tokens > limit:
+        payload = payload.model_copy(update={"max_context_tokens": limit})
     store.save_config(payload)
-    return config_view(payload.model_dump(), store.launcher_preferences())
+    return config_view(payload.model_dump(), store.launcher_preferences(), limit)
 
 
 @router.get("/templates")
@@ -364,7 +372,9 @@ async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=No
             if last_action == {"type": "parameter_search", "query": feedback.query}:
                 previous[-1]["parameter_search_result"] = feedback.model_dump()
         messages = [*previous, user_message]
-        prompt = format_prompt(template, context, messages)
+        budget = await asyncio.to_thread(prompt_budget, cfg)
+        byte_limit = MAX_STDIN_PROMPT if cfg.backend in {"codex", "ollama", "claude"} else MAX_ARGV_PROMPT
+        prompt = format_prompt(template, context, messages, budget_tokens=budget, byte_limit=byte_limit)
         reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
         assistant_message = {"role": "assistant", "content": reply}
         if action and action["type"] == "request_form":

@@ -107,6 +107,45 @@ else:
         self.assertEqual(self.client.get(f"{self.url}/{sid}").status_code, 404)
         self.assertEqual(self.client.post(self.url, json={"message": "take over", "session_id": sid}).status_code, 404)
 
+    def test_context_budget_compacts_replay_without_deleting_history(self):
+        self.configure(
+            r"""import json, sys
+messages = json.loads(sys.argv[1].split("\n\n", 1)[1])["messages"]
+print(json.dumps({"reply": str(len(messages)), "action": None}))
+"""
+        )
+        config_url = "/api/agents/config"
+        first = self.client.post(self.url, json={"message": "old " * 900})
+        self.assertEqual(first.status_code, 200, first.json())
+        session_id = first.json()["session_id"]
+        updated = self.client.put(config_url, json={**self.agents.config(), "max_context_tokens": 3000})
+        self.assertEqual(updated.status_code, 200, updated.json())
+        self.assertEqual(updated.json()["max_context_tokens"], 3000)
+        self.assertIsNone(updated.json()["context_window_tokens"])
+
+        second = self.client.post(self.url, json={"message": "newest", "session_id": session_id})
+        self.assertEqual(second.status_code, 200, second.json())
+        self.assertEqual(second.json()["reply"], "1")
+        history = self.client.get(f"{self.url}/{session_id}").json()["messages"]
+        self.assertEqual([message["role"] for message in history], ["user", "assistant", "user", "assistant"])
+        self.assertEqual(history[2]["content"], "newest")
+
+    def test_save_config_clamps_from_selected_harness_metadata_once(self):
+        path = "/api/agents/config"
+        cfg = {**self.agents.config(), "backend": "gemini", "model": "gemini-2.5-flash", "max_context_tokens": 2_000_000}
+        with patch("simpletuner.simpletuner_sdk.server.routes.agents.context_window_tokens", return_value=8000) as detect:
+            response = self.client.put(path, json=cfg)
+            self.assertEqual(response.status_code, 200, response.json())
+            self.assertEqual(response.json()["context_window_tokens"], 8000)
+            self.assertEqual(response.json()["max_context_tokens"], 8000)
+            self.assertEqual(self.agents.config()["max_context_tokens"], 8000)
+            detect.assert_called_once()
+            self.assertEqual(detect.call_args.args[0].model, "gemini-2.5-flash")
+
+            auto = self.client.put(path, json={**cfg, "max_context_tokens": None})
+            self.assertEqual(auto.status_code, 200, auto.json())
+            self.assertIsNone(self.agents.config()["max_context_tokens"])
+
     def test_chat_metadata_is_admin_only_and_omits_prompts(self):
         self.configure("print('hello')")
         template = self.agents.save_template(AgentTemplate(name="Guidance", prompt="Administrator guidance"))

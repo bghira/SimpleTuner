@@ -122,6 +122,7 @@ class AgentStore(BaseSQLiteStore):
         with self.transaction() as db:
             cfg = json.loads(db.execute("SELECT data FROM agent_config WHERE id=1").fetchone()[0])
             cfg.setdefault("log_retention_jobs", DEFAULT_LOG_RETENTION_JOBS)
+            cfg.setdefault("max_context_tokens", None)
             return cfg
 
     def save_config(self, cfg):

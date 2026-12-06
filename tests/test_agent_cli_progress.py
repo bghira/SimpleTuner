@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
-from simpletuner.simpletuner_sdk.server.services.agents import interact
+from simpletuner.simpletuner_sdk.server.services.agents import context_window, interact
 from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, build_invocation
 
 ACTION = {"type": "parameter_search", "query": "train_batch_size"}
@@ -75,6 +75,21 @@ class AgentCLIProgressTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("--thinking", sync + automated)
                 else:
                     self.assertEqual(live, sync)
+
+    async def test_claude_context_window_is_learned_from_sync_and_live_results(self):
+        cfg = AgentConfig(backend="claude", model="model-with-context-fixture")
+        self.addCleanup(context_window.remember_claude_context, cfg.model, None)
+        for progress, limit in ((None, 8000), (AsyncMock(), 6000)):
+            event = {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "result": ANSWER,
+                "modelUsage": {cfg.model: {"contextWindow": limit}},
+            }
+            path = self.executable(f"sys.stdout.buffer.write({wire(event)!r})\n")
+            await interact.ask_cli(cfg, path, "Question", on_progress=progress)
+            self.assertEqual(context_window.context_window_tokens(cfg), limit)
 
     async def test_live_native_signals_have_no_payload_and_only_terminal_text_is_returned(self):
         codex = (

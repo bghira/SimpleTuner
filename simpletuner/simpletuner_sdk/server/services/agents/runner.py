@@ -93,9 +93,26 @@ def provider_environment(backend, *, repair=False):
     provider_settings = {
         "codex": {"CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
         "ollama": {"CODEX_HOME", "OLLAMA_HOST"},
-        "claude": {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR"},
+        "claude": {
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CONFIG_DIR",
+            "CLAUDE_CODE_DISABLE_1M_CONTEXT",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+        },
         "gemini": {"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT"},
-        "opencode": {"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"},
+        "opencode": {
+            "OPENCODE_CONFIG",
+            "OPENCODE_CONFIG_DIR",
+            "OPENCODE_DB",
+            "OPENCODE_MODELS_PATH",
+            "XDG_CACHE_HOME",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+        },
     }
     keep.update(provider_settings.get(backend, ()))
     env = {k: v for k, v in os.environ.items() if k in keep}

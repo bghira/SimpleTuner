@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Literal
 
+from .context_window import claude_result_context
+
 ProgressKind = Literal["thinking", "tool", "responding", "working"]
 
 
@@ -18,8 +20,10 @@ _CODEX_TOOLS = ("command_execution", "file_change", "mcp_tool_call", "collab_too
 class NativeChat:
     """Track a bounded native event stream, keeping only potential final answer text."""
 
-    def __init__(self, backend: str):
+    def __init__(self, backend: str, model: str = ""):
         self.backend = backend
+        self.model = model
+        self.context_window: int | None = None
         self.terminal = False
         self._parts: list[str] = []
         self._stop_message_id: str | None = None
@@ -63,6 +67,7 @@ class NativeChat:
             if kind == "result":
                 self.terminal = event.get("subtype") == "success" and event.get("is_error") is False
                 self._parts = [self._text(event["result"])] if self.terminal else []
+                self.context_window = claude_result_context(event, self.model)
         elif self.backend == "gemini":
             if kind == "init":
                 return "working"

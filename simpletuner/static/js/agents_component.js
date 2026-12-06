@@ -128,6 +128,8 @@ window.agentsComponent = function() {
         setupStep: 0,
         setupBackend: 'codex',
         setupModel: '',
+        setupContextTokens: null,
+        contextWindowTokens: null,
         ollamaModels: [],
         loadingModels: false,
         modelError: '',
@@ -148,7 +150,7 @@ window.agentsComponent = function() {
         jobsMessage: '',
         config: {
             enabled: false, backend: 'codex', model: '', instruction_dirs: '',
-            binary: '', arguments: '', api_url: '', log_retention_jobs: 20,
+            binary: '', arguments: '', api_url: '', log_retention_jobs: 20, max_context_tokens: null,
         },
         backends: window.agentBackendLabels,
         install: {},
@@ -241,6 +243,8 @@ window.agentsComponent = function() {
             for (const key of Object.keys(this.config)) {
                 this.config[key] = data[key] ?? '';
             }
+            this.config.max_context_tokens = data.max_context_tokens ?? null;
+            this.contextWindowTokens = data.context_window_tokens ?? null;
             this.savedConfig = { ...this.config };
             this.backendReady = data.backend_ready === true;
             this.installed = data.installed;
@@ -275,8 +279,24 @@ window.agentsComponent = function() {
         },
 
         get setupReady() {
-            return this.installed[this.setupTool] && (this.setupBackend !== 'ollama' ||
+            return this.contextValid(this.setupContextTokens, this.setupBackend, this.setupModel) && this.installed[this.setupTool] && (this.setupBackend !== 'ollama' ||
                 (!this.loadingModels && this.ollamaModels.includes(this.setupModel)));
+        },
+
+        modelContextLimit(backend, model) {
+            return backend === this.savedConfig.backend && model === this.savedConfig.model ? this.contextWindowTokens : null;
+        },
+
+        contextValid(value, backend, model) {
+            if (value === null || value === '') return true;
+            const limit = this.modelContextLimit(backend, model);
+            return Number.isSafeInteger(value) && value > 0 && (!limit || value <= limit);
+        },
+
+        chooseSetupBackend(backend) {
+            this.notice = this.error = '';
+            this.setupModel = backend === this.savedConfig.backend ? this.savedConfig.model : '';
+            if (backend === 'ollama') this.loadOllamaModels();
         },
 
         async loadOllamaModels() {
@@ -286,7 +306,7 @@ window.agentsComponent = function() {
             this.ollamaModels = [];
             try {
                 this.ollamaModels = (await this.request('/ollama/models')).models;
-                if (!this.ollamaModels.includes(this.setupModel)) {
+                if (this.setupBackend === 'ollama' && !this.ollamaModels.includes(this.setupModel)) {
                     this.setupModel = this.ollamaModels.length === 1 ? this.ollamaModels[0] : '';
                 }
             } catch (error) {
@@ -339,7 +359,8 @@ window.agentsComponent = function() {
             if (!this.savedConfig.enabled && this.setupBackend === 'codex' && !this.installed.codex) {
                 this.setupBackend = Object.keys(this.installed).find(tool => this.installed[tool]) || 'codex';
             }
-            this.setupModel = this.savedConfig.backend === 'ollama' ? this.savedConfig.model : '';
+            this.setupModel = this.setupBackend === this.savedConfig.backend ? this.savedConfig.model : '';
+            this.setupContextTokens = this.savedConfig.max_context_tokens ?? null;
             this.goToSetupStep(1);
             if (this.setupBackend === 'ollama') this.loadOllamaModels();
         },
@@ -353,10 +374,11 @@ window.agentsComponent = function() {
         },
 
         async finishSetup() {
-            const model = this.setupBackend === 'ollama' ? this.setupModel :
-                (this.setupBackend === this.savedConfig.backend ? this.savedConfig.model : '');
             const wizardSetup = this.wizardSetup;
-            await this.saveConfig({ ...this.savedConfig, backend: this.setupBackend, model, enabled: true });
+            await this.saveConfig({
+                ...this.savedConfig, backend: this.setupBackend, model: this.setupModel,
+                max_context_tokens: this.setupContextTokens, enabled: true,
+            });
             if (!this.error && (!wizardSetup || this.backendReady)) {
                 this.setupStep = 0;
                 if (!wizardSetup) this.$nextTick(() => this.$refs.setupStart.focus());
@@ -365,9 +387,9 @@ window.agentsComponent = function() {
 
         switchSetupMode(advanced) {
             if (advanced && this.setupStep > 0) {
-                if (this.config.backend !== this.setupBackend) this.config.model = '';
                 this.config.backend = this.setupBackend;
-                if (this.setupBackend === 'ollama') this.config.model = this.setupModel;
+                this.config.model = this.setupModel;
+                this.config.max_context_tokens = this.setupContextTokens;
             }
             this.setupStep = 0;
             this.failureRule = null;
@@ -401,7 +423,7 @@ window.agentsComponent = function() {
 
         async saveConfig(settings = this.config) {
             await this.work('Saving agent settings…', async () => {
-                this.applyConfig(await this.request('/config', 'PUT', settings));
+                this.applyConfig(await this.request('/config', 'PUT', { ...settings, max_context_tokens: settings.max_context_tokens === '' ? null : settings.max_context_tokens }));
                 this.notice = 'Agent settings saved.';
             });
         },

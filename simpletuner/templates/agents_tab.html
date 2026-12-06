@@ -1,3 +1,18 @@
+{% macro context_setting(id, value, backend, model) %}
+<div class="my-3">
+    <label for="{{ id }}" class="form-label">Maximum input context (tokens)</label>
+    <input id="{{ id }}" class="form-control" type="number" min="1" step="1" placeholder="Automatic"
+           :max="modelContextLimit({{ backend }}, {{ model }})" x-model.number="{{ value }}" aria-describedby="{{ id }}-hint">
+    <div id="{{ id }}-hint" class="form-text">
+        Sets a token budget for the prompt SimpleTuner sends to the CLI. Leave blank for automatic sizing.
+        <span x-show="modelContextLimit({{ backend }}, {{ model }})"
+              x-text="'Reported model limit: ' + modelContextLimit({{ backend }}, {{ model }}) + ' tokens.'"></span>
+    </div>
+    <div class="text-danger small" x-show="!contextValid({{ value }}, {{ backend }}, {{ model }})">
+        Enter a positive whole number within the model limit.
+    </div>
+</div>
+{% endmacro %}
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-agents">
 <link rel="stylesheet" href="/static/css/notifications.css" id="css-agents">
 
@@ -56,7 +71,7 @@
                 <div x-show="setupStep === 0 && !failureRule">
                     <p x-show="!savedConfig.enabled">Agents are off. Connect a coding tool to get started.</p>
                     <div x-show="savedConfig.enabled">
-                        <p><strong x-text="backends[savedConfig.backend]"></strong> is enabled.
+                        <p><strong x-text="backends[savedConfig.backend]"></strong><span x-show="savedConfig.model" x-text="' (' + savedConfig.model + ')'"></span> is enabled.
                            <span x-text="automaticTemplates.length ? 'Automatic runs are enabled for ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'Runs start only when you request one.'"></span></p>
                         <div class="d-flex flex-wrap gap-2 justify-content-center mb-3">
                             <button type="button" class="btn btn-primary" :disabled="!backendReady" @click="prepareRun(templates.find(t => t.id === 'job-repair')?.id || '')">Run for a job</button>
@@ -97,7 +112,7 @@
                 </template>
                 <div x-show="setupStep === 1">
                     <label for="agent-setup-provider" class="form-label"><strong>1 of 2 · Choose your coding tool</strong></label>
-                    <select id="agent-setup-provider" x-ref="setupProvider" class="form-select" x-model="setupBackend" @change="notice = error = ''; if ($event.target.value === 'ollama') loadOllamaModels()">
+                    <select id="agent-setup-provider" x-ref="setupProvider" class="form-select" x-model="setupBackend" @change="chooseSetupBackend($event.target.value)">
                         <template x-for="[id, label] in Object.entries(backends)" :key="id">
                             <option :value="id" x-text="installed[id] ? label + ' · Installed' : label"></option>
                         </template>
@@ -124,6 +139,16 @@
                         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="loadingModels" @click="loadOllamaModels()">Refresh models</button>
                         <a class="ms-2" href="https://docs.ollama.com/quickstart" target="_blank" rel="noopener">Ollama setup guide</a>
                     </div>
+                    <div x-show="!['ollama', 'custom'].includes(setupBackend)" class="mt-3">
+                        <label for="agent-setup-model-id" class="form-label">Model (optional)</label>
+                        <input id="agent-setup-model-id" class="form-control" x-model.trim="setupModel" maxlength="256"
+                               aria-describedby="agent-setup-model-hint">
+                        <div id="agent-setup-model-hint" class="form-text">Enter a model ID accepted by the selected CLI, or leave blank for its default.</div>
+                    </div>
+                    <details x-show="setupBackend !== 'custom'" class="mt-3 text-start">
+                        <summary>Context settings</summary>
+                        {{ context_setting("agent-setup-context", "setupContextTokens", "setupBackend", "setupModel") }}
+                    </details>
                     <p x-show="setupBackend === 'custom'" class="mt-2">Open Advanced settings to enter the program and its arguments.</p>
                     <div class="hero-actions">
                         <button type="button" class="btn btn-primary" x-show="setupBackend !== 'custom'"
@@ -133,7 +158,7 @@
                 </div>
                 <div x-show="setupStep === 2">
                     <h3 class="h5" x-ref="setupReview" tabindex="-1">2 of 2 · Review and enable</h3>
-                    <p><strong x-text="backends[setupBackend]"></strong><span x-show="setupBackend === 'ollama'" x-text="' (' + setupModel + ')'"></span> will run as the SimpleTuner server user. It can read job logs and change files in the workspace.</p>
+                    <p><strong x-text="backends[setupBackend]"></strong><span x-show="setupModel" x-text="' (' + setupModel + ')'"></span> will run as the SimpleTuner server user. It can read job logs and change files in the workspace.</p>
                     <p x-text="automaticTemplates.length ? 'These templates will run automatically when their rules match: ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'You choose when to run the agent. You can turn on automatic repairs later.'"></p>
                     <div class="hero-actions">
                         <button type="button" class="btn btn-primary" data-agent-handoff-enable @click="finishSetup()" x-text="savedConfig.enabled ? 'Save tool' : 'Enable agents'"></button>
@@ -165,7 +190,8 @@
                         </div>
                         <div class="mb-3">
                             <label for="agents-backend" class="form-label">Agent CLI</label>
-                            <select id="agents-backend" class="form-select" x-model="config.backend">
+                            <select id="agents-backend" class="form-select" x-model="config.backend"
+                                    @change="config.model = $event.target.value === savedConfig.backend ? savedConfig.model : ''">
                                 <template x-for="[id, label] in Object.entries(backends)" :key="id">
                                     <option :value="id" x-text="label"></option>
                                 </template>
@@ -174,10 +200,13 @@
                             <div class="form-text" x-show="config.backend === 'ollama'">Requires Codex CLI and a local Ollama model. The model runs locally and Codex supplies the coding tools.</div>
                         </div>
                         <div class="mb-3">
-                            <label for="agents-model" class="form-label">Model (optional)</label>
-                            <input id="agents-model" class="form-control" x-model.trim="config.model">
-                            <div class="form-text">Leave blank to use the CLI's default model.</div>
+                            <label for="agents-model" class="form-label" x-text="config.backend === 'ollama' ? 'Ollama model' : 'Model (optional)'"></label>
+                            <input id="agents-model" class="form-control" x-model.trim="config.model" maxlength="256">
+                            <div class="form-text" x-text="config.backend === 'custom' ? 'Use {model} in the program arguments to pass this value.' :
+                                config.backend === 'ollama' ? 'Enter the name of a model available on your Ollama server.' :
+                                'Leave blank to use the CLI’s default model.'"></div>
                         </div>
+                        {{ context_setting("agents-context", "config.max_context_tokens", "config.backend", "config.model") }}
                         <div class="mb-3">
                             <label for="agents-instructions" class="form-label">Instruction directories</label>
                             <input id="agents-instructions" class="form-control" x-model.trim="config.instruction_dirs"
