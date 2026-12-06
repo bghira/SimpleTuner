@@ -6838,7 +6838,7 @@ function trainerComponent() {
 
                 <!-- Search Box -->
                 <div class="sidebar-search" x-data="searchComponent()"
-                     @agent-parameter-search.window="query = $event.detail.query; handleSearch(); if ($el.closest('.sidebar').getBoundingClientRect().right <= 1) sidebarOpen = true">
+                     @agent-parameter-search.window="query = $event.detail.query; handleSearch(); if (window.matchMedia('(max-width: 1024px)').matches) sidebarOpen = true">
                     <div class="search-input-wrapper">
                         <i class="fas fa-search search-icon"></i>
                         <input

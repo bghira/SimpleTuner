@@ -9743,6 +9743,12 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
     BROWSERS = ("chrome",)
     SERVER_MODE = ServerMode.UNIFIED
 
+    def _reset_browser_state(self, driver):
+        super()._reset_browser_state(driver)
+        # Web Storage belongs to the trainer origin, including the current chat and Easy Mode.
+        driver.get(f"{self.base_url}/health")
+        driver.execute_script("sessionStorage.clear(); localStorage.clear();")
+
     def _prepare_browser_state(self):
         from simpletuner.simpletuner_sdk.server.routes.webui_state import _CORE_STEP_DEFINITIONS, _OPTIONAL_STEPS
 
@@ -10012,6 +10018,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         count.send_keys("3")
         click_button("Save automatic repairs")
         status("Automatic repair settings saved.")
+        wait.until(lambda browser: browser.switch_to.active_element.text == "Manage automatic runs")
         driver.refresh()
         click_button("Manage automatic runs")
         self.assertTrue(field("agent-easy-auto-enable").is_selected())

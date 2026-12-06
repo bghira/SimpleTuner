@@ -283,6 +283,7 @@ window.agentsComponent = function() {
         },
 
         async saveFailureRule() {
+            const manageRuns = this.$refs.manageRuns;
             await this.work('Saving automatic repairs…', async () => {
                 const id = encodeURIComponent(this.repairTemplate.id);
                 const rule = { ...this.failureRule };
@@ -291,8 +292,8 @@ window.agentsComponent = function() {
                 this.templates = this.templates.map(template => template.id === updated.id ? updated : template);
                 this.failureRule = null;
                 this.notice = 'Automatic repair settings saved.';
-                this.$nextTick(() => this.$refs.manageRuns.focus());
             });
+            if (!this.failureRule) this.$nextTick(() => requestAnimationFrame(() => manageRuns.focus()));
         },
 
         get automaticTemplates() {
