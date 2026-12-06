@@ -36,6 +36,15 @@
 
 {% block body %}
 <script>
+function trainerTabFromLocation() {
+    const url = new URL(window.location.href);
+    if (url.hash === '#notifications' && agentSections.includes(url.searchParams.get('agents'))) {
+        url.hash = 'agents';
+        history.replaceState(history.state, '', url);
+    }
+    return url.hash.slice(1);
+}
+
 function trainerNextTick(callback) {
     if (window.Alpine && typeof window.Alpine.nextTick === 'function') {
         return window.Alpine.nextTick(callback);
@@ -684,7 +693,7 @@ function trainerComponent() {
             return `${filename}.backup-${timestamp}`;
         },
          // Tab management
-         activeTab: window.location.hash.slice(1) || localStorage.getItem('activeTab') || 'basic',
+         activeTab: trainerTabFromLocation() || localStorage.getItem('activeTab') || 'basic',
 
         switchTab(tabName, updateHash = true) {
             console.log('Alpine store switchTab called with:', tabName);
@@ -706,7 +715,10 @@ function trainerComponent() {
 
             // Update URL if needed
             if (updateHash && window.location.hash.slice(1) !== tabName) {
-                history.replaceState(null, '', '#' + tabName);
+                const url = new URL(window.location.href);
+                if (tabName !== 'agents') url.searchParams.delete('agents');
+                url.hash = tabName;
+                history.replaceState(history.state, '', url);
             }
 
             // Ensure tab button gets active class
@@ -6184,7 +6196,7 @@ function trainerComponent() {
 
          // Listen for browser back/forward navigation
          window.addEventListener('hashchange', () => {
-             const tab = window.location.hash.slice(1) || 'basic';
+             const tab = trainerTabFromLocation() || 'basic';
              if (tab !== $data.activeTab) {
                  $data.activateTab(tab, false);
              }
@@ -6951,6 +6963,17 @@ function trainerComponent() {
                         @click="switchTab('notifications'); closeSidebar()"
                         title="Configure notification channels and event routing">
                     <i class="fas fa-bell"></i> Notifications
+                </button>
+                <button type="button"
+                        class="tab-btn agents-btn"
+                        data-tab="agents"
+                        :class="{ 'active': activeTab === 'agents' }"
+                        hx-get="/web/trainer/tabs/agents"
+                        hx-target="#tab-content"
+                        hx-swap="innerHTML"
+                        @click="switchTab('agents'); closeSidebar()"
+                        title="Configure coding assistants and manage their runs">
+                    <i class="fas fa-robot"></i> Agents
                 </button>
                 <button type="button"
                         class="tab-btn quotas-btn"

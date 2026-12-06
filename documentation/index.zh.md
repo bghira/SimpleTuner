@@ -20,7 +20,7 @@
 
     [:octicons-arrow-right-24: Web 界面教程](webui/TUTORIAL.md)
 
-    [:octicons-arrow-right-24: 通知代理](webui/TUTORIAL.md#notification-agents)
+    [:octicons-arrow-right-24: 代理](webui/TUTORIAL.md#notification-agents)
 
 -   :material-chart-line:{ .lg .middle } __本地指标__
 

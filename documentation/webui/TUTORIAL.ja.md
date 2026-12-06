@@ -369,9 +369,9 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 **Training Events** ではワーカー別にログを絞り込み、検証後の画像をギャラリーで開けます。サーバー終了時は **Stop local jobs** が既定でオン、**Stop worker jobs** は任意です。**Stop local jobs** をオフにするとローカル学習を継続し、サーバーの再起動後に再接続できます。
 
-## 通知エージェント { #notification-agents }
+## エージェント { #notification-agents }
 
-サーバー管理者として **Notifications → Agents** を開きます。**Easy Mode** で **Set up an agent** を押し、コーディングツールを選んでサーバーが検出できることを確認します。SimpleTuner を実行するアカウントでツールにログインしてください。確認画面には自動実行されるテンプレートが表示されます。新規インストールでは **Enable agents** で手動実行のみが有効になります。**Run for a job** で最近のジョブを選択し、**Manage automatic runs** でトリガーを設定できます。**Advanced settings** を開くと、カスタムプログラムや指示ディレクトリを含むすべての設定を編集できます。ブラウザーは選択した表示モードを記憶します。
+サーバー管理者として **Administration → Agents** を開きます。**Easy Mode** で **Set up an agent** を押し、コーディングツールを選んでサーバーが検出できることを確認します。SimpleTuner を実行するアカウントでツールにログインしてください。確認画面には自動実行されるテンプレートが表示されます。新規インストールでは **Enable agents** で手動実行のみが有効になります。**Run for a job** で最近のジョブを選択し、**Manage automatic runs** でトリガーを設定できます。**Advanced settings** を開くと、カスタムプログラムや指示ディレクトリを含むすべての設定を編集できます。ブラウザーは選択した表示モードを記憶します。
 
 Ollama を使う場合は、サーバー上の利用可能なモデルを一覧から選びます。エージェントを有効にした後、**Manage automatic runs** で組み込みの修復ルールを有効にし、修復を開始するまでの失敗回数を指定します。独自のイベントやプロンプトは **Templates** で編集できます。
 

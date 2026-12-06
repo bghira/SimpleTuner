@@ -370,9 +370,9 @@ On the **Environment** page, you'll see the newly-configured training job, and b
 
 In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
 
-## Notification agents { #notification-agents }
+## Agents { #notification-agents }
 
-Open **Notifications → Agents** as a server administrator. In **Easy Mode**, select **Set up an agent**, choose a coding tool, and check that the server can find it. Sign in to the tool as the account running SimpleTuner. The review step shows which templates can start automatically. On a fresh installation, **Enable agents** allows manual runs only. Select **Run for a job** to choose a recent job or **Manage automatic runs** to configure a trigger. **Advanced settings** opens the full form, including custom programs and instruction directories. The browser remembers your choice of view.
+Open **Administration → Agents** as a server administrator. In **Easy Mode**, select **Set up an agent**, choose a coding tool, and check that the server can find it. Sign in to the tool as the account running SimpleTuner. The review step shows which templates can start automatically. On a fresh installation, **Enable agents** allows manual runs only. Select **Run for a job** to choose a recent job or **Manage automatic runs** to configure a trigger. **Advanced settings** opens the full form, including custom programs and instruction directories. The browser remembers your choice of view.
 
 For Ollama, choose an available model from the server list. After enabling agents, **Manage automatic runs** lets you turn on the built-in repair rule and choose how many failures trigger each repair. **Templates** contains custom events and prompts.
 

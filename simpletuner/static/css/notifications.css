@@ -366,20 +366,20 @@
     }
 }
 
-#notification-agents fieldset,
-#notification-agents .notifications-card,
-#notification-agents .list-group-item > div {
+#agents-tab-content fieldset,
+#agents-tab-content .notifications-card,
+#agents-tab-content .list-group-item > div {
     min-width: 0;
 }
 
-#notification-agents pre {
+#agents-tab-content pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-height: 24rem;
     overflow: auto;
 }
 
-#notification-agents .agents-easy-form {
+#agents-tab-content .agents-easy-form {
     max-width: 34rem;
     min-width: 0;
 }

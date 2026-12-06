@@ -20,7 +20,7 @@
 
     [:octicons-arrow-right-24: वेब UI ट्यूटोरियल](webui/TUTORIAL.md)
 
-    [:octicons-arrow-right-24: नोटिफ़िकेशन एजेंट](webui/TUTORIAL.md#notification-agents)
+    [:octicons-arrow-right-24: एजेंट](webui/TUTORIAL.md#notification-agents)
 
 -   :material-chart-line:{ .lg .middle } __स्थानीय मेट्रिक्स__
 

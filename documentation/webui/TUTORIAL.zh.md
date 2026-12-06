@@ -369,9 +369,9 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 在 **Training Events** 中，可按工作节点筛选日志或在图库中打开已完成的验证图像。关闭服务器时默认选中 **Stop local jobs**，可另选 **Stop worker jobs**。取消勾选 **Stop local jobs** 可让本地训练继续，并在服务器重启后重新连接。
 
-## 通知代理 { #notification-agents }
+## 代理 { #notification-agents }
 
-以服务器管理员身份打开 **Notifications → Agents**。在 **Easy Mode** 中选择 **Set up an agent**，选择编码工具并确认服务器能找到它。请用运行 SimpleTuner 的账户登录该工具。确认步骤会列出可以自动运行的模板。首次安装时，**Enable agents** 仅启用手动运行。使用 **Run for a job** 选择最近的任务，或使用 **Manage automatic runs** 配置触发条件。**Advanced settings** 打开完整表单，可指定自定义程序和指令目录。浏览器会记住你选择的视图。
+以服务器管理员身份打开 **Administration → Agents**。在 **Easy Mode** 中选择 **Set up an agent**，选择编码工具并确认服务器能找到它。请用运行 SimpleTuner 的账户登录该工具。确认步骤会列出可以自动运行的模板。首次安装时，**Enable agents** 仅启用手动运行。使用 **Run for a job** 选择最近的任务，或使用 **Manage automatic runs** 配置触发条件。**Advanced settings** 打开完整表单，可指定自定义程序和指令目录。浏览器会记住你选择的视图。
 
 使用 Ollama 时，请从服务器列表中选择可用模型。启用代理后，可在 **Manage automatic runs** 中开启内置修复规则，并选择每次触发修复所需的失败次数。在 **Templates** 中编辑自定义事件和提示词。
 

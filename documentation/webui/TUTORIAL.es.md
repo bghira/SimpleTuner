@@ -369,9 +369,9 @@ En la página **Environment**, verás el trabajo de entrenamiento recién config
 
 En **Training Events**, filtra los logs por worker o abre una imagen de validación terminada en la galería. Al apagar el servidor, **Stop local jobs** está marcado por defecto y **Stop worker jobs** es opcional. Desmarca **Stop local jobs** para que los entrenamientos locales continúen y el servidor vuelva a conectarse al reiniciar.
 
-## Agentes de notificaciones { #notification-agents }
+## Agentes { #notification-agents }
 
-Abre **Notifications → Agents** como administrador del servidor. En **Easy Mode**, pulsa **Set up an agent**, elige una herramienta y comprueba que el servidor la detecta. Inicia sesión en la herramienta con la cuenta que ejecuta SimpleTuner. El paso de revisión muestra qué plantillas pueden iniciarse automáticamente. En una instalación nueva, **Enable agents** solo habilita la ejecución manual. Usa **Run for a job** para elegir un trabajo reciente o **Manage automatic runs** para configurar un evento. **Advanced settings** abre el formulario completo, incluidos los programas personalizados y los directorios de instrucciones. El navegador recuerda la vista elegida.
+Abre **Administration → Agents** como administrador del servidor. En **Easy Mode**, pulsa **Set up an agent**, elige una herramienta y comprueba que el servidor la detecta. Inicia sesión en la herramienta con la cuenta que ejecuta SimpleTuner. El paso de revisión muestra qué plantillas pueden iniciarse automáticamente. En una instalación nueva, **Enable agents** solo habilita la ejecución manual. Usa **Run for a job** para elegir un trabajo reciente o **Manage automatic runs** para configurar un evento. **Advanced settings** abre el formulario completo, incluidos los programas personalizados y los directorios de instrucciones. El navegador recuerda la vista elegida.
 
 Para Ollama, elige uno de los modelos disponibles en la lista del servidor. Una vez habilitados los agentes, **Manage automatic runs** permite activar la regla de reparación incluida y elegir cuántos fallos deben ocurrir antes de cada reparación. Los eventos y las instrucciones personalizados se editan en **Templates**.
 

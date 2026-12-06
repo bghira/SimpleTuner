@@ -1,0 +1,327 @@
+const agentSections = ['configuration', 'templates', 'runs'];
+
+window.agentsComponent = function() {
+    const readSection = () => {
+        const section = new URLSearchParams(window.location.search).get('agents');
+        return agentSections.includes(section) ? section : 'configuration';
+    };
+    return {
+        agentSection: readSection(),
+        agentHref(section) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('agents', section);
+            url.hash = 'agents';
+            return url.href;
+        },
+        followAgentLink(event, section) {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            this.switchAgentSection(section);
+        },
+        switchAgentSection(section) {
+            if (section === this.agentSection) return;
+            window.history.pushState(window.history.state, '', this.agentHref(section));
+            this.agentSection = section;
+        },
+        readAgentLocation() {
+            this.agentSection = readSection();
+        },
+
+        ...window.HintMixin.createSingleHint({ useApi: false, storageKey: 'agents_easy_mode_dismissed' }),
+        setupStep: 0,
+        setupBackend: 'codex',
+        setupModel: '',
+        ollamaModels: [],
+        loadingModels: false,
+        modelError: '',
+        failureRule: null,
+        savedConfig: {},
+        installed: {},
+        setupGuides: {
+            codex: 'https://developers.openai.com/codex/cli/',
+            claude: 'https://code.claude.com/docs/en/quickstart',
+            gemini: 'https://geminicli.com/docs/get-started/installation/',
+            opencode: 'https://opencode.ai/docs/',
+        },
+        recentJobs: [],
+        jobsMessage: '',
+        config: {
+            enabled: false, backend: 'codex', model: '', instruction_dirs: '',
+            binary: '', arguments: '', api_url: '',
+        },
+        backends: {
+            codex: 'Codex', claude: 'Claude', gemini: 'Gemini',
+            opencode: 'OpenCode', ollama: 'Ollama (via Codex CLI)', custom: 'Custom CLI',
+        },
+        install: {},
+        events: [],
+        variables: [],
+        templates: [],
+        runs: [],
+        editor: null,
+        deletingTemplate: null,
+        selectedRun: null,
+        runForm: { template_id: '', job_id: '' },
+        pending: '',
+        loaded: false,
+        error: '',
+        notice: '',
+
+        async init() {
+            if (!await window.waitForAuthReady()) return;
+            if (!this.$store.cloudAuth.shouldShowAdminTab) {
+                this.error = 'Agent settings and runs are available to administrators only.';
+                return;
+            }
+            await this.loadHeroCTAState();
+            await this.loadAgents();
+            this.$watch('agentSection', section => {
+                if (section === 'runs') this.loadRecentJobs();
+            });
+            if (this.agentSection === 'runs') await this.loadRecentJobs();
+        },
+
+        async loadRecentJobs() {
+            try {
+                const response = await fetch('/api/cloud/jobs?limit=30&summary=true');
+                if (!response.ok) throw new Error();
+                this.recentJobs = (await response.json()).jobs;
+                this.jobsMessage = this.recentJobs.length ? '' : 'No recent jobs found. You can also enter a job ID.';
+            } catch {
+                this.recentJobs = [];
+                this.jobsMessage = 'Recent jobs could not be loaded. Enter a job ID to continue.';
+            }
+        },
+
+        async request(path, method = 'GET', body) {
+            const options = { method };
+            if (body !== undefined) {
+                options.headers = { 'Content-Type': 'application/json' };
+                options.body = JSON.stringify(body);
+            }
+            const response = await fetch('/api/agents' + path, options);
+            if (!response.ok) {
+                const details = (await response.json().catch(() => ({}))).detail;
+                const message = Array.isArray(details) ? details.map(item => item.msg).join(' · ') : details;
+                throw new Error(typeof message === 'string' ? message : `Request failed (${response.status}).`);
+            }
+            if (response.status !== 204) return response.json();
+        },
+
+        async work(message, action) {
+            if (this.pending) return;
+            this.pending = message;
+            this.error = '';
+            this.notice = '';
+            try {
+                await action();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.pending = '';
+            }
+        },
+
+        applyConfig(data) {
+            for (const key of Object.keys(this.config)) {
+                this.config[key] = data[key] ?? '';
+            }
+            this.savedConfig = { ...this.config };
+            this.installed = data.installed;
+            this.install = data.install;
+            this.events = data.events;
+            this.variables = data.variables;
+        },
+
+        get setupTool() {
+            return this.setupBackend === 'ollama' ? 'codex' : this.setupBackend;
+        },
+
+        get setupReady() {
+            return this.installed[this.setupTool] && (this.setupBackend !== 'ollama' ||
+                (!this.loadingModels && this.ollamaModels.includes(this.setupModel)));
+        },
+
+        async loadOllamaModels() {
+            if (this.loadingModels) return;
+            this.loadingModels = true;
+            this.modelError = '';
+            this.ollamaModels = [];
+            try {
+                this.ollamaModels = (await this.request('/ollama/models')).models;
+                if (!this.ollamaModels.includes(this.setupModel)) {
+                    this.setupModel = this.ollamaModels.length === 1 ? this.ollamaModels[0] : '';
+                }
+            } catch (error) {
+                this.modelError = error.message;
+            } finally {
+                this.loadingModels = false;
+            }
+        },
+
+        get repairTemplate() {
+            return this.templates.find(t => t.builtin && t.events.length === 1 && t.events[0] === 'job.failed');
+        },
+
+        manageAutomaticRuns() {
+            this.notice = this.error = '';
+            if (!this.repairTemplate) {
+                this.switchAgentSection('templates');
+                return;
+            }
+            this.failureRule = { enabled: this.repairTemplate.enabled, threshold: this.repairTemplate.threshold };
+            this.$nextTick(() => this.$refs.automaticSwitch.focus());
+        },
+
+        async saveFailureRule() {
+            await this.work('Saving automatic repairs…', async () => {
+                const id = encodeURIComponent(this.repairTemplate.id);
+                const rule = { ...this.failureRule };
+                if (!rule.enabled) rule.threshold = this.repairTemplate.threshold;
+                const updated = await this.request('/templates/' + id + '/failure-trigger', 'PATCH', rule);
+                this.templates = this.templates.map(template => template.id === updated.id ? updated : template);
+                this.failureRule = null;
+                this.notice = 'Automatic repair settings saved.';
+                this.$nextTick(() => this.$refs.manageRuns.focus());
+            });
+        },
+
+        get automaticTemplates() {
+            return this.templates.filter(template => template.enabled && template.events.length);
+        },
+
+        goToSetupStep(step) {
+            this.notice = this.error = '';
+            this.setupStep = step;
+            this.$nextTick(() => this.$refs[['setupStart', 'setupProvider', 'setupReview'][step]]?.focus());
+        },
+
+        startSetup() {
+            this.setupBackend = this.savedConfig.backend;
+            if (!this.savedConfig.enabled && this.setupBackend === 'codex' && !this.installed.codex) {
+                this.setupBackend = Object.keys(this.installed).find(tool => this.installed[tool]) || 'codex';
+            }
+            this.setupModel = this.savedConfig.backend === 'ollama' ? this.savedConfig.model : '';
+            this.goToSetupStep(1);
+            if (this.setupBackend === 'ollama') this.loadOllamaModels();
+        },
+
+        async checkSetupTools() {
+            await this.work('Checking installed tools…', async () => {
+                this.installed = (await this.request('/config')).installed;
+                if (this.installed[this.setupTool]) this.notice = 'Tool found on the server.';
+                else this.error = 'Tool is still missing.';
+            });
+        },
+
+        async finishSetup() {
+            const model = this.setupBackend === 'ollama' ? this.setupModel :
+                (this.setupBackend === this.savedConfig.backend ? this.savedConfig.model : '');
+            await this.saveConfig({ ...this.savedConfig, backend: this.setupBackend, model, enabled: true });
+            if (!this.error) {
+                this.setupStep = 0;
+                this.$nextTick(() => this.$refs.setupStart.focus());
+            }
+        },
+
+        switchSetupMode(advanced) {
+            if (advanced && this.setupStep > 0) {
+                if (this.config.backend !== this.setupBackend) this.config.model = '';
+                this.config.backend = this.setupBackend;
+                if (this.setupBackend === 'ollama') this.config.model = this.setupModel;
+            }
+            this.setupStep = 0;
+            this.failureRule = null;
+            this.error = this.notice = '';
+            if (advanced) {
+                this.dismissHeroCTA();
+                this.$nextTick(() => this.$refs.easySwitch.focus());
+            } else {
+                this.restoreHeroCTA();
+                this.$nextTick(() => this.$refs.setupStart.focus());
+            }
+        },
+
+        async loadAgents() {
+            await this.work('Loading agent settings…', async () => {
+                const [config, templates, runs] = await Promise.all([
+                    this.request('/config'), this.request('/templates'), this.request('/runs'),
+                ]);
+                this.applyConfig(config);
+                this.templates = templates.templates;
+                this.runs = runs.runs;
+                this.loaded = true;
+            });
+        },
+
+        async saveConfig(settings = this.config) {
+            await this.work('Saving agent settings…', async () => {
+                this.applyConfig(await this.request('/config', 'PUT', settings));
+                this.notice = 'Agent settings saved.';
+            });
+        },
+
+        editTemplate(template) {
+            this.deletingTemplate = null;
+            this.editor = template ? { ...template, events: [...template.events] } : {
+                name: '', prompt: '', enabled: false, events: [], threshold: 1,
+            };
+            this.error = '';
+            this.notice = '';
+            this.$nextTick(() => this.$refs.templateName.focus());
+        },
+
+        async saveTemplate() {
+            await this.work('Saving template…', async () => {
+                const { id, builtin, ...form } = this.editor;
+                await this.request(id ? `/templates/${encodeURIComponent(id)}` : '/templates', id ? 'PUT' : 'POST', form);
+                this.editor = null;
+                this.templates = (await this.request('/templates')).templates;
+                this.notice = 'Template saved.';
+            });
+        },
+
+        async deleteTemplate() {
+            await this.work('Deleting template…', async () => {
+                const { id } = this.deletingTemplate;
+                await this.request(`/templates/${encodeURIComponent(id)}`, 'DELETE');
+                this.deletingTemplate = null;
+                if (this.editor?.id === id) this.editor = null;
+                if (this.runForm.template_id === id) this.runForm.template_id = '';
+                this.templates = (await this.request('/templates')).templates;
+                this.notice = 'Template deleted.';
+            });
+        },
+
+        prepareRun(templateId, jobId = '') {
+            this.error = '';
+            this.notice = '';
+            this.runForm = { template_id: templateId, job_id: jobId };
+            this.switchAgentSection('runs');
+            this.$nextTick(() => this.$refs.runJob.focus());
+        },
+
+        async submitRun() {
+            await this.work('Submitting agent run…', async () => {
+                this.selectedRun = await this.request('/runs', 'POST', this.runForm);
+                this.runs = (await this.request('/runs')).runs;
+                this.notice = 'Agent run submitted.';
+            });
+        },
+
+        async openRun(id) {
+            await this.work('Loading run details…', async () => {
+                this.selectedRun = await this.request(`/runs/${encodeURIComponent(id)}`);
+            });
+        },
+
+        async refreshRuns() {
+            await this.work('Refreshing agent runs…', async () => {
+                this.runs = (await this.request('/runs')).runs;
+                if (this.selectedRun) {
+                    this.selectedRun = await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`);
+                }
+            });
+        },
+    };
+};

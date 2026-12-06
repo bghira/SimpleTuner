@@ -47,6 +47,7 @@ class TabType(str, Enum):
     AUDIT = "audit"
     METRICS = "metrics"
     NOTIFICATIONS = "notifications"
+    AGENTS = "agents"
     QUOTAS = "quotas"
     WORKERS = "workers"
 
@@ -222,6 +223,13 @@ class TabService:
                 description="Notification channels and event routing",
                 extra_context_handler=None,
             ),
+            TabType.AGENTS: TabConfig(
+                id="agents-panel",
+                title="Agents",
+                icon="fas fa-robot",
+                template="agents_tab.html",
+                description="Configure coding assistants and manage their runs",
+            ),
             TabType.QUOTAS: TabConfig(
                 id="quotas-panel",
                 title="Quotas",
@@ -268,7 +276,8 @@ class TabService:
 
         # These tabs follow the same access rules as admin tab
         if (
-            tab_type in (TabType.USERS, TabType.AUDIT, TabType.NOTIFICATIONS, TabType.QUOTAS, TabType.WORKERS)
+            tab_type
+            in (TabType.USERS, TabType.AUDIT, TabType.NOTIFICATIONS, TabType.AGENTS, TabType.QUOTAS, TabType.WORKERS)
             and not self._admin_tab_enabled()
         ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Tab '{tab_name}' not found")

@@ -6,21 +6,7 @@
 <div class="tab-fragment"
      id="notifications-tab-content"
      data-tab-name="notifications"
-     x-data="notificationsAgentsNavigation()"
-     @popstate.window="readAgentLocation()">
-
-    <nav class="nav nav-tabs flex-wrap mb-3" aria-label="Notifications">
-        <a class="nav-link" :class="{ active: !agentSection }" :aria-current="!agentSection ? 'page' : null"
-           :href="agentHref(null)" @click="followAgentLink($event, null)">Channels</a>
-        <a class="nav-link" x-show="$store.cloudAuth.shouldShowAdminTab" :class="{ active: agentSection }" :aria-current="agentSection ? 'page' : null"
-           :href="agentHref('configuration')" @click="followAgentLink($event, 'configuration')">Agents</a>
-    </nav>
-
-    <template x-if="agentSection">
-        {% include 'partials/notification_agents.html' %}
-    </template>
-
-    <div x-show="!agentSection" x-data="notificationsComponent()">
+     x-data="notificationsComponent()">
 
     <!-- Page Header -->
     <div class="notifications-header">
@@ -463,6 +449,5 @@
                 </div>
             </div>
         </div>
-    </div>
     </div>
 </div>

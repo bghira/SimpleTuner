@@ -1,4 +1,8 @@
-<section id="notification-agents" x-data="notificationAgents()" aria-labelledby="agents-title">
+<link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-agents">
+<link rel="stylesheet" href="/static/css/notifications.css" id="css-agents">
+
+<section id="agents-tab-content" class="tab-fragment" data-tab-name="agents"
+         x-data="agentsComponent()" @popstate.window="readAgentLocation()" aria-labelledby="agents-title">
     <div class="notifications-header mb-3">
         <h4 id="agents-title"><i class="fas fa-robot me-2" aria-hidden="true"></i>Agents</h4>
         <p class="text-muted mb-0">Manage how coding assistants respond to your training jobs.</p>

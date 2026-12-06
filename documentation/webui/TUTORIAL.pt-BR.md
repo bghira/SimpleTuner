@@ -368,9 +368,9 @@ Na pagina **Environment**, voce vera o job configurado e botoes para baixar ou d
 
 Em **Training Events**, filtre os logs por worker ou abra uma imagem de validação concluída na galeria. Ao desligar o servidor, **Stop local jobs** vem marcado e **Stop worker jobs** é opcional. Desmarque **Stop local jobs** para manter os treinos locais em execução e reconectá-los após reiniciar o servidor.
 
-## Agentes de notificações { #notification-agents }
+## Agentes { #notification-agents }
 
-Abra **Notifications → Agents** como administrador do servidor. No **Easy Mode**, selecione **Set up an agent**, escolha uma ferramenta e confira se o servidor a encontrou. Faça login na ferramenta com a conta que executa o SimpleTuner. A etapa de revisão mostra quais modelos de instruções podem iniciar automaticamente. Em uma instalação nova, **Enable agents** permite apenas execuções manuais. Use **Run for a job** para escolher um trabalho recente ou **Manage automatic runs** para configurar um evento. **Advanced settings** abre o formulário completo, incluindo programas personalizados e diretórios de instruções. O navegador lembra a visualização escolhida.
+Abra **Administration → Agents** como administrador do servidor. No **Easy Mode**, selecione **Set up an agent**, escolha uma ferramenta e confira se o servidor a encontrou. Faça login na ferramenta com a conta que executa o SimpleTuner. A etapa de revisão mostra quais modelos de instruções podem iniciar automaticamente. Em uma instalação nova, **Enable agents** permite apenas execuções manuais. Use **Run for a job** para escolher um trabalho recente ou **Manage automatic runs** para configurar um evento. **Advanced settings** abre o formulário completo, incluindo programas personalizados e diretórios de instruções. O navegador lembra a visualização escolhida.
 
 Para usar o Ollama, escolha um modelo disponível na lista do servidor. Depois de habilitar os agentes, use **Manage automatic runs** para ativar a regra de reparo incluída e escolher quantas falhas acionam cada reparo. Edite os eventos e as instruções personalizados em **Templates**.
 

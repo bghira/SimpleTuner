@@ -9834,7 +9834,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
     def _exercise_agents(self, driver):
         wait = WebDriverWait(driver, 15)
-        root = "#notification-agents"
+        root = "#agents-tab-content"
 
         def field(field_id):
             return wait.until(EC.visibility_of_element_located((By.ID, field_id)))
@@ -9844,7 +9844,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             element.click()
 
         def click_button(text):
-            locator = (By.XPATH, f"//*[@id='notification-agents']//button[normalize-space()='{text}']")
+            locator = (By.XPATH, f"//*[@id='agents-tab-content']//button[normalize-space()='{text}']")
             wait.until(lambda d: any(button.is_displayed() and button.is_enabled() for button in d.find_elements(*locator)))
             button = next(
                 button for button in driver.find_elements(*locator) if button.is_displayed() and button.is_enabled()
@@ -9854,9 +9854,30 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         def status(message):
             wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .alert-success"), message))
 
-        driver.get(f"{self.base_url}/web/trainer?agents=configuration#notifications")
+        driver.get(f"{self.base_url}/web/trainer?agents=templates#notifications")
+        wait.until(EC.url_contains("agents=templates#agents"))
+        wait.until(
+            EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
+        )
+        click_element(driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='notifications']"))
+        wait.until(EC.visibility_of_element_located((By.ID, "notifications-tab-content")))
+        self.assertFalse(driver.find_elements(By.ID, "agents-tab-content"))
+        self.assertNotIn("agents=", driver.current_url)
+        click_element(driver.find_element(By.CSS_SELECTOR, ".sidebar [data-tab='agents']"))
+        wait.until(EC.url_contains("#agents"))
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".sidebar [data-tab='agents'].active")))
         wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        self.assertFalse(driver.find_elements(By.ID, "notifications-tab-content"))
         self.assertNotIn("Instruction directories", driver.find_element(By.CSS_SELECTOR, root).text)
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']"))
+        wait.until(EC.url_contains("agents=templates#agents"))
+        driver.back()
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} .hero-cta")))
+        driver.forward()
+        wait.until(
+            EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Prompt templates']"))
+        )
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
         click_button("Set up an agent")
         driver.execute_cdp_cmd(
             "Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1, "mobile": False}
@@ -9866,21 +9887,21 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertTrue(
             driver.execute_script(
                 """
-            const hero = document.querySelector('#notification-agents .hero-cta');
+            const hero = document.querySelector('#agents-tab-content .hero-cta');
             return hero.scrollWidth <= hero.clientWidth + 1 && hero.getBoundingClientRect().right <= innerWidth + 1;
         """
             )
         )
         picker.select_by_value("claude")
         self.assertFalse(
-            driver.find_element(By.XPATH, "//*[@id='notification-agents']//button[text()='Continue']").is_enabled()
+            driver.find_element(By.XPATH, "//*[@id='agents-tab-content']//button[text()='Continue']").is_enabled()
         )
         click_button("Check again")
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} [role=alert]"), "Tool is still missing."))
         picker.select_by_value("ollama")
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, root), "Start Ollama."))
         self.assertFalse(
-            driver.find_element(By.XPATH, "//*[@id='notification-agents']//button[text()='Continue']").is_enabled()
+            driver.find_element(By.XPATH, "//*[@id='agents-tab-content']//button[text()='Continue']").is_enabled()
         )
         driver.execute_script("sessionStorage.ollamaModels = '[]'")
         click_button("Refresh models")
@@ -9949,9 +9970,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         status("Agent settings saved.")
 
         template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
-        self.assertEqual(
-            template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#notifications"
-        )
+        self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")
         click_element(template_link)
         wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, f"{root} .list-group"), "Triggers off"))
         click_button("New template")
@@ -9967,7 +9986,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         driver.refresh()
         row = wait.until(
             EC.visibility_of_element_located(
-                (By.XPATH, "//*[@id='notification-agents']//li[.//strong[text()='Investigation']]")
+                (By.XPATH, "//*[@id='agents-tab-content']//li[.//strong[text()='Investigation']]")
             )
         )
         self.assertIn("Triggers on", row.text)
@@ -10025,9 +10044,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
 
         template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
-        self.assertEqual(
-            template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#notifications"
-        )
+        self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")
         click_element(template_link)
         click_button("Delete")
         click_button("Confirm delete")
@@ -10079,19 +10096,19 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             def button(name):
                 return wait.until(
                     EC.element_to_be_clickable(
-                        (By.XPATH, f"//*[@id='notification-agents']//button[normalize-space()='{name}']")
+                        (By.XPATH, f"//*[@id='agents-tab-content']//button[normalize-space()='{name}']")
                     )
                 )
 
             def open_section(section):
-                click(driver.find_element(By.CSS_SELECTOR, f"#notification-agents nav a[href*='agents={section}']"))
+                click(driver.find_element(By.CSS_SELECTOR, f"#agents-tab-content nav a[href*='agents={section}']"))
 
             def notice(message):
                 wait.until(
-                    EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#notification-agents .alert-success"), message)
+                    EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#agents-tab-content .alert-success"), message)
                 )
 
-            driver.get(f"{self.base_url}/web/trainer?agents=configuration#notifications")
+            driver.get(f"{self.base_url}/web/trainer#agents")
             click(button("Advanced settings"))
             enabled = field("agents-enabled")
             response = requests.get(config_url, timeout=10)
@@ -10134,7 +10151,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             notice("Agent run submitted.")
 
             def completed(browser):
-                pre = browser.find_elements(By.CSS_SELECTOR, "#notification-agents pre")
+                pre = browser.find_elements(By.CSS_SELECTOR, "#agents-tab-content pre")
                 if pre and f"Fixture CLI confirmed job {job_id}" in pre[0].text:
                     return True
                 click(button("Refresh"))
@@ -10142,7 +10159,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
             wait.until(completed)
             self.assertIn(
-                f"Fixture CLI confirmed job {job_id}", driver.find_element(By.CSS_SELECTOR, "#notification-agents pre").text
+                f"Fixture CLI confirmed job {job_id}", driver.find_element(By.CSS_SELECTOR, "#agents-tab-content pre").text
             )
 
         self.for_each_browser("live_notification_agents", scenario)
