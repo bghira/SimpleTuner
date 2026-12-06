@@ -10067,6 +10067,108 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         click_button("Confirm delete")
         status("Template deleted.")
 
+    def test_unread_warning_waits_until_failed_run_details_open(self):
+        self._prepare_browser_state()
+
+        def scenario(driver, _):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    localStorage.setItem('eventDockCollapsed', 'true');
+                    const fetchOriginal = window.fetch.bind(window);
+                    const run = {
+                        id: 'run-failed', job_id: 'job-failed', template_name: 'Repair training',
+                        status: 'failed', attempt: 2, created_at: '2026-01-01T00:00:00Z',
+                        failure_version: '0123456789abcdef0123456789abcdef',
+                        outcome: {status: 'blocked', summary: 'The repair needs operator input'},
+                    };
+                    window.fetch = async (input, options = {}) => {
+                        const path = new URL(input.url || input, location.href).pathname;
+                        if (path === '/api/agents/config') return Response.json({
+                            enabled: true, backend: 'custom', install: {}, installed: {}, events: [], variables: [],
+                        });
+                        if (path === '/api/agents/templates') return Response.json({templates: []});
+                        const acknowledged_at = sessionStorage.agentsAcknowledgement ? 1 : null;
+                        if (path === '/api/agents/runs') return Response.json({
+                            runs: [run],
+                            unread_failure: acknowledged_at ? null : {
+                                id: run.id, version: run.failure_version, summary: run.outcome.summary,
+                            },
+                        });
+                        if (path === '/api/agents/runs/' + run.id) {
+                            if (!sessionStorage.agentsOpenAllowed) {
+                                return Response.json({detail: 'Details unavailable'}, {status: 503});
+                            }
+                            return Response.json({...run, acknowledged_at});
+                        }
+                        if (path === '/api/agents/runs/' + run.id + '/acknowledge') {
+                            const details = document.querySelector('#agents-selected-run');
+                            if (!details?.getClientRects().length ||
+                                JSON.parse(options.body).version !== run.failure_version) {
+                                return Response.json({detail: 'Wrong details or failure version'}, {status: 409});
+                            }
+                            sessionStorage.agentsAcknowledgement = options.body;
+                            return new Response(null, {status: 204});
+                        }
+                        return fetchOriginal(input, options);
+                    };
+                """
+                },
+            )
+            wait = WebDriverWait(driver, 20)
+            warning = (By.ID, "agents-unread-failure")
+            badge = (By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=runs'] .agents-runs-warning")
+
+            def click(button):
+                element = wait.until(
+                    EC.element_to_be_clickable(
+                        (By.XPATH, f"//*[@id='agents-tab-content']//button[normalize-space()='{button}']")
+                    )
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            try:
+                driver.get(f"{self.base_url}/web/trainer?agents=runs#agents")
+                self.assertIn("The repair needs operator input", wait.until(EC.visibility_of_element_located(warning)).text)
+                self.assertTrue(driver.find_element(*badge).is_displayed())
+                driver.find_element(By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=configuration']").click()
+                wait.until(EC.invisibility_of_element_located(warning))
+                self.assertTrue(driver.find_element(*badge).is_displayed())
+                driver.find_element(By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=runs']").click()
+                wait.until(EC.visibility_of_element_located(warning))
+                click("Refresh")
+                wait.until(EC.visibility_of_element_located(warning))
+                self.assertIsNone(driver.execute_script("return sessionStorage.getItem('agentsAcknowledgement')"))
+                click("View failed run")
+                wait.until(
+                    EC.text_to_be_present_in_element(
+                        (By.CSS_SELECTOR, "#agents-tab-content .alert-danger"), "Details unavailable"
+                    )
+                )
+                self.assertTrue(driver.find_element(*warning).is_displayed())
+                self.assertIsNone(driver.execute_script("return sessionStorage.getItem('agentsAcknowledgement')"))
+
+                driver.execute_script("sessionStorage.agentsOpenAllowed = 'true'")
+                click("View failed run")
+                wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
+                wait.until(EC.invisibility_of_element_located(warning))
+                self.assertFalse(driver.find_element(*badge).is_displayed())
+                self.assertEqual(
+                    json.loads(driver.execute_script("return sessionStorage.agentsAcknowledgement")),
+                    {"version": "0123456789abcdef0123456789abcdef"},
+                )
+                driver.refresh()
+                wait.until(
+                    EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Run history']"))
+                )
+                self.assertFalse(driver.find_element(*warning).is_displayed())
+            finally:
+                driver.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", script)
+
+        self.for_each_browser("notification_agents_warning", scenario)
+
     def test_live_backend_runs_fixture_cli(self):
         """Verify the browser, HTTP API, durable job store and CLI runner together."""
         import asyncio
@@ -10144,7 +10246,16 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             field("agents-binary").send_keys(sys.executable)
             arguments = field("agents-arguments")
             arguments.clear()
-            arguments.send_keys("-c 'import sys; print(sys.argv[1].splitlines()[0])' {template}")
+            agent = self.state_dir / "fixture_agent.py"
+            agent.write_text(
+                "import json,sys\n"
+                "prompt = sys.argv[1]\n"
+                "context = json.loads(prompt.split('SimpleTuner runtime context (data):\\n')[1].splitlines()[0])\n"
+                "print(prompt.splitlines()[0])\n"
+                "print(json.dumps(dict(version=1,run_id=context['run_id'],status='success',summary='Fixture',"
+                "original_failure_passed=None,last_context=None,pull_request=None,commit=None)))\n"
+            )
+            arguments.send_keys(f'"{agent}" {{template}}')
             click(button("Save settings"))
             notice("Agent settings saved.")
 

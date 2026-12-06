@@ -95,6 +95,12 @@ while time.monotonic() < deadline and not (root / "abort").exists():
             else:
                 raise AssertionError("Unrelated retry unexpectedly allowed")
             print(f"Retried original as {first['job_id']} from PID {os.getpid()}", flush=True)
+            print(json.dumps(dict(
+                version=1, run_id=args[args.index("--idempotency-key") + 1], status="blocked",
+                summary="Replay is queued on an offline worker.", original_failure_passed=False,
+                last_context="The replay survived the server restart. Check the worker next.",
+                pull_request=None, commit=revision,
+            )), flush=True)
             break
     time.sleep(0.1)
 else:
@@ -246,9 +252,11 @@ class AgentRestartReplayTests(unittest.TestCase):
             record = self.agents.run(run["id"])
             return record if record["status"] in {"completed", "failed"} else None
 
-        completed = self.run_until(result, "The original agent did not finish replay after restart", server=second_process)
-        self.assertEqual(completed["status"], "completed", completed["output"])
-        self.assertIn(f"from PID {original_pid}", completed["output"])
+        finished = self.run_until(result, "The original agent did not finish replay after restart", server=second_process)
+        self.assertEqual(finished["status"], "failed", finished["output"])
+        self.assertEqual(finished["outcome"]["status"], "blocked")
+        self.assertFalse(finished["outcome"]["original_failure_passed"])
+        self.assertIn(f"from PID {original_pid}", finished["output"])
         with jobs.transaction() as db:
             children = db.execute(
                 "SELECT status,user_id,metadata,error_message FROM jobs WHERE json_extract(metadata,'$.parent_job_id')='original'"

@@ -183,13 +183,14 @@ and leave further repair attempts to the operator.""",
 )
 
 
-def build_invocation(cfg, prompt, workspace):
+def build_invocation(cfg, prompt, workspace, *, outcomes=False):
     dirs = [str(d) for d in cfg.directories()]
     model = ["--model", cfg.model] if cfg.model else []
     if cfg.backend in ("codex", "ollama"):
         argv = [
             "codex",
             "exec",
+            *(["--json"] if outcomes else []),
             "--sandbox",
             "workspace-write",
             "-c",
@@ -203,11 +204,14 @@ def build_invocation(cfg, prompt, workspace):
         return [*argv, *model, "-"], prompt
     if cfg.backend == "claude":
         extra = ["--add-dir", *dirs] if dirs else []
-        return ["claude", "--print", "--permission-mode", "acceptEdits", *model, *extra], prompt
+        stream = ["--output-format", "stream-json", "--verbose"] if outcomes else []
+        return ["claude", "--print", *stream, "--permission-mode", "acceptEdits", *model, *extra], prompt
     if cfg.backend == "gemini":
         extra = [value for d in dirs for value in ("--include-directories", d)]
-        return ["gemini", "--approval-mode", "auto_edit", *model, *extra, "--prompt", prompt], None
+        stream = ["--output-format", "stream-json"] if outcomes else []
+        return ["gemini", *stream, "--approval-mode", "auto_edit", *model, *extra, "--prompt", prompt], None
     if cfg.backend == "opencode":
-        return ["opencode", "run", "--standalone", *model, "--", prompt], None
+        stream = ["--format", "json"] if outcomes else []
+        return ["opencode", "run", "--standalone", *stream, *model, "--", prompt], None
     args = {"template": prompt, "workspace": workspace, "model": cfg.model}
     return [cfg.binary, *(render(arg, args) for arg in shlex.split(cfg.arguments))], None

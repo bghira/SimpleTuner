@@ -12,7 +12,12 @@
         <template x-for="[section, label] in Object.entries({configuration: 'Configuration', templates: 'Templates', runs: 'Runs'})" :key="section">
             <a class="nav-link" :class="{ active: agentSection === section }"
                :aria-current="agentSection === section ? 'page' : null"
-               :href="agentHref(section)" @click="followAgentLink($event, section)" x-text="label"></a>
+               :href="agentHref(section)" @click="followAgentLink($event, section)">
+                <span x-text="label"></span>
+                <span x-show="section === 'runs' && unreadFailure" class="agents-runs-warning ms-1 text-warning">
+                    <span aria-hidden="true">⚠</span><span class="visually-hidden">Unread agent failure</span>
+                </span>
+            </a>
         </template>
     </nav>
 
@@ -299,6 +304,16 @@
         </div>
 
         <div x-show="agentSection === 'runs'" class="row g-3">
+            <div class="col-12" x-show="unreadFailure">
+                <div id="agents-unread-failure" class="alert alert-warning d-flex flex-wrap gap-2 align-items-center mb-0">
+                    <div role="status">
+                        <strong>Unread agent failure.</strong>
+                        <span x-text="unreadFailure?.summary"></span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-warning" :disabled="!!pending"
+                            @click="openRun(unreadFailure.id)">View failed run</button>
+                </div>
+            </div>
             <div class="col-lg-5">
                 <form class="notifications-card" @submit.prevent="submitRun()">
                     <div class="notifications-card-header"><h5 class="mb-0">Run an agent</h5></div>
@@ -369,7 +384,7 @@
                             </template>
                         </ul>
                         <template x-if="selectedRun">
-                            <section class="border rounded p-3 text-break" aria-labelledby="agents-selected-run">
+                            <section class="border rounded p-3 text-break" aria-labelledby="agents-selected-run" x-ref="runDetails">
                                 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
                                     <h6 id="agents-selected-run" class="mb-0" x-text="selectedRun.template_name"></h6>
                                     <button type="button" class="btn btn-sm btn-outline-primary"
@@ -377,7 +392,18 @@
                                             @click="prepareRun(selectedRun.template_id, selectedRun)" :disabled="!!pending">Use for another run</button>
                                 </div>
                                 <dl>
-                                    <dt>Outcome</dt><dd class="text-capitalize" x-text="selectedRun.status"></dd>
+                                    <dt>Outcome</dt><dd class="text-capitalize" x-text="selectedRun.outcome?.status || selectedRun.status"></dd>
+                                    <dt x-show="selectedRun.outcome">Summary</dt>
+                                    <dd x-show="selectedRun.outcome" x-text="selectedRun.outcome?.summary"></dd>
+                                    <dt x-show="selectedRun.attempt">Agent attempt</dt>
+                                    <dd x-show="selectedRun.attempt" x-text="selectedRun.attempt"></dd>
+                                    <dt x-show="selectedRun.outcome?.original_failure_passed != null">Passed the original failure</dt>
+                                    <dd x-show="selectedRun.outcome?.original_failure_passed != null"
+                                        x-text="selectedRun.outcome?.original_failure_passed ? 'Yes' : 'Not verified'"></dd>
+                                    <dt x-show="selectedRun.outcome?.pull_request">Pull request</dt>
+                                    <dd x-show="selectedRun.outcome?.pull_request"><code x-text="selectedRun.outcome?.pull_request"></code></dd>
+                                    <dt x-show="selectedRun.outcome?.commit">Commit</dt>
+                                    <dd x-show="selectedRun.outcome?.commit"><code x-text="selectedRun.outcome?.commit"></code></dd>
                                     <dt>Run ID</dt><dd x-text="selectedRun.id"></dd>
                                     <dt>Training job ID</dt><dd x-text="selectedRun.job_id"></dd>
                                     <dt x-show="selectedRun.retry_job_id">Verification job ID</dt>

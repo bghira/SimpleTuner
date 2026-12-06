@@ -15,8 +15,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .outcomes import OUTCOME_INSTRUCTIONS, FinalResponse, Outcome
 from .store import AgentStore
-from .templates import AgentConfig, build_invocation, install_info, render
+from .templates import REPAIR, AgentConfig, build_invocation, install_info, render
 
 MODULE = "simpletuner.simpletuner_sdk.server.services.agents.runner"
 TOKEN_PREFIX = "stag_"
@@ -124,8 +125,7 @@ async def execute(store, run_id, origin):
     buffer = bytearray()
     env = {}
 
-    def output():
-        msg = buffer.decode(errors="replace")
+    def redact(msg):
         for key, value in env.items():
             if value and any(k in key for k in ("TOKEN", "API_KEY", "AGENT_CREDENTIAL")):
                 msg = msg.replace(value, "[redacted]")
@@ -134,7 +134,10 @@ async def execute(store, run_id, origin):
                     if msg.endswith(value[:size]):
                         msg = msg[:-size] + "[redacted]"
                         break
-        return msg[-MAX_OUTPUT:]
+        return msg
+
+    def output():
+        return redact(buffer.decode(errors="replace"))[-MAX_OUTPUT:]
 
     try:
         cfg = AgentConfig(**store.config())
@@ -150,7 +153,8 @@ async def execute(store, run_id, origin):
         ]
         api_url = (cfg.api_url or origin).rstrip("/")
         context = dict(
-            **store.job_context(record["job_id"]),
+            **store.job_context(record["job_id"], record["attempt"]),
+            attempt=record["attempt"],
             job_id=record["job_id"],
             event=record["event"],
             run_id=run_id,
@@ -163,14 +167,17 @@ async def execute(store, run_id, origin):
             instruction_files=files,
         )
         # JSON context keeps substituted values distinct from operator-authored instructions.
-        prompt = render(json.loads(record["template"])["prompt"], context)
+        template_prompt = json.loads(record["template"])["prompt"]
+        prompt = render(template_prompt, context)
         prompt += "\n\nSimpleTuner runtime context (data):\n" + json.dumps(context, ensure_ascii=False)
         prompt += (
             "\nUse the configured server origin only for API credentials. Read the listed instruction files. "
             "Keep private details out of published changes. CLI tools can use SIMPLETUNER_AGENT_CREDENTIAL "
             "for the X-API-Key header when the tool environment filters SIMPLETUNER_API_KEY."
         )
-        argv, stdin = build_invocation(cfg, prompt, workspace)
+        prompt += OUTCOME_INSTRUCTIONS
+        final_response = FinalResponse(cfg.backend)
+        argv, stdin = build_invocation(cfg, prompt, workspace, outcomes=True)
         env = run_environment(api_url, token, cfg.backend)
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -178,7 +185,7 @@ async def execute(store, run_id, origin):
             env=env,
             stdin=asyncio.subprocess.PIPE if stdin else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+            stderr=asyncio.subprocess.PIPE,
             start_new_session=os.name == "posix",
         )
 
@@ -192,15 +199,18 @@ async def execute(store, run_id, origin):
                 finally:
                     proc.stdin.close()
 
-        async def read_output():
-            while chunk := await proc.stdout.read(8192):
+        async def read_output(stream, *, stdout=False):
+            while chunk := await stream.read(8192):
+                if stdout:
+                    final_response.feed(chunk)
                 buffer.extend(chunk)
                 del buffer[: max(0, len(buffer) - MAX_OUTPUT * 2)]
 
         async def capture():
             async with asyncio.TaskGroup() as group:
                 group.create_task(write_prompt())
-                group.create_task(read_output())
+                group.create_task(read_output(proc.stdout, stdout=True))
+                group.create_task(read_output(proc.stderr))
             return await proc.wait()
 
         task = asyncio.create_task(capture())
@@ -215,17 +225,36 @@ async def execute(store, run_id, origin):
                 if not store.progress(run_id, output()):
                     raise RuntimeError("Agent run lease expired")
             code = task.result()
-            if code:
+            outcome = final_response.outcome(run_id, redact)
+            if code and (outcome is None or outcome.status == "success"):
                 raise RuntimeError(f"External CLI exited with status {code}")
-            store.progress(run_id, output(), "completed")
-            succeeded = True
+            if outcome is None:
+                raise ValueError("External CLI did not return a valid final SimpleTuner outcome")
+            if template_prompt == REPAIR.prompt and outcome.status == "success" and not outcome.original_failure_passed:
+                raise ValueError("The repair outcome did not verify progress past the original failure")
+            succeeded = bool(
+                store.progress(
+                    run_id,
+                    output() + (f"\nExternal CLI exited with status {code}" if code else ""),
+                    "completed" if outcome.status == "success" else "failed",
+                    outcome=outcome,
+                )
+            )
         finally:
             if not task.done():
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
     except Exception as exc:
-        store.progress(run_id, (output() + "\n" + str(exc)).strip(), "failed")
+        if isinstance(exc, TimeoutError):
+            summary = "Agent exceeded the execution limit."
+        elif isinstance(exc, (OSError, ValueError, RuntimeError)):
+            summary = "Agent could not complete with a verified outcome. See output."
+        else:
+            summary = "Agent runner encountered an unexpected error. See output."
+        store.progress(
+            run_id, redact(output() + "\n" + str(exc)).strip(), "failed", outcome=Outcome.runner_failure(run_id, summary)
+        )
     finally:
         if proc and not succeeded:
             with contextlib.suppress(ProcessLookupError):
@@ -236,9 +265,10 @@ async def execute(store, run_id, origin):
             try:
                 # A helper detached by the CLI may retain the output pipe after its parent exits.
                 async with asyncio.timeout(5):
-                    while await proc.stdout.read(8192):
-                        pass
-                    await proc.wait()
+                    async with asyncio.TaskGroup() as group:
+                        group.create_task(read_output(proc.stdout))
+                        group.create_task(read_output(proc.stderr))
+                        group.create_task(proc.wait())
             except TimeoutError:
                 logging.getLogger(__name__).warning("CLI output pipe did not close after stopping agent run %s", run_id)
 

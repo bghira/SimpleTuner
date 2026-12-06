@@ -60,6 +60,7 @@ window.agentsComponent = function() {
         variables: [],
         templates: [],
         runs: [],
+        unreadFailure: null,
         editor: null,
         deletingTemplate: null,
         selectedRun: null,
@@ -270,7 +271,7 @@ window.agentsComponent = function() {
                 ]);
                 this.applyConfig(config);
                 this.templates = templates.templates;
-                this.runs = runs.runs;
+                this.applyRuns(runs);
                 this.loaded = true;
             });
         },
@@ -326,20 +327,33 @@ window.agentsComponent = function() {
         async submitRun() {
             await this.work('Submitting agent run…', async () => {
                 this.selectedRun = await this.request('/runs', 'POST', this.runForm);
-                this.runs = (await this.request('/runs')).runs;
+                this.applyRuns(await this.request('/runs'));
                 this.notice = 'Agent run submitted.';
             });
         },
 
+        applyRuns(data) {
+            this.runs = data.runs;
+            this.unreadFailure = data.unread_failure ?? null;
+        },
+
         async openRun(id) {
             await this.work('Loading run details…', async () => {
-                this.selectedRun = await this.request(`/runs/${encodeURIComponent(id)}`);
+                const path = `/runs/${encodeURIComponent(id)}`;
+                const run = await this.request(path);
+                this.selectedRun = run;
+                await this.$nextTick();
+                if (this.agentSection !== 'runs' || !this.$refs.runDetails?.getClientRects().length) return;
+                if (run.failure_version && !run.acknowledged_at) {
+                    await this.request(path + '/acknowledge', 'POST', { version: run.failure_version });
+                }
+                this.applyRuns(await this.request('/runs'));
             });
         },
 
         async refreshRuns() {
             await this.work('Refreshing agent runs…', async () => {
-                this.runs = (await this.request('/runs')).runs;
+                this.applyRuns(await this.request('/runs'));
                 if (this.selectedRun) {
                     this.selectedRun = await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`);
                 }

@@ -8,9 +8,12 @@ import time
 from uuid import uuid4
 
 from ..cloud.storage.base import BaseSQLiteStore
+from .outcomes import Outcome
 from .templates import REPAIR, AgentConfig, AgentTemplate, FailureTrigger
 
-RUN_SUMMARY = "id,template_id,json_extract(template,'$.name') AS template_name,job_id,event,status,created_at"
+RUN_SUMMARY = (
+    "id,template_id,json_extract(template,'$.name') AS template_name,job_id,event,status,created_at,attempt,failure_version"
+)
 STATUS_EVENTS = {
     "pending": "job.queued",
     "queued": "job.queued",
@@ -42,6 +45,29 @@ class AgentStore(BaseSQLiteStore):
                 CREATE INDEX IF NOT EXISTS agent_run_status ON agent_runs(status,created_at);
             """
             )
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_runs)")}
+            for name, kind in (
+                ("attempt", "INTEGER"),
+                ("outcome", "TEXT"),
+                ("failure_version", "TEXT"),
+                ("acknowledged_at", "REAL"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE agent_runs ADD COLUMN {name} {kind}")
+            db.execute("CREATE INDEX IF NOT EXISTS agent_run_job_attempt ON agent_runs(job_id,attempt)")
+            db.execute(
+                """CREATE INDEX IF NOT EXISTS agent_run_unread ON agent_runs(touched)
+                          WHERE failure_version IS NOT NULL AND acknowledged_at IS NULL"""
+            )
+            if "attempt" not in columns:
+                db.execute(
+                    """WITH attempts AS MATERIALIZED (
+                                SELECT id, row_number() OVER(PARTITION BY job_id ORDER BY rowid) AS n FROM agent_runs
+                                WHERE touched IS NOT NULL
+                              )
+                              UPDATE agent_runs SET attempt=(SELECT n FROM attempts WHERE attempts.id=agent_runs.id)"""
+                )
             if db.execute("INSERT OR IGNORE INTO agent_config VALUES(1,?)", (AgentConfig().model_dump_json(),)).rowcount:
                 db.execute("INSERT INTO agent_templates VALUES('job-repair',1,?)", (REPAIR.model_dump_json(),))
             db.execute(
@@ -175,21 +201,35 @@ class AgentStore(BaseSQLiteStore):
     def launch_failed(self, run_id, message):
         with self.transaction() as db:
             db.execute(
-                "UPDATE agent_runs SET status='failed',output=?,token_hash=NULL WHERE id=? AND status IN ('queued','running')",
-                (message, run_id),
+                """UPDATE agent_runs SET status='failed',output=CASE WHEN output='' THEN ? ELSE output || char(10) || ? END,
+                                         token_hash=NULL,touched=?,outcome=?,failure_version=?
+                   WHERE id=? AND status IN ('queued','running')""",
+                (
+                    message,
+                    message,
+                    time.time(),
+                    Outcome.runner_failure(run_id, "Agent runner could not finish. See output.").model_dump_json(),
+                    uuid4().hex,
+                    run_id,
+                ),
             )
 
     def next_run(self):
         with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT json_extract(data,'$.enabled') FROM agent_config WHERE id=1").fetchone()[0]:
                 return None
-            db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                """UPDATE agent_runs SET status='failed', token_hash=NULL,
-                output=output || char(10) || 'Agent runner stopped responding.'
-                WHERE status='running' AND touched < ?""",
-                (time.time() - 120,),
-            )
+            now = time.time()
+            for row in db.execute(
+                "SELECT id FROM agent_runs WHERE status='running' AND touched < ?", (now - 120,)
+            ).fetchall():
+                outcome = Outcome.runner_failure(row["id"], "Agent runner stopped responding.")
+                db.execute(
+                    """UPDATE agent_runs SET status='failed',token_hash=NULL,touched=?,outcome=?,failure_version=?,
+                                             output=output || char(10) || ?
+                       WHERE id=?""",
+                    (now, outcome.model_dump_json(), uuid4().hex, outcome.summary, row["id"]),
+                )
             for signal in db.execute(
                 """SELECT s.*, t.data FROM agent_signals s JOIN agent_templates t ON s.template_id=t.id
                                         WHERE processed=0 ORDER BY seq LIMIT 100"""
@@ -218,6 +258,28 @@ class AgentStore(BaseSQLiteStore):
         with self.transaction() as db:
             return [dict(row) for row in db.execute(f"SELECT {RUN_SUMMARY} FROM agent_runs ORDER BY rowid DESC LIMIT 100")]
 
+    def unread_failure(self):
+        with self.transaction() as db:
+            row = db.execute(
+                """SELECT id, job_id, failure_version AS version, json_extract(outcome,'$.summary') AS summary
+                   FROM agent_runs WHERE failure_version IS NOT NULL AND acknowledged_at IS NULL
+                   ORDER BY touched DESC, rowid DESC LIMIT 1"""
+            ).fetchone()
+            return dict(row) if row else None
+
+    def acknowledge(self, run_id, version):
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT failure_version FROM agent_runs WHERE id=?", (run_id,)).fetchone()
+            if not row:
+                raise KeyError("Agent run does not exist")
+            if row["failure_version"] != version:
+                raise ValueError("This run does not have that failure version")
+            db.execute(
+                "UPDATE agent_runs SET acknowledged_at=? WHERE id=? AND acknowledged_at IS NULL",
+                (time.time(), run_id),
+            )
+
     @staticmethod
     def _retry_id(db, run_id, job_id):
         row = db.execute(
@@ -229,20 +291,27 @@ class AgentStore(BaseSQLiteStore):
     def run(self, run_id):
         with self.transaction() as db:
             row = db.execute(
-                f"""SELECT {RUN_SUMMARY},output,
+                f"""SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,
                     (SELECT config_name FROM jobs WHERE jobs.job_id=agent_runs.job_id) AS config_name
                     FROM agent_runs WHERE id=?""",
                 (run_id,),
             ).fetchone()
             if not row:
                 raise KeyError("Agent run does not exist")
-            return dict(row, retry_job_id=self._retry_id(db, run_id, row["job_id"]))
+            return dict(
+                row,
+                outcome=json.loads(row["outcome"]) if row["outcome"] else None,
+                retry_job_id=self._retry_id(db, run_id, row["job_id"]),
+            )
 
     def claim(self, run_id, token):
         with self.transaction() as db:
             row = db.execute(
-                """UPDATE agent_runs SET status='running',token_hash=?,touched=? WHERE id=? AND status='queued'
-                             AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE status='running') RETURNING *""",
+                """UPDATE agent_runs AS current SET status='running',token_hash=?,touched=?,
+                       attempt=(SELECT COALESCE(MAX(previous.attempt),0)+1 FROM agent_runs previous
+                                WHERE previous.job_id=current.job_id)
+                   WHERE id=? AND status='queued'
+                       AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE status='running') RETURNING *""",
                 (self.token_hash(token), time.time(), run_id),
             ).fetchone()
             if row:
@@ -252,12 +321,21 @@ class AgentStore(BaseSQLiteStore):
     def token_hash(token):
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def progress(self, run_id, output, status="running"):
+    def progress(self, run_id, output, status="running", *, outcome=None):
+        failure_version = uuid4().hex if outcome is not None and outcome.status in ("failed", "blocked") else None
         with self.transaction() as db:
             return db.execute(
-                """UPDATE agent_runs SET output=?,status=?,touched=?,
+                """UPDATE agent_runs SET output=?,status=?,touched=?,outcome=?,failure_version=?,
                               token_hash=CASE WHEN ?='running' THEN token_hash ELSE NULL END WHERE id=? AND status='running'""",
-                (output, status, time.time(), status, run_id),
+                (
+                    output,
+                    status,
+                    time.time(),
+                    outcome.model_dump_json() if outcome else None,
+                    failure_version,
+                    status,
+                    run_id,
+                ),
             ).rowcount
 
     def authorize(self, token):
@@ -275,13 +353,28 @@ class AgentStore(BaseSQLiteStore):
             retry_id = self._retry_id(db, row["id"], row["job_id"])
             return dict(id=row["id"], job_id=row["job_id"], worker_ids=workers, children=[retry_id] if retry_id else [])
 
-    def job_context(self, job_id):
+    def job_context(self, job_id, before_attempt=None):
         with self.transaction() as db:
             row = db.execute("SELECT config_name,provider,status,metadata FROM jobs WHERE job_id=?", (job_id,)).fetchone()
             if not row:
                 raise ValueError("Original job is no longer available")
             meta = json.loads(row["metadata"] or "{}")
+            prior = db.execute(
+                """SELECT attempt, json_extract(outcome,'$.last_context') AS last_context,
+                          json_extract(outcome,'$.pull_request') AS pull_request,
+                          json_extract(outcome,'$.commit') AS "commit"
+                   FROM agent_runs WHERE job_id=? AND attempt<? AND
+                       (last_context IS NOT NULL OR pull_request IS NOT NULL OR "commit" IS NOT NULL)
+                   ORDER BY attempt DESC LIMIT 1""",
+                (job_id, before_attempt),
+            ).fetchone()
             return dict(
+                last_context=prior["last_context"] if prior else None,
+                prior_attempt=(
+                    dict(attempt=prior["attempt"], pull_request=prior["pull_request"], commit=prior["commit"])
+                    if prior
+                    else None
+                ),
                 config_name=row["config_name"] or "",
                 provider=row["provider"] or "",
                 status=row["status"],

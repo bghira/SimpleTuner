@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from simpletuner.simpletuner_sdk.server.middleware.agent_access import AgentAccessGate
 from simpletuner.simpletuner_sdk.server.middleware.remote_access import RemoteAccessGate
 from simpletuner.simpletuner_sdk.server.routes.agents import router
+from simpletuner.simpletuner_sdk.server.services.agents.outcomes import OUTCOME_INSTRUCTIONS, FinalResponse, Outcome
 from simpletuner.simpletuner_sdk.server.services.agents.runner import MODULE, TOKEN_PREFIX, execute, run_environment
 from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
 from simpletuner.simpletuner_sdk.server.services.agents.templates import (
@@ -224,7 +225,15 @@ class AgentTest(unittest.TestCase):
 
     def test_external_process_uses_run_context_and_masks_credential(self):
         script = self.root / "client.py"
-        script.write_text("import os,sys\nprint(os.environ['SIMPLETUNER_API_KEY'],sys.argv[1])\n")
+        script.write_text(
+            "import json,os,sys\n"
+            "prompt = sys.argv[1]\n"
+            "context = json.loads(prompt.split('SimpleTuner runtime context (data):\\n')[1].splitlines()[0])\n"
+            "print(os.environ['SIMPLETUNER_API_KEY'], prompt)\n"
+            "print(json.dumps(dict(version=1,run_id=context['run_id'],status='success',summary='Inspected job',"
+            "original_failure_passed=None,last_context='Checked logs in tests/test_example.py.', "
+            "commit='a'*40,pull_request='https://github.com/example/repo/pull/1')))\n"
+        )
         self.store.save_config(
             AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{script}" "{{template}}"')
         )
@@ -241,6 +250,23 @@ class AgentTest(unittest.TestCase):
         self.assertIn("study original via http://localhost:4321", result["output"])
         self.assertIn("[redacted]", result["output"])
         self.assertNotIn(TOKEN_PREFIX, result["output"])
+        self.assertIn(OUTCOME_INSTRUCTIONS.strip(), result["output"])
+        self.assertEqual(result["outcome"]["status"], "success")
+        self.assertIsNone(self.store.unread_failure())
+        next_run = self.store.manual(t["id"], "original")
+        self.assertIsNone(next_run["attempt"])
+        asyncio.run(execute(self.store, next_run["id"], "http://localhost:4321"))
+        next_result = self.store.run(next_run["id"])
+        self.assertIn(
+            '"last_context": "Checked logs in tests/test_example.py."',
+            next_result["output"],
+        )
+        self.assertIn(
+            '"prior_attempt": {"attempt": 1, "pull_request": "https://github.com/example/repo/pull/1", "commit": "'
+            + "a" * 40,
+            next_result["output"],
+        )
+        self.assertEqual(next_result["attempt"], 2)
 
     def test_provider_launch_error_is_visible(self):
         self.store.save_config(AgentConfig(enabled=True, backend="custom", binary=str(self.root / "missing")))
@@ -429,6 +455,116 @@ class AgentTest(unittest.TestCase):
             self.assertFalse(self.store.templates()[0]["enabled"])
             self.assertEqual(client.patch(path, json={"enabled": True, "threshold": 0}).status_code, 422)
 
+    def test_latest_unread_failure_acknowledges_only_displayed_version(self):
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        user = User(id=7, email="admin@example.com", username="admin", is_admin=True)
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("original")
+        self.job("other")
+
+        def fail(job, summary):
+            run = self.store.manual("job-repair", job)
+            self.store.claim(run["id"], TOKEN_PREFIX + run["id"])
+            outcome = Outcome.runner_failure(run["id"], summary)
+            self.store.progress(run["id"], "", "failed", outcome=outcome)
+            return run["id"]
+
+        first = fail("original", "First failure")
+        path = "/api/agents/runs"
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            failure = client.get(path).json()["unread_failure"]
+            self.assertEqual(failure["id"], first)
+            self.assertEqual(failure["summary"], "First failure")
+            details_url = f"{path}/{first}"
+            details = client.get(details_url).json()
+            self.assertEqual(details["failure_version"], failure["version"])
+            self.assertIsNone(details["acknowledged_at"])
+            second = fail("other", "Second failure")
+            ack_url = details_url + "/acknowledge"
+            self.assertEqual(client.post(ack_url, json={"version": "0" * 32}).status_code, 409)
+            for _ in range(2):
+                self.assertEqual(client.post(ack_url, json={"version": failure["version"]}).status_code, 204)
+            self.assertIsNotNone(client.get(details_url).json()["acknowledged_at"])
+            self.assertEqual(client.get(path).json()["unread_failure"]["id"], second)
+            latest = client.get(path).json()["unread_failure"]
+            self.assertEqual(
+                client.post(f"{path}/{second}/acknowledge", json={"version": latest["version"]}).status_code, 204
+            )
+            self.assertIsNone(client.get(path).json()["unread_failure"])
+        AgentStore.reset_instance()
+        self.assertIsNone(AgentStore(self.store.get_database_path()).unread_failure())
+
+    def test_legacy_runs_get_attempts_without_fabricating_outcomes(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("original")
+        first = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(first, "first")
+        self.store.progress(first, "legacy output", "failed")
+        second = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(second, "second")
+        self.store.progress(second, "legacy output", "completed")
+        unused = self.store.manual("job-repair", "original")["id"]
+        self.store.save_config(AgentConfig(enabled=False))
+        self.store.save_config(AgentConfig(enabled=True))
+        with self.store.transaction() as db:
+            db.execute("DROP INDEX agent_run_unread")
+            db.execute("DROP INDEX agent_run_job_attempt")
+            for field in ("attempt", "outcome", "failure_version", "acknowledged_at"):
+                db.execute(f"ALTER TABLE agent_runs DROP COLUMN {field}")
+        AgentStore.reset_instance()
+        store = AgentStore(self.store.get_database_path())
+        self.assertEqual(store.run(first)["attempt"], 1)
+        self.assertEqual(store.run(first)["output"], "legacy output")
+        self.assertIsNone(store.run(first)["outcome"])
+        self.assertIsNone(store.unread_failure())
+        self.assertEqual(store.run(second)["attempt"], 2)
+        self.assertIsNone(store.run(unused)["attempt"])
+        third = store.manual("job-repair", "original")["id"]
+        self.assertEqual(store.claim(third, "third")["attempt"], 3)
+
+    def test_runner_failures_and_dead_leases_create_structured_warnings(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("original")
+        first = self.store.manual("job-repair", "original")["id"]
+        self.store.launch_failed(first, "Unable to spawn")
+        self.assertEqual(self.store.unread_failure()["id"], first)
+        second = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(second, TOKEN_PREFIX + second)
+        with self.store.transaction() as db:
+            db.execute("UPDATE agent_runs SET touched=0 WHERE id=?", (second,))
+        self.assertIsNone(self.store.next_run())
+        self.assertIn("stopped responding", self.store.run(second)["outcome"]["summary"])
+        self.assertEqual(self.store.unread_failure()["id"], second)
+        self.assertFalse(self.store.progress(second, "late output", "completed"))
+        self.assertIn("stopped responding", self.store.run(second)["output"])
+
+    def test_missing_final_report_and_stderr_cannot_mark_run_successful(self):
+        self.job("original")
+        script = self.root / "stderr.py"
+        script.write_text(
+            "import json,sys\n"
+            "run=json.loads(sys.argv[1].split('SimpleTuner runtime context (data):\\n')[1].splitlines()[0])\n"
+            "print(json.dumps(dict(version=1,run_id=run['run_id'],status='success',summary='Fixture',"
+            "original_failure_passed=True,last_context=None,pull_request=None,commit=None)),file=sys.stderr)\n"
+        )
+        self.store.save_config(
+            AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{script}" "{{template}}"')
+        )
+        run_id = self.store.manual("job-repair", "original")["id"]
+        asyncio.run(execute(self.store, run_id, "http://localhost:8001"))
+        result = self.store.run(run_id)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("did not return a valid final", result["output"])
+        self.assertEqual(self.store.unread_failure()["id"], run_id)
+
     def test_configuration_requires_an_administrator(self):
         user = User(id=2, email="user@example.com", username="user")
         app = FastAPI()
@@ -448,3 +584,76 @@ class AgentTest(unittest.TestCase):
                 c.put("/api/agents/config", json={"enabled": True}, headers={"Origin": "https://other.invalid"}).status_code,
                 403,
             )
+
+
+class FinalResponseTest(unittest.TestCase):
+    def setUp(self):
+        self.run_id = "a" * 32
+        self.report = dict(
+            version=1,
+            run_id=self.run_id,
+            status="success",
+            summary="Checked",
+            original_failure_passed=True,
+            last_context="Next: inspect tests/example.py.",
+            pull_request="https://github.com/example/repo/pull/3",
+            commit="c" * 40,
+        )
+
+    def parse(self, backend, *events):
+        response = FinalResponse(backend)
+        data = "\n".join(event if isinstance(event, str) else json.dumps(event) for event in events).encode()
+        for offset in range(0, len(data), 13):
+            response.feed(data[offset : offset + 13])
+        return response.outcome(self.run_id, lambda msg: msg.replace("fixture-secret", "[redacted]"))
+
+    def test_native_final_responses_ignore_tool_results_and_require_terminal_events(self):
+        payload = json.dumps(self.report)
+        codex = {"type": "item.completed", "item": {"type": "agent_message", "text": payload}}
+        for backend in ("codex", "ollama"):
+            with self.subTest(backend=backend):
+                self.assertEqual(self.parse(backend, codex, {"type": "turn.completed"}).summary, "Checked")
+                self.assertIsNone(self.parse(backend, codex, {"type": "turn.failed"}))
+                self.assertIsNone(
+                    self.parse(
+                        backend,
+                        codex,
+                        {"type": "item.completed", "item": {"type": "command_execution", "aggregated_output": payload}},
+                        {"type": "turn.completed"},
+                    )
+                )
+        claude = {"type": "result", "subtype": "success", "is_error": False, "result": payload}
+        self.assertEqual(self.parse("claude", self.report, claude).summary, "Checked")
+        self.assertIsNone(self.parse("claude", {**claude, "is_error": True}))
+        gemini = (
+            {"type": "message", "role": "assistant", "content": payload[:10], "delta": True},
+            {"type": "message", "role": "assistant", "content": payload[10:], "delta": True},
+        )
+        terminal = {"type": "result", "status": "success"}
+        self.assertEqual(self.parse("gemini", *gemini, terminal).summary, "Checked")
+        self.assertIsNone(self.parse("gemini", *gemini, {"type": "tool_result", "output": payload}, terminal))
+        opencode = {"type": "text", "part": {"text": payload}}
+        self.assertEqual(
+            self.parse("opencode", opencode, {"type": "step_finish", "part": {"reason": "stop"}}).summary, "Checked"
+        )
+        self.assertIsNone(self.parse("opencode", opencode, {"type": "step_finish", "part": {"reason": "tool-calls"}}))
+
+    def test_custom_requires_the_final_report_and_validates_fields(self):
+        self.assertEqual(self.parse("custom", "thinking", self.report).commit, "c" * 40)
+        self.assertIsNone(self.parse("custom", self.report, "still working"))
+        self.assertIsNone(self.parse("custom", self.report, {"type": "tool_result"}))
+        self.assertIsNone(
+            self.parse("custom", json.dumps(self.report).replace('"version": 1', '"version": 1, "version": 1'))
+        )
+        for change in (
+            {"run_id": "b" * 32},
+            {"version": True},
+            {"status": "green"},
+            {"original_failure_passed": False},
+            {"pull_request": "https://me:secret@github.com/example/repo/pull/1"},
+            {"commit": "short"},
+            {"summary": "fixture-secret"},
+            *({"last_context": "Check " + path} for path in ("/private/file", "~/file", "C:\\private\\file")),
+        ):
+            with self.subTest(change=change):
+                self.assertIsNone(self.parse("custom", {**self.report, **change}))

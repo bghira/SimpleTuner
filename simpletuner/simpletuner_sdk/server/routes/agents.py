@@ -120,7 +120,7 @@ def training_jobs(environment: str, auth=Depends(agent_admin), store: AgentStore
 
 @router.get("/runs")
 def runs(store: AgentStore = Depends(store_for_request)):
-    return {"runs": store.runs()}
+    return {"runs": store.runs(), "unread_failure": store.unread_failure()}
 
 
 @router.get("/runs/{run_id}")
@@ -129,6 +129,21 @@ def get_run(run_id: str, store: AgentStore = Depends(store_for_request)):
         return store.run(run_id)
     except KeyError as exc:
         raise HTTPException(404, exc.args[0]) from exc
+
+
+class AcknowledgeRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/runs/{run_id}/acknowledge", status_code=204)
+def acknowledge_run(run_id: str, payload: AcknowledgeRunRequest, store: AgentStore = Depends(store_for_request)):
+    try:
+        store.acknowledge(run_id, payload.version)
+    except KeyError as exc:
+        raise HTTPException(404, exc.args[0]) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 class RunRequest(BaseModel):
