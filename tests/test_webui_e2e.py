@@ -10303,6 +10303,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         import asyncio
         import sys
 
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
         from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
         from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
 
@@ -10361,9 +10362,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             enabled = field("agents-enabled")
             response = requests.get(config_url, timeout=10)
             response.raise_for_status()
-            initial_config = response.json()
-            for key in ("install", "events", "variables", "installed", "backend_ready", "launcher"):
-                initial_config.pop(key)
+            config = response.json()
+            initial_config = {key: config[key] for key in AgentConfig.model_fields}
 
             def restore_settings():
                 requests.put(config_url, json=initial_config, timeout=10).raise_for_status()
