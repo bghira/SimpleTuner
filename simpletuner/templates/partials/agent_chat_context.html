@@ -3,7 +3,7 @@
         <label class="form-check mb-0">
             <input type="checkbox" class="form-check-input" :checked="chat.provideInfo" aria-describedby="{{ chat_id }}-context-help"
                    @change="$store.agentChat.setContext($event.target.checked)">
-            Provide more information
+            Provide extra info to agent
         </label>
         <div id="{{ chat_id }}-context-help" class="form-text">Include the active environment name, changed setting names, and dataset details such as backend types, paths, and resolutions.</div>
     </div>

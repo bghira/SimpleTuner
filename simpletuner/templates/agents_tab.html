@@ -60,6 +60,9 @@
                     </div>
                     <button type="button" x-ref="setupStart" :class="savedConfig.enabled ? 'btn btn-outline-secondary' : 'btn btn-primary'"
                             @click="startSetup()" x-text="savedConfig.enabled ? 'Change tool' : 'Set up an agent'"></button>
+                    <button type="button" id="agent-easy-launcher-toggle" class="btn btn-link"
+                            @click="saveLauncherPreferences({ ...savedLauncherPreferences, visible: !savedLauncherPreferences.visible })"
+                            x-text="savedLauncherPreferences.visible ? 'Hide chat button' : 'Show chat button'"></button>
                 </div>
                 <template x-if="failureRule && repairTemplate">
                     <form @submit.prevent="saveFailureRule()" class="text-start">
@@ -137,9 +140,8 @@
         <div x-show="agentSection === 'configuration' && !showHeroCTA">
             <button x-ref="easySwitch" type="button" class="btn btn-outline-primary mb-3"
                     :disabled="!!pending" @click="switchSetupMode(false)"><i class="fas fa-magic me-1" aria-hidden="true"></i> Easy Mode</button>
+            {% include 'partials/agent_launcher_preferences.html' %}
         </div>
-
-        {% include 'partials/agent_launcher_preferences.html' %}
 
         <div x-show="agentSection === 'configuration' && !showHeroCTA" class="row g-3">
             <div class="col-lg-7">

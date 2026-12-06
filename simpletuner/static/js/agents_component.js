@@ -235,9 +235,9 @@ window.agentsComponent = function() {
             window.dispatchEvent(new CustomEvent('agent-launcher-state', { detail: { visible, destination, backend_ready } }));
         },
 
-        async saveLauncherPreferences() {
+        async saveLauncherPreferences(preferences = this.launcherPreferences) {
             await this.work('Saving chat launcher preferences…', async () => {
-                this.applyLauncherState(await this.request('/launcher', 'PUT', this.launcherPreferences), false);
+                this.applyLauncherState(await this.request('/launcher', 'PUT', preferences), false);
                 this.notice = 'Chat launcher preferences saved.';
             });
         },

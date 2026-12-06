@@ -5,10 +5,9 @@
      x-cloak>
     <button id="agent-launcher-button" x-ref="launcher" class="agent-launcher-button btn btn-primary"
             type="button" x-show="visible && !opened && geometry" :style="launcherStyle"
-            :title="backendReady ? 'Chat with agent' : 'Set up an agent to start chatting'"
+            aria-label="Chat with agent" title="Chat with agent"
             aria-controls="agent-launcher-window" :aria-expanded="opened" @click="launch()">
         <i class="fas fa-robot" aria-hidden="true"></i>
-        <span>Chat with agent</span>
     </button>
 
     <section id="agent-launcher-window" x-ref="panel" class="agent-launcher-window"

@@ -4,14 +4,14 @@
     z-index: 1040;
 }
 
-.agent-launcher-button {
+.agent-launcher-button.btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: .5rem;
+    width: 44px;
     height: 44px;
-    padding: 0 .875rem;
-    border-radius: 999px;
+    padding: 0 !important;
+    border-radius: 50% !important;
     box-shadow: var(--shadow-lg);
 }
 

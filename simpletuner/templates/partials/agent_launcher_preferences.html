@@ -1,4 +1,4 @@
-<form x-show="agentSection === 'configuration'" class="notifications-card mb-3" @submit.prevent="saveLauncherPreferences()">
+<form class="notifications-card mb-3" @submit.prevent="saveLauncherPreferences()">
     <div class="notifications-card-header"><h5 class="mb-0">Chat launcher</h5></div>
     <fieldset class="notifications-card-body" :disabled="!!pending">
         <p class="text-muted">These settings apply to all administrators. Until an agent tool is ready, the launcher opens Configuration so you can set one up.</p>
