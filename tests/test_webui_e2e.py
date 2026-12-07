@@ -10217,9 +10217,16 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                     });
                                 }
                                 const after = url.searchParams.get('after');
+                                const event = JSON.stringify({
+                                    type: 'item.completed',
+                                    item: {type: 'agent_message', text: JSON.stringify({
+                                        status: 'success', summary: 'Fixture assistant message\\nSecond line',
+                                        last_context: 'Fixture handoff',
+                                    })},
+                                });
                                 return Response.json(after === '0' ? {
                                     status: 'completed', retention: 'retained',
-                                    text: '{"type":"item.completed","item":{"type":"agent_message","text":"Fixture assistant message"}}\\n{"type":',
+                                    text: event + '\\n{"type":',
                                     cursor: 1, has_more: true, starts_mid_line: false,
                                 } : {
                                     status: 'completed', retention: 'retained',
@@ -10263,8 +10270,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
             element.click()
 
-        def click_button(text):
-            locator = (By.XPATH, f"//*[@id='agents-tab-content']//button[normalize-space()='{text}']")
+        def click_button(text, container="agents-tab-content"):
+            locator = (By.XPATH, f"//*[@id='{container}']//button[normalize-space()='{text}']")
             wait.until(lambda d: any(button.is_displayed() and button.is_enabled() for button in d.find_elements(*locator)))
             button = next(
                 button for button in driver.find_elements(*locator) if button.is_displayed() and button.is_enabled()
@@ -10495,14 +10502,26 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         Select(field("agents-run-attempt")).select_by_value("test-job-1")
         click_button("Run agent")
         status("Agent run submitted.")
-        click_button("View run")
-        wait.until(
-            EC.text_to_be_present_in_element(
-                (By.CSS_SELECTOR, f"{root} section pre"), "<script>literal agent output</script>"
-            )
+        timestamp = wait.until(
+            EC.visibility_of_element_located((By.CSS_SELECTOR, f"{root} li time[datetime='2026-01-01T10:00:00Z']"))
         )
+        self.assertEqual(
+            timestamp.text,
+            driver.execute_script("return new Date(arguments[0]).toLocaleString()", timestamp.get_dom_attribute("datetime")),
+        )
+        history_row = timestamp.find_element(By.XPATH, "ancestor::li")
+        self.assertIn("default", history_row.text)
+        self.assertNotIn("test-job-1", history_row.text)
+        click_button("View run")
+        run_events = (By.ID, "agents-run-output-events")
+        wait.until(EC.text_to_be_present_in_element(run_events, "Fixture assistant message"))
+        self.assertIn("Fixture assistant message\nSecond line\nFixture handoff", driver.find_element(*run_events).text)
+        self.assertNotIn('"summary":', driver.find_element(*run_events).text)
+        click_button("Next page", "agents-run-output")
+        wait.until(EC.text_to_be_present_in_element(run_events, "<script>literal log output</script>"))
         detail = driver.find_element(By.CSS_SELECTOR, f"{root} section dl").text
         self.assertIn("Completed", detail)
+        self.assertIn("test-job-1", detail)
         self.assertIn("Verification job ID", detail)
         self.assertIn("verification-job-2", detail)
         self.assertFalse(driver.find_elements(By.CSS_SELECTOR, f"{root} pre script"))
@@ -10512,31 +10531,41 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         log_output = (By.ID, "agents-session-log-output")
         wait.until(EC.text_to_be_present_in_element(log_events, "Fixture assistant message"))
         self.assertIn("agent_message", driver.find_element(*log_events).text)
+        self.assertIn("Fixture assistant message\nSecond line\nFixture handoff", driver.find_element(*log_events).text)
+        self.assertNotIn('"summary":', driver.find_element(*log_events).text)
         self.assertIn("ends in the middle of a line", driver.find_element(*log_events).text)
         self.assertEqual(log.get_attribute("aria-labelledby"), "agents-session-log-heading")
+        self.assertNotEqual(log.value_of_css_property("background-color"), "rgba(255, 255, 255, 1)")
+        close = log.find_element(By.CSS_SELECTOR, "form[method='dialog'] button")
+        self.assertTrue(close.is_displayed())
+        self.assertEqual(driver.switch_to.active_element, close)
         click_element(log.find_element(By.CSS_SELECTOR, "details summary"))
         self.assertIn('"type": "item.completed"', log.find_element(By.CSS_SELECTOR, "details pre").text)
-        click_button("Next page")
+        click_button("Next page", "agents-session-log")
         wait.until(EC.text_to_be_present_in_element(log_events, "starts in the middle of a line"))
         self.assertIn("<script>literal log output</script>", driver.find_element(*log_events).text)
         self.assertFalse(log.find_elements(By.CSS_SELECTOR, "pre script"))
-        click_button("Raw output")
+        click_button("Raw output", "agents-session-log")
         wait.until(EC.visibility_of_element_located(log_output))
         self.assertEqual(
             driver.find_element(*log_output).get_property("textContent"),
             '"continuation"}\n<script>literal log output</script>',
         )
-        click_button("Previous page")
+        click_button("Previous page", "agents-session-log")
         wait.until(EC.text_to_be_present_in_element(log_output, '"type":"agent_message"'))
         driver.execute_script("sessionStorage.agentLogState = 'waiting'")
-        click_button("Refresh log")
+        click_button("Refresh log", "agents-session-log")
         wait.until(EC.text_to_be_present_in_element((By.ID, "agents-session-log"), "Waiting for output."))
         driver.execute_script("sessionStorage.agentLogState = 'expired'")
-        click_button("Refresh log")
+        click_button("Refresh log", "agents-session-log")
         wait.until(EC.text_to_be_present_in_element((By.ID, "agents-session-log"), "This session log has expired."))
-        click_button("Close log")
+        click_button("Close log", "agents-session-log")
         wait.until(EC.invisibility_of_element_located((By.ID, "agents-session-log")))
         wait.until(lambda d: d.switch_to.active_element.text == "View log")
+        click_button("Previous page", "agents-run-output")
+        wait.until(
+            EC.text_to_be_present_in_element((By.ID, "agents-run-output-saved"), "<script>literal agent output</script>")
+        )
         click_button("Use for another run")
         wait.until(lambda _: field("agents-run-attempt").get_attribute("value") == "test-job-1")
         self.assertEqual(field("agents-run-job").get_attribute("value"), "default")

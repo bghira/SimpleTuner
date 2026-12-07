@@ -197,3 +197,18 @@
 .agent-form-dialog code {
     color: var(--text-primary);
 }
+
+.agent-run-log-dialog {
+    width: min(56rem, calc(100% - 2rem));
+}
+
+.agent-log-scroll {
+    max-height: 55dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.agent-log-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
