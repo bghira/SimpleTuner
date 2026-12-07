@@ -122,6 +122,9 @@ class WebhookHandler:
             self.message_prefix = f"`({project_name})` "
             self.log_level = log_levels["info"]
 
+    def report_worker_rank(self, observation: dict) -> None:
+        self._worker_telemetry.enqueue({"rank_observation": observation})
+
     def close_worker_telemetry(self) -> None:
         if self._worker_telemetry is not None:
             self._worker_telemetry.close()

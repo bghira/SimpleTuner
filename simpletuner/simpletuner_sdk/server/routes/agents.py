@@ -37,6 +37,7 @@ from ..services.agents.interact import (
     supports_live_progress,
 )
 from ..services.agents.interact_config import config_report
+from ..services.agents.run_summary import render_summary, run_summary
 from ..services.agents.runner import executable_search_path, ollama_base_url
 from ..services.agents.store import AgentStore
 from ..services.agents.templates import (
@@ -99,6 +100,15 @@ def config_view(cfg, launcher: AgentLauncherPreferences, context_limit: int | No
 def config(store: AgentStore = Depends(store_for_request)):
     cfg = store.config()
     return config_view(cfg, store.launcher_preferences(), context_window_tokens(AgentConfig.model_validate(cfg)))
+
+
+@router.get("/run-summary")
+async def get_run_summary(response: Response, job_id: str | None = Query(None, min_length=1, max_length=160)):
+    response.headers["Cache-Control"] = "no-store"
+    summary = await run_summary(job_id)
+    if summary is None:
+        raise HTTPException(404, "Training run not found")
+    return summary
 
 
 @router.get("/launcher")
@@ -417,7 +427,12 @@ async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=No
         try:
             async with asyncio.timeout(TURN_TIMEOUT):
                 reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
-                if action and action["type"] in {"inspect_config", "preview_config"}:
+                if action and action["type"] == "run_summary":
+                    reply = render_summary(await run_summary(action.get("job_id")))
+                    if len(reply) > MAX_REPLY:
+                        reply = reply[: MAX_REPLY - 40].rsplit("\n", 1)[0] + "\nAdditional rows omitted from chat."
+                    action = None
+                elif action and action["type"] in {"inspect_config", "preview_config"}:
                     report = await asyncio.to_thread(config_report, action, payload.environment, payload.unsaved_edits)
                     if action["type"] == "inspect_config" and context:
                         followup = format_prompt(

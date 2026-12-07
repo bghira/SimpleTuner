@@ -341,6 +341,7 @@ class Trainer:
                 disable_accelerator=disable_accelerator,
                 exit_on_error=exit_on_error,
             )
+            self._report_run_observation()
             parsed_config = getattr(self, "config", None)
             if parsed_config is not None and "learning_rate" in vars(parsed_config):
                 self.lr = float(parsed_config.learning_rate)
@@ -5033,6 +5034,24 @@ class Trainer:
             f"(scheduler step {scheduler_step}) with learning rates {restored_lrs}."
         )
 
+    def _report_run_observation(self, resume="pending", checkpoint=None, step=None):
+        job_id = getattr(self, "job_id", None)
+        worker = os.environ.get("SIMPLETUNER_WORKER_STATUS_URL")
+        if not job_id or (not worker and os.environ.get("SIMPLETUNER_LOCAL_RUN_ID") != job_id) or self.accelerator is None:
+            return
+        from simpletuner.helpers.training.run_observation import RankObservation
+
+        try:
+            observation = RankObservation.observe(self.accelerator, resume, checkpoint, step).model_dump()
+            if worker:
+                self.webhook_handler.report_worker_rank(observation)
+            else:
+                from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
+
+                get_job_repository().record_rank_observation(job_id, "", observation)
+        except Exception:
+            logger.warning("Could not record this trainer rank for the run summary", exc_info=True)
+
     def init_resume_checkpoint(self, lr_scheduler):
         # Potentially load in the weights and states from a previous save
         self.config.total_steps_remaining_at_start = self.config.max_train_steps
@@ -5060,6 +5079,7 @@ class Trainer:
                 )
             else:
                 logger.info("Not resuming from checkpoint.")
+            self._report_run_observation("fresh")
             return lr_scheduler
         resume_value = str(self.config.resume_from_checkpoint)
         delete_invalid_value = getattr(self.config, "delete_invalid_checkpoints", False)
@@ -5114,6 +5134,7 @@ class Trainer:
                 self._emit_event(event)
 
                 self.config.resume_from_checkpoint = None
+                self._report_run_observation("fresh")
                 return lr_scheduler
 
             if path in deleted_checkpoint_names:
@@ -5273,6 +5294,7 @@ class Trainer:
             )
             self._emit_event(completion_event, message_level="info")
 
+        self._report_run_observation("loaded", checkpoint_dir, self.state["global_resume_step"])
         return lr_scheduler
 
     def _resolve_wandb_run_id(self, public_args_hash: str) -> str:

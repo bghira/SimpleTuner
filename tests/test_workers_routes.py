@@ -657,6 +657,59 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         self.client.close()
         super().tearDown()
 
+    def test_cuda_rank_reports_worker_visible_device_and_checkpoint_name(self):
+        import os
+        from types import SimpleNamespace
+
+        import torch
+
+        from simpletuner.helpers.training.run_observation import RankObservation
+
+        acc = SimpleNamespace(process_index=3, local_process_index=1, num_processes=4, device=torch.device("cuda:1"))
+        with (
+            patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "3,5"}),
+            patch.object(torch.cuda, "get_device_name", return_value="H200") as device_name,
+        ):
+            observation = RankObservation.observe(acc, "loaded", "artifacts/checkpoint-10", 10)
+        device_name.assert_called_once_with(1)
+        self.assertEqual(
+            (observation.visible_device, observation.gpu_model, observation.checkpoint), ("5", "H200", "checkpoint-10")
+        )
+
+    def test_secondary_worker_can_record_its_rank_without_updating_job_status(self):
+        job = UnifiedJob(
+            "job-456",
+            JobType.LOCAL,
+            "worker",
+            "running",
+            "example",
+            "2026-01-01",
+            metadata={"worker_id": "leader", "worker_ids": ["leader", self.worker.worker_id]},
+        )
+        jobs = Mock(get=AsyncMock(return_value=job))
+        route = "/api/workers/job/job-456/status"
+        headers = {"X-Worker-Token": self.token}
+        observation = {"rank": 1, "world_size": 2, "local_rank": 0, "device": "cuda:0", "resume": "fresh"}
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", return_value=self.worker),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=jobs,
+            ),
+        ):
+            result = self.client.post(route, json={"rank_observation": observation}, headers=headers)
+            self.assertEqual(result.status_code, 200, result.text)
+            job_id, worker_id, report = jobs.record_rank_observation.call_args.args
+            self.assertEqual((job_id, worker_id, report["rank"]), ("job-456", self.worker.worker_id, 1))
+            invalid = {**observation, "resume": "loaded"}
+            self.assertEqual(self.client.post(route, json={"rank_observation": invalid}, headers=headers).status_code, 422)
+            job.metadata["worker_ids"].remove(self.worker.worker_id)
+            self.assertEqual(
+                self.client.post(route, json={"rank_observation": observation}, headers=headers).status_code, 403
+            )
+        jobs.record_rank_observation.assert_called_once()
+        jobs.update.assert_not_called()
+
     def test_only_group_lead_publishes_idempotent_validation_events(self):
         from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
         from simpletuner.simpletuner_sdk.server.services.event_store import EventStore

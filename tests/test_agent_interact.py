@@ -18,7 +18,9 @@ from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
 from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, AgentTemplate, build_invocation
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import AuthContext
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+from simpletuner.simpletuner_sdk.server.services.config_store import config_revision
 from simpletuner.simpletuner_sdk.server.services.configs_service import CONFIGS_SERVICE, ConfigServiceError
 from simpletuner.simpletuner_sdk.server.services.field_registry_wrapper import lazy_field_registry
 
@@ -32,7 +34,7 @@ class AgentInteractTest(unittest.TestCase):
         for cls in (JobRepository, AgentStore, interact.InteractStore):
             cls.reset_instance()
             self.addCleanup(cls.reset_instance)
-        JobRepository(db)
+        self.jobs = JobRepository(db)
         self.agents = AgentStore(db)
         self.chats = interact.InteractStore(db)
         self.app = FastAPI()
@@ -316,6 +318,117 @@ print(json.dumps({"reply":json.dumps(json.loads(raw.split("\\n\\n",1)[1])["envir
         self.assertEqual(
             json.loads(with_context.json()["reply"]),
             {"environment": "group/env name", "non_default_keys": ["custom_option", "learning_rate", "output_dir"]},
+        )
+
+    def test_run_summary_tracks_saved_revision_and_observed_worker_resume(self):
+        from simpletuner.helpers.training.run_observation import RankObservation
+
+        revision = config_revision({"learning_rate": 0.002})
+        job = UnifiedJob(
+            "training-1",
+            JobType.LOCAL,
+            "worker",
+            "running",
+            "example",
+            "2026-01-01",
+            metadata={
+                "worker_ids": ["leader", "secondary"],
+                "saved_config_revision": revision,
+                "config": {"resume_from_checkpoint": "latest", "private_key": "hidden-fixture"},
+            },
+        )
+        asyncio.run(self.jobs.add(job))
+        route = "/api/agents/run-summary"
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.agents.run_summary.get_job_repository", return_value=self.jobs
+            )
+        )
+        read = self.enterContext(
+            patch.object(CONFIGS_SERVICE, "get_config", return_value={"config": {"learning_rate": 0.002}})
+        )
+        initial = self.client.get(route)
+        self.assertEqual(initial.headers["Cache-Control"], "no-store")
+        self.assertTrue(initial.json()["matches_current_saved_config"])
+        self.assertEqual(initial.json()["ranks"], [])
+        read.return_value = {"config": {"learning_rate": 0.004}}
+        observed = RankObservation(
+            rank=1,
+            local_rank=0,
+            world_size=2,
+            device="cuda:0",
+            gpu_model="NVIDIA H200",
+            visible_device="2",
+            resume="loaded",
+            checkpoint="checkpoint-20",
+            resume_step=20,
+        )
+        pending = observed.model_copy(update={"resume": "pending", "checkpoint": None, "resume_step": None}).model_dump()
+        self.jobs.record_rank_observation(job.job_id, "secondary", observed.model_dump())
+        self.jobs.record_rank_observation(job.job_id, "secondary", pending)
+        self.jobs.record_rank_observation(job.job_id, "unassigned", pending)
+        self.jobs.record_rank_observation(job.job_id, "", pending)
+        result = self.client.get(route, params={"job_id": job.job_id}).json()
+        self.assertEqual(result["saved_config_sha256_at_submission"], revision)
+        self.assertFalse(result["matches_current_saved_config"])
+        self.assertEqual(result["ranks"], [{"worker_id": "secondary", **observed.model_dump()}])
+        self.configure("""print('{"reply":"Checking","action":{"type":"run_summary","job_id":"training-1"}}')""")
+        turn = self.client.post(self.url, json={"message": "What is training right now?"})
+        self.assertEqual(turn.status_code, 200, turn.text)
+        reply = turn.json()["reply"]
+        for evidence in (
+            "training-1",
+            "environment has changed",
+            "1 of 2 ranks",
+            "secondary",
+            "NVIDIA H200",
+            "loaded checkpoint-20 at step 20",
+        ):
+            self.assertIn(evidence, reply)
+        self.assertNotIn("hidden-fixture", reply)
+        self.assertNotIn("latest", reply)
+        self.assertIsNone(turn.json()["action"])
+
+    def test_active_run_selection_and_missing_historical_observations(self):
+        from types import SimpleNamespace
+
+        import torch
+
+        from simpletuner.helpers.training.run_observation import RankObservation
+
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.agents.run_summary.get_job_repository", return_value=self.jobs
+            )
+        )
+        route = "/api/agents/run-summary"
+        for job_id, status, provider, metadata in [
+            ("old", "completed", "local", {}),
+            ("group-check", "running", "worker", {"group_check": True}),
+            ("captions", "running", "captionflow", {}),
+        ]:
+            asyncio.run(
+                self.jobs.add(
+                    UnifiedJob(job_id, JobType.LOCAL, provider, status, "example", "2026-01-01", metadata=metadata)
+                )
+            )
+        self.assertEqual(self.client.get(route).json()["active_count"], 0)
+        for hidden in ("group-check", "captions", "absent"):
+            self.assertEqual(self.client.get(route, params={"job_id": hidden}).status_code, 404)
+        old = self.client.get(route, params={"job_id": "old"}).json()
+        self.assertIsNone(old["saved_config_sha256_at_submission"])
+        self.assertIsNone(old["matches_current_saved_config"])
+        self.assertEqual(old["ranks"], [])
+        for job_id in ("one", "two"):
+            asyncio.run(self.jobs.add(UnifiedJob(job_id, JobType.LOCAL, "local", "running", "example", "2026-01-01")))
+        runs = self.client.get(route).json()
+        self.assertEqual({r["job_id"] for r in runs["runs"]}, {"one", "two"})
+        observed = RankObservation.observe(
+            SimpleNamespace(device=torch.device("cpu"), process_index=0, num_processes=1, local_process_index=0), "fresh"
+        )
+        self.jobs.record_rank_observation("one", "", observed.model_dump())
+        self.assertEqual(
+            self.client.get(route, params={"job_id": "one"}).json()["ranks"], [{"worker_id": None, **observed.model_dump()}]
         )
 
     def test_lookup_resolves_only_requested_settings_and_explains_the_source(self):

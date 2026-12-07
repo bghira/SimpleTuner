@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, field_validator, model_validator
 
+from simpletuner.helpers.training.run_observation import RankObservation
 from simpletuner.worker_protocol import (
     WORKER_JOB_ACTIVE_STATUSES,
     WORKER_JOB_PROVIDERS,
@@ -134,6 +135,7 @@ class JobStatusUpdate(BaseModel):
     dataloader: list[dict[str, Any]] | None = None
 
     launch_input: WorkerLaunchInput | None = None
+    rank_observation: RankObservation | None = None
 
     @field_validator("status")
     @classmethod
@@ -985,6 +987,12 @@ async def update_job_status(
     job = await _assigned_job(
         job_repo, job_id, worker, reports_progress=bool(request.progress) and request.status in (None, "running")
     )
+    if request.rank_observation is not None:
+        await asyncio.to_thread(
+            job_repo.record_rank_observation, job_id, worker.worker_id, request.rank_observation.model_dump()
+        )
+        if not request.status and not request.progress and request.validation is None:
+            return {"success": True}
     if request.status == "starting" and request.launch_input and not job.metadata.get("group_check"):
         await job_repo.record_worker_launch_input(
             job_id, worker.worker_id, request.launch_input.model_dump(exclude_none=True)

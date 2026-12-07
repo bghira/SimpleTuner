@@ -243,7 +243,7 @@ async def _autostart_training(env: str) -> None:
         RuntimeError: If configuration validation fails
     """
     from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
-    from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+    from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore, config_revision
     from simpletuner.simpletuner_sdk.server.services.training_service import (
         apply_local_accelerate,
         start_training_job,
@@ -257,6 +257,7 @@ async def _autostart_training(env: str) -> None:
 
     config_path, backend = _resolve_config_path(env)
     config_data = _load_config_from_path(config_path, backend)
+    saved_revision = config_revision(config_data) if backend != "env" else None
     complete_config = _coerce_cli_keys(config_data)
 
     store = ConfigStore()
@@ -268,7 +269,7 @@ async def _autostart_training(env: str) -> None:
         error_list = ", ".join(validation_result.errors)
         raise RuntimeError(f"Configuration validation failed: {error_list}")
 
-    job_id = start_training_job(complete_config, env_name=env)
+    job_id = start_training_job(complete_config, env_name=env, saved_config_revision=saved_revision)
     logger.info("Auto-started training job: %s", job_id)
 
 

@@ -3114,6 +3114,7 @@ class TestTrainer(unittest.TestCase):
                 delete_invalid_checkpoints=True,
             )
             trainer.accelerator = Mock(num_processes=1)
+            trainer._report_run_observation = Mock()
             trainer.accelerator.load_state.side_effect = [RuntimeError("bad safetensors"), None]
             trainer.accelerator.wait_for_everyone = Mock()
             trainer.state = {"global_step": 0, "first_epoch": 1, "current_epoch": 1}
@@ -3136,6 +3137,7 @@ class TestTrainer(unittest.TestCase):
                                 with patch("simpletuner.helpers.training.state_tracker.StateTracker.set_epoch"):
                                     trainer.init_resume_checkpoint(lr_scheduler=lr_scheduler)
 
+            trainer._report_run_observation.assert_called_once_with("loaded", os.path.join(tmpdir, "checkpoint-100"), 100)
             deleted_path = Path(tmpdir, "checkpoint-200")
             self.assertFalse(deleted_path.exists())
             trainer.accelerator.load_state.assert_any_call(os.path.join(tmpdir, "checkpoint-200"))
