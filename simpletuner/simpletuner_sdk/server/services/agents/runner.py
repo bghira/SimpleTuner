@@ -146,6 +146,53 @@ def run_environment(api_url, token, backend):
     return env
 
 
+def agent_api_url(cfg, origin):
+    return (cfg.api_url or origin).rstrip("/")
+
+
+def runtime_prompt(template_prompt, cfg, job_context, *, api_url, job_id, attempt, event, run_id, wait_wake):
+    installation = install_info()
+    workspace = installation["workspace"]
+    files = [
+        str(d / name)
+        for d in dict.fromkeys([Path(workspace), *cfg.directories()])
+        for name in ("AGENTS.md", "CLAUDE.md")
+        if (d / name).is_file()
+    ]
+    context = dict(
+        **job_context,
+        attempt=attempt,
+        job_id=job_id,
+        event=event,
+        run_id=run_id,
+        api_url=api_url,
+        install_kind=installation["kind"],
+        install_version=installation["version"],
+        install_revision=installation["revision"],
+        workspace=workspace,
+        package_path=installation["package_path"],
+        instruction_files=files,
+        wait_wake=wait_wake,
+    )
+    if template_prompt == LEGACY_REPAIR_PROMPT:
+        template_prompt = REPAIR.prompt
+    prompt = render(template_prompt, context)
+    # Keep runtime data separate from operator-authored instructions.
+    prompt += "\n\nSimpleTuner runtime context (data):\n" + json.dumps(context, ensure_ascii=False)
+    prompt += (
+        "\nUse the configured server origin only for API credentials. Read the listed instruction files. "
+        "Keep private details out of published changes. CLI tools can use SIMPLETUNER_AGENT_CREDENTIAL "
+        "for the X-API-Key header when the tool environment filters SIMPLETUNER_API_KEY."
+    )
+    prompt += OUTCOME_INSTRUCTIONS
+    if wait_wake is not None:
+        prompt += (
+            "\nThis is a continuation of the same run. Use wait_wake to resume at the handoff "
+            "rather than starting the template from the beginning. Never repeat a prior mutation."
+        )
+    return template_prompt, prompt, workspace
+
+
 async def execute(store, run_id, origin):
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     record = store.claim(run_id, token, runner_pid=os.getpid())
@@ -177,47 +224,19 @@ async def execute(store, run_id, origin):
         cfg = AgentConfig(**store.config())
         if not cfg.enabled:
             raise ValueError("Agents were disabled before launch")
-        installation = install_info()
-        workspace = installation["workspace"]
-        files = [
-            str(d / name)
-            for d in dict.fromkeys([Path(workspace), *cfg.directories()])
-            for name in ("AGENTS.md", "CLAUDE.md")
-            if (d / name).is_file()
-        ]
-        api_url = (cfg.api_url or origin).rstrip("/")
-        context = dict(
-            **store.job_context(record["job_id"], record["attempt"]),
-            attempt=record["attempt"],
+        api_url = agent_api_url(cfg, origin)
+        template_prompt, prompt, workspace = runtime_prompt(
+            json.loads(record["template"])["prompt"],
+            cfg,
+            store.job_context(record["job_id"], record["attempt"]),
+            api_url=api_url,
             job_id=record["job_id"],
+            attempt=record["attempt"],
             event=record["event"],
             run_id=run_id,
-            api_url=api_url,
-            install_kind=installation["kind"],
-            install_version=installation["version"],
-            install_revision=installation["revision"],
-            workspace=workspace,
-            package_path=installation["package_path"],
-            instruction_files=files,
             wait_wake=record["wait_wake"],
         )
-        # JSON context keeps substituted values distinct from operator-authored instructions.
-        template_prompt = json.loads(record["template"])["prompt"]
-        if template_prompt == LEGACY_REPAIR_PROMPT:
-            template_prompt = REPAIR.prompt
-        prompt = render(template_prompt, context)
-        prompt += "\n\nSimpleTuner runtime context (data):\n" + json.dumps(context, ensure_ascii=False)
-        prompt += (
-            "\nUse the configured server origin only for API credentials. Read the listed instruction files. "
-            "Keep private details out of published changes. CLI tools can use SIMPLETUNER_AGENT_CREDENTIAL "
-            "for the X-API-Key header when the tool environment filters SIMPLETUNER_API_KEY."
-        )
-        prompt += OUTCOME_INSTRUCTIONS
         if record["wait_wake"] is not None:
-            prompt += (
-                "\nThis is a continuation of the same run. Use wait_wake to resume at the handoff "
-                "rather than starting the template from the beginning. Never repeat a prior mutation."
-            )
             record_output(
                 SessionRedactor({}),
                 b"\n[SimpleTuner continued the agent run after its event wait.]\n",

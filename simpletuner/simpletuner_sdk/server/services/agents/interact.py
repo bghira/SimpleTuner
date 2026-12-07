@@ -399,13 +399,18 @@ class InteractStore(BaseSQLiteStore):
             return result
 
 
+def training_environment_name(environment: str) -> str:
+    name = environment[:-5].strip() if environment.lower().endswith(".json") else environment
+    if any(segment in {"", ".", ".."} or not re.fullmatch(r"[\w .-]+", segment) for segment in name.split("/")):
+        raise InteractError(422, "Invalid training environment name")
+    return name
+
+
 def environment_context(environment: str, include_datasets: bool = False) -> dict:
     from ..configs_service import CONFIGS_SERVICE, ConfigServiceError
     from ..field_registry_wrapper import lazy_field_registry
 
-    name = environment[:-5].strip() if environment.lower().endswith(".json") else environment
-    if any(segment in {"", ".", ".."} or not re.fullmatch(r"[\w .-]+", segment) for segment in name.split("/")):
-        raise InteractError(422, "Invalid training environment name")
+    training_environment_name(environment)
     try:
         config = CONFIGS_SERVICE.get_config(environment)["config"]
         if not isinstance(config, dict):

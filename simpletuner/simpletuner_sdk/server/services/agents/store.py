@@ -24,6 +24,9 @@ RUN_SUMMARY = (
     "id,template_id,json_extract(template,'$.name') AS template_name,job_id,event,status,created_at,attempt,failure_version,"
     "(SELECT config_name FROM jobs WHERE jobs.job_id=agent_runs.job_id) AS config_name"
 )
+TRAINING_JOBS_SCOPE = """config_name = ? AND (? IS NULL OR user_id = ?)
+                         AND COALESCE(provider, '') != 'captionflow'
+                         AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)"""
 STATUS_EVENTS = {
     "pending": "job.queued",
     "queued": "job.queued",
@@ -233,11 +236,8 @@ class AgentStore(BaseSQLiteStore):
     def training_jobs(self, environment, user_id):
         with self.transaction() as db:
             rows = db.execute(
-                """SELECT job_id, status, created_at FROM jobs
-                   WHERE config_name = ? AND (? IS NULL OR user_id = ?)
-                     AND COALESCE(provider, '') != 'captionflow'
-                     AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
-                   ORDER BY created_at DESC, rowid DESC""",
+                f"""SELECT job_id, status, created_at FROM jobs WHERE {TRAINING_JOBS_SCOPE}
+                    ORDER BY created_at DESC, rowid DESC""",
                 (environment, user_id, user_id),
             )
             return [dict(row) for row in rows]
@@ -512,25 +512,40 @@ class AgentStore(BaseSQLiteStore):
             row = db.execute("SELECT config_name,provider,status,metadata FROM jobs WHERE job_id=?", (job_id,)).fetchone()
             if not row:
                 raise ValueError("Original job is no longer available")
-            meta = json.loads(row["metadata"] or "{}")
-            prior = db.execute(
-                """SELECT attempt, json_extract(outcome,'$.last_context') AS last_context,
-                          json_extract(outcome,'$.pull_request') AS pull_request,
-                          json_extract(outcome,'$.commit') AS "commit"
-                   FROM agent_runs WHERE job_id=? AND attempt<? AND
-                       (last_context IS NOT NULL OR pull_request IS NOT NULL OR "commit" IS NOT NULL)
-                   ORDER BY attempt DESC LIMIT 1""",
-                (job_id, before_attempt),
+            return self._job_context(db, row, job_id, before_attempt)
+
+    def preview_job_context(self, job_id, environment, user_id):
+        with self.transaction() as db:
+            db.execute("BEGIN")
+            row = db.execute(
+                f"""SELECT config_name,provider,status,metadata FROM jobs
+                    WHERE job_id = ? AND {TRAINING_JOBS_SCOPE}""",
+                (job_id, environment, user_id, user_id),
             ).fetchone()
-            return dict(
-                last_context=prior["last_context"] if prior else None,
-                prior_attempt=(
-                    dict(attempt=prior["attempt"], pull_request=prior["pull_request"], commit=prior["commit"])
-                    if prior
-                    else None
-                ),
-                config_name=row["config_name"] or "",
-                provider=row["provider"] or "",
-                status=row["status"],
-                worker_ids=meta.get("worker_ids") or ([meta["worker_id"]] if meta.get("worker_id") else []),
-            )
+            if not row:
+                raise KeyError("Training job not found in the selected environment")
+            attempt = db.execute("SELECT COALESCE(MAX(attempt),0)+1 FROM agent_runs WHERE job_id=?", (job_id,)).fetchone()[0]
+            return attempt, self._job_context(db, row, job_id, attempt)
+
+    @staticmethod
+    def _job_context(db, row, job_id, before_attempt):
+        meta = json.loads(row["metadata"] or "{}")
+        prior = db.execute(
+            """SELECT attempt, json_extract(outcome,'$.last_context') AS last_context,
+                      json_extract(outcome,'$.pull_request') AS pull_request,
+                      json_extract(outcome,'$.commit') AS "commit"
+               FROM agent_runs WHERE job_id=? AND attempt<? AND
+                   (last_context IS NOT NULL OR pull_request IS NOT NULL OR "commit" IS NOT NULL)
+               ORDER BY attempt DESC LIMIT 1""",
+            (job_id, before_attempt),
+        ).fetchone()
+        return dict(
+            last_context=prior["last_context"] if prior else None,
+            prior_attempt=(
+                dict(attempt=prior["attempt"], pull_request=prior["pull_request"], commit=prior["commit"]) if prior else None
+            ),
+            config_name=row["config_name"] or "",
+            provider=row["provider"] or "",
+            status=row["status"],
+            worker_ids=meta.get("worker_ids") or ([meta["worker_id"]] if meta.get("worker_id") else []),
+        )

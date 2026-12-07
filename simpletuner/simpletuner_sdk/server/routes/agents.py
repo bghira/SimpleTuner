@@ -39,10 +39,11 @@ from ..services.agents.interact import (
     load_backend,
     pending_form,
     supports_live_progress,
+    training_environment_name,
 )
 from ..services.agents.interact_config import config_report
 from ..services.agents.run_summary import render_summary, run_summary
-from ..services.agents.runner import executable_search_path, ollama_base_url
+from ..services.agents.runner import agent_api_url, executable_search_path, ollama_base_url, runtime_prompt
 from ..services.agents.store import AgentStore
 from ..services.agents.templates import (
     EVENTS,
@@ -158,6 +159,70 @@ def templates(store: AgentStore = Depends(store_for_request)):
 
 class TemplateRequest(AgentTemplate):
     builtin: bool | None = Field(default=None, exclude=True)
+
+
+class TemplateRenderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    environment: str = Field(min_length=1, max_length=256)
+    job_id: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+@router.post("/templates/{template_id}/render")
+def render_template(
+    template_id: str,
+    payload: TemplateRenderRequest,
+    request: Request,
+    response: Response,
+    auth=Depends(agent_admin),
+    store: AgentStore = Depends(store_for_request),
+):
+    response.headers["Cache-Control"] = "no-store"
+    template = next((item for item in store.templates() if item["id"] == template_id), None)
+    if template is None:
+        raise HTTPException(404, "Agent template does not exist")
+    if payload.job_id is not None:
+        owner = None
+        if not auth.has_permission("job.view.all"):
+            auth.require_permission("job.view.own")
+            owner = auth.user.id
+        try:
+            attempt, job_context = store.preview_job_context(payload.job_id, payload.environment, owner)
+        except KeyError as exc:
+            raise HTTPException(404, exc.args[0]) from exc
+    else:
+        try:
+            environment = training_environment_name(payload.environment)
+        except InteractError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        job_context = {
+            "config_name": environment,
+            "provider": None,
+            "status": None,
+            "worker_ids": [],
+            "last_context": None,
+            "prior_attempt": None,
+        }
+        attempt = None
+
+    cfg = AgentConfig.model_validate(store.config())
+    origin = getattr(request.app.state, "remote_access_origin", "http://localhost:8001")
+    _, prompt, _ = runtime_prompt(
+        template["prompt"],
+        cfg,
+        job_context,
+        api_url=agent_api_url(cfg, origin),
+        job_id=payload.job_id,
+        attempt=attempt,
+        event="manual",
+        run_id="<preview>",
+        wait_wake=None,
+    )
+    return {
+        "prompt": prompt,
+        "template_id": template_id,
+        "environment": job_context["config_name"],
+        "job_id": payload.job_id,
+    }
 
 
 @router.post("/templates", status_code=201)
