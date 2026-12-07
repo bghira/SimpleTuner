@@ -784,6 +784,10 @@ class AgentTest(unittest.TestCase):
             path = f"/api/agents/runs/{run_id}/log"
             self.assertEqual(c.get(path).status_code, 403)
             user.is_admin = True
+            [run] = c.get("/api/agents/runs").json()["runs"]
+            self.assertEqual(run["id"], run_id)
+            self.assertEqual(run["config_name"], "example")
+            self.assertEqual(run["created_at"], self.store.run(run_id)["created_at"])
             self.assertEqual(c.get("/api/agents/runs/unknown/log").status_code, 404)
             self.assertEqual(c.get(path, params={"limit": 65}).status_code, 422)
             response = c.get(path)

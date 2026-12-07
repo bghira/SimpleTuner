@@ -21,7 +21,8 @@ from .templates import (
 )
 
 RUN_SUMMARY = (
-    "id,template_id,json_extract(template,'$.name') AS template_name,job_id,event,status,created_at,attempt,failure_version"
+    "id,template_id,json_extract(template,'$.name') AS template_name,job_id,event,status,created_at,attempt,failure_version,"
+    "(SELECT config_name FROM jobs WHERE jobs.job_id=agent_runs.job_id) AS config_name"
 )
 STATUS_EVENTS = {
     "pending": "job.queued",
@@ -358,9 +359,7 @@ class AgentStore(BaseSQLiteStore):
         with self.transaction() as db:
             db.execute("BEGIN")
             row = db.execute(
-                f"""SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,
-                    (SELECT config_name FROM jobs WHERE jobs.job_id=agent_runs.job_id) AS config_name
-                    FROM agent_runs WHERE id=?""",
+                f"SELECT {RUN_SUMMARY},output,outcome,acknowledged_at FROM agent_runs WHERE id=?",
                 (run_id,),
             ).fetchone()
             if not row:

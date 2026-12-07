@@ -1,5 +1,42 @@
 const agentSections = ['interact', 'runs', 'configuration', 'templates'];
 let agentNavigationWrite = Promise.resolve();
+const agentLogBatchSize = 200;
+
+function parseAgentLogJSON(text) {
+    const source = text.trim();
+    const fenced = source.match(/^```json\r?\n([\s\S]+)\r?\n```$/i);
+    const json = fenced?.[1] ?? source;
+    if (/^[\[{"]/.test(json)) {
+        try {
+            return JSON.parse(json);
+        } catch {
+            // CLI output can contain fragments and ordinary terminal text.
+        }
+    }
+}
+
+function agentLogText(value, depth = 0) {
+    if (depth >= 8 || value == null) return '';
+    if (typeof value === 'string') {
+        const decoded = parseAgentLogJSON(value);
+        return decoded === undefined ? value : agentLogText(decoded, depth + 1);
+    }
+    if (Array.isArray(value)) {
+        return value.map(block => agentLogText(block, depth + 1)).filter(Boolean).join('\n');
+    }
+    if (typeof value !== 'object') return '';
+    const content = value.summary ? [value.summary, value.last_context]
+        : value.text ?? value.content ?? value.reply ?? value.result ?? value.aggregated_output ??
+            value.output ?? value.message ?? value.context;
+    return agentLogText(value.command ? [value.command, content] : content, depth + 1);
+}
+
+function newAgentLog() {
+    return {
+        view: 'readable', page: null, pageNumber: 0, cursors: [0], entries: [],
+        visibleEntries: agentLogBatchSize, loading: false, error: '',
+    };
+}
 
 function agentLogEntries(page) {
     if (!page?.text) return [];
@@ -10,36 +47,27 @@ function agentLogEntries(page) {
         if (entries.at(-1)?.type === 'text') entries.at(-1).text += text;
         else entries.push({ type: 'text', text });
     };
-    let events = 0;
     for (const [index, line] of lines.entries()) {
         const last = index === lines.length - 1;
-        if (events >= 200) {
-            entries.push({ type: 'notice', text: 'The remaining lines on this page are shown as terminal text.' });
-            addText(lines.slice(index).join('\n'));
-            break;
-        }
         const partial = (index === 0 && page.starts_mid_line) || (last && trailingPartial);
-        if (!partial && /^\s*[\[{]/.test(line)) {
-            try {
-                const data = JSON.parse(line);
-                const item = data.item ?? data.part ?? {};
-                const message = data.message ?? {};
-                const label = item.type ?? message.role ?? data.role ?? data.type ?? 'JSON event';
-                const content = item.text ?? item.command ?? message.content ?? data.content ?? data.text;
-                const tool = item.tool ?? item.name ?? data.tool_name ??
-                    (Array.isArray(content) ? content.find(block => block?.type === 'tool_use')?.name : null);
-                const text = Array.isArray(content)
-                    ? content.map(block => block?.text ?? '').filter(Boolean).join('\n')
-                    : typeof content === 'string' ? content : '';
-                entries.push({
-                    type: 'event', label: [label, tool].filter(part => typeof part === 'string').join(' · '),
-                    text, details: JSON.stringify(data, null, 2),
-                });
-                events++;
-                continue;
-            } catch {
-                // Non-JSON CLI output is shown without interpreting it.
-            }
+        const data = partial ? undefined : parseAgentLogJSON(line);
+        if (data && typeof data === 'object') {
+            const item = data.item ?? data.part;
+            const message = data.message;
+            const label = item?.type ?? message?.role ?? data.role ?? data.type ?? data.status ?? 'JSON event';
+            const content = message?.content ?? data.content;
+            const tool = item?.tool ?? item?.name ?? data.tool_name ??
+                (Array.isArray(content) ? content.find(block => block?.type === 'tool_use')?.name : null);
+            entries.push({
+                type: 'event', label: [label, tool].filter(part => typeof part === 'string').join(' · '),
+                text: agentLogText(item) || agentLogText(message) || agentLogText(data),
+                details: JSON.stringify(data, null, 2),
+            });
+            continue;
+        }
+        if (typeof data === 'string') {
+            addText(agentLogText(data) + (last ? '' : '\n'));
+            continue;
         }
         if (line || !last) addText(line + (last ? '' : '\n'));
     }
@@ -162,15 +190,9 @@ window.agentsComponent = function() {
         editor: null,
         deletingTemplate: null,
         selectedRun: null,
+        runLog: newAgentLog(),
         logRun: null,
-        logPage: null,
-        logView: 'readable',
-        logEntries: [],
-        logCursors: [0],
-        logPageNumber: 0,
-        logRequest: 0,
-        logLoading: false,
-        logError: '',
+        sessionLog: newAgentLog(),
         logTrigger: null,
         runForm: { template_id: '', job_id: '' },
         pending: '',
@@ -474,7 +496,7 @@ window.agentsComponent = function() {
 
         async submitRun() {
             await this.work('Submitting agent run…', async () => {
-                this.selectedRun = await this.request('/runs', 'POST', this.runForm);
+                this.showRun(await this.request('/runs', 'POST', this.runForm));
                 this.applyRuns(await this.request('/runs'));
                 this.notice = 'Agent run submitted.';
             });
@@ -489,7 +511,7 @@ window.agentsComponent = function() {
             await this.work('Loading run details…', async () => {
                 const path = `/runs/${encodeURIComponent(id)}`;
                 const run = await this.request(path);
-                this.selectedRun = run;
+                this.showRun(run);
                 await this.$nextTick();
                 if (this.agentSection !== 'runs' || !this.$refs.runDetails?.getClientRects().length) return;
                 if (run.failure_version && !run.acknowledged_at) {
@@ -499,62 +521,69 @@ window.agentsComponent = function() {
             });
         },
 
+        showRun(run) {
+            if (this.selectedRun?.id !== run.id) this.runLog = newAgentLog();
+            this.selectedRun = run;
+            this.loadLogPage(run, this.runLog, this.runLog.pageNumber);
+        },
+
         openLog(run, trigger) {
             this.logRun = run;
             this.logTrigger = trigger;
-            this.logPage = null;
-            this.logView = 'readable';
-            this.logCursors = [0];
-            this.logPageNumber = 0;
+            this.sessionLog = newAgentLog();
             this.$refs.sessionLog.showModal();
-            this.loadLogPage(0);
+            this.loadLogPage(run, this.sessionLog, 0);
         },
 
         closeLog() {
-            this.logRequest++;
             this.logRun = null;
-            this.logPage = null;
-            this.logEntries = [];
-            this.logError = '';
-            this.logLoading = false;
+            this.sessionLog = newAgentLog();
             this.logTrigger?.focus();
             this.logTrigger = null;
         },
 
-        async loadLogPage(page, cursor = this.logCursors[page]) {
-            if (!this.logRun || this.logLoading) return;
-            const request = ++this.logRequest;
-            this.logLoading = true;
-            this.logError = '';
+        async loadLogPage(run, log, page, cursor = log.cursors[page]) {
+            if (!run || log.loading) return;
+            log.loading = true;
+            log.error = '';
             try {
-                const result = await this.request(`/runs/${encodeURIComponent(this.logRun.id)}/log?` +
+                const result = await this.request(`/runs/${encodeURIComponent(run.id)}/log?` +
                     new URLSearchParams({ after: cursor }));
-                if (request !== this.logRequest) return;
-                this.logCursors[page] = cursor;
-                this.logPageNumber = page;
-                this.logPage = result;
-                this.logEntries = agentLogEntries(result);
+                log.cursors[page] = cursor;
+                log.pageNumber = page;
+                log.page = result;
+                log.entries = agentLogEntries(result);
+                log.visibleEntries = agentLogBatchSize;
             } catch (error) {
-                if (request === this.logRequest) this.logError = error.message;
+                log.error = error.message;
             } finally {
-                if (request === this.logRequest) this.logLoading = false;
+                log.loading = false;
             }
         },
 
-        get emptyLogMessage() {
-            if (!this.logPage) return '';
-            if (this.logPage.retention === 'expired') return 'This session log has expired.';
-            if (this.logPage.status === 'waiting') return 'Waiting for a training event. Refresh log to check again.';
-            if (['queued', 'running'].includes(this.logPage.status)) return 'Waiting for output. Refresh log to check again.';
-            if (this.logPage.retention === 'not_recorded') return 'A full session log was not recorded for this run.';
+        showMoreLogEntries(log) {
+            log.visibleEntries += agentLogBatchSize;
+        },
+
+        emptyLogMessage(page) {
+            if (!page) return '';
+            if (page.retention === 'expired') return 'This session log has expired.';
+            if (page.status === 'waiting') return 'Waiting for a training event. Refresh log to check again.';
+            if (['queued', 'running'].includes(page.status)) return 'Waiting for output. Refresh log to check again.';
+            if (page.retention === 'not_recorded') return 'A full session log was not recorded for this run.';
             return 'This run produced no session output.';
+        },
+
+        get savedRunOutput() {
+            if (this.runLog.loading || (this.runLog.page?.text && this.selectedRun?.status !== 'failed')) return [];
+            return agentLogEntries({text: this.selectedRun?.output, status: this.selectedRun?.status});
         },
 
         async refreshRuns() {
             await this.work('Refreshing agent runs…', async () => {
                 this.applyRuns(await this.request('/runs'));
                 if (this.selectedRun) {
-                    this.selectedRun = await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`);
+                    this.showRun(await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`));
                 }
             });
         },

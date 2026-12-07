@@ -1,3 +1,4 @@
+{% from "partials/agent_run_log.html" import agent_run_log %}
 {% macro context_setting(id, value, backend, model) %}
 <div class="my-3">
     <label for="{{ id }}" class="form-label">Maximum input context (tokens)</label>
@@ -429,7 +430,9 @@
                                     <div class="text-break">
                                         <strong x-text="run.template_name"></strong>
                                         <span class="badge text-capitalize" :class="run.status === 'waiting' ? 'bg-info text-dark' : 'bg-secondary'" x-text="run.status"></span>
-                                        <div class="small text-muted" x-text="run.job_id"></div>
+                                        <div class="small" x-text="run.config_name || run.job_id"></div>
+                                        <time class="small text-muted" :datetime="run.created_at"
+                                              x-text="new Date(run.created_at).toLocaleString()"></time>
                                     </div>
                                     <div class="d-flex flex-wrap gap-2">
                                         <button type="button" class="btn btn-sm btn-outline-primary"
@@ -464,6 +467,8 @@
                                     <dt x-show="selectedRun.outcome?.commit">Commit</dt>
                                     <dd x-show="selectedRun.outcome?.commit"><code x-text="selectedRun.outcome?.commit"></code></dd>
                                     <dt>Run ID</dt><dd x-text="selectedRun.id"></dd>
+                                    <dt x-show="selectedRun.config_name">Environment</dt>
+                                    <dd x-show="selectedRun.config_name" x-text="selectedRun.config_name"></dd>
                                     <dt>Training job ID</dt><dd x-text="selectedRun.job_id"></dd>
                                     <dt x-show="selectedRun.wait">Waiting for</dt>
                                     <dd x-show="selectedRun.wait" x-text="selectedRun.wait && window.agentWaitLabel(selectedRun.wait)"></dd>
@@ -477,9 +482,7 @@
                                     <dt>Created</dt><dd><time :datetime="selectedRun.created_at" x-text="new Date(selectedRun.created_at).toLocaleString()"></time></dd>
                                 </dl>
                                 <h6>Agent output</h6>
-                                <pre class="text-reset mb-0" x-show="selectedRun.output" x-text="selectedRun.output"></pre>
-                                <p class="text-muted mb-0" x-show="!selectedRun.output"
-                                   x-text="selectedRun.status === 'waiting' ? 'Waiting for a training event. Refresh to check progress.' : (['queued', 'running'].includes(selectedRun.status) ? 'Waiting for output. Refresh to check progress.' : 'No output recorded.')"></p>
+                                {{ agent_run_log('runLog', 'selectedRun', 'agents-run-output') }}
                             </section>
                         </template>
                     </div>
@@ -488,64 +491,15 @@
         </div>
     </div>
     <dialog id="agents-session-log" x-ref="sessionLog" @close="closeLog()"
-            class="rounded border bg-body text-body p-3" style="width: min(56rem, calc(100% - 2rem));"
-            aria-labelledby="agents-session-log-heading">
+            class="agent-form-dialog agent-run-log-dialog" aria-labelledby="agents-session-log-heading">
         <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
             <h5 id="agents-session-log-heading" class="mb-0">Agent session log</h5>
             <form method="dialog">
-                <button type="submit" class="btn btn-sm btn-outline-secondary" autofocus>Close log</button>
+                <button type="submit" class="btn btn-sm btn-primary" autofocus>Close log</button>
             </form>
         </div>
-        <p class="small text-muted text-break mt-2" x-text="logRun ? logRun.template_name + ' · ' + logRun.job_id + ' · ' + logRun.id : ''"></p>
-        <div role="status" aria-live="polite" class="mb-2">
-            <span x-show="logLoading">Loading session log…</span>
-            <span x-show="!logLoading && logPage && !logPage.text" x-text="emptyLogMessage"></span>
-        </div>
-        <p class="text-danger" role="alert" x-show="logError" x-text="logError"></p>
-        <div class="d-flex gap-2 mb-2" role="group" aria-label="Log display" x-show="logPage?.text">
-            <button type="button" class="btn btn-sm btn-outline-primary"
-                    :aria-pressed="logView === 'readable'" @click="logView = 'readable'">Readable events</button>
-            <button type="button" class="btn btn-sm btn-outline-primary"
-                    :aria-pressed="logView === 'raw'" @click="logView = 'raw'">Raw output</button>
-        </div>
-        <div id="agents-session-log-events" class="border rounded p-2 mb-2 overflow-auto" style="max-height: 55vh;"
-             tabindex="0" role="region" aria-label="Readable session events" x-show="logPage?.text && logView === 'readable'">
-            <p class="small text-muted" x-show="logPage?.starts_mid_line">
-                This page starts in the middle of a line. The continuation is shown as terminal text.
-            </p>
-            <template x-for="(entry, index) in logEntries" :key="index">
-                <div class="mb-2">
-                    <template x-if="entry.type === 'event'">
-                        <div class="border rounded p-2">
-                            <strong class="text-break" x-text="entry.label"></strong>
-                            <div class="text-break" style="white-space: pre-wrap;" x-show="entry.text" x-text="entry.text"></div>
-                            <details>
-                                <summary>JSON event details</summary>
-                                <pre class="mb-0" style="white-space: pre-wrap; overflow-wrap: anywhere;" x-text="entry.details"></pre>
-                            </details>
-                        </div>
-                    </template>
-                    <template x-if="entry.type === 'text'">
-                        <pre class="mb-0" style="white-space: pre-wrap; overflow-wrap: anywhere;" x-text="entry.text"></pre>
-                    </template>
-                    <template x-if="entry.type === 'notice'">
-                        <p class="small text-muted mb-0" x-text="entry.text"></p>
-                    </template>
-                </div>
-            </template>
-        </div>
-        <pre id="agents-session-log-output" class="border rounded p-2 mb-2 overflow-auto"
-             style="max-height: 55vh; white-space: pre-wrap; overflow-wrap: anywhere;"
-             tabindex="0" aria-label="Raw terminal output"
-             x-show="logPage?.text && logView === 'raw'" x-text="logPage?.text ?? ''"></pre>
-        <div class="d-flex flex-wrap gap-2 align-items-center">
-            <button type="button" class="btn btn-sm btn-outline-primary" @click="loadLogPage(logPageNumber)"
-                    :disabled="logLoading">Refresh log</button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" @click="loadLogPage(logPageNumber - 1)"
-                    :disabled="logLoading || !logPageNumber">Previous page</button>
-            <span x-show="logPage?.text" aria-live="polite" x-text="'Page ' + (logPageNumber + 1)"></span>
-            <button type="button" class="btn btn-sm btn-outline-secondary" @click="loadLogPage(logPageNumber + 1, logPage.cursor)"
-                    :disabled="logLoading || !logPage?.has_more">Next page</button>
-        </div>
+        <p class="small text-muted text-break mt-2"
+           x-text="logRun ? [logRun.template_name, logRun.config_name || logRun.job_id].join(' · ') : ''"></p>
+        {{ agent_run_log('sessionLog', 'logRun', 'agents-session-log', modal=true) }}
     </dialog>
 </section>
