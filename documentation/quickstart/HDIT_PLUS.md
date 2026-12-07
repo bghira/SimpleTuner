@@ -13,6 +13,20 @@ We wanted an openly inspectable route to training a prompt-conditioned model fro
 - **Explorative Modeling (XM).** The edit experiments used two candidate noise draws per image at one sampled timestep. Training selects the candidate with the lowest loss and reuses that selection for the loop losses. This adds training compute and leaves Euler sampling unchanged. [XM paper](https://arxiv.org/abs/2607.27372) · [SimpleTuner guide](../experimental/EXPLORATION_MODELING.md)
 - **Optimization and editing.** The recipe uses µP initialization, compensated BF16 AdamW, EMA, and regional compilation. The edit layout adds a zero-initialized projection for an aligned RGB reference. The `128px-edit-dca` flavour also mixes recent layer updates into image attention. [DeepCrossAttention](https://arxiv.org/abs/2502.06785)
 
+## Whole-denoiser experts
+
+The 512px MoE checkpoint routes each image to one of ten complete HDiT+ denoisers. The router starts from the nine noise levels in `expert_sigma_boundaries` and uses the masked SigLIP and UMT5 embeddings to choose within the current or adjacent bands. During training, 5% of examples also run a neighboring expert on the same noisy image. Their reconstruction errors supervise the router. Both CFG evaluations use the expert selected by the positive prompt.
+
+This checkpoint sets `near_clean_probability` to 0.1. With the default flow sampler, 10% of draws come uniformly from the interval below the first boundary (σ = 0.25). Load the raw or EMA denoiser with the model class as shown below.
+
+```python
+import torch
+from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
+
+repo = "SimpleTuner/hdit-plus-512px-moe-10e"
+denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
+```
+
 ## Start a full training run
 
 Use a SimpleTuner checkout with HDiT+, a CUDA environment supporting KohakuFA-CuTe neighborhood attention, and Webshart 0.9.10 or later on each worker. The example initializes the denoiser from scratch and downloads the frozen text encoders and DINOv2 teacher. It trains the full denoiser with the `256px` architecture flavour at a 512 px area target. Start with a lower `train_batch_size` if needed and configure the launch topology for your hardware. [Installation](../INSTALL.md) · [Distributed training](../DISTRIBUTED.md#webshart-cache-and-startup)

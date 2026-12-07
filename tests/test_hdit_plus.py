@@ -93,6 +93,105 @@ class HDiTPlusTests(unittest.TestCase):
             torch.ones(batch, 512, dtype=torch.bool),
         )
 
+    def test_expert_dispatch_preserves_dense_predictions_taps_and_checkpoint(self):
+        from simpletuner.helpers.utils.hidden_state_buffer import HiddenStateBuffer
+
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(47)
+            model = HDiTPlusTransformer2DModel(
+                width_multiplier=1,
+                local_depth=1,
+                coarse_depth=2,
+                coarse_loops=2,
+                expert_sigma_boundaries=(0.3, 0.6),
+                near_clean_probability=0.1,
+            )
+            with torch.no_grad():
+                for expert in model.experts:
+                    expert.rgb_out.weight.normal_(std=0.01)
+            with tempfile.TemporaryDirectory() as directory:
+                model.save_pretrained(directory)
+                model = HDiTPlusTransformer2DModel.from_pretrained(directory)
+            image = torch.randn(3, 3, 24, 24)
+            sigma = torch.tensor([0.8, 0.1, 0.4])
+            text = tuple(x[:, :4] for x in self.conditioning(3))
+            states = HiddenStateBuffer(capture_layers={1})
+            with (
+                patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+                torch.no_grad(),
+            ):
+                ids = model.router(sigma, *text).argmax(-1)
+                self.assertEqual(ids.tolist(), [2, 0, 1])
+                actual = model(image, sigma, *text, hidden_states_buffer=states, return_loop_predictions=True)
+                self.assertEqual(set(states), {"layer_1"})
+                for row, expert in enumerate(ids):
+                    section = slice(row, row + 1)
+                    dense_states = {}
+                    expected = model.experts[expert](
+                        image[section],
+                        sigma[section],
+                        *(x[section] for x in text),
+                        hidden_states_buffer=dense_states,
+                        return_loop_predictions=True,
+                    )
+                    for merged, dense in zip(actual, expected, strict=True):
+                        torch.testing.assert_close(merged[section], dense, atol=0, rtol=0)
+                    torch.testing.assert_close(states["layer_1"][section], dense_states["layer_1"], atol=0, rtol=0)
+
+    def test_cfg_routes_positive_and_negative_through_the_same_expert(self):
+        model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=1, expert_sigma_boundaries=(0.5,))
+        pipe = HDiTPlusPipeline(model, FlowMatchEulerDiscreteScheduler())
+        text = torch.ones(1, 2, 1152)
+        mask = torch.ones(1, 2, dtype=torch.bool)
+
+        def choose(sigma, positive, *rest):
+            return torch.tensor([[0.0, 1.0]]) if positive.mean() > 0 else torch.tensor([[1.0, 0.0]])
+
+        with (
+            patch.object(model.router, "forward", side_effect=choose) as gate,
+            patch.object(model, "forward", side_effect=lambda image, *args, **kwargs: torch.zeros_like(image)) as denoise,
+        ):
+            pipe(
+                prompt_embeds=text,
+                prompt_attention_mask=mask,
+                negative_prompt_embeds=-text,
+                negative_prompt_attention_mask=mask,
+                height=24,
+                width=24,
+                guidance_scale=4,
+                num_inference_steps=2,
+                output_type="latent",
+            )
+        self.assertEqual(gate.call_count, 2)
+        self.assertEqual([c.kwargs["expert_ids"].tolist() for c in denoise.call_args_list], [[1]] * 4)
+
+    def test_router_comparison_learns_from_the_lower_error_expert(self):
+        from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
+
+        class ConstantExpert(nn.Module):
+            def __init__(self, value):
+                super().__init__()
+                self.value = nn.Parameter(torch.tensor(value))
+
+            def forward(self, image, sigma, *args, **kwargs):
+                return self.value.expand_as(image)
+
+        router = HDiTPlusRouter([0.5], (2, 3))
+        experts = nn.ModuleList([ConstantExpert(1.0), ConstantExpert(0.0)])
+        sigma = torch.full((256,), 0.4)
+        target = torch.zeros(256, 3, 2, 2)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(43)
+            out, loss = route_batch(experts, router, target, sigma, (None,) * 4, None, None, None, False, target, None)
+        before = router(sigma, None, None, None, None).detach()
+        optimizer = torch.optim.SGD(router.parameters(), lr=0.01)
+        (out.square().mean() + loss).backward()
+        self.assertIsNotNone(experts[1].value.grad)
+        self.assertEqual(experts[1].value.grad.item(), 0.0)
+        optimizer.step()
+        change = router(sigma, None, None, None, None).detach() - before
+        self.assertTrue(torch.all(change[:, 1] > change[:, 0]))
+
     def test_looped_bottleneck_reuses_blocks_with_final_pass_taps_and_shared_decoder(self):
         base = HDiTPlusTransformer2DModel(width_multiplier=1, coarse_depth=2, local_depth=1, deep_cross_attention=True)
         with torch.no_grad():

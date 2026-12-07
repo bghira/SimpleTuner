@@ -13,6 +13,20 @@ HDiT+ 是一个在像素空间进行文本条件图像生成的开源研究实�
 - **探索式建模（XM）。** 编辑实验为同一图像在同一时间步选择两个噪声候选。训练选取损失最低的候选，也将该选择用于循环损失。推理仍通过 Euler 采样。[XM 论文](https://arxiv.org/abs/2607.27372) · [指南](../experimental/EXPLORATION_MODELING.md)
 - **优化和编辑。** 使用 µP 初始化、带补偿的 BF16 AdamW、EMA 和区域编译。编辑模型添加一个零初始化的投影来接收对齐的 RGB 参考图。`128px-edit-dca` 还将最近的层更新混入图像注意力。[DeepCrossAttention](https://arxiv.org/abs/2502.06785)
 
+## 完整去噪器专家
+
+512px MoE 检查点为每张图像选择十个完整 HDiT+ 去噪器中的一个。路由器以 `expert_sigma_boundaries` 中的九个噪声水平为初始边界，使用应用了掩码的 SigLIP 和 UMT5 嵌入，在当前区间及其相邻区间中选择专家。训练时，5% 的样本还会由相邻专家处理同一张带噪图像，两者的重建误差为路由器提供监督。CFG 的两次计算都使用正面提示所选的专家。
+
+该检查点将 `near_clean_probability` 设为 0.1。默认流采样器会从第一个边界（σ = 0.25）以下的区间均匀抽取 10% 的样本。以下示例可加载原始权重或 EMA 权重。
+
+```python
+import torch
+from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
+
+repo = "SimpleTuner/hdit-plus-512px-moe-10e"
+denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
+```
+
 ## 开始全模型训练
 
 使用包含 HDiT+ 的 SimpleTuner、支持 KohakuFA-CuTe 邻域注意力的 CUDA 环境，以及每台工作节点上的 Webshart 0.9.10 或更高版本。示例从零初始化去噪器，并下载冻结的文本编码器和 DINOv2 教师模型。它用 `256px` 架构在 512 px 的目标像素面积下训练。根据硬件调整 `train_batch_size` 和启动进程数。[安装](../INSTALL.md) · [分布式训练](../DISTRIBUTED.zh.md#webshart-cache-and-startup)

@@ -114,9 +114,15 @@ class HDiTPlus(ImageModelFoundation):
     def sample_default_flow_sigmas(self, batch: dict, state: dict) -> torch.Tensor:
         sigmas = super().sample_default_flow_sigmas(batch, state)
         probability = getattr(self.config, "hdit_cosmap_probability", 0.0)
-        if probability == 0:
-            return sigmas
+        if probability:
+            sigmas = self._mix_cosmap(batch, sigmas, probability)
+        cfg = self._checkpoint_config
+        if extra := cfg.get("near_clean_probability", 0):
+            near = torch.rand_like(sigmas) * cfg["expert_sigma_boundaries"][0]
+            sigmas = torch.where(torch.rand_like(sigmas) < extra, near, sigmas)
+        return sigmas
 
+    def _mix_cosmap(self, batch, sigmas, probability):
         # The unshifted CosMap quantile has odds tan(pi * u / 2).
         u = torch.rand_like(sigmas).clamp_min(torch.finfo(sigmas.dtype).eps / 2)
         log_odds = torch.tan(u * (math.pi / 2)).log()
@@ -186,7 +192,7 @@ class HDiTPlus(ImageModelFoundation):
         super()._init_crepa_regularizer()
         if self.crepa_regularizer is not None:
             crepa = self.crepa_regularizer
-            depth = len(self.get_trained_component().coarse)
+            depth = self.get_trained_component().config.coarse_depth
             if not 0 <= int(crepa.block_index) < depth:
                 raise ValueError(f"HDiT+ crepa_block_index must select one of the {depth} coarse blocks.")
             self._set_crepa_mup_shapes()
@@ -218,7 +224,7 @@ class HDiTPlus(ImageModelFoundation):
     @cached_property
     def _checkpoint_config(self):
         transformer_path = getattr(self.config, "pretrained_transformer_model_name_or_path", None)
-        path = transformer_path or self.config.pretrained_model_name_or_path
+        path = transformer_path or getattr(self.config, "pretrained_model_name_or_path", None)
         if path:
             subfolder = self.config.pretrained_transformer_subfolder if transformer_path else self.MODEL_SUBFOLDER
             return self.MODEL_CLASS.load_config(
@@ -320,6 +326,9 @@ class HDiTPlus(ImageModelFoundation):
         sigma = prepared_batch["sigmas"].reshape(image.shape[0], -1)[:, 0]
         states = self._new_hidden_state_buffer()
         supervise = self.model.training and torch.is_grad_enabled()
+        router_kwargs = {}
+        if supervise and getattr(self.get_trained_component().config, "expert_sigma_boundaries", None):
+            router_kwargs["routing_target"] = prepared_batch["latents"]
         clean = self.model(
             image,
             sigma,
@@ -327,11 +336,16 @@ class HDiTPlus(ImageModelFoundation):
             hidden_states_buffer=states,
             reference=prepared_batch.get("conditioning_latents"),
             return_loop_predictions=supervise,
+            **router_kwargs,
         )
+        if router_kwargs:
+            clean, router_loss = clean
         output = {
             "model_prediction": self.MODEL_CLASS.velocity(image, clean[-1] if supervise else clean, sigma),
             "hidden_states_buffer": states,
         }
+        if router_kwargs:
+            output["hdit_router_loss"] = router_loss
         if supervise and len(clean) > 1:
             output["intermediate_predictions"] = tuple(self.MODEL_CLASS.velocity(image, pred, sigma) for pred in clean[:-1])
         if "xm_candidate_count" in prepared_batch:
@@ -340,6 +354,10 @@ class HDiTPlus(ImageModelFoundation):
 
     def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
         loss, logs = super().loss_with_logs(prepared_batch, model_output, apply_conditioning_mask)
+        if "hdit_router_loss" in model_output:
+            router_loss = model_output["hdit_router_loss"]
+            loss = loss + 0.01 * router_loss
+            logs = {**(logs or {}), "hdit_router_loss": router_loss.detach()}
         # XM has selected the final prediction's winning noise draw for every exit.
         if intermediate := model_output.get("intermediate_predictions"):
             losses = [

@@ -13,6 +13,20 @@ El objetivo era ofrecer un modo abierto de entrenar desde cero un generador por 
 - **Explorative Modeling (XM).** Los ensayos de edición usaron dos ruidos por imagen para un mismo timestep. Se selecciona el candidato de menor pérdida y se reutiliza esa selección para las pérdidas intermedias. El muestreo Euler se mantiene. [Artículo de XM](https://arxiv.org/abs/2607.27372) · [Guía](../experimental/EXPLORATION_MODELING.md)
 - **Optimización y edición.** Se usan inicialización µP, AdamW BF16 compensado, EMA y compilación regional. La variante de edición añade una proyección inicialmente nula para una referencia RGB alineada. `128px-edit-dca` también mezcla actualizaciones recientes de capas en la atención de imagen. [DeepCrossAttention](https://arxiv.org/abs/2502.06785)
 
+## Expertos de eliminación de ruido
+
+El checkpoint MoE de 512px asigna cada imagen a uno de diez modelos HDiT+ completos. El enrutador parte de los nueve niveles de ruido de `expert_sigma_boundaries` y utiliza los embeddings de SigLIP y UMT5 con sus máscaras para elegir la banda actual o una adyacente. Durante el entrenamiento, un experto vecino también procesa la misma imagen ruidosa en el 5% de los ejemplos. Los errores de reconstrucción supervisan el enrutador. Las dos evaluaciones de CFG usan el experto elegido con el prompt positivo.
+
+Este checkpoint fija `near_clean_probability` en 0.1. Con el muestreador de flujo predeterminado, el 10% de las muestras se extrae uniformemente del intervalo por debajo del primer límite (σ = 0.25). El siguiente ejemplo carga los pesos directos o EMA.
+
+```python
+import torch
+from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
+
+repo = "SimpleTuner/hdit-plus-512px-moe-10e"
+denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
+```
+
 ## Iniciar un entrenamiento completo
 
 Usa una versión de SimpleTuner con HDiT+, un entorno CUDA compatible con la atención de vecindad KohakuFA-CuTe y Webshart 0.9.10 o posterior en cada worker. El ejemplo inicializa el denoiser desde cero y descarga los codificadores y DINOv2. Entrena la arquitectura `256px` a un área objetivo de 512 px. Ajusta `train_batch_size` y el número de procesos según el hardware. [Instalación](../INSTALL.md) · [Entrenamiento distribuido](../DISTRIBUTED.es.md#webshart-cache-and-startup)
