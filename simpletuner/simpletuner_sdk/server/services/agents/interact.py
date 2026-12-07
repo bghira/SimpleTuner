@@ -10,7 +10,7 @@ import os
 import re
 import signal
 import time
-from contextlib import suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
 from shutil import copyfile, which
 from tempfile import TemporaryDirectory
@@ -31,6 +31,8 @@ from .validation_review import ReviewValidationImages
 
 TURN_TIMEOUT = 90
 FORM_VALIDATION_TIMEOUT = 20
+LEASE_RENEW_INTERVAL = 10
+PROGRESS_REPEAT_INTERVAL = 30
 MAX_MESSAGE = 4_000
 MAX_REPLY = 12_000
 MAX_OUTPUT = 64 * 1024
@@ -165,6 +167,10 @@ def backend_ready(config: dict) -> bool:
 _HAS_WAIT = "EXISTS(SELECT 1 FROM agent_event_waits w WHERE w.kind='chat' AND w.target_id=agent_conversations.id)"
 
 
+def _lease_deadline(now: float) -> float:
+    return now + TURN_TIMEOUT + FORM_VALIDATION_TIMEOUT + 15
+
+
 class InteractStore(BaseSQLiteStore):
     def _init_schema(self):
         with self.transaction() as db:
@@ -282,7 +288,7 @@ class InteractStore(BaseSQLiteStore):
             lease = uuid4().hex
             db.execute(
                 "UPDATE agent_conversations SET lease=?,deadline=? WHERE id=?",
-                (lease, now + TURN_TIMEOUT + FORM_VALIDATION_TIMEOUT + 15, row["id"]),
+                (lease, _lease_deadline(now), row["id"]),
             )
             return dict(row), lease, ready_wait(db, "chat", row["id"])
 
@@ -351,7 +357,7 @@ class InteractStore(BaseSQLiteStore):
             if len(active) >= MAX_RUNNING:
                 raise InteractError(429, "The agent is busy. Try again shortly")
 
-            deadline = now + TURN_TIMEOUT + FORM_VALIDATION_TIMEOUT + 15
+            deadline = _lease_deadline(now)
             if session_id:
                 db.execute("UPDATE agent_conversations SET lease=?,deadline=? WHERE id=?", (lease, deadline, session_id))
             else:
@@ -372,6 +378,15 @@ class InteractStore(BaseSQLiteStore):
                     (session_id, owner, template_id, template, now, lease, deadline),
                 )
         return session_id, lease, template, previous
+
+    def renew_lease(self, session_id: str, lease: str):
+        now = time.time()
+        with self.transaction() as db:
+            if not db.execute(
+                "UPDATE agent_conversations SET deadline=? WHERE id=? AND lease=? AND deadline>?",
+                (_lease_deadline(now), session_id, lease, now),
+            ).rowcount:
+                raise InteractError(409, "This chat turn no longer owns the conversation")
 
     def finish(self, session_id: str, lease: str, messages: list[dict] | None, wait: WaitForEventAction | None = None):
         with self.transaction() as db:
@@ -654,24 +669,53 @@ def _stop(proc):
             proc.kill()
 
 
+@asynccontextmanager
+async def turn_idle_timeout(renew_lease: Callable[[], None] | None = None):
+    loop = asyncio.get_running_loop()
+    last_renewal = loop.time()
+    try:
+        async with asyncio.timeout(TURN_TIMEOUT) as timer:
+
+            async def activity():
+                nonlocal last_renewal
+                now = loop.time()
+                timer.reschedule(now + TURN_TIMEOUT)
+                # The lease has 15 seconds of grace. Avoid a SQLite write on every token.
+                if renew_lease is not None and now - last_renewal >= LEASE_RENEW_INTERVAL:
+                    await asyncio.to_thread(renew_lease)
+                    last_renewal = now
+
+            yield activity
+    except TimeoutError as exc:
+        if not timer.expired():
+            raise
+        raise InteractError(504, "Timed out waiting for the next agent update") from exc
+
+
 async def _capture(
     proc,
     stdin: str | None,
     limit: int,
+    activity: Callable[[], Awaitable[None]],
     native: NativeChat | None = None,
     on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
 ) -> bytes:
     previous: ProgressKind | None = None
+    last_sent = asyncio.get_running_loop().time()
 
     async def consume_event(line: bytes, native: NativeChat):
-        nonlocal previous
+        nonlocal previous, last_sent
         try:
             kind = native.event(line)
         except (ValueError, KeyError, AttributeError, TypeError, RecursionError):
             raise InteractError(502, "Could not read the final agent reply") from None
-        if on_progress is not None and kind is not None and kind != previous:
-            previous = kind
-            await on_progress(kind)
+        if not line.strip() or on_progress is None:
+            return
+        now = asyncio.get_running_loop().time()
+        if (kind is not None and kind != previous) or now - last_sent >= PROGRESS_REPEAT_INTERVAL:
+            previous = kind or previous or "working"
+            last_sent = now
+            await on_progress(previous)
 
     async def write_prompt():
         if stdin is not None:
@@ -692,6 +736,8 @@ async def _capture(
                 total += len(chunk)
                 if total > limit:
                     raise InteractError(502, "The agent reply exceeded the output limit")
+                if chunk.strip():
+                    await activity()
                 if native is None:
                     output.extend(chunk)
                     continue
@@ -722,6 +768,7 @@ async def ask_cli(
     *,
     on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
     image_path: Path | None = None,
+    on_activity: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[str, dict | None]:
     """Run a chat turn, optionally with a server-created JPEG contact sheet."""
     live = on_progress is not None and supports_live_progress(cfg.backend)
@@ -748,7 +795,8 @@ async def ask_cli(
                 native_context_tokens=native_context,
                 image_path=image_path,
             )
-            async with asyncio.timeout(TURN_TIMEOUT):
+            timeout = nullcontext(on_activity) if on_activity is not None else turn_idle_timeout()
+            async with timeout as activity:
                 proc = await asyncio.create_subprocess_exec(
                     executable,
                     *argv[1:],
@@ -760,7 +808,7 @@ async def ask_cli(
                     start_new_session=os.name == "posix",
                 )
                 output = await _capture(
-                    proc, stdin, MAX_OUTPUT if cfg.backend == "custom" else MAX_NATIVE_OUTPUT, native, on_progress
+                    proc, stdin, MAX_OUTPUT if cfg.backend == "custom" else MAX_NATIVE_OUTPUT, activity, native, on_progress
                 )
             if proc.returncode:
                 raise InteractError(502, f"The agent CLI exited with status {proc.returncode}")
@@ -771,8 +819,6 @@ async def ask_cli(
                     output = file.read(MAX_OUTPUT + 1)
                 if len(output) > MAX_OUTPUT:
                     raise InteractError(502, "The agent reply exceeded the output limit")
-        except TimeoutError as exc:
-            raise InteractError(504, "The agent did not reply in time") from exc
         except OSError as exc:
             raise InteractError(502, "Could not run the configured agent CLI or read its reply") from exc
         finally:

@@ -100,7 +100,7 @@ print("All set")
         payload = self.turn_payload(session_id, action, {"subject": "fox", "rank": 16, "kind": "image"})
         started, release = threading.Event(), threading.Event()
 
-        async def held_turn(*args):
+        async def held_turn(*args, **kwargs):
             started.set()
             await asyncio.to_thread(release.wait, 5)
             raise interact.InteractError(502, "CLI failed")
