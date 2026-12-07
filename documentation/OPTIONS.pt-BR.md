@@ -689,6 +689,22 @@ Contas para download de dados. Lista JSON ordenada de contas usadas em rodízio 
 
 - **O que**: Se fornecido, seu modelo sera enviado para o [Huggingface Hub](https://huggingface.co) quando o treinamento terminar. Usar `--push_checkpoints_to_hub` tambem envia cada checkpoint intermediario.
 
+### `--push_checkpoints_to_hub`
+
+Envia os checkpoints intermediários ao mesmo repositório do Hugging Face durante o treinamento. Por padrão, cada envio atualiza a raiz do repositório e cria uma cópia em `checkpoint-<step>/`. Se `--push_to_hub` estiver ativado e esta opção estiver desativada, o modelo será enviado apenas ao fim do treinamento.
+
+### `--hub_checkpoint_root_only`
+
+Quando `--push_to_hub` e `--push_checkpoints_to_hub` estiverem ativados, habilite esta opção para atualizar apenas a raiz do repositório a cada checkpoint. Ela vem desativada por padrão. A opção não remove pastas de checkpoints que já existem no repositório remoto nem altera a retenção de checkpoints locais.
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **O que**: Faz upload para o Hugging Face Hub em um worker de background para que envios de checkpoint nao pausem o loop de treinamento.

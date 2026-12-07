@@ -693,6 +693,22 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 - **内容**：提供后，训练完成会将模型上传至 [Hugging Face Hub](https://huggingface.co)。使用 `--push_checkpoints_to_hub` 还会推送每个中间检查点。
 
+### `--push_checkpoints_to_hub`
+
+在训练过程中将中间检查点上传到同一个 Hugging Face 仓库。默认情况下，每次上传都会更新仓库根目录，并在 `checkpoint-<step>/` 中保存一份副本。启用 `--push_to_hub` 但不启用此选项时，只会在训练结束后上传模型。
+
+### `--hub_checkpoint_root_only`
+
+同时启用 `--push_to_hub` 和 `--push_checkpoints_to_hub` 时，开启此选项可在每次上传检查点时仅更新仓库根目录。默认关闭。此选项不会删除远程仓库中已有的检查点目录，也不会影响本地检查点的保留策略。
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **内容**：使用后台工作线程上传至 Hugging Face Hub，使检查点推送不会暂停训练循环。

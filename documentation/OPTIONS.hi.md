@@ -690,6 +690,22 @@ Alternative attention mechanisms समर्थित हैं, जिनक�
 
 - **What**: यदि दिया गया, तो training पूरी होने पर आपका मॉडल [Huggingface Hub](https://huggingface.co) पर upload होगा। `--push_checkpoints_to_hub` उपयोग करने पर हर intermediary checkpoint भी push होगा।
 
+### `--push_checkpoints_to_hub`
+
+ट्रेनिंग के दौरान बीच के चेकपॉइंट उसी Hugging Face रिपॉज़िटरी में अपलोड करता है। डिफ़ॉल्ट रूप से हर अपलोड रिपॉज़िटरी के रूट को अपडेट करता है और `checkpoint-<step>/` में एक अलग कॉपी बनाता है। अगर `--push_to_hub` चालू है और यह विकल्प बंद है, तो मॉडल सिर्फ़ ट्रेनिंग पूरी होने पर अपलोड होगा।
+
+### `--hub_checkpoint_root_only`
+
+जब `--push_to_hub` और `--push_checkpoints_to_hub` दोनों चालू हों, तो हर चेकपॉइंट पर सिर्फ़ रिपॉज़िटरी का रूट अपडेट करने के लिए यह विकल्प चालू करें। यह डिफ़ॉल्ट रूप से बंद है। इससे पहले से मौजूद रिमोट चेकपॉइंट फ़ोल्डर नहीं हटते और लोकल चेकपॉइंट को रखने की नीति नहीं बदलती।
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **What**: Hugging Face Hub पर background worker से uploads करता है ताकि checkpoint pushes training loop को pause न करें।

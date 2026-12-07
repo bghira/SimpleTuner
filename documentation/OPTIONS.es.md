@@ -691,6 +691,22 @@ Cuentas para descargar conjuntos de datos. Lista JSON ordenada de cuentas que se
 
 - **Qué**: Si se proporciona, tu modelo se subirá a [Huggingface Hub](https://huggingface.co) cuando finalice el entrenamiento. Usar `--push_checkpoints_to_hub` además subirá cada checkpoint intermedio.
 
+### `--push_checkpoints_to_hub`
+
+Sube los checkpoints intermedios al mismo repositorio de Hugging Face durante el entrenamiento. De forma predeterminada, cada subida actualiza la raíz del repositorio y añade una copia en `checkpoint-<step>/`. Déjalo desactivado para subir el modelo solo al terminar el entrenamiento si `--push_to_hub` está activado.
+
+### `--hub_checkpoint_root_only`
+
+Si `--push_to_hub` y `--push_checkpoints_to_hub` están activados, activa esta opción para actualizar solo la raíz del repositorio en cada checkpoint. Está desactivada de forma predeterminada. No elimina las carpetas de checkpoints remotas que ya existen ni cambia la retención de checkpoints locales.
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **Qué**: Sube a Hugging Face Hub desde un worker en segundo plano para que los pushes de checkpoints no pausen el bucle de entrenamiento.

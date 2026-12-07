@@ -4961,6 +4961,71 @@ class EventDockUptimeTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_connection_uptime_tooltip_updates", scenario)
 
 
+class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_root_only_checkpoint_setting_survives_save_and_reload(self) -> None:
+        self.with_sample_environment()
+        config_path = self.config_dir / "test-config" / "config.json"
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            trainer_page = self._trainer_page(driver)
+            save_button = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+
+            def checkbox(name):
+                return (By.CSS_SELECTOR, f'#publishing-tab-content input[name="{name}"]')
+
+            def click(locator):
+                element = wait.until(EC.element_to_be_clickable(locator))
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            def load_publishing_tab(*, refresh=False):
+                if refresh:
+                    driver.refresh()
+                else:
+                    driver.get(f"{self.base_url}/web/trainer#publishing")
+                trainer_page.wait_for_tab("publishing")
+                self.dismiss_onboarding(driver)
+
+            def save():
+                click(save_button)
+                click((By.ID, "confirmSaveConfigButton"))
+
+            def saved_value():
+                return json.loads(config_path.read_text(encoding="utf-8")).get("hub_checkpoint_root_only", False)
+
+            root_only = checkbox("hub_checkpoint_root_only")
+            load_publishing_tab()
+            click((By.CSS_SELECTOR, "#publishing-tab-content .hero-dismiss-btn"))
+            wait.until(EC.invisibility_of_element_located(root_only))
+
+            click(checkbox("push_to_hub"))
+            wait.until(EC.visibility_of_element_located(checkbox("push_checkpoints_to_hub")))
+            wait.until(EC.invisibility_of_element_located(root_only))
+            click(checkbox("push_checkpoints_to_hub"))
+            self.assertFalse(wait.until(EC.visibility_of_element_located(root_only)).is_selected())
+            click(root_only)
+            save()
+            wait.until(lambda _: saved_value() in (True, "true"))
+            wait.until(lambda d: not d.find_element(*save_button).is_enabled())
+
+            load_publishing_tab(refresh=True)
+            self.assertTrue(wait.until(EC.visibility_of_element_located(root_only)).is_selected())
+            click(root_only)
+            save()
+            wait.until(lambda _: saved_value() in (False, "false"))
+            wait.until(lambda d: not d.find_element(*save_button).is_enabled())
+
+            load_publishing_tab(refresh=True)
+            self.assertFalse(wait.until(EC.visibility_of_element_located(root_only)).is_selected())
+            click(checkbox("push_to_hub"))
+            wait.until(EC.invisibility_of_element_located(root_only))
+
+        self.for_each_browser("test_root_only_checkpoint_setting_survives_save_and_reload", scenario)
+
+
 class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
     """Test form dirty state transitions across Easy Mode and full form tabs."""
 

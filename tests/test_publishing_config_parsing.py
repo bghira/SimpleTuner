@@ -4,8 +4,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from simpletuner.helpers.configuration.cmd_args import parse_cmdline_args
+from simpletuner.helpers.configuration.env_file import load_env_config
+from simpletuner.helpers.configuration.json_file import normalize_args
 from simpletuner.helpers.publishing.manager import PublishingManager
 from simpletuner.helpers.publishing.providers.base import PublishingProvider
 
@@ -36,6 +39,32 @@ class _StubProvider(PublishingProvider):
 
 
 class TestPublishingConfigParsing(unittest.TestCase):
+    def test_hub_checkpoint_root_only_cli(self):
+        for flags, expected in (
+            ([], False),
+            (["--hub_checkpoint_root_only"], True),
+            (["--hub_checkpoint_root_only=true"], True),
+            (["--hub_checkpoint_root_only=false"], False),
+        ):
+            with self.subTest(flags=flags):
+                args = parse_cmdline_args(input_args=_base_args() + flags, exit_on_error=True)
+                self.assertIs(args.hub_checkpoint_root_only, expected)
+
+    def test_hub_checkpoint_root_only_json(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                flags = normalize_args({"hub_checkpoint_root_only": enabled})
+                args = parse_cmdline_args(input_args=_base_args() + flags, exit_on_error=True)
+                self.assertIs(args.hub_checkpoint_root_only, enabled)
+
+    def test_hub_checkpoint_root_only_environment(self):
+        for value, expected in (("false", False), ("true", True)):
+            with self.subTest(value=value):
+                with patch.dict("os.environ", {"HUB_CHECKPOINT_ROOT_ONLY": value}, clear=True):
+                    flags = load_env_config()
+                args = parse_cmdline_args(input_args=_base_args() + flags, exit_on_error=True)
+                self.assertIs(args.hub_checkpoint_root_only, expected)
+
     def test_model_card_base_model_does_not_change_checkpoint_path(self):
         args = parse_cmdline_args(
             input_args=_base_args()
