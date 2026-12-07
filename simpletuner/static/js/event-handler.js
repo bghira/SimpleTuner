@@ -677,7 +677,7 @@ class EventHandler {
             this.copyButton.dataset.copyState = 'copying';
 
             try {
-                await this.writeToClipboard(payload);
+                await window.UIHelpers.writeToClipboard(payload);
                 this.showCopyFeedback('Copied!');
             } catch (error) {
                 console.error('[EventHandler] Failed to copy event logs', error);
@@ -831,45 +831,6 @@ class EventHandler {
             return '';
         }
         return value.replace(/\s+/g, ' ').trim();
-    }
-
-    async writeToClipboard(text) {
-        if (!text) {
-            throw new Error('No content to copy');
-        }
-
-        if (typeof navigator !== 'undefined' &&
-            navigator.clipboard &&
-            typeof navigator.clipboard.writeText === 'function') {
-            await navigator.clipboard.writeText(text);
-            return;
-        }
-
-        const textarea = document.createElement('textarea');
-        textarea.value = text;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        textarea.style.pointerEvents = 'none';
-        textarea.style.top = '-9999px';
-        document.body.appendChild(textarea);
-        textarea.focus();
-        textarea.select();
-
-        let success = false;
-        try {
-            success = typeof document.execCommand === 'function'
-                ? document.execCommand('copy')
-                : false;
-        } catch (error) {
-            success = false;
-        } finally {
-            document.body.removeChild(textarea);
-        }
-
-        if (!success) {
-            throw new Error('Clipboard API unavailable');
-        }
     }
 
     getEventSeverity(event) {

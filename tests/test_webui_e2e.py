@@ -11281,7 +11281,8 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             },
             timeout=5,
         ).raise_for_status()
-        first = requests.post(f"{api}/interact", json={"message": "wrong dataset"}, timeout=10).json()
+        prompt = "Wrong dataset for café training.\n  path: <dataset> & samples"
+        first = requests.post(f"{api}/interact", json={"message": prompt}, timeout=10).json()
         sid = first["session_id"]
         requests.post(f"{api}/interact", json={"session_id": sid, "message": "obsolete plan"}, timeout=10).raise_for_status()
 
@@ -11304,9 +11305,20 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
                     (By.CSS_SELECTOR, "[data-agent-chat='interact'] [role='log']"), "obsolete plan"
                 )
             )
+            driver.execute_cdp_cmd(
+                "Browser.grantPermissions",
+                {"origin": self.base_url, "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]},
+            )
+            self.addCleanup(driver.execute_cdp_cmd, "Browser.resetPermissions", {})
+
+            def assert_copy(row, expected):
+                click(row.find_element(By.CSS_SELECTOR, "button[aria-label='Copy message']"))
+                wait.until(lambda d: d.execute_script("return navigator.clipboard.readText()") == expected)
+
             click(driver.find_element(By.ID, "agent-launcher-button"))
             floating = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher']")))
             row = floating.find_elements(By.CLASS_NAME, "agents-chat-message")[0]
+            assert_copy(row, prompt)
             click(row.find_element(By.CSS_SELECTOR, "[aria-label='Edit message']"))
             editor = wait.until(lambda _: row.find_element(By.TAG_NAME, "textarea"))
             editor.clear()
@@ -11316,8 +11328,11 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             click(driver.find_element(By.ID, "agent-launcher-interact"))
             wait.until(EC.invisibility_of_element_located((By.ID, "agent-launcher-window")))
             full = driver.find_element(By.CSS_SELECTOR, "[data-agent-chat='interact']")
-            self.assertEqual(len(full.find_elements(By.CLASS_NAME, "agents-chat-message")), 4)
-            row = full.find_elements(By.CLASS_NAME, "agents-chat-message")[0]
+            rows = full.find_elements(By.CLASS_NAME, "agents-chat-message")
+            self.assertEqual(len(rows), 4)
+            assert_copy(rows[-1], rows[-1].find_element(By.CLASS_NAME, "agents-chat-text").get_property("textContent"))
+            assert_copy(rows[0], "correct dataset")
+            row = rows[0]
             click(row.find_element(By.CSS_SELECTOR, "[aria-label='Rewind to this message']"))
             click(row.find_element(By.XPATH, ".//button[text()='Cancel']"))
             self.assertEqual(len(full.find_elements(By.CLASS_NAME, "agents-chat-message")), 4)

@@ -25,6 +25,7 @@ function emit(controller, event) {
 
 beforeAll(() => {
     global.TextDecoder = TextDecoder;
+    require('../../simpletuner/static/js/utils/ui-helpers.js');
     require('../../simpletuner/static/js/agent_interact.js');
 });
 
@@ -47,6 +48,21 @@ beforeEach(async () => {
     document.dispatchEvent(new Event('alpine:init'));
     await store.open();
     store.conversation.draft = 'How should I train?';
+});
+
+test('reports a clipboard denial without changing the conversation', async () => {
+    const write = jest.spyOn(window.UIHelpers, 'writeToClipboard')
+        .mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'));
+    window.showToast = jest.fn();
+    try {
+        await window.agentInteract().copyMessage('A chat reply');
+        expect(write).toHaveBeenCalledWith('A chat reply');
+        expect(window.showToast).toHaveBeenCalledWith(expect.stringContaining('copy it manually'), 'error');
+        expect(store.conversation.chatError).toBe('');
+    } finally {
+        write.mockRestore();
+        delete window.showToast;
+    }
 });
 
 test('negotiates once, updates only from known statuses, and handles chunked UTF-8 and CRLF', async () => {
