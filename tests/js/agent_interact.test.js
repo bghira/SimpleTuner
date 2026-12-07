@@ -157,9 +157,12 @@ test('waits for the browser to switch environments before accepting another turn
     expect(switchEnvironment).toHaveBeenCalledTimes(1);
     expect(chat.busy).toBe(true);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).not.toHaveProperty('environment');
-    finishSwitch();
+    finishSwitch('cancelled');
     await turn;
     expect(chat.busy).toBe(false);
+    const nextTurn = {};
+    store.addContext(chat, nextTurn);
+    expect(nextTurn.switch_result).toEqual({requested: 'validation', active: null, outcome: 'cancelled'});
 });
 
 test('a reply received after hiding chat does not switch the environment', async () => {

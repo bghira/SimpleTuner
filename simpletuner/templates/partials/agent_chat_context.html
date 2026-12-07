@@ -5,6 +5,6 @@
                    @change="$store.agentChat.setContext($event.target.checked)">
             Provide extra info to agent
         </label>
-        <div id="{{ chat_id }}-context-help" class="form-text">Include the active environment name, changed setting names, and dataset details such as backend types, paths, and resolutions.</div>
+        <div id="{{ chat_id }}-context-help" class="form-text">Share the active environment, changed setting names, and dataset details. The agent can look up individual saved settings and preview proposed changes.</div>
     </div>
 {% endmacro %}

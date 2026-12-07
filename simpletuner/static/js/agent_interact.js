@@ -11,6 +11,12 @@ const agentSearchLabels = new Map([
     ['interrupted', 'Another search replaced this one.'],
 ]);
 
+const agentSwitchLabels = new Map([
+    ['switched', 'Environment switched.'], ['already_active', 'Environment already active.'],
+    ['cancelled', 'Switch cancelled.'], ['unavailable', 'Environment switch unavailable.'],
+    ['failed', 'Environment switch failed.'],
+]);
+
 const agentProgressLabels = new Map([
     ['restoring', 'Restoring conversation…'],
     ['waiting', 'Waiting for the agent…'],
@@ -254,6 +260,10 @@ document.addEventListener('alpine:init', () => {
                     latest.parameter_search_result = {query: latest.action.query, outcome: saved};
                 }
             }
+            if (latest?.action?.type === 'switch_environment') {
+                const saved = JSON.parse(sessionStorage.getItem(this.switchResultKey(chat)));
+                if (saved?.revision === chat.revision) latest.switch_result = saved.result;
+            }
         },
         async saveHistoryChange() {
             const chat = this.conversation;
@@ -268,7 +278,7 @@ document.addEventListener('alpine:init', () => {
                 const history = await window.requestAgents('/interact/' + encodeURIComponent(chat.sessionId), 'PATCH', body);
                 if (chat !== this.conversation) return;
                 if (operation === 'rewind' || index === chat.messages.length - 1) {
-                    this.clearSearchReceipt(chat, chat.messages.at(-1));
+                    this.clearBrowserReceipt(chat, chat.messages.at(-1));
                 }
                 this.applyHistory(chat, history);
                 if (chat.form?.id !== this.pendingForm?.form_id) chat.form = null;
@@ -285,14 +295,21 @@ document.addEventListener('alpine:init', () => {
         searchLabel(message) {
             return agentSearchLabels.get(message.parameter_search_result?.outcome) || '';
         },
-        clearSearchReceipt(chat, message) {
+        switchResultKey(chat) {
+            return chat.storageKey + '.' + chat.sessionId + '.switch';
+        },
+        switchLabel(result) {
+            return (agentSwitchLabels.get(result?.outcome) || '') + (result?.active ? ' Active: ' + result.active : '');
+        },
+        clearBrowserReceipt(chat, message) {
+            sessionStorage.removeItem(this.switchResultKey(chat));
             const action = message?.action;
             if (action?.type === 'parameter_search') sessionStorage.removeItem(this.searchResultKey(chat, action));
         },
         resetChat() {
             const chat = this.conversation;
             if (!chat || chat.busy) return;
-            this.clearSearchReceipt(chat, chat.messages.at(-1));
+            this.clearBrowserReceipt(chat, chat.messages.at(-1));
             chat.messages = [];
             chat.historyChange = chat.revision = null;
             chat.form = null;
@@ -309,10 +326,16 @@ document.addEventListener('alpine:init', () => {
             if (chat.revision) body.revision = chat.revision;
             const feedback = chat.messages.at(-1)?.parameter_search_result;
             if (feedback) body.parameter_search_result = feedback;
-            const { activeEnvironment } = Alpine.store('trainer');
+            const receipt = chat.messages.at(-1)?.switch_result;
+            if (receipt) {
+                body.switch_result = {...receipt};
+                if (!chat.provideInfo && receipt.active !== receipt.requested) body.switch_result.active = null;
+            }
+            const {activeEnvironment, formDirty} = Alpine.store('trainer');
             if (chat.provideInfo && activeEnvironment) {
                 body.environment = activeEnvironment;
                 body.include_datasets = true;
+                if (formDirty) body.unsaved_edits = true;
             }
         },
         openForm(formId) {
@@ -386,7 +409,7 @@ document.addEventListener('alpine:init', () => {
             this.maybeOpenReplyForm();
         },
         async acceptReply(chat, result) {
-            this.clearSearchReceipt(chat, chat.messages.at(-2));
+            this.clearBrowserReceipt(chat, chat.messages.at(-2));
             chat.sessionId = result.session_id;
             sessionStorage.setItem(chat.storageKey, result.session_id);
             chat.form = null;
@@ -396,7 +419,28 @@ document.addEventListener('alpine:init', () => {
             if (chat.messages.length > result.retained_messages) {
                 chat.messages.splice(0, chat.messages.length - result.retained_messages);
             }
-            if (!action || !this.hasVisibleChat()) return;
+            if (!action) return;
+            if (action.type === 'switch_environment') {
+                let outcome = 'unavailable';
+                if (this.hasVisibleChat()) {
+                    const detail = {environment: action.environment, completion: null};
+                    window.dispatchEvent(new CustomEvent('agent-switch-environment', {detail}));
+                    try {
+                        outcome = await detail.completion;
+                    } catch {
+                        outcome = 'failed';
+                    }
+                }
+                if (chat !== this.conversation) return;
+                const receipt = {
+                    requested: action.environment, active: Alpine.store('trainer').activeEnvironment || null,
+                    outcome: agentSwitchLabels.has(outcome) ? outcome : 'unavailable',
+                };
+                chat.messages.at(-1).switch_result = receipt;
+                sessionStorage.setItem(this.switchResultKey(chat), JSON.stringify({revision: chat.revision, result: receipt}));
+                return;
+            }
+            if (!this.hasVisibleChat()) return;
             if (action.type === 'parameter_search' && typeof action.query === 'string' &&
                 action.query.trim().length >= 2 && action.query.length <= 128) {
                 const detail = {query: action.query.trim(), completion: null};
@@ -411,10 +455,6 @@ document.addEventListener('alpine:init', () => {
                 if (!agentSearchLabels.has(outcome)) outcome = 'unavailable';
                 chat.messages.at(-1).parameter_search_result = {query: detail.query, outcome};
                 sessionStorage.setItem(this.searchResultKey(chat, action), outcome);
-            } else if (action.type === 'switch_environment') {
-                const detail = {environment: action.environment, completion: null};
-                window.dispatchEvent(new CustomEvent('agent-switch-environment', {detail}));
-                await detail.completion;
             }
         },
         hasVisibleChat() {

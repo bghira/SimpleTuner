@@ -17,7 +17,9 @@ from ..services.agents.context_window import context_window_tokens, prompt_budge
 from ..services.agents.interact import (
     FORM_VALIDATION_TIMEOUT,
     MAX_ARGV_PROMPT,
+    MAX_REPLY,
     MAX_STDIN_PROMPT,
+    TURN_TIMEOUT,
     ChatRequest,
     FormResponse,
     HistoryChange,
@@ -34,6 +36,7 @@ from ..services.agents.interact import (
     pending_form,
     supports_live_progress,
 )
+from ..services.agents.interact_config import config_report
 from ..services.agents.runner import executable_search_path, ollama_base_url
 from ..services.agents.store import AgentStore
 from ..services.agents.templates import (
@@ -399,23 +402,45 @@ async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=No
             user_message = {"role": "user", "content": payload.message}
         else:
             user_message = await _form_user_message(payload.form_response, previous)
+        last_action = previous[-1].get("action") if previous else None
+        switch = payload.switch_result
+        if switch and last_action == {"type": "switch_environment", "environment": switch.requested}:
+            previous[-1]["switch_result"] = switch.model_dump()
         feedback = payload.parameter_search_result
         if feedback is not None:
-            last_action = previous[-1].get("action") if previous else None
             if last_action == {"type": "parameter_search", "query": feedback.query}:
                 previous[-1]["parameter_search_result"] = feedback.model_dump()
         messages = [*previous, user_message]
         budget = await asyncio.to_thread(prompt_budget, cfg)
         byte_limit = MAX_STDIN_PROMPT if cfg.backend in {"codex", "ollama", "claude"} else MAX_ARGV_PROMPT
         prompt = format_prompt(template, context, messages, budget_tokens=budget, byte_limit=byte_limit)
-        reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
+        try:
+            async with asyncio.timeout(TURN_TIMEOUT):
+                reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
+                if action and action["type"] in {"inspect_config", "preview_config"}:
+                    report = await asyncio.to_thread(config_report, action, payload.environment, payload.unsaved_edits)
+                    if action["type"] == "inspect_config" and context:
+                        followup = format_prompt(
+                            template,
+                            {**context, "lookup_result": report},
+                            messages,
+                            budget_tokens=budget,
+                            byte_limit=byte_limit,
+                        )
+                        explanation, _ = await _run_turn(store, settings, cfg, executable, followup, on_progress=on_progress)
+                        reply = explanation[: MAX_REPLY - len(report) - 2] + "\n\n" + report
+                    else:
+                        reply = report
+                    action = None
+        except TimeoutError as exc:
+            raise InteractError(504, "The agent did not reply in time") from exc
         assistant_message = {"role": "assistant", "content": reply}
         if action and action["type"] == "request_form":
             action, scope = issue_form(action, context["environment"] if context else None, dataset_scopes)
             assistant_message["action"] = action
             if scope:
                 assistant_message["form_scope"] = scope
-        elif action and action["type"] == "parameter_search":
+        elif action and action["type"] in {"parameter_search", "switch_environment"}:
             assistant_message["action"] = action
         completed = [*messages, assistant_message]
     finally:
