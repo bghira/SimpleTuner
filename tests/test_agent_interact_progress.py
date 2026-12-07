@@ -44,7 +44,7 @@ class AgentInteractProgressTest(unittest.IsolatedAsyncioTestCase):
         self.release = self.root / "release"
         self.pid_file = self.root / "pid"
 
-    def configure_codex(self, exit_code=0, overflow=False, truncate=False):
+    def configure_codex(self, exit_code=0, overflow=False, truncate=False, tool_updates=0):
         cli = self.root / "codex"
         cli.write_text(
             f"""#!{sys.executable}
@@ -54,6 +54,9 @@ sys.stdin.read()
 Path({str(self.pid_file)!r}).write_text(str(os.getpid()))
 if '--json' in sys.argv:
     print('{{"type":"turn.started","private":"secret"}}', flush=True)
+    for _ in range({tool_updates}):
+        time.sleep(0.2)
+        print('{{"type":"item.updated","item":{{"type":"command_execution"}}}}', flush=True)
     while not Path({str(self.release)!r}).exists():
         time.sleep(0.01)
     if {overflow!r}:
@@ -151,6 +154,47 @@ sys.exit({exit_code})
             )
             self.assertNotEqual(result["revision"], following["revision"])
             await asyncio.wait_for(task, 5)
+        self.assert_lease_released()
+
+    async def test_repeated_tool_activity_outlives_idle_timeout_and_renews_lease(self):
+        with (
+            self.configure_codex(tool_updates=8),
+            patch.object(interact, "TURN_TIMEOUT", 0.9),
+            patch.object(interact, "LEASE_RENEW_INTERVAL", 0.3),
+            patch.object(interact, "PROGRESS_REPEAT_INTERVAL", 1.0),
+        ):
+            _, outgoing, task = await self.request()
+            await self.next_message(outgoing)
+            self.assertEqual(await self.next_frame(outgoing), {"type": "progress", "status": "working"})
+            with self.chat.transaction() as db:
+                initial_deadline = db.execute("SELECT deadline FROM agent_conversations").fetchone()[0]
+            self.assertEqual(await self.next_frame(outgoing), {"type": "progress", "status": "tool"})
+            self.assertEqual(await self.next_frame(outgoing), {"type": "progress", "status": "tool"})
+            with self.chat.transaction() as db:
+                self.assertGreater(db.execute("SELECT deadline FROM agent_conversations").fetchone()[0], initial_deadline)
+            with self.assertRaisesRegex(interact.InteractError, "already running"):
+                self.chat.start(self.user.id, None, None, None)
+            self.release.touch()
+            self.assertEqual(await self.next_frame(outgoing), {"type": "progress", "status": "responding"})
+            terminal = await self.next_frame(outgoing)
+            self.assertEqual(terminal["type"], "result", terminal)
+            self.assertEqual(terminal["result"]["reply"], REPLY["reply"])
+            await self.finish_response(outgoing, task)
+        self.assert_lease_released()
+
+    async def test_idle_after_progress_returns_timeout_and_reaps_process(self):
+        with self.configure_codex(tool_updates=1), patch.object(interact, "TURN_TIMEOUT", 0.9):
+            _, outgoing, task = await self.request()
+            await self.next_message(outgoing)
+            self.assertEqual(await self.next_frame(outgoing), {"type": "progress", "status": "working"})
+            self.assertEqual(await self.next_frame(outgoing), {"type": "progress", "status": "tool"})
+            self.assertEqual(
+                await self.next_frame(outgoing),
+                {"type": "error", "status": 504, "detail": "Timed out waiting for the next agent update"},
+            )
+            await self.finish_response(outgoing, task)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(self.pid_file.read_text()), 0)
         self.assert_lease_released()
 
     async def test_custom_backend_keeps_json_without_replaying_the_turn(self):

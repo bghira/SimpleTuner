@@ -767,7 +767,7 @@ print(json.dumps({"reply": "I changed it", "action": {"type":"preview_config",
         sid = self.client.post(self.url, json={"message": "start"}).json()["session_id"]
         started, stopped = threading.Event(), threading.Event()
 
-        async def held_turn(*args):
+        async def held_turn(*args, **kwargs):
             started.set()
             try:
                 await asyncio.sleep(20)
@@ -789,7 +789,7 @@ print(json.dumps({"reply": "I changed it", "action": {"type":"preview_config",
         sid = self.client.post(self.url, json={"message": "start"}).json()["session_id"]
         started, release = threading.Event(), threading.Event()
 
-        async def held_turn(*args):
+        async def held_turn(*args, **kwargs):
             started.set()
             await asyncio.to_thread(release.wait, 5)
             return "second", None
@@ -833,7 +833,7 @@ print(json.dumps({"reply": "I changed it", "action": {"type":"preview_config",
         self.configure("print('ready')")
         started, release = threading.Event(), threading.Event()
 
-        async def held_turn(*args):
+        async def held_turn(*args, **kwargs):
             started.set()
             await asyncio.to_thread(release.wait, 5)
             return "finished", None
