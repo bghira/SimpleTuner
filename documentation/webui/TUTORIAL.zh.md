@@ -433,6 +433,38 @@ SimpleTuner 会向每个模板追加相同的结果报告说明。只有观察�
 simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
 ```
 
+### 通过命令行使用代理
+
+CLI 会连接到正在运行的 SimpleTuner 服务器，默认地址为 `http://localhost:8001`。连接远程服务器时，请设置 `SIMPLETUNER_HOST` 和 `SIMPLETUNER_PORT`，使用 HTTPS 时设置 `SIMPLETUNER_SSL_ENABLED=true`，并通过 `SIMPLETUNER_API_KEY` 提供管理员 API 密钥。
+
+`config set` 只修改指定的设置。用 `config models` 列出服务器上的 Ollama 模型，用 `config launcher` 查看或修改聊天启动器设置。`templates create` 和 `templates update` 接受 UTF-8 提示词文件和元数据选项，也接受由 `templates export` 导出的 JSON 文件。仅更新提示词时，其他字段不变。用 `templates triggers` 配置自动触发事件和失败次数阈值。
+
+```bash
+simpletuner agents config show
+simpletuner agents config set --backend codex --enabled
+simpletuner agents templates create diagnosis.txt --name Diagnosis
+simpletuner agents templates list
+```
+
+`templates render` 使用服务器上下文展开已保存的模板，并附加结果报告说明。它不会启动代理或创建运行记录，代理功能关闭时也可使用。不传 `--job` 时不包含作业专属信息，传入时必须使用指定环境中的作业。生成的提示词可能包含服务器路径。要实际运行，请使用 `runs start`，再用 `runs show` 查看详情或用 `runs log` 读取保留的日志。要将某次失败标记为已查看，请将 `runs show` 返回的 `failure_version` 传给 `runs acknowledge ID --version VERSION`。
+
+```bash
+simpletuner agents templates render "$TEMPLATE_ID" --env my-environment
+simpletuner agents runs jobs --env my-environment
+simpletuner agents runs start --template "$TEMPLATE_ID" --job "$JOB_ID"
+simpletuner agents runs show "$RUN_ID"
+```
+
+在终端运行 `simpletuner agents interact` 可打开交互式聊天。使用 `--prompt` 或 `--stdin` 发送单轮消息，使用 `--json` 输出供自动化程序读取。用 `--session` 恢复会话，用 `--history` 查看带索引的消息，并用 `--wait` 或 `--cancel-wait` 管理事件等待。`--env` 为本轮指定训练环境，`--include-datasets` 则附加数据集上下文。
+
+```bash
+simpletuner agents interact --env my-environment --prompt "What is my learning rate?" --json
+simpletuner agents interact --sessions
+simpletuner agents interact --session "$SESSION_ID" --history
+```
+
+在终端聊天中，用 `/help` 查看命令、用 `/fill` 填写表单、用 `/switch` 采纳聊天的环境建议。终端聊天不会切换 WebUI 的环境。
+
 ## 本地训练指标
 
 选择 **SimpleTuner (Local)** 作为 logging platform，然后打开 **Metrics → Training Runs**。文件格式、离线报告、压缩和 API 请参阅[本地训练指标](LOCAL_METRICS.md)。

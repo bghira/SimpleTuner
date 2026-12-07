@@ -507,6 +507,118 @@ class AgentTest(unittest.TestCase):
             catalog.side_effect = requests.ConnectionError()
             self.assertEqual(client.get(path).status_code, 503)
 
+    def test_template_render_before_a_job_does_not_start_a_run(self):
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.state.remote_access_origin = "https://agents.example.com"
+        app.include_router(router)
+        user = User(id=3, email="admin@example.com", username="admin", is_admin=True)
+        env = self.root / "configs" / "example"
+        env.mkdir(parents=True)
+        (env / "config.json").write_text('{"report_to": "test-config-secret"}')
+        template = self.store.save_template(
+            AgentTemplate(name="Inspect", prompt="Inspect {config_name}, job {job_id}, event {event}, run {run_id}")
+        )
+        url = f"/api/agents/templates/{template['id']}/render"
+        installation = install_info()
+        popen = subprocess.Popen
+
+        def inspect_revision(args, **kwargs):
+            self.assertEqual(args, ["git", "-C", installation["workspace"], "rev-parse", "HEAD"])
+            return popen(args, **kwargs)
+
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+            patch.dict(os.environ, {"SIMPLETUNER_CONFIG_DIR": str(env.parent)}),
+            patch("subprocess.Popen", side_effect=inspect_revision),
+            patch("asyncio.create_subprocess_exec", side_effect=AssertionError("Preview must not launch a harness")),
+            patch("secrets.token_urlsafe", side_effect=AssertionError("Preview must not issue a credential")),
+        ):
+            response = client.post(url, json={"environment": "example"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            body = response.json()
+            self.assertEqual(body["template_id"], template["id"])
+            self.assertEqual(body["environment"], "example")
+            self.assertIsNone(body["job_id"])
+            self.assertIn("Inspect example, job None, event manual, run <preview>", body["prompt"])
+            self.assertIn('"api_url": "https://agents.example.com"', body["prompt"])
+            self.assertIn('"attempt": null', body["prompt"])
+            self.assertIn('"wait_wake": null', body["prompt"])
+            self.assertIn(f'"install_revision": {json.dumps(installation["revision"])}', body["prompt"])
+            self.assertIn(OUTCOME_INSTRUCTIONS, body["prompt"])
+            self.assertNotIn("test-config-secret", body["prompt"])
+            self.assertEqual(client.post(url, json={"environment": "../example"}).status_code, 422)
+            self.assertEqual(
+                client.post(url.replace(template["id"], "invalid"), json={"environment": "example"}).status_code, 404
+            )
+        self.assertFalse((env.parent / "default.json").exists())
+        self.assertEqual(self.store.runs(), [])
+
+    def test_template_render_scopes_jobs_and_reuses_runtime_context(self):
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        user = User(id=3, email="admin@example.com", username="admin", is_admin=True)
+        key = APIKey(
+            id=1,
+            user_id=3,
+            name="viewer",
+            key_prefix="test",
+            created_at="",
+            scoped_permissions={"admin.config", "job.view.own"},
+        )
+        template = self.store.save_template(AgentTemplate(name="Inspect", prompt="Inspect {job_id}: {provider} {status}"))
+        self.job("owned", "failed", user_id=user.id, worker_ids=["worker-a"])
+        self.job("not-owned", "failed", user_id=7)
+        self.job("wrong-env", "failed", user_id=user.id, config_name="other")
+        self.job("group-check", "failed", user_id=user.id, group_check=True)
+        self.store.save_config(AgentConfig(enabled=True))
+        prior = self.store.manual(template["id"], "owned")
+        self.store.claim(prior["id"], "stag_previous")
+        self.store.progress(
+            prior["id"],
+            "Previous attempt",
+            "failed",
+            outcome=Outcome(
+                version=1,
+                run_id=prior["id"],
+                status="failed",
+                summary="Previous attempt",
+                original_failure_passed=False,
+                last_context="Prior notes",
+                pull_request=None,
+                commit=None,
+            ),
+        )
+        before = self.store.runs()
+        url = f"/api/agents/templates/{template['id']}/render"
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, api_key=key, is_authenticated=True),
+            ),
+        ):
+            for job_id in ("not-owned", "wrong-env", "group-check", "missing"):
+                with self.subTest(job_id=job_id):
+                    self.assertEqual(client.post(url, json={"environment": "example", "job_id": job_id}).status_code, 404)
+            response = client.post(url, json={"environment": "example", "job_id": "owned"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["job_id"], "owned")
+            prompt = response.json()["prompt"]
+            self.assertIn("Inspect owned: worker failed", prompt)
+            self.assertIn('"worker_ids": ["worker-a"]', prompt)
+            self.assertIn('"attempt": 2', prompt)
+            self.assertIn('"last_context": "Prior notes"', prompt)
+            self.assertIn(OUTCOME_INSTRUCTIONS, prompt)
+            self.assertNotIn("stag_previous", prompt)
+        self.assertEqual(self.store.runs(), before)
+
     def test_template_metadata_survives_legacy_edits_and_restart(self):
         app = FastAPI()
         app.state.agent_store = self.store

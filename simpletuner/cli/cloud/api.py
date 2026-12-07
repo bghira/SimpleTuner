@@ -36,6 +36,7 @@ def cloud_api_request(
     *,
     raise_errors: bool = False,
     read_response=None,
+    accept: str = "application/json",
 ) -> Any:
     """Make a request to the cloud API.
 
@@ -46,6 +47,7 @@ def cloud_api_request(
         timeout: Request timeout in seconds
         raise_errors: Raise CloudAPIError instead of printing and exiting
         read_response: Optional reader for a response that is not JSON
+        accept: Response media types accepted by the reader
 
     Returns:
         Parsed JSON response
@@ -56,7 +58,7 @@ def cloud_api_request(
     base_url = get_cloud_server_url()
     url = f"{base_url}{endpoint}"
 
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": accept}
 
     body = None
     if data is not None:
@@ -80,7 +82,11 @@ def cloud_api_request(
         with urllib.request.urlopen(req, timeout=timeout, context=ssl_context) as response:
             if read_response is not None:
                 return read_response(response)
+            if response.status == 204:
+                return None
             return json.loads(response.read().decode("utf-8"))
+    except CloudAPIError:
+        raise
     except urllib.error.HTTPError as e:
         try:
             error_body = json.loads(e.read().decode("utf-8"))

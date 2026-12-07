@@ -433,6 +433,38 @@ SimpleTuner हर टेम्पलेट के अंत में परि
 simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key "$RUN_ID" --format json
 ```
 
+### कमांड लाइन से एजेंट का उपयोग
+
+CLI चालू SimpleTuner सर्वर से जुड़ती है। डिफ़ॉल्ट पता `http://localhost:8001` है। रिमोट सर्वर के लिए `SIMPLETUNER_HOST` और `SIMPLETUNER_PORT` सेट करें। HTTPS के लिए `SIMPLETUNER_SSL_ENABLED=true` सेट करें और एडमिन API कुंजी `SIMPLETUNER_API_KEY` में दें।
+
+`config set` केवल बताई गई सेटिंग बदलता है। सर्वर के Ollama मॉडल देखने के लिए `config models` और चैट लॉन्चर की सेटिंग देखने या बदलने के लिए `config launcher` इस्तेमाल करें। `templates create` और `templates update` में मेटाडेटा फ़्लैग के साथ UTF-8 प्रॉम्प्ट फ़ाइल या `templates export` से मिली JSON फ़ाइल दें। केवल प्रॉम्प्ट बदलने पर बाकी फ़ील्ड बनी रहती हैं। स्वचालित इवेंट और विफलता की सीमा सेट करने के लिए `templates triggers` इस्तेमाल करें।
+
+```bash
+simpletuner agents config show
+simpletuner agents config set --backend codex --enabled
+simpletuner agents templates create diagnosis.txt --name Diagnosis
+simpletuner agents templates list
+```
+
+`templates render` सेव किए गए टेम्पलेट में सर्वर का संदर्भ भरता है और परिणाम दर्ज करने के निर्देश जोड़ता है। यह कोई एजेंट शुरू नहीं करता, कोई रन नहीं बनाता और एजेंट सक्षम होना ज़रूरी नहीं है। `--job` के बिना किसी खास जॉब का संदर्भ शामिल नहीं होता। यह फ़्लैग देने पर उसी एनवायरनमेंट की जॉब चुनें। बने हुए प्रॉम्प्ट में सर्वर पाथ हो सकते हैं। वास्तविक रन के लिए `runs start` इस्तेमाल करें। उसका विवरण `runs show` और उपलब्ध लॉग `runs log` से देखें। किसी विफलता को देखा हुआ चिह्नित करने के लिए `runs show` का `failure_version`, `runs acknowledge ID --version VERSION` में दें।
+
+```bash
+simpletuner agents templates render "$TEMPLATE_ID" --env my-environment
+simpletuner agents runs jobs --env my-environment
+simpletuner agents runs start --template "$TEMPLATE_ID" --job "$JOB_ID"
+simpletuner agents runs show "$RUN_ID"
+```
+
+इंटरैक्टिव चैट खोलने के लिए टर्मिनल में `simpletuner agents interact` चलाएँ। एक संदेश के लिए `--prompt` या `--stdin` और ऑटोमेशन के लिए `--json` इस्तेमाल करें। बातचीत जारी रखने के लिए `--session`, संदेशों के इंडेक्स देखने के लिए `--history` और किसी इवेंट की प्रतीक्षा संभालने के लिए `--wait` या `--cancel-wait` इस्तेमाल करें। `--env` उस बारी का ट्रेनिंग एनवायरनमेंट चुनता है और `--include-datasets` डेटासेट का संदर्भ जोड़ता है।
+
+```bash
+simpletuner agents interact --env my-environment --prompt "What is my learning rate?" --json
+simpletuner agents interact --sessions
+simpletuner agents interact --session "$SESSION_ID" --history
+```
+
+टर्मिनल चैट में कमांड देखने के लिए `/help`, फ़ॉर्म भरने के लिए `/fill` और चैट के लिए सुझाया गया एनवायरनमेंट स्वीकार करने के लिए `/switch` इस्तेमाल करें। इससे WebUI का एनवायरनमेंट नहीं बदलता।
+
 ## स्थानीय प्रशिक्षण मेट्रिक्स
 
 Logging platform में **SimpleTuner (Local)** चुनें और **Metrics → Training Runs** खोलें। Files, offline report, compression और API के लिए [स्थानीय मेट्रिक्स](LOCAL_METRICS.md) देखें।
