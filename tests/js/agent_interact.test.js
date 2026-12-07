@@ -321,3 +321,30 @@ test('a running turn cannot be switched to another session', async () => {
     expect(await store.loadSession('current')).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
 });
+
+test('ignores pending wait polling after a session switch', async () => {
+    const chat = store.conversation;
+    const wait = {job_id: 'training', event: 'job.completed', deadline: 123};
+    Object.assign(chat, {sessionId: 'waiting', revision: 1, wait});
+    const visibility = jest.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const surface = jest.spyOn(store, 'hasVisibleChat').mockReturnValue(true);
+    let resolveHistory;
+    window.requestAgents = jest.fn(path => {
+        if (path === '/interact/waiting') return new Promise(resolve => { resolveHistory = resolve; });
+        return Promise.resolve({revision: 1, messages: [{role: 'assistant', content: 'Another chat'}]});
+    });
+    try {
+        const polling = store.refreshWait();
+        chat.draft = '';
+        expect(await store.loadSession('another')).toBe(true);
+        resolveHistory({revision: 2, messages: [{role: 'assistant', content: 'Training is done'}]});
+        await polling;
+        expect(chat.sessionId).toBe('another');
+        expect(chat.messages.at(-1).content).toBe('Another chat');
+        expect(chat.wait).toBeNull();
+    } finally {
+        visibility.mockRestore();
+        surface.mockRestore();
+        delete window.requestAgents;
+    }
+});

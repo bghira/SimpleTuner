@@ -8,9 +8,11 @@ import time
 from uuid import uuid4
 
 from ..cloud.storage.base import BaseSQLiteStore
+from .event_waits import delete_wait, initialize_waits, ready_wait, register_wait
 from .outcomes import Outcome
 from .templates import (
     DEFAULT_LOG_RETENTION_JOBS,
+    LEGACY_REPAIR_PROMPT,
     REPAIR,
     AgentConfig,
     AgentLauncherPreferences,
@@ -62,12 +64,14 @@ class AgentStore(BaseSQLiteStore):
             """
             )
             db.execute("BEGIN IMMEDIATE")
+            initialize_waits(db)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_runs)")}
             for name, kind in (
                 ("attempt", "INTEGER"),
                 ("outcome", "TEXT"),
                 ("failure_version", "TEXT"),
                 ("acknowledged_at", "REAL"),
+                ("runner_pid", "INTEGER"),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE agent_runs ADD COLUMN {name} {kind}")
@@ -87,6 +91,11 @@ class AgentStore(BaseSQLiteStore):
             if db.execute("INSERT OR IGNORE INTO agent_config VALUES(1,?)", (AgentConfig().model_dump_json(),)).rowcount:
                 db.execute("INSERT INTO agent_templates VALUES('job-repair',1,?)", (REPAIR.model_dump_json(),))
             db.execute("INSERT OR IGNORE INTO agent_launcher VALUES(1,?)", (AgentLauncherPreferences().model_dump_json(),))
+            db.execute(
+                """UPDATE agent_templates SET data=json_set(data,'$.prompt',?)
+                   WHERE id='job-repair' AND json_extract(data,'$.prompt')=?""",
+                (REPAIR.prompt, LEGACY_REPAIR_PROMPT),
+            )
             db.execute(
                 """UPDATE agent_templates SET data = json_set(data, '$.description',
                        CASE WHEN id = 'job-repair' AND json_extract(data, '$.prompt') = ? THEN ? ELSE '' END)
@@ -132,7 +141,10 @@ class AgentStore(BaseSQLiteStore):
             if not cfg.enabled:
                 db.execute("DELETE FROM agent_signals WHERE processed=0")
                 db.execute("DELETE FROM agent_streaks")
-                db.execute("UPDATE agent_runs SET status='cancelled',token_hash=NULL WHERE status IN ('queued','running')")
+                db.execute(
+                    "UPDATE agent_runs SET status='cancelled',token_hash=NULL WHERE status IN ('queued','running','waiting')"
+                )
+                db.execute("DELETE FROM agent_event_waits")
 
     def launcher_preferences(self) -> AgentLauncherPreferences:
         with self.transaction() as db:
@@ -182,10 +194,12 @@ class AgentStore(BaseSQLiteStore):
                     db.execute("DELETE FROM agent_streaks WHERE template_id=?", (template_id,))
                     db.execute("DELETE FROM agent_signals WHERE template_id=? AND processed=0", (template_id,))
                     db.execute(
-                        """UPDATE agent_runs SET status='cancelled' WHERE template_id=? AND status='queued' AND event!='manual'
+                        """UPDATE agent_runs SET status='cancelled'
+                           WHERE template_id=? AND status IN ('queued','waiting') AND event!='manual'
                            AND event NOT IN (SELECT value FROM json_each(?))""",
                         (template_id, json.dumps(template.events if template.enabled else [])),
                     )
+                    self._delete_cancelled_waits(db)
         return dict(id=template_id, builtin=bool(builtin), **template.model_dump())
 
     def delete_template(self, template_id):
@@ -194,7 +208,17 @@ class AgentStore(BaseSQLiteStore):
                 raise ValueError("Only existing custom templates can be removed")
             db.execute("DELETE FROM agent_streaks WHERE template_id=?", (template_id,))
             db.execute("DELETE FROM agent_signals WHERE template_id=?", (template_id,))
-            db.execute("UPDATE agent_runs SET status='cancelled' WHERE template_id=? AND status='queued'", (template_id,))
+            db.execute(
+                "UPDATE agent_runs SET status='cancelled' WHERE template_id=? AND status IN ('queued','waiting')",
+                (template_id,),
+            )
+            self._delete_cancelled_waits(db)
+
+    @staticmethod
+    def _delete_cancelled_waits(db):
+        db.execute(
+            "DELETE FROM agent_event_waits WHERE kind='run' AND target_id IN (SELECT id FROM agent_runs WHERE status='cancelled')"
+        )
 
     @staticmethod
     def _enqueue(db, template_id, job_id, event, template):
@@ -228,12 +252,15 @@ class AgentStore(BaseSQLiteStore):
             run_id = self._enqueue(db, template_id, job_id, "manual", template[0])
         return self.run(run_id)
 
-    def launch_failed(self, run_id, message):
+    def launch_failed(self, run_id, message, *, selected_at=None, runner_pid=None):
         with self.transaction() as db:
-            db.execute(
+            failed = db.execute(
                 """UPDATE agent_runs SET status='failed',output=CASE WHEN output='' THEN ? ELSE output || char(10) || ? END,
                                          token_hash=NULL,touched=?,outcome=?,failure_version=?
-                   WHERE id=? AND status IN ('queued','running')""",
+                   WHERE id=? AND (
+                       (status IN ('queued','waiting') AND touched IS ?)
+                       OR (status='running' AND runner_pid = ?)
+                   )""",
                 (
                     message,
                     message,
@@ -241,10 +268,14 @@ class AgentStore(BaseSQLiteStore):
                     Outcome.runner_failure(run_id, "Agent runner could not finish. See output.").model_dump_json(),
                     uuid4().hex,
                     run_id,
+                    selected_at,
+                    runner_pid,
                 ),
-            )
+            ).rowcount
+            if failed:
+                delete_wait(db, "run", run_id)
 
-    def next_run(self):
+    def next_run(self, *, with_selection=False):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT json_extract(data,'$.enabled') FROM agent_config WHERE id=1").fetchone()[0]:
@@ -279,10 +310,15 @@ class AgentStore(BaseSQLiteStore):
                         self._enqueue(db, signal["template_id"], signal["job_id"], event, signal["data"])
                 db.execute("UPDATE agent_signals SET processed=1 WHERE seq=?", (signal["seq"],))
             row = db.execute(
-                """SELECT id FROM agent_runs WHERE status='queued'
-                             AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE status='running') ORDER BY rowid LIMIT 1"""
+                """SELECT r.id,r.touched FROM agent_runs r
+                   LEFT JOIN agent_event_waits w ON w.kind='run' AND w.target_id=r.id
+                   WHERE r.status IN ('queued','waiting') AND (r.status='queued' OR w.matched=1 OR w.deadline<=?)
+                     AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE status='running')
+                   ORDER BY r.rowid LIMIT 1""",
+                (now,),
             ).fetchone()
-            return row[0] if row else None
+            if row:
+                return (row["id"], row["touched"]) if with_selection else row["id"]
 
     def runs(self):
         with self.transaction() as db:
@@ -320,6 +356,7 @@ class AgentStore(BaseSQLiteStore):
 
     def run(self, run_id):
         with self.transaction() as db:
+            db.execute("BEGIN")
             row = db.execute(
                 f"""SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,
                     (SELECT config_name FROM jobs WHERE jobs.job_id=agent_runs.job_id) AS config_name
@@ -328,32 +365,68 @@ class AgentStore(BaseSQLiteStore):
             ).fetchone()
             if not row:
                 raise KeyError("Agent run does not exist")
+            waiting = db.execute(
+                "SELECT job_id,event,deadline FROM agent_event_waits WHERE kind='run' AND target_id=?", (run_id,)
+            ).fetchone()
             return dict(
                 row,
                 outcome=json.loads(row["outcome"]) if row["outcome"] else None,
                 retry_job_id=self._retry_id(db, run_id, row["job_id"]),
+                wait=dict(waiting) if waiting else None,
             )
 
-    def claim(self, run_id, token):
+    def claim(self, run_id, token, *, runner_pid=None):
         with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            wake = ready_wait(db, "run", run_id)
             row = db.execute(
-                """UPDATE agent_runs AS current SET status='running',token_hash=?,touched=?,
-                       attempt=(SELECT COALESCE(MAX(previous.attempt),0)+1 FROM agent_runs previous
-                                WHERE previous.job_id=current.job_id)
-                   WHERE id=? AND status='queued'
+                """UPDATE agent_runs AS current SET status='running',token_hash=?,touched=?,runner_pid=?,
+                       attempt=COALESCE(attempt,(SELECT COALESCE(MAX(previous.attempt),0)+1 FROM agent_runs previous
+                                WHERE previous.job_id=current.job_id))
+                   WHERE id=? AND (status='queued' OR (status='waiting' AND ?))
                        AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE status='running') RETURNING *""",
-                (self.token_hash(token), time.time(), run_id),
+                (self.token_hash(token), time.time(), runner_pid, run_id, wake is not None),
             ).fetchone()
             if row:
-                db.execute("INSERT INTO agent_log_sessions(run_id,job_id) VALUES(?,?)", (run_id, row["job_id"]))
+                if wake is not None:
+                    delete_wait(db, "run", run_id)
+                db.execute("INSERT OR IGNORE INTO agent_log_sessions(run_id,job_id) VALUES(?,?)", (run_id, row["job_id"]))
                 cfg = json.loads(db.execute("SELECT data FROM agent_config WHERE id=1").fetchone()[0])
                 self._prune_logs(db, cfg.get("log_retention_jobs", DEFAULT_LOG_RETENTION_JOBS))
-                return dict(row)
+                return dict(row, wait_wake=wake)
+
+    def suspend(self, run_id, output, action):
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # The template may have been removed or its trigger disabled while the CLI was running.
+            if db.execute(
+                """UPDATE agent_runs SET status='cancelled',token_hash=NULL,touched=?,output=?
+                   WHERE id=? AND status='running' AND NOT EXISTS(
+                       SELECT 1 FROM agent_templates t WHERE t.id=agent_runs.template_id AND
+                       (agent_runs.event='manual' OR (json_extract(t.data,'$.enabled') AND
+                        agent_runs.event IN (SELECT value FROM json_each(t.data,'$.events')))))""",
+                (time.time(), output, run_id),
+            ).rowcount:
+                return False
+            row = db.execute("SELECT job_id FROM agent_runs WHERE id=? AND status='running'", (run_id,)).fetchone()
+            if not row:
+                return False
+            job_id = action.job_id if action.job_id is not None else row["job_id"]
+            if job_id != row["job_id"] and job_id != self._retry_id(db, run_id, row["job_id"]):
+                raise ValueError("An agent run can only wait for its original job or its own retry")
+            register_wait(db, "run", run_id, job_id, action)
+            db.execute(
+                "UPDATE agent_runs SET status='waiting',output=?,token_hash=NULL,touched=? WHERE id=?",
+                (output, time.time(), run_id),
+            )
+            return True
 
     @staticmethod
     def _prune_logs(db, retention):
         expired = db.execute(
-            """UPDATE agent_log_sessions SET expired=1 WHERE expired=0 AND job_id NOT IN (
+            """UPDATE agent_log_sessions SET expired=1 WHERE expired=0
+               AND run_id NOT IN (SELECT id FROM agent_runs WHERE status IN ('waiting','running'))
+               AND job_id NOT IN (
                    SELECT job_id FROM agent_log_sessions WHERE expired=0
                    GROUP BY job_id ORDER BY MAX(rowid) DESC LIMIT ?
                ) RETURNING run_id""",

@@ -73,7 +73,9 @@ class TestWebhookHTTPSending(unittest.TestCase):
         backlog_delivered = Event()
         reports = []
 
-        def post(*args, **kwargs):
+        def post(url, **kwargs):
+            if not url.endswith("/status"):
+                return MagicMock()
             reports.append(kwargs["json"])
             if len(reports) == 1:
                 request_started.set()
@@ -161,7 +163,9 @@ class TestWebhookHTTPSending(unittest.TestCase):
             handler = WebhookHandler(None, "worker")
             handler.send_lifecycle_stage("validation", "Running Validation", "completed")
             handler.close_worker_telemetry()
-        start, sample, end = [r["data"]["validation"] for r in TestWebhookHTTPServer.received_requests]
+        start, sample, end = [
+            r["data"]["validation"] for r in TestWebhookHTTPServer.received_requests if r["path"] == "/status"
+        ]
         self.assertEqual((start["status"], end["status"]), ("running", "completed"))
         self.assertEqual(set(sample), {"progress", "status", "timestamp"})
         self.assertEqual(sample["progress"], {"current": 4, "total": 8})

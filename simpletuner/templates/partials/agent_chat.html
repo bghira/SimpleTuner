@@ -172,6 +172,18 @@
                         <i class="fas fa-angle-double-down" aria-hidden="true"></i>
                     </button>
                 </div>
+                <template x-if="chat.wait">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2" data-agent-wait>
+                        <div role="status" class="small text-break">
+                            <span class="badge bg-info text-dark me-1">Waiting</span>
+                            <span x-text="window.agentWaitLabel(chat.wait)"></span>
+                            <span class="text-muted" x-text="' · Job ' + chat.wait.job_id"></span>
+                            <div class="text-muted" x-text="'Deadline ' + new Date(chat.wait.deadline * 1000).toLocaleString()"></div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="chat.busy || chat.historyChange"
+                                @click="$store.agentChat.cancelWait()">Cancel wait</button>
+                    </div>
+                </template>
                 {{ agent_progress() }}
                 <p class="alert alert-danger mt-2" role="alert" x-show="chat.chatError" x-text="chat.chatError"></p>
                 <form class="{{ 'agents-chat-compact-composer' if compact else 'mt-3' }}" @submit.prevent="$store.agentChat.sendMessage()">

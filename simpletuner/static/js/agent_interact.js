@@ -25,6 +25,18 @@ const agentProgressLabels = new Map([
     ['tool', 'Agent is using a tool…'],
     ['responding', 'Agent is preparing a response…'],
 ]);
+window.agentWaitLabel = wait => {
+    const events = {
+        'job.started': 'Training starts',
+        'job.completed': 'Training completes',
+        'job.failed': 'Training fails',
+        'job.cancelled': 'Training is cancelled',
+        checkpoint_saved: 'Checkpoint saved',
+        validation_completed: 'Validation completes',
+    };
+    return events[wait.event] || wait.event;
+};
+
 const agentStreamStatuses = new Set(['working', 'thinking', 'tool', 'responding']);
 const agentStreamType = 'application/x-ndjson';
 const agentWizardSources = new Set(['training-wizard', 'onboarding-environment']);
@@ -129,6 +141,7 @@ async function requestAgentTurn(body, onProgress, signal) {
 }
 
 document.addEventListener('alpine:init', () => {
+    let waitRefresh;
     Alpine.store('agentChat', {
         state: null,
         wizardHandoff: null,
@@ -208,7 +221,7 @@ document.addEventListener('alpine:init', () => {
             this.state?.cancelTurn?.();
             const id = sessionStorage.getItem(storageKey);
             this.state = {
-                storageKey, sessionId: '', title: '', revision: null, historyChange: null, messages: [],
+                storageKey, sessionId: '', title: '', revision: null, historyChange: null, messages: [], wait: null,
                 draft: sessionStorage.getItem(storageKey + '.draft') || '',
                 templateId: id ? '' : sessionStorage.getItem(storageKey + '.template') || '',
                 provideInfo: sessionStorage.getItem(storageKey + '.context') !== 'off',
@@ -253,6 +266,7 @@ document.addEventListener('alpine:init', () => {
             chat.title = history.title || '';
             chat.templateId = history.template_id || '';
             chat.messages = history.messages;
+            chat.wait = history.wait ?? null;
             const latest = chat.messages.at(-1);
             if (latest?.action?.type === 'parameter_search') {
                 const saved = sessionStorage.getItem(this.searchResultKey(chat, latest.action));
@@ -263,6 +277,46 @@ document.addEventListener('alpine:init', () => {
             if (latest?.action?.type === 'switch_environment') {
                 const saved = JSON.parse(sessionStorage.getItem(this.switchResultKey(chat)));
                 if (saved?.revision === chat.revision) latest.switch_result = saved.result;
+            }
+        },
+        async refreshWait() {
+            const chat = this.conversation;
+            if (!chat?.wait || chat.busy || chat.historyChange || waitRefresh === chat ||
+                document.hidden || !this.hasVisibleChat()) return;
+            const {sessionId, revision, wait, title} = chat;
+            waitRefresh = chat;
+            try {
+                const history = await window.requestAgents('/interact/' + encodeURIComponent(sessionId));
+                if (chat !== this.conversation || chat.sessionId !== sessionId || chat.revision !== revision ||
+                    chat.wait !== wait || chat.busy || chat.historyChange) return;
+                if (history.revision === revision && history.wait?.event === wait.event &&
+                    history.wait?.job_id === wait.job_id && history.wait?.deadline === wait.deadline) return;
+                if (chat.title !== title) history.title = chat.title;
+                this.applyHistory(chat, history);
+            } catch (error) {
+                if (error.status === 404 && chat === this.conversation && chat.sessionId === sessionId &&
+                    chat.revision === revision && chat.wait === wait && !chat.busy) {
+                    chat.wait = null;
+                    chat.chatError = error.message;
+                }
+            } finally {
+                if (waitRefresh === chat) waitRefresh = null;
+            }
+        },
+        async cancelWait() {
+            const chat = this.conversation;
+            if (!chat?.wait || chat.busy || chat.historyChange) return;
+            const path = '/interact/' + encodeURIComponent(chat.sessionId) + '/wait';
+            const query = chat.revision ? '?revision=' + encodeURIComponent(chat.revision) : '';
+            chat.busy = true;
+            chat.chatError = '';
+            try {
+                const history = await window.requestAgents(path + query, 'DELETE');
+                if (chat === this.conversation) this.applyHistory(chat, history);
+            } catch (error) {
+                if (chat === this.conversation) chat.chatError = error.message;
+            } finally {
+                chat.busy = false;
             }
         },
         async saveHistoryChange() {
@@ -311,6 +365,7 @@ document.addEventListener('alpine:init', () => {
             if (!chat || chat.busy) return;
             this.clearBrowserReceipt(chat, chat.messages.at(-1));
             chat.messages = [];
+            chat.wait = null;
             chat.historyChange = chat.revision = null;
             chat.form = null;
             chat.sessionId = chat.title = chat.draft = chat.templateId = chat.chatError = '';
@@ -416,6 +471,7 @@ document.addEventListener('alpine:init', () => {
             const action = result.action;
             chat.messages.push({role: 'assistant', content: result.reply, action});
             chat.revision = result.revision;
+            chat.wait = result.wait ?? null;
             if (chat.messages.length > result.retained_messages) {
                 chat.messages.splice(0, chat.messages.length - result.retained_messages);
             }
@@ -494,6 +550,15 @@ document.addEventListener('alpine:init', () => {
         },
     });
     const chat = Alpine.store('agentChat');
+    let waitPoll;
+    Alpine.effect(() => {
+        if (chat.conversation?.wait) {
+            if (!waitPoll) waitPoll = setInterval(() => chat.refreshWait(), 3000);
+        } else if (waitPoll) {
+            clearInterval(waitPoll);
+            waitPoll = null;
+        }
+    });
     Alpine.effect(() => {
         chat.syncWizardScope();
         if (chat.state && !chat.conversation) {

@@ -15,10 +15,11 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .event_waits import WaitForEventAction
 from .outcomes import OUTCOME_INSTRUCTIONS, FinalResponse, Outcome
 from .session_output import SessionRedactor
 from .store import AgentStore
-from .templates import REPAIR, AgentConfig, build_invocation, install_info, render
+from .templates import LEGACY_REPAIR_PROMPT, REPAIR, AgentConfig, build_invocation, install_info, render
 
 MODULE = "simpletuner.simpletuner_sdk.server.services.agents.runner"
 TOKEN_PREFIX = "stag_"
@@ -28,8 +29,9 @@ TIMEOUT = 4 * 60 * 60
 
 async def dispatch(store, origin):
     while True:
-        run_id = await asyncio.to_thread(store.next_run)
-        if run_id:
+        selection = await asyncio.to_thread(store.next_run, with_selection=True)
+        if selection:
+            run_id, selected_at = selection
             # A separate process owns the lease and survives a web server restart.
             try:
                 proc = subprocess.Popen(
@@ -39,12 +41,20 @@ async def dispatch(store, origin):
                     start_new_session=os.name == "posix",
                 )
             except OSError as exc:
-                await asyncio.to_thread(store.launch_failed, run_id, f"Could not start agent runner: {exc}")
+                await asyncio.to_thread(
+                    store.launch_failed, run_id, f"Could not start agent runner: {exc}", selected_at=selected_at
+                )
                 continue
             while proc.poll() is None:
                 await asyncio.sleep(1)
             if proc.returncode:
-                await asyncio.to_thread(store.launch_failed, run_id, f"Agent runner exited with status {proc.returncode}")
+                await asyncio.to_thread(
+                    store.launch_failed,
+                    run_id,
+                    f"Agent runner exited with status {proc.returncode}",
+                    selected_at=selected_at,
+                    runner_pid=proc.pid,
+                )
         else:
             await asyncio.sleep(2)
 
@@ -138,13 +148,14 @@ def run_environment(api_url, token, backend):
 
 async def execute(store, run_id, origin):
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-    record = store.claim(run_id, token)
+    record = store.claim(run_id, token, runner_pid=os.getpid())
     if not record:
         return
     proc = None
     succeeded = False
-    preview = ""
+    preview = record["output"]
     failure = None
+    suspended_action = None
     env = {}
     redactors = {}
 
@@ -188,9 +199,12 @@ async def execute(store, run_id, origin):
             workspace=workspace,
             package_path=installation["package_path"],
             instruction_files=files,
+            wait_wake=record["wait_wake"],
         )
         # JSON context keeps substituted values distinct from operator-authored instructions.
         template_prompt = json.loads(record["template"])["prompt"]
+        if template_prompt == LEGACY_REPAIR_PROMPT:
+            template_prompt = REPAIR.prompt
         prompt = render(template_prompt, context)
         prompt += "\n\nSimpleTuner runtime context (data):\n" + json.dumps(context, ensure_ascii=False)
         prompt += (
@@ -199,6 +213,16 @@ async def execute(store, run_id, origin):
             "for the X-API-Key header when the tool environment filters SIMPLETUNER_API_KEY."
         )
         prompt += OUTCOME_INSTRUCTIONS
+        if record["wait_wake"] is not None:
+            prompt += (
+                "\nThis is a continuation of the same run. Use wait_wake to resume at the handoff "
+                "rather than starting the template from the beginning. Never repeat a prior mutation."
+            )
+            record_output(
+                SessionRedactor({}),
+                b"\n[SimpleTuner continued the agent run after its event wait.]\n",
+                final=True,
+            )
         final_response = FinalResponse(cfg.backend)
         argv, stdin = build_invocation(cfg, prompt, workspace, outcomes=True)
         env = run_environment(api_url, token, cfg.backend)
@@ -251,20 +275,23 @@ async def execute(store, run_id, origin):
                     raise RuntimeError("Agent run lease expired")
             code = task.result()
             outcome = final_response.outcome(run_id, redact)
-            if code and (outcome is None or outcome.status == "success"):
+            if code and (not isinstance(outcome, Outcome) or outcome.status == "success"):
                 raise RuntimeError(f"External CLI exited with status {code}")
             if outcome is None:
                 raise ValueError("External CLI did not return a valid final SimpleTuner outcome")
-            if template_prompt == REPAIR.prompt and outcome.status == "success" and not outcome.original_failure_passed:
-                raise ValueError("The repair outcome did not verify progress past the original failure")
-            succeeded = bool(
-                store.progress(
-                    run_id,
-                    preview + (f"\nExternal CLI exited with status {code}" if code else ""),
-                    "completed" if outcome.status == "success" else "failed",
-                    outcome=outcome,
+            if isinstance(outcome, WaitForEventAction):
+                suspended_action = outcome
+            else:
+                if template_prompt == REPAIR.prompt and outcome.status == "success" and not outcome.original_failure_passed:
+                    raise ValueError("The repair outcome did not verify progress past the original failure")
+                succeeded = bool(
+                    store.progress(
+                        run_id,
+                        preview + (f"\nExternal CLI exited with status {code}" if code else ""),
+                        "completed" if outcome.status == "success" else "failed",
+                        outcome=outcome,
+                    )
                 )
-            )
         finally:
             if not task.done():
                 task.cancel()
@@ -296,6 +323,14 @@ async def execute(store, run_id, origin):
                 logging.getLogger(__name__).warning("CLI output pipe did not close after stopping agent run %s", run_id)
         for stream in tuple(redactors):
             finish_stream(stream)
+        if suspended_action is not None:
+            try:
+                store.suspend(run_id, preview, suspended_action)
+            except ValueError as exc:
+                failure = (
+                    redact(str(exc)),
+                    Outcome.runner_failure(run_id, "Agent could not wait for the requested event. See output."),
+                )
         if failure is not None:
             error, outcome = failure
             store.progress(run_id, (preview + "\n" + error).strip(), "failed", outcome=outcome)

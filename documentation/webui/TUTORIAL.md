@@ -386,6 +386,12 @@ Ask “What is training right now?” to see the active run, or give a run ID to
 
 Ask “Review the latest validation images” or name a run ID and checkpoint. Chat passes a numbered sheet of up to four samples to your configured agent. Use an image-capable model, and ask for the next page to see more. Chat can review completed samples received from a remote worker before it saves a checkpoint. For checkpoint images, the lead worker must be connected and support gallery browsing. In **Checkpoints**, click the preview to open the validation gallery. Choose **Load more validation media**, or use the next arrow in the viewer, to see later samples.
 
+Ask “Wait up to 30 minutes for the next validation to finish on training run JOB_ID, then review the new samples.” An agent can wait for training to start, complete, fail, or be cancelled, or for a checkpoint to be saved or validation to finish. A wait targets one job and one event and can last up to 24 hours. The agent continues when the event occurs or the deadline expires. Update remote workers as well as the server to receive checkpoint and validation milestones from those workers.
+
+Both chats show the event, job ID, and deadline. The server remembers the wait through a restart, so the browser does not need to stay open. Reopen the same conversation to see the follow-up. Choose **Cancel wait**, or send a new message to replace a pending wait. Cancelling a wait does not stop training.
+
+An autonomous agent can also wait for a training event. **Runs** shows its **Waiting** status and the event details. The agent continues in the same agent run after the event or timeout, rather than creating another entry in run history.
+
 For example, ask “Switch to my validation environment.” Give the name shown in the environment selector. The selector updates in the same browser, and it asks before discarding unsaved edits.
 
 When **Provide extra info to agent** is on, the chat also shares a summary of the active environment’s dataloader backends, including configured paths and resolutions. Storage credentials stay out of that summary. The agent can ask for several inputs in one form in either chat view. For example, if a dataset has moved, use the path picker to choose a file or folder on the indicated backend. Review the answers and submit them together to continue the conversation. You can dismiss the form and reopen it from the latest reply. The picker can browse files on the WebUI server and objects in a configured S3-compatible bucket. For other backends, enter the path manually.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 from simpletuner.simpletuner_sdk.server.services.callback_events import (
     CallbackEvent,
@@ -16,6 +16,24 @@ from simpletuner.simpletuner_sdk.server.services.callback_events import (
     ValidationAsset,
     ValidationData,
 )
+
+TrainerEvent = Literal["checkpoint_saved", "validation_completed"]
+
+
+def trainer_milestone(payload: Mapping) -> TrainerEvent | None:
+    """Use only the trainer's successful checkpoint and validation markers."""
+    checkpoint = payload.get("checkpoint")
+    if payload.get("type") == "training.checkpoint" and isinstance(checkpoint, Mapping) and checkpoint.get("path"):
+        return "checkpoint_saved"
+    stage = payload.get("stage")
+    if (
+        payload.get("type") == "lifecycle.stage"
+        and isinstance(stage, Mapping)
+        and stage.get("key") == "validation"
+        and stage.get("status") == "completed"
+    ):
+        return "validation_completed"
+    return None
 
 
 def _progress_payload(

@@ -12,8 +12,11 @@ from functools import lru_cache
 from threading import Lock
 from typing import Any, Mapping, Sequence
 
+from simpletuner.helpers.webhooks.events import trainer_milestone
+
 from ...api_state import APIState
 from ...process_keeper import append_external_event
+from .agents.event_waits import publish_trainer_event
 from .callback_events import CallbackEvent, EventSeverity, EventType, ProgressData, StageData, StageStatus, parse_number
 from .cloud.auth.models import User
 from .event_store import EventStore
@@ -264,6 +267,13 @@ class CallbackService:
             )
         if update and assigned_worker is None:
             self._publish_training_update(typed_event, update, context)
+        if (
+            not record_only
+            and assigned_worker is None
+            and typed_event.job_id
+            and (milestone := trainer_milestone(normalized_payload))
+        ):
+            publish_trainer_event(typed_event.job_id, milestone, typed_event.timestamp.timestamp())
         self._mirror_to_process_keeper(typed_event)
         return typed_event
 

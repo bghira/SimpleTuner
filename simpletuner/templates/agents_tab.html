@@ -428,7 +428,7 @@
                                 <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                                     <div class="text-break">
                                         <strong x-text="run.template_name"></strong>
-                                        <span class="badge bg-secondary text-capitalize" x-text="run.status"></span>
+                                        <span class="badge text-capitalize" :class="run.status === 'waiting' ? 'bg-info text-dark' : 'bg-secondary'" x-text="run.status"></span>
                                         <div class="small text-muted" x-text="run.job_id"></div>
                                     </div>
                                     <div class="d-flex flex-wrap gap-2">
@@ -465,6 +465,12 @@
                                     <dd x-show="selectedRun.outcome?.commit"><code x-text="selectedRun.outcome?.commit"></code></dd>
                                     <dt>Run ID</dt><dd x-text="selectedRun.id"></dd>
                                     <dt>Training job ID</dt><dd x-text="selectedRun.job_id"></dd>
+                                    <dt x-show="selectedRun.wait">Waiting for</dt>
+                                    <dd x-show="selectedRun.wait" x-text="selectedRun.wait && window.agentWaitLabel(selectedRun.wait)"></dd>
+                                    <dt x-show="selectedRun.wait">Watched job ID</dt>
+                                    <dd x-show="selectedRun.wait" x-text="selectedRun.wait?.job_id"></dd>
+                                    <dt x-show="selectedRun.wait">Deadline</dt>
+                                    <dd x-show="selectedRun.wait" x-text="selectedRun.wait && new Date(selectedRun.wait.deadline * 1000).toLocaleString()"></dd>
                                     <dt x-show="selectedRun.retry_job_id">Verification job ID</dt>
                                     <dd x-show="selectedRun.retry_job_id"><code class="text-break user-select-all" x-text="selectedRun.retry_job_id"></code></dd>
                                     <dt>Triggered by</dt><dd x-text="selectedRun.event && selectedRun.event !== 'manual' ? selectedRun.event : 'Manual request'"></dd>
@@ -473,7 +479,7 @@
                                 <h6>Agent output</h6>
                                 <pre class="text-reset mb-0" x-show="selectedRun.output" x-text="selectedRun.output"></pre>
                                 <p class="text-muted mb-0" x-show="!selectedRun.output"
-                                   x-text="['queued', 'running'].includes(selectedRun.status) ? 'Waiting for output. Refresh to check progress.' : 'No output recorded.'"></p>
+                                   x-text="selectedRun.status === 'waiting' ? 'Waiting for a training event. Refresh to check progress.' : (['queued', 'running'].includes(selectedRun.status) ? 'Waiting for output. Refresh to check progress.' : 'No output recorded.')"></p>
                             </section>
                         </template>
                     </div>

@@ -544,6 +544,7 @@ window.agentsComponent = function() {
         get emptyLogMessage() {
             if (!this.logPage) return '';
             if (this.logPage.retention === 'expired') return 'This session log has expired.';
+            if (this.logPage.status === 'waiting') return 'Waiting for a training event. Refresh log to check again.';
             if (['queued', 'running'].includes(this.logPage.status)) return 'Waiting for output. Refresh log to check again.';
             if (this.logPage.retention === 'not_recorded') return 'A full session log was not recorded for this run.';
             return 'This run produced no session output.';

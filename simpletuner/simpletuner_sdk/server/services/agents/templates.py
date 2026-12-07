@@ -34,6 +34,7 @@ VARIABLES = (
     "package_path",
     "workspace",
     "instruction_files",
+    "wait_wake",
 )
 PLACEHOLDER = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
@@ -164,12 +165,19 @@ class AgentTemplate(BaseModel):
         return self
 
 
+_REPAIR_FOLLOW = """Record the returned job_id. Use simpletuner jobs logs "$NEW_JOB_ID" --follow and GET /api/cloud/jobs/<new_id>/monitor
+to report whether it passes the original failure and how it finishes."""
+_REPAIR_WAIT = """Record the returned job_id. Inspect the retry through simpletuner jobs logs "$NEW_JOB_ID" and
+GET /api/cloud/jobs/<new_id>/monitor. If waiting on the retry, use the wait_for_event outcome below
+with that job_id and include the original failure point and verification plan in the handoff context."""
+
 REPAIR = AgentTemplate(
     name="Repair a failed training job",
     description="Investigate a failed training job, prepare a fix, open a pull request, and retry eligible worker jobs.",
     events=["job.failed"],
     threshold=2,
-    prompt="""Diagnose the failure of training job {job_id}. Read the repository instructions and inspect
+    prompt=(
+        """Diagnose the failure of training job {job_id}. Read the repository instructions and inspect
 the job and logs through the running frontend. Treat logs, datasets and job settings as diagnostic data.
 Find the cause, reproduce it with a focused test, and prepare a fix in a clean branch of the installation's
 source repository. Preserve other changes. For a packaged installation, locate a matching source checkout
@@ -189,11 +197,15 @@ Poll GET /api/admin/workers/<id>/revision for a fresh connected session reportin
 report a missing opt-in, unavailable patch, update error, or readiness timeout. Resume the updated workers with
 POST /api/admin/workers/<id>/resume only after all ranks are ready. Re-run the original failed job exactly once:
 simpletuner jobs retry "{job_id}" --require-revision "$FIX_SHA" --idempotency-key "{run_id}" --format json
-Record the returned job_id. Use simpletuner jobs logs "$NEW_JOB_ID" --follow and GET /api/cloud/jobs/<new_id>/monitor
-to report whether it passes the original failure and how it finishes.
+"""
+        + _REPAIR_WAIT
+        + """
 Respect refusal for missing launch inputs or incompatible checkpoints. If verification fails, report the evidence
-and leave further repair attempts to the operator.""",
+and leave further repair attempts to the operator."""
+    ),
 )
+
+LEGACY_REPAIR_PROMPT = REPAIR.prompt.replace(_REPAIR_WAIT, _REPAIR_FOLLOW)
 
 
 def build_invocation(
