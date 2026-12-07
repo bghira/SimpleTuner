@@ -2,22 +2,34 @@
 
 from __future__ import annotations
 
+import base64
+import re
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from simpletuner.simpletuner_sdk.server.services.checkpoint_inference_service import (
     CHECKPOINT_INFERENCE_SERVICE,
     CheckpointInferenceServiceError,
 )
-from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CHECKPOINTS_SERVICE, CheckpointsServiceError
+from simpletuner.simpletuner_sdk.server.services.checkpoints_service import (
+    ASSET_MIMES,
+    CHECKPOINTS_SERVICE,
+    GALLERY_CHUNK_SIZE,
+    GALLERY_PAGE_SIZE,
+    CheckpointsServiceError,
+)
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType
 from simpletuner.simpletuner_sdk.server.services.huggingface_service import HUGGINGFACE_SERVICE, HuggingfaceServiceError
+from simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service import (
+    get_checkpoint_asset_source,
+    get_checkpoint_assets,
+)
 
 router = APIRouter(prefix="/api/checkpoints", tags=["checkpoints"])
 
@@ -196,6 +208,83 @@ async def inference_prompt_sources(
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     return _call_service(CHECKPOINT_INFERENCE_SERVICE.prompt_sources, environment)
+
+
+@router.get("/{checkpoint_name}/assets")
+async def checkpoint_gallery(
+    checkpoint_name: str,
+    environment: str = Query(...),
+    job_id: str | None = Query(None),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(GALLERY_PAGE_SIZE, ge=1, le=GALLERY_PAGE_SIZE),
+    user: User = Depends(get_current_user),
+) -> dict:
+    try:
+        return await get_checkpoint_assets(environment, user, checkpoint_name, job_id=job_id, offset=offset, limit=limit)
+    except CheckpointsServiceError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+
+@router.get("/{checkpoint_name}/asset")
+async def checkpoint_gallery_asset(
+    checkpoint_name: str,
+    environment: str = Query(...),
+    name: str = Query(...),
+    job_id: str | None = Query(None),
+    assignment: str | None = Query(None),
+    byte_range: str | None = Header(None, alias="Range"),
+    user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    try:
+        read = await get_checkpoint_asset_source(environment, user, job_id, checkpoint_name, name, assignment)
+        first = await read(0)
+    except CheckpointsServiceError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+    size = first["size"]
+    if first["mime"] not in ASSET_MIMES.values():
+        raise HTTPException(502, "Invalid checkpoint asset media type.")
+    start, stop = 0, size
+    headers = {"Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"}
+    if byte_range is not None:
+        match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", byte_range)
+        head, tail = match.groups() if match else ("", "")
+        if head:
+            start = int(head)
+            stop = min(size, int(tail) + 1) if tail else size
+        elif tail:
+            start = max(0, size - int(tail))
+        if not (head or tail) or not 0 <= start < stop:
+            raise HTTPException(416, "Invalid range.", headers={"Content-Range": f"bytes */{size}"})
+        headers["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
+
+    def decode(chunk, offset):
+        try:
+            data = base64.b64decode(chunk["data"], validate=True)
+        except ValueError as exc:
+            raise CheckpointsServiceError("Invalid checkpoint asset data.", 502) from exc
+        if chunk["size"] != size or chunk["mime"] != first["mime"] or len(data) != min(GALLERY_CHUNK_SIZE, size - offset):
+            raise CheckpointsServiceError("Checkpoint asset changed while reading.", 409)
+        return data
+
+    try:
+        initial = decode(first if start == 0 else await read(start), start)
+    except CheckpointsServiceError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+
+    async def chunks():
+        position = start
+        data = initial
+        while position < stop:
+            yield data[: stop - position]
+            position += len(data)
+            if position < stop:
+                data = decode(await read(position), position)
+
+    headers["Content-Length"] = str(stop - start)
+    return StreamingResponse(
+        chunks(), status_code=206 if byte_range is not None else 200, media_type=first["mime"], headers=headers
+    )
 
 
 @router.get("/inference/active")

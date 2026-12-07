@@ -482,6 +482,9 @@ body[data-theme="light"] .checkpoint-inference-modal .modal-footer {
 }
 
 .checkpoint-title {
+    border: 0;
+    background: transparent;
+    padding: 0;
     font-size: var(--typography-font-size-base);
     font-weight: 600;
     color: var(--text-primary);
@@ -566,6 +569,15 @@ body[data-theme="light"] .checkpoint-inference-modal .modal-footer {
     border: 1px solid rgba(255, 255, 255, 0.06);
     position: relative;
     /* Remove fixed min-height, let content determine height */
+}
+
+.checkpoint-preview-trigger {
+    display: block;
+    width: 100%;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
 }
 
 .checkpoint-preview-image img,
@@ -865,11 +877,21 @@ body[data-theme="light"] .checkpoint-inference-modal .modal-footer {
     text-align: center;
 }
 
-.checkpoint-gallery .gallery-item img {
+.checkpoint-gallery .gallery-media {
+    display: block;
     width: 100%;
-    height: auto;
+    aspect-ratio: 4 / 3;
+    border: 0;
+    background: transparent;
+    padding: 0;
+}
+
+.checkpoint-gallery .gallery-item img,
+.checkpoint-gallery .gallery-item video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
     border-radius: var(--radius-xs);
-    margin-bottom: var(--spacing-xs);
 }
 
 .checkpoint-gallery .gallery-item figcaption {
@@ -1062,12 +1084,17 @@ body[data-theme="light"] .checkpoint-inference-modal .modal-footer {
     background: rgba(0, 0, 0, 0.95) !important;
     backdrop-filter: blur(10px) !important;
     z-index: 99999 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    opacity: 0 !important;
-    visibility: hidden !important;
-    transition: all 0.3s ease !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.3s ease;
+}
+
+.lightbox.active {
+    opacity: 1;
+    visibility: visible;
 }
 
 /* Alpine.js x-show transition classes */
@@ -1186,12 +1213,12 @@ body[data-theme="light"] .checkpoint-inference-modal .modal-footer {
     right: 20px;
 }
 
-.lightbox-nav.disabled {
+.lightbox-nav:disabled {
     opacity: 0.3;
     cursor: not-allowed;
 }
 
-.lightbox-nav.disabled:hover {
+.lightbox-nav:disabled:hover {
     background: rgba(255, 255, 255, 0.1);
     transform: translateY(-50%) scale(1);
 }

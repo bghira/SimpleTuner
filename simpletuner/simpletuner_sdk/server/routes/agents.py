@@ -4,7 +4,9 @@ import asyncio
 import json
 import logging
 from contextlib import aclosing
+from pathlib import Path
 from shutil import which
+from tempfile import TemporaryDirectory
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -50,6 +52,7 @@ from ..services.agents.templates import (
     install_info,
     loopback,
 )
+from ..services.agents.validation_review import validation_page, write_review_sheet
 from ..services.cloud.auth.middleware import get_auth_context
 
 
@@ -358,9 +361,12 @@ async def _run_turn(
     executable: str,
     prompt: str,
     *,
+    image_path: Path | None = None,
     on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
 ):
     options = {"on_progress": on_progress} if on_progress is not None else {}
+    if image_path is not None:
+        options["image_path"] = image_path
     task = asyncio.create_task(ask_cli(cfg, executable, prompt, **options))
     try:
         while True:
@@ -392,11 +398,11 @@ async def _form_user_message(payload: FormResponse, previous: list[dict]) -> dic
         raise InteractError(504, "The dataset path could not be verified in time") from exc
 
 
-async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=None):
+async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=None):
     settings, cfg, executable, template, context = prepared
     dataset_scopes = context.pop("dataset_scopes", {}) if context else {}
     start = asyncio.create_task(
-        asyncio.to_thread(chat.start, owner, payload.session_id, payload.template_id, template, payload.revision)
+        asyncio.to_thread(chat.start, user.id, payload.session_id, payload.template_id, template, payload.revision)
     )
     try:
         session_id, lease, template, previous = await asyncio.shield(start)
@@ -431,6 +437,30 @@ async def _execute_turn(payload, owner, chat, store, prepared, *, on_progress=No
                     reply = render_summary(await run_summary(action.get("job_id")))
                     if len(reply) > MAX_REPLY:
                         reply = reply[: MAX_REPLY - 40].rsplit("\n", 1)[0] + "\nAdditional rows omitted from chat."
+                    action = None
+                elif action and action["type"] == "review_validation_images":
+                    page = await validation_page(action, payload.environment, user)
+                    with TemporaryDirectory(prefix="simpletuner-validation-review-") as directory:
+                        sheet = Path(directory) / "samples.jpg"
+                        report = await asyncio.to_thread(write_review_sheet, page, sheet)
+                        reply = report
+                        if sheet.is_file():
+                            followup = format_prompt(
+                                template,
+                                {**(context or {}), "validation_samples": report},
+                                messages,
+                                budget_tokens=budget,
+                                byte_limit=byte_limit,
+                            )
+                            try:
+                                analysis, _ = await _run_turn(
+                                    store, settings, cfg, executable, followup, on_progress=on_progress, image_path=sheet
+                                )
+                            except InteractError as exc:
+                                if exc.status != 502:
+                                    raise
+                                analysis = f"Image review could not be completed. {exc}. Check that the configured model accepts images."
+                            reply = analysis[: MAX_REPLY - len(report) - 2] + "\n\n" + report
                     action = None
                 elif action and action["type"] in {"inspect_config", "preview_config"}:
                     report = await asyncio.to_thread(config_report, action, payload.environment, payload.unsaved_edits)
@@ -488,7 +518,7 @@ def _accepts_progress(request: Request) -> bool:
     return False
 
 
-async def _turn_events(payload, owner, chat, store, prepared):
+async def _turn_events(payload, user, chat, store, prepared):
     queue = asyncio.Queue(maxsize=16)
 
     async def progress(status: ProgressKind):
@@ -499,7 +529,7 @@ async def _turn_events(payload, owner, chat, store, prepared):
     def frame(**record):
         return json.dumps(record) + "\n"
 
-    task = asyncio.create_task(_execute_turn(payload, owner, chat, store, prepared, on_progress=progress))
+    task = asyncio.create_task(_execute_turn(payload, user, chat, store, prepared, on_progress=progress))
     next_status = asyncio.create_task(queue.get())
     try:
         while True:
@@ -562,10 +592,10 @@ async def interact_turn(
         prepared = await asyncio.to_thread(_prepare_turn, payload, store)
         if _accepts_progress(request) and supports_live_progress(prepared[1].backend):
             return _InteractProgressResponse(
-                _turn_events(payload, auth.user.id, chat, store, prepared),
+                _turn_events(payload, auth.user, chat, store, prepared),
                 media_type=_NDJSON,
                 headers={**_INTERACT_HEADERS, "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
             )
-        return await _execute_turn(payload, auth.user.id, chat, store, prepared)
+        return await _execute_turn(payload, auth.user, chat, store, prepared)
     except InteractError as exc:
         raise HTTPException(exc.status, str(exc), headers=_INTERACT_HEADERS) from exc

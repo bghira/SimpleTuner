@@ -913,7 +913,7 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         self.enterContext(
             patch("simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", return_value=self.worker)
         )
-        for module in ("cloud.storage.job_repository", "worker_checkpoint_service"):
+        for module in ("cloud.storage.job_repository", "worker_checkpoint_service", "agents.validation_review"):
             self.enterContext(
                 patch(f"simpletuner.simpletuner_sdk.server.services.{module}.get_job_repository", return_value=jobs)
             )
@@ -971,6 +971,20 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                     [checkpoint["name"] for checkpoint in inventory["checkpoints"]], ["checkpoint-3", "checkpoint-8"]
                 )
                 self.assertEqual([checkpoint["size_bytes"] for checkpoint in inventory["checkpoints"]], [10, 2])
+                assets = output_dir / "checkpoint-3" / "assets"
+                assets.mkdir()
+                (assets / "sample.png").write_bytes(b"0123456789")
+                gallery = "/api/checkpoints/checkpoint-3/assets?environment=remote"
+                local_page = (await client.get(f"{gallery}&job_id={local.job_id}")).json()
+                [image] = local_page["assets"]
+                self.assertEqual(image["mime"], "image/png")
+                partial = await client.get(image["url"], headers={"Range": "bytes=2-5"})
+                self.assertEqual(partial.status_code, 206)
+                self.assertEqual(partial.content, b"2345")
+                self.assertEqual(partial.headers["Content-Range"], "bytes 2-5/10")
+                user.id = 2
+                self.assertEqual((await client.get(image["url"])).status_code, 404)
+                user.id = 1
                 (output_dir / "checkpoint-500").touch()
                 (output_dir / "checkpoint-600").symlink_to(output_dir / "checkpoint-8", target_is_directory=True)
                 with patch("os.walk", side_effect=AssertionError("The names listing must not scan checkpoint files")):
@@ -998,6 +1012,10 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                 self.assertIn("Update", (await client.get(path)).json()["detail"])
                 self.addCleanup(checkpoint_browsing_workers.discard, "lead")
                 checkpoint_browsing_workers.add("lead")
+                remote_gallery = f"/api/checkpoints/checkpoint-9/assets?environment=remote&job_id={job.job_id}"
+                legacy_gallery = await client.get(remote_gallery)
+                self.assertEqual(legacy_gallery.status_code, 409)
+                self.assertIn("Update", legacy_gallery.json()["detail"])
 
                 request = asyncio.create_task(client.get(exact))
                 event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
@@ -1029,6 +1047,78 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                     self.assertEqual(listed["job_id"], job.job_id)
                     self.assertEqual(listed["checkpoints"], checkpoints)
                     self.assertEqual((await client.post(route, json=payload, headers=headers)).status_code, 404)
+
+                    worker_streams["lead"].checkpoint_gallery = True
+                    gallery_route = f"/api/workers/job/{job.job_id}/checkpoint-gallery"
+                    request = asyncio.create_task(client.get(f"{remote_gallery}&offset=4"))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertEqual(event["type"], "job_checkpoint_gallery")
+                    self.assertEqual(event["offset"], 4)
+                    self.assertEqual(event["checkpoint_name"], "checkpoint-9")
+                    result = {
+                        "request_id": event["request_id"],
+                        "page": {"assets": [{"name": "image-5.png", "mime": "image/png", "size": 5}], "next_offset": None},
+                    }
+                    (await client.post(gallery_route, json=result, headers=headers)).raise_for_status()
+                    [asset] = (await request).json()["assets"]
+                    request = asyncio.create_task(client.get(asset["url"]))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertEqual(event["name"], "image-5.png")
+                    self.assertEqual(event["offset"], 0)
+                    wrong = {"request_id": event["request_id"], "page": None}
+                    self.assertEqual((await client.post(gallery_route, json=wrong, headers=headers)).status_code, 404)
+                    result = {
+                        "request_id": event["request_id"],
+                        "chunk": {"data": "aW1hZ2U=", "mime": "image/png", "size": 5},
+                    }
+                    (await client.post(gallery_route, json=result, headers=headers)).raise_for_status()
+                    self.assertEqual((await request).content, b"image")
+                    import base64
+                    from io import BytesIO
+
+                    from PIL import Image
+
+                    from simpletuner.simpletuner_sdk.server.services.agents.validation_review import (
+                        validation_page,
+                        write_review_sheet,
+                    )
+
+                    action = {
+                        "type": "review_validation_images",
+                        "job_id": job.job_id,
+                        "checkpoint": "checkpoint-9",
+                        "offset": 4,
+                    }
+                    review = asyncio.create_task(validation_page(action, None, user))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertTrue(event["images_only"])
+                    self.assertEqual((event["checkpoint_name"], event["offset"]), ("checkpoint-9", 4))
+                    thumb = BytesIO()
+                    Image.new("RGB", (16, 16), "teal").save(thumb, format="JPEG")
+                    samples = [
+                        {
+                            "name": "image-5.png",
+                            "size": 123,
+                            "mime": "image/jpeg",
+                            "data": "data:image/jpeg;base64," + base64.b64encode(thumb.getvalue()).decode(),
+                        },
+                        {"name": "image-6.jxl", "size": 123, "mime": "image/jxl"},
+                    ]
+                    (
+                        await client.post(
+                            gallery_route,
+                            json={"request_id": event["request_id"], "page": {"assets": samples, "next_offset": None}},
+                            headers=headers,
+                        )
+                    ).raise_for_status()
+                    target = directory / "sheet.jpg"
+                    report = write_review_sheet(await review, target)
+                    self.assertIn("1. image-5.png", report)
+                    self.assertIn("Preview unavailable for: image-6.jxl", report)
+                    self.assertTrue(target.is_file())
+                    await jobs.update(job.job_id, {"started_at": "2026-01-01T00:00:00+00:00"})
+                    self.assertEqual((await client.get(asset["url"])).status_code, 409)
+                    await jobs.update(job.job_id, {"started_at": now})
 
                     request = asyncio.create_task(client.get(f"{exact}&names_only=true"))
                     event = await asyncio.wait_for(worker_streams["lead"].get(), 2)

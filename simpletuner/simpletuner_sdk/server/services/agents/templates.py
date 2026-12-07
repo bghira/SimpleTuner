@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -195,7 +197,15 @@ and leave further repair attempts to the operator.""",
 
 
 def build_invocation(
-    cfg, prompt, workspace, *, outcomes=False, chat_reply=None, chat_progress=False, native_context_tokens=None
+    cfg,
+    prompt,
+    workspace,
+    *,
+    outcomes=False,
+    chat_reply=None,
+    chat_progress=False,
+    native_context_tokens=None,
+    image_path: Path | None = None,
 ):
     dirs = [str(d) for d in cfg.directories()]
     model = ["--model", cfg.model] if cfg.model else []
@@ -220,12 +230,40 @@ def build_invocation(
             argv.extend(["--oss", "--local-provider", "ollama"])
         for directory in dirs:
             argv.extend(["--add-dir", directory])
-        return [*argv, *model, "-"], prompt
+        attachment = ["--image", str(image_path), "--"] if image_path is not None else []
+        return [*argv, *model, *attachment, "-"], prompt
     if cfg.backend == "claude":
         extra = ["--add-dir", *dirs] if dirs else []
         if outcomes or chat_reply is not None:
             extra.append("--no-session-persistence")
-        if chat_reply is not None:
+        if image_path is not None:
+            extra.extend(["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+            if chat_progress:
+                extra.append("--include-partial-messages")
+            prompt = (
+                json.dumps(
+                    {
+                        "type": "user",
+                        "message": {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt},
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": "image/jpeg",
+                                        "data": base64.b64encode(image_path.read_bytes()).decode("ascii"),
+                                    },
+                                },
+                            ],
+                        },
+                        "parent_tool_use_id": None,
+                    }
+                )
+                + "\n"
+            )
+        elif chat_reply is not None:
             if chat_progress:
                 extra.extend(["--output-format", "stream-json", "--verbose", "--include-partial-messages"])
             else:
@@ -234,6 +272,12 @@ def build_invocation(
             extra.extend(["--output-format", "stream-json", "--verbose"])
         return ["claude", "--print", "--permission-mode", "acceptEdits", *model, *extra], prompt
     if cfg.backend == "gemini":
+        if image_path is not None:
+            dirs.insert(0, str(image_path.parent))
+            path = str(image_path)
+            # Gemini's headless @ syntax escapes whitespace and delimiters on POSIX.
+            at_path = f'"{path}"' if os.name == "nt" else re.sub(r'([\s,;!?()\[\]{}"\\])', r"\\\1", path)
+            prompt += f"\n\nValidation contact sheet: @{at_path}"
         extra = [value for d in dirs for value in ("--include-directories", d)]
         if chat_reply is not None:
             extra.extend(["--output-format", "stream-json" if chat_progress else "json"])
@@ -244,6 +288,13 @@ def build_invocation(
         extra = ["--format", "json"] if outcomes or chat_reply is not None else []
         if chat_progress:
             extra.append("--thinking")
+        if image_path is not None:
+            extra.extend(["--file", str(image_path)])
         return ["opencode", "run", "--standalone", *extra, *model, "--", prompt], None
+    if image_path is not None:
+        prompt += (
+            f"\n\nOpen the validation contact sheet at {json.dumps(str(image_path))} using a tool that can view images. "
+            "If you cannot view it, say so and do not infer visual details."
+        )
     args = {"template": prompt, "workspace": workspace, "model": cfg.model}
     return [cfg.binary, *(render(arg, args) for arg in shlex.split(cfg.arguments))], None
