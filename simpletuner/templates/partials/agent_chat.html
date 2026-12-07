@@ -148,6 +148,8 @@
                                             </div>
                                         </div>
                                     </template>
+                                    <small class="text-muted" x-show="message.switch_result"
+                                           x-text="$store.agentChat.switchLabel(message.switch_result)"></small>
                                     <small class="text-muted" x-show="message.parameter_search_result"
                                            x-text="$store.agentChat.searchLabel(message)"></small>
                                     <template x-if="index === chat.messages.length - 1 && $store.agentChat.pendingForm">

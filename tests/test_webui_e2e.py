@@ -10779,7 +10779,13 @@ rules, payload = prompt.split('\\n\\n', 1)
 assert '"type":"switch_environment"' in rules
 turn = json.loads(payload)
 message = turn["messages"][-1]["content"]
-if message == "current":
+if message == "preview":
+    result = {"reply": "Preview", "action": {"type":"preview_config", "changes":{"learning_rate":0.001}}}
+elif message == "receipt":
+    receipt = turn["messages"][-2]["switch_result"]
+    result = {"reply": "Browser reports " + receipt["outcome"] + " in " + receipt["active"], "action": None}
+elif message == "current":
+    assert turn["messages"][-2]["switch_result"] == {"requested":"default","active":"default","outcome":"switched"}
     result = {"reply": "Viewing " + turn["environment_context"]["environment"], "action": None}
 else:
     target = message.split()[-1]
@@ -10818,6 +10824,12 @@ print(json.dumps(result))
             wait.until(lambda _: active() == "test-config")
             send("interact", "Switch to default")
             wait.until(lambda _: active() == "default")
+            wait.until(
+                EC.text_to_be_present_in_element(
+                    (By.CSS_SELECTOR, "[data-agent-chat='interact']"), "Environment switched. Active: default"
+                )
+            )
+            driver.refresh()
             send("interact", "current")
             history = (By.CSS_SELECTOR, "[data-agent-chat='interact'] .agents-chat-history")
             wait.until(EC.text_to_be_present_in_element(history, "Viewing default"))
@@ -10834,6 +10846,12 @@ print(json.dumps(result))
             self.assertEqual(active(), "default")
             self.assertTrue(driver.execute_script("return Alpine.store('trainer').formDirty"))
             self.assertEqual(basic.get_output_dir(), "output/unsaved-agent-switch")
+            send("launcher", "receipt")
+            floating = (By.CSS_SELECTOR, "[data-agent-chat='launcher'] .agents-chat-history")
+            wait.until(EC.text_to_be_present_in_element(floating, "Browser reports cancelled in default"))
+            send("launcher", "preview")
+            wait.until(EC.text_to_be_present_in_element(floating, "→ 0.001 (WebUI default)"))
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').formDirty"))
             send("launcher", "Switch to test-config")
             wait.until(EC.alert_is_present()).accept()
             wait.until(lambda _: active() == "test-config")

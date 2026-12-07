@@ -318,6 +318,52 @@ print(json.dumps({"reply":json.dumps(json.loads(raw.split("\\n\\n",1)[1])["envir
             {"environment": "group/env name", "non_default_keys": ["custom_option", "learning_rate", "output_dir"]},
         )
 
+    def test_lookup_resolves_only_requested_settings_and_explains_the_source(self):
+        self.configure(
+            r"""import json, sys
+data = json.loads(sys.argv[1].split("\n\n", 1)[1])
+context = data['environment_context'] or {}
+assert "fixture-sensitive-content" not in sys.argv[1]
+if 'lookup_result' in context:
+    assert "learning_rate: 0.002 (saved environment)" in context['lookup_result']
+    assert "train_batch_size: " in context['lookup_result'] and "(WebUI default)" in context['lookup_result']
+    print(json.dumps({"reply": "Your saved rate is 0.002.", "action": None}))
+else:
+    print(json.dumps({"reply": "Checking", "action": {"type": "inspect_config",
+          "fields": ["learning_rate", "train_batch_size", "output_dir", "unknown"]}}))
+"""
+        )
+        cfg = {"--learning_rate": "2e-3", "output_dir": "fixture-sensitive-content"}
+        with patch.object(CONFIGS_SERVICE, "get_config", return_value={"config": cfg}) as read:
+            disabled = self.client.post(self.url, json={"message": "What is my rate?"})
+            read.assert_not_called()
+            self.assertIn("Provide extra info", disabled.json()["reply"])
+            result = self.client.post(self.url, json={"message": "What is my rate?", "environment": "example"})
+        self.assertEqual(result.status_code, 200, result.text)
+        reply = result.json()["reply"]
+        self.assertIn("Your saved rate is 0.002.", reply)
+        self.assertIn("output_dir: unavailable", reply)
+        self.assertNotIn("fixture-sensitive-content", reply)
+        self.assertIsNone(result.json()["action"])
+
+    def test_preview_is_read_only_including_false_zero_and_unavailable_fields(self):
+        self.configure(
+            """import json
+print(json.dumps({"reply": "I changed it", "action": {"type":"preview_config",
+      "changes":{"learning_rate":0, "gradient_checkpointing":False, "optimizer":"not-a-choice", "unknown":1}}}))
+"""
+        )
+        cfg = {"learning_rate": 0.005, "--gradient_checkpointing": True, "optimizer": "adamw_bf16"}
+        before = cfg.copy()
+        with patch.object(CONFIGS_SERVICE, "get_config", return_value={"config": cfg}):
+            result = self.client.post(self.url, json={"message": "Preview", "environment": "sample", "unsaved_edits": True})
+        self.assertEqual(result.status_code, 200, result.text)
+        reply = result.json()["reply"]
+        for text in ("no changes applied", "unsaved edits", "0.005 → 0", "true → false", "unsupported proposed value"):
+            self.assertIn(text, reply)
+        self.assertNotIn("I changed it", reply)
+        self.assertEqual(cfg, before)
+
     def test_failed_turn_has_no_history_and_releases_lease(self):
         self.configure("import sys; print('private error', file=sys.stderr); sys.exit(4)")
         failed = self.client.post(self.url, json={"message": "hello"})
@@ -450,6 +496,10 @@ print(json.dumps({"reply":"Look here.", "action":{"type":"parameter_search", "qu
     def test_rejects_invalid_browser_actions(self):
         for candidate in (
             {"type": "run", "query": "test"},
+            {"type": "inspect_config", "fields": ["learning_rate"] * 9},
+            {"type": "inspect_config", "fields": ["learning_rate"], "environment": "another"},
+            {"type": "preview_config", "changes": {"learning_rate": {"value": 1}}},
+            {"type": "preview_config", "changes": {"learning_rate": 1}, "apply": True},
             {"type": "switch_environment", "environment": "../other"},
             {"type": "switch_environment", "environment": ".."},
             {"type": "switch_environment", "environment": "default", "force": True},
