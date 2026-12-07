@@ -358,7 +358,7 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 
 ### 更新 Worker 的源代码 { #update-a-workers-source }
 
-在 **GPU Workers** 中，**Needs update** 表示工作节点报告的提交或发布版本早于当前运行的编排器，或该连接不支持检查点图库。将鼠标悬停在标记上即可查看比较详情。**Different build** 也可能表示工作节点的提交更新或来自不同分支。节点离线时显示上次报告的信息。如需更新，请等待当前作业完成，再更新安装并重启工作节点。节点重新连接后，标记会随之刷新。
+在 **GPU Workers** 中，如果工作节点和编排器的工作区均无源码改动，且 Git 树相同，即使合并后的提交 ID 不同，也会显示 **Up to date**。**Needs update** 表示工作节点使用的是内容不同的较早提交或较早的发布版本，或该连接不支持检查点图库。将鼠标悬停在标记上即可查看比较详情。**Different build** 也可能表示工作节点的提交更新或来自不同分支。节点离线时显示上次报告的信息。如需更新，请等待当前作业完成，再更新安装并重启工作节点。节点重新连接后，标记会随之刷新。
 
 对于自行管理的持久 Worker，将 `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` 设置为该 Worker 独占且没有本地修改的 Git 工作目录。在该目录中运行 `python -m pip install -e .`，将 SimpleTuner 安装到 Worker 的 Python 环境，然后以持久模式启动 Worker。只有在信任编排器的 Worker 管理员可以从该目录的 `origin` 选择代码时，才启用此功能。
 

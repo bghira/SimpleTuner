@@ -3,6 +3,7 @@
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,28 +53,33 @@ class OrchestratorGitTestCase(unittest.TestCase):
         self.git(self.root, "add", ".")
         self.commit(self.root, "Initial")
         self.first = self.git(self.root, "rev-parse", "HEAD")
+        (self.root / "README.md").write_text("Second revision\n")
+        self.git(self.root, "add", "README.md")
         self.commit(self.root, "Second")
         self.second = self.git(self.root, "rev-parse", "HEAD")
         get_code_version.cache_clear()
         self.addCleanup(get_code_version.cache_clear)
 
     def git(self, root, *args):
-        return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+        config = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+        return subprocess.check_output(["git", "-C", str(root), *config, *args], text=True).strip()
 
     def commit(self, root, message):
-        self.git(
-            root,
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            message,
-            "--allow-empty",
-        )
+        self.git(root, "commit", "-qm", message, "--allow-empty")
+
+    def test_merge_with_worker_tree_respects_orchestrator_source_state(self):
+        self.git(self.root, "checkout", "-q", "--detach", self.first)
+        self.commit(self.root, "Local history")
+        self.git(self.root, "merge", "--no-ff", "-qm", "Merge upstream", self.second)
+        with patch("simpletuner._get_package_dir", return_value=self.root / "simpletuner"):
+            code = get_code_version()
+        self.assertNotEqual(self.second, code.revision)
+        for dirty, expected in ((False, "current"), (True, "different"), (None, "unknown")):
+            with self.subTest(dirty=dirty):
+                result = worker_code.compare_worker_code(self.second, None, replace(code, source_dirty=dirty))
+                self.assertEqual(result.code_status, expected)
+                self.assertEqual(result.worker_code, self.second[:12])
+                self.assertTrue(result.orchestrator_code.startswith(code.revision[:12]))
 
     def test_source_identity_in_linked_worktree_with_unrelated_edits(self):
         linked = self.root.parent / "linked"
@@ -89,6 +95,8 @@ class OrchestratorGitTestCase(unittest.TestCase):
             self.assertEqual(code.revision, self.second)
             self.assertEqual(worker_code.compare_worker_code(self.second, None, code).code_status, "current")
 
+            (linked / "README.md").write_text("Third revision\n")
+            self.git(linked, "add", "README.md")
             self.commit(linked, "Third")
             self.assertEqual(get_code_version().revision, self.second)
             ahead = self.git(linked, "rev-parse", "HEAD")
