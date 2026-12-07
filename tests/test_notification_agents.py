@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from simpletuner.simpletuner_sdk.server.middleware.agent_access import AgentAccessGate
 from simpletuner.simpletuner_sdk.server.middleware.remote_access import RemoteAccessGate
 from simpletuner.simpletuner_sdk.server.routes.agents import router
+from simpletuner.simpletuner_sdk.server.services.agents.event_waits import WaitForEventAction
 from simpletuner.simpletuner_sdk.server.services.agents.outcomes import OUTCOME_INSTRUCTIONS, FinalResponse, Outcome
 from simpletuner.simpletuner_sdk.server.services.agents.runner import MODULE, TOKEN_PREFIX, execute, run_environment
 from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
@@ -192,6 +193,134 @@ class AgentTest(unittest.TestCase):
         result = self.store.run(run["id"])
         self.assertEqual(result["status"], "failed")
         self.assertIn("execution limit", result["output"])
+
+    def test_custom_cli_wait_resumes_same_run_after_restart_with_own_retry(self):
+        provider = self.root / "wait_provider.py"
+        provider.write_text(
+            "import json, sys\n"
+            "context = json.JSONDecoder().raw_decode(sys.argv[1].split('runtime context (data):\\n', 1)[1])[0]\n"
+            "wake = context['wait_wake']\n"
+            "if wake is None:\n"
+            "    print('First invocation')\n"
+            "    result = dict(type='wait_for_event', event='job.started', timeout_seconds=300, "
+            "job_id='retry', context='Inspect verification progress')\n"
+            "else:\n"
+            "    print('Second invocation')\n"
+            "    assert wake == dict(event='job.started', reason='event', requested_event='job.started', "
+            "job_id='retry', context='Inspect verification progress'), wake\n"
+            "    assert context['attempt'] == 1\n"
+            "    result = dict(version=1, run_id=context['run_id'], status='success', summary='Verified', "
+            "original_failure_passed=True, last_context=None, pull_request=None, commit=None)\n"
+            "print(json.dumps(result))\n"
+        )
+        self.store.save_config(
+            AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{provider}" "{{template}}"')
+        )
+        self.job("original", "failed")
+        run_id = self.store.manual("job-repair", "original")["id"]
+        self.job("retry", parent_job_id="original")
+        with self.jobs.transaction() as db:
+            db.execute(
+                "INSERT INTO worker_job_retries VALUES(?,?,?,NULL,?)",
+                (f"agent:{run_id}", run_id, "original", "retry"),
+            )
+        with patch("simpletuner.simpletuner_sdk.server.services.agents.runner.secrets.token_urlsafe", return_value="one"):
+            asyncio.run(execute(self.store, run_id, "http://localhost:8001"))
+        self.assertEqual(self.store.run(run_id)["status"], "waiting")
+        self.assertEqual(self.store.run(run_id)["wait"]["job_id"], "retry")
+        self.assertIsNone(self.store.authorize("stag_one"))
+        self.assertIsNone(self.store.unread_failure())
+        self.assertIsNone(self.store.next_run())
+        self.assertIsNone(self.store.claim(run_id, "too_soon"))
+
+        other_run_id = self.store.manual("job-repair", "original")["id"]
+        self.assertEqual(self.store.next_run(), other_run_id)
+        self.store.launch_failed(other_run_id, "Test fixture cancelled queued run")
+        db_path = self.store.get_database_path()
+        AgentStore.reset_instance()
+        self.store = AgentStore(db_path)
+        self.update("retry", "running")
+        self.assertEqual(self.store.next_run(), run_id)
+        asyncio.run(execute(self.store, run_id, "http://localhost:8001"))
+        finished = self.store.run(run_id)
+        self.assertEqual(finished["status"], "completed")
+        self.assertEqual(finished["outcome"]["summary"], "Verified")
+        self.assertEqual(finished["attempt"], 1)
+        self.assertIsNone(finished["wait"])
+        for output in (finished["output"], self.store.session_log(run_id, 0, 50)["text"]):
+            self.assertIn("First invocation", output)
+            self.assertIn("Second invocation", output)
+
+    def test_wait_scope_timeout_and_disable(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("original")
+        self.job("unrelated")
+        run_id = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(run_id, "first")
+        wait = WaitForEventAction(
+            type="wait_for_event", event="job.completed", timeout_seconds=30, job_id="unrelated", context="Resume this."
+        )
+        with self.assertRaisesRegex(ValueError, "own retry"):
+            self.store.suspend(run_id, "", wait)
+        self.assertIsNotNone(self.store.authorize("first"))
+        wait = wait.model_copy(update={"job_id": None})
+        self.assertTrue(self.store.suspend(run_id, "", wait))
+        self.update("unrelated", "completed")
+        self.assertIsNone(self.store.next_run())
+        with self.store.transaction() as db:
+            db.execute("UPDATE agent_event_waits SET deadline=0 WHERE target_id=?", (run_id,))
+        self.assertEqual(self.store.next_run(), run_id)
+        claimed = self.store.claim(run_id, "second")
+        self.assertEqual(claimed["wait_wake"]["reason"], "timeout")
+        self.assertEqual(claimed["wait_wake"]["context"], "Resume this.")
+        self.assertIsNone(claimed["wait_wake"]["event"])
+        self.assertEqual(claimed["attempt"], 1)
+        self.assertTrue(self.store.suspend(run_id, "", wait))
+        self.store.save_config(AgentConfig(enabled=False))
+        self.assertEqual(self.store.run(run_id)["status"], "cancelled")
+        self.assertIsNone(self.store.run(run_id)["wait"])
+        self.store.save_config(AgentConfig(enabled=True))
+        self.update("original", "completed")
+        self.assertIsNone(self.store.next_run())
+
+    def test_template_disabled_during_automatic_turn_cannot_create_wait(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        template = AgentTemplate(
+            name="Watch failures", prompt="inspect {job_id}", enabled=True, threshold=1, events=["job.failed"]
+        )
+        template_id = self.store.save_template(template)["id"]
+        self.job("original", "failed")
+        run_id = self.store.next_run()
+        self.store.claim(run_id, "token")
+        template.enabled = False
+        self.store.save_template(template, template_id)
+        wait = WaitForEventAction(type="wait_for_event", event="checkpoint_saved", timeout_seconds=1800)
+        self.assertFalse(self.store.suspend(run_id, "", wait))
+        self.assertIsNone(self.store.authorize("token"))
+        self.assertEqual(self.store.run(run_id)["status"], "cancelled")
+        self.assertIsNone(self.store.run(run_id)["wait"])
+
+    def test_launch_failure_cannot_terminate_a_run_claimed_by_another_process(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.job("original")
+        run_id = self.store.manual("job-repair", "original")["id"]
+        selection = self.store.next_run(with_selection=True)
+        self.assertEqual(selection, (run_id, None))
+        self.store.claim(run_id, "winner", runner_pid=101)
+        self.store.launch_failed(run_id, "Other runner failed before spawning", selected_at=selection[1])
+        self.store.launch_failed(run_id, "Other runner exited", selected_at=selection[1], runner_pid=102)
+        self.assertEqual(self.store.run(run_id)["status"], "running")
+        self.assertIsNotNone(self.store.authorize("winner"))
+        wait = WaitForEventAction(type="wait_for_event", event="job.completed", timeout_seconds=30)
+        self.store.suspend(run_id, "", wait)
+        self.store.launch_failed(run_id, "Stale runner failed", selected_at=selection[1], runner_pid=101)
+        self.assertEqual(self.store.run(run_id)["status"], "waiting")
+        self.update("original", "completed")
+        selection = self.store.next_run(with_selection=True)
+        self.assertEqual(selection[0], run_id)
+        self.store.claim(run_id, "next-winner", runner_pid=103)
+        self.store.launch_failed(run_id, "Current runner exited", selected_at=selection[1], runner_pid=103)
+        self.assertEqual(self.store.run(run_id)["status"], "failed")
 
     @unittest.skipUnless(os.name == "posix", "POSIX process groups")
     def test_timeout_stops_cli_descendants_after_the_cli_exits(self):
@@ -839,3 +968,14 @@ class FinalResponseTest(unittest.TestCase):
         ):
             with self.subTest(change=change):
                 self.assertIsNone(self.parse("custom", {**self.report, **change}))
+
+    def test_wait_must_be_final_and_cannot_carry_credentials(self):
+        wait = dict(type="wait_for_event", event="job.completed", timeout_seconds=10)
+        self.assertIsInstance(self.parse("custom", "thinking", wait), WaitForEventAction)
+        self.assertIsNone(self.parse("custom", wait, "still working"))
+        for change in ({"event": "job.deleted"}, {"timeout_seconds": True}, {"context": "fixture-secret"}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.parse("custom", {**wait, **change}))
+        message = {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(wait)}}
+        self.assertIsNone(self.parse("codex", message, {"type": "turn.failed"}))
+        self.assertIsInstance(self.parse("codex", message, {"type": "turn.completed"}), WaitForEventAction)

@@ -3,17 +3,19 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from simpletuner.simpletuner_sdk.server.middleware.agent_access import AgentAccessGate
-from simpletuner.simpletuner_sdk.server.routes.agents import router
+from simpletuner.simpletuner_sdk.server.routes.agents import dispatch_chat_waits, router
 from simpletuner.simpletuner_sdk.server.services.agents import interact
+from simpletuner.simpletuner_sdk.server.services.agents.event_waits import match_trainer_event
 from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
 from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, AgentTemplate, build_invocation
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import AuthContext
@@ -58,6 +60,171 @@ class AgentInteractTest(unittest.TestCase):
         self.agents.save_config(
             AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{cli}" "{{template}}"')
         )
+
+    def configure_chat_wait(self):
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=self.jobs,
+            )
+        )
+        for job_id in ("watched-job", "other-job"):
+            asyncio.run(
+                self.jobs.add(
+                    UnifiedJob(job_id, JobType.LOCAL, "worker", "running", "example", "2026-01-01", user_id=self.user.id)
+                )
+            )
+        self.configure(
+            """import json, sys
+prompt = json.loads(sys.argv[1].split("\\n\\n", 1)[1])
+wake = (prompt["environment_context"] or {}).get("wake_result")
+last = prompt["messages"][-1]["content"]
+if wake:
+    assert [m["role"] for m in prompt["messages"]] == ["user", "assistant"]
+    assert wake["job_id"] == "watched-job", wake
+    assert wake["context"] == "Check the latest saved progress", wake
+    assert wake["requested_event"] == "checkpoint_saved", wake
+    assert wake["event"] == ("checkpoint_saved" if wake["reason"] == "event" else None), wake
+    print(json.dumps({"reply": "Continued after " + wake["reason"], "action": None}))
+elif last == "Watch the next checkpoint":
+    action = dict(type="wait_for_event", job_id="watched-job", event="checkpoint_saved",
+                  timeout_seconds=300, context="Check the latest saved progress")
+    print(json.dumps({"reply": "Waiting", "action": action}))
+else:
+    print(json.dumps({"reply": "Manual reply", "action": None}))
+"""
+        )
+
+    def start_chat_wait(self):
+        response = self.client.post(self.url, json={"message": "Watch the next checkpoint"})
+        self.assertEqual(response.status_code, 200, response.text)
+        wait_reply = response.json()
+        self.assertEqual(wait_reply["wait"]["job_id"], "watched-job")
+        self.assertEqual(wait_reply["wait"]["event"], "checkpoint_saved")
+        self.assertGreater(wait_reply["wait"]["deadline"], time.time())
+        return wait_reply
+
+    def checkpoint(self, job_id):
+        with self.jobs.transaction() as db:
+            match_trainer_event(db, job_id, "checkpoint_saved", time.time())
+
+    async def dispatch_until_continued(self, session_id):
+        with patch("simpletuner.simpletuner_sdk.server.services.cloud.auth.user_store.UserStore") as users:
+            users.return_value.get_user = AsyncMock(return_value=self.user)
+            dispatch = asyncio.create_task(dispatch_chat_waits(self.chats, self.agents))
+            try:
+                async with asyncio.timeout(10):
+                    while True:
+                        history = self.chats.history(session_id, self.user.id)
+                        if len(history["messages"]) == 3:
+                            users.return_value.get_user.assert_awaited_once_with(self.user.id)
+                            return history
+                        await asyncio.sleep(0.05)
+            finally:
+                dispatch.cancel()
+                await asyncio.gather(dispatch, return_exceptions=True)
+
+    def test_real_cli_chat_wait_continues_after_restart_on_checkpoint_for_selected_job(self):
+        self.configure_chat_wait()
+        started = self.start_chat_wait()
+        session_id = started["session_id"]
+        initial = self.chats.history(session_id, self.user.id)
+        self.assertNotIn("wait_scope", initial["messages"][1])
+
+        interact.InteractStore.reset_instance()
+        self.chats = self.app.state.agent_interact_store = interact.InteractStore(self.agents.get_database_path())
+        self.checkpoint("other-job")
+        self.assertIsNone(self.chats.claim_wake())
+        self.assertEqual(self.client.get(f"{self.url}/{session_id}").json(), initial)
+
+        self.checkpoint("watched-job")
+        continued = asyncio.run(self.dispatch_until_continued(session_id))
+        self.assertEqual(continued["messages"][:2], initial["messages"])
+        self.assertEqual(continued["messages"][-1]["role"], "assistant")
+        self.assertIn("checkpoint_saved", continued["messages"][-1]["content"])
+        self.assertIn("Continued after event", continued["messages"][-1]["content"])
+        self.assertNotEqual(continued["revision"], started["revision"])
+        self.assertIsNone(continued["wait"])
+        self.assertEqual(self.client.get(f"{self.url}/{session_id}").json(), continued)
+        self.assertIsNone(self.chats.claim_wake())
+
+    def test_history_poll_cannot_miss_a_concurrent_wake_reply(self):
+        self.configure_chat_wait()
+        waiting = self.start_chat_wait()
+        sid = waiting["session_id"]
+        self.checkpoint("watched-job")
+        row, lease, _ = self.chats.claim_wake()
+        messages = json.loads(row["messages"]) + [{"role": "assistant", "content": "Checkpoint arrived"}]
+        read_wait = self.chats._public_wait
+
+        def finish_before_reading_wait(db, session_id):
+            self.chats.finish(sid, lease, messages)
+            return read_wait(db, session_id)
+
+        with patch.object(self.chats, "_public_wait", side_effect=finish_before_reading_wait):
+            snapshot = self.chats.history(sid, self.user.id)
+        self.assertEqual(snapshot["revision"], waiting["revision"])
+        self.assertEqual(snapshot["wait"], waiting["wait"])
+        refreshed = self.chats.history(sid, self.user.id)
+        self.assertIsNone(refreshed["wait"])
+        self.assertEqual(refreshed["messages"][-1], messages[-1])
+
+    def test_real_cli_chat_wait_continues_after_deadline(self):
+        self.configure_chat_wait()
+        started = self.start_chat_wait()
+        session_id = started["session_id"]
+        with self.chats.transaction() as db:
+            db.execute("UPDATE agent_event_waits SET deadline=0 WHERE kind='chat' AND target_id=?", (session_id,))
+        self.checkpoint("watched-job")
+        continued = asyncio.run(self.dispatch_until_continued(session_id))
+        self.assertIsNone(continued["wait"])
+        self.assertIn("Timed out waiting for checkpoint_saved", continued["messages"][-1]["content"])
+        self.assertIn("Continued after timeout", continued["messages"][-1]["content"])
+
+    def test_chat_wait_cancel_checks_owner_and_revision_and_manual_turn_supersedes(self):
+        self.configure_chat_wait()
+        waiting = self.start_chat_wait()
+        session_id = waiting["session_id"]
+        cancel = f"{self.url}/{session_id}/wait"
+        owner = self.user
+        self.user = User(id=2, email="other@example.com", username="other", is_admin=True)
+        try:
+            self.assertEqual(self.client.delete(cancel, params={"revision": waiting["revision"]}).status_code, 404)
+        finally:
+            self.user = owner
+        self.assertEqual(self.client.delete(cancel, params={"revision": "0" * 64}).status_code, 409)
+        self.assertEqual(self.chats.history(session_id, owner.id)["wait"], waiting["wait"])
+        cancelled = self.client.delete(cancel, params={"revision": waiting["revision"]})
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertIsNone(cancelled.json()["wait"])
+        self.checkpoint("watched-job")
+        self.assertIsNone(self.chats.claim_wake())
+
+        waiting = self.start_chat_wait()
+        session_id = waiting["session_id"]
+        payload = {"session_id": session_id, "message": "Continue manually", "revision": waiting["revision"]}
+        self.assertEqual(self.client.post(self.url, json={**payload, "revision": "0" * 64}).status_code, 409)
+        self.assertEqual(self.chats.history(session_id, owner.id)["wait"], waiting["wait"])
+        manual = self.client.post(self.url, json=payload)
+        self.assertEqual(manual.status_code, 200, manual.text)
+        self.assertEqual(manual.json()["reply"], "Manual reply")
+        self.assertIsNone(self.chats.history(session_id, owner.id)["wait"])
+        self.checkpoint("watched-job")
+        self.assertIsNone(self.chats.claim_wake())
+
+    def test_chat_wait_does_not_invoke_cli_after_owner_loses_agent_access(self):
+        self.configure_chat_wait()
+        waiting = self.start_chat_wait()
+        self.user.is_admin = False
+        self.checkpoint("watched-job")
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.agents._run_turn", new_callable=AsyncMock) as cli,
+            self.assertLogs("simpletuner.simpletuner_sdk.server.routes.agents", level="ERROR"),
+        ):
+            continued = asyncio.run(self.dispatch_until_continued(waiting["session_id"]))
+        cli.assert_not_awaited()
+        self.assertIsNone(continued["wait"])
+        self.assertIn("no longer has agent access", continued["messages"][-1]["content"])
 
     def test_list_and_rename_retained_sessions_are_owner_scoped(self):
         def create(owner, label):

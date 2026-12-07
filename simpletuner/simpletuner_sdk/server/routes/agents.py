@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import sqlite3
 from contextlib import aclosing
 from pathlib import Path
 from shutil import which
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.responses import StreamingResponse
 
 from ..services.agents.context_window import context_window_tokens, prompt_budget
+from ..services.agents.event_waits import WaitForEventAction
 from ..services.agents.interact import (
     FORM_VALIDATION_TIMEOUT,
     MAX_ARGV_PROMPT,
@@ -296,6 +298,21 @@ def interact_history(session_id: str, response: Response, auth=Depends(agent_adm
         raise HTTPException(exc.status, str(exc)) from exc
 
 
+@router.delete("/interact/{session_id}/wait")
+def cancel_chat_wait(
+    session_id: str,
+    response: Response,
+    revision: str | None = Query(None, pattern=r"^[a-f0-9]{64}$"),
+    auth=Depends(agent_admin),
+    chat=Depends(interact_store),
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return chat.cancel_wait(session_id, auth.user.id, revision)
+    except InteractError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
 @router.patch("/interact/{session_id}")
 def change_interact_history(
     session_id: str, payload: HistoryChange, response: Response, auth=Depends(agent_admin), chat=Depends(interact_store)
@@ -398,9 +415,109 @@ async def _form_user_message(payload: FormResponse, previous: list[dict]) -> dic
         raise InteractError(504, "The dataset path could not be verified in time") from exc
 
 
-async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=None):
-    settings, cfg, executable, template, context = prepared
+async def _answer_chat(payload, user, store, prepared, template, messages, *, on_progress=None, wake=None):
+    settings, cfg, executable, _, context = prepared
     dataset_scopes = context.pop("dataset_scopes", {}) if context else {}
+    if wake:
+        context = {**(context or {}), "wake_result": wake}
+    budget = await asyncio.to_thread(prompt_budget, cfg)
+    byte_limit = MAX_STDIN_PROMPT if cfg.backend in {"codex", "ollama", "claude"} else MAX_ARGV_PROMPT
+    prompt = format_prompt(template, context, messages, budget_tokens=budget, byte_limit=byte_limit)
+    try:
+        async with asyncio.timeout(TURN_TIMEOUT):
+            reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
+            if wake and action and action["type"] in {"run_summary", "review_validation_images"}:
+                action.setdefault("job_id", wake["job_id"])
+            if action and action["type"] == "run_summary":
+                reply = render_summary(await run_summary(action.get("job_id")))
+                if len(reply) > MAX_REPLY:
+                    reply = reply[: MAX_REPLY - 40].rsplit("\n", 1)[0] + "\nAdditional rows omitted from chat."
+                action = None
+            elif action and action["type"] == "review_validation_images":
+                page = await validation_page(action, payload.environment, user)
+                with TemporaryDirectory(prefix="simpletuner-validation-review-") as directory:
+                    sheet = Path(directory) / "samples.jpg"
+                    report = await asyncio.to_thread(write_review_sheet, page, sheet)
+                    reply = report
+                    if sheet.is_file():
+                        followup = format_prompt(
+                            template,
+                            {**(context or {}), "validation_samples": report},
+                            messages,
+                            budget_tokens=budget,
+                            byte_limit=byte_limit,
+                        )
+                        try:
+                            analysis, _ = await _run_turn(
+                                store, settings, cfg, executable, followup, on_progress=on_progress, image_path=sheet
+                            )
+                        except InteractError as exc:
+                            if exc.status != 502:
+                                raise
+                            analysis = f"Image review could not be completed. {exc}. Check that the configured model accepts images."
+                        reply = analysis[: MAX_REPLY - len(report) - 2] + "\n\n" + report
+                action = None
+            elif action and action["type"] in {"inspect_config", "preview_config"}:
+                report = await asyncio.to_thread(config_report, action, payload.environment, payload.unsaved_edits)
+                if action["type"] == "inspect_config" and payload.environment:
+                    followup = format_prompt(
+                        template,
+                        {**context, "lookup_result": report},
+                        messages,
+                        budget_tokens=budget,
+                        byte_limit=byte_limit,
+                    )
+                    explanation, _ = await _run_turn(store, settings, cfg, executable, followup, on_progress=on_progress)
+                    reply = explanation[: MAX_REPLY - len(report) - 2] + "\n\n" + report
+                else:
+                    reply = report
+                action = None
+    except TimeoutError as exc:
+        raise InteractError(504, "The agent did not reply in time") from exc
+    wait = None
+    if action and action["type"] == "wait_for_event":
+        requested = WaitForEventAction.model_validate(action)
+        job_id = requested.job_id or (wake and wake["job_id"])
+        from ..services.cloud.storage.job_repository import get_job_repository
+
+        jobs = get_job_repository()
+        if job_id:
+            job = await jobs.get(job_id)
+            candidates = [job] if job else []
+        else:
+            candidates = await jobs.list_active_training_jobs(payload.environment)
+        available = [
+            j
+            for j in candidates
+            if j.provider != "captionflow"
+            and not (j.metadata or {}).get("group_check")
+            and j.can_access(user.id, user.has_permission("job.view.all"))
+        ]
+        if len(available) == 1:
+            wait = requested.model_copy(update={"job_id": available[0].job_id})
+            reply = f"Listening for {wait.event} on {wait.job_id}. I’ll check back in {wait.timeout_seconds} seconds if it doesn’t arrive."
+        else:
+            reply = (
+                ("Choose a training job ID for this wait: " + ", ".join(j.job_id for j in available[:16]))
+                if available
+                else "No matching training job was found for this wait."
+            )
+        action = None
+    assistant_message = {"role": "assistant", "content": reply}
+    if wait:
+        assistant_message["wait_scope"] = {"environment": payload.environment, "include_datasets": payload.include_datasets}
+    if action and action["type"] == "request_form":
+        action, scope = issue_form(action, payload.environment, dataset_scopes)
+        assistant_message["action"] = action
+        if scope:
+            assistant_message["form_scope"] = scope
+    elif action and action["type"] in {"parameter_search", "switch_environment"}:
+        assistant_message["action"] = action
+    return assistant_message, action, wait
+
+
+async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=None):
+    template = prepared[3]
     start = asyncio.create_task(
         asyncio.to_thread(chat.start, user.id, payload.session_id, payload.template_id, template, payload.revision)
     )
@@ -412,7 +529,7 @@ async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=Non
         if not isinstance(acquired, BaseException):
             await asyncio.to_thread(chat.finish, acquired[0], acquired[1], None)
         raise
-    completed = None
+    completed = wait = None
     try:
         if payload.form_response is None:
             user_message = {"role": "user", "content": payload.message}
@@ -427,73 +544,69 @@ async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=Non
             if last_action == {"type": "parameter_search", "query": feedback.query}:
                 previous[-1]["parameter_search_result"] = feedback.model_dump()
         messages = [*previous, user_message]
-        budget = await asyncio.to_thread(prompt_budget, cfg)
-        byte_limit = MAX_STDIN_PROMPT if cfg.backend in {"codex", "ollama", "claude"} else MAX_ARGV_PROMPT
-        prompt = format_prompt(template, context, messages, budget_tokens=budget, byte_limit=byte_limit)
-        try:
-            async with asyncio.timeout(TURN_TIMEOUT):
-                reply, action = await _run_turn(store, settings, cfg, executable, prompt, on_progress=on_progress)
-                if action and action["type"] == "run_summary":
-                    reply = render_summary(await run_summary(action.get("job_id")))
-                    if len(reply) > MAX_REPLY:
-                        reply = reply[: MAX_REPLY - 40].rsplit("\n", 1)[0] + "\nAdditional rows omitted from chat."
-                    action = None
-                elif action and action["type"] == "review_validation_images":
-                    page = await validation_page(action, payload.environment, user)
-                    with TemporaryDirectory(prefix="simpletuner-validation-review-") as directory:
-                        sheet = Path(directory) / "samples.jpg"
-                        report = await asyncio.to_thread(write_review_sheet, page, sheet)
-                        reply = report
-                        if sheet.is_file():
-                            followup = format_prompt(
-                                template,
-                                {**(context or {}), "validation_samples": report},
-                                messages,
-                                budget_tokens=budget,
-                                byte_limit=byte_limit,
-                            )
-                            try:
-                                analysis, _ = await _run_turn(
-                                    store, settings, cfg, executable, followup, on_progress=on_progress, image_path=sheet
-                                )
-                            except InteractError as exc:
-                                if exc.status != 502:
-                                    raise
-                                analysis = f"Image review could not be completed. {exc}. Check that the configured model accepts images."
-                            reply = analysis[: MAX_REPLY - len(report) - 2] + "\n\n" + report
-                    action = None
-                elif action and action["type"] in {"inspect_config", "preview_config"}:
-                    report = await asyncio.to_thread(config_report, action, payload.environment, payload.unsaved_edits)
-                    if action["type"] == "inspect_config" and context:
-                        followup = format_prompt(
-                            template,
-                            {**context, "lookup_result": report},
-                            messages,
-                            budget_tokens=budget,
-                            byte_limit=byte_limit,
-                        )
-                        explanation, _ = await _run_turn(store, settings, cfg, executable, followup, on_progress=on_progress)
-                        reply = explanation[: MAX_REPLY - len(report) - 2] + "\n\n" + report
-                    else:
-                        reply = report
-                    action = None
-        except TimeoutError as exc:
-            raise InteractError(504, "The agent did not reply in time") from exc
-        assistant_message = {"role": "assistant", "content": reply}
-        if action and action["type"] == "request_form":
-            action, scope = issue_form(action, context["environment"] if context else None, dataset_scopes)
-            assistant_message["action"] = action
-            if scope:
-                assistant_message["form_scope"] = scope
-        elif action and action["type"] in {"parameter_search", "switch_environment"}:
-            assistant_message["action"] = action
+        assistant_message, action, wait = await _answer_chat(
+            payload, user, store, prepared, template, messages, on_progress=on_progress
+        )
         completed = [*messages, assistant_message]
     finally:
-        saved = await asyncio.to_thread(chat.finish, session_id, lease, completed)
-    result = {"session_id": session_id, "reply": reply, "action": action, **saved}
+        try:
+            saved = await asyncio.to_thread(chat.finish, session_id, lease, completed, wait)
+        except InteractError:
+            await asyncio.to_thread(chat.finish, session_id, lease, None)
+            raise
+    result = {"session_id": session_id, "reply": assistant_message["content"], "action": action, **saved}
     if payload.form_response is not None:
         result["user_message"] = user_message
     return result
+
+
+async def resume_chat_wait(claim, chat, store):
+    from ..services.cloud.auth.user_store import UserStore
+
+    row, lease, wake = claim
+    previous = json.loads(row["messages"])
+    completed = wait = None
+    reason = f"Received {wake['event']}" if wake["reason"] == "event" else f"Timed out waiting for {wake['requested_event']}"
+    heading = f"{reason} on {wake['job_id']}."
+    try:
+        user = await UserStore().get_user(row["owner"])
+        if not user or not user.is_active or not user.is_admin or not user.has_permission("admin.config"):
+            raise InteractError(403, "The conversation owner no longer has agent access.")
+        scope = previous[-1].get("wait_scope", {})
+        payload = ChatRequest(message="Continue the pending conversation", **scope)
+        prepared = await asyncio.to_thread(_prepare_turn, payload, store)
+        message, _, wait = await _answer_chat(payload, user, store, prepared, row["template"], previous, wake=wake)
+        message["content"] = (heading + "\n\n" + message["content"])[:MAX_REPLY]
+        completed = [*previous, message]
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Could not continue agent chat %s", row["id"])
+        detail = str(exc) if isinstance(exc, InteractError) else "See the orchestrator log for details."
+        completed = [*previous, {"role": "assistant", "content": f"{heading} I could not continue. {detail}"}]
+    finally:
+        try:
+            await asyncio.to_thread(chat.finish, row["id"], lease, completed, wait)
+        except InteractError as exc:
+            if exc.status != 409:
+                raise
+            await asyncio.to_thread(chat.finish, row["id"], lease, None)
+            logging.getLogger(__name__).info("Discarded a superseded chat continuation for %s", row["id"])
+        except sqlite3.OperationalError:
+            logging.getLogger(__name__).exception("Could not save chat continuation %s. Its lease will expire.", row["id"])
+
+
+async def dispatch_chat_waits(chat, store):
+    async with asyncio.TaskGroup() as group:
+        while True:
+            try:
+                claimed = await asyncio.to_thread(chat.claim_wake)
+            except sqlite3.OperationalError:
+                logging.getLogger(__name__).exception("Could not check pending agent conversations")
+                await asyncio.sleep(5)
+                continue
+            if claimed:
+                group.create_task(resume_chat_wait(claimed, chat, store))
+            else:
+                await asyncio.sleep(1)
 
 
 _NDJSON = "application/x-ndjson"

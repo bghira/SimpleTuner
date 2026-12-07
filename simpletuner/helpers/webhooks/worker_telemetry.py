@@ -9,26 +9,27 @@ import requests
 _BATCH_INTERVAL = 1.0
 _RETRY_INTERVAL = 5.0
 _REQUEST_TIMEOUT = 5.0
-_VALIDATION_TIMEOUT = (5.0, 20.0)
-_VALIDATION_SHUTDOWN_TIMEOUT = 30.0
-_VALIDATION_ATTEMPTS = 4
-_VALIDATION_QUEUE_SIZE = 128
+_DELIVERY_TIMEOUT = (5.0, 20.0)
+_DELIVERY_SHUTDOWN_TIMEOUT = 30.0
+_DELIVERY_ATTEMPTS = 4
+_DELIVERY_QUEUE_SIZE = 128
 
 
 class WorkerTelemetrySender:
-    """Send progress snapshots and completed validation outputs in the background."""
+    """Send progress snapshots, validation outputs, and training milestones in the background."""
 
     def __init__(self, url: str, token: str):
         self._url = url
         self._validation_url = url.removesuffix("/status") + "/validation"
+        self._milestone_url = url.removesuffix("/status") + "/milestone"
         self.callback_url = url.partition("/api/workers/job/")[0] + "/callback"
         self._headers = {"X-Worker-Token": token}
         self._pending: dict[str, dict] = {}
-        self._validation_reports: deque[dict] = deque(maxlen=_VALIDATION_QUEUE_SIZE)
+        self._deliveries: deque[tuple[str, dict]] = deque(maxlen=_DELIVERY_QUEUE_SIZE)
         self._condition = Condition()
         self._closed = False
         self._thread: Thread | None = None
-        self._validation_thread: Thread | None = None
+        self._delivery_thread: Thread | None = None
 
     def enqueue(self, report: dict) -> None:
         kind = next((key for key in ("rank_observation", "validation") if key in report), "progress")
@@ -46,15 +47,21 @@ class WorkerTelemetrySender:
                 self._condition.notify_all()
 
     def enqueue_validation(self, report: dict) -> None:
+        self._enqueue_delivery(self._validation_url, {**report, "delivery_id": str(uuid4())})
+
+    def enqueue_milestone(self, report: dict) -> None:
+        self._enqueue_delivery(self._milestone_url, report)
+
+    def _enqueue_delivery(self, url: str, report: dict) -> None:
         with self._condition:
             if self._closed:
                 return
-            if len(self._validation_reports) == self._validation_reports.maxlen:
-                logging.warning("Worker validation queue is full; dropping its oldest pending report")
-            self._validation_reports.append({**report, "delivery_id": str(uuid4())})
-            if self._validation_thread is None:
-                self._validation_thread = Thread(target=self._send_validation_reports, name="WorkerValidation", daemon=True)
-                self._validation_thread.start()
+            if len(self._deliveries) == self._deliveries.maxlen:
+                logging.warning("Worker validation and milestone queue is full; dropping its oldest pending report")
+            self._deliveries.append((url, report))
+            if self._delivery_thread is None:
+                self._delivery_thread = Thread(target=self._send_deliveries, name="WorkerOutput", daemon=True)
+                self._delivery_thread.start()
             self._condition.notify_all()
 
     def close(self) -> None:
@@ -64,10 +71,10 @@ class WorkerTelemetrySender:
             self._condition.notify_all()
         if self._thread is not None:
             self._thread.join(timeout=_REQUEST_TIMEOUT)
-        if self._validation_thread is not None:
-            self._validation_thread.join(timeout=_VALIDATION_SHUTDOWN_TIMEOUT)
-            if self._validation_thread.is_alive():
-                logging.warning("Worker validation delivery did not finish before shutdown")
+        if self._delivery_thread is not None:
+            self._delivery_thread.join(timeout=_DELIVERY_SHUTDOWN_TIMEOUT)
+            if self._delivery_thread.is_alive():
+                logging.warning("Worker output delivery did not finish before shutdown")
 
     def _send_reports(self) -> None:
         send_after = monotonic() + _BATCH_INTERVAL
@@ -83,25 +90,25 @@ class WorkerTelemetrySender:
                 interval = self._send_batch(session, batch)
                 send_after = monotonic() + interval
 
-    def _send_validation_reports(self) -> None:
+    def _send_deliveries(self) -> None:
         with requests.Session() as session:
             while True:
                 with self._condition:
-                    self._condition.wait_for(lambda: self._validation_reports or self._closed)
-                    if not self._validation_reports:
+                    self._condition.wait_for(lambda: self._deliveries or self._closed)
+                    if not self._deliveries:
                         return
-                    report = self._validation_reports.popleft()
+                    url, report = self._deliveries.popleft()
 
-                for attempt in range(_VALIDATION_ATTEMPTS):
+                for attempt in range(_DELIVERY_ATTEMPTS):
                     try:
-                        self._post(session, self._validation_url, report, timeout=_VALIDATION_TIMEOUT)
+                        self._post(session, url, report, timeout=_DELIVERY_TIMEOUT)
                     except requests.RequestException as exc:
                         response = exc.response
                         retryable = isinstance(
                             exc, (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError)
                         ) or (response is not None and (response.status_code in {408, 429} or response.status_code >= 500))
-                        if not retryable or attempt + 1 == _VALIDATION_ATTEMPTS:
-                            logging.warning("Could not deliver worker validation output: %s", exc)
+                        if not retryable or attempt + 1 == _DELIVERY_ATTEMPTS:
+                            logging.warning("Could not deliver worker validation output or milestone: %s", exc)
                             break
                         sleep(_RETRY_INTERVAL)
                     else:

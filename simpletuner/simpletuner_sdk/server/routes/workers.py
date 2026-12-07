@@ -20,9 +20,19 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from simpletuner.helpers.training.run_observation import RankObservation
+from simpletuner.helpers.webhooks.events import TrainerEvent
 from simpletuner.worker_protocol import (
     WORKER_JOB_ACTIVE_STATUSES,
     WORKER_JOB_PROVIDERS,
@@ -33,6 +43,7 @@ from simpletuner.worker_protocol import (
 from simpletuner.worker_update import BRANCH_PATTERN, REVISION_PATTERN
 
 from ..models.worker import Worker, WorkerLaunchInput, WorkerStatus, WorkerType
+from ..services.agents.event_waits import publish_trainer_event
 from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
 from ..services.checkpoints_service import GALLERY_CHUNK_SIZE, GALLERY_PAGE_SIZE
@@ -996,6 +1007,40 @@ async def return_job_checkpoint_gallery(
     return {"success": True}
 
 
+class WorkerMilestone(BaseModel):
+    event: TrainerEvent
+    timestamp: AwareDatetime
+
+
+async def _job_output_worker(job_id: str, token: str, *, output: str):
+    from ..services.cloud.storage.job_repository import get_job_repository
+
+    worker = await validate_worker_token(token)
+    job = await _assigned_job(get_job_repository(), job_id, worker, reports_progress=False)
+    metadata = job.metadata or {}
+    if metadata.get("worker_id") != worker.worker_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Only the lead worker can publish {output}")
+    accepting_output = job.status in WORKER_JOB_ACTIVE_STATUSES
+    if job.is_terminal and job.completed_at:
+        completed_at = datetime.fromisoformat(job.completed_at)
+        accepting_output = datetime.now(timezone.utc) - completed_at <= timedelta(minutes=2)
+    if job.provider not in WORKER_JOB_PROVIDERS or metadata.get("group_check") or not accepting_output:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Job is not accepting {output}")
+    return job, worker
+
+
+@router.post("/job/{job_id}/milestone")
+async def publish_worker_milestone(
+    job_id: str,
+    request: WorkerMilestone,
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+) -> Dict[str, Any]:
+    """Record a completed training milestone from the job's lead worker."""
+    job, _ = await _job_output_worker(job_id, x_worker_token, output="training milestones")
+    await asyncio.to_thread(publish_trainer_event, job.job_id, request.event, request.timestamp.timestamp())
+    return {"success": True}
+
+
 @router.post("/job/{job_id}/validation")
 async def publish_validation_output(
     job_id: str,
@@ -1003,22 +1048,7 @@ async def publish_validation_output(
     x_worker_token: str = Header(..., alias="X-Worker-Token"),
 ) -> Dict[str, Any]:
     """Publish completed validation outputs from the worker leading a job."""
-    from ..services.cloud.storage.job_repository import get_job_repository
-
-    worker = await validate_worker_token(x_worker_token)
-    job = await _assigned_job(get_job_repository(), job_id, worker, reports_progress=False)
-    metadata = job.metadata or {}
-    if metadata.get("worker_id") != worker.worker_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Only the lead worker can publish validation output"
-        )
-    accepting_output = job.status in WORKER_JOB_ACTIVE_STATUSES
-    if job.is_terminal and job.completed_at:
-        completed_at = datetime.fromisoformat(job.completed_at)
-        accepting_output = datetime.now(timezone.utc) - completed_at <= timedelta(minutes=2)
-    if job.provider not in WORKER_JOB_PROVIDERS or metadata.get("group_check") or not accepting_output:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job is not accepting validation output")
-
+    job, worker = await _job_output_worker(job_id, x_worker_token, output="validation output")
     get_default_callback_service().handle_incoming(
         {
             "type": EventType.VALIDATION.value,

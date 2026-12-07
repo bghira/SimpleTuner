@@ -11499,6 +11499,108 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
 
         self.for_each_browser("edit_and_rewind_chat", scenario)
 
+    def test_training_event_wait_resumes_across_chat_views(self):
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+
+        def scenario(driver, _):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    localStorage.setItem('eventDockCollapsed', 'true');
+                    const realFetch = window.fetch.bind(window);
+                    window.fetch = async (input, options = {}) => {
+                        const path = new URL(input.url || input, location.href).pathname;
+                        const root = '/api/agents';
+                        if (path === root + '/config') {
+                            const config = await (await realFetch(input, options)).json();
+                            return Response.json({...config, enabled: true, backend: 'custom', backend_ready: true});
+                        }
+                        if (path === root + '/launcher') {
+                            return Response.json({visible: true, destination: 'floating', backend_ready: true});
+                        }
+                        if (path === root + '/interact' && options.method !== 'POST') {
+                            return Response.json({backend: 'custom', templates: []});
+                        }
+                        const save = history => sessionStorage.setItem('waitHistory', JSON.stringify(history));
+                        if (path === root + '/interact' && options.method === 'POST') {
+                            const history = JSON.parse(sessionStorage.getItem('waitHistory') || 'null') ||
+                                {revision: 0, messages: [], title: 'Training watch'};
+                            const {message} = JSON.parse(options.body);
+                            const reply = 'I will wait for validation.';
+                            history.messages.push({role: 'user', content: message}, {role: 'assistant', content: reply});
+                            history.revision += 1;
+                            history.wait = {event: 'validation_completed', job_id: 'training-123',
+                                            deadline: Math.floor(Date.now() / 1000) + 120};
+                            save(history);
+                            return Response.json({session_id: 'watch', reply, wait: history.wait,
+                                                  revision: history.revision, retained_messages: history.messages.length});
+                        }
+                        if (path === root + '/interact/watch' || path === root + '/interact/watch/wait') {
+                            const history = JSON.parse(sessionStorage.getItem('waitHistory'));
+                            if (options.method === 'DELETE') {
+                                history.wait = null;
+                                history.revision += 1;
+                                save(history);
+                            }
+                            return Response.json(history);
+                        }
+                        return realFetch(input, options);
+                    };
+                    """
+                },
+            )
+            self.addCleanup(
+                driver.execute_cdp_cmd, "Page.removeScriptToEvaluateOnNewDocument", {"identifier": script["identifier"]}
+            )
+            wait = WebDriverWait(driver, 15)
+            launcher = "[data-agent-chat='launcher']"
+            full = "[data-agent-chat='interact']"
+            composer = " [data-agent-chat-input]"
+            badge = " [data-agent-wait]"
+            submit = " button[type=submit]"
+
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, launcher + composer))).send_keys(
+                "Watch validation"
+            )
+            driver.find_element(By.CSS_SELECTOR, launcher + submit).click()
+            status = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, launcher + badge)))
+            self.assertIn("Validation completes", status.text)
+            self.assertIn("training-123", status.text)
+            driver.find_element(By.ID, "agent-launcher-interact").click()
+            full_wait = (By.CSS_SELECTOR, full + badge)
+            wait.until(EC.visibility_of_element_located(full_wait))
+            driver.refresh()
+            wait.until(EC.visibility_of_element_located(full_wait))
+            draft = driver.find_element(By.CSS_SELECTOR, full + composer)
+            draft.send_keys("My unsent draft")
+            driver.execute_script(
+                """
+                const history = JSON.parse(sessionStorage.waitHistory);
+                history.wait = null;
+                history.revision++;
+                history.messages.push({role:'assistant', content:'Validation finished.'});
+                sessionStorage.waitHistory = JSON.stringify(history);
+                """
+            )
+            wait.until(EC.invisibility_of_element_located(full_wait))
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, full + " [role=log]"), "Validation finished."))
+            self.assertEqual(draft.get_property("value"), "My unsent draft")
+            send = driver.find_element(By.CSS_SELECTOR, full + submit)
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", send)
+            send.click()
+            status = wait.until(EC.visibility_of_element_located(full_wait))
+            cancel = status.find_element(By.XPATH, ".//button[normalize-space()='Cancel wait']")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", cancel)
+            cancel.click()
+            wait.until(EC.invisibility_of_element_located(full_wait))
+            self.assertIsNone(driver.execute_script("return JSON.parse(sessionStorage.waitHistory).wait"))
+
+        self.for_each_browser("agent_training_event_wait", scenario)
+
     def test_scroll_to_latest_message_in_both_chat_views(self):
         import sys
 

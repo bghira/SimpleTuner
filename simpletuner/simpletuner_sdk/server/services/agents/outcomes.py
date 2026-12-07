@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .event_waits import WaitForEventAction
+
 MAX_RESPONSE = 32_768
 PRIVATE_PATH = re.compile(r"(?:^|[\s(`'\"=:])(?:~[^\s/\\]*[/\\]|[/\\]|[A-Za-z]:[/\\]|\.\.[/\\])")
 
@@ -91,6 +93,17 @@ SimpleTuner outcome contract (applies even when the template does not mention it
   {"version":1,"run_id":"<run ID>","status":"success|failed|blocked","summary":"...",
    "original_failure_passed":null,"last_context":"...",
    "pull_request":null,"commit":null}
+- If blocked only on a job event, end this invocation with a wait request instead of a terminal
+  outcome. Do not poll, tail logs with --follow, or keep the CLI open to wait for the event.
+  {"type":"wait_for_event","event":"job.completed","timeout_seconds":900,
+   "job_id":"<the retry job ID, or omit to use this run's original job>",
+   "context":"<short handoff for the next invocation>"}
+  Allowed events are job.started, job.completed, job.failed, job.cancelled, checkpoint_saved,
+  and validation_completed. Use a timeout of 1 to 86400 seconds. Wait only on the original job
+  or its retry submitted by this run. Context is optional, at most 1000 characters, and must not
+  contain credentials or private details. A new invocation for the same run will receive wait_wake
+  with the matching event or timeout and your context. Use it to continue the work, without
+  repeating previous mutations. An event alone is not proof the original failure was passed.
 """
 
 
@@ -206,7 +219,15 @@ class FinalResponse:
         if message.startswith("```json\n") and message.endswith("\n```"):
             message = message[8:-4]
         value = json.loads(message, object_pairs_hook=_unique_keys)
-        if not isinstance(value, dict) or type(value.get("version")) is not int:
+        if not isinstance(value, dict):
+            raise ValueError("Invalid outcome format")
+        if value.get("type") == "wait_for_event":
+            action = WaitForEventAction.model_validate(value)
+            if any(part is not None and redact(part) != part for part in (action.context, action.job_id)):
+                raise ValueError("Wait request contains a credential")
+            return action
+        version = value.get("version")
+        if not isinstance(version, int) or isinstance(version, bool):
             raise ValueError("Invalid outcome format")
         outcome = Outcome.model_validate(value)
         if outcome.run_id != run_id:
