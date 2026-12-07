@@ -1434,7 +1434,11 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.assertFalse(driver.find_elements(*card(job_ids[1])))
             filter_field = driver.find_element(By.CSS_SELECTOR, ".training-progress-header input")
             filter_field.send_keys("First worker")
+            toggle = driver.find_element(By.CLASS_NAME, "training-progress-toggle")
+            toggle.send_keys(Keys.ENTER)
+            wait.until(lambda _: not filter_field.is_displayed())
             restore(job_ids[1])
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
             self.assertEqual(filter_field.get_property("value"), "")
 
             driver.refresh()
@@ -2089,6 +2093,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
             def settings_field():
                 field = wait.until(EC.visibility_of_element_located((By.ID, "ui-progress-visible-jobs")))
+                self.dismiss_onboarding(driver)
                 # Keep the test server's initial SSE snapshots from replacing this six-job fixture.
                 driver.execute_script(
                     """
@@ -2122,7 +2127,6 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
             driver.get(f"{self.base_url}/web/#ui_settings")
             number = settings_field()
-            self.dismiss_onboarding(driver)
             self.assertEqual(number.get_attribute("value"), "4")
             feed()
             assert_view(6, 4)
@@ -2142,6 +2146,21 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                         EC.visibility_of_element_located((By.CSS_SELECTOR, ".training-progress-section [role=status]"))
                     )
 
+            toggle = driver.find_element(By.CLASS_NAME, "training-progress-toggle")
+            run_list = driver.find_element(By.ID, "training-progress-runs")
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+            toggle.send_keys(Keys.ENTER)
+            wait.until(lambda _: not run_list.is_displayed())
+            self.assertFalse(search.is_displayed())
+            self.assertTrue(toggle.is_displayed())
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+            jobs[1]["progress"].update(step=7, percent=70)
+            feed()
+            toggle.send_keys(Keys.SPACE)
+            assert_view(2, 2)
+            self.assertEqual(search.get_property("value"), "h200")
+            wait.until(lambda _: "70%" in run_list.text)
+
             dismiss = driver.find_element(By.CSS_SELECTOR, ".training-run-dismiss")
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", dismiss)
             wait.until(
@@ -2159,10 +2178,16 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             assert_view(1, 2)
             remaining = driver.find_element(By.CSS_SELECTOR, ".training-run")
             self.assertEqual(remaining.get_attribute("aria-label"), jobs[1]["job_id"])
+            toggle.send_keys(Keys.ENTER)
+            wait.until(lambda _: not run_list.is_displayed())
             driver.refresh()
             number = settings_field()
             self.assertEqual(number.get_attribute("value"), "2")
             feed()
+            toggle = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "training-progress-toggle")))
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+            self.assertFalse(driver.find_element(By.ID, "training-progress-runs").is_displayed())
+            toggle.click()
             assert_view(5, 2)
             self.assertFalse(driver.find_elements(By.CSS_SELECTOR, f'.training-run[aria-label="{jobs[0]["job_id"]}"]'))
             driver.set_window_size(650, 900)
