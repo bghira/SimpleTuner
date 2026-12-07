@@ -24,11 +24,20 @@ class WorkerCode:
 
 
 @lru_cache(maxsize=1024)
-def _is_ancestor(root: Path, worker: str, orchestrator: str) -> bool:
-    # Require an actual locally available commit, not a similarly named ref or tag.
-    if run_local_git(["git", "rev-parse", "--verify", f"{worker}^{{commit}}"], cwd=root) != worker:
-        return False
-    return run_local_git(["git", "merge-base", "--is-ancestor", worker, orchestrator], cwd=root) is not None
+def _compare_commits(root: Path, worker: str, orchestrator: str) -> CodeStatus:
+    objects = run_local_git(
+        ["git", "rev-parse", f"{worker}^{{commit}}", f"{worker}^{{tree}}", f"{orchestrator}^{{tree}}"], cwd=root
+    )
+    if objects is None:
+        return "different"
+    commit, worker_tree, orchestrator_tree = objects.splitlines()
+    if commit != worker:
+        return "different"
+    if worker_tree == orchestrator_tree:
+        return "current"
+    if run_local_git(["git", "merge-base", "--is-ancestor", worker, orchestrator], cwd=root) is not None:
+        return "outdated"
+    return "different"
 
 
 def _version(value: str | None) -> Version | None:
@@ -56,14 +65,13 @@ def compare_worker_code(revision: str | None, version: str | None, orchestrator:
         if orchestrator.source_dirty:
             orchestrator_label = f"{orchestrator.revision[:12]} (modified)"
         if revision == orchestrator.revision:
-            if orchestrator.source_dirty is not None:
-                status = "different" if orchestrator.source_dirty else "current"
+            status = "current"
+        elif orchestrator.git_root:
+            status = _compare_commits(orchestrator.git_root, revision, orchestrator.revision)
         else:
-            status = (
-                "outdated"
-                if orchestrator.git_root and _is_ancestor(orchestrator.git_root, revision, orchestrator.revision)
-                else "different"
-            )
+            status = "different"
+        if status == "current" and orchestrator.source_dirty is not False:
+            status = "different" if orchestrator.source_dirty else "unknown"
     elif worker_version is not None and orchestrator_version is not None:
         if worker_version < orchestrator_version:
             status = "outdated"
