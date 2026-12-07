@@ -20,6 +20,8 @@ from ..models.worker import WorkerType
 
 logger = logging.getLogger(__name__)
 
+ACTIVE_WORKER_RECONNECT_TIMEOUT = timedelta(minutes=20)
+
 
 class WorkerShutdownError(RuntimeError):
     """The requested worker jobs could not all be cancelled."""
@@ -105,7 +107,7 @@ class WorkerManager:
         self._stop_event = asyncio.Event()
         self._dispatch_lock = asyncio.Lock()
         self._last_health_check: Optional[datetime] = None
-        self._heartbeat_grace_until: Optional[datetime] = None
+        self._health_checks_resumed_at: Optional[datetime] = None
 
     async def start(self):
         """Start the background health check loop."""
@@ -149,8 +151,8 @@ class WorkerManager:
         if self._last_health_check and now - self._last_health_check > max(
             self.heartbeat_timeout, timedelta(seconds=2 * self.check_interval)
         ):
-            self._heartbeat_grace_until = now + self.heartbeat_timeout
-            logger.warning("Health checks were paused. Allowing workers to reconnect until %s", self._heartbeat_grace_until)
+            self._health_checks_resumed_at = now
+            logger.warning("Health checks resumed after a pause. Allowing workers time to reconnect.")
         self._last_health_check = now
         workers = await self.worker_repository.list_workers()
 
@@ -179,11 +181,14 @@ class WorkerManager:
                 and self.remote_access.awaiting_reconnect(worker.worker_id, self.heartbeat_timeout.total_seconds())
             ):
                 return
-            if self._heartbeat_grace_until and now < self._heartbeat_grace_until:
-                return
             if worker.last_heartbeat:
-                time_since_heartbeat = now - worker.last_heartbeat
-                if time_since_heartbeat > self.heartbeat_timeout:
+                timeout = self.heartbeat_timeout
+                if worker.status == WorkerStatus.BUSY and worker.current_job_id and worker.persistent:
+                    timeout = max(timeout, ACTIVE_WORKER_RECONNECT_TIMEOUT)
+                last_seen = worker.last_heartbeat
+                if self._health_checks_resumed_at:
+                    last_seen = max(last_seen, self._health_checks_resumed_at)
+                if now - last_seen >= timeout:
                     await self._handle_worker_offline(worker)
 
         elif worker.status == WorkerStatus.OFFLINE:
@@ -663,7 +668,7 @@ class WorkerManager:
                             or worker.worker_id in ((assigned.metadata or {}).get("worker_ids") or [])
                         )
                     ):
-                        # Give all hosts a heartbeat interval to reconnect after an orchestrator restart.
+                        # Start the reconnect timeout from the orchestrator restart.
                         await self.worker_repository.update_worker(
                             worker.worker_id, {"last_heartbeat": datetime.now(timezone.utc)}
                         )
