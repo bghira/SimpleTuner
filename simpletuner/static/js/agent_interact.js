@@ -540,6 +540,14 @@ window.agentInteract = function() {
             this.$store.agentChat.resetChat();
             this.$nextTick(() => this.$refs.chatInput.focus());
         },
+        async copyMessage(content) {
+            try {
+                await window.UIHelpers.writeToClipboard(content);
+                window.showToast('Message copied', 'success');
+            } catch {
+                window.showToast('Could not copy the message. Select the text and copy it manually.', 'error');
+            }
+        },
         beginHistoryChange(button, index, operation) {
             const chat = this.chat;
             if (!chat?.revision || chat.busy || chat.historyChange) return;

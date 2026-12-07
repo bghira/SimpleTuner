@@ -128,6 +128,11 @@
                                                 </button>
                                             </div>
                                         </template>
+                                        <button type="button" class="agents-history-tool" title="Copy message" aria-label="Copy message"
+                                                x-show="!(chat.historyChange?.index === index && chat.historyChange.operation === 'edit')"
+                                                @click="copyMessage(message.content)">
+                                            <i class="fas fa-copy" aria-hidden="true"></i>
+                                        </button>
                                     </div>
                                     <div class="agents-chat-text" x-show="!(chat.historyChange?.index === index && chat.historyChange.operation === 'edit')" x-text="message.content"></div>
                                     <template x-if="chat.historyChange?.index === index">
