@@ -277,6 +277,7 @@ class WorkerAgent:
                         "throughput_test": "true",
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",
+                        "checkpoint_gallery": "true",
                         "dataset_preflight": "true",
                     },
                 ) as response:
@@ -347,6 +348,8 @@ class WorkerAgent:
                 self._dataset_preflight_task = self._start_response(self._run_dataset_preflight(event))
         elif event_type == "job_checkpoints":
             self._start_response(self._send_job_checkpoints(event))
+        elif event_type == "job_checkpoint_gallery":
+            self._start_response(self._send_checkpoint_gallery(event))
         elif event_type == "job_cancel" and self.current_job and self.current_job["job_id"] == event.get("job_id"):
             await self._stop_current_job()
         elif event_type == "shutdown":
@@ -531,9 +534,8 @@ class WorkerAgent:
         return directory if node_rank is None else directory / f"node-{node_rank}"
 
     @staticmethod
-    def _read_job_checkpoints(config_path: Path, *, names_only: bool = False) -> list[dict]:
+    def _checkpoint_output_dir(config_path: Path) -> Path:
         from simpletuner.helpers.configuration.json_file import normalize_args
-        from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CheckpointsService
         from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
 
         config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -545,10 +547,20 @@ class WorkerAgent:
         )
         if not output_dir:
             raise ValueError("The training output directory is empty")
+        return Path(output_dir)
+
+    @staticmethod
+    def _read_job_checkpoints(config_path: Path, *, names_only: bool = False) -> list[dict]:
+        from simpletuner.simpletuner_sdk.server.services.checkpoints_service import (
+            CHECKPOINT_PREVIEW_BUDGET,
+            CheckpointsService,
+        )
+
+        output_dir = WorkerAgent._checkpoint_output_dir(config_path)
         if names_only:
-            return CheckpointsService.list_output_checkpoint_names(Path(output_dir))
-        previews = CheckpointsService(preview_byte_budget=8 * 1024 * 1024)
-        return previews.list_output_checkpoints(Path(output_dir), include_previews=True)
+            return CheckpointsService.list_output_checkpoint_names(output_dir)
+        previews = CheckpointsService(preview_byte_budget=CHECKPOINT_PREVIEW_BUDGET)
+        return previews.list_output_checkpoints(output_dir, include_previews=True)
 
     async def _send_job_checkpoints(self, event: dict) -> None:
         job_id = event["job_id"]
@@ -575,6 +587,45 @@ class WorkerAgent:
                     response.raise_for_status()
         except httpx.HTTPError as exc:
             logger.warning("Could not return checkpoints for job %s: %s", job_id, type(exc).__name__)
+
+    async def _send_checkpoint_gallery(self, event: dict) -> None:
+        from simpletuner.simpletuner_sdk.server.services.checkpoints_service import (
+            CHECKPOINTS_SERVICE,
+            CheckpointsServiceError,
+        )
+
+        job_id = event["job_id"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
+            return
+        operation = "chunk" if "name" in event else "page"
+
+        def read():
+            directory = self._job_directory(job_id, 0 if event["distributed"] else None)
+            output_dir = self._checkpoint_output_dir(directory / "config.json")
+            checkpoint = event["checkpoint_name"]
+            if operation == "chunk":
+                return CHECKPOINTS_SERVICE.gallery_chunk(output_dir, checkpoint, event["name"], event["offset"])
+            return CHECKPOINTS_SERVICE.gallery_page(
+                output_dir, checkpoint, offset=event["offset"], limit=event["limit"], images_only=event["images_only"]
+            )
+
+        try:
+            result = await asyncio.to_thread(read)
+        except (CheckpointsServiceError, OSError, ValueError) as exc:
+            logger.warning("Could not read checkpoint media for job %s: %s", job_id, type(exc).__name__)
+            result = None
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.config.orchestrator_url}/api/workers/job/{job_id}/checkpoint-gallery",
+                    headers={"X-Worker-Token": self.config.worker_token},
+                    json={"request_id": event["request_id"], operation: result},
+                    timeout=5,
+                )
+                if response.status_code != 404:
+                    response.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("Could not return checkpoint media for job %s: %s", job_id, type(exc).__name__)
 
     def _signal_manual_action(self, event: Dict[str, Any]) -> None:
         action = event.get("action")

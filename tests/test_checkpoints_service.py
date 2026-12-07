@@ -1,10 +1,19 @@
+import base64
 import json
 import os
 import unittest
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, Mock, mock_open, patch
 
-from simpletuner.simpletuner_sdk.server.services.checkpoints_service import CheckpointsService, CheckpointsServiceError
+from PIL import Image
+
+from simpletuner.simpletuner_sdk.server.services.checkpoints_service import (
+    GALLERY_CHUNK_SIZE,
+    CheckpointsService,
+    CheckpointsServiceError,
+)
 
 
 class TestCheckpointsService(unittest.TestCase):
@@ -35,6 +44,70 @@ class TestCheckpointsService(unittest.TestCase):
         """Clean up test fixtures."""
         self.config_store_patcher.stop()
         self.webui_state_patcher.stop()
+
+    def test_open_gallery_pages_all_supported_assets_without_following_links(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        assets = root / "checkpoint-1" / "assets"
+        assets.mkdir(parents=True)
+        for index in range(6):
+            Image.new("RGB", (900, 300)).save(assets / f"{index}.png")
+        (assets / "clip.mp4").write_bytes(b"v" * GALLERY_CHUNK_SIZE + b"tail")
+        (assets / "original.jxl").write_bytes(b"jxl")
+        (root / "private.png").write_bytes(b"private")
+        (assets / "private.png").symlink_to(root / "private.png")
+        (assets / "weights.safetensors").touch()
+        (root / "checkpoint-2").symlink_to(root / "checkpoint-1", target_is_directory=True)
+        (root / "checkpoint-3").mkdir()
+        (root / "checkpoint-3" / "assets").symlink_to(assets, target_is_directory=True)
+
+        page = self.service.gallery_page(root, "checkpoint-1", offset=0, limit=4, images_only=False)
+        self.assertEqual([asset["name"] for asset in page["assets"]], ["0.png", "1.png", "2.png", "3.png"])
+        self.assertEqual(page["next_offset"], 4)
+        page = self.service.gallery_page(root, "checkpoint-1", offset=4, limit=4, images_only=False)
+        self.assertEqual([asset["name"] for asset in page["assets"]], ["4.png", "5.png", "clip.mp4", "original.jxl"])
+        self.assertIsNone(page["next_offset"])
+        self.assertNotIn("data", page["assets"][0])
+        chunk = self.service.gallery_chunk(root, "checkpoint-1", "clip.mp4", 0)
+        self.assertEqual(len(base64.b64decode(chunk["data"])), GALLERY_CHUNK_SIZE)
+        chunk = self.service.gallery_chunk(root, "checkpoint-1", "clip.mp4", GALLERY_CHUNK_SIZE)
+        self.assertEqual(base64.b64decode(chunk["data"]), b"tail")
+
+        page = self.service.gallery_page(root, "checkpoint-1", offset=4, limit=4, images_only=True)
+        self.assertEqual([asset["name"] for asset in page["assets"]], ["4.png", "5.png", "original.jxl"])
+        self.assertEqual(page["assets"][-1], {"name": "original.jxl", "mime": "image/jxl", "size": 3})
+        thumbnail = base64.b64decode(page["assets"][0]["data"].split(",", 1)[1])
+        with Image.open(BytesIO(thumbnail)) as image:
+            self.assertEqual(image.size, (640, 213))
+            self.assertEqual(image.format, "JPEG")
+        with patch("simpletuner.simpletuner_sdk.server.services.checkpoints_service.GALLERY_MAX_THUMBNAIL_PIXELS", 2):
+            page = self.service.gallery_page(root, "checkpoint-1", offset=0, limit=2, images_only=True)
+            self.assertEqual(len(page["assets"]), 2)
+            self.assertTrue(all("data" not in asset for asset in page["assets"]))
+
+        for checkpoint, name in (
+            ("checkpoint-1", "private.png"),
+            ("checkpoint-1", "../private.png"),
+            ("checkpoint-1", "weights.safetensors"),
+            ("checkpoint-2", "0.png"),
+            ("checkpoint-3", "0.png"),
+        ):
+            with self.subTest(checkpoint=checkpoint, name=name), self.assertRaises(CheckpointsServiceError) as error:
+                self.service.gallery_chunk(root, checkpoint, name, 0)
+            self.assertEqual(error.exception.status_code, 404)
+
+    def test_environment_gallery_rejects_outside_config_paths(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        configs = root / "configs"
+        configs.mkdir()
+        (root / "external.json").write_text("{}")
+        (configs / "linked.json").symlink_to(root / "external.json")
+        self.mock_config_store.config_dir = configs
+        self.mock_config_store._get_config_path.side_effect = lambda name: configs / f"{name}.json"
+        for name in ("../external", "...json", "/external", r"C:\external", r"..\external", "linked"):
+            with self.subTest(name=name), self.assertRaises(CheckpointsServiceError) as error:
+                self.service._get_output_dir(name, require_contained=True)
+            self.assertEqual(error.exception.status_code, 400)
+        self.mock_config_store.load_config.assert_not_called()
 
     def _setup_config_mock(self, output_dir: str = None) -> None:
         """Helper to set up config store mock with output_dir.

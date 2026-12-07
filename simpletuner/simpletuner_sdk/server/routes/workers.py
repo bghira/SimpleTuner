@@ -35,6 +35,7 @@ from simpletuner.worker_update import BRANCH_PATTERN, REVISION_PATTERN
 from ..models.worker import Worker, WorkerLaunchInput, WorkerStatus, WorkerType
 from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
+from ..services.checkpoints_service import GALLERY_CHUNK_SIZE, GALLERY_PAGE_SIZE
 from ..services.cloud.auth import User, get_optional_user, require_permission
 from ..services.worker_credentials import generate_worker_token, hash_token
 from ..services.worker_dataset_preflight import (
@@ -60,9 +61,11 @@ class WorkerStream(asyncio.Queue):
         throughput_test: bool = False,
         dataset_preflight: bool = False,
         session_id: str | None = None,
+        checkpoint_gallery: bool = False,
     ):
         super().__init__()
         self.session_id = session_id
+        self.checkpoint_gallery = checkpoint_gallery
         self.update_request_id: str | None = None
         self.throughput_test = throughput_test
         self.dataset_preflight = dataset_preflight
@@ -177,6 +180,51 @@ class WorkerCheckpoint(WorkerCheckpointName, extra="ignore"):
 class WorkerCheckpoints(BaseModel):
     request_id: UUID
     checkpoints: list[WorkerCheckpoint | WorkerCheckpointName] | None
+
+
+CheckpointMime = Literal[
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/jxl",
+    "video/mp4",
+    "video/x-msvideo",
+    "video/quicktime",
+    "video/webm",
+]
+
+
+class WorkerGalleryAsset(BaseModel):
+    name: str = Field(min_length=1, max_length=255, pattern=r"^[^/\\]+$")
+    mime: CheckpointMime
+    size: int = Field(ge=0)
+    data: str | None = Field(
+        None, max_length=2 * GALLERY_CHUNK_SIZE, pattern=r"^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$"
+    )
+
+
+class WorkerGalleryPage(BaseModel):
+    assets: list[WorkerGalleryAsset] = Field(max_length=GALLERY_PAGE_SIZE)
+    next_offset: int | None = Field(ge=0)
+
+
+class WorkerGalleryChunk(BaseModel):
+    mime: CheckpointMime
+    size: int = Field(ge=0)
+    data: str = Field(max_length=4 * ((GALLERY_CHUNK_SIZE + 2) // 3), pattern=r"^[A-Za-z0-9+/]*={0,2}$")
+
+
+class WorkerCheckpointGallery(BaseModel):
+    request_id: UUID
+    page: WorkerGalleryPage | None = None
+    chunk: WorkerGalleryChunk | None = None
+
+    @model_validator(mode="after")
+    def validate_operation(self):
+        if self.model_fields_set.intersection({"page", "chunk"}) not in ({"page"}, {"chunk"}):
+            raise ValueError("Provide exactly one gallery result")
+        return self
 
 
 class WorkerValidationVideo(BaseModel):
@@ -572,6 +620,7 @@ async def worker_stream(
     throughput_test: bool = False,
     dataset_preflight: bool = False,
     session_id: str | None = None,
+    checkpoint_gallery: bool = False,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -600,7 +649,11 @@ async def worker_stream(
 
     # Create queue for this worker
     queue = WorkerStream(
-        worker_uptime_seconds, throughput_test, dataset_preflight and worker.worker_type != WorkerType.PEER, session_id
+        worker_uptime_seconds,
+        throughput_test,
+        dataset_preflight and worker.worker_type != WorkerType.PEER,
+        session_id,
+        checkpoint_gallery=checkpoint_gallery and worker.worker_type != WorkerType.PEER,
     )
     previous = worker_streams.get(worker_id)
     if previous is not None:
@@ -917,6 +970,29 @@ async def return_job_checkpoints(
     )
     if not complete_checkpoint_request(job, worker.worker_id, request.request_id, checkpoints):
         raise HTTPException(status_code=404, detail="No matching checkpoint request")
+    return {"success": True}
+
+
+@router.post("/job/{job_id}/checkpoint-gallery")
+async def return_job_checkpoint_gallery(
+    job_id: str,
+    request: WorkerCheckpointGallery,
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+) -> dict:
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.worker_checkpoint_service import complete_checkpoint_request, lead_checkpoint_worker
+
+    worker = await validate_worker_token(x_worker_token)
+    job = await get_job_repository().get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if lead_checkpoint_worker(job) != worker.worker_id:
+        raise HTTPException(status_code=403, detail="Only the lead worker can return checkpoint media")
+    operation = "page" if "page" in request.model_fields_set else "chunk"
+    result = request.page if operation == "page" else request.chunk
+    payload = result.model_dump(exclude_unset=True) if result is not None else None
+    if not complete_checkpoint_request(job, worker.worker_id, request.request_id, payload, operation=operation):
+        raise HTTPException(status_code=404, detail="No matching checkpoint gallery request")
     return {"success": True}
 
 

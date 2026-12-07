@@ -12,7 +12,7 @@ import signal
 import time
 from contextlib import suppress
 from pathlib import Path
-from shutil import which
+from shutil import copyfile, which
 from tempfile import TemporaryDirectory
 from typing import Awaitable, Callable, Literal, Self
 from uuid import uuid4
@@ -26,6 +26,7 @@ from .interact_progress import NativeChat, ProgressKind, supports_live_progress
 from .run_summary import RunSummaryAction
 from .runner import executable_search_path, provider_environment
 from .templates import AgentConfig, build_invocation, install_info
+from .validation_review import ReviewValidationImages
 
 TURN_TIMEOUT = 90
 FORM_VALIDATION_TIMEOUT = 20
@@ -56,6 +57,8 @@ none, unavailable or interrupted. To switch, use {"type":"switch_environment","e
 List saved names via GET /api/configs/ if needed. Only the browser handles unsaved edits and activation.
 Wait for switch_result to confirm what happened. Ask if the target is ambiguous.
 For live training use {"type":"run_summary"}; supply "job_id" for a specific run. Use only reported rank and resume evidence.
+For visual validation review use {"type":"review_validation_images"} with optional job_id, checkpoint, event_id or offset.
+When validation_samples is present, answer from the attached numbered images and return action null. Report if vision is unavailable.
 With environment context, use {"type":"inspect_config","fields":["learning_rate"]} for saved values and sources,
 or {"type":"preview_config","changes":{"learning_rate":0.0001}} for a read-only diff. Use up to eight numeric,
 checkbox or enumerated fields. Without context ask the user to enable it. When a lookup_result is supplied, answer
@@ -437,7 +440,13 @@ class RequestForm(BaseModel):
 
 
 CHAT_ACTION = TypeAdapter(
-    ParameterSearch | SwitchEnvironment | RequestForm | InspectConfig | PreviewConfig | RunSummaryAction
+    ParameterSearch
+    | SwitchEnvironment
+    | RequestForm
+    | InspectConfig
+    | PreviewConfig
+    | RunSummaryAction
+    | ReviewValidationImages
 )
 
 
@@ -564,17 +573,18 @@ async def _capture(
     proc,
     stdin: str | None,
     limit: int,
-    progress: tuple[NativeChat, Callable[[ProgressKind], Awaitable[None]]] | None = None,
+    native: NativeChat | None = None,
+    on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
 ) -> bytes:
     previous: ProgressKind | None = None
 
-    async def consume_event(line: bytes, native: NativeChat, on_progress: Callable[[ProgressKind], Awaitable[None]]):
+    async def consume_event(line: bytes, native: NativeChat):
         nonlocal previous
         try:
             kind = native.event(line)
         except (ValueError, KeyError, AttributeError, TypeError, RecursionError):
             raise InteractError(502, "Could not read the final agent reply") from None
-        if kind is not None and kind != previous:
+        if on_progress is not None and kind is not None and kind != previous:
             previous = kind
             await on_progress(kind)
 
@@ -597,19 +607,19 @@ async def _capture(
                 total += len(chunk)
                 if total > limit:
                     raise InteractError(502, "The agent reply exceeded the output limit")
-                if progress is None:
+                if native is None:
                     output.extend(chunk)
                     continue
                 # Frame on the ASCII newline before decoding, including split UTF-8 code points.
                 first, *rest = chunk.split(b"\n")
                 output.extend(first)
                 if rest:
-                    await consume_event(output, *progress)
+                    await consume_event(output, native)
                     for line in rest[:-1]:
-                        await consume_event(line, *progress)
+                        await consume_event(line, native)
                     output = bytearray(rest[-1])
-        if progress is not None and output:
-            await consume_event(output, *progress)
+        if native is not None and output:
+            await consume_event(output, native)
         await writer
         await proc.wait()
     finally:
@@ -617,7 +627,7 @@ async def _capture(
             writer.cancel()
             with suppress(asyncio.CancelledError):
                 await writer
-    return bytes(output) if progress is None else b""
+    return bytes(output) if native is None else b""
 
 
 async def ask_cli(
@@ -626,29 +636,33 @@ async def ask_cli(
     prompt: str,
     *,
     on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
+    image_path: Path | None = None,
 ) -> tuple[str, dict | None]:
-    progress = (
-        (NativeChat(cfg.backend, cfg.model), on_progress)
-        if on_progress is not None and supports_live_progress(cfg.backend)
-        else None
-    )
-    native = progress[0] if progress is not None else None
+    """Run a chat turn, optionally with a server-created JPEG contact sheet."""
+    live = on_progress is not None and supports_live_progress(cfg.backend)
+    native = NativeChat(cfg.backend, cfg.model) if live or (cfg.backend == "claude" and image_path is not None) else None
     env = provider_environment(cfg.backend)
     last_message_file = cfg.backend in {"codex", "ollama"}
     workspace = (await asyncio.to_thread(install_info))["workspace"]
     native_context = await asyncio.to_thread(native_context_override, cfg, workspace)
     with TemporaryDirectory(prefix="simpletuner-interact-") as output_dir:
         reply_file = Path(output_dir) / "reply.txt"
-        argv, stdin = build_invocation(
-            cfg,
-            prompt,
-            workspace,
-            chat_reply=reply_file,
-            chat_progress=native is not None,
-            native_context_tokens=native_context,
-        )
         proc = None
         try:
+            if cfg.backend == "gemini" and image_path is not None:
+                # Expose only the contact sheet in an included directory under Gemini's mounted temp root.
+                staged_image = Path(output_dir) / "validation.jpg"
+                copyfile(image_path, staged_image)
+                image_path = staged_image
+            argv, stdin = build_invocation(
+                cfg,
+                prompt,
+                workspace,
+                chat_reply=reply_file,
+                chat_progress=live,
+                native_context_tokens=native_context,
+                image_path=image_path,
+            )
             async with asyncio.timeout(TURN_TIMEOUT):
                 proc = await asyncio.create_subprocess_exec(
                     executable,
@@ -660,7 +674,9 @@ async def ask_cli(
                     stderr=asyncio.subprocess.DEVNULL,
                     start_new_session=os.name == "posix",
                 )
-                output = await _capture(proc, stdin, MAX_OUTPUT if cfg.backend == "custom" else MAX_NATIVE_OUTPUT, progress)
+                output = await _capture(
+                    proc, stdin, MAX_OUTPUT if cfg.backend == "custom" else MAX_NATIVE_OUTPUT, native, on_progress
+                )
             if proc.returncode:
                 raise InteractError(502, f"The agent CLI exited with status {proc.returncode}")
             if last_message_file:

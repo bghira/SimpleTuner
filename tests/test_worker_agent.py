@@ -106,6 +106,43 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["files"], ["adapter_model.safetensors", "shards/state.bin"])
         self.assertEqual(result["file_count"], 2)
 
+    async def test_checkpoint_gallery_reads_completed_rank_zero_and_rejects_external_asset(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        rank_zero = root / "node-0"
+        rank_zero.mkdir()
+        output_dir = root / "output"
+        assets = output_dir / "checkpoint-100" / "assets"
+        assets.mkdir(parents=True)
+        for index in range(6):
+            (assets / f"{index}.png").write_bytes(b"image")
+        (root / "external.png").write_bytes(b"private")
+        (assets / "external.png").symlink_to(root / "external.png")
+        (rank_zero / "config.json").write_text(json.dumps({"--output_dir": str(output_dir)}))
+        (root / "config.json").write_text(json.dumps({"--output_dir": str(root / "wrong-output")}))
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "test-token", "lead"))
+        client = AsyncMock()
+        post = client.__aenter__.return_value.post
+        post.return_value = Mock(status_code=200)
+        event = {
+            "job_id": "completed-group",
+            "request_id": "request",
+            "distributed": True,
+            "checkpoint_name": "checkpoint-100",
+        }
+        with (
+            patch.object(agent, "_job_directory", side_effect=lambda job, rank: root / f"node-{rank}"),
+            patch("simpletuner.worker_agent.httpx.AsyncClient", return_value=client),
+        ):
+            await agent._send_checkpoint_gallery({**event, "offset": 4, "limit": 4, "images_only": False})
+            self.assertTrue(post.call_args.args[0].endswith("/job/completed-group/checkpoint-gallery"))
+            page = post.call_args.kwargs["json"]["page"]
+            self.assertEqual([asset["name"] for asset in page["assets"]], ["4.png", "5.png"])
+            self.assertIsNone(page["next_offset"])
+            await agent._send_checkpoint_gallery({**event, "name": "5.png", "offset": 0})
+            self.assertEqual(post.call_args.kwargs["json"]["chunk"]["data"], "aW1hZ2U=")
+            await agent._send_checkpoint_gallery({**event, "name": "external.png", "offset": 0})
+            self.assertIsNone(post.call_args.kwargs["json"]["chunk"])
+
     def test_checkpoint_listing_validates_full_model_component_weights(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         config = root / "config.json"

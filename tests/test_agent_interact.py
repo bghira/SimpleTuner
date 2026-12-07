@@ -320,6 +320,107 @@ print(json.dumps({"reply":json.dumps(json.loads(raw.split("\\n\\n",1)[1])["envir
             {"environment": "group/env name", "non_default_keys": ["custom_option", "learning_rate", "output_dir"]},
         )
 
+    def test_review_worker_validation_images_in_chat_before_checkpoint(self):
+        import base64
+        from io import BytesIO
+
+        from PIL import Image
+
+        from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
+        from simpletuner.simpletuner_sdk.server.services.event_store import EventStore
+
+        job = UnifiedJob(
+            "image-run", JobType.LOCAL, "worker", "running", "remote", "2026-01-01", metadata={"worker_id": "lead"}
+        )
+        asyncio.run(self.jobs.add(job))
+        callback = CallbackService(EventStore())
+
+        def record(job_id, color, count):
+            buf = BytesIO()
+            Image.new("RGB", (32, 32), color).save(buf, format="PNG")
+            return callback.handle_incoming(
+                {
+                    "job_id": job_id,
+                    "type": "training.validation",
+                    "images": [base64.b64encode(buf.getvalue()).decode()] * count,
+                },
+                record_only=True,
+            )
+
+        event = record(job.job_id, "red", 6)
+        record("other-run", "blue", 1)
+        self.configure(
+            r"""import json, sys
+from PIL import Image
+prompt = sys.argv[1]
+data, end = json.JSONDecoder().raw_decode(prompt.split("\n\n", 1)[1])
+if 'validation_samples' in (data['environment_context'] or {}):
+    label = data['environment_context']['validation_samples']
+    assert "image 5" in label and "image 6" in label
+    path = json.JSONDecoder().raw_decode(prompt.split("Open the validation contact sheet at ", 1)[1])[0]
+    with Image.open(path) as sheet:
+        for x in (256,768):
+            red, green, blue = sheet.getpixel((x, 256))
+            assert red > blue + 125
+    response = {"reply":"Both samples are red.", "action":None}
+else:
+    response = {"reply":"Checking", "action":{"type":"review_validation_images","offset":4}}
+print(json.dumps(response))
+"""
+        )
+        service = "simpletuner.simpletuner_sdk.server.services.agents.validation_review"
+        with (
+            patch(service + ".get_job_repository", return_value=self.jobs),
+            patch(service + ".get_default_callback_service", return_value=callback),
+        ):
+            response = self.client.post(self.url, json={"message": "Review the remaining validation images"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn("Both samples are red.", response.json()["reply"])
+        self.assertIn(f"event {event.index}", response.json()["reply"])
+        history = self.client.get(self.url + "/" + response.json()["session_id"]).json()
+        self.assertNotIn("data:image", json.dumps(history))
+        self.assertNotIn("samples.jpg", json.dumps(history))
+
+    def test_review_checkpoint_images_uses_run_output_and_pages_after_four(self):
+        from PIL import Image
+
+        from simpletuner.simpletuner_sdk.server.services.agents.validation_review import validation_page, write_review_sheet
+
+        assets = self.root / "run-output" / "checkpoint-42" / "assets"
+        assets.mkdir(parents=True)
+        for number in range(1, 7):
+            Image.new("RGB", (16, 16), "teal").save(assets / f"sample-{number}.png")
+        job = UnifiedJob(
+            "old-image-run",
+            JobType.LOCAL,
+            "local",
+            "completed",
+            "changed-env",
+            "2026-01-01",
+            metadata={"output_directory": str(assets.parent.parent)},
+        )
+        asyncio.run(self.jobs.add(job))
+        action = {"type": "review_validation_images", "job_id": job.job_id, "checkpoint": "checkpoint-42", "offset": 4}
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.agents.validation_review.get_job_repository",
+                return_value=self.jobs,
+            ),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service.get_job_repository",
+                return_value=self.jobs,
+            ),
+        ):
+            page = asyncio.run(validation_page(action, None, self.user))
+            no_run = asyncio.run(validation_page({**action, "job_id": "another"}, None, self.user))
+        self.assertEqual(no_run.samples, [])
+        self.assertEqual([label for label, _ in page.samples], ["sample-5.png", "sample-6.png"])
+        target = self.root / "review.jpg"
+        report = write_review_sheet(page, target)
+        self.assertIn("checkpoint-42", report)
+        self.assertIn("sample-6.png", report)
+        self.assertTrue(target.is_file())
+
     def test_run_summary_tracks_saved_revision_and_observed_worker_resume(self):
         from simpletuner.helpers.training.run_observation import RankObservation
 

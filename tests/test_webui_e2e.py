@@ -3698,7 +3698,8 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
         (checkpoint / "adapter_model.safetensors").write_bytes(b"adapter")
         (checkpoint / "training_state.json").write_text('{"global_step": 20}')
         (checkpoint / "README.md").write_text("Rank zero checkpoint notes")
-        Image.new("RGB", (2, 2)).save(checkpoint / "assets" / "sample.png")
+        for index in range(6):
+            Image.new("RGB", (2, 2)).save(checkpoint / "assets" / f"sample-{index}.png")
         config_dir = worker_root / "node-0"
         config_dir.mkdir()
         (config_dir / "config.json").write_text(json.dumps({"output_dir": str(worker_output)}))
@@ -3711,10 +3712,14 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
         def serve(stream, finish=None):
             handled = 0
             for line in stream.iter_lines(decode_unicode=True):
-                if not line.startswith("data: ") or json.loads(line[6:]).get("type") != "job_checkpoints":
+                if not line.startswith("data: "):
+                    continue
+                event_type = json.loads(line[6:]).get("type")
+                if event_type not in {"job_checkpoints", "job_checkpoint_gallery"}:
                     continue
                 asyncio.run(respond(line))
-                handled += 1
+                if event_type == "job_checkpoints":
+                    handled += 1
                 if (finish is None and handled == 2) or (finish is not None and finish.is_set()):
                     return
 
@@ -3723,7 +3728,7 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
             grid = (By.CSS_SELECTOR, "#checkpoints-tab-content .checkpoint-grid")
             card = (By.CSS_SELECTOR, "#checkpoints-tab-content .checkpoint-card")
             refresh = (By.CSS_SELECTOR, "#checkpoints-tab-content button.btn-outline-primary")
-            params = {"worker_id": worker_id, "checkpoint_browsing": "true"}
+            params = {"worker_id": worker_id, "checkpoint_browsing": "true", "checkpoint_gallery": "true"}
             headers = {"X-Worker-Token": token}
             with (
                 patch.object(agent, "_job_directory", return_value=config_dir) as job_directory,
@@ -3753,6 +3758,15 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 notes = details.find_element(By.CSS_SELECTOR, "#checkpointNotesCollapse .readme-content")
                 self.assertIn("Rank zero checkpoint notes", notes.get_property("textContent"))
                 self.assertFalse(driver.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch").is_displayed())
+                media = (By.CSS_SELECTOR, ".checkpoint-gallery .gallery-item")
+                more = (By.CSS_SELECTOR, '[data-testid="checkpoint-load-more-media"]')
+                wait.until(lambda d: len(d.find_elements(*media)) == 4)
+                more_button = wait.until(EC.element_to_be_clickable(more))
+                driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", more_button)
+                more_button.click()
+                wait.until(lambda d: len(d.find_elements(*media)) == 6)
+                self.assertIn("sample-5.png", details.text)
+                self.assertFalse(driver.find_element(*more).is_displayed())
 
                 (worker_output / "checkpoint-40").mkdir()
                 refresh_button = wait.until(EC.element_to_be_clickable(refresh))
@@ -3827,6 +3841,123 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.assertEqual(driver.find_element(*easy).find_elements(By.CSS_SELECTOR, '[value="checkpoint-10"]'), [])
 
         self.for_each_browser("remote-worker-checkpoints", scenario)
+
+
+class LocalCheckpointGalleryTestCase(WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_pages_validation_images_and_ignores_a_previous_checkpoint_response(self):
+        output = self.home_path / "gallery-output"
+        first = output / "checkpoint-10" / "assets"
+        first.mkdir(parents=True)
+        (output / "checkpoint-20").mkdir()
+        for index in range(6):
+            Image.new("RGB", (2, 2)).save(first / f"sample-{index}.png")
+        env = self.config_dir / "default" / "config.json"
+        config = json.loads(env.read_text())
+        config["--output_dir"] = str(output)
+        env.write_text(json.dumps(config))
+        self.seed_defaults(active_config="default", output_dir=str(output))
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            driver.get(f"{self.base_url}/web/trainer#checkpoints")
+            self.dismiss_onboarding(driver)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#checkpoints-tab-content .hero-dismiss-btn"))).click()
+            titles = (By.CSS_SELECTOR, ".checkpoint-title")
+
+            def select_step(step):
+                title = wait.until(
+                    lambda d: next((el for el in d.find_elements(*titles) if el.text == f"Step {step}"), None)
+                )
+                driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", title)
+                title.click()
+
+            driver.execute_script(
+                """
+                const fetch = ApiClient.fetch.bind(ApiClient);
+                ApiClient.fetch = (url, opts) => {
+                    if (url.startsWith('/api/checkpoints/checkpoint-10/assets?')) {
+                        return new Promise(resolve => {
+                            window.releaseGalleryResponse = () => {
+                                ApiClient.fetch = fetch;
+                                return fetch(url).then(resolve);
+                            };
+                        });
+                    }
+                    return fetch(url, opts);
+                };
+                """
+            )
+            preview = wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Open validation gallery for step 10"]'))
+            )
+            driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", preview)
+            preview.click()
+            wait.until(lambda d: d.execute_script("return !!window.releaseGalleryResponse"))
+            gallery = (By.CSS_SELECTOR, '[aria-labelledby="checkpoint-gallery-heading"]')
+            wait.until(EC.text_to_be_present_in_element(gallery, "Loading validation media"))
+            select_step(20)
+            wait.until(EC.text_to_be_present_in_element(gallery, "No validation media"))
+            driver.execute_async_script("window.releaseGalleryResponse().then(arguments[0]);")
+            media = (By.CSS_SELECTOR, ".checkpoint-gallery .gallery-item")
+            self.assertEqual(driver.find_elements(*media), [])
+            self.assertIn("No validation media", driver.find_element(*gallery).text)
+
+            driver.execute_script(
+                """
+                const fetch = ApiClient.fetch.bind(ApiClient);
+                ApiClient.fetch = (url, opts) => {
+                    if (url.startsWith('/api/checkpoints/checkpoint-10/assets?')) {
+                        ApiClient.fetch = fetch;
+                        return Promise.resolve(new Response(
+                            JSON.stringify({detail: 'Update the lead worker agent to open the full checkpoint gallery.'}),
+                            {status: 409}
+                        ));
+                    }
+                    return fetch(url, opts);
+                };
+                """
+            )
+            select_step(10)
+            wait.until(EC.text_to_be_present_in_element(gallery, "Showing available previews."))
+            self.assertEqual(len(driver.find_elements(*media)), 4)
+            more = (By.CSS_SELECTOR, '[data-testid="checkpoint-load-more-media"]')
+            retry = wait.until(EC.element_to_be_clickable(more))
+            self.assertEqual(retry.text, "Retry")
+            driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", retry)
+            retry.click()
+            wait.until(EC.text_to_be_present_in_element(more, "Load more validation media"))
+            self.assertEqual(len(driver.find_elements(*media)), 4)
+            fourth = driver.find_element(By.CSS_SELECTOR, '[aria-label="Open sample-3.png"]')
+            driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", fourth)
+            fourth.click()
+            counter = (By.CSS_SELECTOR, "#checkpoint-lightbox .lightbox-counter")
+            wait.until(EC.text_to_be_present_in_element(counter, "4 / 4+"))
+            next_media = (By.CSS_SELECTOR, '[aria-label="Next media"]')
+            wait.until(EC.element_to_be_clickable(next_media)).click()
+            wait.until(EC.text_to_be_present_in_element(counter, "5 / 6"))
+            wait.until(EC.element_to_be_clickable(next_media)).click()
+            wait.until(EC.text_to_be_present_in_element(counter, "6 / 6"))
+            self.assertEqual(len(driver.find_elements(*media)), 6)
+            image = driver.find_element(By.CSS_SELECTOR, "#checkpoint-lightbox img")
+            self.assertEqual(image.get_dom_attribute("alt"), "sample-5.png")
+            width = driver.execute_async_script(
+                """
+                const [image, done] = arguments;
+                fetch(image.src)
+                    .then(response => response.blob())
+                    .then(createImageBitmap)
+                    .then(bitmap => done(bitmap.width))
+                    .catch(error => done(String(error)));
+                """,
+                image,
+            )
+            self.assertEqual(width, 2)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[aria-label="Close gallery viewer"]'))).click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "checkpoint-lightbox")))
+
+        self.for_each_browser("local-checkpoint-validation-gallery", scenario)
 
 
 class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
