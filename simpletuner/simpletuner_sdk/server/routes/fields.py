@@ -319,14 +319,8 @@ async def search_fields(
     matching_fields = []
     for field in all_fields:
         # Check if query matches
-        if (
-            query_lower in field.name.lower()
-            or query_lower in field.ui_label.lower()
-            or query_lower in field.help_text.lower()
-            or query_lower in field.tooltip.lower()
-            or query_lower in field.arg_name.lower()
-        ):
-
+        searchable = (field.name, field.ui_label, field.help_text, field.tooltip, field.arg_name)
+        if any(text and query_lower in text.lower() for text in searchable):
             # Apply filters
             if tab and field.tab != tab:
                 continue

@@ -11,8 +11,6 @@ os.environ.setdefault("SIMPLETUNER_SKIP_TORCH", "1")
 
 import argparse
 
-import simpletuner.helpers.log_format  # noqa: F401
-
 from .common import _candidate_config_paths, get_version
 
 
@@ -58,6 +56,10 @@ def create_parser() -> argparse.ArgumentParser:
     from .worker import add_workers_parser
 
     add_workers_parser(subparsers)
+
+    from .agents import add_agents_parser
+
+    add_agents_parser(subparsers)
 
     # --- server command ---
     _add_server_parser(subparsers)
@@ -1103,6 +1105,13 @@ def main() -> int:
         os.environ["SIMPLETUNER_SSL_ENABLED"] = "true"
     if getattr(args, "ssl_no_verify", False):
         os.environ["SIMPLETUNER_SSL_NO_VERIFY"] = "true"
+
+    if args.command == "agents":
+        from .agents import dispatch
+
+        return dispatch(args)
+
+    import simpletuner.helpers.log_format  # noqa: F401
 
     if not args.command:
         parser.print_help()
