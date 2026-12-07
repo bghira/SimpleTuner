@@ -7,6 +7,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -24,6 +25,21 @@ logger = logging.getLogger(__name__)
 
 # Replicate API base URL
 REPLICATE_API_BASE = "https://api.replicate.com/v1"
+
+
+def managed_replicate_webhook(url: str, *, probe: bool = False) -> Optional[str]:
+    """Resolve a SimpleTuner public origin; leave custom receiver paths to their caller."""
+    target = urlsplit(url)
+    if (
+        target.query
+        or target.fragment
+        or target.path.rstrip("/")
+        not in {"", "/api/webhooks/replicate", "/api/cloud/webhook/replicate", "/api/webhooks/replicate/prediction"}
+    ):
+        return None
+    endpoint = "probe" if probe else "prediction"
+    return f"{target.scheme}://{target.netloc}/api/webhooks/replicate/{endpoint}"
+
 
 # Lazy import for credential resolver
 _credential_resolver = None
@@ -328,7 +344,7 @@ class ReplicateCogClient(CloudTrainerService):
                         cost_usd=cost,
                         hardware_type="L40S (48GB)",
                         logs_url=pred.get("logs"),
-                        output_url=self._get_output_url_from_dict(pred),
+                        output_url=self.prediction_output_url(pred),
                         metadata={"prediction_id": pred["id"], "model": model_name},
                     )
                 )
@@ -400,19 +416,13 @@ class ReplicateCogClient(CloudTrainerService):
             if hub_model_id:
                 prediction_input["hub_model_id"] = hub_model_id
 
-            # Add webhook config if provided (passed to Cog, not Replicate's platform webhook)
+            payload: Dict[str, Any] = {"version": effective_version, "input": prediction_input}
             if webhook_url:
-                webhook_config_entry = {
-                    "url": webhook_url,
-                    "events": ["all"],
-                }
-                prediction_input["webhook_config"] = json.dumps([webhook_config_entry])
-
-            # Build prediction create payload
-            payload: Dict[str, Any] = {
-                "version": effective_version,
-                "input": prediction_input,
-            }
+                if callback := managed_replicate_webhook(webhook_url):
+                    payload["webhook"] = callback
+                    payload["webhook_events_filter"] = ["start", "completed"]
+                else:
+                    prediction_input["webhook_config"] = json.dumps([{"url": webhook_url, "events": ["all"]}])
 
             # Submit prediction
             response = await client.post(
@@ -537,7 +547,7 @@ class ReplicateCogClient(CloudTrainerService):
                 cost_usd=cost,
                 hardware_type="L40S (48GB)",
                 logs_url=prediction.get("logs"),
-                output_url=self._get_output_url_from_dict(prediction),
+                output_url=self.prediction_output_url(prediction),
                 error_message=error_msg,
                 metadata={"prediction_id": prediction["id"]},
             )
@@ -643,7 +653,8 @@ class ReplicateCogClient(CloudTrainerService):
             return dt.isoformat()
         return str(dt)
 
-    def _get_output_url_from_dict(self, prediction: Dict[str, Any]) -> Optional[str]:
+    @staticmethod
+    def prediction_output_url(prediction: Dict[str, Any]) -> Optional[str]:
         """Extract output URL from prediction dict."""
         output = prediction.get("output")
         if isinstance(output, str) and output.startswith("http"):

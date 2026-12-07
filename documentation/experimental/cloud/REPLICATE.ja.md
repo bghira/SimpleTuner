@@ -158,7 +158,9 @@ Allow TCP from 34.82.0.0/16, 35.185.0.0/16 to your webhook port
 
 ## 本番デプロイ
 
-Webhook エンドポイント: **`POST /api/webhooks/replicate`**
+**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターを接続するか、接続済みのトンネルを選びます。**Use tunnel for Replicate** で公開 URL を保存します。Cloudflare Access を使用する場合は、`/api/webhooks/replicate/prediction` と `/api/webhooks/replicate/probe` へのマシンからのアクセスを許可してください。オーケストレーターは予測の更新時に Replicate の署名を検証します。プローブは疎通確認専用です。
+
+Webhook エンドポイント: **`POST /api/webhooks/replicate/prediction`**
 
 Cloud タブで公開 URL（パスなし）を設定すると、SimpleTuner が Webhook パスを自動付与します。
 
@@ -278,7 +280,7 @@ services:
 **Webhook 未收到事件**
 - 确认隧道运行且可访问
 - 检查 webhook URL 包含 `https://`
-- 手动测试：`curl -X POST https://your-url/api/webhooks/replicate -d '{}'`
+- 手动测试：`curl -X POST https://your-url/api/webhooks/replicate/probe -d '{}'`
 
 **代理连接问题**
 ```bash
@@ -299,7 +301,7 @@ env | grep -i proxy
 | `PUT /api/cloud/providers/replicate/token` | 保存 API token |
 | `DELETE /api/cloud/providers/replicate/token` | 删除 API token |
 | `POST /api/cloud/jobs/submit` | 提交训练任务 |
-| `POST /api/webhooks/replicate` | Webhook 接收端 |
+| `POST /api/webhooks/replicate/prediction` | Webhook 接收端 |
 
 ## 链接
 

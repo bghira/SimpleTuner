@@ -422,15 +422,6 @@ async def lifespan(app: FastAPI):
         logger.warning("Failed to start background tasks: %s", e)
         stop_background_tasks = None
 
-    # Configure rate limiters from provider config
-    try:
-        from simpletuner.simpletuner_sdk.server.routes.cloud._shared import configure_rate_limits_from_provider
-
-        await configure_rate_limits_from_provider()
-        logger.debug("Rate limiters configured from provider config")
-    except Exception as e:
-        logger.debug("Failed to configure rate limiters: %s", e)
-
     # Initialize the shared Worker manager used by both ordinary Workers and
     # one-shot Kubeflow Workers.
     remote_access = None

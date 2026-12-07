@@ -540,3 +540,7 @@
         display: inline !important;
     }
 }
+
+#replicate-tunnel-dialog {
+    width: min(30rem, calc(100% - 2rem));
+}

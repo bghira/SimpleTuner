@@ -16,8 +16,7 @@
         <!-- Explanation -->
         <p class="small text-muted mb-2" style="font-size: 0.7rem; line-height: 1.4;">
             <strong>Optional.</strong> Enables instant job status updates from Replicate.
-            Skip this if you can't expose your server to the internet or prefer simpler setup &mdash;
-            polling works fine and requires no network configuration.
+            Leave the URL empty to use polling.
         </p>
 
         <div class="mb-2"
@@ -49,27 +48,27 @@
             <template x-if="isLocalhost">
                 <div class="form-text small text-muted" style="font-size: 0.65rem;">
                     <i class="fas fa-info-circle me-1"></i>
-                    You're on localhost &mdash; Replicate can't reach this. Use a public URL or skip this.
+                    Replicate needs a public URL to deliver webhooks to this server.
                 </div>
             </template>
         </div>
 
         <!-- Show full endpoint path when URL is set -->
-        <template x-if="webhookUrl">
+        <template x-if="savedWebhookUrl">
             <div class="mb-2">
                 <div class="small text-muted mb-1">Replicate will POST to:</div>
                 <code class="d-block small px-2 py-1 rounded user-select-all" style="background: rgba(0,0,0,0.2); word-break: break-all; font-size: 0.7rem;"
-                      x-text="webhookUrl.replace(/\/$/, '') + '/api/cloud/webhook/replicate'"></code>
+                      x-text="replicateCallbackUrl(savedWebhookUrl)"></code>
             </div>
         </template>
 
         <!-- Test Webhook Buttons -->
-        <template x-if="webhookUrl">
+        <template x-if="savedWebhookUrl">
             <div class="mb-2">
                 <div class="d-flex gap-2 mb-1">
                     <button type="button"
                             class="btn btn-sm btn-outline-info flex-fill"
-                            :disabled="webhookTesting"
+                            :disabled="webhookTesting || configSaving"
                             @click="testWebhook()"
                             title="Test from this server (internal)">
                         <template x-if="webhookTesting && webhookTestMode === 'internal'">
@@ -82,8 +81,8 @@
                     </button>
                     <button type="button"
                             class="btn btn-sm btn-outline-warning flex-fill"
-                            :disabled="webhookTesting"
-                            @click="testWebhookExternal()"
+                            :disabled="webhookTesting || configSaving"
+                            @click="testWebhook(true)"
                             title="Test from Replicate's infrastructure (external)">
                         <template x-if="webhookTesting && webhookTestMode === 'external'">
                             <span><i class="fas fa-spinner fa-spin me-1"></i></span>
@@ -105,7 +104,7 @@
                         <template x-if="webhookTestResult.success">
                             <span>
                                 <i class="fas fa-check-circle me-1"></i>
-                                <span x-text="webhookTestResult.method === 'replicate_cog' ? 'External check passed' : 'Internal check passed'"></span>
+                                <span x-text="webhookTestMode === 'external' ? 'External check passed' : 'Internal check passed'"></span>
                                 (<span x-text="webhookTestResult.latency_ms"></span>ms)
                             </span>
                         </template>
@@ -120,35 +119,36 @@
             </div>
         </template>
 
-        <!-- Tunnel Setup Hint -->
-        <template x-if="isLocalhost">
-            <div class="mb-2" x-data="{ showTunnelGuide: false }">
-                <button type="button"
-                        class="btn btn-sm btn-link text-muted p-0"
-                        @click="showTunnelGuide = !showTunnelGuide">
-                    <i class="fas me-1" :class="showTunnelGuide ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
-                    How to expose localhost to the internet
+        <div class="mb-2" x-data="remoteAccessSettings()" x-show="visible" x-cloak>
+            <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
+                    aria-controls="replicate-tunnel-dialog" @click="$refs.panel.showModal(); refresh(false)">
+                <i class="fas fa-globe me-1" aria-hidden="true"></i>Cloudflare Tunnel
+            </button>
+            <dialog id="replicate-tunnel-dialog" x-ref="panel" aria-labelledby="replicate-tunnel-title"
+                    class="border border-secondary rounded bg-dark text-light p-3">
+                <header class="d-flex align-items-center gap-2">
+                    <h2 id="replicate-tunnel-title" class="h5 mb-0">Cloudflare Tunnel</h2>
+                    <span class="badge bg-secondary text-capitalize" role="status" x-text="status.phase"></span>
+                    <button type="button" class="btn-close btn-close-white ms-auto" aria-label="Close tunnel setup"
+                            @click="$refs.panel.close()" autofocus></button>
+                </header>
+                {% with remote_id='replicate-remote-access' %}
+                    {% include "components/remote_access.html" %}
+                {% endwith %}
+                <button type="button" class="btn btn-sm btn-primary mt-2" x-show="status.url"
+                        :disabled="busy || configSaving || !status.url"
+                        @click="(await saveWebhookConfig(status.url)) ? $refs.panel.close() : (error = 'Could not save this tunnel URL for Replicate.')">
+                    Use tunnel for Replicate
                 </button>
-                <div x-show="showTunnelGuide" x-collapse class="mt-2 small">
-                    <div class="card border-secondary">
-                        <div class="card-body py-2 px-2" style="font-size: 0.7rem;">
-                            <p class="mb-1"><strong>Option 1: ngrok (easiest)</strong></p>
-                            <code class="d-block mb-2">ngrok http 8080</code>
-                            <p class="mb-1"><strong>Option 2: Cloudflare Tunnel</strong></p>
-                            <code class="d-block mb-2">cloudflared tunnel --url localhost:8080</code>
-                            <p class="mb-0 text-muted">Copy the generated URL and paste it above.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </template>
+            </dialog>
+        </div>
 
         <div class="alert py-1 px-2 small mb-0"
-             :class="webhookUrl ? 'alert-success' : 'alert-secondary'">
-            <template x-if="webhookUrl">
+             :class="savedWebhookUrl ? 'alert-success' : 'alert-secondary'">
+            <template x-if="savedWebhookUrl">
                 <span><i class="fas fa-bolt me-1"></i>Live updates enabled &mdash; instant status changes</span>
             </template>
-            <template x-if="!webhookUrl">
+            <template x-if="!savedWebhookUrl">
                 <span><i class="fas fa-sync me-1"></i>Polling mode &mdash; status checked every 5s (works fine for most users)</span>
             </template>
         </div>

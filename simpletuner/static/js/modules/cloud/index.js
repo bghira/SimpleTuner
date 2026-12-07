@@ -712,7 +712,7 @@ if (!window.cloudDashboardComponent) {
                 if (this.wizardDataConsentBlocked) return false;
                 if (this.wizardUploadDenied) return false;
                 const wc = this.preSubmitModal?.webhookCheck;
-                if (wc && this.webhookUrl && wc.tested && !wc.success && !wc.skipped) return false;
+                if (wc && this.savedWebhookUrl && wc.tested && !wc.success && !wc.skipped) return false;
                 // Block if any quota with action="block" would be exceeded
                 const qi = this.preSubmitModal?.quotaImpact;
                 if (qi?.impacts?.some(i => i.would_exceed && i.action === 'block')) return false;
