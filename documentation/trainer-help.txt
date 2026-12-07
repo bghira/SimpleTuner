@@ -416,6 +416,7 @@ usage: train.py [-h]
                 [--post_checkpoint_script POST_CHECKPOINT_SCRIPT]
                 [--post_upload_script POST_UPLOAD_SCRIPT]
                 [--push_checkpoints_to_hub [PUSH_CHECKPOINTS_TO_HUB]]
+                [--hub_checkpoint_root_only [HUB_CHECKPOINT_ROOT_ONLY]]
                 [--push_to_hub_background [PUSH_TO_HUB_BACKGROUND]]
                 [--hub_model_id HUB_MODEL_ID]
                 [--model_card_private [MODEL_CARD_PRIVATE]]
@@ -1826,6 +1827,9 @@ options:
   --push_checkpoints_to_hub [PUSH_CHECKPOINTS_TO_HUB]
                         Upload intermediate checkpoints to the same Hugging
                         Face repository during training.
+  --hub_checkpoint_root_only [HUB_CHECKPOINT_ROOT_ONLY]
+                        Keep updating the repository root at each checkpoint
+                        without creating checkpoint-<step>/ copies.
   --push_to_hub_background [PUSH_TO_HUB_BACKGROUND]
                         Send Hub uploads to a background worker so the
                         training loop is not blocked.

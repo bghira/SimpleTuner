@@ -64,7 +64,7 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
             help_text="Optional JSON list/dict or path to a JSON file describing extra publishing providers (S3-compatible, Backblaze B2, Azure Blob, Dropbox).",
             tooltip="Accepts inline JSON, file paths, or dict-like values from the CLI. Leave blank to disable non-Hugging Face publishing.",
             importance=ImportanceLevel.ADVANCED,
-            order=4,
+            order=5,
             documentation="OPTIONS.md#--publishing_config",
         )
     )
@@ -82,7 +82,7 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
             help_text="Executable to run right after each checkpoint is written to disk.",
             tooltip="Supports the same placeholders as validation hooks, such as {local_checkpoint_path}, {global_step}, {tracker_run_name}, {tracker_project_name}, {model_family}, {huggingface_path}. Runs asynchronously on the main process.",
             importance=ImportanceLevel.ADVANCED,
-            order=5,
+            order=6,
             documentation="OPTIONS.md#--post_checkpoint_script",
         )
     )
@@ -100,7 +100,7 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
             help_text="Optional executable run after each publishing provider or Hugging Face Hub upload, and after completed built-in validation when no publishing provider is configured.",
             tooltip="Supports placeholders like {remote_checkpoint_path}, {local_checkpoint_path}, {global_step}, {tracker_run_name}, {tracker_project_name}, {model_family}, {huggingface_path}. Runs asynchronously.",
             importance=ImportanceLevel.ADVANCED,
-            order=6,
+            order=7,
             documentation="OPTIONS.md#--post_upload_script",
         )
     )
@@ -124,6 +124,26 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
 
     registry._add_field(
         ConfigField(
+            name="hub_checkpoint_root_only",
+            arg_name="--hub_checkpoint_root_only",
+            ui_label="Upload checkpoints to repository root only",
+            field_type=FieldType.CHECKBOX,
+            tab="publishing",
+            section="publishing_controls",
+            default_value=False,
+            dependencies=[
+                FieldDependency(field="push_to_hub", operator="equals", value=True, action="show"),
+                FieldDependency(field="push_checkpoints_to_hub", operator="equals", value=True, action="show"),
+            ],
+            help_text="Keep updating the repository root at each checkpoint without creating checkpoint-<step>/ copies.",
+            importance=ImportanceLevel.ADVANCED,
+            order=3,
+            documentation="OPTIONS.md#--hub_checkpoint_root_only",
+        )
+    )
+
+    registry._add_field(
+        ConfigField(
             name="push_to_hub_background",
             arg_name="--push_to_hub_background",
             ui_label="Upload In Background",
@@ -135,7 +155,7 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
             help_text="Send Hub uploads to a background worker so the training loop is not blocked.",
             tooltip="When enabled, checkpoint and final uploads run in a separate thread while training continues.",
             importance=ImportanceLevel.ADVANCED,
-            order=3,
+            order=4,
             documentation="OPTIONS.md#--push_to_hub_background",
         )
     )

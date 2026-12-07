@@ -715,6 +715,22 @@ Dataset download seats. An ordered JSON array of Hugging Face seat names for rou
 
 - **What**: If provided, your model will be uploaded to [Huggingface Hub](https://huggingface.co) once training completes. Using `--push_checkpoints_to_hub` will additionally push every intermediary checkpoint.
 
+### `--push_checkpoints_to_hub`
+
+Upload intermediate checkpoints to the same Hugging Face repository during training. By default each upload updates the repository root and adds a separate `checkpoint-<step>/` copy. Leave this disabled to upload only at the end of training when `--push_to_hub` is enabled.
+
+### `--hub_checkpoint_root_only`
+
+When both `--push_to_hub` and `--push_checkpoints_to_hub` are enabled, set this option to update only the repository root at each checkpoint. It defaults to false. This does not remove existing remote checkpoint folders or change local checkpoint retention.
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **What**: Uploads to Hugging Face Hub from a background worker so checkpoint pushes do not pause the training loop.

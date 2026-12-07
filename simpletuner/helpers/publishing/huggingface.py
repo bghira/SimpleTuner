@@ -218,10 +218,8 @@ class HubManager:
         epoch: int = None,
         repo_subfolder: str | None = None,
     ):
-        repo_folder = override_path or os.path.join(
-            self.config.output_dir,
-            "pipeline" if "lora" not in self.config.model_type else "",
-        )
+        is_lora = "lora" in self.config.model_type
+        repo_folder = override_path or os.path.join(self.config.output_dir, "" if is_lora else "pipeline")
         save_training_config(repo_folder=repo_folder, config=self.config)
         save_model_card(
             model=self.model,
@@ -250,20 +248,22 @@ class HubManager:
                 job_id=StateTracker.get_job_id(),
             )
 
-        try:
-            self.upload_validation_folder(
-                webhook_handler=webhook_handler,
-                override_path=override_path,
-                repo_subfolder=repo_subfolder,
-            )
-        except:
-            logger.error("Error uploading validation images to Hugging Face Hub.")
+        # A full checkpoint folder upload already includes its assets directory.
+        if is_lora or override_path is None:
+            try:
+                self.upload_validation_folder(
+                    webhook_handler=webhook_handler,
+                    override_path=override_path,
+                    repo_subfolder=repo_subfolder,
+                )
+            except Exception:
+                logger.exception("Error uploading validation images to Hugging Face Hub.")
 
         attempt = 0
         while attempt < 3:
             attempt += 1
             try:
-                if "lora" not in self.config.model_type:
+                if not is_lora:
                     self.upload_full_model(
                         override_path=override_path,
                         global_step=global_step,
@@ -504,7 +504,9 @@ class HubManager:
                 audios_to_upload = filtered_audios if filtered_audios else None
 
                 remote_path = None
-                if bool(getattr(self.config, "push_checkpoints_to_hub", False)):
+                if getattr(self.config, "push_checkpoints_to_hub", False) and not getattr(
+                    self.config, "hub_checkpoint_root_only", False
+                ):
                     remote_path = self.upload_model(
                         validation_images=images_to_upload,
                         validation_audios=audios_to_upload,

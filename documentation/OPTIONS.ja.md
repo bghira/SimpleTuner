@@ -691,6 +691,22 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
 
 - **内容**: 指定すると、学習完了後にモデルを [Hugging Face Hub](https://huggingface.co) にアップロードします。`--push_checkpoints_to_hub` を使うと中間チェックポイントもすべてプッシュされます。
 
+### `--push_checkpoints_to_hub`
+
+学習中の中間チェックポイントを同じ Hugging Face リポジトリにアップロードします。既定では、アップロードのたびにリポジトリのルートを更新し、`checkpoint-<step>/` にもコピーを作成します。`--push_to_hub` のみを有効にした場合は、学習完了時にのみモデルをアップロードします。
+
+### `--hub_checkpoint_root_only`
+
+`--push_to_hub` と `--push_checkpoints_to_hub` の両方を有効にしている場合、このオプションを有効にすると、各チェックポイントのアップロード時にリポジトリのルートだけを更新します。既定では無効です。既存のリモートチェックポイントフォルダーは削除されず、ローカルのチェックポイント保持設定も変わりません。
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **内容**: バックグラウンドワーカーから Hugging Face Hub にアップロードし、チェックポイント送信で学習ループが停止しないようにします。
