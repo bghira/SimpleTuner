@@ -358,6 +358,8 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 
 ### Update a worker's source { #update-a-workers-source }
 
+On **GPU Workers**, **Needs update** means the worker reported an older commit or release than the running orchestrator, or its connection lacks checkpoint gallery support. Hover over the indicator to see what was compared. **Different build** can mean a newer or divergent checkout. If the worker is offline, the page shows its last report. When an update is needed, let the worker finish its current job, update the installation, and restart the worker. The indicator refreshes after it reconnects.
+
 On a persistent worker that you manage, set `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` to its dedicated, clean Git checkout. Install SimpleTuner into the worker's Python environment with `python -m pip install -e .` from that checkout and launch the worker in persistent mode. Only opt in if you trust the orchestrator's worker administrators to choose code from the checkout's `origin`.
 
 An administrator with `admin.workers` can run:

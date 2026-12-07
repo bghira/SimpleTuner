@@ -37,6 +37,7 @@ from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
 from ..services.checkpoints_service import GALLERY_CHUNK_SIZE, GALLERY_PAGE_SIZE
 from ..services.cloud.auth import User, get_optional_user, require_permission
+from ..services.worker_code import CodeStatus, WorkerCode, compare_worker_codes
 from ..services.worker_credentials import generate_worker_token, hash_token
 from ..services.worker_dataset_preflight import (
     DatasetPreflightReply,
@@ -93,6 +94,8 @@ class WorkerRegistrationRequest(BaseModel):
     labels: Dict[str, str] = Field(default_factory=dict)
     current_job_id: Optional[str] = None
     revision: Annotated[str, StringConstraints(pattern=REVISION_PATTERN)] | None = None
+    package_version: str | None = Field(default=None, max_length=128)
+    code_revision: Annotated[str, StringConstraints(pattern=REVISION_PATTERN)] | None = None
     session_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
     update_enabled: bool = False
 
@@ -314,6 +317,9 @@ class WorkerListItem(BaseModel):
     distributed_address_override: str | None = None
     gpu_circuit_breaker_enabled: bool = True
     gpu_slowdown_polls: int = 1
+    code_status: CodeStatus = "unknown"
+    worker_code: str | None = None
+    orchestrator_code: str | None = None
 
 
 class WorkerListResponse(BaseModel):
@@ -512,7 +518,15 @@ async def register_worker(
         await _check_peer_binding(worker, request.current_job_id)
         await worker_repo.update_worker(
             worker.worker_id,
-            {"gpu_info": request.gpu_info, "status": WorkerStatus.BUSY, "connected_at": now, "last_heartbeat": now},
+            {
+                "gpu_info": request.gpu_info,
+                "revision": request.revision,
+                "package_version": request.package_version,
+                "code_revision": request.code_revision,
+                "status": WorkerStatus.BUSY,
+                "connected_at": now,
+                "last_heartbeat": now,
+            },
             expected_job_id=worker.current_job_id,
         )
         return WorkerRegistrationResponse(
@@ -536,6 +550,8 @@ async def register_worker(
         "name": request.name,
         "gpu_info": request.gpu_info,
         "revision": request.revision,
+        "package_version": request.package_version,
+        "code_revision": request.code_revision,
         "session_id": request.session_id,
         "update_enabled": bool(request.update_enabled and request.revision and request.session_id and request.persistent),
         "status": WorkerStatus.CONNECTING if worker.is_job_bound else WorkerStatus.IDLE,
@@ -1231,14 +1247,23 @@ async def list_workers(
             )
 
     workers = await worker_repo.list_workers(status=status_enum)
+    identities = [(worker.revision or worker.code_revision, worker.package_version) for worker in workers]
+    comparisons = await asyncio.to_thread(compare_worker_codes, identities) if workers else []
 
     # Convert to response format
     worker_items = []
     now = datetime.now(timezone.utc)
     sampled_at = time.monotonic()
-    for worker in workers:
+    for worker, code in zip(workers, comparisons, strict=True):
         stream = worker_streams.get(worker.worker_id)
         connected = stream is not None
+        if (
+            code.worker_code is None
+            and worker.worker_type in (WorkerType.PERSISTENT, WorkerType.EPHEMERAL)
+            and stream is not None
+            and not stream.checkpoint_gallery
+        ):
+            code = WorkerCode("outdated", "Checkpoint gallery unsupported", code.orchestrator_code)
         elapsed = sampled_at - stream.opened_at if stream is not None else None
         uptime_seconds = None
         if connected and worker.connected_at:
@@ -1266,6 +1291,7 @@ async def list_workers(
                     else None
                 ),
                 distributed_address_override=worker.distributed_address_override,
+                **asdict(code),
                 **worker.gpu_breaker_options(),
             )
         )

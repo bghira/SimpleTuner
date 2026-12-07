@@ -139,6 +139,7 @@
                         <td>
                             <div class="fw-medium" x-text="worker.name"></div>
                             <div class="text-muted small font-monospace" x-text="worker.worker_id.slice(0, 8)"></div>
+                            {% include 'partials/admin/worker_code_status.html' %}
                         </td>
                         <td>
                             <span class="badge" :class="getWorkerStatusBadgeClass(worker.status)" x-text="worker.status"></span>

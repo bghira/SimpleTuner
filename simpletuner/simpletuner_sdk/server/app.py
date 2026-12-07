@@ -349,6 +349,10 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("SimpleTuner server starting up...")
 
+    from simpletuner.code_version import get_code_version
+
+    await asyncio.to_thread(get_code_version)
+
     # Configure third-party loggers after imports
     try:
         from simpletuner.helpers import log_format

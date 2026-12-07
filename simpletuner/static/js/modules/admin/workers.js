@@ -48,6 +48,31 @@ window.adminWorkerMethods = {
         return classes[status] || 'bg-secondary';
     },
 
+    getWorkerCodeLabel(worker) {
+        if (!worker.connected) {
+            if (worker.code_status === 'outdated') return 'Last reported: needs update';
+            return worker.worker_code ? `Last reported: ${worker.worker_code}` : 'Code not reported';
+        }
+        switch (worker.code_status) {
+            case 'outdated': return 'Needs update';
+            case 'current': return 'Up to date';
+            case 'different': return 'Different build';
+            default: return 'Code status unknown';
+        }
+    },
+
+    getWorkerCodeDetails(worker) {
+        const details = [];
+        if (!worker.connected) {
+            details.push('The worker is disconnected. Its current code cannot be checked.');
+        }
+        details.push(`Worker code: ${worker.worker_code || 'not reported'}. Orchestrator code: ${worker.orchestrator_code || 'unknown'}.`);
+        if (worker.code_status === 'outdated') {
+            details.push('Update the worker install to match the orchestrator version or revision and restart the worker when idle.');
+        }
+        return details.join(' ');
+    },
+
     formatWorkerTimeAgo(timestamp) {
         if (!timestamp) return 'Never';
         const date = new Date(timestamp);

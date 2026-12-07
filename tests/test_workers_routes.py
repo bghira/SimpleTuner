@@ -1432,6 +1432,47 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             repo.return_value.list_workers.assert_awaited_once_with(status=WorkerStatus.DRAINING)
 
+    def test_worker_code_status_and_legacy_checkpoint_gallery(self):
+        from simpletuner.code_version import CodeVersion
+        from simpletuner.simpletuner_sdk.server.routes.workers import WorkerStream
+
+        workers = [
+            Worker("old-release", "GPU", WorkerType.PERSISTENT, WorkerStatus.IDLE, "hash", 1, package_version="4.0"),
+            Worker("no-gallery", "GPU", WorkerType.PERSISTENT, WorkerStatus.IDLE, "hash", 1),
+            Worker("gallery", "GPU", WorkerType.EPHEMERAL, WorkerStatus.IDLE, "hash", 1),
+            Worker("peer", "GPU", WorkerType.PEER, WorkerStatus.IDLE, "hash", 1),
+            Worker("offline", "GPU", WorkerType.PERSISTENT, WorkerStatus.OFFLINE, "hash", 1),
+            Worker("diagnostic-sha", "GPU", WorkerType.PERSISTENT, WorkerStatus.IDLE, "hash", 1, code_revision="a" * 40),
+        ]
+        repo = Mock(list_workers=AsyncMock(return_value=workers))
+        with (
+            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_code.get_code_version",
+                return_value=CodeVersion("5.0", source=True, revision="a" * 40, source_dirty=False),
+            ),
+            patch.dict(
+                worker_streams,
+                {
+                    "no-gallery": WorkerStream(None),
+                    "gallery": WorkerStream(None, checkpoint_gallery=True),
+                    "peer": WorkerStream(None),
+                },
+                clear=True,
+            ),
+        ):
+            response = self.client.get("/api/admin/workers")
+        self.assertEqual(response.status_code, 200)
+        result = response.json()["workers"]
+        self.assertEqual(
+            [item["code_status"] for item in result],
+            ["outdated", "outdated", "unknown", "unknown", "unknown", "current"],
+        )
+        self.assertEqual(result[0]["worker_code"], "4.0")
+        self.assertEqual(result[0]["orchestrator_code"], "5.0")
+        self.assertEqual(result[1]["worker_code"], "Checkpoint gallery unsupported")
+        self.assertIsNone(result[2]["worker_code"])
+
     def test_list_workers_invalid_status_filter(self) -> None:
         """Test listing workers with invalid status returns 400."""
         with patch("simpletuner.simpletuner_sdk.server.routes.workers.get_optional_user") as mock_user:
@@ -1573,6 +1614,33 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.worker = Worker("node", "Node", WorkerType.PERSISTENT, WorkerStatus.IDLE, hash_token("node-token"), 1)
         run_async(self.repo.create_worker(self.worker))
         self.url = "/api/admin/workers/node"
+
+    def test_registration_refreshes_code_indicator_without_granting_source_update_access(self):
+        from simpletuner.code_version import CodeVersion
+
+        def register(**report):
+            response = self.client.post(
+                "/api/workers/register",
+                headers={"X-Worker-Token": "node-token"},
+                json={"name": "node", "persistent": True, **report},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return self.client.get("/api/admin/workers").json()["workers"][0]
+
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.worker_code.get_code_version",
+            return_value=CodeVersion("5.1", source=False),
+        ):
+            self.assertEqual(register(package_version="5.0")["code_status"], "outdated")
+            self.assertEqual(register(package_version="5.1")["code_status"], "current")
+            self.assertEqual(register(package_version="5.1", code_revision="a" * 40)["code_status"], "unknown")
+            worker = run_async(self.repo.get_worker(self.worker.worker_id))
+            self.assertEqual(worker.code_revision, "a" * 40)
+            self.assertIsNone(worker.revision)
+            self.assertFalse(worker.update_enabled)
+            legacy = register()
+            self.assertEqual(legacy["code_status"], "unknown")
+            self.assertIsNone(legacy["worker_code"])
 
     def test_override_persists_on_agent_registration_and_clears_to_latest_report(self):
         def register(address):

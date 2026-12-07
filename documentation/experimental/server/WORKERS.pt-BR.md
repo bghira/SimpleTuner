@@ -358,6 +358,8 @@ simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
 
 ### Atualizar o código de um worker { #update-a-workers-source }
 
+Em **GPU Workers**, **Needs update** indica que o worker informou um commit ou uma versão anterior à do orquestrador em execução, ou que a conexão não oferece suporte à galeria de checkpoints. Passe o cursor sobre o indicador para ver a comparação. **Different build** pode indicar um checkout mais recente ou divergente. Para workers offline, a página mostra o último relatório. Aguarde o término do job em andamento antes de atualizar a instalação e reiniciar o worker. O indicador é atualizado após a reconexão.
+
 Em um worker persistente sob sua gestão, defina `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` para apontar para um checkout Git exclusivo e sem alterações locais. A partir desse checkout, instale o SimpleTuner no ambiente Python do worker com `python -m pip install -e .` e inicie o worker no modo persistente. Ative este recurso apenas se confiar nos administradores de workers do orquestrador para escolher código do remoto `origin`.
 
 Um administrador com a permissão `admin.workers` pode executar:

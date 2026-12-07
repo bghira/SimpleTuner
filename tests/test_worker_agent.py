@@ -516,6 +516,35 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(post.await_args.kwargs["json"]["status"], "completed")
             self.assertEqual(post.await_args.kwargs["json"]["log_tail"], output[-WORKER_LOG_TAIL_SIZE:])
 
+    async def test_registration_reports_process_code_without_enabling_verified_updates(self):
+        from simpletuner import __version__
+        from simpletuner.code_version import CodeVersion
+
+        for code, reported_version, reported_revision in (
+            (CodeVersion(__version__, source=False), __version__, None),
+            (CodeVersion(__version__, source=True, revision="a" * 40, source_dirty=False), __version__, "a" * 40),
+            (CodeVersion(__version__, source=True, revision="a" * 40, source_dirty=True), None, None),
+        ):
+            with (
+                self.subTest(code=code),
+                patch("simpletuner.worker_agent.worker_checkout", return_value=(None, None)),
+                patch("simpletuner.worker_agent.get_code_version", return_value=code) as identify,
+                patch("simpletuner.worker_agent.detect_gpu_info", return_value={}),
+                patch("simpletuner.worker_agent.httpx.AsyncClient") as client,
+            ):
+                agent = WorkerAgent(WorkerConfig("https://orchestrator.example", "test-token", "node"))
+                post = client.return_value.__aenter__.return_value.post
+                post.return_value = Mock()
+                post.return_value.json.return_value = {"worker_id": "node"}
+                for _ in range(2):
+                    await agent._register()
+                    report = post.await_args.kwargs["json"]
+                    self.assertEqual(report["package_version"], reported_version)
+                    self.assertEqual(report["code_revision"], reported_revision)
+                    self.assertIsNone(report["revision"])
+                    self.assertFalse(report["update_enabled"])
+                identify.assert_called_once()
+
     async def test_reconnect_preserves_training_log_capture_and_completion(self) -> None:
         agent = WorkerAgent(
             WorkerConfig(
