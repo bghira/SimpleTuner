@@ -73,6 +73,8 @@ class Worker:
     session_id: str | None = None
     update_enabled: bool = False
     source_update: dict[str, Any] | None = None
+    package_version: str | None = None
+    code_revision: str | None = None
 
     @property
     def scheduling_status(self) -> WorkerStatus:
@@ -125,6 +127,8 @@ class Worker:
             "status": self.status.value,
             "drain_requested": self.drain_requested,
             "revision": self.revision,
+            "package_version": self.package_version,
+            "code_revision": self.code_revision,
             "session_id": self.session_id,
             "update_enabled": self.update_enabled,
             "user_id": self.user_id,
@@ -174,6 +178,8 @@ class Worker:
             status=WorkerStatus(data["status"]),
             drain_requested=data.get("drain_requested", False),
             revision=data.get("revision"),
+            package_version=data.get("package_version"),
+            code_revision=data.get("code_revision"),
             session_id=data.get("session_id"),
             update_enabled=data.get("update_enabled", False),
             token_hash=data["token_hash"],

@@ -1,0 +1,6 @@
+<div class="small text-break worker-code-status"
+     :class="worker.connected && worker.code_status === 'outdated' ? 'text-warning' : 'text-muted'"
+     :title="getWorkerCodeDetails(worker)">
+    <span x-text="getWorkerCodeLabel(worker)"></span>
+    <span class="visually-hidden" x-text="'. ' + getWorkerCodeDetails(worker)"></span>
+</div>

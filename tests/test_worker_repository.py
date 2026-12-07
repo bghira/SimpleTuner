@@ -882,7 +882,7 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 8)
+            self.assertEqual(version["version"], 9)
         finally:
             conn.close()
 
@@ -910,6 +910,22 @@ class TestWorkerRepository(unittest.TestCase):
         updated = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertEqual(updated.system_sample, snapshot)
         self.assertNotIn("system_sample", updated.to_dict())
+
+    def test_worker_package_version_migrates_and_round_trips(self) -> None:
+        worker = self.test_worker
+        asyncio.run(self.repo.create_worker(worker))
+        with self.repo.transaction() as conn:
+            conn.execute("ALTER TABLE workers DROP COLUMN package_version")
+            conn.execute("ALTER TABLE workers DROP COLUMN code_revision")
+            conn.execute("UPDATE schema_version SET version = 8")
+        self.repo._init_schema()
+        self.assertIsNone(asyncio.run(self.repo.get_worker(worker.worker_id)).package_version)
+        asyncio.run(self.repo.update_worker(worker.worker_id, {"package_version": "5.0.1", "code_revision": "a" * 40}))
+        stored = asyncio.run(self.repo.get_worker(worker.worker_id))
+        reported = Worker.from_dict({**stored.to_dict(), "token_hash": stored.token_hash})
+        self.assertEqual(reported.package_version, "5.0.1")
+        self.assertEqual(reported.code_revision, "a" * 40)
+        self.assertIsNone(reported.revision)
 
     def test_worker_breaker_migration_resumes_after_adding_enabled_column(self) -> None:
         asyncio.run(self.repo.create_worker(self.test_worker))

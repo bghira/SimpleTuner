@@ -21,7 +21,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -61,6 +61,8 @@ class WorkerRepository(BaseSQLiteStore):
                     gpu_ids TEXT,
                     drain_requested INTEGER NOT NULL DEFAULT 0,
                     revision TEXT,
+                    package_version TEXT,
+                    code_revision TEXT,
                     session_id TEXT,
                     update_enabled INTEGER NOT NULL DEFAULT 0,
                     source_update TEXT,
@@ -152,6 +154,12 @@ class WorkerRepository(BaseSQLiteStore):
                 if column not in columns:
                     cursor.execute(f"ALTER TABLE workers ADD COLUMN {column} INTEGER NOT NULL DEFAULT 1")
 
+        if from_version < 9 <= to_version:
+            columns = {row["name"] for row in cursor.execute("PRAGMA table_info(workers)")}
+            for column in ("package_version", "code_revision"):
+                if column not in columns:
+                    cursor.execute(f"ALTER TABLE workers ADD COLUMN {column} TEXT")
+
     async def create_worker(self, worker: Worker) -> Worker:
         """Create a new worker.
 
@@ -176,8 +184,8 @@ class WorkerRepository(BaseSQLiteStore):
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
                         distributed_address_override, gpu_ids, drain_requested, revision, session_id, update_enabled,
-                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls, package_version, code_revision
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -202,6 +210,8 @@ class WorkerRepository(BaseSQLiteStore):
                         json.dumps(worker.source_update) if worker.source_update is not None else None,
                         worker.gpu_circuit_breaker_enabled,
                         worker.gpu_slowdown_polls,
+                        worker.package_version,
+                        worker.code_revision,
                     ),
                 )
                 conn.commit()
@@ -590,6 +600,8 @@ class WorkerRepository(BaseSQLiteStore):
             status=WorkerStatus(row["status"].lower()),
             drain_requested=bool(row["drain_requested"]),
             revision=row["revision"],
+            package_version=row["package_version"],
+            code_revision=row["code_revision"],
             session_id=row["session_id"],
             update_enabled=bool(row["update_enabled"]),
             source_update=json.loads(row["source_update"]) if row["source_update"] is not None else None,

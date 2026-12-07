@@ -33,6 +33,8 @@ from uuid import uuid4
 
 import httpx
 
+from simpletuner import __version__
+from simpletuner.code_version import get_code_version
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
 from simpletuner.worker_protocol import (
     GPU_CIRCUIT_BREAKER_ENABLED_ENV,
@@ -145,6 +147,15 @@ class WorkerAgent:
         if configured_checkout is not None and not config.persistent:
             raise ValueError("Source updates require a persistent worker.")
         self._update_checkout, self.revision = worker_checkout(Path(__file__), configured_checkout)
+        self.code_revision = self.revision
+        self.package_version = __version__
+        if not self.revision:
+            code = get_code_version()
+            if code.source:
+                # The display can compare source code even when unrelated local files preclude a managed update.
+                self.code_revision = code.revision if code.source_dirty is False else None
+                if not self.code_revision:
+                    self.package_version = None
         self._throughput = ThroughputEndpoint()
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
@@ -238,6 +249,8 @@ class WorkerAgent:
                     "gpu_info": gpu_info,
                     "persistent": self.config.persistent,
                     "revision": self.revision,
+                    "package_version": self.package_version,
+                    "code_revision": self.code_revision,
                     "session_id": self.session_id,
                     "update_enabled": self._update_checkout is not None,
                     "current_job_id": self.current_job["job_id"] if self.current_job else None,

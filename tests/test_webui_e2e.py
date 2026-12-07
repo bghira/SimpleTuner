@@ -175,6 +175,77 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_list_refresh", scenario)
 
+    def test_worker_code_indicator_updates_on_refresh(self):
+        def worker(worker_id, name, code_status, worker_code, connected=True):
+            return {
+                "worker_id": worker_id,
+                "name": name,
+                "status": "idle" if connected else "offline",
+                "connected": connected,
+                "code_status": code_status,
+                "worker_code": worker_code,
+                "orchestrator_code": "2.1.0",
+            }
+
+        workers = [
+            worker("older", "Older GPU", "outdated", "2.0.0"),
+            worker("same", "Matching GPU", "current", "2.1.0"),
+            worker("different", "Different GPU", "different", "abc1234"),
+            worker("unknown", "Unknown GPU", "unknown", None),
+            worker("offline", "Offline GPU", "outdated", "2.0.0", connected=False),
+            worker("new-token", "New GPU token", "unknown", None, connected=False),
+        ]
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            wait.until(lambda _: "No workers registered" in table.text)
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                window.workerRows = arguments[0];
+                window.fetch = (...args) => args[0] === '/api/admin/workers'
+                    ? Promise.resolve(Response.json({workers: window.workerRows}))
+                    : fetch(...args);
+                """,
+                workers,
+            )
+            refresh = driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]')
+            refresh.click()
+            wait.until(lambda _: "New GPU token" in table.text)
+
+            def indicator_for(name):
+                row = table.find_element(By.XPATH, f".//tr[td/div[normalize-space()='{name}']]")
+                return row.find_element(By.CLASS_NAME, "worker-code-status")
+
+            def visible_label(indicator):
+                return indicator.find_element(By.CSS_SELECTOR, "span:not(.visually-hidden)").text
+
+            for name, label in [
+                ("Older GPU", "Needs update"),
+                ("Matching GPU", "Up to date"),
+                ("Different GPU", "Different build"),
+                ("Unknown GPU", "Code status unknown"),
+                ("Offline GPU", "Last reported: needs update"),
+                ("New GPU token", "Code not reported"),
+            ]:
+                indicator = indicator_for(name)
+                self.assertEqual(visible_label(indicator), label)
+                self.assertEqual("text-warning" in indicator.get_dom_attribute("class").split(), name == "Older GPU")
+            older = indicator_for("Older GPU")
+            self.assertIn("Worker code: 2.0.0. Orchestrator code: 2.1.0.", older.get_dom_attribute("title"))
+            self.assertIn("restart the worker when idle", older.get_dom_attribute("title"))
+            self.assertIn("The worker is disconnected.", indicator_for("Offline GPU").get_dom_attribute("title"))
+
+            driver.execute_script("window.workerRows[0] = arguments[0]", worker("older", "Older GPU", "current", "2.1.0"))
+            refresh.click()
+            wait.until(lambda _: visible_label(older) == "Up to date")
+            self.assertNotIn("text-warning", older.get_dom_attribute("class").split())
+
+        self.for_each_browser("worker_code_indicator", scenario)
+
     def test_drain_and_resume_across_heartbeat(self):
         workers_url = f"{self.base_url}/api/admin/workers"
         response = requests.post(workers_url, json={"name": "Scheduling GPU"}, timeout=10)
