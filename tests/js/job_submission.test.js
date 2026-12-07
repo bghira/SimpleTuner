@@ -368,7 +368,8 @@ describe('cloudSubmissionMethods', () => {
         });
 
         test('includes optional fields when present', () => {
-            context.webhookUrl = 'https://example.com/webhook';
+            context.webhookUrl = 'unsaved draft';
+            context.savedWebhookUrl = 'https://example.com/webhook';
             context.preSubmitModal.snapshotName = 'v1.0';
             context.preSubmitModal.snapshotMessage = 'First release';
             context.preSubmitModal.trackerRunName = 'experiment-1';

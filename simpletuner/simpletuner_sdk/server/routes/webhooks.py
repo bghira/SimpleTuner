@@ -24,6 +24,7 @@ from ..services.cloud import CloudJobStatus
 from ..services.cloud.auth.middleware import get_current_user
 from ..services.cloud.auth.models import User
 from ..services.cloud.cache import TTLCache
+from ..services.cloud.replicate_client import ReplicateCogClient
 from ..services.cloud.secrets import get_secrets_manager
 from .cloud._shared import ReplicateWebhookPayload, check_ip_allowlist, emit_cloud_event, get_client_ip, get_job_store
 
@@ -115,6 +116,74 @@ def _verify_webhook_signature(
 
     logger.warning("Webhook signature verification failed")
     return False
+
+
+@router.post("/replicate/probe")
+async def probe_replicate_webhook():
+    """Allow reachability checks without delivering a job event."""
+    return {"service": "simpletuner", "status": "reachable"}
+
+
+@router.post("/replicate/prediction")
+async def replicate_prediction(request: Request):
+    """Receive a signed platform notification for a tracked Replicate prediction."""
+    store = get_job_store()
+    config = await store.get_provider_config("replicate")
+    if allowed := config.get("webhook_allowed_ips"):
+        if not check_ip_allowlist(get_client_ip(request), allowed):
+            raise HTTPException(403, "IP address not in allowlist")
+
+    headers = [request.headers.get(key) for key in ("webhook-id", "webhook-timestamp", "webhook-signature")]
+    if not all(headers):
+        raise HTTPException(401, "A signed Replicate prediction is required")
+    secret = await _get_webhook_signing_secret()
+    if not secret:
+        raise HTTPException(503, "Replicate signing key unavailable")
+    body = await request.body()
+    if not _verify_webhook_signature(body, *headers, secret):
+        raise HTTPException(401, "Invalid webhook signature")
+
+    try:
+        event = json.loads(body)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(400, "Invalid prediction") from exc
+    if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
+        raise HTTPException(400, "Expected a prediction ID")
+    if event.get("status") not in ("starting", "processing", "succeeded", "failed", "canceled"):
+        raise HTTPException(400, "Invalid prediction status")
+    prediction_id = event["id"]
+    job = await store.get_job(prediction_id)
+    if not job or job.provider != "replicate":
+        job = await store.find_job_by_external_id(prediction_id, provider="replicate")
+    if not job:
+        # Delivery can race with recording the prediction ID after submission.
+        raise HTTPException(503, "Prediction has not been registered")
+
+    state = CloudJobStatus.from_external(event["status"]).value
+    if (
+        job.status in CloudJobStatus.terminal_values()
+        or job.status == state
+        or (job.status == "running" and state == "queued")
+    ):
+        return {"status": "received"}
+    updates = {"status": state}
+    if state in CloudJobStatus.terminal_values():
+        updates["completed_at"] = event.get("completed_at") or datetime.now(timezone.utc).isoformat()
+        if output_url := ReplicateCogClient.prediction_output_url(event):
+            updates["output_url"] = output_url
+    if state == "failed" and event.get("error"):
+        updates["error_message"] = str(event["error"])
+    if not await store.update_job(job.job_id, updates, expected_status=job.status):
+        raise HTTPException(503, "Prediction status changed during delivery")
+
+    from ..services.sse_manager import get_sse_manager
+
+    # Prediction inputs can contain credentials. Publish only the job update.
+    await get_sse_manager().broadcast(
+        {"type": "cloud_job_update", "job_id": job.job_id, "external_job_id": prediction_id, "status": state},
+        event_type="cloud_job_update",
+    )
+    return {"status": "received"}
 
 
 @router.post("/replicate")

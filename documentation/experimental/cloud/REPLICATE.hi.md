@@ -158,7 +158,9 @@ Allow TCP from 34.82.0.0/16, 35.185.0.0/16 to your webhook port
 
 ## Production Deployment
 
-Webhook endpoint: **`POST /api/webhooks/replicate`**
+**Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलकर ऑर्केस्ट्रेटर कनेक्ट करें या पहले से जुड़े टनल का उपयोग करें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** चुनें। यदि होस्टनाम Cloudflare Access से सुरक्षित है, तो `/api/webhooks/replicate/prediction` और `/api/webhooks/replicate/probe` पर मशीन अनुरोधों को अनुमति दें। ऑर्केस्ट्रेटर अपडेट पर Replicate का हस्ताक्षर सत्यापित करता है। प्रोब केवल कनेक्टिविटी जाँचता है।
+
+Webhook endpoint: **`POST /api/webhooks/replicate/prediction`**
 
 Cloud tab में अपना public URL (path के बिना) सेट करें। SimpleTuner webhook path अपने आप जोड़ देता है।
 
@@ -278,7 +280,7 @@ services:
 **Webhook events नहीं मिल रहे**
 - सुनिश्चित करें कि tunnel चल रहा है और accessible है
 - webhook URL में `https://` शामिल हो
-- मैन्युअल टेस्ट: `curl -X POST https://your-url/api/webhooks/replicate -d '{}'`
+- मैन्युअल टेस्ट: `curl -X POST https://your-url/api/webhooks/replicate/probe -d '{}'`
 
 **Proxy के जरिए कनेक्शन issues**
 ```bash
@@ -299,7 +301,7 @@ env | grep -i proxy
 | `PUT /api/cloud/providers/replicate/token` | API token save करें |
 | `DELETE /api/cloud/providers/replicate/token` | API token हटाएँ |
 | `POST /api/cloud/jobs/submit` | Training job submit करें |
-| `POST /api/webhooks/replicate` | Webhook receiver |
+| `POST /api/webhooks/replicate/prediction` | Webhook receiver |
 
 ## Links
 

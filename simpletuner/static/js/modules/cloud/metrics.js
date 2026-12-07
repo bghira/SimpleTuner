@@ -57,9 +57,18 @@ window.cloudMetricsMethods = {
         }
     },
 
-    async saveWebhookConfig() {
+    replicateCallbackUrl(origin) {
+        const base = origin.replace(/\/$/, '');
+        const url = new URL(base);
+        if (!url.search && !url.hash && ['/', '/api/cloud/webhook/replicate', '/api/webhooks/replicate', '/api/webhooks/replicate/prediction'].includes(url.pathname)) {
+            return url.origin + '/api/webhooks/replicate/prediction';
+        }
+        return base;
+    },
+
+    async saveWebhookConfig(url = this.webhookUrl) {
         this.configSaving = true;
-        const webhookUrl = typeof this.webhookUrl === 'string' ? this.webhookUrl.trim() : '';
+        const webhookUrl = typeof url === 'string' ? url.trim() : '';
         try {
             const response = await fetch('/api/cloud/providers/replicate/config', {
                 method: 'PUT',
@@ -77,6 +86,7 @@ window.cloudMetricsMethods = {
             }
 
             const savedUrl = (data.config && data.config.webhook_url) || data.webhook_url || webhookUrl || '';
+            this.webhookTestResult = null;
             this.savedWebhookUrl = savedUrl;
             this.webhookUrl = savedUrl;
             if (this.publishingStatus) {
@@ -100,90 +110,23 @@ window.cloudMetricsMethods = {
         }
     },
 
-    async testWebhook() {
-        if (!this.webhookUrl) return;
-
-        this.webhookTesting = true;
-        this.webhookTestMode = 'internal';
-        this.webhookTestResult = null;
-
-        try {
-            // Build the full webhook endpoint URL
-            const fullUrl = this.webhookUrl.replace(/\/$/, '') + '/api/cloud/webhook/replicate';
-
-            const response = await fetch('/api/cloud/webhook/test', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    webhook_url: fullUrl,
-                    provider: this.activeProvider || 'replicate',
-                    method: 'direct',  // Force internal/direct test
-                }),
-            });
-
-            if (response.ok) {
-                this.webhookTestResult = await response.json();
-            } else {
-                const data = await response.json();
-                this.webhookTestResult = {
-                    success: false,
-                    error: data.detail || 'Test request failed',
-                };
-            }
-        } catch (error) {
-            this.webhookTestResult = {
-                success: false,
-                error: 'Network error: ' + error.message,
-            };
-        } finally {
-            this.webhookTesting = false;
-        }
+    async requestWebhookCheck(external = false) {
+        const endpoint = external ? 'test-webhook-external' : 'test-webhook';
+        const response = await fetch('/api/cloud/providers/replicate/' + endpoint, { method: 'POST' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Webhook check failed');
+        return result;
     },
 
-    async testWebhookExternal() {
-        if (!this.webhookUrl) return;
-
-        // Check if API key is configured before attempting external test
-        if (!this.apiKeyState.valid) {
-            this.webhookTestResult = {
-                success: false,
-                error: 'API key required for external test. Configure your Replicate API key first.',
-            };
-            return;
-        }
-
+    async testWebhook(external = false) {
+        if (!this.savedWebhookUrl || this.webhookTesting || this.configSaving) return;
         this.webhookTesting = true;
-        this.webhookTestMode = 'external';
+        this.webhookTestMode = external ? 'external' : 'internal';
         this.webhookTestResult = null;
-
         try {
-            // Build the full webhook endpoint URL
-            const fullUrl = this.webhookUrl.replace(/\/$/, '') + '/api/cloud/webhook/replicate';
-
-            const response = await fetch('/api/cloud/webhook/test', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    webhook_url: fullUrl,
-                    provider: this.activeProvider || 'replicate',
-                    method: 'replicate_cog',  // Force external test via Replicate infrastructure
-                }),
-            });
-
-            if (response.ok) {
-                this.webhookTestResult = await response.json();
-            } else {
-                const data = await response.json();
-                this.webhookTestResult = {
-                    success: false,
-                    error: data.detail || 'External test request failed',
-                };
-            }
+            this.webhookTestResult = await this.requestWebhookCheck(external);
         } catch (error) {
-            this.webhookTestResult = {
-                success: false,
-                error: 'Network error: ' + error.message,
-            };
+            this.webhookTestResult = { success: false, error: error.message };
         } finally {
             this.webhookTesting = false;
         }

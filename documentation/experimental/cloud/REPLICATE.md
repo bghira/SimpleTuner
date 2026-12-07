@@ -158,7 +158,9 @@ Allow TCP from 34.82.0.0/16, 35.185.0.0/16 to your webhook port
 
 ## Production Deployment
 
-Webhook endpoint: **`POST /api/webhooks/replicate`**
+In **Cloud → Configuration → Webhook**, select **Cloudflare Tunnel** to connect the orchestrator or reuse its connected hostname. Select **Use tunnel for Replicate** to save the public origin. If Cloudflare Access protects the hostname, allow machine requests to `/api/webhooks/replicate/prediction` and `/api/webhooks/replicate/probe`. The orchestrator verifies Replicate’s signature on prediction updates. The probe only tests reachability.
+
+Webhook endpoint: **`POST /api/webhooks/replicate/prediction`**
 
 Set your public URL (without path) in the Cloud tab. SimpleTuner appends the webhook path automatically.
 
@@ -278,7 +280,7 @@ services:
 **Webhook not receiving events**
 - Verify tunnel is running and accessible
 - Check webhook URL includes `https://`
-- Test manually: `curl -X POST https://your-url/api/webhooks/replicate -d '{}'`
+- Test manually: `curl -X POST https://your-url/api/webhooks/replicate/probe -d '{}'`
 
 **Connection issues through proxy**
 ```bash
@@ -299,7 +301,7 @@ env | grep -i proxy
 | `PUT /api/cloud/providers/replicate/token` | Save API token |
 | `DELETE /api/cloud/providers/replicate/token` | Delete API token |
 | `POST /api/cloud/jobs/submit` | Submit training job |
-| `POST /api/webhooks/replicate` | Webhook receiver |
+| `POST /api/webhooks/replicate/prediction` | Webhook receiver |
 
 ## Links
 

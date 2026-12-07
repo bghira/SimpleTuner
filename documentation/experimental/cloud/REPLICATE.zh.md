@@ -158,7 +158,9 @@ Replicate 运行在 Google Cloud 上。若需要严格的防火墙规则：
 
 ## 生产部署
 
-Webhook 端点：**`POST /api/webhooks/replicate`**
+在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接编排器或复用已连接的隧道。选择 **Use tunnel for Replicate** 保存公网地址。如果该域名受 Cloudflare Access 保护，请允许机器访问 `/api/webhooks/replicate/prediction` 和 `/api/webhooks/replicate/probe`。编排器会验证预测状态更新的 Replicate 签名。探测端点仅用于检查连通性。
+
+Webhook 端点：**`POST /api/webhooks/replicate/prediction`**
 
 在 Cloud 选项卡中设置你的公网 URL（不含路径）。SimpleTuner 会自动追加 webhook 路径。
 
@@ -278,7 +280,7 @@ services:
 **Webhook 未收到事件**
 - 确认隧道运行且可访问
 - 检查 webhook URL 是否包含 `https://`
-- 手动测试：`curl -X POST https://your-url/api/webhooks/replicate -d '{}'`
+- 手动测试：`curl -X POST https://your-url/api/webhooks/replicate/probe -d '{}'`
 
 **通过代理连接异常**
 ```bash
@@ -299,7 +301,7 @@ env | grep -i proxy
 | `PUT /api/cloud/providers/replicate/token` | 保存 API token |
 | `DELETE /api/cloud/providers/replicate/token` | 删除 API token |
 | `POST /api/cloud/jobs/submit` | 提交训练任务 |
-| `POST /api/webhooks/replicate` | Webhook 接收端 |
+| `POST /api/webhooks/replicate/prediction` | Webhook 接收端 |
 
 ## 链接
 

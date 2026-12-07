@@ -29,6 +29,7 @@ class RemoteAccessGate:
                     and (
                         path
                         in {
+                            "/api/webhooks/replicate/prediction",
                             "/api/workers/register",
                             "/api/workers/heartbeat",
                             "/api/workers/latency-result",
@@ -57,7 +58,10 @@ class RemoteAccessGate:
                         "/api/auth/external/oidc/callback-redirect",
                     }
                 )
-                or (method == "POST" and path in {"/api/auth/login", "/api/auth/external/ldap/login"})
+                or (
+                    method == "POST"
+                    and path in {"/api/auth/login", "/api/auth/external/ldap/login", "/api/webhooks/replicate/probe"}
+                )
             ):
                 return await self.app(scope, receive, send)
             request = Request(scope, receive)

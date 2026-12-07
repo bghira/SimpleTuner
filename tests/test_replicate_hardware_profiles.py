@@ -120,6 +120,14 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("lycoris_config", prediction_input)
         self.assertNotIn("lycoris_json", prediction_input)
 
+        await client.run_job(config=config, dataloader=[], webhook_url="https://train.example.net/")
+        self.assertEqual(http_client.payload["webhook"], "https://train.example.net/api/webhooks/replicate/prediction")
+        self.assertEqual(http_client.payload["webhook_events_filter"], ["start", "completed"])
+        self.assertNotIn("webhook_config", http_client.payload["input"])
+        await client.run_job(config=config, dataloader=[], webhook_url="https://example.net/custom")
+        self.assertNotIn("webhook", http_client.payload)
+        self.assertEqual(json.loads(http_client.payload["input"]["webhook_config"])[0]["url"], "https://example.net/custom")
+
 
 if __name__ == "__main__":
     unittest.main()

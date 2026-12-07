@@ -9405,6 +9405,92 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_use_managed_tunnel_from_replicate_sidebar(self):
+        self.with_sample_environment()
+
+        config_api = f"{self.base_url}/api/cloud/providers/replicate/config"
+        previous = requests.get(config_api, timeout=5).json()["config"].get("webhook_url", "")
+        self.addCleanup(lambda: requests.put(config_api, json={"webhook_url": previous or ""}, timeout=5).raise_for_status())
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            self._trainer_page(driver).navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch;
+                window.tunnel = {enabled: false, installed: true, phase: 'disabled', hostname: 'train.example.net'};
+                window.fetch = (url, options = {}) => {
+                    if (url === '/api/system/remote-access') {
+                        if (options.method === 'PUT') {
+                            window.tunnel = {...window.tunnel, enabled: true, phase: 'connecting'};
+                        }
+                        return Promise.resolve(Response.json(window.tunnel));
+                    }
+                    if (url === '/api/cloud/providers/replicate/config' && options.method === 'PUT') {
+                        window.savedTunnel = JSON.parse(options.body);
+                        return original(url, options);
+                    }
+                    if (url === '/api/cloud/providers/replicate/test-webhook') {
+                        return Promise.resolve(Response.json({success: true, latency_ms: 7}));
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']"))).click()
+            self._show_configured_cloud_dashboard(driver)
+            driver.execute_script("Alpine.store('cloudAuth').authStatus.inUse = true")
+
+            def click(button):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+
+            click(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']"))))
+            click(
+                wait.until(
+                    EC.element_to_be_clickable(
+                        (By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
+                    )
+                )
+            )
+            launch = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']")))
+            click(launch)
+            dialog = wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))
+            connect = dialog.find_element(By.XPATH, ".//button[normalize-space()='Connect tunnel']")
+            click(connect)
+            wait.until(lambda _: "connecting" in dialog.text.lower())
+            use = dialog.find_element(By.XPATH, ".//button[normalize-space()='Use tunnel for Replicate']")
+            self.assertFalse(use.is_displayed())
+            self.assertIsNone(driver.execute_script("return window.savedTunnel"))
+            driver.execute_script("Object.assign(window.tunnel, {phase:'connected', url:'https://train.example.net'})")
+            wait.until(lambda _: use.is_displayed())
+            click(use)
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertEqual(
+                driver.execute_script("return window.savedTunnel"), {"webhook_url": "https://train.example.net"}
+            )
+            self.assertEqual(
+                driver.find_element(By.ID, "cloud-webhook-url").get_property("value"), "https://train.example.net"
+            )
+            saved = requests.get(f"{self.base_url}/api/cloud/providers/replicate/config", timeout=5).json()
+            self.assertEqual(saved["config"]["webhook_url"], "https://train.example.net")
+            click(
+                launch.find_element(
+                    By.XPATH, "./ancestor::div[contains(@class,'cloud-card-body')]//button[normalize-space()='Internal']"
+                )
+            )
+            wait.until(lambda _: "Internal check passed" in driver.find_element(By.CLASS_NAME, "settings-panel-body").text)
+            self.assertIn(
+                "https://train.example.net/api/webhooks/replicate/prediction",
+                launch.find_element(By.XPATH, "./ancestor::div[contains(@class,'cloud-card-body')]").text,
+            )
+            click(launch)
+            wait.until(EC.visibility_of(use))
+            self.assertFalse(connect.is_displayed())
+
+        self.for_each_browser("replicate_managed_tunnel", scenario)
+
     def test_webhook_hint_input_stays_visible_while_typing_unsaved_draft(self) -> None:
         self.with_sample_environment()
         secrets_path = self.home_path / ".simpletuner" / "secrets.json"
