@@ -174,14 +174,14 @@ OPTIONS:
 The orchestrator monitors worker health:
 
 - **Heartbeat interval:** 30 seconds (worker → orchestrator)
-- **Timeout threshold:** 120 seconds without heartbeat → mark offline
+- **Timeout threshold:** 120 seconds without a heartbeat under normal conditions, or 20 minutes for a persistent worker running a job
 - **Health check loop:** Runs every 60 seconds on orchestrator
 
 ### Handling Failures
 
 **Worker goes offline during a job:**
 
-After an orchestrator suspend, workers have one heartbeat timeout to reconnect. If a single worker goes offline, its job can be requeued once by default. A returning worker still running that job can reclaim it while it is pending and still assigned to that worker. If a member of a managed multi-node group goes offline during training, the job fails and the remaining workers receive cancellation requests.
+The reconnect window starts from the last heartbeat, or from when the orchestrator wakes up or restarts if that is later. The job stays assigned during the window. An explicit training failure is still handled immediately. If a single worker goes offline, its job can be requeued once by default. A returning worker still running that job can reclaim it while it is pending and still assigned to that worker. If a member of a managed multi-node group goes offline during training, the job fails and the remaining workers receive cancellation requests.
 
 **Orchestrator restarts:**
 
@@ -438,7 +438,7 @@ See [Audit Guide](AUDIT.md) for log access.
 
 ### Worker Goes Offline Unexpectedly
 
-**Heartbeat timeout (120s)**
+**Missed heartbeats**
 - Check network stability between worker and orchestrator
 - Look for resource exhaustion (CPU/memory) on worker
 

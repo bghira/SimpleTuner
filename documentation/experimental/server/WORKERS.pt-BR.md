@@ -174,14 +174,14 @@ OPTIONS:
 O orquestrador monitora a saude dos workers:
 
 - **Intervalo de heartbeat:** 30 segundos (worker → orquestrador)
-- **Limite de timeout:** 120 segundos sem heartbeat → marcar offline
+- **Limite de timeout:** 120 segundos sem heartbeat em condições normais ou 20 minutos para um worker persistente executando um job
 - **Loop de health check:** Roda a cada 60 segundos no orquestrador
 
 ### Tratamento de falhas
 
 **Worker fica offline durante um job:**
 
-Após uma suspensão do orquestrador, os workers têm um prazo de heartbeat para reconectar. Se um worker individual ficar offline, seu job pode voltar à fila uma vez por padrão. Ao retornar, ele pode reassumir o job que ainda executa se estiver pendente e continuar atribuído a ele. Se um membro de um grupo multinó ficar offline durante o treinamento, o job falha e os demais workers recebem pedidos de cancelamento.
+O prazo para reconectar começa no último heartbeat ou, se ocorrer depois, quando o orquestrador sai da suspensão ou reinicia. O job continua atribuído durante esse prazo. Uma falha de treinamento reportada é tratada imediatamente. Se um worker individual ficar offline, seu job pode voltar à fila uma vez por padrão. Ao retornar, ele pode reassumir o job que ainda executa se estiver pendente e continuar atribuído a ele. Se um membro de um grupo multinó ficar offline durante o treinamento, o job falha e os demais workers recebem pedidos de cancelamento.
 
 **Orquestrador reinicia:**
 
@@ -438,7 +438,7 @@ Veja [Audit Guide](AUDIT.md) para acesso aos logs.
 
 ### Worker fica offline inesperadamente
 
-**Timeout de heartbeat (120s)**
+**Heartbeats não recebidos**
 - Verifique estabilidade de rede entre worker e orquestrador
 - Procure exaustao de recursos (CPU/memoria) no worker
 

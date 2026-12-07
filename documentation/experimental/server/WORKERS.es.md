@@ -174,14 +174,14 @@ OPTIONS:
 El orquestador monitorea la salud de los workers:
 
 - **Intervalo de heartbeat:** 30 segundos (worker → orquestador)
-- **Umbral de timeout:** 120 segundos sin heartbeat → marcar offline
+- **Umbral de timeout:** 120 segundos sin heartbeat normalmente, o 20 minutos si un worker persistente está ejecutando un trabajo
 - **Loop de health check:** Corre cada 60 segundos en el orquestador
 
 ### Manejo de fallos
 
 **Worker se va offline durante un trabajo:**
 
-Tras una suspensión del orquestador, los workers disponen de un plazo de heartbeat para reconectarse. Si se desconecta un worker individual, su trabajo puede volver a la cola una vez por defecto. Al regresar, puede recuperar un trabajo que siga ejecutando si continúa pendiente y asignado a él. Si se desconecta un miembro de un grupo multinodo durante el entrenamiento, el trabajo falla y se solicita la cancelación en los demás workers.
+El plazo para reconectarse comienza con el último heartbeat o, si es posterior, cuando el orquestador sale de la suspensión o se reinicia. El trabajo sigue asignado durante ese plazo. Si se notifica un fallo de entrenamiento, se procesa de inmediato. Si se desconecta un worker individual, su trabajo puede volver a la cola una vez por defecto. Al regresar, puede recuperar un trabajo que siga ejecutando si continúa pendiente y asignado a él. Si se desconecta un miembro de un grupo multinodo durante el entrenamiento, el trabajo falla y se solicita la cancelación en los demás workers.
 
 **Reinicio del orquestador:**
 
@@ -438,7 +438,7 @@ Consulta [Audit Guide](AUDIT.md) para acceso a logs.
 
 ### Worker se va offline inesperadamente
 
-**Timeout de heartbeat (120s)**
+**Heartbeats no recibidos**
 - Revisa estabilidad de red entre worker y orquestador
 - Busca agotamiento de recursos (CPU/memoria) en el worker
 

@@ -295,6 +295,45 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
 
         self.mock_worker_repository.update_worker.assert_not_called()
 
+    async def test_active_worker_does_not_cancel_group_during_tunnel_recovery(self) -> None:
+        now = datetime.now(timezone.utc)
+        worker = self._create_worker(status=WorkerStatus.BUSY, current_job_id="job-1", last_heartbeat=now)
+        job = self._create_job(status="running", metadata={"worker_ids": ["worker-1", "worker-2"], "group_check": True})
+        self.mock_job_store.get_job.return_value = job
+        self.mock_job_store.finish_group_member.return_value = True
+        manager = self.worker_manager
+        with patch("simpletuner.simpletuner_sdk.server.routes.workers.push_to_worker", new_callable=AsyncMock) as push:
+            await manager._check_worker(worker, now + timedelta(minutes=17))
+            self.mock_worker_repository.update_worker.assert_not_awaited()
+            self.mock_job_store.finish_group_member.assert_not_awaited()
+            push.assert_not_awaited()
+
+            await manager._check_worker(worker, now + timedelta(minutes=20))
+            self.mock_worker_repository.update_worker.assert_awaited_once_with(
+                worker.worker_id, {"status": WorkerStatus.OFFLINE}
+            )
+            self.mock_job_store.finish_group_member.assert_awaited_once_with(
+                job.job_id, worker.worker_id, "failed", f"Worker {worker.name} went offline during training", None
+            )
+            self.assertEqual(
+                [call.args for call in push.await_args_list],
+                [(worker_id, {"type": "job_cancel", "job_id": job.job_id}) for worker_id in job.metadata["worker_ids"]],
+            )
+
+    async def test_ephemeral_job_worker_keeps_normal_heartbeat_timeout(self) -> None:
+        now = datetime.now(timezone.utc)
+        worker = self._create_worker(
+            status=WorkerStatus.BUSY,
+            worker_type=WorkerType.EPHEMERAL,
+            current_job_id="job-1",
+            last_heartbeat=now - timedelta(seconds=121),
+        )
+        self.mock_job_store.get_job.return_value = None
+        await self.worker_manager._check_worker(worker, now)
+        self.mock_worker_repository.update_worker.assert_awaited_once_with(
+            worker.worker_id, {"status": WorkerStatus.OFFLINE}
+        )
+
     async def test_check_worker_ephemeral_cleanup(self) -> None:
         """Test cleanup of offline ephemeral worker."""
         now = datetime.now(timezone.utc)
@@ -874,6 +913,32 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             offline.assert_not_awaited()
             await manager._check_all_workers()
             offline.assert_awaited_once_with(second)
+
+    async def test_active_workers_get_reconnect_window_from_wake(self) -> None:
+        before = datetime.now(timezone.utc)
+        wake = before + timedelta(hours=8)
+        recovered = self._create_worker(status=WorkerStatus.BUSY, current_job_id="job-1", last_heartbeat=before)
+        missing = self._create_worker(
+            worker_id="worker-2", status=WorkerStatus.BUSY, current_job_id="job-1", last_heartbeat=before
+        )
+        self.mock_worker_repository.list_workers.return_value = [recovered, missing]
+        manager = self.worker_manager
+        with (
+            patch("simpletuner.simpletuner_sdk.server.services.worker_manager.datetime") as clock,
+            patch.object(manager, "_handle_worker_offline", new_callable=AsyncMock) as offline,
+        ):
+            clock.now.return_value = before
+            await manager._check_all_workers()
+            for minute in range(20):
+                clock.now.return_value = wake + timedelta(minutes=minute)
+                if minute == 17:
+                    recovered.last_heartbeat = clock.now.return_value
+                await manager._check_all_workers()
+            offline.assert_not_awaited()
+
+            clock.now.return_value = wake + timedelta(minutes=20)
+            await manager._check_all_workers()
+            offline.assert_awaited_once_with(missing)
 
     async def test_health_check_loop_stop_event(self) -> None:
         """Test health check loop respects stop event."""
