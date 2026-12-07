@@ -90,6 +90,14 @@ class JobRepository(BaseSQLiteStore):
             )
 
             cursor.execute(
+                """CREATE TABLE IF NOT EXISTS trainer_rank_observations (
+                    job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,
+                    worker_id TEXT NOT NULL, rank INTEGER NOT NULL, observation TEXT NOT NULL,
+                    PRIMARY KEY (job_id, worker_id, rank)
+                )"""
+            )
+
+            cursor.execute(
                 """
                 CREATE TABLE IF NOT EXISTS worker_job_retries (
                     principal TEXT NOT NULL,
@@ -396,6 +404,30 @@ class JobRepository(BaseSQLiteStore):
 
         (result,) = await self.execute_in_transaction([create])
         return result
+
+    def record_rank_observation(self, job_id: str, worker_id: str, observation: dict) -> None:
+        """Only the assigned reporter can record a rank. A delayed startup cannot erase a resume result."""
+        with self.transaction() as conn:
+            conn.execute(
+                """INSERT INTO trainer_rank_observations (job_id, worker_id, rank, observation)
+                   SELECT job_id, :worker, :rank, :report FROM jobs WHERE job_id = :job AND (
+                     (:worker = '' AND provider = 'local') OR (:worker != '' AND (
+                       json_extract(metadata, '$.worker_id') = :worker OR
+                       :worker IN (SELECT value FROM json_each(jobs.metadata, '$.worker_ids')))))
+                   ON CONFLICT(job_id, worker_id, rank) DO UPDATE SET observation = excluded.observation
+                   WHERE json_extract(excluded.observation, '$.resume') != 'pending'
+                      OR json_extract(trainer_rank_observations.observation, '$.resume') = 'pending'""",
+                {"job": job_id, "worker": worker_id, "rank": observation["rank"], "report": json.dumps(observation)},
+            )
+
+    def rank_observations(self, job_id: str) -> list[dict]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                """SELECT worker_id, observation FROM trainer_rank_observations WHERE job_id = ?
+                   ORDER BY rank, worker_id""",
+                (job_id,),
+            )
+            return [{"worker_id": worker or None, **json.loads(data)} for worker, data in rows]
 
     async def record_worker_launch_input(self, job_id: str, worker_id: str, launch_input: dict) -> None:
         """Accept the first launch report from each currently assigned rank."""

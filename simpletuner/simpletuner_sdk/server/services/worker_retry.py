@@ -93,7 +93,9 @@ async def retry_worker_job(
     child_id = f"wjob-{uuid4().hex}"
     now = datetime.now(timezone.utc).isoformat()
     metadata = {
-        key: original[key] for key in ("config", "target", "dataloader", "allow_mixed_gpu_models") if key in original
+        key: original[key]
+        for key in ("config", "target", "dataloader", "allow_mixed_gpu_models", "saved_config_revision")
+        if key in original
     }
     metadata.update(
         parent_job_id=job_id,

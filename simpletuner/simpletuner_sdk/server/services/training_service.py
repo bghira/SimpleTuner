@@ -24,7 +24,7 @@ from simpletuner.helpers.training.trainer import run_trainer_job
 from simpletuner.simpletuner_sdk import process_keeper
 from simpletuner.simpletuner_sdk.api_state import APIState
 from simpletuner.simpletuner_sdk.server.dependencies.common import _load_active_config_cached
-from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore, LocalGPUSelection
+from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore, LocalGPUSelection, config_revision
 from simpletuner.simpletuner_sdk.server.services.configs_service import ConfigsService
 from simpletuner.simpletuner_sdk.server.services.field_registry.types import FieldType, ValidationRuleType
 from simpletuner.simpletuner_sdk.server.services.field_registry_wrapper import lazy_field_registry
@@ -222,6 +222,7 @@ class TrainingConfigBundle:
     complete_config: Dict[str, Any]
     config_dict: Dict[str, Any]
     save_config: Dict[str, Any]
+    saved_config_revision: str | None = None
     merge_environment_defaults: bool = False
     saved_worker_ids: list[str] = field(default_factory=list)
     default_worker_ids: list[str] | None = None
@@ -536,11 +537,13 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
         raise ValueError("The active environment changed. Reload before saving or launching.")
 
     metadata = None
+    saved_revision = None
     existing_config_cli: Dict[str, Any] = {}
     if active_config:
         try:
             existing_config_data, metadata = store.load_config(active_config)
             if isinstance(existing_config_data, dict):
+                saved_revision = config_revision(existing_config_data)
                 for key, value in existing_config_data.items():
                     cli_key = key if key.startswith("--") else f"--{key}"
                     existing_config_cli[cli_key] = value
@@ -894,6 +897,7 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
                 config_dict[key] = complete_config[key]
 
     return TrainingConfigBundle(
+        saved_config_revision=saved_revision,
         store=store,
         state_store=state_store,
         webui_defaults=webui_defaults,
@@ -1110,6 +1114,7 @@ def start_training_job(
     runtime_config: Dict[str, Any],
     env_name: Optional[str] = None,
     *,
+    saved_config_revision: str | None = None,
     no_wait: bool = False,
     any_gpu: bool = False,
     for_approval: bool = False,
@@ -1207,6 +1212,7 @@ def start_training_job(
             return _queue_training_job(
                 job_id=job_id,
                 runtime_config=runtime_config,
+                saved_config_revision=saved_config_revision,
                 env_name=env_name,
                 num_processes=num_processes,
                 preferred_gpus=preferred_gpus,
@@ -1225,6 +1231,7 @@ def start_training_job(
             )
         # Queue the job
         return _queue_training_job(
+            saved_config_revision=saved_config_revision,
             job_id=job_id,
             runtime_config=runtime_config,
             env_name=env_name,
@@ -1269,6 +1276,7 @@ def start_training_job(
             now = datetime.now(timezone.utc).isoformat()
             metadata = {
                 "runtime_config": runtime_config,
+                "saved_config_revision": saved_config_revision,
                 "output_directory": output_directory,
                 "env_name": env_name,
                 "any_gpu": any_gpu,
@@ -1404,7 +1412,7 @@ def start_training_job(
         job_config.pop(key, None)
 
     process_keeper.submit_job(
-        job_id, run_trainer_job, job_config, **({"credential_env": credential_env} if credential_env else {})
+        job_id, run_trainer_job, job_config, credential_env={**credential_env, "SIMPLETUNER_LOCAL_RUN_ID": job_id}
     )
 
     # Store PID in job metadata for orphan detection on restart
@@ -1454,6 +1462,7 @@ def _queue_training_job(
     user_id: Optional[int] = None,
     requires_approval: bool = False,
     approval_reason: Optional[str] = None,
+    saved_config_revision: str | None = None,
 ) -> TrainingJobResult:
     """Queue a training job when GPUs are not immediately available.
 
@@ -1513,6 +1522,7 @@ def _queue_training_job(
                 hardware_type=_detect_local_hardware(),
                 metadata={
                     "runtime_config": runtime_config,
+                    "saved_config_revision": saved_config_revision,
                     "output_directory": output_directory,
                     "env_name": env_name,
                     "any_gpu": any_gpu,

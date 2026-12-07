@@ -295,7 +295,13 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
             # The local launcher injects a loopback webhook into the form snapshot.
             config["webhook_config"] = bundle.save_config.get("webhook_config", [])
             result = await submit_selected_worker_job(
-                bundle.active_config, config, bundle.store, _user, ids, allow_mixed_gpu_models=bundle.allow_mixed_gpu_models
+                bundle.active_config,
+                config,
+                bundle.store,
+                _user,
+                ids,
+                allow_mixed_gpu_models=bundle.allow_mixed_gpu_models,
+                saved_config_revision=bundle.saved_config_revision,
             )
             if not result.success:
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
@@ -309,6 +315,7 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
         result = training_service.start_training_job(
             bundle.complete_config,
             env_name=bundle.active_config,
+            saved_config_revision=bundle.saved_config_revision,
             user_id=_user.id,
             org_id=_user.org_id,
         )

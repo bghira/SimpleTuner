@@ -80,7 +80,7 @@ class TestWebhookHTTPSending(unittest.TestCase):
                 if not release_request.wait(5):
                     raise AssertionError("The test did not release the first request")
                 raise requests.ConnectionError("Connection reset")
-            if len(reports) == 3:
+            if len(reports) == 4:
                 backlog_delivered.set()
             return MagicMock()
 
@@ -103,6 +103,8 @@ class TestWebhookHTTPSending(unittest.TestCase):
             try:
                 self.assertTrue(request_started.wait(3))
                 self.assertTrue(progress_returned.wait(1), "Worker HTTP blocked the training producer")
+                handler.report_worker_rank({"rank": 0, "resume": "pending"})
+                handler.report_worker_rank({"rank": 0, "resume": "fresh"})
                 for step in range(2, 20):
                     handler.send_raw({"type": "training.progress", "progress": {"current": step}})
                 handler.send_lifecycle_stage("validation", "Validation", "running")
@@ -116,10 +118,11 @@ class TestWebhookHTTPSending(unittest.TestCase):
             finally:
                 handler.close_worker_telemetry()
 
-        self.assertEqual(len(reports), 3)
+        self.assertEqual(len(reports), 4)
+        self.assertEqual(reports[1], {"rank_observation": {"rank": 0, "resume": "fresh"}})
         self.assertEqual(reports[0], {"progress": {"current": 1}})
-        self.assertEqual(reports[1]["validation"]["status"], "completed")
-        self.assertEqual(reports[2], {"progress": {"current": 20}})
+        self.assertEqual(reports[2]["validation"]["status"], "completed")
+        self.assertEqual(reports[3], {"progress": {"current": 20}})
 
     def test_worker_reports_only_training_progress_to_its_status_endpoint(self):
         env = {

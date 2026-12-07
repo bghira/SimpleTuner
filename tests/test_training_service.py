@@ -281,6 +281,7 @@ class TrainingServiceTests(unittest.TestCase):
             defaults=WebUIDefaults(accelerate_overrides={"mode": "hardware"}),
         )
 
+        self.assertEqual(bundle.saved_config_revision, training_service.config_revision({"--num_processes": 3}))
         value = bundle.complete_config.get("--num_processes")
         self.assertIsNotNone(value)
         self.assertEqual(int(value), 5)
@@ -333,7 +334,8 @@ class TrainingServiceTests(unittest.TestCase):
     def test_start_training_job_updates_api_state(self) -> None:
         captured = {}
 
-        def fake_submit(job_id, func, config):
+        def fake_submit(job_id, func, config, *, credential_env):
+            self.assertEqual(credential_env["SIMPLETUNER_LOCAL_RUN_ID"], job_id)
             captured["job_id"] = job_id
             captured["func"] = func
             captured["config"] = config
@@ -367,7 +369,7 @@ class TrainingServiceTests(unittest.TestCase):
     def test_start_training_job_keeps_accelerate_visible_devices(self) -> None:
         captured = {}
 
-        def fake_submit(job_id, func, config):
+        def fake_submit(job_id, func, config, *, credential_env):
             captured["job_id"] = job_id
             captured["config"] = config
 
@@ -404,7 +406,7 @@ class TrainingServiceTests(unittest.TestCase):
     def test_start_training_job_copies_prompt_library(self) -> None:
         captured = {}
 
-        def fake_submit(job_id, func, config):
+        def fake_submit(job_id, func, config, *, credential_env):
             captured["job_id"] = job_id
             captured["config"] = config
 
@@ -430,7 +432,7 @@ class TrainingServiceTests(unittest.TestCase):
     def test_start_training_job_resolves_example_prompt_library(self) -> None:
         captured = {}
 
-        def fake_submit(job_id, func, config):
+        def fake_submit(job_id, func, config, *, credential_env):
             captured["job_id"] = job_id
             captured["config"] = config
 

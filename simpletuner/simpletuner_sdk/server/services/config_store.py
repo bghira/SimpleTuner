@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -19,6 +20,13 @@ from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.simpletuner_sdk.server.services.cache_service import get_config_cache
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 from simpletuner.simpletuner_sdk.server.utils.paths import get_simpletuner_root
+
+
+def config_revision(saved: dict) -> str:
+    """Fingerprint the saved model settings before launch-specific overrides."""
+    settings = {key.removeprefix("--"): value for key, value in saved.items()}
+    return hashlib.sha256(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
 
 _CLI_ARGUMENT_PARSER = _get_cli_argument_parser()
 # Environment variables for configuration paths

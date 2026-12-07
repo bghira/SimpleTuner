@@ -31,7 +31,7 @@ class WorkerTelemetrySender:
         self._validation_thread: Thread | None = None
 
     def enqueue(self, report: dict) -> None:
-        kind = "validation" if "validation" in report else "progress"
+        kind = next((key for key in ("rank_observation", "validation") if key in report), "progress")
         with self._condition:
             if self._closed:
                 return

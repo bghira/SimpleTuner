@@ -23,6 +23,7 @@ from ..cloud.storage.base import BaseSQLiteStore
 from .context_window import claude_result_context, native_context_override, remember_claude_context
 from .interact_config import InspectConfig, PreviewConfig
 from .interact_progress import NativeChat, ProgressKind, supports_live_progress
+from .run_summary import RunSummaryAction
 from .runner import executable_search_path, provider_environment
 from .templates import AgentConfig, build_invocation, install_info
 
@@ -54,6 +55,7 @@ The browser reports parameter_search_result on the next turn: selected, multiple
 none, unavailable or interrupted. To switch, use {"type":"switch_environment","environment":"exact selector name"}.
 List saved names via GET /api/configs/ if needed. Only the browser handles unsaved edits and activation.
 Wait for switch_result to confirm what happened. Ask if the target is ambiguous.
+For live training use {"type":"run_summary"}; supply "job_id" for a specific run. Use only reported rank and resume evidence.
 With environment context, use {"type":"inspect_config","fields":["learning_rate"]} for saved values and sources,
 or {"type":"preview_config","changes":{"learning_rate":0.0001}} for a read-only diff. Use up to eight numeric,
 checkbox or enumerated fields. Without context ask the user to enable it. When a lookup_result is supplied, answer
@@ -434,7 +436,9 @@ class RequestForm(BaseModel):
         return self
 
 
-CHAT_ACTION = TypeAdapter(ParameterSearch | SwitchEnvironment | RequestForm | InspectConfig | PreviewConfig)
+CHAT_ACTION = TypeAdapter(
+    ParameterSearch | SwitchEnvironment | RequestForm | InspectConfig | PreviewConfig | RunSummaryAction
+)
 
 
 def issue_form(action: dict, environment: str | None, dataset_scopes: dict[str, str]) -> tuple[dict, dict | None]:

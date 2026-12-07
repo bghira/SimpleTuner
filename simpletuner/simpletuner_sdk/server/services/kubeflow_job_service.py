@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from ..models.worker import WorkerType
 from .cloud.base import CloudJobStatus, JobType, UnifiedJob
+from .config_store import config_revision
 from .kubeflow import (
     KUBEFLOW_PROVIDER,
     LOCAL_UPLOAD_BUCKET,
@@ -99,6 +100,7 @@ class KubeflowJobService:
             output_url=f"/api/cloud/storage/{LOCAL_UPLOAD_BUCKET}/{job_id}",
             metadata={
                 "config": job_config,
+                "saved_config_revision": config_revision(config),
                 "target": KUBEFLOW_PROVIDER,
                 "worker_id": worker_id,
                 "provisioner": KUBEFLOW_PROVIDER,

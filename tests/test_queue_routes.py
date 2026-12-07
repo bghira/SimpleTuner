@@ -10,6 +10,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from simpletuner.simpletuner_sdk.server.services.config_store import config_revision
 from tests.unittest_support import AsyncAPITestCase
 
 
@@ -310,7 +311,13 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
             req.preview_workers = False
             await submit_local_job(req, user)
             submit.assert_awaited_once_with(
-                "env", config, stores.return_value, user, ["b", "a"], allow_mixed_gpu_models=False
+                "env",
+                config,
+                stores.return_value,
+                user,
+                ["b", "a"],
+                allow_mixed_gpu_models=False,
+                saved_config_revision=config_revision(config),
             )
             self.assertEqual(metadata.default_worker_ids, ["a"])
 
@@ -443,7 +450,9 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
             result = await submit_local_job(request, user=None)
             submit_remote.assert_not_awaited()
             await submit_local_job(LocalJobSubmitRequest(config_name="test-config", target="worker"), user=None)
-            submit_remote.assert_awaited_once_with("test-config", mock_config, None, dataloader=None)
+            submit_remote.assert_awaited_once_with(
+                "test-config", mock_config, None, dataloader=None, saved_config_revision=config_revision(mock_config)
+            )
 
         # Should fall through to local execution
         self.assertTrue(result.success)

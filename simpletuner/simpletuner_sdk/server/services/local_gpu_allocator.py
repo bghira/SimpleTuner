@@ -640,7 +640,7 @@ class LocalGPUAllocator:
             job.job_id,
             training_service.run_trainer_job,
             runtime_config,
-            **({"credential_env": credentials} if credentials else {}),
+            credential_env={**credentials, "SIMPLETUNER_LOCAL_RUN_ID": job.job_id},
         )
 
         # Store PID in job metadata for orphan detection on restart
