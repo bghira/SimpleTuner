@@ -460,7 +460,13 @@ function isActiveTrainingRun(run) {
 }
 
 function trainingProgressList() {
+    const collapseKey = 'simpletuner.trainingProgressCollapsed';
     return {
+        collapsed: localStorage.getItem(collapseKey) === 'true',
+        setCollapsed(value) {
+            this.collapsed = value;
+            localStorage.setItem(collapseKey, String(value));
+        },
         query: '',
         updateClock: Date.now(),
         updateClockTimer: null,
@@ -482,6 +488,7 @@ function trainingProgressList() {
             if (!this.remainingRuns.length) this.query = '';
         },
         showRestoredJob(jobId) {
+            this.setCollapsed(false);
             this.query = '';
             this.$nextTick(() => {
                 const card = this.$el.querySelector('.training-run[aria-label="' + CSS.escape(jobId) + '"]');
@@ -7596,11 +7603,20 @@ function trainerComponent() {
                      @training-progress-restored.window="showRestoredJob($event.detail)"
                      x-show="remainingRuns.length" x-cloak aria-label="Training Progress">
                 <div class="training-progress-header">
-                    <h5><i class="fas fa-chart-line" aria-hidden="true"></i> Training Progress</h5>
-                    <input type="search" class="form-control form-control-sm" x-model="query"
+                    <h5>
+                        <button type="button" class="training-progress-toggle" @click="setCollapsed(!collapsed)"
+                                :aria-expanded="String(!collapsed)" aria-controls="training-progress-filter training-progress-runs"
+                                :title="collapsed ? 'Expand Training Progress' : 'Collapse Training Progress'">
+                            <i class="fas fa-chart-line" aria-hidden="true"></i> Training Progress
+                            <i class="fas" :class="collapsed ? 'fa-chevron-right' : 'fa-chevron-down'" aria-hidden="true"></i>
+                        </button>
+                    </h5>
+                    <input id="training-progress-filter" type="search" x-show="!collapsed" class="form-control form-control-sm" x-model="query"
                            placeholder="Worker, env, or GPU…" aria-label="Filter jobs by worker, environment, GPU, or job ID">
                 </div>
-                <div class="training-run-list" x-visible-jobs="defaults?.training_progress_visible_jobs ?? 4">
+                <div id="training-progress-runs" class="training-run-list" x-show="!collapsed"
+                     x-visible-jobs="defaults?.training_progress_visible_jobs ?? 4">
+                    <p class="text-muted small mb-0" x-show="!matchingRuns.length" role="status">No matching jobs.</p>
                     <template x-for="run in matchingRuns" :key="run.job_id">
                         <article class="training-run" :aria-label="run.job_id" tabindex="-1">
                             <button type="button" class="training-run-dismiss" title="Dismiss from Training Progress"
@@ -7650,7 +7666,6 @@ function trainerComponent() {
                         </article>
                     </template>
                 </div>
-                <p class="text-muted small mb-0" x-show="!matchingRuns.length" role="status">No matching jobs.</p>
             </section>
 
             {% with placement='panel' %}
