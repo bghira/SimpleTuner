@@ -134,7 +134,9 @@
                                             <i class="fas fa-copy" aria-hidden="true"></i>
                                         </button>
                                     </div>
-                                    <div class="agents-chat-text" x-show="!(chat.historyChange?.index === index && chat.historyChange.operation === 'edit')" x-text="message.content"></div>
+                                    <div class="agents-chat-text"
+                                         x-show="!(chat.historyChange?.index === index && chat.historyChange.operation === 'edit')"
+                                         x-effect="window.markdownService.renderChatMessage($el, message)"></div>
                                     <template x-if="chat.historyChange?.index === index">
                                         <div class="agents-history-editor" @keydown.escape.stop="finishHistoryChange($el, false)">
                                             <template x-if="chat.historyChange.operation === 'edit'">

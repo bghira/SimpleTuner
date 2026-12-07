@@ -96,6 +96,19 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+.agents-chat-markdown {
+    white-space: normal;
+    overflow-x: auto;
+}
+.agents-chat-markdown :is(p, ul, ol, pre, blockquote) {
+    margin-block: 0 .5rem;
+}
+.agents-chat-markdown :is(ul, ol) {
+    padding-inline-start: 1.6rem;
+}
+.agents-chat-markdown > :last-child {
+    margin-bottom: 0;
+}
 .agents-progress:has(span:last-child:not(:empty)) {
     margin-block: .5rem;
 }

@@ -11595,10 +11595,17 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             },
             timeout=5,
         ).raise_for_status()
-        prompt = "Wrong dataset for café training.\n  path: <dataset> & samples"
+        prompt = (
+            "1. Open **Cloud → Replicate** in SimpleTuner.\n"
+            "2. Click **Save & Connect**.\n"
+            "3. Check the `h100-x4` hardware profile.\n"
+            "4. Click **Submit** when ready.\n\n"
+            "Example markup: <button>café</button>."
+        )
         first = requests.post(f"{api}/interact", json={"message": prompt}, timeout=10).json()
         sid = first["session_id"]
-        requests.post(f"{api}/interact", json={"session_id": sid, "message": "obsolete plan"}, timeout=10).raise_for_status()
+        second = requests.post(f"{api}/interact", json={"session_id": sid, "message": "obsolete plan"}, timeout=10)
+        second.raise_for_status()
 
         def scenario(driver, _):
             wait = WebDriverWait(driver, 15)
@@ -11631,7 +11638,21 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
 
             click(driver.find_element(By.ID, "agent-launcher-button"))
             floating = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='launcher']")))
+
+            def assert_formatted_reply(view):
+                row = view.find_elements(By.CLASS_NAME, "agents-chat-message")[1]
+                body = row.find_element(By.CLASS_NAME, "agents-chat-text")
+                steps = body.find_elements(By.CSS_SELECTOR, "ol > li")
+                self.assertEqual(len(steps), 4)
+                self.assertEqual(steps[0].find_element(By.TAG_NAME, "strong").text, "Cloud → Replicate")
+                self.assertEqual(steps[2].find_element(By.TAG_NAME, "code").text, "h100-x4")
+                self.assertIn("<button>café</button>", body.text)
+                self.assertFalse(body.find_elements(By.TAG_NAME, "button"))
+                assert_copy(row, prompt)
+
+            assert_formatted_reply(floating)
             row = floating.find_elements(By.CLASS_NAME, "agents-chat-message")[0]
+            self.assertIn("**Cloud → Replicate**", row.text)
             assert_copy(row, prompt)
             click(row.find_element(By.CSS_SELECTOR, "[aria-label='Edit message']"))
             editor = wait.until(lambda _: row.find_element(By.TAG_NAME, "textarea"))
@@ -11644,7 +11665,8 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             full = driver.find_element(By.CSS_SELECTOR, "[data-agent-chat='interact']")
             rows = full.find_elements(By.CLASS_NAME, "agents-chat-message")
             self.assertEqual(len(rows), 4)
-            assert_copy(rows[-1], rows[-1].find_element(By.CLASS_NAME, "agents-chat-text").get_property("textContent"))
+            assert_formatted_reply(full)
+            assert_copy(rows[-1], second.json()["reply"])
             assert_copy(rows[0], "correct dataset")
             row = rows[0]
             click(row.find_element(By.CSS_SELECTOR, "[aria-label='Rewind to this message']"))
@@ -11656,11 +11678,11 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             driver.refresh()
             full = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-agent-chat='interact']")))
             wait.until(lambda _: full.find_element(By.CLASS_NAME, "agents-chat-text").text == "correct dataset")
-            full.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").send_keys("continue")
+            full.find_element(By.CSS_SELECTOR, "[data-agent-chat-input]").send_keys("**continue**")
             click(full.find_element(By.CSS_SELECTOR, "button[type=submit]"))
-            wait.until(
-                lambda _: full.find_elements(By.CLASS_NAME, "agents-chat-text")[-1].text == "correct dataset | continue"
-            )
+            reply = wait.until(lambda _: full.find_elements(By.CSS_SELECTOR, ".agents-chat-markdown strong"))
+            self.assertEqual(reply[-1].text, "continue")
+            self.assertEqual(full.find_elements(By.CLASS_NAME, "agents-chat-text")[-1].text, "correct dataset | continue")
 
         self.for_each_browser("edit_and_rewind_chat", scenario)
 
