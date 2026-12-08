@@ -377,4 +377,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 ## स्थानीय प्रशिक्षण मेट्रिक्स
 
-Logging platform में **SimpleTuner (Local)** चुनें और **Metrics → Training Runs** खोलें। Files, offline report, compression और API के लिए [स्थानीय मेट्रिक्स](LOCAL_METRICS.md) देखें।
+**Metrics → Training Runs** खोलें और सूची से अपना रन चुनें। इस उदाहरण का चार्ट दिखाता है कि 100 ट्रेनिंग स्टेप में `train_loss` कैसे बदला।
+
+[![Alpine lake LoRA रन और ग्लोबल स्टेप के अनुसार ट्रेनिंग लॉस](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+ऑफ़लाइन रिपोर्ट और मेट्रिक्स API के लिए [स्थानीय ट्रेनिंग मेट्रिक्स](LOCAL_METRICS.hi.md) देखें।

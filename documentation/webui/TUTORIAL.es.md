@@ -377,4 +377,8 @@ Para usar el chat y gestionar plantillas desde la terminal, consulta la [guía d
 
 ## Métricas locales de entrenamiento
 
-Elige **SimpleTuner (Local)** como plataforma de logging y abre **Metrics → Training Runs**. Consulta [Métricas locales](LOCAL_METRICS.md) para conocer los archivos, el informe offline, la compresión y la API.
+Abre **Metrics → Training Runs** y selecciona el entrenamiento en la lista. En este ejemplo, la gráfica muestra cómo cambió `train_loss` a lo largo de 100 pasos.
+
+[![Entrenamiento Alpine lake LoRA seleccionado y pérdida por paso global](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+Consulta [Métricas locales de entrenamiento](LOCAL_METRICS.es.md) para obtener información sobre los informes sin conexión y la API de métricas.
