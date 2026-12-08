@@ -3,14 +3,14 @@ import sqlite3
 import unittest
 from bisect import bisect_right
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from simpletuner.helpers.metadata.backends.webshart_epoch import (
     EpochSpec,
@@ -323,6 +323,47 @@ class WebshartEpochTests(unittest.TestCase):
             self.assertEqual(prefill.foreground_lease_seconds, 2.5)
             self.assertEqual(prefill.leases, {9: 9})
             transport.acquire.assert_called_once_with(9)
+
+    def test_prefetched_shard_recovers_from_truncated_xet_range(self):
+        lease = object()
+        acquire = Mock(side_effect=[Exception("Xet download error: Truncated Xet multipart range"), lease])
+        transport = SimpleNamespace(
+            directory=self.path.parent, parallelism=1, budget=4, count=2, shard_size=lambda shard: 1, acquire=acquire
+        )
+        plan = BatchShardSchedule()
+        plan.add(0, [1])
+        with patch("time.sleep") as sleep, closing(AspectBatchPrefill(transport, 4)) as prefill:
+            prefill.prefetch_next_window(0, 1, 1)
+            wait([prefill.futures[1]])
+            prefill.advance(plan, 0, [1])
+            self.assertIs(prefill.leases[1], lease)
+        self.assertEqual(acquire.call_args_list, [call(1), call(1)])
+        sleep.assert_called_once_with(0.25)
+
+    def test_foreground_shard_acquisition_limits_retries_to_truncated_xet_ranges(self):
+        plan = BatchShardSchedule()
+        plan.add(0, [1])
+        for message, delays in (
+            ("Xet download error: Truncated Xet multipart range", [call(0.25), call(0.5)]),
+            ("Xet download error: Xet SHA-256 mismatch", []),
+        ):
+            with self.subTest(message=message):
+                error = Exception(message)
+                acquire = Mock(side_effect=error)
+                transport = SimpleNamespace(
+                    directory=self.path.parent, parallelism=1, shard_size=lambda shard: 1, acquire=acquire
+                )
+                with (
+                    patch("time.sleep") as sleep,
+                    closing(AspectBatchPrefill(transport, 4)) as prefill,
+                    patch.object(prefill, "_owns_cache_lock", return_value=False),
+                ):
+                    with self.assertRaises(Exception) as failure:
+                        prefill.advance(plan, 0, [1])
+                    self.assertIs(failure.exception, error)
+                    self.assertFalse(prefill.leases)
+                self.assertEqual(acquire.call_args_list, [call(1)] * (1 + len(delays)))
+                self.assertEqual(sleep.call_args_list, delays)
 
     def test_carried_window_prefill_includes_earlier_partitions_after_resume(self):
         for width in (1, 2):
