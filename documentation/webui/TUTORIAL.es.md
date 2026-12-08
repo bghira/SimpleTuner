@@ -283,17 +283,13 @@ Si elegiste crear un nuevo dataset, verás el siguiente asistente, que te guiar�
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+Elige el tipo de dataset y dónde se almacenan los datos. **Audio Dataset** aparece en modelos compatibles con audio. Para fragmentos de imágenes en TAR o Parquet, elige **webshart dataset**.
 
-Para un dataset local, podrás usar el botón **Browse directories** para acceder a un modal de navegador de datasets.
+[![Tipos de dataset y opciones de almacenamiento, incluido webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+Para datos locales, abre **Browse directories**. Usa **Use Current** para la carpeta abierta o haz clic en una subcarpeta y confirma con **Select: nombre**. Aquí también puedes usar **New Folder** y **Upload**.
 
-Si configuraste correctamente el directorio de datasets durante el onboarding, verás tu contenido aquí.
-
-Haz clic en el directorio que deseas agregar y luego en **Select Directory**.
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![Selector de directorio local con la carpeta portraits seleccionada](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 Después de esto, se te guiará para configurar valores de resolución y recorte.
 

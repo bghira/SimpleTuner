@@ -283,17 +283,13 @@ Se voce optou por criar um novo dataset, vera o wizard a seguir, que guia a adic
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+Escolha o tipo de dataset e onde os dados estão armazenados. **Audio Dataset** aparece para modelos com suporte a áudio. Para imagens divididas em arquivos TAR ou Parquet, escolha **webshart dataset**.
 
-Para um dataset local, voce podera usar o botao **Browse directories** para acessar o modal do navegador de datasets.
+[![Tipos de dataset e opções de armazenamento, incluindo webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+Para dados locais, abra **Browse directories**. Use **Use Current** para a pasta aberta ou clique em uma subpasta e confirme com **Select: nome da pasta**. Aqui também estão disponíveis **New Folder** e **Upload**.
 
-Se voce apontou corretamente o diretorio de datasets durante o onboarding, voce vera seus dados aqui.
-
-Clique no diretorio que deseja adicionar e depois **Select Directory**.
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![Seletor de diretórios locais com a pasta portraits selecionada](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 Depois disso, voce sera guiado por configuracoes de resolucao e recorte.
 

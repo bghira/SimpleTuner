@@ -283,17 +283,13 @@ Flux 专用示例：`simpletuner/examples/_shared/external-validation/fal_post_u
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+选择数据集类型和存储位置。支持音频的模型会显示 **Audio Dataset**。对于 TAR 或 Parquet 格式的图像分片，请选择 **webshart dataset**。
 
-对于本地数据集，您可以使用**浏览目录**按钮访问数据集浏览器模态框。
+[![数据集类型与存储选项，包括 webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+对于本地数据，请打开 **Browse directories**。选择 **Use Current** 使用当前文件夹，或单击子文件夹后选择 **Select: 文件夹名** 确认。这里也可以使用 **New Folder** 和 **Upload**。
 
-如果您在引导过程中正确指向了数据集目录，您将在这里看到您的内容。
-
-点击您希望添加的目录，然后点击**选择目录**。
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![本地目录选择器中选中的 portraits 文件夹](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 之后，您将被引导配置分辨率值和裁剪。
 

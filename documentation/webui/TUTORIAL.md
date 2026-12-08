@@ -284,17 +284,13 @@ If you elected to create a new dataset, you'll see the following wizard, which w
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+Choose the dataset type and where the data is stored. **Audio Dataset** appears for audio-capable models. For TAR or Parquet image shards, choose **webshart dataset**.
 
-For a local dataset, you'll be able to use the **Browse directories** button to access a dataset browser modal.
+[![Dataset type and storage choices including webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+For local data, open **Browse directories**. Choose **Use Current** for the open folder, or click a child folder and confirm with **Select: folder-name**. **New Folder** and **Upload** are available here too.
 
-If you've pointed the datasets directory correctly during onboarding, you'll see your stuff here.
-
-Click the directory you wish to add, and then **Select Directory**.
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![Local directory picker with portraits selected](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 After this, you'll be guided through configuring resolution values and cropping.
 
