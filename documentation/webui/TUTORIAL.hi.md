@@ -178,11 +178,9 @@ configs/
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-ऊपरी बाएँ navigation मेनू में Wizard बटन आपको selection dialogue पर ले जाएगा:
+साइडबार में **Wizard** खोलें। **Model Family** में ट्रेनिंग के लिए आर्किटेक्चर चुनें। अगर उस परिवार में कई वेरिएंट हैं, तो अगले चरण में एक चुनें।
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-फिर सभी built-in model variants प्रस्तुत किए जाते हैं। हर variant आवश्यक सेटिंग्स जैसे Attention Masking या extended token limits पहले से सक्षम करता है।
+[![विज़ार्ड में मॉडल परिवारों की सूची](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### LoRA मॉडल विकल्प
 

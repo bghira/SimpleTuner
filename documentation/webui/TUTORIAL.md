@@ -178,11 +178,9 @@ At any step, choose **Send to agent** to continue in floating chat with your sel
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-In the upper left navigation menu, the Wizard button will bring you to a selection dialogue:
+Open **Wizard** in the sidebar. In **Model Family**, choose the architecture you want to train. If the family has multiple variants, choose one in the next step.
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-And then all built-in model variants are offered. Each variant will pre-enable required settings like Attention Masking or extended token limits.
+[![Model family cards in the configuration wizard](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### LoRA model options
 

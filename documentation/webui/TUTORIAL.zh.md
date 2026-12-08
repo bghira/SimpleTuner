@@ -178,11 +178,9 @@ configs/
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-在左上角导航菜单中，向导按钮将带您进入选择对话框：
+从侧边栏打开 **Wizard**，在 **Model Family** 中选择要训练的架构。如果该家族有多个变体，请在下一步选择一个。
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-然后提供所有内置模型变体。每个变体将预先启用所需的设置，如注意力遮罩或扩展标记限制。
+[![配置向导中的模型家族选项](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### LoRA 模型选项
 
