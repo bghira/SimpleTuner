@@ -264,11 +264,11 @@ Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_g
 
 #### Logging training statistics
 
-SimpleTuner has support for multiple target APIs if you wish to send your training statistics to one.
+Choose **SimpleTuner (Local)** to save metrics and validation media in the training output directory. Open **Metrics → Training Runs** to view them. You can also select an external tracker or **None**.
+
+[![Logging platform choices with SimpleTuner (Local) selected](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 Note: None of your personal data, training logs, captions, or data are **ever** sent to SimpleTuner project developers. Control of your data is in **your** hands.
-
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
 
 #### Dataset Configuration
 

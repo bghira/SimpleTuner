@@ -263,11 +263,11 @@ Exemplo de GPU local: `simpletuner/examples/_shared/external-validation/use_seco
 
 #### Logging de estatisticas de treinamento
 
-O SimpleTuner suporta varias APIs de destino caso voce queira enviar suas estatisticas de treinamento para uma delas.
+Escolha **SimpleTuner (Local)** para salvar métricas e amostras de validação no diretório de saída. Abra **Metrics → Training Runs** para consultá-las. Também é possível escolher um serviço externo ou **None**.
+
+[![Plataformas de registro com SimpleTuner (Local) selecionado](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 Nota: Nenhum dos seus dados pessoais, logs de treinamento, captions ou dados e **jamais** enviado aos desenvolvedores do projeto SimpleTuner. O controle dos seus dados esta em **suas** maos.
-
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
 
 #### Configuracao de dataset
 

@@ -263,11 +263,11 @@ Flux 专用示例：`simpletuner/examples/_shared/external-validation/fal_post_u
 
 #### 记录训练统计
 
-如果您希望将训练统计发送到目标 API，SimpleTuner 支持多个目标 API。
+选择 **SimpleTuner (Local)**，将指标和验证样本保存到训练输出目录。打开 **Metrics → Training Runs** 即可查看。也可以选择外部跟踪服务或 **None**。
+
+[![已选 SimpleTuner (Local) 的日志平台设置](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 注意：您的任何个人数据、训练日志、标题或数据都**永远不会**发送给 SimpleTuner 项目开发者。您的数据控制权在**您**手中。
-
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
 
 #### 数据集配置
 

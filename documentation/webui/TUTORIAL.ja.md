@@ -263,11 +263,11 @@ Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-v
 
 #### トレーニング統計のログ記録
 
-SimpleTuner は、トレーニング統計を送信したい場合、複数のターゲット API をサポートしています。
+**SimpleTuner (Local)** を選ぶと、指標と検証サンプルがトレーニングの出力先に保存されます。**Metrics → Training Runs** で確認できます。外部トラッカーや **None** も選べます。
+
+[![SimpleTuner (Local) を選択したログ設定](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 注意: 個人データ、トレーニングログ、キャプション、またはデータは SimpleTuner プロジェクト開発者に**決して**送信されません。データの制御は**あなた**の手にあります。
-
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
 
 #### データセット設定
 
