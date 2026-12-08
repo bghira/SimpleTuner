@@ -221,39 +221,25 @@ En este ejemplo se guarda un checkpoint cada 100 pasos y se conservan los cinco 
 
 #### Validaciones del modelo
 
-Si quieres que el trainer genere imágenes periódicamente, puedes configurar un único prompt de validación en este punto del asistente. Una biblioteca de prompts múltiples se puede configurar en la pestaña `Validations & Output` después de completar el asistente.
+Activa las validaciones, escribe un prompt y elige cuántos pasos de entrenamiento deben pasar entre muestras. Para usar varios prompts, añade una biblioteca en **Validations & Output** al terminar el asistente.
 
 Para enviar imágenes intermedias a un webhook de tipo raw durante la validación, activa **Stream validation previews** y elige el intervalo en pasos de muestreo. Entre los modelos compatibles están HDiT+, DeepFloyd IF, Flux, SDXL y SD3.
 
 [![Prompt de validación e intervalo entre vistas previas](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-En los modelos que aceptan imágenes de referencia, una biblioteca puede combinar indicaciones de texto e instrucciones de edición. El campo `image_path` de cada edición apunta a un archivo del worker. Las rutas relativas parten del directorio de la biblioteca.
+Si un checkpoint tiene muestras guardadas, abre **Checkpoints**, selecciona el paso y pulsa una miniatura en **Validation Gallery** para verla a tamaño completo.
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![Galería de validación con una muestra de un lago alpino](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-¿Quieres externalizar la validación a tu propio script o servicio? Cambia el **Validation Method** a `external-script` en la pestaña de validación después del asistente y proporciona `--validation_external_script`. Puedes pasar contexto de entrenamiento al script con placeholders como `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` y cualquier valor de configuración `validation_*` (p. ej., `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`). Habilita `--validation_external_background` para lanzar el script sin bloquear el entrenamiento.
+Para scripts externos y acciones al guardar o subir un checkpoint, consulta las [opciones y ejemplos](../OPTIONS.es.md#-validation_external_script).
 
-¿Necesitas un hook en el momento en que un checkpoint se guarda en disco? Usa `--post_checkpoint_script` para ejecutar un script justo después de cada guardado (antes de que comiencen las subidas). Acepta los mismos placeholders, dejando `{remote_checkpoint_path}` vacío.
+??? example "Usar imágenes de referencia en una biblioteca de prompts"
 
-Si quieres mantener los proveedores de publicación integrados de SimpleTuner (o subidas a Hugging Face Hub) pero aún disparar tu propia automatización con la URL remota, usa `--post_upload_script` en su lugar. Se ejecuta una vez por subida con placeholders `{remote_checkpoint_path}`, `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}`. SimpleTuner no captura la salida del script: emite cualquier actualización del tracker directamente desde tu script.
+    En los modelos que aceptan imágenes de referencia, una biblioteca puede combinar indicaciones de texto e instrucciones de edición. El campo `image_path` de cada edición apunta a un archivo del worker. Las rutas relativas parten del directorio de la biblioteca.
 
-Ejemplo de hook:
-
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
-
-Donde `notify.sh` publica la URL en tu API web de seguimiento. Siéntete libre de adaptar a Slack, dashboards personalizados o cualquier otra integración.
-
-Ejemplo funcional: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` demuestra el uso de `{remote_checkpoint_path}`, `{model_family}`, `{model_type}`, `{lora_type}` y `{huggingface_path}` para activar una inferencia de Replicate después de las subidas.
-
-Otro ejemplo: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` llama la API de WaveSpeed y hace polling del resultado usando los mismos placeholders.
-
-Ejemplo enfocado en Flux: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` llama el endpoint de Flux LoRA en fal.ai; requiere `FAL_KEY` y solo se ejecuta cuando `model_family` incluye `flux`.
-
-Ejemplo de GPU local: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` ejecuta inferencia de Flux LoRA en otra GPU (por defecto `cuda:1`) y puede usarse incluso cuando no ocurren subidas.
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### Registro de estadísticas de entrenamiento
 

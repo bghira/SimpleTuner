@@ -221,39 +221,25 @@ configs/
 
 #### 模型验证
 
-如果您希望训练器定期生成图像，您可以在向导的这一步配置单个验证提示。向导完成后，可以在 `验证与输出` 标签页中配置多个提示库。
+启用验证，输入提示词，并设置每隔多少个训练步生成一次样本。如需使用多个提示词，请在向导完成后前往 **Validations & Output** 添加提示词库。
 
 要在验证过程中将中间图像发送到已配置的 raw webhook，请启用 **Stream validation previews** 并设置采样步数间隔。支持的模型包括 HDiT+、DeepFloyd IF、Flux、SDXL 和 SD3。
 
 [![验证提示词和中间预览间隔](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-对于支持参考图像的模型，用户提示库可以同时包含文本提示和图像编辑指令。在编辑条目中用 `image_path` 指定工作节点上的文件。相对路径以提示库所在目录为起点。
+检查点保存了样本后，在 **Checkpoints** 中选择对应步数，然后点击 **Validation Gallery** 中的缩略图查看大图。
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![验证图库中的高山湖泊样本](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-想要将验证外包给您自己的脚本或服务？在向导完成后，在验证标签页中将**验证方法**切换为 `external-script` 并提供 `--validation_external_script`。您可以使用占位符将训练上下文传递到脚本中，如 `{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}`，以及任何 `validation_*` 配置值（例如 `validation_num_inference_steps`、`validation_guidance`、`validation_noise_scheduler`）。启用 `--validation_external_background` 以即发即忘而不阻塞训练。
+有关外部脚本以及保存或上传检查点时触发的钩子，请参阅[选项和示例](../OPTIONS.zh.md#-validation_external_script)。
 
-需要在检查点写入磁盘时立即触发钩子？使用 `--post_checkpoint_script` 在每次保存后立即触发脚本（在上传开始之前）。它接受相同的占位符，`{remote_checkpoint_path}` 留空。
+??? example "在提示词库中使用参考图像"
 
-如果您想保留 SimpleTuner 的内置发布提供者（或 Hugging Face Hub 上传），但仍想使用远程 URL 触发您自己的自动化，请改用 `--post_upload_script`。它在每次上传后运行一次，使用占位符 `{remote_checkpoint_path}`、`{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}`。SimpleTuner 不捕获脚本的输出 - 直接从您的脚本发出任何跟踪器更新。
+    对于支持参考图像的模型，用户提示库可以同时包含文本提示和图像编辑指令。在编辑条目中用 `image_path` 指定工作节点上的文件。相对路径以提示库所在目录为起点。
 
-示例钩子：
-
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
-
-其中 `notify.sh` 将 URL 发布到您的跟踪器 Web API。随意适配到 Slack、自定义仪表板或任何其他集成。
-
-工作示例：`simpletuner/examples/_shared/external-validation/replicate_post_upload.py` 演示了使用 `{remote_checkpoint_path}`、`{model_family}`、`{model_type}`、`{lora_type}` 和 `{huggingface_path}` 在上传后触发 Replicate 推理。
-
-另一个示例：`simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` 调用 WaveSpeed API 并轮询结果，使用相同的占位符。
-
-Flux 专用示例：`simpletuner/examples/_shared/external-validation/fal_post_upload.py` 调用 fal.ai Flux LoRA 端点；它需要 `FAL_KEY` 并且仅在 `model_family` 包含 `flux` 时运行。
-
-本地 GPU 示例：`simpletuner/examples/_shared/external-validation/use_second_gpu.py` 在另一个 GPU 上运行 Flux LoRA 推理（默认为 `cuda:1`），即使没有上传发生也可以使用。
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### 记录训练统计
 
