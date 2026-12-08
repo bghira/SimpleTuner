@@ -235,6 +235,10 @@ Checkpoints बाद में training resume करने देते है
 
 यदि आप trainer को समय-समय पर इमेजेस जनरेट करवाना चाहते हैं, तो wizard के इस चरण पर एक single validation prompt कॉन्फ़िगर कर सकते हैं। wizard पूरा होने के बाद `Validations & Output` टैब में multiple prompt library कॉन्फ़िगर की जा सकती है।
 
+वैलिडेशन के दौरान कॉन्फ़िगर किए गए raw webhook पर बीच की इमेज भेजने के लिए **Stream validation previews** चालू करें और सैंपलिंग स्टेप का अंतराल चुनें। समर्थित मॉडलों में HDiT+, DeepFloyd IF, Flux, SDXL और SD3 शामिल हैं।
+
+[![वैलिडेशन प्रॉम्प्ट और प्रीव्यू का अंतराल](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
+
 संदर्भ इमेज स्वीकार करने वाले मॉडलों के लिए एक ही लाइब्रेरी में टेक्स्ट प्रॉम्प्ट और संपादन निर्देश रख सकते हैं। संपादन वाली प्रविष्टि में वर्कर की फ़ाइल का पथ `image_path` में दें। सापेक्ष पथ लाइब्रेरी की डायरेक्टरी से शुरू होते हैं।
 
 ```json
@@ -262,8 +266,6 @@ Another sample: `simpletuner/examples/_shared/external-validation/wavespeed_post
 Flux-focused sample: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` fal.ai Flux LoRA endpoint कॉल करता है; इसे `FAL_KEY` चाहिए और केवल तब चलता है जब `model_family` में `flux` शामिल हो।
 
 Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` किसी दूसरे GPU (डिफ़ॉल्ट `cuda:1`) पर Flux LoRA inference चलाता है और uploads के बिना भी उपयोग किया जा सकता है।
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
 
 #### Training statistics लॉग करना
 
