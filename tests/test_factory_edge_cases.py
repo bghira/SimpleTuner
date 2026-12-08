@@ -710,6 +710,24 @@ class TestFactoryEdgeCases(unittest.TestCase):
         self.assertEqual(reloaded["webshart"]["caption_key"], "long_caption")
         self.assertFalse(reloaded["webshart"]["optimize_captions"])
 
+    def test_webshart_cache_tuning_survives_config_versioning_without_override(self):
+        from simpletuner.helpers.data_backend.factory import FactoryRegistry, init_backend_config
+
+        backend = dict(id="photos", type="webshart", source="photos", webshart=dict(cache_dir="new", shard_cache_gb=104))
+        result = init_backend_config(backend, self.args, self.accelerator)
+        previous = deepcopy(result["config"])
+        previous.update(instance_data_dir="old", webshart=dict(cache_dir="old", shard_cache_gb=48, parallel_downloads=2))
+        result["metadata_backend"] = MagicMock(config=previous)
+        result["metadata_backend"].__len__.return_value = 1
+        factory = FactoryRegistry.__new__(FactoryRegistry)
+        factory.args = self.args
+        self.args.override_dataset_config = False
+        factory._handle_config_versioning(backend, result)
+        self.assertEqual(backend["webshart"], {"cache_dir": "new", "shard_cache_gb": 104})
+        for config in (result["config"], result["metadata_backend"].config):
+            self.assertEqual(config["webshart"], backend["webshart"])
+            self.assertEqual(config["instance_data_dir"], "new")
+
     def test_webshart_parquet_settings_survive_config_versioning(self):
         from simpletuner.helpers.data_backend.factory import FactoryRegistry, init_backend_config
 
