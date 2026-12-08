@@ -151,7 +151,7 @@ configs/
 
 如果您有多个 GPU，只想使用第二个，这里就是您可以进行设置的地方。
 
-> **多 GPU 用户注意：** 使用多个 GPU 训练时，您的数据集大小要求会成比例增加。有效批次大小计算为 `train_batch_size × num_gpus × gradient_accumulation_steps`。如果您的数据集小于此值，您需要在数据集配置中增加 `repeats` 设置，或在高级设置中启用 `--allow_dataset_oversubscription` 选项。有关更多详细信息，请参阅下面的[批次大小部分](#多-gpu-批次大小考虑)。
+使用多个 GPU 时，请确认数据集能满足[有效批次大小](#多-gpu-批次大小考虑)。
 
 #### 创建您的第一个训练环境
 
@@ -309,11 +309,9 @@ Flux 专用示例：`simpletuner/examples/_shared/external-validation/fal_post_u
 
 #### 学习率、批次大小和优化器
 
-完成数据集向导后（或如果您选择保留现有数据集），您将获得优化器/学习率和批次大小的预设。
+选择预设可同时设置优化器、学习率、批次大小和梯度累积。要自行设置各项数值，请选择 **Manual configuration**。
 
-这些只是帮助新手在前几次训练运行中做出更好选择的起点 - 对于有经验的用户，使用**手动配置**获得完全控制。
-
-**注意**：如果您计划稍后使用 DeepSpeed，这里的优化器选择并不重要。
+[![各优化器预设的学习率、批次大小和梯度累积](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
 ##### 多 GPU 批次大小考虑 {#多-gpu-批次大小考虑}
 
@@ -324,13 +322,12 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 如果您的数据集小于此值，SimpleTuner 将引发错误并提供具体指导。您可以：
+
 - 减少批次大小
 - 增加数据集配置中的 `repeats` 值
 - 在高级设置中启用**允许数据集超额订阅**以自动调整重复次数
 
 有关数据集大小的更多详细信息，请参阅 [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing)。
-
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
 
 #### 内存优化预设
 

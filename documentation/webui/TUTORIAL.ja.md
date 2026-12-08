@@ -151,7 +151,7 @@ configs/
 
 複数の GPU があり、2 番目のものだけを使用したい場合は、ここで設定できます。
 
-> **マルチ GPU ユーザーへの注意:** 複数の GPU でトレーニングする場合、データセットサイズの要件は比例して増加します。有効なバッチサイズは `train_batch_size × num_gpus × gradient_accumulation_steps` として計算されます。データセットがこの値より小さい場合は、データセット設定で `repeats` 設定を増やすか、詳細設定で `--allow_dataset_oversubscription` オプションを有効にする必要があります。詳細については、以下の[バッチサイズセクション](#マルチ-gpu-バッチサイズの考慮事項)を参照してください。
+複数の GPU を使う場合は、データセットが[実効バッチサイズ](#マルチ-gpu-バッチサイズの考慮事項)を満たすか確認してください。
 
 #### 最初のトレーニング環境の作成
 
@@ -309,11 +309,9 @@ Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-v
 
 #### 学習率、バッチサイズ、オプティマイザ
 
-データセットウィザードを完了すると(または既存のデータセットを保持することを選択した場合)、オプティマイザ/学習率とバッチサイズのプリセットが提供されます。
+プリセットを選ぶと、オプティマイザ、学習率、バッチサイズ、勾配累積がまとめて設定されます。個別に指定するには **Manual configuration** を選びます。
 
-これらは、初心者が最初のいくつかのトレーニング実行でやや良い選択をするのに役立つ出発点です - 経験豊富なユーザーは、完全な制御のために**手動設定**を使用してください。
-
-**注意**: 後で DeepSpeed を使用する予定がある場合、ここでのオプティマイザの選択はあまり重要ではありません。
+[![プリセット別の学習率、バッチサイズ、勾配累積](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
 ##### マルチ GPU バッチサイズの考慮事項 {#マルチ-gpu-バッチサイズの考慮事項}
 
@@ -324,13 +322,12 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 データセットがこの値より小さい場合、SimpleTuner は特定のガイダンスを含むエラーを発生させます。次のことができます:
+
 - バッチサイズを減らす
 - データセット設定で `repeats` 値を増やす
 - 詳細設定で**データセットオーバーサブスクリプションを許可**を有効にして、繰り返しを自動的に調整する
 
 データセットのサイズ設定の詳細については、[DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) を参照してください。
-
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
 
 #### メモリ最適化プリセット
 

@@ -151,7 +151,7 @@ Depois de configurar caminhos padrao, voce chegara a uma etapa onde multi-GPU po
 
 Se voce tem varias GPUs e quer usar apenas a segunda, e aqui que voce faz isso.
 
-> **Nota para usuarios multi-GPU:** Ao treinar com multiplas GPUs, os requisitos de tamanho de dataset aumentam proporcionalmente. O batch size efetivo e calculado como `train_batch_size × num_gpus × gradient_accumulation_steps`. Se o seu dataset for menor que esse valor, voce precisara aumentar `repeats` no config do dataset ou habilitar `--allow_dataset_oversubscription` nas configuracoes avancadas. Veja a [secao de batch size](#multi-gpu-batch-size-considerations) abaixo para mais detalhes.
+Se usar várias GPUs, confira se o dataset comporta o [tamanho efetivo do lote](#multi-gpu-batch-size-considerations).
 
 #### Criando seu primeiro ambiente de treinamento
 
@@ -309,11 +309,9 @@ Se suas imagens e captions ainda nao estao na maquina, o wizard de dataset agora
 
 #### Learning rate, batch size e otimizador
 
-Depois que voce conclui o wizard de dataset (ou se escolheu manter os datasets existentes), voce tera presets para otimizador/learning rate e batch size.
+Escolha um preset para definir juntos o otimizador, a taxa de aprendizado, o tamanho do lote e a acumulação de gradientes. Use **Manual configuration** para ajustar cada valor.
 
-Esses sao pontos de partida que ajudam iniciantes a fazer escolhas um pouco melhores para seus primeiros treinos — para usuarios experientes, use **Manual configuration** para controle completo.
-
-**NOTA**: Se voce planeja usar DeepSpeed depois, a escolha de otimizador nao importa muito aqui.
+[![Presets com taxa de aprendizado, tamanho do lote e acumulação de gradientes](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
 ##### Consideracoes de batch size multi-GPU { #multi-gpu-batch-size-considerations }
 
@@ -324,13 +322,12 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 Se o seu dataset for menor do que esse valor, o SimpleTuner retornara um erro com orientacao especifica. Voce pode:
+
 - Reduzir o batch size
 - Aumentar `repeats` na configuracao do dataset
 - Habilitar **Allow Dataset Oversubscription** nas configuracoes avancadas para ajustar repeats automaticamente
 
 Veja [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) para mais detalhes sobre dimensionamento de dataset.
-
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
 
 #### Presets de otimizacao de memoria
 
