@@ -268,6 +268,12 @@ def runs(store: AgentStore = Depends(store_for_request)):
     return {"runs": store.runs(), "unread_failure": store.unread_failure()}
 
 
+@router.get("/runs/unread-failure")
+def unread_failure(response: Response, store: AgentStore = Depends(store_for_request)):
+    response.headers["Cache-Control"] = "no-store"
+    return {"unread_failure": store.unread_failure()}
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: str, store: AgentStore = Depends(store_for_request)):
     try:
