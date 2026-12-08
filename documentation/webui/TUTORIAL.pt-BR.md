@@ -354,21 +354,17 @@ Que abre esta interface:
 
 #### Revisar e salvar
 
-Se estiver satisfeito com os valores selecionados, clique em **Finish** no wizard.
+Confira o resumo. Use **Edit** para rever uma escolha e **Finish** para aplicar as configurações ao ambiente ativo.
 
-Voce vera seu novo ambiente selecionado e pronto para treinamento!
+[![Resumo do assistente com os controles Edit e Finish](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-Na maioria dos casos, essas configuracoes serao tudo o que voce precisa. Talvez voce queira adicionar datasets extras ou ajustar outros parametros.
+Abra **Environments** para gerenciar as configurações salvas. Feche a introdução para ver a lista de ambientes.
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![Introdução aos ambientes e categorias de configuração](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-Na pagina **Environment**, voce vera o job configurado e botoes para baixar ou duplicar a configuracao, se desejar usa-la como template.
+A aba **Basic** abre em **Quick Start — Easy Mode**. Feche o painel para ver o formulário completo. Nele, ative **Use environment defaults** para herdar as configurações do ambiente Default.
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
-
-**NOTA**: O ambiente **Default** e especial e nao e recomendado como ambiente de treinamento geral; suas configuracoes podem ser mescladas automaticamente a qualquer ambiente que habilite a opcao **Use environment defaults**:
-
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+[![Painel de início rápido na aba Basic](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 Em **Training Events**, filtre os logs por worker ou abra uma imagem de validação concluída na galeria. Ao desligar o servidor, **Stop local jobs** vem marcado e **Stop worker jobs** é opcional. Desmarque **Stop local jobs** para manter os treinos locais em execução e reconectá-los após reiniciar o servidor.
 

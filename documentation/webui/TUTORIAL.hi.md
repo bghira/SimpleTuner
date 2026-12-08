@@ -355,21 +355,17 @@ consumer हार्डवेयर पर सेटअप आसान बन�
 
 #### Review और save
 
-यदि आप चुनी गई सभी values से खुश हैं, तो **Finish** पर क्लिक करें।
+सारांश जाँचें। कोई विकल्प बदलने के लिए **Edit** चुनें और सक्रिय परिवेश पर सेटिंग लागू करने के लिए **Finish** दबाएँ।
 
-इसके बाद आपका नया environment सक्रिय रूप से selected होगा और training के लिए तैयार रहेगा!
+[![विज़ार्ड का सारांश और Edit व Finish बटन](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-अधिकांश मामलों में यही सभी सेटिंग्स होंगी जिनकी आपको जरूरत होती है। आप अतिरिक्त datasets जोड़ सकते हैं या अन्य सेटिंग्स बदल सकते हैं।
+सहेजी गई कॉन्फ़िगरेशन प्रबंधित करने के लिए **Environments** खोलें। परिवेशों की सूची देखने के लिए परिचय बंद करें।
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![ट्रेनिंग परिवेश का परिचय और कॉन्फ़िगरेशन की श्रेणियाँ](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-**Environment** पेज पर आपको नया कॉन्फ़िगर किया हुआ training job दिखेगा, और configuration को download या duplicate करने के बटन होंगे, यदि आप इसे template की तरह उपयोग करना चाहते हैं।
+**Basic** टैब में पहले **Quick Start — Easy Mode** दिखता है। पूरा फ़ॉर्म देखने के लिए पैनल बंद करें। Default परिवेश की सेटिंग अपनाने के लिए **Use environment defaults** चालू करें।
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
-
-**नोट**: **Default** environment विशेष है, और इसे सामान्य training environment के रूप में उपयोग करने की सलाह नहीं है; इसकी settings को किसी भी environment में स्वचालित रूप से merge किया जा सकता है जो **Use environment defaults** विकल्प सक्षम करता है:
-
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+[![Basic टैब पर Quick Start पैनल](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 **Training Events** में वर्कर के अनुसार लॉग फ़िल्टर करें या पूरी हुई वैलिडेशन इमेज गैलरी में खोलें। सर्वर बंद करते समय **Stop local jobs** डिफ़ॉल्ट रूप से चुना होता है और **Stop worker jobs** वैकल्पिक है। लोकल ट्रेनर चालू रखने और सर्वर रीस्टार्ट के बाद उनसे फिर जुड़ने के लिए **Stop local jobs** का चयन हटाएँ।
 

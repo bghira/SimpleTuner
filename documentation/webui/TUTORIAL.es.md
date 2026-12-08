@@ -355,21 +355,17 @@ Que abre esta interfaz:
 
 #### Revisar y guardar
 
-Si estás conforme con todos los valores seleccionados, haz clic en **Finish** para terminar el asistente.
+Revisa el resumen. Usa **Edit** para cambiar una opción y **Finish** para aplicar los ajustes al entorno activo.
 
-Luego verás tu nuevo entorno seleccionado activamente y listo para entrenar.
+[![Resumen del asistente con los controles Edit y Finish](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-En la mayoría de los casos, estos ajustes serán todo lo que necesitas configurar. Puede que quieras agregar datasets extra o ajustar otros parámetros.
+Abre **Environments** para gestionar las configuraciones guardadas. Cierra la introducción para ver la lista de entornos.
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![Introducción a los entornos y categorías de configuración](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-En la página **Environment**, verás el trabajo de entrenamiento recién configurado y botones para descargar o duplicar la configuración si deseas usarla como plantilla.
+La pestaña **Basic** se abre en **Quick Start — Easy Mode**. Cierra ese panel para ver el formulario completo. Allí puedes activar **Use environment defaults** para heredar los ajustes del entorno Default.
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
-
-**NOTA**: El entorno **Default** es especial y no se recomienda usarlo como entorno de entrenamiento general; su configuración puede combinarse automáticamente en cualquier entorno que habilite la opción **Use environment defaults**:
-
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+[![Panel de inicio rápido en la pestaña Basic](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 En **Training Events**, filtra los logs por worker o abre una imagen de validación terminada en la galería. Al apagar el servidor, **Stop local jobs** está marcado por defecto y **Stop worker jobs** es opcional. Desmarca **Stop local jobs** para que los entrenamientos locales continúen y el servidor vuelva a conectarse al reiniciar.
 

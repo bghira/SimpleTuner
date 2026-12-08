@@ -355,21 +355,17 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### 审查并保存
 
-如果您对所有选定的值感到满意，请继续**完成**向导。
+检查设置摘要。如需修改，请选择 **Edit**，然后点击 **Finish** 将设置应用到当前环境。
 
-然后您将看到您的新环境已激活并准备好进行训练！
+[![带 Edit 和 Finish 按钮的向导摘要](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-在大多数情况下，这些设置将是您需要配置的全部内容。您可能想要添加额外的数据集或调整其他设置。
+打开 **Environments** 管理已保存的配置。关闭介绍面板即可查看环境列表。
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![训练环境介绍和配置类别](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-在**环境**页面上，您将看到新配置的训练任务，以及下载或复制配置的按钮，如果您希望将其用作模板。
+首次打开 **Basic** 标签页时会显示 **Quick Start — Easy Mode**。关闭面板即可查看完整表单，在其中启用 **Use environment defaults** 可以继承 Default 环境的设置。
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
-
-**注意**：**默认**环境是特殊的，不建议用作通用训练环境；它的设置可以自动合并到任何启用了**使用环境默认值**选项的环境中：
-
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+[![Basic 标签页中的快速入门面板](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 在 **Training Events** 中，可按工作节点筛选日志或在图库中打开已完成的验证图像。关闭服务器时默认选中 **Stop local jobs**，可另选 **Stop worker jobs**。取消勾选 **Stop local jobs** 可让本地训练继续，并在服务器重启后重新连接。
 

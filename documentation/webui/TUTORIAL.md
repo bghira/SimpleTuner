@@ -356,21 +356,17 @@ Which brings up this interface:
 
 #### Review & save
 
-If you're happy with all of your selected values, go ahead and **Finish** the wizard.
+Check the summary. Use **Edit** to revisit a choice, then **Finish** to apply the settings to the active environment.
 
-You'll then see your new environment actively selected and ready for training!
+[![Wizard summary with Edit and Finish controls](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-In most cases, these settings will be all you'll have needed to configure. You may want to add extra datasets or fiddle with other settings.
+Open **Environments** to manage saved configurations. Dismiss the introduction to see the environment list.
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![Training Environments introduction and configuration categories](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-On the **Environment** page, you'll see the newly-configured training job, and buttons to download or duplicate the configuration, if you wished to use it like a template.
+The **Basic** tab opens in **Quick Start — Easy Mode**. Dismiss that panel for the full form, including **Use environment defaults** to inherit settings from the Default environment.
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
-
-**NOTE**: The **Default** environment is special, and not recommended for use as a general training environment; its settings can be automatically merged into any environment that enables the option to do so, **Use environment defaults**:
-
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+[![Quick Start panel on the Basic tab](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
 
