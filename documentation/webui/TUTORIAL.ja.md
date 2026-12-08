@@ -435,35 +435,7 @@ simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key
 
 ### コマンドラインからエージェントを操作する
 
-CLI は実行中の SimpleTuner サーバーに接続します。既定の接続先は `http://localhost:8001` です。リモートサーバーに接続するには `SIMPLETUNER_HOST` と `SIMPLETUNER_PORT` を設定し、HTTPS では `SIMPLETUNER_SSL_ENABLED=true` を設定します。管理者 API キーは `SIMPLETUNER_API_KEY` に指定します。
-
-`config set` は指定した設定だけを変更します。`config models` でサーバーの Ollama モデルを一覧表示し、`config launcher` でチャット起動ボタンの設定を確認・変更できます。`templates create` と `templates update` には UTF-8 のプロンプトファイルとメタデータのオプション、または `templates export` で出力した JSON ファイルを渡せます。プロンプトのみを更新した場合、ほかの項目は保持されます。`templates triggers` で自動実行イベントと失敗回数のしきい値を設定できます。
-
-```bash
-simpletuner agents config show
-simpletuner agents config set --backend codex --enabled
-simpletuner agents templates create diagnosis.txt --name Diagnosis
-simpletuner agents templates list
-```
-
-`templates render` はサーバーのコンテキストと結果報告の指示を使って保存済みテンプレートを展開します。エージェントを実行せず、実行履歴も作成しないため、機能が無効でも使えます。`--job` を省略するとジョブ固有の情報は含まれません。指定する場合は対象の環境に属するジョブを使用します。展開したプロンプトにはサーバー上のパスが含まれる場合があります。実行するには `runs start` を使い、詳細は `runs show`、保持されているログは `runs log` で確認します。特定の失敗を確認済みにするには、`runs show` の `failure_version` を `runs acknowledge ID --version VERSION` に渡します。
-
-```bash
-simpletuner agents templates render "$TEMPLATE_ID" --env my-environment
-simpletuner agents runs jobs --env my-environment
-simpletuner agents runs start --template "$TEMPLATE_ID" --job "$JOB_ID"
-simpletuner agents runs show "$RUN_ID"
-```
-
-ターミナルで `simpletuner agents interact` を実行すると対話型チャットが開きます。1 ターンだけ送るには `--prompt` または `--stdin`、自動化には `--json` を使います。`--session` で会話を再開し、`--history` でメッセージ番号を確認できます。`--wait` または `--cancel-wait` でイベント待機を扱います。`--env` でそのターンの学習環境を選び、`--include-datasets` でデータセットのコンテキストを追加できます。
-
-```bash
-simpletuner agents interact --env my-environment --prompt "What is my learning rate?" --json
-simpletuner agents interact --sessions
-simpletuner agents interact --session "$SESSION_ID" --history
-```
-
-ターミナルのチャットでは、`/help` でコマンド一覧を表示し、`/fill` でフォームに回答し、`/switch` でチャットの環境候補を適用できます。WebUI の環境は切り替わりません。
+設定コマンド、単発プロンプト、ターミナルチャット、データセットフォルダーから環境を保存する例については、[エージェントガイド](AGENTS_GUIDE.ja.md)を参照してください。
 
 ## ローカル学習メトリクス
 
