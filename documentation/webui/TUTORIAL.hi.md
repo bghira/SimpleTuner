@@ -342,16 +342,13 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### Memory optimisation presets
 
-consumer हार्डवेयर पर सेटअप आसान बनाने के लिए, हर मॉडल के लिए light, balanced, या aggressive memory savings चुनने हेतु custom presets दिए गए हैं।
+**Model** खोलें। अगर Easy Mode दिख रहा है, तो पूरा फ़ॉर्म देखने के लिए उसे बंद करें। **Memory Optimisation** में **Load Presets** चुनें।
 
-**Training** टैब के **Memory Optimisation** सेक्शन में आपको **Load Presets** बटन मिलेगा:
+[![Model टैब की मेमोरी सेटिंग में Load Presets बटन](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+अपने मॉडल के लिए प्रीसेट चुनें, **Apply to Form** दबाएँ और फिर **Save** से परिवेश सहेजें।
 
-जिससे यह इंटरफ़ेस खुलता है:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![फ़ॉर्म पर लागू करने के लिए चुना गया Balanced ब्लॉक स्वैप प्रीसेट](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### Review और save
 

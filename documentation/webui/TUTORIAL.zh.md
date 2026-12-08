@@ -342,16 +342,13 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### 内存优化预设
 
-为了在消费级硬件上更容易设置，每个模型都包含自定义预设，允许选择轻度、平衡或激进的内存节省。
+打开 **Model**。如果显示简易模式，请将其关闭以查看完整表单。在 **Memory Optimisation** 下选择 **Load Presets**。
 
-在**训练**标签页的**内存优化**部分，您将找到**加载预设**按钮：
+[![Model 标签页内存优化设置中的 Load Presets 按钮](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+选择适合模型的预设，点击 **Apply to Form**，然后点击 **Save** 保存环境。
 
-这将打开此界面：
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![可应用到表单的 Balanced 块交换预设](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### 审查并保存
 

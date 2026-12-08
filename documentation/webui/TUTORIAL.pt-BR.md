@@ -341,16 +341,13 @@ Veja [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) par
 
 #### Presets de otimizacao de memoria
 
-Para facilitar o setup em hardware de consumidor, cada modelo tem presets customizados que permitem selecionar economia de memoria leve, balanceada ou agressiva.
+Abra **Model**. Se o modo fácil estiver visível, feche-o para ver o formulário completo. Em **Memory Optimisation**, selecione **Load Presets**.
 
-Na secao **Memory Optimisation** da aba **Training**, voce encontra o botao **Load Presets**:
+[![Botão Load Presets nas configurações de memória da aba Model](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+Escolha um preset para o modelo, clique em **Apply to Form** e salve o ambiente com **Save**.
 
-Que abre esta interface:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![Preset Balanced de troca de blocos pronto para aplicar](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### Revisar e salvar
 

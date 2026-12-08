@@ -342,16 +342,13 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### メモリ最適化プリセット
 
-コンシューマーハードウェアでのより簡単なセットアップのために、各モデルには、軽量、バランス、または積極的なメモリ節約を選択できるカスタムプリセットが含まれています。
+**Model** を開きます。Easy Mode が表示されている場合は閉じて、すべての設定を表示します。**Memory Optimisation** で **Load Presets** を選びます。
 
-**トレーニング**タブの**メモリ最適化**セクションに、**プリセットの読み込み**ボタンがあります:
+[![Model タブのメモリ設定にある Load Presets ボタン](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+モデルに合わせてプリセットを選び、**Apply to Form** で反映してから **Save** で環境を保存します。
 
-このインターフェースが表示されます:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![フォームに反映する Balanced ブロックスワッププリセット](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### 確認と保存
 

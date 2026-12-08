@@ -343,16 +343,13 @@ See [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) for 
 
 #### Memory optimisation presets
 
-For easier setup on consumer hardware, each model has custom presets included that allow selecting for light, balanced, or aggressive memory savings.
+Open **Model**. If Easy Mode is visible, dismiss it to see the full form. Under **Memory Optimisation**, choose **Load Presets**.
 
-On the **Training** tab's **Memory Optimisation** section, you'll find the **Load Presets** button:
+[![Load Presets in the Model tab’s Memory Optimisation section](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+Select a preset for your model, choose **Apply to Form**, then **Save** the environment.
 
-Which brings up this interface:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![Balanced block swap preset ready to apply to the form](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### Review & save
 
