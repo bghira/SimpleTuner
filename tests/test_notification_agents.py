@@ -714,6 +714,7 @@ class AgentTest(unittest.TestCase):
 
         first = fail("original", "First failure")
         path = "/api/agents/runs"
+        unread_path = path + "/unread-failure"
         with (
             TestClient(app) as client,
             patch(
@@ -724,6 +725,9 @@ class AgentTest(unittest.TestCase):
             failure = client.get(path).json()["unread_failure"]
             self.assertEqual(failure["id"], first)
             self.assertEqual(failure["summary"], "First failure")
+            unread = client.get(unread_path)
+            self.assertEqual(unread.headers["Cache-Control"], "no-store")
+            self.assertEqual(unread.json(), {"unread_failure": failure})
             details_url = f"{path}/{first}"
             details = client.get(details_url).json()
             self.assertEqual(details["failure_version"], failure["version"])
@@ -736,10 +740,12 @@ class AgentTest(unittest.TestCase):
             self.assertIsNotNone(client.get(details_url).json()["acknowledged_at"])
             self.assertEqual(client.get(path).json()["unread_failure"]["id"], second)
             latest = client.get(path).json()["unread_failure"]
+            self.assertEqual(client.get(unread_path).json(), {"unread_failure": latest})
             self.assertEqual(
                 client.post(f"{path}/{second}/acknowledge", json={"version": latest["version"]}).status_code, 204
             )
             self.assertIsNone(client.get(path).json()["unread_failure"])
+            self.assertEqual(client.get(unread_path).json(), {"unread_failure": None})
         AgentStore.reset_instance()
         self.assertIsNone(AgentStore(self.store.get_database_path()).unread_failure())
 

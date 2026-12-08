@@ -7011,12 +7011,17 @@ function trainerComponent() {
                         class="tab-btn agents-btn"
                         data-tab="agents"
                         :class="{ 'active': activeTab === 'agents' }"
+                        x-effect="$store.agentRunStatus.setScope($store.agentRunStatus.adminScope)"
+                        @visibilitychange.document="$store.agentRunStatus.refresh()"
                         hx-get="/web/trainer/tabs/agents"
                         hx-target="#tab-content"
                         hx-swap="innerHTML"
                         @click="switchTab('agents'); closeSidebar()"
                         title="Configure coding assistants and manage their runs">
                     <i class="fas fa-robot"></i> Agents
+                    <span class="ms-1 text-warning" x-show="$store.agentRunStatus.unreadFailure" x-cloak data-testid="agents-tab-warning">
+                        <span aria-hidden="true">⚠️</span><span class="visually-hidden">Unread agent failure</span>
+                    </span>
                 </button>
                 <button type="button"
                         class="tab-btn quotas-btn"

@@ -2,6 +2,44 @@ const agentSections = ['interact', 'runs', 'configuration', 'templates'];
 let agentNavigationWrite = Promise.resolve();
 const agentLogBatchSize = 200;
 
+document.addEventListener('alpine:init', () => {
+    let scope = null;
+    let timer;
+    let request = 0;
+    Alpine.store('agentRunStatus', {
+        unreadFailure: null,
+        get adminScope() {
+            const auth = Alpine.store('cloudAuth');
+            return auth?.shouldShowAdminTab ? (auth.currentUser?.id ?? 'local') : null;
+        },
+        setScope(nextScope) {
+            if (scope === nextScope) return;
+            scope = nextScope;
+            clearInterval(timer);
+            this.setUnreadFailure(null);
+            if (scope === null) return;
+            this.refresh();
+            timer = setInterval(() => this.refresh(), 15000);
+        },
+        setUnreadFailure(failure) {
+            ++request;
+            this.unreadFailure = failure ?? null;
+        },
+        async refresh() {
+            if (scope === null || scope !== this.adminScope || document.hidden) return;
+            const currentRequest = ++request;
+            try {
+                const { unread_failure } = await window.requestAgents('/runs/unread-failure');
+                if (currentRequest === request && scope === this.adminScope) this.unreadFailure = unread_failure;
+            } catch (error) {
+                if (currentRequest !== request) return;
+                if (error.status === 401 || error.status === 403) this.setUnreadFailure(null);
+                else console.warn('Could not refresh unread agent failures:', error);
+            }
+        },
+    });
+});
+
 function parseAgentLogJSON(text) {
     const source = text.trim();
     const fenced = source.match(/^```json\r?\n([\s\S]+)\r?\n```$/i);
@@ -186,7 +224,7 @@ window.agentsComponent = function() {
         variables: [],
         templates: [],
         runs: [],
-        unreadFailure: null,
+        get unreadFailure() { return this.$store.agentRunStatus.unreadFailure; },
         editor: null,
         deletingTemplate: null,
         selectedRun: null,
@@ -504,7 +542,7 @@ window.agentsComponent = function() {
 
         applyRuns(data) {
             this.runs = data.runs;
-            this.unreadFailure = data.unread_failure ?? null;
+            this.$store.agentRunStatus.setUnreadFailure(data.unread_failure);
         },
 
         async openRun(id) {

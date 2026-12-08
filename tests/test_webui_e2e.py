@@ -10845,12 +10845,18 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                         });
                         if (path === '/api/agents/templates') return Response.json({templates: []});
                         const acknowledged_at = sessionStorage.agentsAcknowledgement ? 1 : null;
-                        if (path === '/api/agents/runs') return Response.json({
-                            runs: [run],
-                            unread_failure: acknowledged_at ? null : {
+                        const unread_failure = !acknowledged_at && sessionStorage.agentsFailureAvailable
+                            ? {
                                 id: run.id, version: run.failure_version, summary: run.outcome.summary,
-                            },
-                        });
+                            } : null;
+                        if (path === '/api/agents/runs/unread-failure') {
+                            sessionStorage.agentsStatusChecked = 'true';
+                            return Response.json({unread_failure});
+                        }
+                        if (path === '/api/agents/runs') {
+                            sessionStorage.agentsHistoryRequested = 'true';
+                            return Response.json({runs: [run], unread_failure});
+                        }
                         if (path === '/api/agents/runs/' + run.id) {
                             if (!sessionStorage.agentsOpenAllowed) {
                                 return Response.json({detail: 'Details unavailable'}, {status: 503});
@@ -10874,6 +10880,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             wait = WebDriverWait(driver, 20)
             warning = (By.ID, "agents-unread-failure")
             badge = (By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=runs'] .agents-runs-warning")
+            tab = (By.CSS_SELECTOR, ".sidebar button[data-tab='agents']")
+            tab_badge = (By.CSS_SELECTOR, "[data-testid='agents-tab-warning']")
 
             def click(button):
                 element = wait.until(
@@ -10885,7 +10893,16 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 element.click()
 
             try:
-                driver.get(f"{self.base_url}/web/trainer?agents=runs#agents")
+                driver.get(f"{self.base_url}/web/trainer#basic")
+                wait.until(lambda d: d.execute_script("return sessionStorage.agentsStatusChecked"))
+                self.assertFalse(driver.find_element(*tab_badge).is_displayed())
+                driver.execute_script("sessionStorage.agentsFailureAvailable = 'true'")
+                marker = wait.until(EC.visibility_of_element_located(tab_badge))
+                self.assertEqual(marker.find_element(By.CSS_SELECTOR, "[aria-hidden]").get_property("textContent"), "⚠️")
+                self.assertIsNone(driver.execute_script("return sessionStorage.agentsHistoryRequested"))
+                wait.until(EC.element_to_be_clickable(tab)).click()
+                runs = (By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=runs']")
+                wait.until(EC.element_to_be_clickable(runs)).click()
                 self.assertIn("The repair needs operator input", wait.until(EC.visibility_of_element_located(warning)).text)
                 self.assertTrue(driver.find_element(*badge).is_displayed())
                 driver.find_element(By.CSS_SELECTOR, "#agents-tab-content nav a[href*='agents=configuration']").click()
@@ -10903,6 +10920,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                     )
                 )
                 self.assertTrue(driver.find_element(*warning).is_displayed())
+                self.assertTrue(driver.find_element(*tab_badge).is_displayed())
                 self.assertIsNone(driver.execute_script("return sessionStorage.getItem('agentsAcknowledgement')"))
 
                 driver.execute_script("sessionStorage.agentsOpenAllowed = 'true'")
@@ -10910,6 +10928,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
                 wait.until(EC.invisibility_of_element_located(warning))
                 self.assertFalse(driver.find_element(*badge).is_displayed())
+                self.assertFalse(driver.find_element(*tab_badge).is_displayed())
                 self.assertEqual(
                     json.loads(driver.execute_script("return sessionStorage.agentsAcknowledgement")),
                     {"version": "0123456789abcdef0123456789abcdef"},
@@ -10919,6 +10938,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                     EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Run history']"))
                 )
                 self.assertFalse(driver.find_element(*warning).is_displayed())
+                self.assertFalse(driver.find_element(*tab_badge).is_displayed())
             finally:
                 driver.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", script)
 
