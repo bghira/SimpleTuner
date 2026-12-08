@@ -1193,6 +1193,40 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         stored = run_async(jobs.get(job.job_id))
         self.assertEqual((stored.status, stored.error_message), ("failed", "lost GPU"))
 
+    @patch.dict(BaseSQLiteStore._instances, clear=True)
+    def test_single_worker_cannot_overwrite_accepted_cancellation(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        jobs = JobRepository(directory / "jobs.db")
+        now = datetime.now(timezone.utc).isoformat()
+        job = UnifiedJob(
+            job_id="job-cancelled",
+            config_name="training",
+            job_type=JobType.LOCAL,
+            provider="worker",
+            status="running",
+            created_at=now,
+            metadata={"worker_id": self.worker.worker_id},
+        )
+        run_async(jobs.add(job))
+        run_async(jobs.update(job.job_id, {"status": "cancelled", "completed_at": now}))
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", return_value=self.worker),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=jobs,
+            ),
+        ):
+            for status in ("failed", "training", "completed"):
+                with self.subTest(status=status):
+                    response = self.client.post(
+                        f"/api/workers/job/{job.job_id}/status",
+                        json={"status": status},
+                        headers={"X-Worker-Token": self.token},
+                    )
+                    self.assertEqual(response.status_code, 409)
+                    stored = run_async(jobs.get(job.job_id))
+                    self.assertEqual((stored.status, stored.completed_at), ("cancelled", now))
+
     def test_update_job_status_success(self) -> None:
         """Test successful job status update."""
         with (

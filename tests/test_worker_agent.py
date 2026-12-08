@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -616,6 +617,43 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             timeout=10,
         )
         self.assertIsNone(agent.current_job)
+
+    async def test_process_monitor_distinguishes_cancellation_from_unexpected_termination(self):
+        for cancelled in (True, False):
+            with self.subTest(cancelled=cancelled):
+                agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker", persistent=True))
+                agent.current_job = {"job_id": "job-1"}
+                started = asyncio.Event()
+                reports = []
+
+                async def report(status, error=None):
+                    reports.append((status, error))
+                    if status == "training":
+                        started.set()
+                    elif status == "cancelled":
+                        # Let the monitor observe the exit while the cancellation acknowledgement is in flight.
+                        await asyncio.wait_for(monitor, timeout=5)
+
+                with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
+                    agent.training_process = process
+                    with patch.object(agent, "_report_job_status", side_effect=report):
+                        monitor = asyncio.create_task(agent._monitor_training(Path(".")))
+                        try:
+                            await asyncio.wait_for(started.wait(), timeout=5)
+                            if cancelled:
+                                await agent._handle_sse_line('data: {"type":"job_cancel","job_id":"job-1"}')
+                            else:
+                                process.terminate()
+                            await asyncio.wait_for(monitor, timeout=5)
+                        finally:
+                            if process.poll() is None:
+                                process.kill()
+
+                expected = (
+                    ("cancelled", None) if cancelled else ("failed", f"Training exited with code {process.returncode}")
+                )
+                self.assertEqual(reports, [("training", None), expected])
+                self.assertIsNone(agent.current_job)
 
     async def test_stop_current_job_awaits_async_subprocess(self) -> None:
         """Verify Kubeflow cancellation awaits the asyncio subprocess API."""
