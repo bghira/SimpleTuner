@@ -7,6 +7,7 @@ from uuid import uuid4
 import requests
 
 _BATCH_INTERVAL = 1.0
+_DATASET_STATS_INTERVAL = 5.0
 _RETRY_INTERVAL = 5.0
 _REQUEST_TIMEOUT = 5.0
 _DELIVERY_TIMEOUT = (5.0, 20.0)
@@ -30,6 +31,25 @@ class WorkerTelemetrySender:
         self._closed = False
         self._thread: Thread | None = None
         self._delivery_thread: Thread | None = None
+        self._dataset_reporters = ()
+        self._next_dataset_report_at = 0.0
+
+    def watch_datasets(self, datasets):
+        self._dataset_reporters = tuple(
+            (dataset_id, reporter)
+            for dataset_id, dataset in datasets.items()
+            if (reporter := getattr(dataset.data_backend, "worker_runtime_stats", None)) is not None
+        )[:8]
+
+    def _dataset_runtime(self) -> list[dict]:
+        reports = []
+        for dataset_id, reporter in self._dataset_reporters:
+            try:
+                if stats := reporter():
+                    reports.append({**stats, "dataset_id": dataset_id[:256]})
+            except Exception:
+                logging.exception("Could not read dataset runtime stats for %s", dataset_id)
+        return reports
 
     def enqueue(self, report: dict) -> None:
         kind = next((key for key in ("rank_observation", "validation") if key in report), "progress")
@@ -123,6 +143,10 @@ class WorkerTelemetrySender:
     def _send_batch(self, session: requests.Session, batch: dict) -> float:
         while batch:
             kind = next(iter(batch))
+            if kind == "progress" and self._dataset_reporters and monotonic() >= self._next_dataset_report_at:
+                self._next_dataset_report_at = monotonic() + _DATASET_STATS_INTERVAL
+                if stats := self._dataset_runtime():
+                    batch[kind] = {**batch[kind], "dataset_runtime": stats}
             try:
                 self._post(session, self._url, batch[kind])
             except requests.RequestException as exc:

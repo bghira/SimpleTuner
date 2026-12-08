@@ -13,7 +13,7 @@ from simpletuner.simpletuner_sdk.server.services.training_metrics_service import
     TRAINING_METRICS_SERVICE,
     TrainingMetricsServiceError,
 )
-from simpletuner.simpletuner_sdk.server.services.worker_run_metrics import WorkerRunMetrics
+from simpletuner.simpletuner_sdk.server.services.worker_run_metrics import DatasetRuntimeSample, WorkerRunMetrics
 from tests.unittest_support import APITestCase
 
 
@@ -224,9 +224,17 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
                 "eta_seconds": 3600,
                 "metrics": {"loss": 0.3, "iteration_step_time_seconds": 0.25, "unrecognized_timing": 1.0, **timings},
             }
+            dataset_runtime = DatasetRuntimeSample.model_validate(
+                {
+                    "dataset_id": "images",
+                    "shard_cache": {"by_reason": {}, "recent": [], "evictions": 2, "evicted_bytes": 4096},
+                }
+            )
             with patch("simpletuner.simpletuner_sdk.server.services.worker_run_metrics.monotonic") as clock:
                 clock.return_value = 5
                 await live.capture(jobs, job, "Worker", report)
+                clock.return_value = 6
+                await live.capture(jobs, job, "Worker", report, dataset_runtime=[dataset_runtime])
                 clock.return_value = 10
                 await live.capture(jobs, job, "Worker", {**report, "current": 2})
                 await live.capture(jobs, newer, "Worker", {**report, "current": 7})
@@ -246,6 +254,7 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
             ):
                 result = await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, owner)
                 self.assertEqual(result["run"]["status"], "failed")
+                self.assertEqual(result["dataset_runtime"], [dataset_runtime.model_dump(mode="json")])
                 self.assertEqual([row["step"] for row in result["records"]], [1, 2])
                 self.assertEqual(
                     result["records"][0]["metrics"],

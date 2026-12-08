@@ -28,6 +28,8 @@ Abra **Metrics** e **Training Runs** para selecionar escalares por etapa ou minu
 
 **Training timings** mostra a duração real da última etapa registrada, as taxas média e por janela de etapas, a taxa de amostras e o tempo restante estimado quando disponível. Cada valor indica a etapa amostrada. Os jobs locais usam o tracker do SimpleTuner. Nos jobs multinó, os valores vêm do rank 0, não de cada GPU. O painel usa a telemetria existente e não ativa um perfilador.
 
+Em datasets remotos do Webshart com cache de shards de origem e uma versão compatível com as estatísticas de download, abra **Dataset runtime** abaixo dos tempos. O rank 0 mostra acertos, falhas e remoções do cache durante a sessão, tempo de preenchimento por motivo e downloads totais dos shards recentes. O motivo **carry over** vem do agendador de grupos por proporção da imagem. Uma falha de cache pode ser atendida com uma leitura parcial sem baixar o shard inteiro.
+
 Para o Prometheus, ative **Workers** em **Metrics → System**. `/api/metrics/prometheus` exporta as amostras mais recentes de hardware visível e de treinamento ativo. As métricas usam `worker_id`, com `gpu_index` para dispositivos e `job_id` para treinamento. As métricas de horário indicam quando a última amostra chegou. Leituras de hardware antigas são omitidas.
 
 ```text

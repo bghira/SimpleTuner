@@ -56,7 +56,7 @@ from ..services.worker_dataset_preflight import (
     disconnect_dataset_preflight,
 )
 from ..services.worker_latency import LatencyRequest, LatencyResult, accept_latency_result, measure_worker_latency
-from ..services.worker_run_metrics import WORKER_RUN_METRICS
+from ..services.worker_run_metrics import WORKER_RUN_METRICS, DatasetRuntimeSample
 from ..services.worker_throughput import ThroughputReply, ThroughputRequest, accept_reply, measure_throughput
 
 logger = logging.getLogger(__name__)
@@ -150,6 +150,7 @@ class JobStatusUpdate(BaseModel):
     log_tail: str | None = Field(default=None, max_length=WORKER_LOG_TAIL_SIZE)
     validation: WorkerValidationUpdate | None = None
     dataloader: list[dict[str, Any]] | None = None
+    dataset_runtime: list[DatasetRuntimeSample] | None = Field(default=None, max_length=8)
 
     launch_input: WorkerLaunchInput | None = None
     rank_observation: RankObservation | None = None
@@ -793,12 +794,18 @@ async def _assigned_job(job_repo, job_id: str, worker, *, reports_progress: bool
 
 
 async def _record_worker_stats(
-    job, worker, status: str, progress: dict | None, validation: WorkerValidationUpdate | None = None
+    job,
+    worker,
+    status: str,
+    progress: dict | None,
+    validation: WorkerValidationUpdate | None = None,
+    *,
+    dataset_runtime=None,
 ):
     from ..services.cloud.storage.job_repository import get_job_repository
 
     if progress and status in WORKER_JOB_ACTIVE_STATUSES:
-        await WORKER_RUN_METRICS.capture(get_job_repository(), job, worker.name, progress)
+        await WORKER_RUN_METRICS.capture(get_job_repository(), job, worker.name, progress, dataset_runtime=dataset_runtime)
     if status in {"completed", "failed", "cancelled"}:
         await WORKER_RUN_METRICS.finish(get_job_repository(), job)
     event = {
@@ -1140,7 +1147,9 @@ async def update_job_status(
         if not request.progress and request.validation is None:
             raise HTTPException(status_code=422, detail="Expected worker status, progress, or validation")
         if not job.is_terminal:
-            await _record_worker_stats(job, worker, "running", request.progress, request.validation)
+            await _record_worker_stats(
+                job, worker, "running", request.progress, request.validation, dataset_runtime=request.dataset_runtime
+            )
         return {"success": True}
 
     logger.info(
@@ -1198,7 +1207,7 @@ async def update_job_status(
         and (job.metadata or {}).get("worker_id") == worker.worker_id
     ):
         await job_repo.save_worker_run_history(job, "datasets", redact_dataset_config(request.dataloader))
-    await _record_worker_stats(job, worker, request.status, request.progress)
+    await _record_worker_stats(job, worker, request.status, request.progress, dataset_runtime=request.dataset_runtime)
 
     if worker.is_job_bound and request.status in ["completed", "failed", "cancelled"]:
         from ..services.kubeflow_job_service import get_kubeflow_job_service

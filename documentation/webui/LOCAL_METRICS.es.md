@@ -30,6 +30,8 @@ Abre **Metrics** y **Training Runs** para elegir escalares por paso o minutos, v
 
 **Training timings** muestra la última duración real del paso, las tasas de pasos media y por ventana, la tasa de muestras y el tiempo restante estimado cuando están disponibles. Cada valor indica el paso medido. Los trabajos locales usan el tracker de SimpleTuner. Los trabajos multinodo reciben las mediciones del rango 0, no de cada GPU. El panel usa la telemetría existente y no activa un perfilador.
 
+En datasets remotos de Webshart con caché de shards de origen y una versión que admite estadísticas de descarga, abre **Dataset runtime** debajo de los tiempos. El rango 0 muestra los aciertos, fallos y expulsiones de caché de la sesión, el tiempo de llenado por motivo y los shards recientes con sus descargas totales. **carry over** identifica solicitudes del planificador de grupos por relación de aspecto. Un fallo de caché puede resolverse con una lectura de rango sin descargar todo el shard.
+
 Para Prometheus, activa la categoría **Workers** en **Metrics → System**. `/api/metrics/prometheus` exporta las últimas muestras de hardware visibles y de entrenamiento activo. Las métricas usan `worker_id`, con `gpu_index` para dispositivos y `job_id` para entrenamiento. Las métricas de tiempo indican cuándo llegó la última muestra. Las lecturas de hardware antiguas se omiten.
 
 ```text

@@ -664,7 +664,12 @@ class WebshartDataBackend(BaseDataBackend):
         # Keep foreground I/O and the checkpointed dataset configuration independent.
         reader = self._open_source() if self.format == "tar" else self.open_refresh_source().dataset
         reader.enable_shard_cache(self.shard_cache_dir, self.shard_cache_gb, downloads)
+        self._share_retrieval_stats(reader)
         return reader.sequential_prefill(**options)
+
+    def _share_retrieval_stats(self, reader):
+        if self.shard_cache_dir is not None and (share := getattr(reader, "share_shard_retrieval_stats", None)) is not None:
+            share(self.dataset)
 
     def aspect_batch_prefill(self, transport, *, rank=None):
         if transport is None:
@@ -683,6 +688,7 @@ class WebshartDataBackend(BaseDataBackend):
         fresh._shard_metadata_lock = Lock()
         fresh._shard_metadata_cache = {}
         fresh.dataset = fresh._open_source()
+        self._share_retrieval_stats(fresh.dataset)
         if fresh.dataset.fingerprint != self.dataset.fingerprint:
             raise ValueError("The Webshart catalogue changed. Reopen the dataset before preparing the new catalogue.")
         fresh.loader = self.webshart.ParquetDataLoader(fresh.dataset)
@@ -1364,6 +1370,11 @@ class WebshartDataBackend(BaseDataBackend):
         if callable(value):
             return int(value())
         return int(value)
+
+    def worker_runtime_stats(self):
+        snapshot = getattr(self.dataset, "get_shard_retrieval_stats", None)
+        if snapshot is not None and (cache := snapshot()) is not None:
+            return {"shard_cache": cache}
 
     def get_shard_metadata(self, shard_idx: int) -> dict:
         # Caption scans call this once per sample; without memoization each call

@@ -4536,7 +4536,36 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
         requests.post(
             f"{self.base_url}/api/workers/job/{job_id}/status",
             headers={"X-Worker-Token": job_id + "-token"},
-            json={"progress": {"current": 25, "metrics": {"loss": 0.2, "step_speed_seconds": 2.5}}},
+            json={
+                "progress": {"current": 25, "metrics": {"loss": 0.2, "step_speed_seconds": 2.5}},
+                "dataset_runtime": [
+                    {
+                        "dataset_id": "images",
+                        "shard_cache": {
+                            "by_reason": {
+                                "carry_over": {
+                                    "hits": 0,
+                                    "misses": 1,
+                                    "failures": 0,
+                                    "downloads": {"count": 1, "bytes": 1024, "seconds": 0.5},
+                                }
+                            },
+                            "evictions": 2,
+                            "evicted_bytes": 2048,
+                            "recent": [
+                                {
+                                    "name": "shard-1.parquet",
+                                    "reason": "carry_over",
+                                    "bytes": 1024,
+                                    "seconds": 0.5,
+                                    "count": 2,
+                                    "by_reason": {"prefill": 1, "carry_over": 1},
+                                }
+                            ],
+                        },
+                    }
+                ],
+            },
             timeout=10,
         ).raise_for_status()
 
@@ -4549,6 +4578,11 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
             timings = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='training-timings']")))
             wait.until(lambda d: "2.5 s" in timings.text)
             self.assertIn("Reported by rank 0 on First H200", timings.text)
+            runtime = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='dataset-runtime']")))
+            summary = runtime.find_element(By.TAG_NAME, "summary")
+            driver.execute_script("arguments[0].click()", summary)
+            wait.until(lambda _driver: "shard-1.parquet" in runtime.text and "carry over ×1" in runtime.text)
+            self.assertIn("2 evictions", runtime.text)
             link = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Second H200']")))
             driver.execute_script("arguments[0].scrollIntoView({block:'center'})", link)
             wait.until(

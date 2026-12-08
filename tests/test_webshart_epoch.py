@@ -384,6 +384,7 @@ class WebshartEpochTests(unittest.TestCase):
                     count=12,
                     shard_size=lambda shard: 1,
                     acquire=lambda shard: shard,
+                    acquire_with_reason=Mock(side_effect=lambda shard, reason: shard),
                     shard_at=int,
                 )
                 if lookahead is not None:
@@ -420,6 +421,8 @@ class WebshartEpochTests(unittest.TestCase):
                     if key == "rare":
                         rare.append(dependencies)
                 self.assertIn({0, 1, 2, 3}, rare)
+                acquisitions = cursor.prefill.transport.acquire_with_reason.call_args_list
+                self.assertIn(call(0, "carry_over"), acquisitions)
 
     def test_sparse_parquet_carry_preserves_batches_without_leasing_old_shards(self):
         spec = replace(self.spec, policy="shard_local", sampling_order="sequential", pad=True)

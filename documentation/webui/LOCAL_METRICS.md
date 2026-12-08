@@ -42,6 +42,8 @@ Open **Metrics**, then **Training Runs**. Runs are discovered from saved WebUI e
 
 **Training timings** shows the latest recorded wall-clock step time, average and rolling step rates, sample rate, and ETA where available. Each value shows its sampled step. Local runs use the SimpleTuner tracker. Multi-node runs report from rank 0, not from individual GPUs. The panel uses existing telemetry and does not enable a profiler.
 
+For remote Webshart datasets with a source shard cache and a Webshart build supporting retrieval statistics, expand **Dataset runtime** below the timings. The rank-zero reporter shows session cache hits, misses and evictions, fill time by reason, and recent shards with their total downloads. A **carry over** reason comes from the aspect-bucket scheduler. A cache miss may be served by a range read without downloading the whole shard.
+
 In **System**, use **Machine** to select the orchestrator or a worker you can view. Updated workers report GPU readings, CPU usage, and RAM usage with their heartbeats. The GPU chart history is scoped to that machine. The page labels stale readings and shows when a worker has yet to send a sample.
 
 For Prometheus, enable the **Workers** category in **Metrics → System**. `/api/metrics/prometheus` exports the latest visible worker hardware and active training samples. Worker metrics use `worker_id`, with `gpu_index` for devices and `job_id` for training. Sample timestamp gauges show when data last arrived. Stale hardware readings are omitted.

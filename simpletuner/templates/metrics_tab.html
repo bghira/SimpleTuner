@@ -137,6 +137,66 @@
                     <p x-show="!trainingTimings.length">No timing data was reported for this run.</p>
                 </section>
 
+                <template x-if="trainingRunData.dataset_runtime?.length">
+                    <section class="training-timings" aria-label="Dataset runtime" data-testid="dataset-runtime">
+                        <h3>Dataset runtime</h3>
+                        <p x-text="'Source shard cache activity reported by rank 0 on ' + trainingRunData.run.worker + '.'"></p>
+                        <template x-for="dataset in trainingRunData.dataset_runtime" :key="dataset.dataset_id">
+                            <details class="mb-2">
+                                <summary>
+                                    <strong x-text="dataset.dataset_id"></strong>
+                                    <span x-text="' · ' + dataset.shard_cache.evictions.toLocaleString() + ' evictions · ' + formatBytes(dataset.shard_cache.evicted_bytes) + ' evicted'"></span>
+                                </summary>
+                                <div class="table-responsive">
+                                    <table class="table table-sm">
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">Reason</th><th scope="col">Hits</th><th scope="col">Misses</th>
+                                                <th scope="col">Downloads</th><th scope="col">Bytes cached</th>
+                                                <th scope="col">Fill time</th><th scope="col">Failures</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template x-for="[reason, stats] in Object.entries(dataset.shard_cache.by_reason)" :key="reason">
+                                                <tr x-show="stats.hits || stats.misses || stats.downloads.count || stats.failures">
+                                                    <th scope="row" x-text="reason.replaceAll('_', ' ')"></th>
+                                                    <td x-text="stats.hits.toLocaleString()"></td>
+                                                    <td x-text="stats.misses.toLocaleString()"></td>
+                                                    <td x-text="stats.downloads.count.toLocaleString()"></td>
+                                                    <td x-text="formatBytes(stats.downloads.bytes)"></td>
+                                                    <td x-text="formatTrainingMetric(stats.downloads.seconds) + ' s'"></td>
+                                                    <td x-text="stats.failures.toLocaleString()"></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div class="table-responsive" x-show="dataset.shard_cache.recent.length">
+                                    <table class="table table-sm">
+                                        <caption class="caption-top">Recently downloaded shards</caption>
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">Shard</th><th scope="col">Downloads this session</th>
+                                                <th scope="col">Reasons</th><th scope="col">Last fill</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template x-for="(shard, index) in dataset.shard_cache.recent" :key="index">
+                                                <tr>
+                                                    <th scope="row" x-text="shard.name"></th>
+                                                    <td x-text="shard.count.toLocaleString()"></td>
+                                                    <td x-text="Object.entries(shard.by_reason).map(([reason, count]) => reason.replaceAll('_', ' ') + ' ×' + count).join(', ')"></td>
+                                                    <td x-text="formatTrainingMetric(shard.seconds) + ' s (' + shard.reason.replaceAll('_', ' ') + ')'"></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </details>
+                        </template>
+                    </section>
+                </template>
+
                 <div class="training-metrics-layout"
                      :class="{ 'validation-collapsed': trainingMediaPanelCollapsed, 'scalar-only': trainingRunData.run.job_id }">
                     <section class="training-chart-workspace" aria-label="Scalar charts">
