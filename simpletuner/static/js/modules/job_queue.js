@@ -311,7 +311,10 @@ window.jobQueueManager = function jobQueueManager() {
             }
         },
 
-        // Status icon mapping
+        displayStatus(status) {
+            return status === 'starting' ? 'pending' : status;
+        },
+
         statusIcon(status) {
             const icons = {
                 'pending': 'fa-clock',
@@ -322,7 +325,7 @@ window.jobQueueManager = function jobQueueManager() {
                 'failed': 'fa-times',
                 'cancelled': 'fa-ban'
             };
-            return icons[status] || 'fa-question';
+            return icons[this.displayStatus(status)] || 'fa-question';
         },
 
         // Format relative date - delegates to UIHelpers

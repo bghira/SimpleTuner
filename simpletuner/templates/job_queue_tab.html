@@ -248,9 +248,9 @@
 
                                 <!-- Status & Actions -->
                                 <div class="job-item-right">
-                                    <span class="status-badge" :class="'status-' + job.status">
+                                    <span class="status-badge" :class="'status-' + displayStatus(job.status)">
                                         <i class="fas me-1" :class="statusIcon(job.status)"></i>
-                                        <span x-text="job.status"></span>
+                                        <span x-text="displayStatus(job.status)"></span>
                                     </span>
                                     <template x-if="['worker', 'kubeflow'].includes(job.provider) && ['starting', 'running'].includes(job.status)">
                                         <button type="button" class="btn btn-sm btn-outline-danger"
@@ -306,9 +306,9 @@
                             </div>
                             <div class="detail-row">
                                 <span class="detail-label">Status</span>
-                                <span class="status-badge" :class="'status-' + selectedJob.status">
+                                <span class="status-badge" :class="'status-' + displayStatus(selectedJob.status)">
                                     <i class="fas me-1" :class="statusIcon(selectedJob.status)"></i>
-                                    <span x-text="selectedJob.status"></span>
+                                    <span x-text="displayStatus(selectedJob.status)"></span>
                                 </span>
                             </div>
                             <template x-if="selectedJob.provider">
