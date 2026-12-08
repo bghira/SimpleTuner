@@ -225,6 +225,8 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 <img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
 
+<a id="tutorial-validations"></a>
+
 #### モデルの検証
 
 トレーナーに定期的に画像を生成させたい場合は、ウィザードのこの時点で単一の検証プロンプトを設定できます。複数のプロンプトライブラリは、ウィザード完了後に `Validations & Output` タブで設定できます。
@@ -356,9 +358,17 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![Basic タブのクイックスタートパネル](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-**Training Events** ではワーカー別にログを絞り込み、検証後の画像をギャラリーで開けます。サーバー終了時は **Stop local jobs** が既定でオン、**Stop worker jobs** は任意です。**Stop local jobs** をオフにするとローカル学習を継続し、サーバーの再起動後に再接続できます。
+### トレーニングの進捗を確認する
 
-**Training Progress** は見出しの矢印で折りたためます。リモート実行では **Checkpoints** でチェックポイントを選び、**Validation Gallery** を開くとプレビュー以外の画像も閲覧できます。端末では `simpletuner monitor JOB_ID` で同じジョブのログ、検証出力、データセット設定を確認できます。
+ページ下部の **Training Events** を開きます。ワーカーのログが届いたら **Worker** で名前を選ぶと、そのマシンのログだけを追えます。**Training Progress** は見出しの矢印で折りたためます。
+
+[![検証中の studio-gpu のイベントに絞ったログ](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+保存済みの画像はチェックポイントの[検証ギャラリー](#tutorial-validations)で確認できます。端末では `simpletuner monitor JOB_ID` でジョブのログ、検証出力、データセット設定を確認できます。
+
+### サーバーを終了する
+
+**Shutdown** をクリックすると停止対象を選べます。**Stop local jobs** は既定でオンです。ローカルトレーナーを実行したままサーバー再起動後に再接続するには、チェックを外します。リモート学習も停止する場合は **Stop worker jobs** を選んでから確定します。
 
 ## エージェント { #notification-agents }
 

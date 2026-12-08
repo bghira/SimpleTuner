@@ -356,9 +356,17 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![Basic टैब पर Quick Start पैनल](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-**Training Events** में वर्कर के अनुसार लॉग फ़िल्टर करें या पूरी हुई वैलिडेशन इमेज गैलरी में खोलें। सर्वर बंद करते समय **Stop local jobs** डिफ़ॉल्ट रूप से चुना होता है और **Stop worker jobs** वैकल्पिक है। लोकल ट्रेनर चालू रखने और सर्वर रीस्टार्ट के बाद उनसे फिर जुड़ने के लिए **Stop local jobs** का चयन हटाएँ।
+### ट्रेनिंग रन की निगरानी
 
-**Training Progress** को उसके हेडर के तीर से समेट सकते हैं। रिमोट रन के लिए **Checkpoints** में चेकपॉइंट चुनें और शुरुआती थंबनेल के आगे की तस्वीरें देखने के लिए **Validation Gallery** खोलें। टर्मिनल में `simpletuner monitor JOB_ID` उसी जॉब के लॉग, वैलिडेशन आउटपुट और डेटासेट कॉन्फ़िगरेशन दिखाता है।
+पेज के नीचे **Training Events** खोलें। वर्कर के लॉग आने पर **Worker** में उसका नाम चुनें। **Training Progress** को उसके शीर्षक में दिए तीर से समेट सकते हैं।
+
+[![वैलिडेशन के दौरान studio-gpu के फ़िल्टर किए गए इवेंट](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+सहेजी गई इमेज के लिए चेकपॉइंट की [वैलिडेशन गैलरी](#model-validations) खोलें। टर्मिनल में `simpletuner monitor JOB_ID` से जॉब के लॉग, वैलिडेशन आउटपुट और डेटासेट कॉन्फ़िगरेशन देखें।
+
+### सर्वर बंद करना
+
+कौन-से जॉब रुकेंगे यह देखने के लिए **Shutdown** चुनें। **Stop local jobs** पहले से चुना होता है। लोकल ट्रेनर चालू रखने और सर्वर रीस्टार्ट के बाद उनसे दोबारा जुड़ने के लिए इसे अनचेक करें। रिमोट ट्रेनिंग भी रोकनी हो तो **Stop worker jobs** चुनें और पुष्टि करें।
 
 ## एजेंट { #notification-agents }
 
