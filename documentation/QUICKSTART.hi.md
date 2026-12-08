@@ -39,8 +39,8 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | LTX Video 2 | 19B | [LTXVIDEO2.hi.md](quickstart/LTXVIDEO2.hi.md) |
 | Lumina2 | 2B | [LUMINA2.hi.md](quickstart/LUMINA2.hi.md) |
 | Mage-Flow | 4B | [MAGEFLOW.hi.md](quickstart/MAGEFLOW.hi.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.hi.md](/documentation/quickstart/MINIMAX_H3.hi.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.hi.md](/documentation/quickstart/MINIMAX_MUSIC.hi.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.hi.md](quickstart/MINIMAX_H3.hi.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.hi.md](quickstart/MINIMAX_MUSIC.hi.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.hi.md) |
 | OmniGen | 3.8B | [OMNIGEN.hi.md](quickstart/OMNIGEN.hi.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.hi.md](quickstart/SIGMA.hi.md) |

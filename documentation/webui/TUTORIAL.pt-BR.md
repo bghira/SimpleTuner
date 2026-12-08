@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## Setup inicial: criando uma conta admin
 
-Na primeira inicializacao, o SimpleTuner exige que voce crie uma conta administradora. Ao visitar a WebUI pela primeira vez, voce vera uma tela de setup solicitando a criacao do primeiro usuario admin.
+O treinamento local pode usar o modo de usuário único. Para habilitar o acesso multiusuário ou um túnel gerenciado da Cloudflare, abra **Manage Users**, crie a primeira conta de administrador e entre com ela.
 
 Informe seu email, username e uma senha segura. Essa conta tera privilegios administrativos completos.
 
@@ -322,7 +322,7 @@ Esses sao pontos de partida que ajudam iniciantes a fazer escolhas um pouco melh
 
 **NOTA**: Se voce planeja usar DeepSpeed depois, a escolha de otimizador nao importa muito aqui.
 
-##### Consideracoes de batch size multi-GPU
+##### Consideracoes de batch size multi-GPU { #multi-gpu-batch-size-considerations }
 
 Ao treinar com multiplas GPUs, saiba que seu dataset deve acomodar o **batch size efetivo**:
 
@@ -371,6 +371,8 @@ Na pagina **Environment**, voce vera o job configurado e botoes para baixar ou d
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 Em **Training Events**, filtre os logs por worker ou abra uma imagem de validação concluída na galeria. Ao desligar o servidor, **Stop local jobs** vem marcado e **Stop worker jobs** é opcional. Desmarque **Stop local jobs** para manter os treinos locais em execução e reconectá-los após reiniciar o servidor.
+
+Recolha **Training Progress** pela seta no cabeçalho para liberar espaço. Em um treino remoto, selecione o checkpoint em **Checkpoints** e abra **Validation Gallery** para ver as imagens além das miniaturas iniciais. No terminal, `simpletuner monitor JOB_ID` mostra os logs, as saídas de validação e a configuração dos dados desse trabalho.
 
 ## Agentes { #notification-agents }
 

@@ -4,7 +4,7 @@
 
 `unsloth` backend 会把保存的 activation tensor 卸载到 CPU。`torch` backend 则丢掉这些 activation，在 backward 时重算。Unsloth 可以帮你挤出最后几个 GiB，用来提高 batch、分辨率或帧数。它不是免费加速。如果 `torch` 已经能跑，通常继续用 `torch`。
 
-## 控制项
+## 控制项 { #controls }
 
 ```json
 {
@@ -82,7 +82,7 @@
 
 全量可训练权重会改变结果：gradients 和 optimizer state 主导峰值时，`unsloth` 在我们的合成 run 里没有比 `torch` 多省显存。PEFT 更接近冻结权重的情况。
 
-## 实用规则
+## 实用规则 { #decision-rule }
 
 1. 如果不开 checkpointing 就能跑，关掉它。
 2. 如果放不下，先试 `gradient_checkpointing_backend: torch-ffn`。

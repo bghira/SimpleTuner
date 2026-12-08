@@ -44,7 +44,7 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 ### 2. 创建 Worker Token
 
-**Web UI：** Administration → Workers → Create Worker
+**Web UI：** GPU Workers → Add Worker → Create Worker
 
 **API：**
 
@@ -101,7 +101,7 @@ Worker 将执行：
 
 ### 4. 提交任务给 Worker
 
-**Web UI：** 配置训练后点击 **Train in Cloud** → 选择 **Worker**
+在训练器中选择环境并点击 **Run**。如需仅对此次训练更换主机，请选择 **Change workers for this run**，按 rank 顺序勾选主机，再点击 **Run on selected workers**。
 
 **API：**
 

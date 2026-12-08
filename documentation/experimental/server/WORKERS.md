@@ -44,7 +44,7 @@ Under **Check remote access**, **Check Access and routes** shows Cloudflare Acce
 
 ### 2. Create a Worker Token
 
-**Via Web UI:** Administration → Workers → Create Worker
+**Via Web UI:** GPU Workers → Add Worker → Create Worker
 
 **Via API:**
 
@@ -101,7 +101,7 @@ The worker will:
 
 ### 4. Submit Jobs to Workers
 
-**Via Web UI:** Configure your training, then click **Train in Cloud** → select **Worker** as target.
+In the trainer, select the environment and click **Run**. To override its saved placement, choose **Change workers for this run**, select the hosts in rank order and click **Run on selected workers**.
 
 **Via API:**
 

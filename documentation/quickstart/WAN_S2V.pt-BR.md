@@ -53,7 +53,7 @@ pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/w
 pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
 ```
 
-Para instalação manual ou setup de desenvolvimento, veja a [documentação de instalação](/documentation/INSTALL.md).
+Para instalação manual ou setup de desenvolvimento, veja a [documentação de instalação](../INSTALL.pt-BR.md).
 #### SageAttention 2
 
 Se você quiser usar o SageAttention 2, alguns passos devem ser seguidos.
@@ -118,7 +118,7 @@ Copie `config/config.json.example` para `config/config.json`:
 cp config/config.json.example config/config.json
 ```
 
-Usuários multi-GPU podem consultar [este documento](/documentation/OPTIONS.md#environment-configuration-variables) para informações sobre como configurar o número de GPUs a usar.
+Usuários multi-GPU podem consultar [este documento](../OPTIONS.pt-BR.md#environment-configuration-variables) para informações sobre como configurar o número de GPUs a usar.
 
 Sua configuração no final ficará parecida com a minha:
 
@@ -211,7 +211,7 @@ Para movimento mais suave e menos desvio de identidade no Wan S2V:
 
 O SimpleTuner inclui recursos experimentais que podem melhorar significativamente a estabilidade e o desempenho do treinamento.
 
-*   **[Scheduled Sampling (Rollout)](/documentation/experimental/SCHEDULED_SAMPLING.md):** reduz o viés de exposição e melhora a qualidade de saída ao permitir que o modelo gere suas próprias entradas durante o treinamento.
+*   **[Scheduled Sampling (Rollout)](../experimental/SCHEDULED_SAMPLING.pt-BR.md):** reduz o viés de exposição e melhora a qualidade de saída ao permitir que o modelo gere suas próprias entradas durante o treinamento.
 
 > Esses recursos aumentam o overhead computacional do treinamento.
 
@@ -221,7 +221,7 @@ O SimpleTuner inclui recursos experimentais que podem melhorar significativament
 
 > **Experimental**: TREAD é um recurso implementado recentemente. Embora funcional, as configurações ideais ainda estão sendo exploradas.
 
-[TREAD](/documentation/TREAD.md) (paper) significa **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion. É um método que pode acelerar o treinamento do Wan S2V ao rotear tokens de forma inteligente pelas camadas do transformer. O ganho de velocidade é proporcional a quantos tokens você descarta.
+[TREAD](../TREAD.pt-BR.md) (paper) significa **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion. É um método que pode acelerar o treinamento do Wan S2V ao rotear tokens de forma inteligente pelas camadas do transformer. O ganho de velocidade é proporcional a quantos tokens você descarta.
 
 #### Configuração rápida
 
@@ -267,7 +267,7 @@ Essa configuração irá:
 - **Para treino LoRA**: Pode haver pequenas lentidões - experimente diferentes configs
 - **Maior resolução = melhor ganho**: Mais benefício em 1024px e acima
 
-Para opções detalhadas de configuração e troubleshooting, veja a [documentação completa do TREAD](/documentation/TREAD.md).
+Para opções detalhadas de configuração e troubleshooting, veja a [documentação completa do TREAD](../TREAD.pt-BR.md).
 
 
 #### Prompts de validação
@@ -306,7 +306,7 @@ Isso não deve ser habilitado para treinamento de modelos de vídeo, no momento.
 
 # Loss de avaliação estável
 
-Se você quiser usar loss MSE estável para avaliar o desempenho do modelo, veja [este documento](/documentation/evaluation/EVAL_LOSS.md) para informações sobre como configurar e interpretar a loss de avaliação.
+Se você quiser usar loss MSE estável para avaliar o desempenho do modelo, veja [este documento](../evaluation/EVAL_LOSS.pt-BR.md) para informações sobre como configurar e interpretar a loss de avaliação.
 
 #### Pré-visualizações de validação
 
@@ -625,12 +625,12 @@ simpletuner train
 
 **Opção 3 (Método legado - ainda funciona):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 Isso iniciará o cache em disco dos embeddings de texto e das saídas do VAE.
 
-Para mais informações, veja os documentos [dataloader](/documentation/DATALOADER.md) e [tutorial](/documentation/TUTORIAL.md).
+Para mais informações, veja os documentos [dataloader](../DATALOADER.pt-BR.md) e [tutorial](../TUTORIAL.pt-BR.md).
 
 ## Notas e dicas de troubleshooting
 

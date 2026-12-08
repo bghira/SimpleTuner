@@ -245,7 +245,7 @@ Siga as instruções para fazer login nos dois serviços.
 No diretório do SimpleTuner, basta executar:
 
 ```bash
-bash train.sh
+bash simpletuner/train.sh
 ```
 
 Isso vai iniciar o cache de text embeds e saídas VAE em disco.

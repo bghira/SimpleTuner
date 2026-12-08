@@ -78,7 +78,7 @@ cp config/config.json.example config/config.json
 
 ### トレーニング開始（CLI）
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 または WebUI を起動し、同じ設定を選んだうえで Jobs ページから実行します。
 
@@ -98,14 +98,10 @@ simpletuner train --config config/config.json
 - ステップ数: 速度重視なら約 30、最高品質なら 40〜50。
 - 検証プレビューはそのまま動作します。チャネル不一致を避けるため、デコード前に latent を unpack します。
 
-例（CLI 検証）:
+オーケストレーターで実行中のジョブに、そのジョブの検証設定でサンプル生成を要求できます。ジョブ ID は `simpletuner monitor` で確認します。
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour final \
-  --validation_resolution 1024x1024 \
-  --validation_num_inference_steps 30 \
-  --validation_guidance 4.5
+simpletuner jobs validate JOB_ID
 ```
 
 ---

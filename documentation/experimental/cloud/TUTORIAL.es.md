@@ -48,13 +48,9 @@ Publica directamente en tu cuenta de HuggingFace:
 
 Haz que los modelos se suban de vuelta a tu máquina. Requiere exponer tu servidor a internet.
 
-1. Inicia un túnel:
-   ```bash
-   ngrok http 8001   # or: cloudflared tunnel --url http://localhost:8001
-   ```
-2. Copia la URL pública (p. ej., `https://abc123.ngrok.io`)
-3. En la pestaña Cloud → Settings → Webhook URL, pega la URL
-4. Los modelos se guardan en `~/.simpletuner/cloud_outputs/`
+En **Cloud → Configuration → Webhook**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**.
+
+Los modelos se guardan en `~/.simpletuner/cloud_outputs/`
 
 ### Opción 3: S3 externo
 
@@ -237,14 +233,14 @@ jobs:
 
 Para pipelines automatizados, crea API keys en lugar de autenticación por sesión.
 
-**Vía UI:** pestaña Cloud → Settings → API Keys → Create New Key
+Abre **API Keys** en el menú de la cuenta para crear una clave. Para el ejemplo de la API, inicia sesión y guarda la cookie en `cookies.txt` como se indica en el [tutorial de la API](../../api/TUTORIAL.es.md).
 
 **Vía API:**
 
 ```bash
-curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
+curl -s -X POST 'http://localhost:8001/api/auth/api-keys' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_SESSION_TOKEN' \
+  -b cookies.txt \
   -d '{
     "name": "ci-pipeline",
     "expires_days": 90,
@@ -259,7 +255,7 @@ La clave completa solo se devuelve una vez. Guárdala de forma segura.
 ```bash
 curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer stk_abc123...' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -d '{...}'
 ```
 
@@ -305,7 +301,7 @@ Para problemas específicos del proveedor (credenciales, cola, hardware), consul
 | `/api/cloud/jobs/{id}` | DELETE | Eliminar un trabajo completado |
 | `/api/metrics` | GET | Obtener métricas de trabajo y costo |
 | `/api/cloud/metrics/cost-limit` | GET | Obtener estado actual del límite de costo |
-| `/api/cloud/providers/{provider}` | PUT | Actualizar ajustes del proveedor |
+| `/api/cloud/providers/{provider}/config` | PUT | Actualizar ajustes del proveedor |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | Endpoint de subida compatible con S3 |
 
 Para endpoints específicos del proveedor, ver:

@@ -20,6 +20,8 @@
 
     [:octicons-arrow-right-24: Web UI チュートリアル](webui/TUTORIAL.md)
 
+    [:octicons-arrow-right-24: ターミナルでジョブを監視](JOB_QUEUE.ja.md)
+
     [:octicons-arrow-right-24: エージェント](webui/AGENTS_GUIDE.ja.md)
 
 -   :material-chart-line:{ .lg .middle } __ローカルメトリクス__

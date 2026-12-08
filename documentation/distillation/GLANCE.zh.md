@@ -33,7 +33,7 @@ Glance 更像是“带分段日程的单图 LoRA”，而非真正的蒸馏流�
 
 ## Step 2 – 训练 Slow LoRA（早期步）
 
-创建 `config/glance-slow.json`，填入早期步列表：
+创建 `config/glance-slow/config.json`，填入早期步列表：
 
 ```json
 {
@@ -52,12 +52,12 @@ Glance 更像是“带分段日程的单图 LoRA”，而非真正的蒸馏流�
 运行：
 
 ```bash
-simpletuner train --config config/glance-slow.json
+simpletuner train --env glance-slow
 ```
 
 ## Step 3 – 训练 Fast LoRA（后期步）
 
-将配置复制为 `config/glance-fast.json`，修改输出路径与时间步列表：
+将配置复制为 `config/glance-fast/config.json`，修改输出路径与时间步列表：
 
 ```json
 {
@@ -76,7 +76,7 @@ simpletuner train --config config/glance-slow.json
 运行：
 
 ```bash
-simpletuner train --config config/glance-fast.json
+simpletuner train --env glance-fast
 ```
 
 注记：

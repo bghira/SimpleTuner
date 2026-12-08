@@ -18,11 +18,11 @@
 
 ---
 
-## 结构化日志
+## 结构化日志 { #结构化日志 }
 
 SimpleTuner 云训练使用结构化 JSON 日志系统，提供一致、可解析的日志输出，并自动跟踪 Correlation ID 以便分布式追踪。
 
-### 配置
+### 配置 { #配置 }
 
 使用环境变量配置日志：
 
@@ -60,7 +60,7 @@ init_from_env()
 
 </details>
 
-### JSON 日志格式
+### JSON 日志格式 { #json-日志格式 }
 
 启用 JSON 输出时，每条日志包含：
 
@@ -99,7 +99,7 @@ init_from_env()
 | `source` | 文件、行号、函数名 |
 | `extra` | 来自 LogContext 的额外结构化字段 |
 
-### LogContext 字段注入
+### LogContext 字段注入 { #logcontext-字段注入 }
 
 使用 `LogContext` 可以在作用域内自动为日志添加结构化字段：
 
@@ -228,7 +228,7 @@ async with get_async_client() as client:
 
 ---
 
-## 后台任务
+## 后台任务 { #后台任务 }
 
 云训练系统会运行多个后台工作器来处理异步操作。
 
@@ -255,7 +255,7 @@ await stop_background_tasks()
 
 </details>
 
-### 任务状态轮询工作器
+### 任务状态轮询工作器 { #任务状态轮询工作器 }
 
 当 Webhook 不可用（例如位于防火墙后）时，轮询工作器会同步云提供商的任务状态。
 
@@ -302,7 +302,7 @@ async def _should_auto_enable_polling(self) -> bool:
 
 </details>
 
-### 队列处理工作器
+### 队列处理工作器 { #队列处理工作器 }
 
 根据队列优先级和并发限制调度与分发任务。
 
@@ -314,7 +314,7 @@ async def _should_auto_enable_polling(self) -> bool:
 
 **队列处理间隔：** 5 秒（固定）
 
-### 审批过期工作器
+### 审批过期工作器 { #审批过期工作器 }
 
 自动过期并拒绝超时的审批请求。
 
@@ -348,7 +348,7 @@ Mark approval requests as expired
 
 </details>
 
-### 配置选项
+### 配置选项 { #配置选项 }
 
 #### 环境变量
 
@@ -400,7 +400,7 @@ if config.job_polling_enabled:
 
 ---
 
-## 使用日志进行调试
+## 使用日志进行调试 { #使用日志进行调试 }
 
 ### 查找相关日志
 

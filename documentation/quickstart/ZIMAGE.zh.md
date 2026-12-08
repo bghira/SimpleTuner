@@ -397,7 +397,7 @@ simpletuner train
 **选项 3（Legacy 方式 - 仍可用）：**
 
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 这将开始将文本嵌入与 VAE 输出缓存到磁盘。

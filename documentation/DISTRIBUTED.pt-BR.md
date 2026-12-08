@@ -419,7 +419,7 @@ Em treinamento multi-node:
 - O job de treinamento falhara em todos os nodes devido a falha de comunicacao distribuida
 - Orquestradores devem monitorar falhas de qualquer node no cluster
 
-Veja [Infraestrutura de Resiliencia](experimental/cloud/RESILIENCE.md#circuit-breaker-de-gpu) para formato detalhado do payload do webhook e acesso programatico.
+Veja [Infraestrutura de Resiliencia](experimental/cloud/RESILIENCE.pt-BR.md#gpu-circuit-breaker) para formato detalhado do payload do webhook e acesso programatico.
 
 ## Observacoes do treinamento distribuido
 

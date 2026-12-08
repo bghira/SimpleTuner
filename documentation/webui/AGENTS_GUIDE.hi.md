@@ -109,3 +109,5 @@ simpletuner agents runs log "$RUN_ID"
 ## WebUI में Agents इस्तेमाल करें { #webui }
 
 विज़ुअल सेटअप और **Interact**, **Templates** तथा **Runs** के लिए **Administration → Agents** खोलें। गोल रोबोट बटन से फ़्लोटिंग चैट भी खुलती है। इसकी प्राथमिकताएँ `simpletuner agents config launcher` से देखें। ब्राउज़र के चरणों, रन हिस्ट्री और लॉग व्यूअर के लिए [Web UI ट्यूटोरियल में Agents](TUTORIAL.hi.md#notification-agents) देखें।
+
+Interact में हार्नेस से मिलने वाला हर नया आउटपुट 90 सेकंड का निष्क्रियता टाइमर फिर शुरू करता है, भले ही टूल का चरण वही हो। आउटपुट बंद होने पर समय सीमा समाप्त हो सकती है।

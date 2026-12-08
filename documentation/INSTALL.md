@@ -226,7 +226,8 @@ You can organize images in a single folder or neatly organize them into subdirec
 
 ### Captioning
 
-SimpleTuner provides [captioning scripts](/scripts/toolkit/README.md) for mass-renaming files. Caption formats supported:
+Generate captions with [CaptionFlow](CAPTIONFLOW.md). The trainer accepts these caption sources.
+
 - Filename as caption (default)
 - Text files with `--caption_strategy=textfile`
 - JSONL, CSV, or advanced metadata files

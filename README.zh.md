@@ -185,7 +185,7 @@ SimpleTuner 支持以下模型系列。详细的训练功能支持请参阅[快�
 - **[Cosmos2 指南](/documentation/quickstart/COSMOS2IMAGE.md)** - 多模态图像生成
 - **[OmniGen 指南](/documentation/quickstart/OMNIGEN.md)** - 统一图像生成模型
 - **[Qwen Image 指南](/documentation/quickstart/QWEN_IMAGE.md)** - 20B 参数大规模训练
-- **[Stable Cascade Stage C 指南](/quickstart/STABLE_CASCADE_C.md)** - 带先验+解码器联合验证的先验 LoRA
+- **[Stable Cascade Stage C 指南](/documentation/quickstart/STABLE_CASCADE_C.zh.md)** - 带先验+解码器联合验证的先验 LoRA
 - **[Kandinsky 5.0 Image 指南](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - 使用 Qwen2.5-VL + Flux VAE 的图像生成
 - **[Kandinsky 5.0 Video 指南](/documentation/quickstart/KANDINSKY5_VIDEO.md)** - 使用 HunyuanVideo VAE 的视频生成
 

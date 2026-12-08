@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## Configuración inicial: crear una cuenta admin
 
-En el primer inicio, SimpleTuner requiere que crees una cuenta de administrador. Cuando visites el WebUI por primera vez, verás una pantalla de configuración que te pedirá crear el primer usuario admin.
+El entrenamiento local puede usar el modo de usuario único. Para habilitar el acceso multiusuario o un túnel de Cloudflare administrado, abre **Manage Users**, crea la primera cuenta de administrador e inicia sesión.
 
 Ingresa tu correo, nombre de usuario y una contraseña segura. Esta cuenta tendrá privilegios administrativos completos.
 
@@ -150,7 +150,7 @@ Después de configurar las rutas predeterminadas, llegarás a un paso donde se p
 
 Si tienes varias GPUs y quieres usar solo la segunda, aquí es donde puedes hacerlo.
 
-> **Nota para usuarios multi-GPU:** Al entrenar con múltiples GPUs, los requisitos de tamaño del dataset aumentan proporcionalmente. El tamaño de batch efectivo se calcula como `train_batch_size × num_gpus × gradient_accumulation_steps`. Si tu dataset es más pequeño que este valor, tendrás que aumentar el ajuste `repeats` en la configuración del dataset o habilitar la opción `--allow_dataset_oversubscription` en la configuración avanzada. Consulta la [sección de tamaño de batch](#consideraciones-de-tamaño-de-batch-multi-gpu) más abajo para más detalles.
+> **Nota para usuarios multi-GPU:** Al entrenar con múltiples GPUs, los requisitos de tamaño del dataset aumentan proporcionalmente. El tamaño de batch efectivo se calcula como `train_batch_size × num_gpus × gradient_accumulation_steps`. Si tu dataset es más pequeño que este valor, tendrás que aumentar el ajuste `repeats` en la configuración del dataset o habilitar la opción `--allow_dataset_oversubscription` en la configuración avanzada. Consulta la [sección de tamaño de batch](#multi-gpu-batch-size-considerations) más abajo para más detalles.
 
 #### Crear tu primer entorno de entrenamiento
 
@@ -323,7 +323,7 @@ Estos son solo puntos de partida que ayudan a los nuevos usuarios a tomar mejore
 
 **NOTA**: Si planeas usar DeepSpeed más adelante, la elección del optimizador no importa demasiado aquí.
 
-##### Consideraciones de tamaño de batch multi-GPU
+##### Consideraciones de tamaño de batch multi-GPU { #multi-gpu-batch-size-considerations }
 
 Al entrenar con múltiples GPUs, ten en cuenta que tu dataset debe soportar el **tamaño de batch efectivo**:
 
@@ -372,6 +372,8 @@ En la página **Environment**, verás el trabajo de entrenamiento recién config
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 En **Training Events**, filtra los logs por worker o abre una imagen de validación terminada en la galería. Al apagar el servidor, **Stop local jobs** está marcado por defecto y **Stop worker jobs** es opcional. Desmarca **Stop local jobs** para que los entrenamientos locales continúen y el servidor vuelva a conectarse al reiniciar.
+
+Pliega **Training Progress** con la flecha de la cabecera para dejar espacio al entrenador. Para una ejecución remota, selecciona el checkpoint en **Checkpoints** y abre **Validation Gallery** para ver más imágenes que las miniaturas iniciales. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del conjunto de datos de ese trabajo.
 
 ## Agentes { #notification-agents }
 

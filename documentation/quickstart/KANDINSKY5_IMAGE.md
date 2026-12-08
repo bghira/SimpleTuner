@@ -222,7 +222,7 @@ simpletuner train
 **Option 2 (Legacy):**
 
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 ## Notes & troubleshooting tips

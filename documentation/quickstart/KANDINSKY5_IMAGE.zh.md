@@ -222,7 +222,7 @@ simpletuner train
 **选项 2（Legacy）：**
 
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 ## 注意事项与排错提示

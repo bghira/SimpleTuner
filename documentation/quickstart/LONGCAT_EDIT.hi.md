@@ -90,14 +90,10 @@ cp config/config.json.example config/config.json
 
 ## 5) इंफ़रेंस / वैलिडेशन कमांड्स
 
-त्वरित CLI वैलिडेशन:
+ऑर्केस्ट्रेटर में चल रहे जॉब की वैलिडेशन सेटिंग्स से नमूने बनवाने के लिए उसका ID `simpletuner monitor` में देखें।
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour edit \
-  --validation_resolution 768x768 \
-  --validation_guidance 4.5 \
-  --validation_num_inference_steps 40
+simpletuner jobs validate JOB_ID
 ```
 
 WebUI: **Edit** पाइपलाइन चुनें, सोर्स इमेज और edit निर्देश दोनों दें।
@@ -108,7 +104,7 @@ WebUI: **Edit** पाइपलाइन चुनें, सोर्स इम
 
 कॉन्फ़िग और dataloader सेट होने के बाद:
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 सुनिश्चित करें कि training के दौरान reference dataset उपलब्ध है, ताकि conditioning latents गणना किए जा सकें या कैश से लोड हों।
 

@@ -106,3 +106,5 @@ simpletuner agents runs log "$RUN_ID"
 ## 在 WebUI 中使用代理 { #webui }
 
 打开 **Administration → Agents** 进行可视化配置并使用 **Interact**、**Templates** 和 **Runs**。点击圆形机器人按钮也可打开浮动对话。用 `simpletuner agents config launcher` 查看其偏好设置。浏览器操作步骤、运行历史和日志查看器见 [Web UI 教程中的 Agents 部分](TUTORIAL.zh.md#notification-agents)。
+
+在 Interact 中，即使仍处于同一工具阶段，每次收到运行工具的新输出都会重置 90 秒的空闲计时器。持续没有输出时，该轮对话会超时。

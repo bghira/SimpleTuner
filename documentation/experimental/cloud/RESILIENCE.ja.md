@@ -308,7 +308,7 @@ ERROR - All 3 attempts failed: TimeoutError
 ### プロバイダ設定
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
+curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
   -H "Content-Type: application/json" \
   -d '{"http_timeout": 60.0}'
 ```
@@ -362,7 +362,7 @@ reset_all_circuit_breakers()
 - 例外型が `retryable_exceptions` に含まれるか確認
 - HTTP ステータスが `retryable_status_codes` に含まれるか確認
 
-## GPU サーキットブレーカ
+## GPU サーキットブレーカ { #gpu-circuit-breaker }
 
 外部サービス用サーキットブレーカに加え、SimpleTuner には **GPU サーキットブレーカ** が含まれており、GPU ハードウェアの健全性を監視し、トレーニング中の CUDA 障害を検出します。これはクラウドトレーニングで特に重要で、GPU ハードウェア障害を早期に検出しないと費用が無駄になります。
 

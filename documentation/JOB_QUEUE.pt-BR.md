@@ -499,7 +499,7 @@ GET /api/queue/stats
 Controle quantos jobs locais e GPUs podem ser usados simultaneamente via o endpoint de concorrencia existente:
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 

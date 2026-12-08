@@ -38,7 +38,7 @@ SimpleTuner 支持外部身份提供方的单点登录（SSO）。用户可以�
 ### 通过 API 配置
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "corporate-sso",
@@ -60,12 +60,7 @@ curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
 在身份提供方配置以下回调地址：
 
 ```
-https://your-simpletuner-host/api/cloud/external-auth/oidc/{provider-name}/callback
-```
-
-例如提供方名为 `corporate-sso` 时：
-```
-https://simpletuner.example.com/api/cloud/external-auth/oidc/corporate-sso/callback
+https://simpletuner.example.com/api/auth/external/oidc/callback-redirect
 ```
 
 ### OIDC 登录流程
@@ -105,7 +100,7 @@ https://simpletuner.example.com/api/cloud/external-auth/oidc/corporate-sso/callb
 ### 通过 API 配置
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "company-ldap",
@@ -139,7 +134,7 @@ LDAP 登录为用户名/密码方式，用户在 SimpleTuner 登录页面输入 
 
 ```bash
 # API 登录
-curl -X POST http://localhost:8001/api/cloud/external-auth/ldap/login \
+curl -X POST http://localhost:8001/api/auth/external/ldap/login \
   -H "Content-Type: application/json" \
   -d '{
     "username": "jsmith",
@@ -185,20 +180,20 @@ LDAP 使用 LDAP 组 DN。
 
 | 方法 | 端点 | 描述 |
 |--------|----------|-------------|
-| GET | `/api/cloud/external-auth/providers` | 列出已配置提供方 |
-| POST | `/api/cloud/external-auth/providers` | 创建提供方 |
-| PATCH | `/api/cloud/external-auth/providers/{name}` | 更新提供方 |
-| DELETE | `/api/cloud/external-auth/providers/{name}` | 删除提供方 |
-| GET | `/api/cloud/external-auth/providers/{name}/test` | 测试提供方连接 |
-| GET | `/api/cloud/external-auth/oidc/{provider}/start` | 启动 OIDC 流程 |
-| GET | `/api/cloud/external-auth/oidc/callback` | OIDC 回调 |
-| POST | `/api/cloud/external-auth/ldap/login` | LDAP 登录 |
-| GET | `/api/cloud/external-auth/available` | 列出可用提供方（公开） |
+| GET | `/api/auth/external/providers` | 列出已配置提供方 |
+| POST | `/api/auth/external/providers` | 创建提供方 |
+| PATCH | `/api/auth/external/providers/{name}` | 更新提供方 |
+| DELETE | `/api/auth/external/providers/{name}` | 删除提供方 |
+| POST | `/api/auth/external/providers/{name}/test` | 测试提供方连接 |
+| GET | `/api/auth/external/oidc/start?provider={provider}&redirect_uri={redirect_uri}` | 启动 OIDC 流程 |
+| GET | `/api/auth/external/oidc/callback` | OIDC 回调 |
+| POST | `/api/auth/external/ldap/login` | LDAP 登录 |
+| GET | `/api/auth/external/available` | 列出可用提供方（公开） |
 
 ## CLI 命令
 
 ```bash
-# 列出提供方（需要管理员权限）
+# 检查是否配置了外部提供商
 simpletuner auth users auth-status
 
 # 外部认证通过 Web UI 或 API 管理

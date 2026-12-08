@@ -109,7 +109,7 @@ CUDA の attention オプション:
 
 設定とデータローダーの準備後:
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 条件付き latent を生成できるよう、学習データに開始フレームが含まれていることを確認してください。
 

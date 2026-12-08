@@ -15,7 +15,7 @@ El servidor realiza conexiones HTTPS salientes a los proveedores en la nube conf
 
 | Origen | Endpoint | Propósito |
 |--------|----------|-----------|
-| Infraestructura del proveedor de nube | `/api/webhooks/{provider}` | Actualizaciones del estado de trabajos |
+| Infraestructura del proveedor de nube | `/api/webhooks/replicate/prediction` | Actualizaciones del estado de trabajos |
 | Trabajo de entrenamiento en la nube | `/api/cloud/storage/{bucket}/{key}` | Subir salidas de entrenamiento |
 | Sistemas de monitoreo | `/api/cloud/health`, `/api/cloud/metrics/prometheus` | Salud y métricas |
 
@@ -37,7 +37,7 @@ Para mayor seguridad, puedes restringir la entrega de webhooks a rangos de IP es
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -79,6 +79,8 @@ Los webhooks rechazados se registran en el rastro de auditoría:
 curl "http://localhost:8080/api/audit?event_type=webhook_rejected&limit=100"
 ```
 
+En **Cloud → Configuration → Webhook**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**.
+
 ## Configuración de proxy
 
 ### Variables de entorno
@@ -109,7 +111,7 @@ export SIMPLETUNER_HTTP_TIMEOUT="60"
 
 ```python
 # Via API
-PUT /api/cloud/providers/{provider}
+PUT /api/cloud/providers/{provider}/config
 {
     "ssl_verify": true,
     "ssl_ca_bundle": "/etc/pki/tls/certs/corporate-ca.crt",
@@ -242,7 +244,7 @@ Plantillas de arranque rápido para casos comunes:
 <summary>Aplicar una plantilla</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/templates/standard
+curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 

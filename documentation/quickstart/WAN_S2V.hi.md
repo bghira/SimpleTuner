@@ -53,7 +53,7 @@ pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/w
 pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
 ```
 
-मैनुअल इंस्टॉलेशन या डेवलपमेंट सेटअप के लिए [इंस्टॉलेशन डॉक्यूमेंटेशन](/documentation/INSTALL.md) देखें।
+मैनुअल इंस्टॉलेशन या डेवलपमेंट सेटअप के लिए [इंस्टॉलेशन डॉक्यूमेंटेशन](../INSTALL.hi.md) देखें।
 #### SageAttention 2
 
 यदि आप SageAttention 2 का उपयोग करना चाहते हैं, तो कुछ चरणों का पालन करना होगा।
@@ -126,7 +126,7 @@ Wan, SimpleTuner के सबसे भारी मॉडलों में �
 cp config/config.json.example config/config.json
 ```
 
-Multi-GPU उपयोगकर्ता GPU की संख्या कॉन्फ़िगर करने की जानकारी के लिए [इस डॉक्यूमेंट](/documentation/OPTIONS.md#environment-configuration-variables) को देख सकते हैं।
+Multi-GPU उपयोगकर्ता GPU की संख्या कॉन्फ़िगर करने की जानकारी के लिए [इस डॉक्यूमेंट](../OPTIONS.hi.md#environment-configuration-variables) को देख सकते हैं।
 
 आखिर में आपका कॉन्फ़िगरेशन कुछ ऐसा दिखेगा:
 
@@ -219,7 +219,7 @@ Wan S2V में स्मूद मूवमेंट और कम आइड�
 
 SimpleTuner में प्रयोगात्मक फीचर हैं जो ट्रेनिंग की स्थिरता और प्रदर्शन को काफी बेहतर कर सकते हैं।
 
-*   **[Scheduled Sampling (Rollout)](/documentation/experimental/SCHEDULED_SAMPLING.md):** एक्सपोज़र बायस घटाता है और आउटपुट क्वालिटी बेहतर करता है, क्योंकि ट्रेनिंग के दौरान मॉडल को अपने इनपुट्स खुद जनरेट करने देता है।
+*   **[Scheduled Sampling (Rollout)](../experimental/SCHEDULED_SAMPLING.hi.md):** एक्सपोज़र बायस घटाता है और आउटपुट क्वालिटी बेहतर करता है, क्योंकि ट्रेनिंग के दौरान मॉडल को अपने इनपुट्स खुद जनरेट करने देता है।
 
 > ये फीचर ट्रेनिंग का कंप्यूटेशनल ओवरहेड बढ़ाते हैं।
 
@@ -229,7 +229,7 @@ SimpleTuner में प्रयोगात्मक फीचर हैं �
 
 > **Experimental**: TREAD नया लागू किया गया फीचर है। यह काम करता है, लेकिन सबसे अच्छे कॉन्फ़िगरेशन अभी भी खोजे जा रहे हैं।
 
-[TREAD](/documentation/TREAD.md) (paper) का मतलब है **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion। यह तरीका Wan S2V ट्रेनिंग को तेज कर सकता है क्योंकि यह ट्रांसफॉर्मर लेयर्स के बीच टोकन को समझदारी से रूट करता है। स्पीडअप इस बात पर निर्भर है कि आप कितने टोकन ड्रॉप करते हैं।
+[TREAD](../TREAD.hi.md) (paper) का मतलब है **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion। यह तरीका Wan S2V ट्रेनिंग को तेज कर सकता है क्योंकि यह ट्रांसफॉर्मर लेयर्स के बीच टोकन को समझदारी से रूट करता है। स्पीडअप इस बात पर निर्भर है कि आप कितने टोकन ड्रॉप करते हैं।
 
 #### त्वरित सेटअप
 
@@ -275,7 +275,7 @@ SimpleTuner में प्रयोगात्मक फीचर हैं �
 - **LoRA ट्रेनिंग के लिए**: हल्की धीमी गति दिख सकती है - अलग-अलग कॉन्फ़िग ट्राई करें
 - **ऊंचा रिज़ॉल्यूशन = बेहतर स्पीडअप**: 1024px और उससे ऊपर में अधिक लाभ
 
-डिटेल्ड कॉन्फ़िगरेशन विकल्प और ट्रबलशूटिंग के लिए [TREAD की पूरी डॉक्यूमेंटेशन](/documentation/TREAD.md) देखें।
+डिटेल्ड कॉन्फ़िगरेशन विकल्प और ट्रबलशूटिंग के लिए [TREAD की पूरी डॉक्यूमेंटेशन](../TREAD.hi.md) देखें।
 
 
 #### वैधता प्रॉम्प्ट
@@ -314,7 +314,7 @@ SimpleTuner में प्रयोगात्मक फीचर हैं �
 
 # स्थिर मूल्यांकन लॉस
 
-अगर आप मॉडल के प्रदर्शन को स्कोर करने के लिए stable MSE loss का उपयोग करना चाहते हैं, तो कॉन्फ़िगरेशन और व्याख्या के लिए [यह दस्तावेज़](/documentation/evaluation/EVAL_LOSS.md) देखें।
+अगर आप मॉडल के प्रदर्शन को स्कोर करने के लिए stable MSE loss का उपयोग करना चाहते हैं, तो कॉन्फ़िगरेशन और व्याख्या के लिए [यह दस्तावेज़](../evaluation/EVAL_LOSS.hi.md) देखें।
 
 #### वैधता प्रीव्यू
 
@@ -633,12 +633,12 @@ simpletuner train
 
 **विकल्प 3 (Legacy तरीका - अभी भी काम करता है):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 इससे text embed और VAE आउटपुट का डिस्क पर कैशिंग शुरू हो जाएगा।
 
-अधिक जानकारी के लिए [dataloader](/documentation/DATALOADER.md) और [tutorial](/documentation/TUTORIAL.md) दस्तावेज़ देखें।
+अधिक जानकारी के लिए [dataloader](../DATALOADER.hi.md) और [tutorial](../TUTORIAL.hi.md) दस्तावेज़ देखें।
 
 ## नोट्स और ट्रबलशूटिंग टिप्स
 

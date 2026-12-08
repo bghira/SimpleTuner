@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 默认 JSON 文件名为 `config.json`，键名与下方 `--arguments` 一致。JSON 中不需要前导 `--`，但也可以保留。
 
-需要可直接运行的示例？请查看 [simpletuner/examples/README.md](/simpletuner/examples/README.md) 中的预置。
+需要可直接运行的示例？请查看 [simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.zh.md) 中的预置。
 
 ### 简易配置脚本（***推荐***）
 
@@ -2150,7 +2150,7 @@ JPEG XL 需要安装 `simpletuner[jxl]` 可选依赖，并使用支持 `image/jx
 - **内容**：WebP、JPEG 和 JPEG XL 的质量，范围 1 到 100。
 - **默认值**：90。PNG 会忽略此项。
 
-## 环境配置变量
+## 环境配置变量 { #environment-configuration-variables }
 
 上述选项大多适用于 `config.json`，但有些条目必须在 `config.env` 中设置。
 

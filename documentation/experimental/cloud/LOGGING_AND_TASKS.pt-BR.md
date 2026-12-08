@@ -99,7 +99,7 @@ Quando a saida JSON esta habilitada, cada entrada de log inclui:
 | `source` | Arquivo, numero de linha e nome da funcao |
 | `extra` | Campos estruturados adicionais do LogContext |
 
-### LogContext para injecao de campos
+### LogContext para injeção de campos { #logcontext-para-injeção-de-campos }
 
 Use `LogContext` para adicionar automaticamente campos estruturados a todos os logs dentro de um escopo:
 

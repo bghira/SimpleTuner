@@ -185,7 +185,7 @@ SimpleTunerは以下のモデルファミリーをサポートしています。
 - **[Cosmos2ガイド](/documentation/quickstart/COSMOS2IMAGE.md)** - マルチモーダル画像生成
 - **[OmniGenガイド](/documentation/quickstart/OMNIGEN.md)** - 統合画像生成モデル
 - **[Qwen Imageガイド](/documentation/quickstart/QWEN_IMAGE.md)** - 20Bパラメータ大規模トレーニング
-- **[Stable Cascade Stage Cガイド](/quickstart/STABLE_CASCADE_C.md)** - 結合されたprior+decoder検証を備えたPrior LoRA
+- **[Stable Cascade Stage Cガイド](/documentation/quickstart/STABLE_CASCADE_C.ja.md)** - 結合されたprior+decoder検証を備えたPrior LoRA
 - **[Kandinsky 5.0 Imageガイド](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Qwen2.5-VL + Flux VAEを使用した画像生成
 - **[Kandinsky 5.0 Videoガイド](/documentation/quickstart/KANDINSKY5_VIDEO.md)** - HunyuanVideo VAEを使用したビデオ生成
 

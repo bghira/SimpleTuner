@@ -419,7 +419,7 @@ Multi-node training में:
 - Distributed communication failure के कारण training job सभी nodes पर fail होगा
 - Orchestrators को cluster में किसी भी node से failures monitor करने चाहिए
 
-विस्तृत webhook payload format और programmatic access के लिए [Resilience Infrastructure](experimental/cloud/RESILIENCE.md#gpu-circuit-breaker) देखें।
+विस्तृत webhook payload format और programmatic access के लिए [Resilience Infrastructure](experimental/cloud/RESILIENCE.hi.md#gpu-circuit-breaker) देखें।
 
 ## Distributed training caveats
 

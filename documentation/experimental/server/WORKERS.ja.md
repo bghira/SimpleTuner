@@ -44,7 +44,7 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 ### 2. ワーカートークンを作成
 
-**Web UI:** Administration → Workers → Create Worker
+**Web UI:** GPU Workers → Add Worker → Create Worker
 
 **API:**
 
@@ -101,7 +101,7 @@ simpletuner worker
 
 ### 4. ワーカーにジョブを送信
 
-**Web UI:** 学習を設定後、**Train in Cloud** → **Worker** を選択
+トレーナーで環境を選び、**Run** をクリックします。今回だけ割り当てを変更するには、**Change workers for this run** でランク順にホストを選び、**Run on selected workers** をクリックします。
 
 **API:**
 

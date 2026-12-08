@@ -90,14 +90,10 @@ cp config/config.json.example config/config.json
 
 ## 5) 推論 / 検証コマンド
 
-クイック CLI 検証:
+オーケストレーターで実行中のジョブに、そのジョブの検証設定でサンプル生成を要求できます。ジョブ ID は `simpletuner monitor` で確認します。
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour edit \
-  --validation_resolution 768x768 \
-  --validation_guidance 4.5 \
-  --validation_num_inference_steps 40
+simpletuner jobs validate JOB_ID
 ```
 
 WebUI: **Edit** パイプラインを選択し、元画像と編集指示の両方を入力します。
@@ -108,7 +104,7 @@ WebUI: **Edit** パイプラインを選択し、元画像と編集指示の両�
 
 設定とデータローダーの準備後:
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 条件付き latent を計算/キャッシュできるよう、参照データセットが学習時に存在していることを確認してください。
 

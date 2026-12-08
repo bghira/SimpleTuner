@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## 初回セットアップ: 管理者アカウントの作成
 
-初回起動時、SimpleTuner は管理者アカウントの作成を要求します。初めて WebUI にアクセスすると、最初の管理者ユーザーを作成するよう促すセットアップ画面が表示されます。
+ローカル学習にはシングルユーザーモードを利用できます。複数ユーザーでの利用や管理対象の Cloudflare Tunnel を有効にするには、**Manage Users** で最初の管理者を作成し、サインインしてください。
 
 メールアドレス、ユーザー名、および安全なパスワードを入力してください。このアカウントは完全な管理者権限を持ちます。
 
@@ -372,6 +372,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 **Training Events** ではワーカー別にログを絞り込み、検証後の画像をギャラリーで開けます。サーバー終了時は **Stop local jobs** が既定でオン、**Stop worker jobs** は任意です。**Stop local jobs** をオフにするとローカル学習を継続し、サーバーの再起動後に再接続できます。
+
+**Training Progress** は見出しの矢印で折りたためます。リモート実行では **Checkpoints** でチェックポイントを選び、**Validation Gallery** を開くとプレビュー以外の画像も閲覧できます。端末では `simpletuner monitor JOB_ID` で同じジョブのログ、検証出力、データセット設定を確認できます。
 
 ## エージェント { #notification-agents }
 

@@ -14,7 +14,7 @@ Este documento cubre el sistema de registro estructurado y los workers de tareas
   - [Worker de procesamiento de cola](#worker-de-procesamiento-de-cola)
   - [Worker de expiración de aprobaciones](#worker-de-expiración-de-aprobaciones)
   - [Opciones de configuración](#opciones-de-configuración)
-- [Depuración con logs](#depuración-con-logs)
+- [Depuración con logs](LOGGING_AND_TASKS.md#debugging-with-logs)
 
 ---
 
@@ -22,7 +22,7 @@ Este documento cubre el sistema de registro estructurado y los workers de tareas
 
 El entrenamiento en la nube de SimpleTuner usa un sistema de logging JSON estructurado que ofrece una salida de logs consistente y procesable, con seguimiento automático de IDs de correlación para trazado distribuido.
 
-### Configuración
+### Configuración { #configuración }
 
 Configura el logging mediante variables de entorno:
 
@@ -99,7 +99,7 @@ Cuando la salida JSON está habilitada, cada entrada de log incluye:
 | `source` | Archivo, número de línea y nombre de función |
 | `extra` | Campos estructurados adicionales de LogContext |
 
-### LogContext para inyección de campos
+### LogContext para inyección de campos { #logcontext-para-inyección-de-campos }
 
 Usa `LogContext` para añadir campos estructurados automáticamente a todos los logs dentro de un alcance:
 
@@ -157,7 +157,7 @@ Campos comunes para inyectar:
 | `step` | Fase de procesamiento (validation, upload, submission) |
 | `attempt` | Número de intento de reintento |
 
-### IDs de correlación
+### IDs de correlación { #ids-de-correlación }
 
 Los IDs de correlación permiten el trazado de solicitudes a través de límites de servicio. Estos:
 
@@ -314,7 +314,7 @@ Maneja la programación y el despacho de trabajos según la prioridad de la cola
 
 **Intervalo de procesamiento de cola:** 5 segundos (fijo)
 
-### Worker de expiración de aprobaciones
+### Worker de expiración de aprobaciones { #worker-de-expiración-de-aprobaciones }
 
 Expira y rechaza automáticamente solicitudes de aprobación pendientes que han superado su fecha límite.
 
@@ -348,7 +348,7 @@ Mark approval requests as expired
 
 </details>
 
-### Opciones de configuración
+### Opciones de configuración { #opciones-de-configuración }
 
 #### Variable de entorno
 

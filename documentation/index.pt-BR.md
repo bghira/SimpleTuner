@@ -20,6 +20,8 @@
 
     [:octicons-arrow-right-24: Tutorial da Web UI](webui/TUTORIAL.md)
 
+    [:octicons-arrow-right-24: Monitorar trabalhos no terminal](JOB_QUEUE.pt-BR.md)
+
     [:octicons-arrow-right-24: Agentes](webui/AGENTS_GUIDE.pt-BR.md)
 
 -   :material-chart-line:{ .lg .middle } __Métricas locais__

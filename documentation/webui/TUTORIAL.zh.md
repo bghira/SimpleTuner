@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## 首次设置：创建管理员账户
 
-首次启动时，SimpleTuner 需要您创建一个管理员账户。当您首次访问 Web 界面时，您将看到一个设置屏幕，提示您创建第一个管理员用户。
+本地训练可以使用单用户模式。如需多用户访问或托管的 Cloudflare Tunnel，请打开 **Manage Users**，创建首个管理员账户并登录。
 
 输入您的电子邮件、用户名和安全密码。此账户将拥有完整的管理权限。
 
@@ -372,6 +372,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 在 **Training Events** 中，可按工作节点筛选日志或在图库中打开已完成的验证图像。关闭服务器时默认选中 **Stop local jobs**，可另选 **Stop worker jobs**。取消勾选 **Stop local jobs** 可让本地训练继续，并在服务器重启后重新连接。
+
+可使用标题栏的箭头折叠 **Training Progress**。对于远程训练，在 **Checkpoints** 中选择检查点并打开 **Validation Gallery**，即可浏览缩略图预览之外的图像。在终端运行 `simpletuner monitor JOB_ID` 可查看同一作业的日志、验证输出及数据集配置。
 
 ## 代理 { #notification-agents }
 

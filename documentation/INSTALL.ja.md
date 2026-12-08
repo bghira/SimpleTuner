@@ -226,7 +226,7 @@ CONFIG_BACKEND=json
 
 ### キャプショニング
 
-SimpleTuner はファイルの一括名前変更のための[キャプショニングスクリプト](/scripts/toolkit/README.md)を提供します。サポートされるキャプション形式:
+[CaptionFlow](CAPTIONFLOW.ja.md) でキャプションを生成できます。トレーナーは次の形式を読み取ります。
 - ファイル名をキャプションとして使用(デフォルト)
 - `--caption_strategy=textfile` でテキストファイル
 - JSONL、CSV、または高度なメタデータファイル

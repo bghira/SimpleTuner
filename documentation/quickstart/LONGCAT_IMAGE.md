@@ -78,7 +78,7 @@ Edit the fields above (model_family, flavour, precision, paths). Point `output_d
 
 ### Start training (CLI)
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 or launch the WebUI and start a run from the Jobs page after selecting the same config.
 
@@ -98,14 +98,10 @@ or launch the WebUI and start a run from the Jobs page after selecting the same 
 - Steps: ~30 for speed checks; 40–50 for best quality.
 - Validation preview works out of the box; latents are unpacked before decoding to avoid channel mismatches.
 
-Example (CLI validate):
+For a running orchestrator-managed job, request samples using its saved validation settings. Find its ID with `simpletuner monitor`.
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour final \
-  --validation_resolution 1024x1024 \
-  --validation_num_inference_steps 30 \
-  --validation_guidance 4.5
+simpletuner jobs validate JOB_ID
 ```
 
 ---

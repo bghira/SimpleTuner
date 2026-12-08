@@ -41,7 +41,7 @@ El entrenamiento produce un modelo que necesita un destino. Configura uno de:
 | Destino | Configuración | Mejor para |
 |-------------|-------|----------|
 | **HuggingFace Hub** | Configura la variable de entorno `HF_TOKEN`, habilita en la pestaña Publishing | Compartir modelos, acceso fácil |
-| **Descarga local** | Configura URL de webhook, expón el servidor vía ngrok | Privacidad, flujos locales |
+| **Descarga local** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacidad, flujos locales |
 | **Almacenamiento S3** | Configura endpoint en la pestaña Publishing | Acceso del equipo, archivo |
 
 Consulta [Recibir modelos entrenados](TUTORIAL.md#receiving-trained-models) para la configuración paso a paso.
@@ -168,7 +168,7 @@ Esto permite un modo de "solo descarga" donde:
 2. SimpleTuner autoconfigura los ajustes de publicación S3
 3. Los modelos entrenados se suben de vuelta a tu máquina
 
-**Nota:** Necesitarás exponer tu instancia local de SimpleTuner vía ngrok, cloudflared o similar para que el proveedor en la nube pueda alcanzarla.
+En **Cloud → Configuration → Webhook**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**.
 
 ## Añadir nuevos proveedores
 

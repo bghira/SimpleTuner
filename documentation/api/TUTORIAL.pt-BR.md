@@ -150,20 +150,20 @@ services:
 
 ## Autenticacao
 
-O SimpleTuner suporta autenticacao multi-usuario. Na primeira inicializacao, voce precisa criar uma conta admin.
+O treinamento local pode usar o modo de usuário único. Para habilitar o acesso multiusuário ou um túnel gerenciado da Cloudflare, abra **Manage Users**, crie a primeira conta de administrador e entre com ela.
 
 ### Setup inicial
 
 Verifique se o setup e necessario:
 
 ```bash
-curl -s http://localhost:8001/api/cloud/auth/setup/status | jq
+curl -s http://localhost:8001/api/auth/setup/status | jq
 ```
 
 Se `needs_setup` for `true`, crie o primeiro admin:
 
 ```bash
-curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
+curl -s -X POST http://localhost:8001/api/auth/setup/first-admin \
   -H 'Content-Type: application/json' \
   -d '{
     "email": "admin@example.com",
@@ -178,13 +178,13 @@ Para acesso via scripts, gere uma API key apos logar:
 
 ```bash
 # Login first (stores session cookie)
-curl -s -X POST http://localhost:8001/api/cloud/auth/login \
+curl -s -X POST http://localhost:8001/api/auth/login \
   -H 'Content-Type: application/json' \
   -c cookies.txt \
   -d '{"username": "admin", "password": "your-secure-password"}'
 
 # Create an API key
-curl -s -X POST http://localhost:8001/api/cloud/auth/api-keys \
+curl -s -X POST http://localhost:8001/api/auth/api-keys \
   -H 'Content-Type: application/json' \
   -b cookies.txt \
   -d '{"name": "automation-key"}' | jq
@@ -900,7 +900,7 @@ Labels suportam glob patterns (`*` corresponde a qualquer conjunto de caracteres
 - `POST /api/configs/{name}/dataloader` – regenera um arquivo de dataloader se voce quiser defaults
 - `GET /api/training/status` – estado de alto nivel, `job_id` ativo e info de startup
 - `GET /api/training/events?since_index=N` – stream incremental de logs
-- `POST /api/training/checkpoints` – lista checkpoints do output dir do job ativo
+- `GET /api/training/checkpoints` – lista checkpoints do output dir do job ativo
 - `GET /api/system/status?include_allocation=true` – metricas do sistema com info de alocacao de GPU
 - `GET /api/queue/stats` – estatisticas de fila incluindo alocacao de GPU local
 - `POST /api/queue/submit` – envia job local ou worker com fila consciente de GPU

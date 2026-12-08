@@ -108,3 +108,5 @@ simpletuner agents runs log "$RUN_ID"
 ## WebUI でエージェントを使う { #webui }
 
 **Administration → Agents** で設定、**Interact**、**Templates**、**Runs** を利用できます。丸いロボットボタンからフローティングチャットも開けます。ランチャーの設定は `simpletuner agents config launcher` で確認できます。ブラウザーでの手順、実行履歴、ログの表示は [Web UI チュートリアルのエージェント](TUTORIAL.ja.md#notification-agents)を参照してください。
+
+Interact では、同じツール処理の途中でも、ハーネスから出力が届くたびに 90 秒の無通信タイマーがリセットされます。出力が途絶えるとタイムアウトします。

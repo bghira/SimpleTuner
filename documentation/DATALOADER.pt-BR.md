@@ -924,7 +924,7 @@ Se muitos arquivos estão sendo filtrados como `too_small`:
 2. Para `resolution_type=pixel`, `minimum_image_size` é o comprimento mínimo da borda mais curta
 3. Para `resolution_type=area` ou `pixel_area`, `minimum_image_size` é a área total mínima
 
-Veja a seção [Solução de Problemas](#solucionando-problemas-de-datasets-filtrados) abaixo para mais detalhes.
+Veja a seção [Solução de Problemas](DATALOADER.md#troubleshooting-filtered-datasets) abaixo para mais detalhes.
 
 ### `slider_strength`
 
@@ -1337,7 +1337,7 @@ Como em outras configurações de dataloader:
 - Atualizar a caption de uma amostra entre execuções de treinamento vai armazenar o novo embed em cache, mas não remover o antigo (órfão).
 - Quando uma imagem não existe em um dataset, seu nome de arquivo será usado como sua caption e um erro será emitido.
 
-## Cache local com dataset na nuvem
+## Cache local com dataset na nuvem { #local-cache-with-cloud-dataset }
 
 Para maximizar o uso de armazenamento local NVMe caro, talvez você queira armazenar apenas os arquivos de imagem (png, jpg) em um bucket S3 e usar o armazenamento local para fazer cache dos mapas de recursos extraídos do(s) text encoder(s) e do VAE (se aplicável).
 
@@ -1391,7 +1391,7 @@ Neste exemplo de configuração:
 
 **Nota:** O dataset `image_embeds` não tem opções para definir caminhos de dados. Eles são configurados via `cache_dir_vae` no backend de imagem.
 
-### Suporte a Hugging Face Datasets
+### Suporte a Hugging Face Datasets { #hugging-face-datasets-support }
 
 Defina `video_column` para datasets de vídeo ou `audio_column` para datasets de áudio se o Hub usar outro nome de coluna. Os valores padrão são `video` e `audio`, respectivamente. As chaves também são aceitas no objeto `huggingface`.
 

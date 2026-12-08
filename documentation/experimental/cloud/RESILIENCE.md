@@ -308,7 +308,7 @@ ERROR - All 3 attempts failed: TimeoutError
 ### Provider Settings
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
+curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
   -H "Content-Type: application/json" \
   -d '{"http_timeout": 60.0}'
 ```

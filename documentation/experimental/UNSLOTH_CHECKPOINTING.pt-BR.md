@@ -4,7 +4,7 @@ Resumo curto: use quando o job quase cabe, e tente FFN-only primeiro quando o mo
 
 O backend `unsloth` descarrega activations salvas para a CPU. O backend `torch` descarta essas activations e recalcula no backward. Unsloth pode comprar os últimos GiB para aumentar batch, resolução ou frames. Não é velocidade grátis. Se o run já cabe com `torch`, normalmente `torch` continua sendo o melhor default.
 
-## Controles
+## Controles { #controls }
 
 ```json
 {
@@ -82,7 +82,7 @@ Em `1024` tokens, o offload extra é ruído a menos que você já esteja sem VRA
 
 Com pesos completos treináveis, gradientes e optimizer dominaram o pico, então `unsloth` não economizou mais que `torch` naquele run sintético. PEFT fica mais perto do caso com pesos congelados.
 
-## Regra prática
+## Regra prática { #decision-rule }
 
 1. Se cabe sem checkpointing, deixe desligado.
 2. Se não cabe, tente `gradient_checkpointing_backend: torch-ffn`.

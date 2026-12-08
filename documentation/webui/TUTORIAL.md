@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## First-time setup: Creating an admin account
 
-On first launch, SimpleTuner requires you to create an administrator account. When you visit the WebUI for the first time, you'll see a setup screen prompting you to create the first admin user.
+Local training can use single-user mode. To enable multi-user access or a managed Cloudflare Tunnel, open **Manage Users**, create the first administrator and sign in.
 
 Enter your email, username, and a secure password. This account will have full administrative privileges.
 
@@ -373,6 +373,8 @@ On the **Environment** page, you'll see the newly-configured training job, and b
 <img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
 
 In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
+
+Collapse **Training Progress** with the chevron in its header to make room for the trainer. For a remote run, select its checkpoint in **Checkpoints** and open **Validation Gallery** to browse beyond the thumbnail preview. From a terminal, `simpletuner monitor JOB_ID` opens the same job’s logs, validation outputs and dataset configuration.
 
 ## Agents { #notification-agents }
 

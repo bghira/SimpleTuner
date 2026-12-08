@@ -78,7 +78,7 @@ cp config/config.json.example config/config.json
 
 ### प्रशिक्षण शुरू करें (CLI)
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 या WebUI लॉन्च करके Jobs पेज से उसी कॉन्फ़िग के साथ रन शुरू करें।
 
@@ -98,14 +98,10 @@ simpletuner train --config config/config.json
 - Steps: तेज़ चेक्स के लिए ~30; सर्वोत्तम गुणवत्ता के लिए 40–50।
 - Validation preview डिफ़ॉल्ट रूप से काम करता है; चैनल mismatch से बचने के लिए latents decode से पहले unpack होते हैं।
 
-उदाहरण (CLI validate):
+ऑर्केस्ट्रेटर में चल रहे जॉब की वैलिडेशन सेटिंग्स से नमूने बनवाने के लिए उसका ID `simpletuner monitor` में देखें।
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour final \
-  --validation_resolution 1024x1024 \
-  --validation_num_inference_steps 30 \
-  --validation_guidance 4.5
+simpletuner jobs validate JOB_ID
 ```
 
 ---

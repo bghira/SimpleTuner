@@ -15,7 +15,7 @@
 
 | ソース | エンドポイント | 目的 |
 |--------|----------|---------|
-| クラウドプロバイダ基盤 | `/api/webhooks/{provider}` | ジョブ状態更新 |
+| クラウドプロバイダ基盤 | `/api/webhooks/replicate/prediction` | ジョブ状態更新 |
 | クラウド学習ジョブ | `/api/cloud/storage/{bucket}/{key}` | 学習成果のアップロード |
 | 監視システム | `/api/cloud/health`, `/api/cloud/metrics/prometheus` | ヘルス/メトリクス |
 
@@ -37,7 +37,7 @@
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -109,7 +109,7 @@ export SIMPLETUNER_HTTP_TIMEOUT="60"
 
 ```python
 # Via API
-PUT /api/cloud/providers/{provider}
+PUT /api/cloud/providers/{provider}/config
 {
     "ssl_verify": true,
     "ssl_ca_bundle": "/etc/pki/tls/certs/corporate-ca.crt",
@@ -242,7 +242,7 @@ curl -X PUT http://localhost:8080/api/cloud/metrics/config \
 <summary>テンプレート適用</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/templates/standard
+curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 
@@ -553,11 +553,12 @@ SimpleTuner は S3 互換エンドポイントを提供し、クラウド学習�
 
 1. **公開 HTTPS エンドポイント** - クラウドプロバイダは `localhost` に到達できません
 2. **SSL 証明書** - 多くのプロバイダが HTTPS を要求
-3. **ファイアウォール許可** - 選択したポートへのインバウンドを許可
 
 ### オプション 1: Cloudflared Tunnel（推奨）
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) はファイアウォールポートを開けずに安全なトンネルを提供します。
+
+**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
 
 <details>
 <summary>セットアップ手順</summary>
@@ -604,12 +605,7 @@ sudo cloudflared service install
 
 **SimpleTuner の設定:**
 
-```bash
-# Set the public URL for S3 uploads
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com"
-```
-
-または Cloud タブ → Advanced Configuration → Public URL で設定します。
+**Cloud → Configuration → Webhook** の **Public URL** に HTTPS オリジンを入力します。
 </details>
 
 ### オプション 2: ngrok
@@ -645,9 +641,7 @@ ngrok http 8001
 
 **SimpleTuner の設定:**
 
-```bash
-export SIMPLETUNER_PUBLIC_URL="https://abc123.ngrok.io"
-```
+**Cloud → Configuration → Webhook** の **Public URL** に HTTPS オリジンを入力します。
 
 **注記:** 無料 ngrok URL は再起動ごとに変わります。本番では予約ドメインのある有料プランまたは Cloudflared を推奨します。
 </details>
@@ -679,9 +673,7 @@ sudo apt install certbot
 sudo certbot certonly --standalone -d simpletuner.yourdomain.com
 
 # Configure SimpleTuner
-export SIMPLETUNER_SSL_CERT="/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem"
-export SIMPLETUNER_SSL_KEY="/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com:8001"
+simpletuner server --ssl --port 8001 --ssl-cert "/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem" --ssl-key "/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
 ```
 </details>
 
@@ -693,12 +685,10 @@ export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com:8001"
 <summary>API 設定</summary>
 
 ```bash
-curl -X PUT http://localhost:8001/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
-    "s3_endpoint_enabled": true,
-    "s3_public_url": "https://simpletuner.yourdomain.com",
-    "s3_output_path": "~/.simpletuner/outputs"
+    "webhook_url": "https://simpletuner.yourdomain.com"
   }'
 ```
 </details>

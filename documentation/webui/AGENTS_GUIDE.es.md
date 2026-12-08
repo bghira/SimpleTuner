@@ -109,3 +109,5 @@ Para crear o actualizar una plantilla, usa un archivo de texto UTF-8 o el JSON d
 ## Usar Agents en la WebUI { #webui }
 
 Abre **Administration → Agents** para configurar el agente y acceder a **Interact**, **Templates** y **Runs**. El botón redondo con el robot también abre el chat flotante. Consulta sus preferencias con `simpletuner agents config launcher`. Para ver los pasos en el navegador, el historial y el visor de registros, consulta [Agents en el tutorial de la WebUI](TUTORIAL.es.md#notification-agents).
+
+En Interact, cada nueva salida de la herramienta reinicia el plazo de inactividad de 90 segundos, incluso dentro de la misma etapa. Si deja de emitir datos, el turno puede caducar.

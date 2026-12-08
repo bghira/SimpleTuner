@@ -53,7 +53,7 @@ pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/w
 pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
 ```
 
-For manual installation or development setup, see the [installation documentation](/documentation/INSTALL.md).
+For manual installation or development setup, see the [installation documentation](../INSTALL.md).
 #### SageAttention 2
 
 If you wish to use SageAttention 2, some steps should be followed.
@@ -119,7 +119,7 @@ Copy `config/config.json.example` to `config/config.json`:
 cp config/config.json.example config/config.json
 ```
 
-Multi-GPU users can reference [this document](/documentation/OPTIONS.md#environment-configuration-variables) for information on configuring the number of GPUs to use.
+Multi-GPU users can reference [this document](../OPTIONS.md#environment-configuration-variables) for information on configuring the number of GPUs to use.
 
 Your config at the end will look like mine:
 
@@ -212,7 +212,7 @@ For smoother motion and less identity drift on Wan S2V:
 
 SimpleTuner includes experimental features that can significantly improve training stability and performance.
 
-*   **[Scheduled Sampling (Rollout)](/documentation/experimental/SCHEDULED_SAMPLING.md):** reduces exposure bias and improves output quality by letting the model generate its own inputs during training.
+*   **[Scheduled Sampling (Rollout)](../experimental/SCHEDULED_SAMPLING.md):** reduces exposure bias and improves output quality by letting the model generate its own inputs during training.
 
 > These features increase the computational overhead of training.
 
@@ -222,7 +222,7 @@ SimpleTuner includes experimental features that can significantly improve traini
 
 > **Experimental**: TREAD is a newly implemented feature. While functional, optimal configurations are still being explored.
 
-[TREAD](/documentation/TREAD.md) (paper) stands for **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion. It is a method that can accelerate Wan S2V training by intelligently routing tokens through transformer layers. The speedup is proportional to how many tokens you drop.
+[TREAD](../TREAD.md) (paper) stands for **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion. It is a method that can accelerate Wan S2V training by intelligently routing tokens through transformer layers. The speedup is proportional to how many tokens you drop.
 
 #### Quick setup
 
@@ -268,7 +268,7 @@ This configuration will:
 - **For LoRA training**: May see slight slowdowns - experiment with different configs
 - **Higher resolution = better speedup**: Most beneficial at 1024px and above
 
-For detailed configuration options and troubleshooting, see the [full TREAD documentation](/documentation/TREAD.md).
+For detailed configuration options and troubleshooting, see the [full TREAD documentation](../TREAD.md).
 
 
 #### Validation prompts
@@ -307,7 +307,7 @@ This should not be enabled for video model training, at the present time.
 
 # Stable evaluation loss
 
-If you wish to use stable MSE loss to score the model's performance, see [this document](/documentation/evaluation/EVAL_LOSS.md) for information on configuring and interpreting evaluation loss.
+If you wish to use stable MSE loss to score the model's performance, see [this document](../evaluation/EVAL_LOSS.md) for information on configuring and interpreting evaluation loss.
 
 #### Validation previews
 
@@ -627,12 +627,12 @@ simpletuner train
 
 **Option 3 (Legacy method - still works):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 This will begin the text embed and VAE output caching to disk.
 
-For more information, see the [dataloader](/documentation/DATALOADER.md) and [tutorial](/documentation/TUTORIAL.md) documents.
+For more information, see the [dataloader](../DATALOADER.md) and [tutorial](../TUTORIAL.md) documents.
 
 ## Notes & troubleshooting tips
 

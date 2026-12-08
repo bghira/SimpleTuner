@@ -1,6 +1,6 @@
 # AnyFlow 継続学習クイックスタート
 
-このガイドは downstream Wan dataset で AnyFlow training objective を継続するためのものです。実装概要は [AnyFlow](/documentation/experimental/ANYFLOW.ja.md) を参照してください。
+このガイドは downstream Wan dataset で AnyFlow training objective を継続するためのものです。実装概要は [AnyFlow](../experimental/ANYFLOW.ja.md) を参照してください。
 
 NVIDIA AnyFlow の公開 checkpoints は full transformer weights を含む Diffusers pipeline であり、LoRA adapter ではありません。これらの repository を `init_lora` に指定しないでください。`init_lora` は SimpleTuner-compatible な LoRA file または repository がある場合だけ使います。
 

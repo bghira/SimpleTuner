@@ -109,3 +109,5 @@ Para criar ou atualizar um modelo de prompt, use texto UTF-8 ou JSON de `templat
 ## Usar Agents na WebUI { #webui }
 
 Abra **Administration → Agents** para configurar o agente e usar **Interact**, **Templates** e **Runs**. O botão redondo com o robô também abre o chat flutuante. Veja suas preferências com `simpletuner agents config launcher`. Para instruções do navegador, histórico e visualizador de logs, consulte [Agents no tutorial da WebUI](TUTORIAL.pt-BR.md#notification-agents).
+
+No Interact, cada nova saída da ferramenta reinicia o prazo de inatividade de 90 segundos, mesmo durante a mesma etapa. Se a ferramenta deixar de enviar dados, o tempo pode se esgotar.

@@ -9,7 +9,7 @@ duas etapas treinam um modelo que recebe o tempo de fluxo atual `t` e um endpoin
 Os modos removidos `online_teacher` e `linear` eram objetivos específicos do SimpleTuner e não são mais aceitos.
 
 Para um exemplo de continuação Wan usando os checkpoints publicados pela NVIDIA, veja
-[Quickstart de continuação AnyFlow](/documentation/quickstart/ANYFLOW.pt-BR.md).
+[Quickstart de continuação AnyFlow](../quickstart/ANYFLOW.pt-BR.md).
 
 
 Qwen Image 2.1 suporta condicionamento de intervalos FlowMap. O [piloto Qwen de três etapas](../quickstart/QWEN_IMAGE_2-1.pt-BR.md) mistura captions longas do CC12M, e621 e poucos exemplos de Domokun, seguidos de um ajuste breve com regularização. A âncora na previsão da base testa preservação; não comprova que Qwen recebeu destilação de guidance.

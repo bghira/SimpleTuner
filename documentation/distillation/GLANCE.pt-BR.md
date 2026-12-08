@@ -33,7 +33,7 @@ Em `config/multidatabackend.json`, referencie seu par unico de imagem/texto. Um 
 
 ## Passo 2 - Treine o LoRA Slow (steps iniciais)
 
-Crie `config/glance-slow.json` com a lista de steps iniciais:
+Crie `config/glance-slow/config.json` com a lista de steps iniciais:
 
 ```json
 {
@@ -52,12 +52,12 @@ Crie `config/glance-slow.json` com a lista de steps iniciais:
 Rode:
 
 ```bash
-simpletuner train --config config/glance-slow.json
+simpletuner train --env glance-slow
 ```
 
 ## Passo 3 - Treine o LoRA Fast (steps finais)
 
-Copie o config para `config/glance-fast.json`, mude o caminho de saida e a lista de timesteps:
+Copie o config para `config/glance-fast/config.json`, mude o caminho de saida e a lista de timesteps:
 
 ```json
 {
@@ -76,7 +76,7 @@ Copie o config para `config/glance-fast.json`, mude o caminho de saida e a lista
 Rode:
 
 ```bash
-simpletuner train --config config/glance-fast.json
+simpletuner train --env glance-fast
 ```
 
 Notas:

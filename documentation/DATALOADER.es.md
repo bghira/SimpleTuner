@@ -924,7 +924,7 @@ Si muchos archivos están siendo filtrados como `too_small`:
 2. Para `resolution_type=pixel`, `minimum_image_size` es la longitud mínima del borde más corto
 3. Para `resolution_type=area` o `pixel_area`, `minimum_image_size` es el área total mínima
 
-Consulta la sección [Solución de Problemas](#solución-de-problemas-de-datasets-filtrados) a continuación para más detalles.
+Consulta la sección [Solución de Problemas](DATALOADER.md#troubleshooting-filtered-datasets) a continuación para más detalles.
 
 ### `slider_strength`
 
@@ -1268,7 +1268,7 @@ Claves requeridas:
 ]
 ```
 
-## Estrategia de captions parquet / datasets JSON Lines
+## Estrategia de captions parquet / datasets JSON Lines { #parquet-caption-strategy-json-lines-datasets }
 
 > ⚠️ Esta es una función avanzada y no será necesaria para la mayoría de usuarios.
 
@@ -1337,7 +1337,7 @@ Como en otras configuraciones de dataloader:
 - Actualizar el caption de una muestra entre ejecuciones de entrenamiento cacheará el nuevo embed, pero no eliminará la unidad vieja (huérfana).
 - Cuando una imagen no existe en un dataset, su nombre de archivo se usará como caption y se emitirá un error.
 
-## Caché local con dataset en la nube
+## Caché local con dataset en la nube { #local-cache-with-cloud-dataset }
 
 Para maximizar el uso del costoso almacenamiento local NVMe, quizá quieras almacenar solo los archivos de imagen (png, jpg) en un bucket S3 y usar el almacenamiento local para cachear tus feature maps extraídos del/los encoder(es) de texto y del VAE (si aplica).
 
@@ -1391,7 +1391,7 @@ En este ejemplo de configuración:
 
 **Nota:** El dataset `image_embeds` no tiene opciones para configurar rutas de datos. Esas se configuran mediante `cache_dir_vae` en el backend de imagen.
 
-### Soporte de Hugging Face Datasets
+### Soporte de Hugging Face Datasets { #hugging-face-datasets-support }
 
 Configura `video_column` para datasets de vídeo o `audio_column` para datasets de audio si el Hub usa otro nombre de columna. Los valores predeterminados son `video` y `audio`, respectivamente. También se aceptan dentro del objeto `huggingface`.
 

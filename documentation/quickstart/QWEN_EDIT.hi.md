@@ -189,20 +189,10 @@ SimpleTuner में प्रयोगात्मक फीचर्स श�
 
 ## 4. ट्रेनर चलाना
 
-सबसे तेज़ smoke test किसी example preset को चलाना है:
+ट्रेनर सेटिंग्स को `config/config.json` में सहेजें और `data_backend_config` को पिछले अनुभाग की युग्मित डेटासेट फ़ाइल पर सेट करें। जिस डायरेक्टरी में `config/` है, वहाँ से चलाएँ
 
 ```bash
-simpletuner train example=qwen_image.edit-v1-lora
-# or
-simpletuner train example=qwen_image.edit-v2-lora
-```
-
-जब मैन्युअली लॉन्च करें:
-
-```bash
-simpletuner train \
-  --config config/config.json \
-  --data config/qwen_edit/multidatabackend.json
+simpletuner train
 ```
 
 ### टिप्स

@@ -408,7 +408,7 @@ Queue stats with local GPU allocation लौटाता है:
 Local jobs और GPUs की अधिकतम सीमा existing concurrency endpoint के जरिए नियंत्रित करें:
 
 ```http
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 

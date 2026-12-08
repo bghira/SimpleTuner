@@ -226,7 +226,7 @@ CONFIG_BACKEND=json
 
 ### कैप्शनिंग
 
-SimpleTuner में bulk‑renaming के लिए [captioning scripts](/scripts/toolkit/README.md) उपलब्ध हैं। समर्थित कैप्शन फ़ॉर्मैट:
+[CaptionFlow](CAPTIONFLOW.hi.md) से कैप्शन बनाएँ। ट्रेनर इन स्रोतों से कैप्शन पढ़ता है।
 - फ़ाइल‑नाम को कैप्शन के रूप में (डिफ़ॉल्ट)
 - `--caption_strategy=textfile` के साथ text files
 - JSONL, CSV, या advanced metadata files

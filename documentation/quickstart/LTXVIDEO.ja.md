@@ -442,7 +442,7 @@ simpletuner train
 
 **オプション3(レガシー方式 - まだ機能します):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 これにより、テキストエンベッドとVAE出力のディスクへのキャッシングが開始されます。

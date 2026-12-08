@@ -226,7 +226,8 @@ Puedes organizar las imágenes en una sola carpeta o en subdirectorios.
 
 ### Captioning
 
-SimpleTuner proporciona [scripts de captioning](/scripts/toolkit/README.md) para renombrado masivo de archivos. Formatos de caption soportados:
+Genera subtítulos con [CaptionFlow](CAPTIONFLOW.es.md). El entrenador admite estas fuentes de subtítulos.
+
 - Nombre de archivo como caption (default)
 - Archivos de texto con `--caption_strategy=textfile`
 - JSONL, CSV o archivos avanzados de metadatos

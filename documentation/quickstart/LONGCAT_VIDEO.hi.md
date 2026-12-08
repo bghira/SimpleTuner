@@ -71,7 +71,7 @@ http://localhost:8001 खोलें और मॉडल फैमिली `lo
 
 ### प्रशिक्षण शुरू करें (CLI)
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 या Web UI लॉन्च करके उसी कॉन्फ़िग के साथ जॉब सबमिट करें।
 

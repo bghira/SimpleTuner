@@ -41,7 +41,7 @@ SDXL LCM 用の `config/config.json` を作成します:
 {
   "model_type": "lora",
   "model_family": "sdxl",
-  "output_dir": "/home/user/output/sdxl-lcm",
+  "output_dir": "output/sdxl-lcm",
   "pretrained_model_name_or_path": "stabilityai/stable-diffusion-xl-base-1.0",
 
   "distillation_method": "lcm",
@@ -175,7 +175,7 @@ SDXL LCM 用の `config/config.json` を作成します:
 
 2. **学習開始**:
    ```bash
-   bash train.sh
+   bash simpletuner/train.sh
    ```
 
 3. **進捗監視**:

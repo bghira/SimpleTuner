@@ -2,6 +2,8 @@
 
 SimpleTuner ahora puede publicar salidas de entrenamiento a múltiples destinos mediante `--publishing_config`. Las subidas a Hugging Face siguen controladas por `--push_to_hub`; `publishing_config` es aditivo para otros proveedores y se ejecuta después de que la validación finalice en el proceso principal.
 
+En ejecuciones largas con publicación en cada checkpoint, activa conjuntamente `push_to_hub`, `push_checkpoints_to_hub` y `hub_checkpoint_root_only` para mantener los últimos pesos en la raíz del repositorio. Se conservan las carpetas existentes del Hub y la política de retención local.
+
 ## Formatos de configuración
 - Acepta JSON en línea (`--publishing_config='[{"provider": "s3", ...}]'`), un dict de Python pasado a través del SDK, o una ruta a un archivo JSON.
 - Los valores se normalizan a una lista, igual que `--webhook_config`.

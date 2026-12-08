@@ -308,7 +308,7 @@ ERROR - All 3 attempts failed: TimeoutError
 ### Provider Settings
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
+curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
   -H "Content-Type: application/json" \
   -d '{"http_timeout": 60.0}'
 ```
@@ -362,7 +362,7 @@ reset_all_circuit_breakers()
 - exception type `retryable_exceptions` में है या नहीं देखें
 - HTTP status code `retryable_status_codes` में है या नहीं देखें
 
-## GPU Circuit Breaker
+## GPU Circuit Breaker { #gpu-circuit-breaker }
 
 External service circuit breakers के अलावा, SimpleTuner में **GPU circuit breaker** भी शामिल है जो GPU hardware health को monitor करता है और training के दौरान CUDA failures detect करता है। यह cloud training के लिए विशेष रूप से उपयोगी है जहाँ GPU hardware faults को जल्दी detect न करने पर पैसे बर्बाद हो सकते हैं।
 

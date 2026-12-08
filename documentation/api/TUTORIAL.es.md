@@ -150,20 +150,20 @@ services:
 
 ## Autenticación
 
-SimpleTuner soporta autenticación multiusuario. En el primer arranque, necesitarás crear una cuenta de admin.
+El entrenamiento local puede usar el modo de usuario único. Para habilitar el acceso multiusuario o un túnel de Cloudflare administrado, abre **Manage Users**, crea la primera cuenta de administrador e inicia sesión.
 
 ### Configuración inicial
 
 Comprueba si se necesita configuración:
 
 ```bash
-curl -s http://localhost:8001/api/cloud/auth/setup/status | jq
+curl -s http://localhost:8001/api/auth/setup/status | jq
 ```
 
 Si `needs_setup` es `true`, crea el primer admin:
 
 ```bash
-curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
+curl -s -X POST http://localhost:8001/api/auth/setup/first-admin \
   -H 'Content-Type: application/json' \
   -d '{
     "email": "admin@example.com",
@@ -178,13 +178,13 @@ Para acceso automatizado, genera una clave de API después de iniciar sesión:
 
 ```bash
 # Login first (stores session cookie)
-curl -s -X POST http://localhost:8001/api/cloud/auth/login \
+curl -s -X POST http://localhost:8001/api/auth/login \
   -H 'Content-Type: application/json' \
   -c cookies.txt \
   -d '{"username": "admin", "password": "your-secure-password"}'
 
 # Create an API key
-curl -s -X POST http://localhost:8001/api/cloud/auth/api-keys \
+curl -s -X POST http://localhost:8001/api/auth/api-keys \
   -H 'Content-Type: application/json' \
   -b cookies.txt \
   -d '{"name": "automation-key"}' | jq
@@ -904,7 +904,7 @@ Las etiquetas soportan patrones glob (`*` coincide con cualquier caracter).
 - `POST /api/configs/{name}/dataloader` – regenerar un archivo de dataloader si quieres defaults
 - `GET /api/training/status` – estado de alto nivel, `job_id` activo e información de etapa de arranque
 - `GET /api/training/events?since_index=N` – stream incremental de logs del trainer
-- `POST /api/training/checkpoints` – listar checkpoints del directorio de salida del trabajo activo
+- `GET /api/training/checkpoints` – listar checkpoints del directorio de salida del trabajo activo
 - `GET /api/system/status?include_allocation=true` – métricas del sistema con info de asignación de GPU
 - `GET /api/queue/stats` – estadísticas de cola incluyendo asignación local de GPU
 - `POST /api/queue/submit` – enviar un trabajo local o de worker con cola consciente de GPU

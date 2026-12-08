@@ -39,8 +39,8 @@
 | LTX Video 2 | 19B | [LTXVIDEO2.zh.md](quickstart/LTXVIDEO2.zh.md) |
 | Lumina2 | 2B | [LUMINA2.zh.md](quickstart/LUMINA2.zh.md) |
 | Mage-Flow | 4B | [MAGEFLOW.zh.md](quickstart/MAGEFLOW.zh.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.zh.md](/documentation/quickstart/MINIMAX_H3.zh.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.zh.md](/documentation/quickstart/MINIMAX_MUSIC.zh.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.zh.md](quickstart/MINIMAX_H3.zh.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.zh.md](quickstart/MINIMAX_MUSIC.zh.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.zh.md) |
 | OmniGen | 3.8B | [OMNIGEN.zh.md](quickstart/OMNIGEN.zh.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.zh.md](quickstart/SIGMA.zh.md) |

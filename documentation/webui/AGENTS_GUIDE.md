@@ -110,3 +110,5 @@ Creating and updating templates accepts a UTF-8 prompt file or JSON from `templa
 ## Use Agents in the WebUI { #webui }
 
 Open **Administration → Agents** for visual setup, **Interact**, **Templates**, and **Runs**. The round robot button also opens floating chat. Use `simpletuner agents config launcher` to inspect its preferences. For step-by-step browser instructions, including run history and the log viewer, see [Agents in the Web UI tutorial](TUTORIAL.md#notification-agents).
+
+During an Interact turn, each harness output update restarts the 90-second idle timer, including updates in the same tool stage. A silent harness can still time out.

@@ -1,6 +1,6 @@
 # AnyFlow 继续训练快速入门
 
-本指南用于在下游 Wan 数据集上继续 AnyFlow training objective。实现概览见 [AnyFlow](/documentation/experimental/ANYFLOW.zh.md)。
+本指南用于在下游 Wan 数据集上继续 AnyFlow training objective。实现概览见 [AnyFlow](../experimental/ANYFLOW.zh.md)。
 
 NVIDIA 公开的 AnyFlow checkpoints 是带完整 transformer 权重的 Diffusers pipelines，不是 LoRA adapters。不要把这些 repositories 填到 `init_lora`。只有在你拥有 SimpleTuner-compatible LoRA 文件或 repository 时才使用 `init_lora`。
 

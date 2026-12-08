@@ -109,7 +109,7 @@ CUDA 注意力选项：
 
 配置与数据加载器就绪后：
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 确保训练数据中存在起始帧，以便生成条件 latent。
 

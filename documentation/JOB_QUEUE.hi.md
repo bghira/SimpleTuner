@@ -499,7 +499,7 @@ GET /api/queue/stats
 Existing concurrency endpoint के जरिए local jobs और GPUs की एक साथ सीमा नियंत्रित करें:
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 

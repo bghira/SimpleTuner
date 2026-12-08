@@ -189,20 +189,10 @@ Use as many control datasets as you have reference images (1–3). SimpleTuner k
 
 ## 4. Running the trainer
 
-The quickest smoke test is to run one of the example presets:
+Save the trainer settings in `config/config.json` and set `data_backend_config` to the paired dataset file from the previous section. From the directory containing `config/`, run the following command.
 
 ```bash
-simpletuner train example=qwen_image.edit-v1-lora
-# or
-simpletuner train example=qwen_image.edit-v2-lora
-```
-
-When launching manually:
-
-```bash
-simpletuner train \
-  --config config/config.json \
-  --data config/qwen_edit/multidatabackend.json
+simpletuner train
 ```
 
 ### Tips

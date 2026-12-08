@@ -38,7 +38,7 @@ OpenLDAP + Dex、Keycloak、Auth0 で動作確認済みです。
 ### API での設定
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "corporate-sso",
@@ -60,12 +60,7 @@ curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
 ID プロバイダーには次のコールバック URL を設定してください：
 
 ```
-https://your-simpletuner-host/api/cloud/external-auth/oidc/{provider-name}/callback
-```
-
-例えばプロバイダー名が `corporate-sso` の場合：
-```
-https://simpletuner.example.com/api/cloud/external-auth/oidc/corporate-sso/callback
+https://simpletuner.example.com/api/auth/external/oidc/callback-redirect
 ```
 
 ### OIDC ログインフロー
@@ -105,7 +100,7 @@ FreeIPA と OpenLDAP で動作確認済みです。
 ### API での設定
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "company-ldap",
@@ -139,7 +134,7 @@ LDAP ログインはユーザー名/パスワード方式です。ユーザー�
 
 ```bash
 # API ログイン
-curl -X POST http://localhost:8001/api/cloud/external-auth/ldap/login \
+curl -X POST http://localhost:8001/api/auth/external/ldap/login \
   -H "Content-Type: application/json" \
   -d '{
     "username": "jsmith",
@@ -185,20 +180,20 @@ LDAP は LDAP グループ DN を使用します。
 
 | メソッド | エンドポイント | 説明 |
 |--------|----------|-------------|
-| GET | `/api/cloud/external-auth/providers` | 設定済みプロバイダー一覧 |
-| POST | `/api/cloud/external-auth/providers` | プロバイダー作成 |
-| PATCH | `/api/cloud/external-auth/providers/{name}` | プロバイダー更新 |
-| DELETE | `/api/cloud/external-auth/providers/{name}` | プロバイダー削除 |
-| GET | `/api/cloud/external-auth/providers/{name}/test` | プロバイダー接続テスト |
-| GET | `/api/cloud/external-auth/oidc/{provider}/start` | OIDC フロー開始 |
-| GET | `/api/cloud/external-auth/oidc/callback` | OIDC コールバック |
-| POST | `/api/cloud/external-auth/ldap/login` | LDAP ログイン |
-| GET | `/api/cloud/external-auth/available` | 利用可能プロバイダー一覧（公開） |
+| GET | `/api/auth/external/providers` | 設定済みプロバイダー一覧 |
+| POST | `/api/auth/external/providers` | プロバイダー作成 |
+| PATCH | `/api/auth/external/providers/{name}` | プロバイダー更新 |
+| DELETE | `/api/auth/external/providers/{name}` | プロバイダー削除 |
+| POST | `/api/auth/external/providers/{name}/test` | プロバイダー接続テスト |
+| GET | `/api/auth/external/oidc/start?provider={provider}&redirect_uri={redirect_uri}` | OIDC フロー開始 |
+| GET | `/api/auth/external/oidc/callback` | OIDC コールバック |
+| POST | `/api/auth/external/ldap/login` | LDAP ログイン |
+| GET | `/api/auth/external/available` | 利用可能プロバイダー一覧（公開） |
 
 ## CLI コマンド
 
 ```bash
-# プロバイダー一覧（管理者権限が必要）
+# 外部プロバイダーが設定されているか確認
 simpletuner auth users auth-status
 
 # 外部認証は Web UI または API で管理します
