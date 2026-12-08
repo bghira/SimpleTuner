@@ -229,6 +229,10 @@ Los datasets extremadamente grandes se benefician de intervalos de checkpoint m�
 
 Si quieres que el trainer genere imágenes periódicamente, puedes configurar un único prompt de validación en este punto del asistente. Una biblioteca de prompts múltiples se puede configurar en la pestaña `Validations & Output` después de completar el asistente.
 
+Para enviar imágenes intermedias a un webhook de tipo raw durante la validación, activa **Stream validation previews** y elige el intervalo en pasos de muestreo. Entre los modelos compatibles están HDiT+, DeepFloyd IF, Flux, SDXL y SD3.
+
+[![Prompt de validación e intervalo entre vistas previas](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
+
 En los modelos que aceptan imágenes de referencia, una biblioteca puede combinar indicaciones de texto e instrucciones de edición. El campo `image_path` de cada edición apunta a un archivo del worker. Las rutas relativas parten del directorio de la biblioteca.
 
 ```json
@@ -256,8 +260,6 @@ Otro ejemplo: `simpletuner/examples/_shared/external-validation/wavespeed_post_u
 Ejemplo enfocado en Flux: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` llama el endpoint de Flux LoRA en fal.ai; requiere `FAL_KEY` y solo se ejecuta cuando `model_family` incluye `flux`.
 
 Ejemplo de GPU local: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` ejecuta inferencia de Flux LoRA en otra GPU (por defecto `cuda:1`) y puede usarse incluso cuando no ocurren subidas.
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
 
 #### Registro de estadísticas de entrenamiento
 

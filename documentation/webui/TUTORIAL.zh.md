@@ -229,6 +229,10 @@ configs/
 
 如果您希望训练器定期生成图像，您可以在向导的这一步配置单个验证提示。向导完成后，可以在 `验证与输出` 标签页中配置多个提示库。
 
+要在验证过程中将中间图像发送到已配置的 raw webhook，请启用 **Stream validation previews** 并设置采样步数间隔。支持的模型包括 HDiT+、DeepFloyd IF、Flux、SDXL 和 SD3。
+
+[![验证提示词和中间预览间隔](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
+
 对于支持参考图像的模型，用户提示库可以同时包含文本提示和图像编辑指令。在编辑条目中用 `image_path` 指定工作节点上的文件。相对路径以提示库所在目录为起点。
 
 ```json
@@ -256,8 +260,6 @@ configs/
 Flux 专用示例：`simpletuner/examples/_shared/external-validation/fal_post_upload.py` 调用 fal.ai Flux LoRA 端点；它需要 `FAL_KEY` 并且仅在 `model_family` 包含 `flux` 时运行。
 
 本地 GPU 示例：`simpletuner/examples/_shared/external-validation/use_second_gpu.py` 在另一个 GPU 上运行 Flux LoRA 推理（默认为 `cuda:1`），即使没有上传发生也可以使用。
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
 
 #### 记录训练统计
 

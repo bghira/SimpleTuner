@@ -229,6 +229,10 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 トレーナーに定期的に画像を生成させたい場合は、ウィザードのこの時点で単一の検証プロンプトを設定できます。複数のプロンプトライブラリは、ウィザード完了後に `Validations & Output` タブで設定できます。
 
+検証中の途中画像を設定済みの raw webhook に送るには、**Stream validation previews** を有効にし、サンプリング何ステップごとに送るかを指定します。対応モデルには HDiT+、DeepFloyd IF、Flux、SDXL、SD3 があります。
+
+[![検証プロンプトとプレビュー間隔](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
+
 参照画像を受け取るモデルでは、テキストプロンプトと編集指示を同じライブラリに登録できます。編集項目の `image_path` にワーカー上のファイルを指定します。相対パスの基準はライブラリのあるディレクトリです。
 
 ```json
@@ -256,8 +260,6 @@ SimpleTuner の組み込み公開プロバイダー(または Hugging Face Hub �
 Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` は fal.ai Flux LoRA エンドポイントを呼び出します。`FAL_KEY` が必要で、`model_family` に `flux` が含まれている場合にのみ実行されます。
 
 ローカル GPU サンプル: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` は別の GPU(デフォルトは `cuda:1`)で Flux LoRA 推論を実行し、アップロードが発生しない場合でも使用できます。
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
 
 #### トレーニング統計のログ記録
 
