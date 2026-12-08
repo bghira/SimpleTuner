@@ -4536,7 +4536,36 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
         requests.post(
             f"{self.base_url}/api/workers/job/{job_id}/status",
             headers={"X-Worker-Token": job_id + "-token"},
-            json={"progress": {"current": 25, "metrics": {"loss": 0.2}}},
+            json={
+                "progress": {"current": 25, "metrics": {"loss": 0.2, "step_speed_seconds": 2.5}},
+                "dataset_runtime": [
+                    {
+                        "dataset_id": "images",
+                        "shard_cache": {
+                            "by_reason": {
+                                "carry_over": {
+                                    "hits": 0,
+                                    "misses": 1,
+                                    "failures": 0,
+                                    "downloads": {"count": 1, "bytes": 1024, "seconds": 0.5},
+                                }
+                            },
+                            "evictions": 2,
+                            "evicted_bytes": 2048,
+                            "recent": [
+                                {
+                                    "name": "shard-1.parquet",
+                                    "reason": "carry_over",
+                                    "bytes": 1024,
+                                    "seconds": 0.5,
+                                    "count": 2,
+                                    "by_reason": {"prefill": 1, "carry_over": 1},
+                                }
+                            ],
+                        },
+                    }
+                ],
+            },
             timeout=10,
         ).raise_for_status()
 
@@ -4546,6 +4575,14 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
             self.dismiss_onboarding(driver)
             selector = wait.until(EC.element_to_be_clickable((By.ID, "training-run-select")))
             Select(selector).select_by_value("worker:" + job_id)
+            timings = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='training-timings']")))
+            wait.until(lambda d: "2.5 s" in timings.text)
+            self.assertIn("Reported by rank 0 on First H200", timings.text)
+            runtime = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='dataset-runtime']")))
+            summary = runtime.find_element(By.TAG_NAME, "summary")
+            driver.execute_script("arguments[0].click()", summary)
+            wait.until(lambda _driver: "shard-1.parquet" in runtime.text and "carry over ×1" in runtime.text)
+            self.assertIn("2 evictions", runtime.text)
             link = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Second H200']")))
             driver.execute_script("arguments[0].scrollIntoView({block:'center'})", link)
             wait.until(
@@ -4570,12 +4607,18 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
         self.for_each_browser("group_member_metrics", scenario)
 
     def test_shared_environment_workers_have_separate_training_runs(self):
-        runs = (("progress-first", "First worker", 0.1), ("progress-second", "Second worker", 0.2))
-        for job_id, worker, loss in runs:
+        runs = (("progress-first", "First worker", 0.1, 0.75), ("progress-second", "Second worker", 0.2, 1.5))
+        for job_id, worker, loss, duration in runs:
             self.register_job(job_id, worker, "L40S")
             requests.post(
                 f"{self.base_url}/api/workers/job/{job_id}/status",
-                json={"progress": {"current": 25, "metrics": {"loss": loss}}},
+                json={
+                    "progress": {
+                        "current": 25,
+                        "eta_seconds": 1800,
+                        "metrics": {"loss": loss, "step_speed_seconds": duration, "iterations_per_minute_15m": 90},
+                    }
+                },
                 headers={"X-Worker-Token": f"{job_id}-token"},
                 timeout=10,
             ).raise_for_status()
@@ -4594,7 +4637,7 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
             wait.until(EC.presence_of_element_located((By.ID, "metrics-tab-content")))
             self.dismiss_onboarding(driver)
             selector = (By.ID, "training-run-select")
-            for job_id, worker, loss in (*runs, runs[0]):
+            for job_id, worker, loss, duration in (*runs, runs[0]):
                 select = wait.until(EC.element_to_be_clickable(selector))
                 driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", select)
                 Select(select).select_by_value(f"worker:{job_id}")
@@ -4609,6 +4652,12 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
                 summary = driver.find_element(By.CSS_SELECTOR, ".training-run-summary").text
                 self.assertIn(worker, summary)
                 self.assertIn("completed" if job_id == runs[0][0] else "running", summary)
+                timings = (By.CSS_SELECTOR, "[data-testid='training-timings']")
+                wait.until(EC.text_to_be_present_in_element(timings, f"{duration} s"))
+                panel = driver.find_element(*timings).text
+                self.assertIn(f"Reported by rank 0 on {worker}", panel)
+                self.assertIn("90 steps/min", panel)
+                self.assertIn("30m", panel)
                 wait.until(
                     lambda d: d.execute_script(
                         """
@@ -4706,12 +4755,20 @@ class TrainingMetricsDashboardTestCase(_TrainerPageMixin, WebUITestCase):
             "status": "completed",
             "last_step": 20,
             "record_count": 3,
-            "metric_names": ["learning_rate", "train_loss"],
-            "updated_at": "2026-08-21T12:00:00+00:00",
+            "metric_names": ["learning_rate", "train_loss", "iteration_step_time_seconds", "iterations_per_minute_5m"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         (output_dir / "training_metrics.json").write_text(json.dumps(manifest), encoding="utf-8")
         records = [
-            {"step": step, "metrics": {"train_loss": loss, "learning_rate": step / 100000}}
+            {
+                "step": step,
+                "metrics": {
+                    "train_loss": loss,
+                    "learning_rate": step / 100000,
+                    "iteration_step_time_seconds": 1.25,
+                    "iterations_per_minute_5m": 48,
+                },
+            }
             for step, loss in ((0, 1.0), (10, 0.7), (20, 0.4))
         ]
         (output_dir / "training_metrics.jsonl").write_text(
@@ -4774,6 +4831,11 @@ class TrainingMetricsDashboardTestCase(_TrainerPageMixin, WebUITestCase):
             WebDriverWait(driver, 10).until(
                 lambda _driver: Select(run_select).first_selected_option.text.startswith("Anima")
             )
+            timings = (By.CSS_SELECTOR, "[data-testid='training-timings']")
+            WebDriverWait(driver, 10).until(EC.text_to_be_present_in_element(timings, "1.25 s"))
+            panel = driver.find_element(*timings).text
+            self.assertIn("Reported by the local trainer", panel)
+            self.assertIn("48 steps/min", panel)
             canvas = WebDriverWait(driver, 10).until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='training-metrics-canvas']"))
             )

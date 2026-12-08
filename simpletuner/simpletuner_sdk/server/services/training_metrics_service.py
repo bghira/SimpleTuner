@@ -240,6 +240,7 @@ class TrainingMetricsService:
             "run": run,
             "records": _select_records(records, start_step, end_step, max_points, metric_names),
             "available_metrics": available_metrics,
+            "dataset_runtime": WORKER_RUN_METRICS.dataset_runtime(job) or saved.get("dataset_runtime") or [],
             "media": [],
             "timesteps": [],
         }

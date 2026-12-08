@@ -1009,6 +1009,39 @@
     white-space: nowrap;
 }
 
+.training-timings {
+    margin-bottom: 1rem;
+}
+
+.training-timings h3 {
+    font-size: 1rem;
+    margin: 0 0 0.25rem;
+}
+
+.training-timings p,
+.training-timing-step {
+    color: var(--text-muted, #94a3b8);
+    font-size: 0.8rem;
+}
+
+.training-timings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.5rem;
+    margin: 0;
+}
+
+.training-timings-grid > div {
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.75rem;
+}
+
+.training-timings-grid dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
 .training-metrics-layout {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr);

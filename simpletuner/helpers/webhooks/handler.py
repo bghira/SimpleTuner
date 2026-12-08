@@ -130,6 +130,10 @@ class WebhookHandler:
         if self._worker_telemetry is not None:
             self._worker_telemetry.close()
 
+    def watch_worker_datasets(self, datasets) -> None:
+        if self._worker_telemetry is not None:
+            self._worker_telemetry.watch_datasets(datasets)
+
     def _create_backend(self, config: WebhookConfig, project_name: str) -> dict:
         """Create a webhook backend configuration."""
         return {

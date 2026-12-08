@@ -677,6 +677,7 @@ class ShardLocalBatches:
 
         if self.prefill is not None:
             self.batch_plan = BatchShardSchedule()
+            self.incoming_shards = frozenset(self.shard_of(ref) for rows in self.incoming.values() for _, ref in rows)
             self.carried_shards = (
                 ()
                 if self.sparse_payload_reads
@@ -755,6 +756,7 @@ class ShardLocalBatches:
                 self.batch_in_window,
                 self._prefill_shards(result[1]),
                 chain(self.carried_shards, upcoming),
+                carry_over=self.incoming_shards,
             )
         self.position += 1
         self.batch_in_window += 1

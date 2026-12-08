@@ -65,6 +65,7 @@ class AspectBatchPrefill:
 
     def __init__(self, transport, budget, *, rank=None, shared_ranks=1, range_read_on_miss=False):
         self.transport = transport
+        self.acquire_with_reason = getattr(transport, "acquire_with_reason", None)
         self.budget = budget
         self.shared_ranks = shared_ranks
         self.range_read_on_miss = range_read_on_miss
@@ -85,23 +86,29 @@ class AspectBatchPrefill:
                 return False
         return True
 
-    def _acquire(self, shard):
+    def _acquire(self, shard, reason="prefill"):
+        def acquire():
+            if self.acquire_with_reason is not None:
+                return self.acquire_with_reason(shard, reason)
+            return self.transport.acquire(shard)
+
         for delay in (0.25, 0.5):
             try:
-                return self.transport.acquire(shard)
+                return acquire()
             except Exception as exc:
                 if str(exc) != "Xet download error: Truncated Xet multipart range":
                     raise
                 logger.warning("Retrying Webshart shard %s in %.2fs after a truncated Xet range.", shard, delay)
                 time.sleep(delay)
-        return self.transport.acquire(shard)
+        return acquire()
 
-    def _schedule(self, shards):
+    def _schedule(self, shards, carry_over=()):
         for shard in self.futures.keys() - shards.keys():
             self.futures.pop(shard).cancel()
         for shard in shards:
             if shard not in self.futures:
-                self.futures[shard] = self.pool.submit(self._acquire, shard)
+                reason = "carry_over" if shard in carry_over else "prefill"
+                self.futures[shard] = self.pool.submit(self._acquire, shard, reason)
 
     def prefetch_next_window(self, active, following, width):
         if not self._owns_cache_lock():
@@ -140,7 +147,7 @@ class AspectBatchPrefill:
                 remaining -= size
         self._schedule(selected)
 
-    def advance(self, plan, step, local_shards, following=None):
+    def advance(self, plan, step, local_shards, following=None, *, carry_over=()):
         slot = bisect_right(plan.starts, step) - 1
         if self.slot != (plan, slot):
             initial = self.slot is None
@@ -180,7 +187,7 @@ class AspectBatchPrefill:
                 )
             self.selected = set(selected)
             if self.lock.is_locked:
-                self._schedule(selected)
+                self._schedule(selected, carry_over)
 
         started = perf_counter() if logger.isEnabledFor(logging.DEBUG) else None
         local = dict.fromkeys(shard for shard in local_shards if shard in self.selected)
@@ -188,17 +195,18 @@ class AspectBatchPrefill:
             del self.leases[shard]
         for shard in local:
             if shard not in self.leases:
+                reason = "carry_over" if shard in carry_over else "read"
                 future = self.futures.get(shard)
                 if self.range_read_on_miss and (future is None or not future.done()):
                     # The TAR reader leases cached members and can read missing ones while prefill runs.
                     continue
                 # A demanded shard takes precedence over speculative work queued before it.
                 if future is not None and future.cancel():
-                    lease = self._acquire(shard)
+                    lease = self._acquire(shard, reason)
                     future = Future()
                     future.set_result(lease)
                     self.futures[shard] = future
-                self.leases[shard] = future.result() if future is not None else self._acquire(shard)
+                self.leases[shard] = future.result() if future is not None else self._acquire(shard, reason)
         self.foreground_lease_seconds = None if started is None else perf_counter() - started
 
     def close(self):

@@ -2738,6 +2738,8 @@ class Trainer:
                 distillation_method=getattr(self.config, "distillation_method", None),
             )
             self.model.bind_training_datasets(configured_backends.datasets)
+            if self.webhook_handler is not None and self.accelerator.is_main_process:
+                self.webhook_handler.watch_worker_datasets(configured_backends.datasets)
             self._distillation_caches = configured_backends.distillation_caches
             self._emit_event(
                 lifecycle_stage_event(
@@ -6999,7 +7001,7 @@ class Trainer:
             dynamic_ncols=True,
         )
         self.accelerator.wait_for_everyone()
-        self.iteration_tracker.mark_start()
+        self.iteration_tracker.mark_start(self.state["global_step"])
 
         # Some values that are required to be initialised later.
         step = self.state["global_step"]
