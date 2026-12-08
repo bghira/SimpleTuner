@@ -20,7 +20,7 @@
 
     [:octicons-arrow-right-24: Tutorial de Web UI](webui/TUTORIAL.md)
 
-    [:octicons-arrow-right-24: Agentes](webui/TUTORIAL.md#notification-agents)
+    [:octicons-arrow-right-24: Agentes](webui/AGENTS_GUIDE.es.md)
 
 -   :material-chart-line:{ .lg .middle } __Métricas locales__
 

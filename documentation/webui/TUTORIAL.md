@@ -436,35 +436,7 @@ simpletuner jobs retry "$JOB_ID" --require-revision "$FIX_SHA" --idempotency-key
 
 ### Agents from the command line
 
-The CLI connects to the running SimpleTuner server. It defaults to `http://localhost:8001`. For a remote server, set `SIMPLETUNER_HOST` and `SIMPLETUNER_PORT`, set `SIMPLETUNER_SSL_ENABLED=true` for HTTPS, and supply an administrator API key in `SIMPLETUNER_API_KEY`.
-
-`config set` changes only the settings you specify. Use `config models` to list the server’s Ollama models and `config launcher` to read or update launcher preferences. `templates create` and `templates update` accept a UTF-8 prompt file with metadata flags, or a JSON file from `templates export`. A prompt-only update keeps the other fields. Use `templates triggers` to set automatic events and the failure threshold.
-
-```bash
-simpletuner agents config show
-simpletuner agents config set --backend codex --enabled
-simpletuner agents templates create diagnosis.txt --name Diagnosis
-simpletuner agents templates list
-```
-
-`templates render` expands a saved template with server context and the outcome instructions. It does not start an agent, create a run, or require agents to be enabled. Without `--job`, job-specific context is absent. With `--job`, use a job in the named environment. The rendered prompt may contain server paths. For a real run, use `runs start`, then inspect the run with `runs show` or read its retained transcript with `runs log`. To mark a specific failure as seen, pass its `failure_version` from `runs show` to `runs acknowledge ID --version VERSION`.
-
-```bash
-simpletuner agents templates render "$TEMPLATE_ID" --env my-environment
-simpletuner agents runs jobs --env my-environment
-simpletuner agents runs start --template "$TEMPLATE_ID" --job "$JOB_ID"
-simpletuner agents runs show "$RUN_ID"
-```
-
-Run `simpletuner agents interact` in a terminal to open interactive chat. Use `--prompt` or `--stdin` for a single turn and `--json` for automation. Use `--session` to resume a conversation, `--history` to see its indexed messages, and `--wait` or `--cancel-wait` to manage a pending event wait. `--env` selects the training environment for the turn, and `--include-datasets` opts into dataset context.
-
-```bash
-simpletuner agents interact --env my-environment --prompt "What is my learning rate?" --json
-simpletuner agents interact --sessions
-simpletuner agents interact --session "$SESSION_ID" --history
-```
-
-In the terminal chat, use `/help` to list commands, `/fill` to answer a form, and `/switch` to accept an environment suggestion for the chat. Terminal chat does not switch the WebUI’s environment.
+For setup commands, one-shot prompts, terminal chat, and an example that creates a saved environment from a dataset folder, see the [Agents guide](AGENTS_GUIDE.md).
 
 ## Local training metrics
 
