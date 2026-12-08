@@ -251,11 +251,9 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 
 #### Dataset कॉन्फ़िगरेशन
 
-इस चरण पर, आप तय कर सकते हैं कि किसी मौजूदा dataset को रखना है या नया configuration बनाना है (बाकी को छुए बिना) Dataset Creation Wizard के माध्यम से, जो क्लिक करने पर दिखाई देगा।
+मौजूदा कॉन्फ़िगरेशन रखने के लिए **Keep existing datasets** चुनें। डेटासेट विज़ार्ड खोलने के लिए **Create new dataset** चुनें।
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-**Datasets** में वर्कर से लिया गया कॉन्फ़िग केवल पढ़ने के लिए होता है। संपादन के लिए **Pull locally** और फिर **Enable local copy** चुनें। स्कैन सर्वर के और ट्रेनिंग वर्कर के स्टोरेज क्रेडेंशियल इस्तेमाल करती है। बदलाव अगले रन पर लागू होते हैं। Cloudflare R2 के लिए साइन इन किया हुआ एडमिन **Browse Cloudflare R2 buckets** से क्षेत्र के अनुसार बकेट चुन सकता है।
 
 ##### Dataset Wizard
 
@@ -266,6 +264,8 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 डेटासेट का प्रकार और उसका स्टोरेज चुनें। ऑडियो समर्थित मॉडल के लिए **Audio Dataset** दिखता है। TAR या Parquet में इमेज शार्ड के लिए **webshart dataset** चुनें।
 
 [![डेटासेट प्रकार और webshart सहित स्टोरेज विकल्प](screenshots/dataset-type.png)](screenshots/dataset-type.png)
+
+साइन इन किए हुए एडमिन डेटासेट की स्टोरेज सेटिंग में **Browse Cloudflare R2 buckets** से संबंधित क्षेत्र का बकेट चुन सकते हैं।
 
 स्थानीय डेटा के लिए **Browse directories** खोलें। खुला फ़ोल्डर लेने के लिए **Use Current** चुनें, या सबफ़ोल्डर पर क्लिक करके **Select: फ़ोल्डर-नाम** से पुष्टि करें। यहाँ **New Folder** और **Upload** भी उपलब्ध हैं।
 
@@ -286,6 +286,16 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 - अपनी configured datasets डायरेक्टरी के नीचे एक नया subfolder बनाएं, फिर individual files या ZIP अपलोड करें (images plus .txt/.jsonl/.csv metadata स्वीकार किए जाते हैं)।
 - SimpleTuner को ZIP को उस फ़ोल्डर में extract करने दें (local backends के लिए आकार सीमित; बहुत बड़े archives अस्वीकार हो जाते हैं)।
 - नई अपलोड की गई फ़ोल्डर को तुरंत browser में चुनकर UI छोड़े बिना wizard जारी रखें।
+
+##### वर्कर का डेटासेट कॉन्फ़िगरेशन संपादित करना
+
+**Datasets** में वर्कर का नाम उसकी रीड-ओनली कॉन्फ़िगरेशन के साथ दिखता है। सर्वर पर उसकी कॉपी बनाने के लिए **Pull locally** चुनें।
+
+[![studio-gpu की रीड-ओनली कॉन्फ़िगरेशन और Pull locally बटन](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+**Enable local copy** चुनें, डेटासेट संपादित करें और सहेजें। ये बदलाव अगले रन में लागू होते हैं। स्कैन सर्वर के स्टोरेज क्रेडेंशियल इस्तेमाल करता है और रिमोट ट्रेनिंग वर्कर के।
+
+[![स्थानीय कॉपी उपलब्ध होने पर Enable local copy बटन](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
 
 #### Learning rate, batch size और optimiser
 

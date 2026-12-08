@@ -251,11 +251,9 @@ Nota: Nenhum dos seus dados pessoais, logs de treinamento, captions ou dados e *
 
 #### Configuracao de dataset
 
-Neste ponto, voce pode decidir manter algum dataset existente ou criar uma nova configuracao (deixando os outros intactos) por meio do Dataset Creation Wizard, que aparecera ao clicar.
+Escolha **Keep existing datasets** para manter a configuração atual ou **Create new dataset** para abrir o assistente de datasets.
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-Em **Datasets**, a configuração obtida de um worker é somente leitura. Para editá-la, escolha **Pull locally** e depois **Enable local copy**. As varreduras usam as credenciais do servidor e o treino usa as do worker. As alterações se aplicam à próxima execução. Para Cloudflare R2, administradores autenticados podem selecionar um bucket por jurisdição em **Browse Cloudflare R2 buckets**.
 
 ##### Dataset Wizard
 
@@ -266,6 +264,8 @@ Se voce optou por criar um novo dataset, vera o wizard a seguir, que guia a adic
 Escolha o tipo de dataset e onde os dados estão armazenados. **Audio Dataset** aparece para modelos com suporte a áudio. Para imagens divididas em arquivos TAR ou Parquet, escolha **webshart dataset**.
 
 [![Tipos de dataset e opções de armazenamento, incluindo webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
+
+Nas configurações de armazenamento do dataset, administradores autenticados podem usar **Browse Cloudflare R2 buckets** para selecionar um bucket da jurisdição desejada.
 
 Para dados locais, abra **Browse directories**. Use **Use Current** para a pasta aberta ou clique em uma subpasta e confirme com **Select: nome da pasta**. Aqui também estão disponíveis **New Folder** e **Upload**.
 
@@ -286,6 +286,16 @@ Se suas imagens e captions ainda nao estao na maquina, o wizard de dataset agora
 - Criar uma nova subpasta sob seu diretorio de datasets configurado e enviar arquivos individuais ou um ZIP (imagens + metadados .txt/.jsonl/.csv sao aceitos).
 - Deixar o SimpleTuner extrair o ZIP nessa pasta (dimensionado para backends locais; arquivos muito grandes sao rejeitados).
 - Selecionar a pasta recem enviada no navegador e continuar o wizard sem sair da UI.
+
+##### Editar a configuração de dados de um worker
+
+Em **Datasets**, o nome do worker identifica a configuração somente leitura. Clique em **Pull locally** para copiá-la para o servidor.
+
+[![Configuração somente leitura de studio-gpu com o botão Pull locally](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+Selecione **Enable local copy**, edite os datasets e salve. As alterações valem a partir do próximo treinamento. A varredura usa as credenciais de armazenamento do servidor e o treinamento remoto usa as do worker.
+
+[![Cópia local disponível com o botão Enable local copy](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
 
 #### Learning rate, batch size e otimizador
 

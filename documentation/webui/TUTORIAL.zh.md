@@ -253,11 +253,9 @@ configs/
 
 #### 数据集配置
 
-此时，您可以决定是保留任何现有数据集，还是通过数据集创建向导创建新配置（保留任何其他配置不变），点击后将出现向导。
+要继续使用当前配置，请选择 **Keep existing datasets**；要打开数据集向导，请选择 **Create new dataset**。
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-在 **Datasets** 中，从工作节点获取的配置为只读。依次选择 **Pull locally** 和 **Enable local copy** 即可编辑。扫描使用服务器的存储凭据，训练使用工作节点的凭据。保存的更改在下次运行时生效。对于 Cloudflare R2，已登录的管理员可在 **Browse Cloudflare R2 buckets** 中按管辖区域选择存储桶。
 
 ##### 数据集向导
 
@@ -268,6 +266,8 @@ configs/
 选择数据集类型和存储位置。支持音频的模型会显示 **Audio Dataset**。对于 TAR 或 Parquet 格式的图像分片，请选择 **webshart dataset**。
 
 [![数据集类型与存储选项，包括 webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
+
+已登录的管理员可在数据集的存储设置中打开 **Browse Cloudflare R2 buckets**，按管辖区域选择存储桶。
 
 对于本地数据，请打开 **Browse directories**。选择 **Use Current** 使用当前文件夹，或单击子文件夹后选择 **Select: 文件夹名** 确认。这里也可以使用 **New Folder** 和 **Upload**。
 
@@ -288,6 +288,16 @@ configs/
 - 在配置的数据集目录下创建一个新的子文件夹，然后上传单个文件或 ZIP（接受图像以及 .txt/.jsonl/.csv 元数据）。
 - 让 SimpleTuner 将 ZIP 解压到该文件夹中（适用于本地后端的大小；非常大的档案将被拒绝）。
 - 立即在浏览器中选择刚上传的文件夹，无需离开界面即可继续向导。
+
+##### 编辑工作节点的数据集配置
+
+在 **Datasets** 中，只读配置旁会显示工作节点名称。选择 **Pull locally** 将配置复制到服务器。
+
+[![studio-gpu 的只读配置和 Pull locally 按钮](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+选择 **Enable local copy**，编辑数据集并保存。更改会在下次运行时生效。扫描使用服务器的存储凭据，远程训练使用工作节点的凭据。
+
+[![本地副本可用时显示的 Enable local copy 按钮](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
 
 #### 学习率、批次大小和优化器
 
