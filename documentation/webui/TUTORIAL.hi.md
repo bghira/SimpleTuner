@@ -215,15 +215,9 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 
 #### Checkpoint frequency
 
-Training के दौरान आपका मॉडल समय-समय पर disk पर save होगा। अधिक checkpoints रखने के लिए अधिक disk space चाहिए।
+इस उदाहरण में हर 100 स्टेप पर एक चेकपॉइंट सहेजा जाता है और सबसे हाल के पाँच रखे जाते हैं। ट्रेनिंग जारी रखने के लिए सहेजे गए चेकपॉइंट से फिर शुरू करें।
 
-Checkpoints बाद में training resume करने देते हैं, बिना सभी steps दोबारा चलाए। कुछ checkpoints रखने से आप अपने मॉडल के कई versions test कर सकते हैं और जो सबसे अच्छा काम करे उसे रख सकते हैं।
-
-हर 10% पर checkpoint रखना recommended है, हालांकि यह इस बात पर निर्भर करता है कि आप कितने data पर train कर रहे हैं। छोटे dataset के साथ, overfitting से बचने की जांच के लिए आपको अक्सर checkpoint करना चाहिए।
-
-बहुत बड़े datasets में लंबे checkpoint intervals बेहतर होते हैं ताकि उन्हें disk पर लिखने में समय बर्बाद न हो।
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
+[![100 स्टेप का अंतराल और पाँच चेकपॉइंट रखने की सीमा](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
 #### Model validations
 
