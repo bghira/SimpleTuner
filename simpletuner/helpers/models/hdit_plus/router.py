@@ -39,7 +39,9 @@ def sample_expert_sigmas(boundaries, count, *, device, rank, replicas, step, shi
     endpoints = cdf.index_select(1, torch.stack((band, band + 1)))
     u = torch.lerp(endpoints[component, 0], endpoints[component, 1], torch.rand(count, device=device, dtype=edges.dtype))
     u = u.clamp(torch.finfo(u.dtype).eps / 2, 1 - torch.finfo(u.dtype).eps / 2)
-    normal = torch.sigmoid(location + abs(scale) * torch.special.ndtri(u))
+    # Metal provides erfinv but has no ndtri kernel.
+    z = math.sqrt(2) * torch.erfinv(2 * u - 1) if u.device.type == "mps" else torch.special.ndtri(u)
+    normal = torch.sigmoid(location + abs(scale) * z)
     cosine = torch.sigmoid(location + torch.tan(u * (math.pi / 2)).log())
     sigma = torch.where(component == 0, normal, torch.where(component == 1, cosine, edges[1] * u)).float()
     # bucketize assigns an exact boundary to its lower expert, including after conversion to FP32.

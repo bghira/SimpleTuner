@@ -21,6 +21,7 @@ from torch import nn
 
 from simpletuner.helpers.models.hdit_plus.model import TEXT_FIELDS, HDiTPlus
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
+from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import encode_stream
 from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
 from simpletuner.helpers.publishing.metadata import _model_imports
@@ -117,6 +118,23 @@ class HDiTPlusTests(unittest.TestCase):
             sample = draw(32, 427)
             torch.set_rng_state(rng)
             torch.testing.assert_close(draw(32, 427), sample, atol=0, rtol=0)
+
+    def test_fixed_band_sampler_handles_zero_scale_on_the_available_device(self):
+        device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        sigma = sample_expert_sigmas(
+            [0.25, 0.75],
+            16,
+            device=device,
+            rank=0,
+            replicas=1,
+            step=0,
+            shift=3,
+            scale=0,
+            offset=2,
+            cosmap=0,
+            near_clean=0,
+        )
+        torch.testing.assert_close(sigma, torch.full_like(sigma, 0.75), atol=0, rtol=0)
 
     def test_fixed_router_runs_full_batch_and_accepts_mixed_sigmas_at_inference(self):
         model = HDiTPlusTransformer2DModel(
