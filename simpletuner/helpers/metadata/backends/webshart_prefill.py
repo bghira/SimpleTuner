@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from bisect import bisect_right
 from concurrent.futures import Future, ThreadPoolExecutor
 from itertools import chain
@@ -84,12 +85,23 @@ class AspectBatchPrefill:
                 return False
         return True
 
+    def _acquire(self, shard):
+        for delay in (0.25, 0.5):
+            try:
+                return self.transport.acquire(shard)
+            except Exception as exc:
+                if str(exc) != "Xet download error: Truncated Xet multipart range":
+                    raise
+                logger.warning("Retrying Webshart shard %s in %.2fs after a truncated Xet range.", shard, delay)
+                time.sleep(delay)
+        return self.transport.acquire(shard)
+
     def _schedule(self, shards):
         for shard in self.futures.keys() - shards.keys():
             self.futures.pop(shard).cancel()
         for shard in shards:
             if shard not in self.futures:
-                self.futures[shard] = self.pool.submit(self.transport.acquire, shard)
+                self.futures[shard] = self.pool.submit(self._acquire, shard)
 
     def prefetch_next_window(self, active, following, width):
         if not self._owns_cache_lock():
@@ -182,11 +194,11 @@ class AspectBatchPrefill:
                     continue
                 # A demanded shard takes precedence over speculative work queued before it.
                 if future is not None and future.cancel():
-                    lease = self.transport.acquire(shard)
+                    lease = self._acquire(shard)
                     future = Future()
                     future.set_result(lease)
                     self.futures[shard] = future
-                self.leases[shard] = future.result() if future is not None else self.transport.acquire(shard)
+                self.leases[shard] = future.result() if future is not None else self._acquire(shard)
         self.foreground_lease_seconds = None if started is None else perf_counter() - started
 
     def close(self):
