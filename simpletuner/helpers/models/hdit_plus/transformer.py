@@ -157,6 +157,7 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         coarse_loops: int = 1,
         expert_sigma_boundaries: tuple[float, ...] | None = None,
         near_clean_probability: float = 0.0,
+        expert_routing: str = "learned",
     ):
         super().__init__()
         self._validate_loops(coarse_loops)
@@ -171,6 +172,10 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         self.width = width
         if not 0 <= near_clean_probability < 1 or (near_clean_probability and not expert_sigma_boundaries):
             raise ValueError("Near-clean sampling requires experts and probability in [0, 1).")
+        if expert_routing not in {"learned", "fixed"} or (expert_routing == "fixed" and not expert_sigma_boundaries):
+            raise ValueError(
+                "HDiT+ fixed routing requires expert sigma boundaries. Valid routing modes are learned and fixed."
+            )
         if expert_sigma_boundaries is not None:
             self.router = HDiTPlusRouter(expert_sigma_boundaries, (SIGLIP_WIDTH, UMT5_WIDTH))
             self.experts = nn.ModuleList(
@@ -333,7 +338,8 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         expert_ids=None,
     ):
         if self.config.expert_sigma_boundaries is not None:
-            return route_batch(
+            fixed = self.config.expert_routing == "fixed"
+            prediction = route_batch(
                 self.experts,
                 self.router,
                 image,
@@ -345,7 +351,19 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
                 return_loop_predictions,
                 routing_target,
                 expert_ids,
+                fixed=fixed,
             )
+            if self.training and torch.is_grad_enabled() and hasattr(self, "crepa_projector"):
+                # DDP discovers the projector here. Its actual loss is evaluated after forward.
+                prediction, gate_loss = prediction if routing_target is not None and not fixed else (prediction, None)
+                anchor = sum(p.flatten()[0] * 0 for p in self.crepa_projector.parameters())
+                if return_loop_predictions:
+                    prediction = (*prediction[:-1], prediction[-1] + anchor)
+                else:
+                    prediction = prediction + anchor
+                if gate_loss is not None:
+                    return prediction, gate_loss
+            return prediction
         loops = self.config.coarse_loops if coarse_loops is None else coarse_loops
         self._validate_loops(loops)
         patch = self.config.patch_size

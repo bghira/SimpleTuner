@@ -1,12 +1,50 @@
 """Sample-wise routing between whole RGB denoisers."""
 
 import math
+import random
 
 import torch
 import torch.nn.functional as F
 from torch import nn
 
 from simpletuner.helpers.utils.hidden_state_buffer import HiddenStateBuffer
+
+
+def sample_expert_sigmas(boundaries, count, *, device, rank, replicas, step, shift, scale, offset, cosmap, near_clean):
+    """Stratify data replicas by mixture mass, then sample the conditional law inside one sigma band."""
+    # The rational flow shift adds log(shift) to the log odds of both base distributions.
+    edges = torch.tensor(
+        [0.0, *boundaries, 1.0], device=device, dtype=torch.float32 if torch.device(device).type == "mps" else torch.float64
+    )
+    location = scale * offset + math.log(shift)
+    centered = torch.logit(edges) - location
+    if scale:
+        normal_cdf = torch.special.ndtr(centered / abs(scale))
+    else:
+        normal_cdf = (edges >= edges.new_tensor(location).sigmoid()).to(edges.dtype)
+    cosine_cdf = (2 / math.pi) * torch.atan(centered.exp())
+    uniform_cdf = (edges / edges[1]).clamp_max(1)
+    cdf = torch.stack((normal_cdf, cosine_cdf, uniform_cdf))
+    prior = edges.new_tensor([(1 - near_clean) * (1 - cosmap), (1 - near_clean) * cosmap, near_clean])
+    masses = cdf.diff() * prior[:, None]
+    # Rotate the stratum so a data shard is not permanently associated with one expert.
+    slot = (rank + step) % replicas
+    # A common fractional offset gives each band floor or ceil(replicas * mass)
+    # slots when replicas use the same schedule. No cross-rank collective is needed.
+    jitter = random.Random(step).random() if replicas > 1 else torch.rand((), device=device, dtype=edges.dtype)
+    q = (slot + jitter) / replicas
+    band = torch.searchsorted((cdf * prior[:, None]).sum(0)[1:-1].contiguous(), q, right=True)
+    mass = masses.index_select(1, band.reshape(1)).flatten()
+    component = torch.multinomial(mass, count, replacement=True)
+    endpoints = cdf.index_select(1, torch.stack((band, band + 1)))
+    u = torch.lerp(endpoints[component, 0], endpoints[component, 1], torch.rand(count, device=device, dtype=edges.dtype))
+    u = u.clamp(torch.finfo(u.dtype).eps / 2, 1 - torch.finfo(u.dtype).eps / 2)
+    normal = torch.sigmoid(location + abs(scale) * torch.special.ndtri(u))
+    cosine = torch.sigmoid(location + torch.tan(u * (math.pi / 2)).log())
+    sigma = torch.where(component == 0, normal, torch.where(component == 1, cosine, edges[1] * u)).float()
+    # bucketize assigns an exact boundary to its lower expert, including after conversion to FP32.
+    lo, hi = edges.float().index_select(0, torch.stack((band, band + 1))).unbind()
+    return sigma.clamp(torch.where(band > 0, torch.nextafter(lo, hi), lo), hi)
 
 
 class HDiTPlusRouter(nn.Module):
@@ -20,6 +58,10 @@ class HDiTPlusRouter(nn.Module):
         self.scores = nn.Linear(64, len(boundaries) + 1, bias=False)
         nn.init.zeros_(self.scores.weight)
         self.text_widths = text_widths
+
+    def fixed_ids(self, sigma):
+        sigma = sigma.reshape(-1).float().contiguous()
+        return torch.bucketize(sigma, sigma.new_tensor(self.boundaries))
 
     def forward(self, sigma, siglip, siglip_mask, umt5, umt5_mask):
         sigma = sigma.reshape(-1).float()
@@ -36,7 +78,7 @@ class HDiTPlusRouter(nn.Module):
         prior = F.pad((log_odds - self.edge_logits.float()).cumsum(-1), (1, 0))
         residual = self.scores(F.silu(self.features(torch.cat(features, dim=-1).to(self.features.weight))))
         logits = prior + residual.float()
-        band = torch.bucketize(sigma.contiguous(), sigma.new_tensor(self.boundaries))
+        band = self.fixed_ids(sigma)
         distance = torch.arange(logits.shape[-1], device=sigma.device) - band[:, None]
         return logits.masked_fill(distance.abs() > 1, -torch.inf)
 
@@ -53,7 +95,23 @@ def route_batch(
     intermediate,
     routing_target,
     expert_ids,
+    *,
+    fixed=False,
 ):
+    if fixed:
+        routing_target = None
+        expert_ids = router.fixed_ids(sigma)
+        first = expert_ids[0]
+        if torch.all(expert_ids == first):
+            return experts[int(first)](
+                image,
+                sigma,
+                *conditioning,
+                hidden_states_buffer=hidden_states_buffer,
+                reference=reference,
+                coarse_loops=loops,
+                return_loop_predictions=intermediate,
+            )
     logits = router(sigma, *conditioning) if expert_ids is None or routing_target is not None else None
     ids = logits.argmax(-1) if expert_ids is None else expert_ids
     groups = [torch.where(ids == index)[0] for index in range(len(experts))]
@@ -75,7 +133,7 @@ def route_batch(
 
     for expert, rows in zip(experts, groups):
         if rows.numel() == 0:
-            if torch.is_grad_enabled() and expert.training:
+            if not fixed and torch.is_grad_enabled() and expert.training:
                 # DDP reduces the same parameters on ranks with different expert assignments.
                 idle = idle + torch.stack([param.reshape(-1)[0] for param in expert.parameters()]).sum() * 0
             continue

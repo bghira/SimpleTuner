@@ -118,6 +118,22 @@ def register_model_fields(registry: "FieldRegistry") -> None:
 
     registry._add_field(
         ConfigField(
+            name="hdit_expert_routing",
+            arg_name="--hdit_expert_routing",
+            ui_label="Expert routing",
+            field_type=FieldType.SELECT,
+            tab="model",
+            section="model_config",
+            model_specific=["hdit_plus"],
+            choices=[{"value": "learned", "label": "Learned router"}, {"value": "fixed", "label": "Fixed sigma bands"}],
+            default_value=None,
+            help_text="Select the checkpoint's learned gate or train each data replica inside one fixed sigma band.",
+            documentation="OPTIONS.md#--hdit_expert_routing",
+        )
+    )
+
+    registry._add_field(
+        ConfigField(
             name="hdit_cosmap_probability",
             arg_name="--hdit_cosmap_probability",
             ui_label="CosMap timestep probability",

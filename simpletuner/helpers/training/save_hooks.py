@@ -1188,6 +1188,17 @@ class SaveHookManager:
                         checkpoint_config["coarse_loops"] = (
                             checkpoint_config.get("coarse_loops", 1) if loops is None else loops
                         )
+                        routing = getattr(self.args, "hdit_expert_routing", None)
+                        if checkpoint_config.get("expert_sigma_boundaries"):
+                            checkpoint_config["expert_routing"] = routing or checkpoint_config.get(
+                                "expert_routing", "learned"
+                            )
+                            if (
+                                checkpoint_config["expert_routing"] == "fixed"
+                                and getattr(self.args, "find_unused_parameters", None) is False
+                                and self.accelerator.num_processes > 1
+                            ):
+                                raise ValueError("Fixed HDiT+ routing requires DDP unused-parameter detection.")
                         # Diffusers drops constructor defaults when it rebuilds the model for EMA export.
                         checkpoint_config["_use_default_values"] = [
                             key for key in model.config.get("_use_default_values", []) if key not in checkpoint_config

@@ -82,6 +82,75 @@ class HDiTPlusTests(unittest.TestCase):
                 torch.testing.assert_close(mixed, expected, atol=1e-6, rtol=1e-6)
                 self.assertTrue(((mixed > 0) & (mixed < 1)).all())
 
+    def test_fixed_gate_preserves_mixed_sigma_distribution_and_batches_one_expert(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(flow_sigmoid_scale=0.8, flow_schedule_shift=3.0, hdit_cosmap_probability=0.27)
+        family.accelerator = SimpleNamespace(device="cpu", process_index=0, num_processes=8)
+        family.noise_schedule = None
+        edges = [0.25, 0.7, 0.88]
+        family.__dict__["_checkpoint_config"] = {"expert_sigma_boundaries": edges, "near_clean_probability": 0.14}
+        edge_tensor = torch.tensor(edges)
+
+        def draw(n, step):
+            batch = {"latents": torch.empty(n, 1), "noise": torch.empty(n, 1)}
+            return family.sample_default_flow_sigmas(batch, {"global_step": step})
+
+        with (
+            torch.random.fork_rng(devices=[]),
+            patch.object(family, "_get_dataset_timestep_sampling_offset", return_value=0.7),
+        ):
+            torch.manual_seed(17)
+            baseline = draw(65536, 0)
+            family.config.hdit_expert_routing = "fixed"
+            samples = []
+            for step in range(96):
+                for rank in range(8):
+                    family.accelerator.process_index = rank
+                    sigma = draw(32, step)
+                    self.assertEqual(torch.bucketize(sigma, edge_tensor).unique().numel(), 1)
+                    self.assertGreater(sigma.unique().numel(), 1)
+                    samples.append(sigma)
+            points = torch.linspace(0.05, 0.95, 19)
+            empirical_cdf = lambda values: (values[:, None] <= points).float().mean(0)
+            torch.testing.assert_close(empirical_cdf(torch.cat(samples)), empirical_cdf(baseline), atol=0.016, rtol=0)
+            rng = torch.get_rng_state()
+            sample = draw(32, 427)
+            torch.set_rng_state(rng)
+            torch.testing.assert_close(draw(32, 427), sample, atol=0, rtol=0)
+
+    def test_fixed_router_runs_full_batch_and_accepts_mixed_sigmas_at_inference(self):
+        model = HDiTPlusTransformer2DModel(
+            width_multiplier=1, local_depth=1, coarse_depth=1, expert_sigma_boundaries=(0.5,), expert_routing="fixed"
+        )
+        with (
+            torch.random.fork_rng(devices=[]),
+            patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood),
+            patch.object(model.router, "forward", side_effect=AssertionError("learned gate called")),
+        ):
+            for expert in model.experts:
+                nn.init.normal_(expert.rgb_out.weight, std=0.01)
+            rows = torch.randn(3, 3, 24, 24)
+            sigma = torch.tensor([0.1, 0.3, 0.5])
+            calls = []
+            hooks = [
+                expert.register_forward_pre_hook(lambda _, args: calls.append(len(args[0]))) for expert in model.experts
+            ]
+            states = {}
+            result = model(rows, sigma, hidden_states_buffer=states)
+            self.assertEqual(calls, [3])
+            self.assertIn("layer_0", states)
+            result.sum().backward()
+            self.assertTrue(all(p.grad is None for p in model.router.parameters()))
+            self.assertTrue(all(p.grad is None for p in model.experts[1].parameters()))
+            for hook in hooks:
+                hook.remove()
+            sigma = torch.tensor([0.8, 0.0, 1.0])
+            with torch.no_grad():
+                result = model(rows, sigma)
+                for expert, indices in ((0, [1]), (1, [0, 2])):
+                    expected = model.experts[expert](rows[indices], sigma[indices])
+                    torch.testing.assert_close(result[indices], expected, atol=0, rtol=0)
+
     def make_model(self):
         return HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=2)
 
@@ -306,6 +375,27 @@ class HDiTPlusTests(unittest.TestCase):
                 model.save_pretrained(path)
                 manager.ema_model.save_pretrained(Path(folder) / "ema")
                 self.assertEqual(type(model).load_config(Path(folder) / "ema")["coarse_loops"], expected)
+
+    def test_resume_fixed_routing_from_learned_checkpoint_and_export_ema(self):
+        model = HDiTPlusTransformer2DModel(width_multiplier=1, local_depth=1, coarse_depth=1, expert_sigma_boundaries=(0.5,))
+        manager = SaveHookManager.__new__(SaveHookManager)
+        manager.denoiser_class, manager.denoiser_subdir = type(model), "transformer"
+        args = manager.args = SimpleNamespace(
+            model_family="hdit_plus", model_type="full", hdit_expert_routing="fixed", ema_device="cpu"
+        )
+        manager.ema_model = EMAModel(
+            args, Accelerator(cpu=True), model.parameters(), model_cls=type(model), model_config=model.config
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            model.save_pretrained(path / "transformer")
+            manager._load_full_model([model], folder)
+            self.assertEqual(model.config.expert_routing, "fixed")
+            model.save_pretrained(path / "transformer")
+            args.hdit_expert_routing = None
+            manager._load_full_model([model], folder)
+            manager.ema_model.save_pretrained(path / "ema")
+            self.assertEqual(type(model).load_config(path / "ema")["expert_routing"], "fixed")
 
     def test_pipeline_loop_override_applies_to_both_cfg_passes(self):
         model = self.make_model().eval()
