@@ -154,11 +154,11 @@ Se voce tem varias GPUs e quer usar apenas a segunda, e aqui que voce faz isso.
 
 #### Criando seu primeiro ambiente de treinamento
 
-Se nao houver configuracoes pre-existentes no seu `configs_dir`, voce sera solicitado a criar **seu primeiro ambiente de treinamento**:
+Se nao houver configuracoes pre-existentes no seu `configs_dir`, voce sera solicitado a criar **seu primeiro ambiente de treinamento**.
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+Dê um nome ao ambiente e escolha a família e a variante do modelo. Para partir de uma configuração de exemplo, use **Bootstrap From Example**. Selecione **Create Environment** para salvar ou **Set up with agent** para continuar no chat.
 
-Use **Bootstrap From Example** para selecionar um exemplo de config para iniciar, ou apenas informe um nome descritivo e crie um ambiente aleatorio se preferir usar um wizard.
+[![Formulário do primeiro ambiente com opções de exemplo e agente](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### Alternando entre ambientes de treinamento
 

@@ -154,11 +154,11 @@ configs/
 
 #### 创建您的第一个训练环境
 
-如果在您的 `configs_dir` 中没有找到任何现有配置，您将被要求创建**您的第一个训练环境**：
+如果在您的 `configs_dir` 中没有找到任何现有配置，您将被要求创建**您的第一个训练环境**。
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+为环境命名并选择模型家族和变体。要使用内置示例配置，请选择 **Bootstrap From Example**。点击 **Create Environment** 保存，或选择 **Set up with agent** 在聊天中继续。
 
-使用**从示例引导**选择一个示例配置作为起点，或者只需输入一个描述性名称并创建一个随机环境，如果您更喜欢使用设置向导。
+[![创建第一个环境的表单及示例和智能体选项](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### 切换训练环境
 

@@ -154,11 +154,11 @@ configs/
 
 #### 最初のトレーニング環境の作成
 
-`configs_dir` に既存の設定が見つからなかった場合、**最初のトレーニング環境**を作成するよう求められます:
+`configs_dir` に既存の設定が見つからなかった場合、**最初のトレーニング環境**を作成するよう求められます。
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+環境名、モデルファミリー、バリアントを指定します。同梱の設定例から始めるには **Bootstrap From Example** を使います。**Create Environment** で保存するか、**Set up with agent** でチャットに進みます。
 
-**例から起動**を使用して、開始する例の設定を選択するか、説明的な名前を入力してランダムな環境を作成することもできます。セットアップウィザードを使用したい場合は後者を選択してください。
+[![最初の環境の作成フォームとエージェント設定の選択肢](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### トレーニング環境の切り替え
 

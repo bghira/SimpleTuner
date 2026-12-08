@@ -154,11 +154,11 @@ If you've got multiple GPUs and would like to just use the second one, this is w
 
 #### Creating your first training environment
 
-If you did not have any pre-existing configurations found in your `configs_dir`, you'll be asked to create **your first training environment**:
+If you did not have any pre-existing configurations found in your `configs_dir`, you'll be asked to create **your first training environment**.
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+Name the environment and choose its model family and flavour. To start from a bundled configuration, use **Bootstrap From Example**. Select **Create Environment** to save it, or **Set up with agent** to continue in chat.
 
-Use **Bootstrap From Example** to select an example config to start from, or simply enter a descriptive name and create a random environment if you prefer to use a setup wizard instead.
+[![First environment form with example and agent options](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### Switching between training environments
 
