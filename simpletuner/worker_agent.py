@@ -159,6 +159,7 @@ class WorkerAgent:
         self._throughput = ThroughputEndpoint()
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
+        self._stopping_job: dict | None = None
         self.shutdown_requested = False
         self.training_process: Optional[Any] = None
         self._heartbeat_task: Optional[asyncio.Task] = None
@@ -934,7 +935,7 @@ class WorkerAgent:
                     if self.current_job is job:
                         self._log_tail = (self._log_tail + line)[-WORKER_LOG_TAIL_SIZE:]
             exit_code = await asyncio.to_thread(process.wait)
-        if self.current_job is not job:
+        if self.current_job is not job or self._stopping_job is job:
             return
         logger.info(f"Training finished with exit code: {exit_code}")
 
@@ -946,7 +947,7 @@ class WorkerAgent:
                 error = f"NCCL check exited with code {exit_code} on {self.config.name}. See the worker log for details."
             await self._report_job_status("failed", error=error)
 
-        if self.current_job is not job:
+        if self.current_job is not job or self._stopping_job is job:
             return
 
         # Cleanup
@@ -966,6 +967,7 @@ class WorkerAgent:
 
     async def _stop_current_job(self):
         """Stop the current training job"""
+        self._stopping_job = self.current_job
         process = self.training_process
         if process and self._is_process_running(process):
             logger.info("Stopping current job")
@@ -991,6 +993,7 @@ class WorkerAgent:
 
         self.current_job = None
         self.training_process = None
+        self._stopping_job = None
 
     async def _report_job_status(self, status: str, error: Optional[str] = None):
         """Report job status to orchestrator"""

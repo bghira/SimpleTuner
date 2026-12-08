@@ -465,7 +465,7 @@ class JobRepository(BaseSQLiteStore):
             expected_status: Require this status before applying the update.
 
         Returns:
-            True if updated, False if not found or no longer assigned.
+            True if the update matched the job, its assignment and status.
         """
         loop = asyncio.get_running_loop()
 
@@ -492,6 +492,8 @@ class JobRepository(BaseSQLiteStore):
                 if worker_id is not None:
                     query += " AND json_extract(metadata, '$.worker_id') = ?"
                     values.append(worker_id)
+                    if "status" in updates and updates["status"] != "cancelled":
+                        query += " AND status != 'cancelled'"
                 if expected_status is not None:
                     query += " AND status = ?"
                     values.append(expected_status)

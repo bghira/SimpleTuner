@@ -1199,7 +1199,7 @@ async def update_job_status(
         **({"expected_status": job.status} if group else {}),
     )
     if not updated:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job assignment changed")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job status or assignment changed")
     if (
         request.status == "starting"
         and request.dataloader is not None
