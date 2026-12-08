@@ -271,11 +271,9 @@ Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-v
 
 #### データセット設定
 
-この時点で、既存のデータセットを保持するか、データセット作成ウィザードを通じて新しい設定を作成する(他のデータセットはそのまま)かを決定できます。クリックすると表示されます。
+現在の設定を使うには **Keep existing datasets**、データセットウィザードを開くには **Create new dataset** を選びます。
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-**Datasets** に表示されるワーカーの設定は読み取り専用です。編集には **Pull locally**、**Enable local copy** の順に選びます。スキャンにはサーバー、学習にはワーカーのストレージ認証情報が使われます。保存した変更は次回の実行で反映されます。Cloudflare R2 では、ログイン中の管理者が **Browse Cloudflare R2 buckets** で管轄区域別にバケットを選択できます。
 
 ##### データセットウィザード
 
@@ -286,6 +284,8 @@ Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-v
 データセットの種類と保存先を選びます。音声対応モデルでは **Audio Dataset** が表示されます。TAR または Parquet 形式の画像シャードには **webshart dataset** を選びます。
 
 [![データセットの種類と webshart などの保存形式](screenshots/dataset-type.png)](screenshots/dataset-type.png)
+
+ログイン中の管理者は、データセットのストレージ設定にある **Browse Cloudflare R2 buckets** で管轄区域に応じたバケットを選べます。
 
 ローカルデータには **Browse directories** を開きます。表示中のフォルダーなら **Use Current**、子フォルダーならクリックして **Select: フォルダー名** で確定します。**New Folder** と **Upload** も利用できます。
 
@@ -306,6 +306,16 @@ Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-v
 - 設定されたデータセットディレクトリの下に新しいサブフォルダを作成し、個々のファイルまたは ZIP をアップロードします(画像と .txt/.jsonl/.csv メタデータが受け入れられます)。
 - SimpleTuner にそのフォルダに ZIP を展開させます(ローカルバックエンド用にサイズ設定されています。非常に大きなアーカイブは拒否されます)。
 - UI を離れることなく、ブラウザで新しくアップロードされたフォルダをすぐに選択し、ウィザードを続行します。
+
+##### ワーカーのデータセット設定を編集する
+
+**Datasets** には読み取り専用の設定とワーカー名が表示されます。**Pull locally** で設定をサーバーにコピーします。
+
+[![studio-gpu の読み取り専用設定と Pull locally ボタン](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+**Enable local copy** を選び、データセットを編集して保存します。変更は次の実行から有効です。スキャンはサーバーのストレージ認証情報を、リモート学習はワーカーの認証情報を使います。
+
+[![ローカルコピーの準備完了を示す Enable local copy ボタン](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
 
 #### 学習率、バッチサイズ、オプティマイザ
 

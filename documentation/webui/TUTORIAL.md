@@ -272,11 +272,9 @@ Note: None of your personal data, training logs, captions, or data are **ever** 
 
 #### Dataset Configuration
 
-At this point, you can decide whether to keep any existing dataset, or create a new configuration (leaving any others untouched) through the Dataset Creation Wizard, which will appear upon clicking.
+Choose **Keep existing datasets** to continue with the current configuration, or **Create new dataset** to open the dataset wizard.
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-In **Datasets**, a configuration retrieved from a worker is read-only. Choose **Pull locally**, then **Enable local copy** to edit it. Scans use the server’s storage credentials and training uses the worker’s. Saved dataset changes take effect on the next run. For Cloudflare R2, signed-in administrators can use **Browse Cloudflare R2 buckets** to select a bucket in its jurisdiction.
 
 ##### Dataset Wizard
 
@@ -287,6 +285,8 @@ If you elected to create a new dataset, you'll see the following wizard, which w
 Choose the dataset type and where the data is stored. **Audio Dataset** appears for audio-capable models. For TAR or Parquet image shards, choose **webshart dataset**.
 
 [![Dataset type and storage choices including webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
+
+For Cloudflare R2, signed-in administrators can open **Browse Cloudflare R2 buckets** in the dataset’s storage settings to choose a bucket in its jurisdiction.
 
 For local data, open **Browse directories**. Choose **Use Current** for the open folder, or click a child folder and confirm with **Select: folder-name**. **New Folder** and **Upload** are available here too.
 
@@ -307,6 +307,16 @@ If your images and captions aren't on the box yet, the dataset wizard now includ
 - Create a new subfolder under your configured datasets directory, then upload individual files or a ZIP (images plus .txt/.jsonl/.csv metadata are accepted).
 - Let SimpleTuner extract the ZIP into that folder (sized for local backends; very large archives are rejected).
 - Immediately pick the freshly uploaded folder in the browser and continue the wizard without leaving the UI.
+
+##### Edit a worker’s dataset configuration
+
+In **Datasets**, the worker name identifies the read-only configuration. Choose **Pull locally** to copy it to the server.
+
+[![Read-only configuration from studio-gpu with the Pull locally button](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+Choose **Enable local copy**, edit the datasets, and save. The next run uses those changes. Scans use the server’s storage credentials. Remote training uses the worker’s.
+
+[![Local worker dataset copy available with Enable local copy](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
 
 #### Learning rate, batch size & optimiser
 
