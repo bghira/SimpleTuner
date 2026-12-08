@@ -287,17 +287,13 @@ SimpleTuner は、トレーニング統計を送信したい場合、複数の�
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+データセットの種類と保存先を選びます。音声対応モデルでは **Audio Dataset** が表示されます。TAR または Parquet 形式の画像シャードには **webshart dataset** を選びます。
 
-ローカルデータセットの場合、**ディレクトリを参照**ボタンを使用してデータセットブラウザモーダルにアクセスできます。
+[![データセットの種類と webshart などの保存形式](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+ローカルデータには **Browse directories** を開きます。表示中のフォルダーなら **Use Current**、子フォルダーならクリックして **Select: フォルダー名** で確定します。**New Folder** と **Upload** も利用できます。
 
-オンボーディング中にデータセットディレクトリを正しく指定した場合、ここにファイルが表示されます。
-
-追加したいディレクトリをクリックして、**ディレクトリを選択**してください。
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![ローカルのフォルダー選択画面で portraits を選択](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 その後、解像度値とクロッピングの設定を案内されます。
 

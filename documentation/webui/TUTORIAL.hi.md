@@ -287,17 +287,13 @@ Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_g
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+डेटासेट का प्रकार और उसका स्टोरेज चुनें। ऑडियो समर्थित मॉडल के लिए **Audio Dataset** दिखता है। TAR या Parquet में इमेज शार्ड के लिए **webshart dataset** चुनें।
 
-लोकल dataset के लिए, आप **Browse directories** बटन का उपयोग करके dataset browser modal खोल सकते हैं।
+[![डेटासेट प्रकार और webshart सहित स्टोरेज विकल्प](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+स्थानीय डेटा के लिए **Browse directories** खोलें। खुला फ़ोल्डर लेने के लिए **Use Current** चुनें, या सबफ़ोल्डर पर क्लिक करके **Select: फ़ोल्डर-नाम** से पुष्टि करें। यहाँ **New Folder** और **Upload** भी उपलब्ध हैं।
 
-यदि आपने onboarding के दौरान datasets डायरेक्टरी सही सेट की है, तो आपको यहाँ अपनी चीज़ें दिखेंगी।
-
-जिस डायरेक्टरी को जोड़ना है उस पर क्लिक करें, और फिर **Select Directory**।
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![स्थानीय फ़ोल्डर सूची में चुना गया portraits फ़ोल्डर](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 इसके बाद आप resolution values और cropping कॉन्फ़िगर करने के लिए guided होंगे।
 
