@@ -228,39 +228,25 @@ Extremely large datasets will benefit from longer checkpoint intervals to avoid 
 
 #### Model validations
 
-If you want the trainer to generate images periodically, you can configure a single validation prompt at this point of the wizard. Multiple prompt library can be configured inside the `Validations & Output` tab after the wizard is complete.
+Enable validations, enter a prompt, and choose how many training steps to wait between samples. For multiple prompts, add a prompt library in **Validations & Output** after the wizard.
 
 To send intermediate images to a configured raw webhook during validation, enable **Stream validation previews** and choose the sampling-step interval. Supported models include HDiT+, DeepFloyd IF, Flux, SDXL and SD3.
 
 [![Validation prompt and intermediate preview interval](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-For models that accept reference images, a user prompt library can mix text prompts and edit instructions. Set `image_path` on an edit entry to a file on the worker. Relative paths start at the library directory.
+When a checkpoint has saved samples, open **Checkpoints**, select its step, and click a thumbnail in **Validation Gallery** to see the image at full size.
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![Validation Gallery with an alpine lake sample ready to open](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-Want to outsource validation to your own script or service? Switch the **Validation Method** to `external-script` in the validation tab after the wizard and provide `--validation_external_script`. You can pass training context into the script with placeholders like `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}`, and any `validation_*` config value (e.g., `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`). Enable `--validation_external_background` to fire-and-forget without blocking training.
+For external scripts and checkpoint or upload hooks, see the [hook options and examples](../OPTIONS.md#-validation_external_script).
 
-Need a hook the moment a checkpoint hits disk? Use `--post_checkpoint_script` to fire a script right after each save (before uploads begin). It accepts the same placeholders, with `{remote_checkpoint_path}` left empty.
+??? example "Using reference images in a prompt library"
 
-If you want to keep SimpleTuner's built-in publishing providers (or Hugging Face Hub uploads) but still trigger your own automation with the remote URL, use `--post_upload_script` instead. It runs once per upload with placeholders `{remote_checkpoint_path}`, `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}`. SimpleTuner doesn't capture the script's output—emit any tracker updates directly from your script.
+    For models that accept reference images, a user prompt library can mix text prompts and edit instructions. Set `image_path` on an edit entry to a file on the worker. Relative paths start at the library directory.
 
-Example hook:
-
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
-
-Where `notify.sh` posts the URL to your tracker web API. Feel free to adapt to Slack, custom dashboards, or any other integration.
-
-Working sample: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` demonstrates using `{remote_checkpoint_path}`, `{model_family}`, `{model_type}`, `{lora_type}`, and `{huggingface_path}` to trigger a Replicate inference after uploads.
-
-Another sample: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` calls the WaveSpeed API and polls for the result, using the same placeholders.
-
-Flux-focused sample: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` calls the fal.ai Flux LoRA endpoint; it requires `FAL_KEY` and only runs when `model_family` includes `flux`.
-
-Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` runs Flux LoRA inference on another GPU (defaults to `cuda:1`) and can be used even when no uploads occur.
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### Logging training statistics
 

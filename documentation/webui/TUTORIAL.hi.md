@@ -227,39 +227,25 @@ Checkpoints बाद में training resume करने देते है
 
 #### Model validations
 
-यदि आप trainer को समय-समय पर इमेजेस जनरेट करवाना चाहते हैं, तो wizard के इस चरण पर एक single validation prompt कॉन्फ़िगर कर सकते हैं। wizard पूरा होने के बाद `Validations & Output` टैब में multiple prompt library कॉन्फ़िगर की जा सकती है।
+वैलिडेशन चालू करें, एक प्रॉम्प्ट लिखें और चुनें कि कितने ट्रेनिंग स्टेप के बाद नया सैंपल बनना चाहिए। कई प्रॉम्प्ट के लिए विज़ार्ड के बाद **Validations & Output** में प्रॉम्प्ट लाइब्रेरी जोड़ें।
 
 वैलिडेशन के दौरान कॉन्फ़िगर किए गए raw webhook पर बीच की इमेज भेजने के लिए **Stream validation previews** चालू करें और सैंपलिंग स्टेप का अंतराल चुनें। समर्थित मॉडलों में HDiT+, DeepFloyd IF, Flux, SDXL और SD3 शामिल हैं।
 
 [![वैलिडेशन प्रॉम्प्ट और प्रीव्यू का अंतराल](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-संदर्भ इमेज स्वीकार करने वाले मॉडलों के लिए एक ही लाइब्रेरी में टेक्स्ट प्रॉम्प्ट और संपादन निर्देश रख सकते हैं। संपादन वाली प्रविष्टि में वर्कर की फ़ाइल का पथ `image_path` में दें। सापेक्ष पथ लाइब्रेरी की डायरेक्टरी से शुरू होते हैं।
+सैंपल वाले चेकपॉइंट के लिए **Checkpoints** खोलें, उसका स्टेप चुनें और **Validation Gallery** में थंबनेल पर क्लिक करके पूरी इमेज देखें।
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![वैलिडेशन गैलरी में पहाड़ी झील का सैंपल](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-क्या आप validation को अपने स्वयं के script या सेवा में आउटसोर्स करना चाहते हैं? wizard के बाद validation टैब में **Validation Method** को `external-script` पर सेट करें और `--validation_external_script` दें। आप placeholders जैसे `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` और किसी भी `validation_*` config मान (जैसे `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`) के साथ training context पास कर सकते हैं। training को ब्लॉक किए बिना fire-and-forget के लिए `--validation_external_background` सक्षम करें।
+बाहरी स्क्रिप्ट और चेकपॉइंट सहेजने या अपलोड करने पर चलने वाले हुक के लिए [विकल्प और उदाहरण](../OPTIONS.hi.md#-validation_external_script) देखें।
 
-डिस्क पर checkpoint लिखते ही hook चाहिए? हर save के तुरंत बाद script चलाने के लिए `--post_checkpoint_script` उपयोग करें (uploads शुरू होने से पहले)। यह वही placeholders स्वीकार करता है, जहाँ `{remote_checkpoint_path}` खाली रहता है।
+??? example "प्रॉम्प्ट लाइब्रेरी में रेफ़रेंस इमेज का इस्तेमाल"
 
-यदि आप SimpleTuner की built-in publishing providers (या Hugging Face Hub uploads) बनाए रखना चाहते हैं लेकिन remote URL के साथ अपनी automation ट्रिगर करना चाहते हैं, तो `--post_upload_script` उपयोग करें। यह हर upload पर placeholders `{remote_checkpoint_path}`, `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` के साथ चलती है। SimpleTuner script output कैप्चर नहीं करता—अपने tracker अपडेट्स सीधे script से emit करें।
+    संदर्भ इमेज स्वीकार करने वाले मॉडलों के लिए एक ही लाइब्रेरी में टेक्स्ट प्रॉम्प्ट और संपादन निर्देश रख सकते हैं। संपादन वाली प्रविष्टि में वर्कर की फ़ाइल का पथ `image_path` में दें। सापेक्ष पथ लाइब्रेरी की डायरेक्टरी से शुरू होते हैं।
 
-उदाहरण hook:
-
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
-
-जहाँ `notify.sh` URL को आपके tracker web API पर पोस्ट करता है। आप इसे Slack, कस्टम dashboards, या किसी अन्य इंटीग्रेशन के लिए अनुकूलित कर सकते हैं।
-
-Working sample: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` `{remote_checkpoint_path}`, `{model_family}`, `{model_type}`, `{lora_type}`, और `{huggingface_path}` का उपयोग करके uploads के बाद Replicate inference ट्रिगर करना दिखाता है।
-
-Another sample: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` WaveSpeed API कॉल करता है और परिणाम के लिए पोल करता है, वही placeholders उपयोग करते हुए।
-
-Flux-focused sample: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` fal.ai Flux LoRA endpoint कॉल करता है; इसे `FAL_KEY` चाहिए और केवल तब चलता है जब `model_family` में `flux` शामिल हो।
-
-Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` किसी दूसरे GPU (डिफ़ॉल्ट `cuda:1`) पर Flux LoRA inference चलाता है और uploads के बिना भी उपयोग किया जा सकता है।
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### Training statistics लॉग करना
 

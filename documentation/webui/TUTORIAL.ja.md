@@ -227,39 +227,25 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 #### モデルの検証
 
-トレーナーに定期的に画像を生成させたい場合は、ウィザードのこの時点で単一の検証プロンプトを設定できます。複数のプロンプトライブラリは、ウィザード完了後に `Validations & Output` タブで設定できます。
+検証を有効にしてプロンプトを入力し、何ステップごとにサンプルを生成するかを指定します。複数のプロンプトを使う場合は、ウィザードの完了後に **Validations & Output** でライブラリを追加します。
 
 検証中の途中画像を設定済みの raw webhook に送るには、**Stream validation previews** を有効にし、サンプリング何ステップごとに送るかを指定します。対応モデルには HDiT+、DeepFloyd IF、Flux、SDXL、SD3 があります。
 
 [![検証プロンプトとプレビュー間隔](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-参照画像を受け取るモデルでは、テキストプロンプトと編集指示を同じライブラリに登録できます。編集項目の `image_path` にワーカー上のファイルを指定します。相対パスの基準はライブラリのあるディレクトリです。
+サンプルが保存されたら、**Checkpoints** で該当するステップを選びます。**Validation Gallery** のサムネイルをクリックすると原寸で表示されます。
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![高山の湖のサンプルがある検証ギャラリー](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-検証を独自のスクリプトやサービスにアウトソースしたいですか? ウィザード後に検証タブで**検証方法**を `external-script` に切り替え、`--validation_external_script` を指定してください。`{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}` などのプレースホルダーを使用して、トレーニングコンテキストをスクリプトに渡すことができます。また、任意の `validation_*` 設定値(例: `validation_num_inference_steps`、`validation_guidance`、`validation_noise_scheduler`)も使用できます。トレーニングをブロックせずに実行するには、`--validation_external_background` を有効にしてください。
+外部スクリプトやチェックポイントの保存・アップロード時に使えるフックは、[オプションと使用例](../OPTIONS.ja.md#-validation_external_script)を参照してください。
 
-チェックポイントがディスクに保存された瞬間にフックが必要ですか? 各保存の直後(アップロード開始前)にスクリプトを実行するには、`--post_checkpoint_script` を使用してください。同じプレースホルダーを受け入れ、`{remote_checkpoint_path}` は空のままです。
+??? example "プロンプトライブラリで参照画像を使う場合"
 
-SimpleTuner の組み込み公開プロバイダー(または Hugging Face Hub アップロード)を保持しながら、リモート URL で独自の自動化をトリガーしたい場合は、代わりに `--post_upload_script` を使用してください。プレースホルダー `{remote_checkpoint_path}`、`{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}` を使用して、アップロードごとに 1 回実行されます。SimpleTuner はスクリプトの出力をキャプチャしません—スクリプトから直接トラッカーの更新を発行してください。
+    参照画像を受け取るモデルでは、テキストプロンプトと編集指示を同じライブラリに登録できます。編集項目の `image_path` にワーカー上のファイルを指定します。相対パスの基準はライブラリのあるディレクトリです。
 
-フックの例:
-
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
-
-ここで、`notify.sh` は URL をトラッカーの Web API に投稿します。Slack、カスタムダッシュボード、またはその他の統合に自由に適応させてください。
-
-実際のサンプル: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` は、`{remote_checkpoint_path}`、`{model_family}`、`{model_type}`、`{lora_type}`、`{huggingface_path}` を使用して、アップロード後に Replicate 推論をトリガーする方法を示しています。
-
-別のサンプル: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` は WaveSpeed API を呼び出し、同じプレースホルダーを使用して結果をポーリングします。
-
-Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` は fal.ai Flux LoRA エンドポイントを呼び出します。`FAL_KEY` が必要で、`model_family` に `flux` が含まれている場合にのみ実行されます。
-
-ローカル GPU サンプル: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` は別の GPU(デフォルトは `cuda:1`)で Flux LoRA 推論を実行し、アップロードが発生しない場合でも使用できます。
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### トレーニング統計のログ記録
 
