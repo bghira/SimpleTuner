@@ -333,9 +333,17 @@ La pestaña **Basic** se abre en **Quick Start — Easy Mode**. Cierra ese panel
 
 [![Panel de inicio rápido en la pestaña Basic](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-En **Training Events**, filtra los logs por worker o abre una imagen de validación terminada en la galería. Al apagar el servidor, **Stop local jobs** está marcado por defecto y **Stop worker jobs** es opcional. Desmarca **Stop local jobs** para que los entrenamientos locales continúen y el servidor vuelva a conectarse al reiniciar.
+### Supervisar un entrenamiento
 
-Pliega **Training Progress** con la flecha de la cabecera para dejar espacio al entrenador. Para una ejecución remota, selecciona el checkpoint en **Checkpoints** y abre **Validation Gallery** para ver más imágenes que las miniaturas iniciales. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del conjunto de datos de ese trabajo.
+Despliega **Training Events** al pie de la página. Cuando lleguen registros de workers, elige un nombre en **Worker** para seguir esa máquina. Puedes plegar **Training Progress** con la flecha de su cabecera.
+
+[![Eventos de validación filtrados por el worker studio-gpu](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+Para ver las imágenes guardadas, abre la [galería de validación](#validaciones-del-modelo) del checkpoint. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del dataset de ese trabajo.
+
+### Apagar el servidor
+
+Pulsa **Shutdown** para revisar qué trabajos se detendrán. **Stop local jobs** está marcado por defecto. Desmárcalo para que los entrenamientos locales continúen y el servidor se reconecte al reiniciar. Para detener también los entrenamientos remotos, marca **Stop worker jobs** antes de confirmar.
 
 ## Agentes { #notification-agents }
 

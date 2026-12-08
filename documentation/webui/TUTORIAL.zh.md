@@ -219,6 +219,8 @@ configs/
 
 [![保存间隔为 100 步、最多保留五个检查点](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
+<a id="tutorial-validations"></a>
+
 #### 模型验证
 
 启用验证，输入提示词，并设置每隔多少个训练步生成一次样本。如需使用多个提示词，请在向导完成后前往 **Validations & Output** 添加提示词库。
@@ -333,9 +335,17 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![Basic 标签页中的快速入门面板](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-在 **Training Events** 中，可按工作节点筛选日志或在图库中打开已完成的验证图像。关闭服务器时默认选中 **Stop local jobs**，可另选 **Stop worker jobs**。取消勾选 **Stop local jobs** 可让本地训练继续，并在服务器重启后重新连接。
+### 监控训练运行
 
-可使用标题栏的箭头折叠 **Training Progress**。对于远程训练，在 **Checkpoints** 中选择检查点并打开 **Validation Gallery**，即可浏览缩略图预览之外的图像。在终端运行 `simpletuner monitor JOB_ID` 可查看同一作业的日志、验证输出及数据集配置。
+展开页面底部的 **Training Events**。收到工作节点日志后，在 **Worker** 下选择名称即可查看该节点的日志。点击 **Training Progress** 标题栏的箭头可折叠进度卡片。
+
+[![按 studio-gpu 筛选后的验证日志](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+要查看已保存的图像，请打开检查点的[验证图库](#tutorial-validations)。在终端运行 `simpletuner monitor JOB_ID` 可查看该作业的日志、验证输出和数据集配置。
+
+### 关闭服务器
+
+点击 **Shutdown** 查看将停止哪些作业。**Stop local jobs** 默认勾选。取消勾选可让本地训练继续，并在服务器重启后重新连接。如需同时停止远程训练，请勾选 **Stop worker jobs** 后确认。
 
 ## 代理 { #notification-agents }
 

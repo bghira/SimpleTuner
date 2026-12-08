@@ -333,9 +333,17 @@ The **Basic** tab opens in **Quick Start — Easy Mode**. Dismiss that panel for
 
 [![Quick Start panel on the Basic tab](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
+### Monitor a training run
 
-Collapse **Training Progress** with the chevron in its header to make room for the trainer. For a remote run, select its checkpoint in **Checkpoints** and open **Validation Gallery** to browse beyond the thumbnail preview. From a terminal, `simpletuner monitor JOB_ID` opens the same job’s logs, validation outputs and dataset configuration.
+Expand **Training Events** at the bottom of the page. When worker logs arrive, choose a name under **Worker** to follow that machine. The **Training Progress** header has a chevron to collapse the progress card.
+
+[![Training Events filtered to studio-gpu during validation](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+To inspect saved images, open the checkpoint’s [validation gallery](#model-validations). From a terminal, `simpletuner monitor JOB_ID` shows the job’s logs, validation outputs and dataset configuration.
+
+### Shut down the server
+
+Click **Shutdown** to review which jobs will stop. **Stop local jobs** is selected by default. Clear it to keep local trainers running and reconnect after restarting the server. Select **Stop worker jobs** if you also want to stop remote training, then confirm.
 
 ## Agents { #notification-agents }
 
