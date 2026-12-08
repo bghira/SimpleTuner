@@ -193,7 +193,7 @@ huggingface-cli login
 SimpleTuner डायरेक्टरी से, बस यह चलाएँ:
 
 ```bash
-bash train.sh
+bash simpletuner/train.sh
 ```
 
 इससे text embeds और VAE आउटपुट कैशिंग डिस्क पर शुरू होगी।

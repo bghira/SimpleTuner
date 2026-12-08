@@ -185,7 +185,7 @@ Hay guías detalladas de inicio rápido disponibles para todos los modelos sopor
 - **[Guía de Cosmos2](/documentation/quickstart/COSMOS2IMAGE.md)** - Generación de imagen multimodal
 - **[Guía de OmniGen](/documentation/quickstart/OMNIGEN.md)** - Modelo unificado de generación de imagen
 - **[Guía de Qwen Image](/documentation/quickstart/QWEN_IMAGE.md)** - Entrenamiento a gran escala de 20B parámetros
-- **[Guía de Stable Cascade Stage C](/quickstart/STABLE_CASCADE_C.md)** - LoRAs de prior con validación combinada prior+decoder
+- **[Guía de Stable Cascade Stage C](/documentation/quickstart/STABLE_CASCADE_C.es.md)** - LoRAs de prior con validación combinada prior+decoder
 - **[Guía de Kandinsky 5.0 Image](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Generación de imagen con Qwen2.5-VL + Flux VAE
 - **[Guía de Kandinsky 5.0 Video](/documentation/quickstart/KANDINSKY5_VIDEO.md)** - Generación de video con HunyuanVideo VAE
 

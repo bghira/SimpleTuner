@@ -924,7 +924,7 @@ WebUI file browser में datasets browse करते समय, किस�
 2. `resolution_type=pixel` के लिए, `minimum_image_size` minimum shorter edge length है
 3. `resolution_type=area` या `pixel_area` के लिए, `minimum_image_size` minimum total area है
 
-अधिक details के लिए नीचे [Troubleshooting](#filtered-datasets-का-troubleshooting) section देखें।
+अधिक details के लिए नीचे [Troubleshooting](DATALOADER.md#troubleshooting-filtered-datasets) section देखें।
 
 ### `slider_strength`
 
@@ -1268,7 +1268,7 @@ s/this/will be found and replaced/
 ]
 ```
 
-## Parquet caption strategy / JSON Lines datasets
+## Parquet caption strategy / JSON Lines datasets { #parquet-caption-strategy-json-lines-datasets }
 
 > ⚠️ यह advanced फीचर है और अधिकांश users के लिए आवश्यक नहीं होगा।
 
@@ -1337,7 +1337,7 @@ Parquet caption strategy आपको अपनी सभी files को उन
 - प्रशिक्षण runs के बीच किसी sample के caption को अपडेट करने पर नया embed cache होगा, लेकिन पुराना (orphaned) unit हटेगा नहीं।
 - जब किसी dataset में image मौजूद नहीं है, तो उसका filename caption के रूप में उपयोग होगा और error emit होगा।
 
-## Cloud dataset के साथ local cache
+## Cloud dataset के साथ local cache { #local-cache-with-cloud-dataset }
 
 महंगे local NVMe storage का अधिकतम उपयोग करने के लिए, आप image files (png, jpg) को S3 bucket पर रख सकते हैं, और local storage को text encoder(s) और VAE (यदि लागू हों) से निकाले गए feature maps cache करने के लिए उपयोग कर सकते हैं।
 
@@ -1391,7 +1391,7 @@ Parquet caption strategy आपको अपनी सभी files को उन
 
 **Note:** `image_embeds` dataset में data paths सेट करने के विकल्प नहीं होते। ये image backend पर `cache_dir_vae` के जरिए कॉन्फ़िगर किए जाते हैं।
 
-### Hugging Face Datasets Support
+### Hugging Face Datasets Support { #hugging-face-datasets-support }
 
 अगर Hub पर column नाम अलग हैं, तो video dataset के लिए `video_column` या audio dataset के लिए `audio_column` सेट करें। इनके default क्रमशः `video` और `audio` हैं। ये keys `huggingface` object में भी मान्य हैं।
 

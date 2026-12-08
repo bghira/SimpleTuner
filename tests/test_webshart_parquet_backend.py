@@ -369,7 +369,8 @@ class TestWebshartParquetBackend(unittest.TestCase):
             mb.compute_aspect_ratio_bucket_indices()
             spec = mb.epoch_spec(1, 1)
             first, resumed = (
-                Mock(
+                SimpleNamespace(
+                    acquire=Mock(),
                     directory=self.root,
                     parallelism=1,
                     count=3,
@@ -389,7 +390,10 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 with closing(runtime.open_epoch(spec)) as cursor:
                     cursor.load_state_dict(state)
                     _, refs = cursor.next_batch()
-                    self.assertEqual(set(cursor.prefill.leases), {runtime.data_backend.shard_of(ref) for ref in refs})
+                    shards = {runtime.data_backend.shard_of(ref) for ref in refs}
+                    self.assertEqual(set(cursor.prefill.leases), shards)
+                    for shard in shards:
+                        resumed.acquire.assert_any_call(shard)
             self.assertTrue(first.acquire.called)
 
     def test_grouped_shuffle_matches_remote_prefill_and_keeps_the_partial_window_last(self):

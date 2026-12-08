@@ -2,6 +2,8 @@
 
 SimpleTuner は `--publishing_config` を通じて学習出力を複数の宛先に公開できます。Hugging Face へのアップロードは引き続き `--push_to_hub` で制御され、`publishing_config` はその他のプロバイダー向けに追加的に実行されます（メインプロセスで検証完了後に実行）。
 
+長い学習でチェックポイントごとに公開する場合は、`push_to_hub`、`push_checkpoints_to_hub`、`hub_checkpoint_root_only` をすべて有効にすると、最新の重みをリポジトリ直下に保存できます。Hub 上の既存フォルダーとローカルのチェックポイント保持設定はそのままです。
+
 ## 設定形式
 - インライン JSON（`--publishing_config='[{"provider": "s3", ...}]'`）、SDK から渡す Python dict、または JSON ファイルのパスを受け付けます。
 - 値はリストに正規化され、`--webhook_config` と同様の挙動です。

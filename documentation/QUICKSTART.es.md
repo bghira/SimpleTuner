@@ -39,8 +39,8 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 | LTX Video 2 | 19B | [LTXVIDEO2.es.md](quickstart/LTXVIDEO2.es.md) |
 | Lumina2 | 2B | [LUMINA2.es.md](quickstart/LUMINA2.es.md) |
 | Mage-Flow | 4B | [MAGEFLOW.es.md](quickstart/MAGEFLOW.es.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.es.md](/documentation/quickstart/MINIMAX_H3.es.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.es.md](/documentation/quickstart/MINIMAX_MUSIC.es.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.es.md](quickstart/MINIMAX_H3.es.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.es.md](quickstart/MINIMAX_MUSIC.es.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.es.md) |
 | OmniGen | 3.8B | [OMNIGEN.es.md](quickstart/OMNIGEN.es.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.es.md](quickstart/SIGMA.es.md) |

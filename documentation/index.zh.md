@@ -20,6 +20,8 @@
 
     [:octicons-arrow-right-24: Web 界面教程](webui/TUTORIAL.md)
 
+    [:octicons-arrow-right-24: 在终端监控作业](JOB_QUEUE.zh.md)
+
     [:octicons-arrow-right-24: 代理](webui/AGENTS_GUIDE.zh.md)
 
 -   :material-chart-line:{ .lg .middle } __本地指标__

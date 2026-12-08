@@ -44,7 +44,7 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 ### 2. Worker Token बनाएँ
 
-**Web UI के जरिए:** Administration → Workers → Create Worker
+**Web UI के जरिए:** GPU Workers → Add Worker → Create Worker
 
 **API के जरिए:**
 
@@ -101,7 +101,7 @@ Worker निम्न करेगा:
 
 ### 4. Workers को jobs भेजें
 
-**Web UI के जरिए:** अपनी training कॉन्फ़िगर करें, फिर **Train in Cloud** → target के रूप में **Worker** चुनें।
+ट्रेनर में परिवेश चुनकर **Run** दबाएँ। केवल इस रन के लिए होस्ट बदलने हों तो **Change workers for this run** चुनें, रैंक के क्रम में होस्ट चुनें और **Run on selected workers** दबाएँ।
 
 **API के जरिए:**
 

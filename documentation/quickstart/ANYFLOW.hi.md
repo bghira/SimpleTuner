@@ -1,6 +1,6 @@
 # AnyFlow continuation quickstart
 
-यह guide downstream Wan dataset पर AnyFlow training objective जारी रखने के लिए है। implementation overview के लिए [AnyFlow](/documentation/experimental/ANYFLOW.hi.md) देखें।
+यह guide downstream Wan dataset पर AnyFlow training objective जारी रखने के लिए है। implementation overview के लिए [AnyFlow](../experimental/ANYFLOW.hi.md) देखें।
 
 NVIDIA AnyFlow के public checkpoints full Diffusers pipelines हैं जिनमें full transformer weights हैं, LoRA adapters नहीं। उन repositories को `init_lora` में न दें। `init_lora` सिर्फ तब इस्तेमाल करें जब आपके पास SimpleTuner-compatible LoRA file या repository हो।
 

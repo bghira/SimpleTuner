@@ -90,14 +90,10 @@ cp config/config.json.example config/config.json
 
 ## 5) 推理 / 验证命令
 
-快速 CLI 验证：
+对于编排器管理的运行中作业，可按该作业的验证设置请求生成样本。使用 `simpletuner monitor` 查看作业 ID。
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour edit \
-  --validation_resolution 768x768 \
-  --validation_guidance 4.5 \
-  --validation_num_inference_steps 40
+simpletuner jobs validate JOB_ID
 ```
 
 WebUI：选择 **Edit** 管线，提供源图和编辑指令。
@@ -108,7 +104,7 @@ WebUI：选择 **Edit** 管线，提供源图和编辑指令。
 
 配置与数据加载器就绪后：
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 确保训练期间存在参考数据集，以便生成/读取条件 latent。
 

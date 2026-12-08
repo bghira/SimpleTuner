@@ -44,7 +44,7 @@ En **Check remote access**, **Check Access and routes** muestra la cobertura de 
 
 ### 2. Crear un token de worker
 
-**Vía Web UI:** Administration → Workers → Create Worker
+**Vía Web UI:** GPU Workers → Add Worker → Create Worker
 
 **Vía API:**
 
@@ -101,7 +101,7 @@ El worker:
 
 ### 4. Enviar trabajos a workers
 
-**Vía Web UI:** Configura tu entrenamiento, luego haz clic en **Train in Cloud** → selecciona **Worker** como destino.
+En el entrenador, selecciona el entorno y pulsa **Run**. Para cambiar los hosts guardados solo en esta ejecución, elige **Change workers for this run**, selecciona los hosts en orden de rango y pulsa **Run on selected workers**.
 
 **Vía API:**
 

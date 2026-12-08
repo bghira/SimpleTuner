@@ -150,20 +150,20 @@ services:
 
 ## Authentication
 
-SimpleTuner supports multi-user authentication. On first launch, you'll need to create an admin account.
+Local training can use single-user mode. To enable multi-user access or a managed Cloudflare Tunnel, open **Manage Users**, create the first administrator and sign in.
 
 ### First-time setup
 
 Check if setup is needed:
 
 ```bash
-curl -s http://localhost:8001/api/cloud/auth/setup/status | jq
+curl -s http://localhost:8001/api/auth/setup/status | jq
 ```
 
 If `needs_setup` is `true`, create the first admin:
 
 ```bash
-curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
+curl -s -X POST http://localhost:8001/api/auth/setup/first-admin \
   -H 'Content-Type: application/json' \
   -d '{
     "email": "admin@example.com",
@@ -178,13 +178,13 @@ For scripted access, generate an API key after logging in:
 
 ```bash
 # Login first (stores session cookie)
-curl -s -X POST http://localhost:8001/api/cloud/auth/login \
+curl -s -X POST http://localhost:8001/api/auth/login \
   -H 'Content-Type: application/json' \
   -c cookies.txt \
   -d '{"username": "admin", "password": "your-secure-password"}'
 
 # Create an API key
-curl -s -X POST http://localhost:8001/api/cloud/auth/api-keys \
+curl -s -X POST http://localhost:8001/api/auth/api-keys \
   -H 'Content-Type: application/json' \
   -b cookies.txt \
   -d '{"name": "automation-key"}' | jq
@@ -900,7 +900,7 @@ Labels support glob patterns (`*` matches any characters).
 - `POST /api/configs/{name}/dataloader` – regenerate a dataloader file if you want defaults
 - `GET /api/training/status` – high-level state, active `job_id`, and startup stage info
 - `GET /api/training/events?since_index=N` – incremental trainer log stream
-- `POST /api/training/checkpoints` – list checkpoints for the active job's output directory
+- `GET /api/training/checkpoints` – list checkpoints for the active job's output directory
 - `GET /api/system/status?include_allocation=true` – system metrics with GPU allocation info
 - `GET /api/queue/stats` – queue statistics including local GPU allocation
 - `POST /api/queue/submit` – submit a local or worker job with GPU-aware queuing

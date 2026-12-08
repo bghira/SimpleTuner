@@ -71,7 +71,7 @@ simpletuner server
 
 ### 开始训练（CLI）
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 或打开 Web UI，用相同配置提交任务。
 

@@ -99,7 +99,7 @@ init_from_env()
 | `source` | File, line number, और function नाम |
 | `extra` | LogContext से आए अतिरिक्त structured fields |
 
-### Field Injection के लिए LogContext
+### Field Injection के लिए LogContext { #logcontext-for-field-injection }
 
 किसी scope के अंदर सभी logs में structured fields अपने आप जोड़ने के लिए `LogContext` इस्तेमाल करें:
 
@@ -399,7 +399,7 @@ if config.job_polling_enabled:
 
 ---
 
-## Logs से Debugging
+## Logs से Debugging { #debugging-with-logs }
 
 ### संबंधित log entries खोजें
 

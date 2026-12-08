@@ -44,7 +44,7 @@ Em **Check remote access**, **Check Access and routes** mostra a cobertura do Cl
 
 ### 2. Crie um token de worker
 
-**Via Web UI:** Administration → Workers → Create Worker
+**Via Web UI:** GPU Workers → Add Worker → Create Worker
 
 **Via API:**
 
@@ -101,7 +101,7 @@ O worker vai:
 
 ### 4. Envie jobs para workers
 
-**Via Web UI:** Configure seu treinamento e clique em **Train in Cloud** → selecione **Worker** como target.
+No treinador, selecione o ambiente e clique em **Run**. Para alterar os hosts salvos apenas nesta execução, escolha **Change workers for this run**, selecione os hosts em ordem de rank e clique em **Run on selected workers**.
 
 **Via API:**
 

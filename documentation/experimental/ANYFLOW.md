@@ -10,7 +10,7 @@ The removed `online_teacher` and `linear` target modes were SimpleTuner-specific
 accepted.
 
 For a Wan continuation example using NVIDIA's released checkpoints, see
-[AnyFlow Continuation Quickstart](/documentation/quickstart/ANYFLOW.md).
+[AnyFlow Continuation Quickstart](../quickstart/ANYFLOW.md).
 
 
 Qwen Image 2.1 supports FlowMap interval conditioning. The [three-stage Qwen pilot](../quickstart/QWEN_IMAGE_2-1.md#experimental-anyflow-pilot) combines CC12M long captions, e621 and sparse Domokun examples, then a short refinement with regularisation. Its base-prediction anchor tests preservation; it does not establish that Qwen was guidance-distilled.

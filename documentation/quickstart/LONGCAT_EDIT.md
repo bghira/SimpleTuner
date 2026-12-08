@@ -90,14 +90,10 @@ Notes:
 
 ## 5) Inference / validation commands
 
-Quick CLI validation:
+For a running orchestrator-managed job, request samples using its saved validation settings. Find its ID with `simpletuner monitor`.
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour edit \
-  --validation_resolution 768x768 \
-  --validation_guidance 4.5 \
-  --validation_num_inference_steps 40
+simpletuner jobs validate JOB_ID
 ```
 
 WebUI: choose the **Edit** pipeline, supply both the source image and the edit instruction.
@@ -108,7 +104,7 @@ WebUI: choose the **Edit** pipeline, supply both the source image and the edit i
 
 After config and dataloader are set:
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 Ensure the reference dataset is present during training so conditioning latents can be computed or loaded from cache.
 

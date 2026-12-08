@@ -53,7 +53,7 @@ pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/w
 pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
 ```
 
-如需手动安装或开发设置，请参阅[安装文档](/documentation/INSTALL.md)。
+如需手动安装或开发设置，请参阅[安装文档](../INSTALL.zh.md)。
 #### SageAttention 2
 
 如果你想使用 SageAttention 2，需要按照以下步骤操作。
@@ -118,7 +118,7 @@ simpletuner configure
 cp config/config.json.example config/config.json
 ```
 
-多 GPU 用户可以参考[此文档](/documentation/OPTIONS.md#environment-configuration-variables)了解如何配置使用的 GPU 数量。
+多 GPU 用户可以参考[此文档](../OPTIONS.zh.md#environment-configuration-variables)了解如何配置使用的 GPU 数量。
 
 你最终的配置将类似于我的：
 
@@ -211,7 +211,7 @@ cp config/config.json.example config/config.json
 
 SimpleTuner 包含可以显著提高训练稳定性和性能的实验功能。
 
-*   **[计划采样 (Rollout)](/documentation/experimental/SCHEDULED_SAMPLING.md)：** 通过让模型在训练期间生成自己的输入来减少暴露偏差并提高输出质量。
+*   **[计划采样 (Rollout)](../experimental/SCHEDULED_SAMPLING.zh.md)：** 通过让模型在训练期间生成自己的输入来减少暴露偏差并提高输出质量。
 
 > 这些功能会增加训练的计算开销。
 
@@ -221,7 +221,7 @@ SimpleTuner 包含可以显著提高训练稳定性和性能的实验功能。
 
 > **实验性功能**：TREAD 是一个新实现的功能。虽然可以正常工作，但最佳配置仍在探索中。
 
-[TREAD](/documentation/TREAD.md)（论文）代表 **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion。这是一种通过智能路由 token 通过 transformer 层来加速 Wan S2V 训练的方法。加速效果与丢弃的 token 数量成正比。
+[TREAD](../TREAD.zh.md)（论文）代表 **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion。这是一种通过智能路由 token 通过 transformer 层来加速 Wan S2V 训练的方法。加速效果与丢弃的 token 数量成正比。
 
 #### 快速设置
 
@@ -267,7 +267,7 @@ SimpleTuner 包含可以显著提高训练稳定性和性能的实验功能。
 - **LoRA 训练**：可能会有轻微的减速 - 尝试不同的配置
 - **分辨率越高 = 加速越好**：在 1024px 及以上效果最佳
 
-有关详细配置选项和故障排除，请参阅[完整 TREAD 文档](/documentation/TREAD.md)。
+有关详细配置选项和故障排除，请参阅[完整 TREAD 文档](../TREAD.zh.md)。
 
 
 #### 验证提示词
@@ -306,7 +306,7 @@ SimpleTuner 包含可以显著提高训练稳定性和性能的实验功能。
 
 # 稳定评估损失
 
-如果你希望使用稳定的 MSE 损失来评分模型性能，请参阅[此文档](/documentation/evaluation/EVAL_LOSS.md)了解配置和解释评估损失的信息。
+如果你希望使用稳定的 MSE 损失来评分模型性能，请参阅[此文档](../evaluation/EVAL_LOSS.zh.md)了解配置和解释评估损失的信息。
 
 #### 验证预览
 
@@ -623,12 +623,12 @@ simpletuner train
 
 **选项 3（传统方法 - 仍然有效）：**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 这将开始将文本嵌入和 VAE 输出缓存到磁盘。
 
-有关更多信息，请参阅[数据加载器](/documentation/DATALOADER.md)和[教程](/documentation/TUTORIAL.md)文档。
+有关更多信息，请参阅[数据加载器](../DATALOADER.zh.md)和[教程](../TUTORIAL.zh.md)文档。
 
 ## 注意事项和故障排除技巧
 

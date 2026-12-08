@@ -189,20 +189,10 @@ SimpleTuner 包含可显著提高训练稳定性和性能的实验功能。
 
 ## 4. 运行训练器
 
-最快的冒烟测试是运行示例预设：
+将训练设置保存到 `config/config.json`，并将 `data_backend_config` 指向上一节的配对数据集配置文件。在包含 `config/` 的目录中运行
 
 ```bash
-simpletuner train example=qwen_image.edit-v1-lora
-# 或
-simpletuner train example=qwen_image.edit-v2-lora
-```
-
-手动启动：
-
-```bash
-simpletuner train \
-  --config config/config.json \
-  --data config/qwen_edit/multidatabackend.json
+simpletuner train
 ```
 
 ### 提示

@@ -311,7 +311,7 @@ background:
 
 **Keycloak（OIDC）：**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8080/api/auth/external/providers \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{
     "name": "keycloak",
@@ -329,7 +329,7 @@ curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
 
 **LDAP / Active Directory：**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8080/api/auth/external/providers \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{
     "name": "corporate-ad",
@@ -400,14 +400,15 @@ SimpleTuner 提供 API 凭据的生命周期管理，用于跟踪、轮换与审
 ```python
 def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
-        f"http://localhost:8080/api/cloud/{provider}/submit",
+        "http://localhost:8080/api/cloud/jobs/submit",
+        params={"provider": provider},
         json=job_config,
-        headers={"Authorization": f"Bearer {TOKEN}"}
+        headers={"X-API-Key": TOKEN}
     )
     job_id = resp.json()["job_id"]
 
     while True:
-        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}")
+        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
         state = status.json()["status"]
         if state in ("completed", "failed", "cancelled"):
             return status.json()
@@ -527,7 +528,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/<provider>/config \
   }'
 ```
 
-查询状态：`GET /api/cloud/metrics/cost-limit-status`
+查询状态：`GET /api/cloud/cost-limit/status`
 
 </details>
 
@@ -558,7 +559,7 @@ SimpleTuner 不支持任务依赖或多步骤工作流（一个任务输出作�
 |---------|-------------|-----|
 | 组织与团队 | Administration → Orgs | `/api/orgs` |
 | 配额 | Administration → Quotas | `/api/orgs/{id}/quotas` |
-| OIDC/LDAP | Administration → Auth | `/api/cloud/external-auth/providers` |
+| OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | 用户 | Administration → Users | `/api/users` |
 | 审计日志 | Sidebar → Audit Log | `/api/audit` |
 | 队列 | Cloud 选项卡 → Job Queue | `/api/queue/concurrency` |

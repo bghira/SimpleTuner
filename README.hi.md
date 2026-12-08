@@ -185,7 +185,7 @@ SimpleTuner निम्नलिखित मॉडल families का सम�
 - **[Cosmos2 Guide](/documentation/quickstart/COSMOS2IMAGE.md)** - multi‑modal image generation
 - **[OmniGen Guide](/documentation/quickstart/OMNIGEN.md)** - unified image generation मॉडल
 - **[Qwen Image Guide](/documentation/quickstart/QWEN_IMAGE.md)** - 20B पैरामीटर large‑scale प्रशिक्षण
-- **[Stable Cascade Stage C Guide](/quickstart/STABLE_CASCADE_C.md)** - combined prior+decoder validation के साथ prior LoRAs
+- **[Stable Cascade Stage C Guide](/documentation/quickstart/STABLE_CASCADE_C.hi.md)** - combined prior+decoder validation के साथ prior LoRAs
 - **[Kandinsky 5.0 Image Guide](/documentation/quickstart/KANDINSKY5_IMAGE.md)** - Qwen2.5‑VL + Flux VAE के साथ image generation
 - **[Kandinsky 5.0 Video Guide](/documentation/quickstart/KANDINSKY5_VIDEO.md)** - HunyuanVideo VAE के साथ video generation
 

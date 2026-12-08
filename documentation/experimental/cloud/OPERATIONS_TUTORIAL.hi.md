@@ -15,7 +15,7 @@
 
 | Source | Endpoint | Purpose |
 |--------|----------|---------|
-| Cloud provider infrastructure | `/api/webhooks/{provider}` | Job status updates |
+| Cloud provider infrastructure | `/api/webhooks/replicate/prediction` | Job status updates |
 | Cloud training job | `/api/cloud/storage/{bucket}/{key}` | Training outputs upload करना |
 | Monitoring systems | `/api/cloud/health`, `/api/cloud/metrics/prometheus` | Health और metrics |
 
@@ -37,7 +37,7 @@ Firewall requirements आपके configured provider(s) पर निर्भ
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -109,7 +109,7 @@ export SIMPLETUNER_HTTP_TIMEOUT="60"
 
 ```python
 # Via API
-PUT /api/cloud/providers/{provider}
+PUT /api/cloud/providers/{provider}/config
 {
     "ssl_verify": true,
     "ssl_ca_bundle": "/etc/pki/tls/certs/corporate-ca.crt",
@@ -242,7 +242,7 @@ Common use cases के लिए quick-start templates:
 <summary>Apply a template</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/templates/standard
+curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 
@@ -553,11 +553,12 @@ Cloud jobs को आपके local server पर upload करने के �
 
 1. **Public HTTPS endpoint** - Cloud providers `localhost` तक नहीं पहुंच सकते
 2. **SSL certificate** - ज़्यादातर providers HTTPS मांगते हैं
-3. **Firewall access** - चुने हुए port पर inbound connections allow करें
 
 ### Option 1: Cloudflared Tunnel (Recommended)
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) firewall ports खोले बिना सुरक्षित tunnel देता है।
+
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
 
 <details>
 <summary>Setup instructions</summary>
@@ -604,12 +605,7 @@ sudo cloudflared service install
 
 **Configure SimpleTuner:**
 
-```bash
-# Set the public URL for S3 uploads
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com"
-```
-
-या Cloud tab → Advanced Configuration → Public URL के जरिए।
+**Cloud → Configuration → Webhook** में **Public URL** को अपने HTTPS मूल पते पर सेट करें।
 </details>
 
 ### Option 2: ngrok
@@ -645,9 +641,7 @@ ngrok http 8001
 
 **Configure SimpleTuner:**
 
-```bash
-export SIMPLETUNER_PUBLIC_URL="https://abc123.ngrok.io"
-```
+**Cloud → Configuration → Webhook** में **Public URL** को अपने HTTPS मूल पते पर सेट करें।
 
 **Note:** Free ngrok URLs हर restart पर बदल जाते हैं। Production के लिए paid plan (reserved domains) या Cloudflared इस्तेमाल करें।
 </details>
@@ -679,9 +673,7 @@ sudo apt install certbot
 sudo certbot certonly --standalone -d simpletuner.yourdomain.com
 
 # Configure SimpleTuner
-export SIMPLETUNER_SSL_CERT="/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem"
-export SIMPLETUNER_SSL_KEY="/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com:8001"
+simpletuner server --ssl --port 8001 --ssl-cert "/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem" --ssl-key "/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
 ```
 </details>
 
@@ -693,12 +685,10 @@ Provider settings के जरिए S3 endpoint behavior कॉन्फ़ि
 <summary>API configuration</summary>
 
 ```bash
-curl -X PUT http://localhost:8001/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
-    "s3_endpoint_enabled": true,
-    "s3_public_url": "https://simpletuner.yourdomain.com",
-    "s3_output_path": "~/.simpletuner/outputs"
+    "webhook_url": "https://simpletuner.yourdomain.com"
   }'
 ```
 </details>

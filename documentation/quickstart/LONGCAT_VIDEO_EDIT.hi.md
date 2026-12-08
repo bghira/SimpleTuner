@@ -109,7 +109,7 @@ CUDA attention विकल्प:
 
 कॉन्फ़िग और dataloader सेट होने के बाद:
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 सुनिश्चित करें कि training डेटा में conditioning frames मौजूद हों, ताकि पाइपलाइन conditioning latents बना सके।
 

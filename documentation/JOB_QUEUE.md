@@ -499,7 +499,7 @@ GET /api/queue/stats
 Control how many local jobs and GPUs can be used simultaneously via the existing concurrency endpoint:
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 

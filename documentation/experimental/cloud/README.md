@@ -43,7 +43,7 @@ Training produces a model that needs somewhere to go. Configure one of:
 | Destination | Setup | Best For |
 |-------------|-------|----------|
 | **HuggingFace Hub** | Set `HF_TOKEN` env var, enable in Publishing tab | Sharing models, easy access |
-| **Local Download** | Set webhook URL, expose server via ngrok | Privacy, local workflows |
+| **Local Download** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacy, local workflows |
 | **S3 Storage** | Configure endpoint in Publishing tab | Team access, archival |
 
 See [Receiving Trained Models](TUTORIAL.md#receiving-trained-models) for step-by-step setup.
@@ -170,7 +170,7 @@ This allows "download only" mode where you:
 2. SimpleTuner auto-configures the S3 publishing settings
 3. Trained models are uploaded back to your machine
 
-**Note:** You'll need to expose your local SimpleTuner instance via ngrok, cloudflared, or similar for the cloud provider to reach it.
+In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
 
 ## Adding New Providers
 

@@ -38,7 +38,7 @@ Testing OpenLDAP + Dex, Keycloak, और Auth0 के साथ किया ग
 ### API के जरिए कॉन्फ़िगरेशन
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "corporate-sso",
@@ -60,12 +60,7 @@ curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
 अपने identity provider में callback URL कॉन्फ़िगर करें:
 
 ```
-https://your-simpletuner-host/api/cloud/external-auth/oidc/{provider-name}/callback
-```
-
-उदाहरण के लिए, यदि आपका provider `corporate-sso` नाम का है:
-```
-https://simpletuner.example.com/api/cloud/external-auth/oidc/corporate-sso/callback
+https://simpletuner.example.com/api/auth/external/oidc/callback-redirect
 ```
 
 ### OIDC Login Flow
@@ -105,7 +100,7 @@ Testing FreeIPA और OpenLDAP के साथ किया गया है�
 ### API के जरिए कॉन्फ़िगरेशन
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "company-ldap",
@@ -139,7 +134,7 @@ LDAP login username/password आधारित है। Users SimpleTuner logi
 
 ```bash
 # API login
-curl -X POST http://localhost:8001/api/cloud/external-auth/ldap/login \
+curl -X POST http://localhost:8001/api/auth/external/ldap/login \
   -H "Content-Type: application/json" \
   -d '{
     "username": "jsmith",
@@ -185,20 +180,20 @@ LDAP के लिए, mapping LDAP group DNs उपयोग करती ह�
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/cloud/external-auth/providers` | configured providers सूचीबद्ध करें |
-| POST | `/api/cloud/external-auth/providers` | provider बनाएं |
-| PATCH | `/api/cloud/external-auth/providers/{name}` | provider अपडेट करें |
-| DELETE | `/api/cloud/external-auth/providers/{name}` | provider हटाएँ |
-| GET | `/api/cloud/external-auth/providers/{name}/test` | provider connection टेस्ट करें |
-| GET | `/api/cloud/external-auth/oidc/{provider}/start` | OIDC flow शुरू करें |
-| GET | `/api/cloud/external-auth/oidc/callback` | OIDC callback |
-| POST | `/api/cloud/external-auth/ldap/login` | LDAP login |
-| GET | `/api/cloud/external-auth/available` | available providers सूचीबद्ध करें (public) |
+| GET | `/api/auth/external/providers` | configured providers सूचीबद्ध करें |
+| POST | `/api/auth/external/providers` | provider बनाएं |
+| PATCH | `/api/auth/external/providers/{name}` | provider अपडेट करें |
+| DELETE | `/api/auth/external/providers/{name}` | provider हटाएँ |
+| POST | `/api/auth/external/providers/{name}/test` | provider connection टेस्ट करें |
+| GET | `/api/auth/external/oidc/start?provider={provider}&redirect_uri={redirect_uri}` | OIDC flow शुरू करें |
+| GET | `/api/auth/external/oidc/callback` | OIDC callback |
+| POST | `/api/auth/external/ldap/login` | LDAP login |
+| GET | `/api/auth/external/available` | available providers सूचीबद्ध करें (public) |
 
 ## CLI Commands
 
 ```bash
-# List providers (requires admin access)
+# जाँचें कि बाहरी प्रदाता कॉन्फ़िगर किए गए हैं या नहीं
 simpletuner auth users auth-status
 
 # External auth is managed via the web UI or API

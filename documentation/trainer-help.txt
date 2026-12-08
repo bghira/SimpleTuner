@@ -2,6 +2,8 @@ usage: train.py [-h]
                 --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,minimaxmusic,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
                 [--model_flavour MODEL_FLAVOUR]
                 [--hdit_coarse_loops HDIT_COARSE_LOOPS]
+                [--hdit_expert_routing {learned,fixed}]
+                [--hdit_cosmap_probability HDIT_COSMAP_PROBABILITY]
                 [--controlnet [CONTROLNET]]
                 [--pretrained_model_name_or_path PRETRAINED_MODEL_NAME_OR_PATH]
                 --output_dir OUTPUT_DIR [--logging_dir LOGGING_DIR]
@@ -269,6 +271,7 @@ usage: train.py [-h]
                 [--keep_vae_loaded [KEEP_VAE_LOADED]]
                 [--skip_file_discovery SKIP_FILE_DISCOVERY]
                 [--data_backend_sampling {uniform,auto-weighting,round-robin}]
+                [--native_pass_seed_stride NATIVE_PASS_SEED_STRIDE]
                 [--image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE]
                 [--write_batch_size WRITE_BATCH_SIZE]
                 [--read_batch_size READ_BATCH_SIZE]
@@ -572,6 +575,12 @@ options:
   --hdit_coarse_loops HDIT_COARSE_LOOPS
                         Repeat the shared HDiT+ bottleneck within each
                         denoising step. Defaults to the checkpoint setting.
+  --hdit_expert_routing {learned,fixed}
+                        Select the checkpoint's learned gate or train each
+                        data replica inside one fixed sigma band.
+  --hdit_cosmap_probability HDIT_COSMAP_PROBABILITY
+                        Chance per training example of using a CosMap timestep
+                        in the default logit-normal schedule.
   --controlnet [CONTROLNET]
                         Train ControlNet (full or LoRA) branches alongside the
                         primary network.
@@ -1357,6 +1366,9 @@ options:
                         be caught. Valid options: aspect, vae, text, metadata
   --data_backend_sampling {uniform,auto-weighting,round-robin}
                         Choose how training selects batches across datasets.
+  --native_pass_seed_stride NATIVE_PASS_SEED_STRIDE
+                        Increment the native dataset sampling seed by this
+                        amount each time a shorter dataset repeats.
   --image_processing_batch_size IMAGE_PROCESSING_BATCH_SIZE
                         When resizing and cropping images, we do it in
                         parallel using processes or threads. This defines how

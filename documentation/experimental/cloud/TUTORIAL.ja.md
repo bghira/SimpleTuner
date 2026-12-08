@@ -50,13 +50,9 @@ HuggingFace アカウントへ直接プッシュします。
 
 モデルを自分のマシンに戻す方法です。サーバーをインターネットに公開する必要があります。
 
-1. トンネルを起動：
-   ```bash
-   ngrok http 8001   # または: cloudflared tunnel --url http://localhost:8001
-   ```
-2. 公開 URL（例：`https://abc123.ngrok.io`）をコピー
-3. Cloud タブ → Settings → Webhook URL に貼り付け
-4. モデルは `~/.simpletuner/cloud_outputs/` に保存されます
+**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
+
+モデルは `~/.simpletuner/cloud_outputs/` に保存されます
 
 ### オプション 3: 外部 S3
 
@@ -239,14 +235,14 @@ jobs:
 
 自動化パイプラインでは、セッション認証ではなく API キーの作成を推奨します。
 
-**UI から:** Cloud タブ → Settings → API Keys → Create New Key
+アカウントメニューの **API Keys** でキーを作成できます。以下の API 例では先にログインし、セッション Cookie を `cookies.txt` に保存してください。 [API チュートリアル](../../api/TUTORIAL.ja.md).
 
 **API から:**
 
 ```bash
-curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
+curl -s -X POST 'http://localhost:8001/api/auth/api-keys' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_SESSION_TOKEN' \
+  -b cookies.txt \
   -d '{
     "name": "ci-pipeline",
     "expires_days": 90,
@@ -261,7 +257,7 @@ curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
 ```bash
 curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer stk_abc123...' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -d '{...}'
 ```
 
@@ -307,7 +303,7 @@ curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' 
 | `/api/cloud/jobs/{id}` | DELETE | 完了ジョブの削除 |
 | `/api/metrics` | GET | ジョブとコストのメトリクス取得 |
 | `/api/cloud/metrics/cost-limit` | GET | コスト上限の状態取得 |
-| `/api/cloud/providers/{provider}` | PUT | プロバイダー設定更新 |
+| `/api/cloud/providers/{provider}/config` | PUT | プロバイダー設定更新 |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | S3 互換アップロードエンドポイント |
 
 プロバイダー固有のエンドポイントは以下を参照：

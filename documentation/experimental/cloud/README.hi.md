@@ -43,7 +43,7 @@ Training एक मॉडल बनाता है जिसे कहीं de
 | Destination | Setup | Best For |
 |-------------|-------|----------|
 | **HuggingFace Hub** | `HF_TOKEN` env var सेट करें, Publishing tab में सक्षम करें | मॉडल शेयरिंग, आसान एक्सेस |
-| **Local Download** | webhook URL सेट करें, ngrok के जरिए server expose करें | Privacy, local workflows |
+| **Local Download** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacy, local workflows |
 | **S3 Storage** | Publishing tab में endpoint कॉन्फ़िगर करें | टीम एक्सेस, archival |
 
 Step‑by‑step सेटअप के लिए [Receiving Trained Models](TUTORIAL.md#receiving-trained-models) देखें।
@@ -170,7 +170,7 @@ Files डिफ़ॉल्ट रूप से `~/.simpletuner/cloud_outputs/` 
 2. SimpleTuner S3 publishing settings को auto‑configure करता है
 3. Trained models वापस आपकी मशीन पर अपलोड हो जाते हैं
 
-**नोट:** cloud provider तक पहुँचने के लिए आपको अपना local SimpleTuner instance ngrok, cloudflared, या समान टूल से expose करना होगा।
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
 
 ## नए Providers जोड़ना
 

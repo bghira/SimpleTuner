@@ -225,7 +225,8 @@ Você pode organizar as imagens em uma única pasta ou organizá-las de forma or
 
 ### Geração de legendas
 
-O SimpleTuner fornece [scripts de legendagem](/scripts/toolkit/README.md) para renomear arquivos em massa. Formatos de legenda suportados:
+Gere legendas com o [CaptionFlow](CAPTIONFLOW.pt-BR.md). O treinador aceita as seguintes fontes de legendas.
+
 - Nome do arquivo como legenda (padrão)
 - Arquivos de texto com `--caption_strategy=textfile`
 - JSONL, CSV ou arquivos de metadados avançados

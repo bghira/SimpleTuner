@@ -923,7 +923,7 @@ SimpleTuner 处理数据集时会追踪被过滤掉的文件数量及原因。�
 2. 对于 `resolution_type=pixel`，`minimum_image_size` 是最小短边长度
 3. 对于 `resolution_type=area` 或 `pixel_area`，`minimum_image_size` 是最小总面积
 
-详见下方[故障排除](#故障排除-过滤后的数据集)部分。
+详见下方[故障排除](DATALOADER.md#troubleshooting-filtered-datasets)部分。
 
 ### `slider_strength`
 
@@ -1268,7 +1268,7 @@ s/this/will be found and replaced/
 ]
 ```
 
-## Parquet 字幕策略 / JSON Lines 数据集
+## Parquet 字幕策略 / JSON Lines 数据集 { #parquet-caption-strategy-json-lines-datasets }
 
 > ⚠️ 这是高级功能，大多数用户不需要。
 
@@ -1337,7 +1337,7 @@ s/this/will be found and replaced/
 - 在两次训练之间更新样本字幕会缓存新的嵌入，但不会删除旧的（孤立）单元。
 - 当数据集中不存在图像时，其文件名会被用作字幕，并记录错误。
 
-## 云端数据集与本地缓存
+## 云端数据集与本地缓存 { #local-cache-with-cloud-dataset }
 
 为了最大化利用昂贵的本地 NVMe 存储，你可以将图像文件（png、jpg）存放在 S3 存储桶中，并使用本地存储来缓存文本编码器和 VAE（如适用）的特征图。
 
@@ -1391,7 +1391,7 @@ s/this/will be found and replaced/
 
 **注记:** `image_embeds` 数据集没有用于设置数据路径的选项。它们通过图像后端的 `cache_dir_vae` 配置。
 
-### Hugging Face 数据集支持
+### Hugging Face 数据集支持 { #hugging-face-datasets-support }
 
 如果 Hub 上使用了不同的列名，请为视频数据集设置 `video_column`，或为音频数据集设置 `audio_column`。默认值分别为 `video` 和 `audio`。也可以在 `huggingface` 对象内设置这些键。
 

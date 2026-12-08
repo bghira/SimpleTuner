@@ -150,20 +150,20 @@ services:
 
 ## 認証
 
-SimpleTunerはマルチユーザー認証をサポートしています。初回起動時には、管理者アカウントを作成する必要があります。
+ローカル学習にはシングルユーザーモードを利用できます。複数ユーザーでの利用や管理対象の Cloudflare Tunnel を有効にするには、**Manage Users** で最初の管理者を作成し、サインインしてください。
 
 ### 初回セットアップ
 
 セットアップが必要かどうかを確認します:
 
 ```bash
-curl -s http://localhost:8001/api/cloud/auth/setup/status | jq
+curl -s http://localhost:8001/api/auth/setup/status | jq
 ```
 
 `needs_setup`が`true`の場合、最初の管理者を作成します:
 
 ```bash
-curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
+curl -s -X POST http://localhost:8001/api/auth/setup/first-admin \
   -H 'Content-Type: application/json' \
   -d '{
     "email": "admin@example.com",
@@ -178,13 +178,13 @@ curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
 
 ```bash
 # まずログイン（セッションクッキーを保存）
-curl -s -X POST http://localhost:8001/api/cloud/auth/login \
+curl -s -X POST http://localhost:8001/api/auth/login \
   -H 'Content-Type: application/json' \
   -c cookies.txt \
   -d '{"username": "admin", "password": "your-secure-password"}'
 
 # APIキーを作成
-curl -s -X POST http://localhost:8001/api/cloud/auth/api-keys \
+curl -s -X POST http://localhost:8001/api/auth/api-keys \
   -H 'Content-Type: application/json' \
   -b cookies.txt \
   -d '{"name": "automation-key"}' | jq
@@ -900,7 +900,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 - `POST /api/configs/{name}/dataloader` – デフォルトが必要な場合にデータローダーファイルを再生成
 - `GET /api/training/status` – 高レベルの状態、アクティブな`job_id`、起動段階情報
 - `GET /api/training/events?since_index=N` – 増分トレーナーログストリーム
-- `POST /api/training/checkpoints` – アクティブなジョブの出力ディレクトリのチェックポイントをリスト
+- `GET /api/training/checkpoints` – アクティブなジョブの出力ディレクトリのチェックポイントをリスト
 - `GET /api/system/status?include_allocation=true` – GPU割り当て情報を含むシステムメトリクス
 - `GET /api/queue/stats` – ローカルGPU割り当てを含むキュー統計
 - `POST /api/queue/submit` – GPU対応キューイングでローカルまたはワーカージョブを送信

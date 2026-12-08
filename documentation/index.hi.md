@@ -20,6 +20,8 @@
 
     [:octicons-arrow-right-24: वेब UI ट्यूटोरियल](webui/TUTORIAL.md)
 
+    [:octicons-arrow-right-24: टर्मिनल में जॉब की निगरानी](JOB_QUEUE.hi.md)
+
     [:octicons-arrow-right-24: एजेंट](webui/AGENTS_GUIDE.hi.md)
 
 -   :material-chart-line:{ .lg .middle } __स्थानीय मेट्रिक्स__

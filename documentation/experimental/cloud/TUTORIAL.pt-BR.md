@@ -50,13 +50,9 @@ Enviar direto para sua conta HuggingFace:
 
 Faça os modelos voltarem para sua maquina. Requer expor seu servidor para a internet.
 
-1. Inicie um tunel:
-   ```bash
-   ngrok http 8001   # ou: cloudflared tunnel --url http://localhost:8001
-   ```
-2. Copie a URL publica (ex.: `https://abc123.ngrok.io`)
-3. Na aba Cloud → Settings → Webhook URL, cole a URL
-4. Modelos chegam em `~/.simpletuner/cloud_outputs/`
+Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
+
+Modelos chegam em `~/.simpletuner/cloud_outputs/`
 
 ### Opcao 3: S3 externo
 
@@ -239,14 +235,14 @@ jobs:
 
 Para pipelines automatizados, crie API keys em vez de autenticacao por sessao.
 
-**Via UI:** Aba Cloud → Settings → API Keys → Create New Key
+Abra **API Keys** no menu da conta para criar uma chave. Para o exemplo de API abaixo, entre primeiro e salve o cookie da sessão em `cookies.txt`, conforme o [tutorial da API](../../api/TUTORIAL.pt-BR.md).
 
 **Via API:**
 
 ```bash
-curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
+curl -s -X POST 'http://localhost:8001/api/auth/api-keys' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_SESSION_TOKEN' \
+  -b cookies.txt \
   -d '{
     "name": "ci-pipeline",
     "expires_days": 90,
@@ -261,7 +257,7 @@ A chave completa e retornada apenas uma vez. Armazene com seguranca.
 ```bash
 curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer stk_abc123...' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -d '{...}'
 ```
 
@@ -307,7 +303,7 @@ Para problemas especificos do provedor (credenciais, fila, hardware), veja a doc
 | `/api/cloud/jobs/{id}` | DELETE | Deletar um job concluido |
 | `/api/metrics` | GET | Obter metricas de job e custo |
 | `/api/cloud/metrics/cost-limit` | GET | Obter status do limite de custo atual |
-| `/api/cloud/providers/{provider}` | PUT | Atualizar configuracoes do provedor |
+| `/api/cloud/providers/{provider}/config` | PUT | Atualizar configuracoes do provedor |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | Endpoint de upload compativel com S3 |
 
 Para endpoints especificos do provedor, veja:

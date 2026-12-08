@@ -39,8 +39,8 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | LTX Video 2 | 19B | [LTXVIDEO2.ja.md](quickstart/LTXVIDEO2.ja.md) |
 | Lumina2 | 2B | [LUMINA2.ja.md](quickstart/LUMINA2.ja.md) |
 | Mage-Flow | 4B | [MAGEFLOW.ja.md](quickstart/MAGEFLOW.ja.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.ja.md](/documentation/quickstart/MINIMAX_H3.ja.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.ja.md](/documentation/quickstart/MINIMAX_MUSIC.ja.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.ja.md](quickstart/MINIMAX_H3.ja.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.ja.md](quickstart/MINIMAX_MUSIC.ja.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.ja.md) |
 | OmniGen | 3.8B | [OMNIGEN.ja.md](quickstart/OMNIGEN.ja.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.ja.md](quickstart/SIGMA.ja.md) |

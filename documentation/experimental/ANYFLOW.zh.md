@@ -8,7 +8,7 @@ SimpleTuner 将 NVIDIA AnyFlow 实现为面向 flow-matching 模型的两个显�
 已移除的 `online_teacher` 和 `linear` target mode 是 SimpleTuner 过去的自定义目标，现在不再接受。
 
 使用 NVIDIA 已发布 checkpoint 继续训练 Wan 的示例，请参阅
-[AnyFlow Continuation Quickstart](/documentation/quickstart/ANYFLOW.zh.md)。
+[AnyFlow Continuation Quickstart](../quickstart/ANYFLOW.zh.md)。
 
 
 Qwen Image 2.1 支持 FlowMap 区间条件。[三阶段 Qwen 试验](../quickstart/QWEN_IMAGE_2-1.zh.md) 混合 CC12M 长描述、e621 和少量 Domokun 样本，随后进行带正则化的简短微调。基础预测锚点用于测试能力保留，并不能证明 Qwen 经过了引导蒸馏。

@@ -22,7 +22,7 @@ Replicate は ML モデルを実行するクラウドプラットフォームで
 |-----------|-------------|-----------|
 | 学習画像 | Replicate アップロードサーバ（GCP） | ジョブ完了後削除 |
 | 学習設定 | Replicate API | ジョブメタデータとして保存 |
-| API トークン | ローカル環境のみ | SimpleTuner は保存しない |
+| API トークン | サーバーの環境変数または WebUI の **Save & Connect** | フォームに入力したトークンはサーバーのシークレットファイルに保存されます |
 | 学習済みモデル | HuggingFace Hub、S3、ローカル | ユーザー管理 |
 | ジョブログ | Replicate サーバ | 30 日 |
 
@@ -78,9 +78,9 @@ Cloud タブ → Settings で支出上限を設定:
 
 ### オプション 2: Webhook によるローカルダウンロード
 
-1. トンネル起動: `ngrok http 8080` または `cloudflared tunnel --url http://localhost:8080`
-2. Cloud タブ → **Webhook URL** にトンネル URL を設定
-3. モデルは `~/.simpletuner/cloud_outputs/` に保存
+**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
+
+モデルは `~/.simpletuner/cloud_outputs/` に保存
 
 ### オプション 3: 外部 S3
 
@@ -97,33 +97,11 @@ SimpleTuner が接続する Replicate のエンドポイント:
 | `api.replicate.com` | API 呼び出し（送信、状態） | Yes |
 | `*.replicate.delivery` | ファイルのアップロード/ダウンロード | Yes |
 | `www.replicatestatus.com` | ステータスページ API | No（無くても動作） |
-| `api.replicate.com/v1/webhooks/default/secret` | Webhook 署名シークレット | 署名検証時のみ |
+| `api.replicate.com/v1/webhooks/default/secret` | Webhook 署名シークレット | 署名付き予測更新に必要 |
 
 ### Webhook 送信元 IP {#webhook-ips}
 
-Replicate Webhook は Google Cloud `us-west1` から送信されます:
-
-| IP 範囲 | 備考 |
-|----------|-------|
-| `34.82.0.0/16` | 主な送信元 |
-| `35.185.0.0/16` | セカンダリ範囲 |
-
-最新の IP 範囲は以下を参照:
-- [Replicate webhook documentation](https://replicate.com/docs/webhooks)
-- [Google の公開 IP 範囲](https://www.gstatic.com/ipranges/cloud.json) から `us-west1` を抽出
-
-<details>
-<summary>IP 許可リスト設定例</summary>
-
-```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
-  -H "Content-Type: application/json" \
-  -d '{
-    "webhook_allowed_ips": ["34.82.0.0/16", "35.185.0.0/16"]
-  }'
-```
-
-</details>
+オーケストレーターはすべての予測コールバックの署名を検証します。送信元アドレスも制限する場合は、許可リストを有効にする前に環境に合った範囲を確認してください。 [Replicate](https://replicate.com/docs/topics/webhooks/verify-webhook)
 
 ### ファイアウォール {#firewall}
 
@@ -135,27 +113,6 @@ curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
 | `*.replicate.delivery` | 443 | ファイル送受信 |
 | `replicate.com` | 443 | モデルメタデータ |
 
-<details>
-<summary>厳格な egress ルール向け IP 範囲</summary>
-
-Replicate は Google Cloud 上で動作します。厳格なファイアウォールでは以下:
-
-```
-34.82.0.0/16
-34.83.0.0/16
-35.185.0.0/16 - 35.247.0.0/16  (all /16 blocks in this range)
-```
-
-**簡易案:** `*.replicate.com` と `*.replicate.delivery` を DNS ベースで許可。
-
-</details>
-
-**インバウンド（Replicate → あなたのサーバ）:**
-
-```
-Allow TCP from 34.82.0.0/16, 35.185.0.0/16 to your webhook port
-```
-
 ## 本番デプロイ
 
 **Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターを接続するか、接続済みのトンネルを選びます。**Use tunnel for Replicate** で公開 URL を保存します。Cloudflare Access を使用する場合は、`/api/webhooks/replicate/prediction` と `/api/webhooks/replicate/probe` へのマシンからのアクセスを許可してください。オーケストレーターは予測の更新時に Replicate の署名を検証します。プローブは疎通確認専用です。
@@ -163,6 +120,8 @@ Allow TCP from 34.82.0.0/16, 35.185.0.0/16 to your webhook port
 Webhook エンドポイント: **`POST /api/webhooks/replicate/prediction`**
 
 Cloud タブで公開 URL（パスなし）を設定すると、SimpleTuner が Webhook パスを自動付与します。
+
+手動でリバースプロキシを運用する場合は、上記 2 つのコールバックパスをオーケストレーターに転送し、WebUI と他の API のアクセス制御は維持してください。モデルをローカルで受け取る場合は `PUT /api/cloud/storage/{bucket}/{key}` も転送すると、ジョブが自身のトークンで結果をアップロードできます。
 
 <details>
 <summary>nginx 設定</summary>
@@ -179,11 +138,7 @@ server {
     ssl_certificate     /etc/ssl/certs/training.crt;
     ssl_certificate_key /etc/ssl/private/training.key;
 
-    location /api/webhooks/ {
-        allow 34.82.0.0/16;
-        allow 35.185.0.0/16;
-        deny all;
-
+    location ~ ^/api/webhooks/replicate/(prediction|probe)$ {
         proxy_pass http://simpletuner;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -211,7 +166,7 @@ server {
 
 ```caddyfile
 training.yourcompany.com {
-    @webhook path /api/webhooks/*
+    @webhook path /api/webhooks/replicate/prediction /api/webhooks/replicate/probe
     handle @webhook {
         reverse_proxy localhost:8080
     }
@@ -236,12 +191,8 @@ services:
     image: simpletuner:latest
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.simpletuner.rule=Host(`training.yourcompany.com`)"
-      - "traefik.http.routers.simpletuner.tls=true"
       - "traefik.http.services.simpletuner.loadbalancer.server.port=8080"
-      - "traefik.http.middlewares.replicate-ips.ipwhitelist.sourcerange=34.82.0.0/16,35.185.0.0/16"
-      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && PathPrefix(`/api/webhooks`)"
-      - "traefik.http.routers.webhook.middlewares=replicate-ips"
+      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && (Path(`/api/webhooks/replicate/prediction`) || Path(`/api/webhooks/replicate/probe`))"
       - "traefik.http.routers.webhook.tls=true"
 ```
 
@@ -249,13 +200,7 @@ services:
 
 ## Webhook 事件 {#webhook-events}
 
-| 事件 | 说明 |
-|-------|-------------|
-| `start` | 任务开始运行 |
-| `logs` | 训练日志输出 |
-| `output` | 任务产生输出 |
-| `completed` | 任务成功完成 |
-| `failed` | 任务失败 |
+管理対象の予測コールバックで SimpleTuner が要求するイベントは `start` と `completed` です。`completed` には最終状態の `succeeded`、`failed`、`canceled` のいずれかが含まれます。 [Replicate](https://replicate.com/docs/topics/webhooks/setup-webhook)
 
 ## 排障 {#troubleshooting}
 

@@ -53,7 +53,7 @@ pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/w
 pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
 ```
 
-手動インストールまたは開発セットアップについては、[インストールドキュメント](/documentation/INSTALL.md)を参照してください。
+手動インストールまたは開発セットアップについては、[インストールドキュメント](../INSTALL.ja.md)を参照してください。
 #### SageAttention 2
 
 SageAttention 2 を使用したい場合は、いくつかの手順に従う必要があります。
@@ -118,7 +118,7 @@ simpletuner configure
 cp config/config.json.example config/config.json
 ```
 
-マルチ GPU ユーザーは、使用する GPU 数の設定については[このドキュメント](/documentation/OPTIONS.md#environment-configuration-variables)を参照してください。
+マルチ GPU ユーザーは、使用する GPU 数の設定については[このドキュメント](../OPTIONS.ja.md#environment-configuration-variables)を参照してください。
 
 最終的な設定は以下のようになります:
 
@@ -211,7 +211,7 @@ Wan S2V でよりスムーズなモーションとアイデンティティドリ
 
 SimpleTuner には、トレーニングの安定性とパフォーマンスを大幅に向上させる実験的機能が含まれています。
 
-*   **[Scheduled Sampling (Rollout)](/documentation/experimental/SCHEDULED_SAMPLING.md):** トレーニング中にモデルが自身の入力を生成することで、露出バイアスを軽減し、出力品質を向上させます。
+*   **[Scheduled Sampling (Rollout)](../experimental/SCHEDULED_SAMPLING.ja.md):** トレーニング中にモデルが自身の入力を生成することで、露出バイアスを軽減し、出力品質を向上させます。
 
 > これらの機能はトレーニングの計算オーバーヘッドを増加させます。
 
@@ -221,7 +221,7 @@ SimpleTuner には、トレーニングの安定性とパフォーマンスを�
 
 > **実験的**: TREAD は新しく実装された機能です。機能しますが、最適な設定はまだ探索中です。
 
-[TREAD](/documentation/TREAD.md) (論文) は **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion の略です。トランスフォーマーレイヤーを通じてトークンをインテリジェントにルーティングすることで、Wan S2V トレーニングを高速化できる手法です。高速化はドロップするトークン数に比例します。
+[TREAD](../TREAD.ja.md) (論文) は **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion の略です。トランスフォーマーレイヤーを通じてトークンをインテリジェントにルーティングすることで、Wan S2V トレーニングを高速化できる手法です。高速化はドロップするトークン数に比例します。
 
 #### クイックセットアップ
 
@@ -267,7 +267,7 @@ SimpleTuner には、トレーニングの安定性とパフォーマンスを�
 - **LoRA トレーニングの場合**: わずかな速度低下が見られる場合があります - 異なる設定を試してください
 - **高解像度 = より良い高速化**: 1024px 以上で最も効果的
 
-詳細な設定オプションとトラブルシューティングについては、[完全な TREAD ドキュメント](/documentation/TREAD.md)を参照してください。
+詳細な設定オプションとトラブルシューティングについては、[完全な TREAD ドキュメント](../TREAD.ja.md)を参照してください。
 
 
 #### 検証プロンプト
@@ -306,7 +306,7 @@ SimpleTuner には、トレーニングの安定性とパフォーマンスを�
 
 # 安定した評価損失
 
-モデルのパフォーマンスをスコアリングするために安定した MSE 損失を使用したい場合は、評価損失の設定と解釈について[このドキュメント](/documentation/evaluation/EVAL_LOSS.md)を参照してください。
+モデルのパフォーマンスをスコアリングするために安定した MSE 損失を使用したい場合は、評価損失の設定と解釈について[このドキュメント](../evaluation/EVAL_LOSS.ja.md)を参照してください。
 
 #### 検証プレビュー
 
@@ -625,12 +625,12 @@ simpletuner train
 
 **オプション 3 (レガシー方法 - まだ動作します):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 これにより、テキスト埋め込みと VAE 出力のディスクへのキャッシングが開始されます。
 
-詳細については、[データローダー](/documentation/DATALOADER.md)と[チュートリアル](/documentation/TUTORIAL.md)のドキュメントを参照してください。
+詳細については、[データローダー](../DATALOADER.ja.md)と[チュートリアル](../TUTORIAL.ja.md)のドキュメントを参照してください。
 
 ## 注意とトラブルシューティングのヒント
 

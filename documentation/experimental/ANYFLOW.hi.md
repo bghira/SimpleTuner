@@ -9,7 +9,7 @@ stages ऐसे model को train करते हैं जो current flow t
 हटाए गए `online_teacher` और `linear` target modes SimpleTuner-specific objectives थे और अब accept नहीं किए जाते।
 
 NVIDIA के released checkpoints के साथ Wan continuation example के लिए
-[AnyFlow Continuation Quickstart](/documentation/quickstart/ANYFLOW.hi.md) देखें।
+[AnyFlow Continuation Quickstart](../quickstart/ANYFLOW.hi.md) देखें।
 
 
 Qwen Image 2.1 में FlowMap interval conditioning उपलब्ध है। [तीन-stage Qwen पायलट](../quickstart/QWEN_IMAGE_2-1.hi.md) में CC12M के लंबे captions, e621 और थोड़े Domokun examples मिलाए जाते हैं, फिर regularisation के साथ छोटा refinement होता है। Base-prediction anchor preservation जाँचता है; यह Qwen में guidance distillation होने का प्रमाण नहीं है।

@@ -499,7 +499,7 @@ GET /api/queue/stats
 通过已有并发端点控制本地任务与 GPU 使用上限：
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 

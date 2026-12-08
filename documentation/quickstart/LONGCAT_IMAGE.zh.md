@@ -78,7 +78,7 @@ cp config/config.json.example config/config.json
 
 ### 开始训练（CLI）
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 也可以启动 WebUI，选择同样的配置后在 Jobs 页面发起任务。
 
@@ -98,14 +98,10 @@ simpletuner train --config config/config.json
 - 步数：速度检查约 30；最佳质量 40–50。
 - 验证预览可直接使用；为避免通道不匹配，解码前会先解包 latent。
 
-示例（CLI 验证）：
+对于编排器管理的运行中作业，可按该作业的验证设置请求生成样本。使用 `simpletuner monitor` 查看作业 ID。
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour final \
-  --validation_resolution 1024x1024 \
-  --validation_num_inference_steps 30 \
-  --validation_guidance 4.5
+simpletuner jobs validate JOB_ID
 ```
 
 ---

@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 El nombre de archivo JSON esperado es `config.json` y los nombres de clave son los mismos que los `--argumentos` de abajo. El prefijo `--` no es obligatorio en el archivo JSON, pero también puede dejarse.
 
-¿Buscas ejemplos listos para ejecutar? Consulta los presets curados en [simpletuner/examples/README.md](/simpletuner/examples/README.md).
+¿Buscas ejemplos listos para ejecutar? Consulta los presets curados en [simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.es.md).
 
 ### Script de configuración fácil (***RECOMENDADO***)
 
@@ -2148,7 +2148,7 @@ JPEG XL requiere el extra `simpletuner[jxl]` y un navegador compatible con `imag
 - **Qué**: Calidad de WebP, JPEG y JPEG XL, de 1 a 100.
 - **Predeterminado**: 90. Se ignora para PNG.
 
-## Variables de configuración del entorno
+## Variables de configuración del entorno { #environment-configuration-variables }
 
 Las opciones anteriores aplican en su mayor parte a `config.json`, pero algunas entradas deben configurarse en `config.env`.
 

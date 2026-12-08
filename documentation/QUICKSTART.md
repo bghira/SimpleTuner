@@ -11,50 +11,50 @@ In the WebUI environment creator and setup wizard, select the model family first
 
 | Model | Parameters | Guide |
 | --- | --- | --- |
-| ACE-Step | 3.5B | [ACE_STEP.md](/documentation/quickstart/ACE_STEP.md) |
+| ACE-Step | 3.5B | [ACE_STEP.md](quickstart/ACE_STEP.md) |
 | Anima | Not specified | No dedicated guide |
-| Auraflow | 6B | [AURAFLOW.md](/documentation/quickstart/AURAFLOW.md) |
-| Boogu-Image | Not specified | [BOOGU_IMAGE.md](/documentation/quickstart/BOOGU_IMAGE.md) |
-| Chroma 1 | 8.9B | [CHROMA.md](/documentation/quickstart/CHROMA.md) |
-| Cosmos2 | 2B-14B | [COSMOS2IMAGE.md](/documentation/quickstart/COSMOS2IMAGE.md) |
-| Cosmos3 | 16B-65B | [COSMOS3.md](/documentation/quickstart/COSMOS3.md) |
+| Auraflow | 6B | [AURAFLOW.md](quickstart/AURAFLOW.md) |
+| Boogu-Image | Not specified | [BOOGU_IMAGE.md](quickstart/BOOGU_IMAGE.md) |
+| Chroma 1 | 8.9B | [CHROMA.md](quickstart/CHROMA.md) |
+| Cosmos2 | 2B-14B | [COSMOS2IMAGE.md](quickstart/COSMOS2IMAGE.md) |
+| Cosmos3 | 16B-65B | [COSMOS3.md](quickstart/COSMOS3.md) |
 | DeepFloyd IF | 0.4B-4.3B stages | No dedicated guide |
-| ERNIE-Image | Not specified | [ERNIE.md](/documentation/quickstart/ERNIE.md) |
-| Flux.1 | 8B-12B | [FLUX.md](/documentation/quickstart/FLUX.md)<br>[FLUX_KONTEXT.md](/documentation/quickstart/FLUX_KONTEXT.md) |
-| Flux.2 | 4B-32B | [FLUX2.md](/documentation/quickstart/FLUX2.md) |
+| ERNIE-Image | Not specified | [ERNIE.md](quickstart/ERNIE.md) |
+| Flux.1 | 8B-12B | [FLUX.md](quickstart/FLUX.md)<br>[FLUX_KONTEXT.md](quickstart/FLUX_KONTEXT.md) |
+| Flux.2 | 4B-32B | [FLUX2.md](quickstart/FLUX2.md) |
 | Flux.3 Image Klein | 5.6B | [FLUX3_IMAGE.md](quickstart/FLUX3_IMAGE.md) |
 | HDiT+ | 141M (`256px`) | [HDiT+](quickstart/HDIT_PLUS.md) |
-| HeartMuLa | 3B | [HEARTMULA.md](/documentation/quickstart/HEARTMULA.md) |
-| HiDream | 17B (8.5B MoE) | [HIDREAM.md](/documentation/quickstart/HIDREAM.md) |
-| Hunyuan Video | 8.3B | [HUNYUANVIDEO.md](/documentation/quickstart/HUNYUANVIDEO.md) |
-| Ideogram 4 | 9B | [IDEOGRAM4.md](/documentation/quickstart/IDEOGRAM4.md) |
-| InfiniteTalk | 14B | [INFINITETALK.md](/documentation/quickstart/INFINITETALK.md) |
-| Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.md](/documentation/quickstart/KANDINSKY5_IMAGE.md) |
-| Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.md](/documentation/quickstart/KANDINSKY5_VIDEO.md) |
-| Kwai Kolors | 2.7B | [KOLORS.md](/documentation/quickstart/KOLORS.md) |
-| Krea2 | Not specified | [KREA2.md](/documentation/quickstart/KREA2.md) |
-| LongCat Image | 6B | [LONGCAT_IMAGE.md](/documentation/quickstart/LONGCAT_IMAGE.md)<br>[LONGCAT_EDIT.md](/documentation/quickstart/LONGCAT_EDIT.md) |
-| LongCat Video | 13.6B | [LONGCAT_VIDEO.md](/documentation/quickstart/LONGCAT_VIDEO.md)<br>[LONGCAT_VIDEO_EDIT.md](/documentation/quickstart/LONGCAT_VIDEO_EDIT.md) |
-| LTX Video | ~2.5B | [LTXVIDEO.md](/documentation/quickstart/LTXVIDEO.md) |
-| LTX Video 2 | 19B | [LTXVIDEO2.md](/documentation/quickstart/LTXVIDEO2.md) |
-| Lumina2 | 2B | [LUMINA2.md](/documentation/quickstart/LUMINA2.md) |
-| Mage-Flow | 4B | [MAGEFLOW.md](/documentation/quickstart/MAGEFLOW.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.md](/documentation/quickstart/MINIMAX_H3.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.md](/documentation/quickstart/MINIMAX_MUSIC.md) |
+| HeartMuLa | 3B | [HEARTMULA.md](quickstart/HEARTMULA.md) |
+| HiDream | 17B (8.5B MoE) | [HIDREAM.md](quickstart/HIDREAM.md) |
+| Hunyuan Video | 8.3B | [HUNYUANVIDEO.md](quickstart/HUNYUANVIDEO.md) |
+| Ideogram 4 | 9B | [IDEOGRAM4.md](quickstart/IDEOGRAM4.md) |
+| InfiniteTalk | 14B | [INFINITETALK.md](quickstart/INFINITETALK.md) |
+| Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.md](quickstart/KANDINSKY5_IMAGE.md) |
+| Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.md](quickstart/KANDINSKY5_VIDEO.md) |
+| Kwai Kolors | 2.7B | [KOLORS.md](quickstart/KOLORS.md) |
+| Krea2 | Not specified | [KREA2.md](quickstart/KREA2.md) |
+| LongCat Image | 6B | [LONGCAT_IMAGE.md](quickstart/LONGCAT_IMAGE.md)<br>[LONGCAT_EDIT.md](quickstart/LONGCAT_EDIT.md) |
+| LongCat Video | 13.6B | [LONGCAT_VIDEO.md](quickstart/LONGCAT_VIDEO.md)<br>[LONGCAT_VIDEO_EDIT.md](quickstart/LONGCAT_VIDEO_EDIT.md) |
+| LTX Video | ~2.5B | [LTXVIDEO.md](quickstart/LTXVIDEO.md) |
+| LTX Video 2 | 19B | [LTXVIDEO2.md](quickstart/LTXVIDEO2.md) |
+| Lumina2 | 2B | [LUMINA2.md](quickstart/LUMINA2.md) |
+| Mage-Flow | 4B | [MAGEFLOW.md](quickstart/MAGEFLOW.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.md](quickstart/MINIMAX_H3.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.md](quickstart/MINIMAX_MUSIC.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.md) |
-| OmniGen | 3.8B | [OMNIGEN.md](/documentation/quickstart/OMNIGEN.md) |
-| PixArt Sigma | 0.6B-0.9B | [SIGMA.md](/documentation/quickstart/SIGMA.md) |
+| OmniGen | 3.8B | [OMNIGEN.md](quickstart/OMNIGEN.md) |
+| PixArt Sigma | 0.6B-0.9B | [SIGMA.md](quickstart/SIGMA.md) |
 | Qwen Image 2.1 / Qwen Image | 7B / 20B | [QWEN_IMAGE_2-1.md](quickstart/QWEN_IMAGE_2-1.md)<br>[QWEN_IMAGE.md](quickstart/QWEN_IMAGE.md)<br>[QWEN_EDIT.md](quickstart/QWEN_EDIT.md) |
-| Sana | 0.6B-4.8B | [SANA.md](/documentation/quickstart/SANA.md) |
-| Sana Video | 2B | [SANAVIDEO.md](/documentation/quickstart/SANAVIDEO.md) |
+| Sana | 0.6B-4.8B | [SANA.md](quickstart/SANA.md) |
+| Sana Video | 2B | [SANAVIDEO.md](quickstart/SANAVIDEO.md) |
 | SD 1.x/2.x (Legacy) | 0.9B | No dedicated guide |
-| Stable Diffusion 3 | 2B-8B | [SD3.md](/documentation/quickstart/SD3.md) |
-| Stable Diffusion XL | 3.5B | [SDXL.md](/documentation/quickstart/SDXL.md) |
-| Stable Cascade (Stage C) | 1B, 3.6B prior | [STABLE_CASCADE_C.md](/documentation/quickstart/STABLE_CASCADE_C.md) |
-| Wan Video | 1.3B-14B | [WAN.md](/documentation/quickstart/WAN.md) |
-| Wan S2V | 14B | [WAN_S2V.md](/documentation/quickstart/WAN_S2V.md) |
-| Z-Image | 6B | [ZIMAGE.md](/documentation/quickstart/ZIMAGE.md) |
-| ZLab I1 | 3B | [ZLAB_i1.md](/documentation/quickstart/ZLAB_i1.md) |
+| Stable Diffusion 3 | 2B-8B | [SD3.md](quickstart/SD3.md) |
+| Stable Diffusion XL | 3.5B | [SDXL.md](quickstart/SDXL.md) |
+| Stable Cascade (Stage C) | 1B, 3.6B prior | [STABLE_CASCADE_C.md](quickstart/STABLE_CASCADE_C.md) |
+| Wan Video | 1.3B-14B | [WAN.md](quickstart/WAN.md) |
+| Wan S2V | 14B | [WAN_S2V.md](quickstart/WAN_S2V.md) |
+| Z-Image | 6B | [ZIMAGE.md](quickstart/ZIMAGE.md) |
+| ZLab I1 | 3B | [ZLAB_i1.md](quickstart/ZLAB_i1.md) |
 
 ## Feature Compatibility
 

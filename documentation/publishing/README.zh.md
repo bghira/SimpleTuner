@@ -2,6 +2,8 @@
 
 SimpleTuner 通过 `--publishing_config` 将训练输出发布到多个目标。Hugging Face 上传仍由 `--push_to_hub` 控制；`publishing_config` 是对其他提供方的补充，会在主进程完成验证后执行。
 
+长时间训练时，如需在每次保存检查点时将最新权重发布到仓库根目录，请同时启用 `push_to_hub`、`push_checkpoints_to_hub` 和 `hub_checkpoint_root_only`。Hub 上已有的目录和本地检查点保留策略不受影响。
+
 ## 配置格式
 - 支持内联 JSON（`--publishing_config='[{"provider": "s3", ...}]'`）、通过 SDK 传入的 Python dict，或 JSON 文件路径。
 - 值会规范化为列表，行为与 `--webhook_config` 一致。

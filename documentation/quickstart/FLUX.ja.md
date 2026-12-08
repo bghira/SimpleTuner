@@ -450,7 +450,7 @@ simpletuner train
 **オプション3(レガシー方式 - まだ機能します):**
 
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 これにより、テキスト埋め込みとVAE出力のディスクへのキャッシングが開始されます。

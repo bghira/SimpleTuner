@@ -71,7 +71,7 @@ Economias opcionais de VRAM:
 
 ### Iniciar treinamento (CLI)
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 Ou inicie a Web UI e envie um job com o mesmo config.
 

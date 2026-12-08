@@ -310,7 +310,7 @@ Gerencie credenciais de provedor com seguranca. Veja **API Cookbook** para scrip
 
 **Keycloak (OIDC):**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8080/api/auth/external/providers \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{
     "name": "keycloak",
@@ -328,7 +328,7 @@ curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
 
 **LDAP / Active Directory:**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8080/api/auth/external/providers \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{
     "name": "corporate-ad",
@@ -399,14 +399,15 @@ O SimpleTuner inclui gerenciamento do ciclo de vida de credenciais para rastrear
 ```python
 def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
-        f"http://localhost:8080/api/cloud/{provider}/submit",
+        "http://localhost:8080/api/cloud/jobs/submit",
+        params={"provider": provider},
         json=job_config,
-        headers={"Authorization": f"Bearer {TOKEN}"}
+        headers={"X-API-Key": TOKEN}
     )
     job_id = resp.json()["job_id"]
 
     while True:
-        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}")
+        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
         state = status.json()["status"]
         if state in ("completed", "failed", "cancelled"):
             return status.json()
@@ -525,7 +526,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/<provider>/config \
   }'
 ```
 
-Check status: `GET /api/cloud/metrics/cost-limit-status`
+Check status: `GET /api/cloud/cost-limit/status`
 
 </details>
 
@@ -556,7 +557,7 @@ Nao ha suporte embutido para retomar execucoes interrompidas, falhas ou cancelad
 |---------|-------------|-----|
 | Organizacoes e equipes | Administration → Orgs | `/api/orgs` |
 | Cotas | Administration → Quotas | `/api/orgs/{id}/quotas` |
-| OIDC/LDAP | Administration → Auth | `/api/cloud/external-auth/providers` |
+| OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | Usuarios | Administration → Users | `/api/users` |
 | Audit Logs | Sidebar → Audit Log | `/api/audit` |
 | Queue | Cloud tab → Job Queue | `/api/queue/concurrency` |

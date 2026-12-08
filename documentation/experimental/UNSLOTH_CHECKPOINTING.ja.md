@@ -4,7 +4,7 @@
 
 `unsloth` backend は保存される activation tensor を CPU に offload します。`torch` backend はそれを捨てて backward で再計算します。Unsloth は batch、解像度、frames を少し上げるための最後の数 GiB を作れます。無料の高速化ではありません。`torch` で既に入るなら、普通は `torch` のままでよいです。
 
-## Controls
+## Controls { #controls }
 
 ```json
 {
@@ -82,7 +82,7 @@ Frozen `32` layers、width `4096`、`3072` tokens:
 
 Full weights を trainable にすると絵が変わります。gradients と optimizer state がピークを支配した合成 run では、`unsloth` は `torch` 以上には節約できませんでした。PEFT は frozen-weight のケースに近いです。
 
-## 判断ルール
+## 判断ルール { #decision-rule }
 
 1. Checkpointing なしで入るなら、オフのまま。
 2. 入らないなら、まず `gradient_checkpointing_backend: torch-ffn` を試す。

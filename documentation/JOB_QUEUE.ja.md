@@ -499,7 +499,7 @@ GET /api/queue/stats
 既存の同時実行エンドポイントで、ローカルジョブと GPU 使用数を制御できます:
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 

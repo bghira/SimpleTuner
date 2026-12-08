@@ -9,7 +9,7 @@ stage でも、現在の flow time `t` と interval endpoint `r` を受け取る
 削除された `online_teacher` と `linear` target mode は SimpleTuner 固有の objective で、現在は受け付けません。
 
 NVIDIA が公開した checkpoint を使った Wan continuation の例は
-[AnyFlow Continuation Quickstart](/documentation/quickstart/ANYFLOW.ja.md) を参照してください。
+[AnyFlow Continuation Quickstart](../quickstart/ANYFLOW.ja.md) を参照してください。
 
 
 Qwen Image 2.1 は FlowMap 区間条件付けに対応しています。[3 段階の Qwen パイロット](../quickstart/QWEN_IMAGE_2-1.ja.md) は CC12M の長いキャプション、e621、少量の Domokun を混合し、その後に正則化を伴う短い微調整を行います。ベース予測へのアンカーは保持を検証するもので、Qwen に guidance distillation が施されたことを示すものではありません。

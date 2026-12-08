@@ -150,20 +150,20 @@ services:
 
 ## 身份验证
 
-SimpleTuner 支持多用户身份验证。首次启动时，您需要创建一个管理员账户。
+本地训练可以使用单用户模式。如需多用户访问或托管的 Cloudflare Tunnel，请打开 **Manage Users**，创建首个管理员账户并登录。
 
 ### 首次设置
 
 检查是否需要设置：
 
 ```bash
-curl -s http://localhost:8001/api/cloud/auth/setup/status | jq
+curl -s http://localhost:8001/api/auth/setup/status | jq
 ```
 
 如果 `needs_setup` 为 `true`，创建第一个管理员：
 
 ```bash
-curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
+curl -s -X POST http://localhost:8001/api/auth/setup/first-admin \
   -H 'Content-Type: application/json' \
   -d '{
     "email": "admin@example.com",
@@ -178,13 +178,13 @@ curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
 
 ```bash
 # 首先登录（存储会话 cookie）
-curl -s -X POST http://localhost:8001/api/cloud/auth/login \
+curl -s -X POST http://localhost:8001/api/auth/login \
   -H 'Content-Type: application/json' \
   -c cookies.txt \
   -d '{"username": "admin", "password": "your-secure-password"}'
 
 # 创建 API 密钥
-curl -s -X POST http://localhost:8001/api/cloud/auth/api-keys \
+curl -s -X POST http://localhost:8001/api/auth/api-keys \
   -H 'Content-Type: application/json' \
   -b cookies.txt \
   -d '{"name": "automation-key"}' | jq
@@ -900,7 +900,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 - `POST /api/configs/{name}/dataloader` – 如果您需要默认值，重新生成 dataloader 文件
 - `GET /api/training/status` – 高级状态、活动 `job_id` 和启动阶段信息
 - `GET /api/training/events?since_index=N` – 增量训练器日志流
-- `POST /api/training/checkpoints` – 列出活动任务输出目录的检查点
+- `GET /api/training/checkpoints` – 列出活动任务输出目录的检查点
 - `GET /api/system/status?include_allocation=true` – 带有 GPU 分配信息的系统指标
 - `GET /api/queue/stats` – 包括本地 GPU 分配的队列统计数据
 - `POST /api/queue/submit` – 使用 GPU 感知队列提交本地或 worker 任务

@@ -50,13 +50,9 @@
 
 将模型回传到本机，需要对外暴露服务器。
 
-1. 启动隧道：
-   ```bash
-   ngrok http 8001   # 或：cloudflared tunnel --url http://localhost:8001
-   ```
-2. 复制公网 URL（如 `https://abc123.ngrok.io`）
-3. Cloud 选项卡 → Settings → Webhook URL 粘贴该 URL
-4. 模型会保存到 `~/.simpletuner/cloud_outputs/`
+在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
+
+模型会保存到 `~/.simpletuner/cloud_outputs/`
 
 ### 选项 3：外部 S3
 
@@ -239,14 +235,14 @@ jobs:
 
 自动化流水线建议使用 API Key，而不是会话认证。
 
-**通过 UI：** Cloud 选项卡 → Settings → API Keys → Create New Key
+打开账户菜单中的 **API Keys** 即可创建密钥。运行下面的 API 示例前，请先登录并将会话 Cookie 保存到 `cookies.txt`。 [API 教程](../../api/TUTORIAL.zh.md).
 
 **通过 API：**
 
 ```bash
-curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
+curl -s -X POST 'http://localhost:8001/api/auth/api-keys' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_SESSION_TOKEN' \
+  -b cookies.txt \
   -d '{
     "name": "ci-pipeline",
     "expires_days": 90,
@@ -261,7 +257,7 @@ curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
 ```bash
 curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer stk_abc123...' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -d '{...}'
 ```
 
@@ -307,7 +303,7 @@ curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' 
 | `/api/cloud/jobs/{id}` | DELETE | 删除已完成任务 |
 | `/api/metrics` | GET | 获取任务和成本指标 |
 | `/api/cloud/metrics/cost-limit` | GET | 获取成本上限状态 |
-| `/api/cloud/providers/{provider}` | PUT | 更新提供方设置 |
+| `/api/cloud/providers/{provider}/config` | PUT | 更新提供方设置 |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | S3 兼容上传端点 |
 
 提供方特定端点请参见：

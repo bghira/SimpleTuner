@@ -924,7 +924,7 @@ WebUI のファイルブラウザでデータセットを閲覧する際、既�
 2. `resolution_type=pixel` の場合、`minimum_image_size` は最小短辺の長さです
 3. `resolution_type=area` または `pixel_area` の場合、`minimum_image_size` は最小総面積です
 
-詳細は下記の[トラブルシューティング](#フィルタされたデータセットのトラブルシューティング)セクションを参照してください。
+詳細は下記の[トラブルシューティング](DATALOADER.md#troubleshooting-filtered-datasets)セクションを参照してください。
 
 ### `slider_strength`
 
@@ -1269,7 +1269,7 @@ URL リストからデータを手動でダウンロードする代わりに、�
 ]
 ```
 
-## Parquet キャプション戦略 / JSON Lines データセット
+## Parquet キャプション戦略 / JSON Lines データセット { #parquet-caption-strategy-json-lines-datasets }
 
 > ⚠️ これは高度な機能であり、ほとんどのユーザーには不要です。
 
@@ -1338,7 +1338,7 @@ parquet キャプション戦略を使うと、ファイル名を `id` 値で統
 - 学習実行の合間にサンプルのキャプションを更新すると新しい埋め込みがキャッシュされますが、古い（孤立した）ユニットは削除されません。
 - データセットに画像が存在しない場合、そのファイル名がキャプションとして使用され、エラーが出力されます。
 
-## クラウドデータセットとローカルキャッシュ
+## クラウドデータセットとローカルキャッシュ { #local-cache-with-cloud-dataset }
 
 高価なローカル NVMe ストレージの利用を最大化するため、画像ファイル（png、jpg）のみを S3 バケットに置き、ローカルストレージにテキストエンコーダや VAE（該当する場合）の特徴マップをキャッシュする構成が有用です。
 
@@ -1392,7 +1392,7 @@ parquet キャプション戦略を使うと、ファイル名を `id` 値で統
 
 **注記:** `image_embeds` データセットにはデータパスを設定するオプションはありません。これらは画像バックエンドの `cache_dir_vae` で設定します。
 
-### Hugging Face Datasets 対応
+### Hugging Face Datasets 対応 { #hugging-face-datasets-support }
 
 Hub 上の列名が異なる場合、動画データセットには `video_column`、音声データセットには `audio_column` を設定します。既定値はそれぞれ `video` と `audio` です。これらは `huggingface` オブジェクト内にも指定できます。
 

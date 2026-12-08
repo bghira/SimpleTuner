@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 The JSON filename expected is `config.json` and the key names are the same as the below `--arguments`. The leading `--` is not required for the JSON file, but it can be left in as well.
 
-Looking for ready-to-run examples? See the curated presets in [simpletuner/examples/README.md](/simpletuner/examples/README.md).
+Looking for ready-to-run examples? See the curated presets in [simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.md).
 
 ### Easy configure script (***RECOMMENDED***)
 
