@@ -179,11 +179,9 @@ En cualquier paso, elige **Send to agent** para continuar en el chat flotante co
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-En el menú de navegación superior izquierdo, el botón Wizard te llevará a un diálogo de selección:
+Abre **Wizard** en la barra lateral. En **Model Family**, elige la arquitectura que vas a entrenar. Si la familia tiene varias variantes, elige una en el siguiente paso.
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-Luego se ofrecen todas las variantes de modelos integradas. Cada variante prehabilitará ajustes necesarios como Attention Masking o límites de tokens extendidos.
+[![Tarjetas de familias de modelos en el asistente](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### Opciones de modelo LoRA
 

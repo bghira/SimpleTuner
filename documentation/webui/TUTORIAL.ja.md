@@ -179,11 +179,9 @@ configs/
 
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-左上のナビゲーションメニューで、ウィザードボタンをクリックすると選択ダイアログが表示されます:
+サイドバーから **Wizard** を開き、**Model Family** でトレーニングするアーキテクチャを選びます。複数のバリアントがある場合は、次のステップで選びます。
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-そして、すべての組み込みモデルバリアントが提供されます。各バリアントは、アテンションマスキングや拡張トークン制限などの必要な設定を事前に有効にします。
+[![ウィザードのモデルファミリー選択画面](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### LoRA モデルオプション
 
