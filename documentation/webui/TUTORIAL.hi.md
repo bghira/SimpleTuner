@@ -151,7 +151,7 @@ configs/
 
 यदि आपके पास कई GPUs हैं और आप सिर्फ दूसरे GPU का उपयोग करना चाहते हैं, तो आप यहाँ यह सेट कर सकते हैं।
 
-> **Multi-GPU उपयोगकर्ताओं के लिए नोट:** कई GPUs के साथ ट्रेनिंग करने पर आपके डेटासेट आकार की आवश्यकताएँ अनुपातिक रूप से बढ़ती हैं। प्रभावी बैच साइज़ `train_batch_size × num_gpus × gradient_accumulation_steps` होता है। यदि आपका डेटासेट इससे छोटा है, तो आपको या तो अपने डेटासेट कॉन्फ़िगरेशन में `repeats` बढ़ाना होगा या Advanced सेटिंग्स में `--allow_dataset_oversubscription` विकल्प सक्षम करना होगा। अधिक विवरण के लिए नीचे [बैच साइज़ सेक्शन](#multi-gpu-batch-size-considerations) देखें।
+कई GPU इस्तेमाल करते समय जाँचें कि डेटासेट [प्रभावी बैच साइज़](#multi-gpu-batch-size-considerations) के लिए पर्याप्त है।
 
 #### अपना पहला training environment बनाना
 
@@ -303,11 +303,9 @@ Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_g
 
 #### Learning rate, batch size और optimiser
 
-Dataset wizard पूरा होने के बाद (या यदि आपने मौजूदा datasets रखने का विकल्प चुना), आपको optimiser/learning rate और batch size के लिए presets दिए जाएंगे।
+ऑप्टिमाइज़र, लर्निंग रेट, बैच साइज़ और ग्रेडिएंट अक्यूमुलेशन एक साथ सेट करने के लिए प्रीसेट चुनें। हर मान खुद सेट करने के लिए **Manual configuration** चुनें।
 
-ये केवल शुरुआती बिंदु हैं जो नए उपयोगकर्ताओं को अपनी शुरुआती ट्रेनिंग रन में बेहतर विकल्प चुनने में मदद करते हैं - अनुभवी उपयोगकर्ताओं के लिए **Manual configuration** चुनें।
-
-**नोट**: यदि आप बाद में DeepSpeed उपयोग करने की योजना बना रहे हैं, तो यहाँ optimiser की पसंद ज्यादा मायने नहीं रखती।
+[![प्रीसेट में लर्निंग रेट, बैच साइज़ और ग्रेडिएंट अक्यूमुलेशन](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
 ##### Multi-GPU Batch Size विचार { #multi-gpu-batch-size-considerations }
 
@@ -318,13 +316,12 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 यदि आपका डेटासेट इससे छोटा है, तो SimpleTuner एक error देगा और विशिष्ट मार्गदर्शन दिखाएगा। आप:
+
 - batch size घटा सकते हैं
 - अपने डेटासेट कॉन्फ़िगरेशन में `repeats` मान बढ़ा सकते हैं
 - Advanced settings में **Allow Dataset Oversubscription** सक्षम कर सकते हैं ताकि repeats स्वतः समायोजित हो जाएँ
 
 डेटासेट sizing पर अधिक जानकारी के लिए [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) देखें।
-
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
 
 #### Memory optimisation presets
 

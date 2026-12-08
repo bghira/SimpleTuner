@@ -151,7 +151,7 @@ Después de configurar las rutas predeterminadas, llegarás a un paso donde se p
 
 Si tienes varias GPUs y quieres usar solo la segunda, aquí es donde puedes hacerlo.
 
-> **Nota para usuarios multi-GPU:** Al entrenar con múltiples GPUs, los requisitos de tamaño del dataset aumentan proporcionalmente. El tamaño de batch efectivo se calcula como `train_batch_size × num_gpus × gradient_accumulation_steps`. Si tu dataset es más pequeño que este valor, tendrás que aumentar el ajuste `repeats` en la configuración del dataset o habilitar la opción `--allow_dataset_oversubscription` en la configuración avanzada. Consulta la [sección de tamaño de batch](#multi-gpu-batch-size-considerations) más abajo para más detalles.
+Si usas varias GPU, comprueba que el dataset cubra el [tamaño de lote efectivo](#multi-gpu-batch-size-considerations).
 
 #### Crear tu primer entorno de entrenamiento
 
@@ -303,11 +303,9 @@ Si tus imágenes y captions aún no están en la máquina, el asistente de datas
 
 #### Tasa de aprendizaje, tamaño de batch y optimizador
 
-Una vez que completes el asistente de datasets (o si decides conservar tus datasets existentes), se te ofrecerán presets para optimizador/tasa de aprendizaje y tamaño de batch.
+Elige un ajuste predefinido para configurar a la vez el optimizador, la tasa de aprendizaje, el tamaño de lote y la acumulación de gradientes. Con **Manual configuration** puedes fijar cada valor.
 
-Estos son solo puntos de partida que ayudan a los nuevos usuarios a tomar mejores decisiones en sus primeras ejecuciones. Para usuarios experimentados, usa **Manual configuration** para control total.
-
-**NOTA**: Si planeas usar DeepSpeed más adelante, la elección del optimizador no importa demasiado aquí.
+[![Ajustes predefinidos con tasa de aprendizaje, tamaño de lote y acumulación de gradientes](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
 ##### Consideraciones de tamaño de batch multi-GPU { #multi-gpu-batch-size-considerations }
 
@@ -318,13 +316,12 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 Si tu dataset es más pequeño que este valor, SimpleTuner lanzará un error con guía específica. Puedes:
+
 - Reducir el tamaño de batch
 - Aumentar el valor `repeats` en la configuración del dataset
 - Habilitar **Allow Dataset Oversubscription** en la configuración avanzada para ajustar automáticamente los repeats
 
 Consulta [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) para más detalles sobre el dimensionamiento de datasets.
-
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
 
 #### Presets de optimización de memoria
 
