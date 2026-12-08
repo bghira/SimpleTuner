@@ -27,14 +27,16 @@ class IterationTracker:
         self._max_window_seconds: float = float(self._windows[-1] * 60)
         self._history: Deque[tuple[float, float]] = deque()
         self._training_started_at: float | None = None
+        self._starting_step = 0.0
         self._last_timestamp: float | None = None
         self._latest_step_duration: float | None = None
         self._time_source: Callable[[], float] = time_source or time.monotonic
 
-    def mark_start(self) -> None:
-        """Record the timestamp when training begins."""
+    def mark_start(self, global_step: float | int = 0) -> None:
+        """Record the timestamp and step when training begins or resumes."""
         if self._training_started_at is None:
             now = self._time_source()
+            self._starting_step = float(global_step)
             self._training_started_at = now
             self._last_timestamp = now
 
@@ -86,9 +88,10 @@ class IterationTracker:
             return None
         latest_timestamp, latest_step = self._history[-1]
         elapsed = latest_timestamp - self._training_started_at
-        if elapsed <= 0 or latest_step <= 0:
+        completed_steps = latest_step - self._starting_step
+        if elapsed <= 0 or completed_steps <= 0:
             return None
-        return latest_step / (elapsed / 60.0)
+        return completed_steps / (elapsed / 60.0)
 
     def iteration_metrics(self) -> dict[str, float]:
         """Expose a metrics dictionary for logging and webhook payloads."""

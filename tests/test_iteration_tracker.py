@@ -49,6 +49,17 @@ class IterationTrackerTestCase(unittest.TestCase):
         eta = tracker.estimate_eta(current_step=1, total_steps=3)
         self.assertAlmostEqual(eta, 120.0)
 
+    def test_overall_rate_and_eta_count_only_steps_since_resume(self):
+        clock = FakeClock()
+        tracker = IterationTracker(time_source=clock)
+        tracker.mark_start(100_000)
+        clock.advance(2)
+        tracker.record_step(100_001)
+
+        self.assertEqual(tracker.iteration_metrics()["steps_per_second"], 0.5)
+        self.assertEqual(tracker.iteration_metrics()["iterations_per_minute_overall"], 30.0)
+        self.assertEqual(tracker.estimate_eta(current_step=100_001, total_steps=100_011), 20.0)
+
     def test_history_trimmed_to_max_window(self):
         clock = FakeClock()
         tracker = IterationTracker(windows=(1,), time_source=clock)

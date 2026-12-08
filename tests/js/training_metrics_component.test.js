@@ -75,6 +75,31 @@ describe('training metrics component', () => {
         ]);
     });
 
+    test('shows the latest reported timings without duplicating step and rate aliases', async () => {
+        state.selectedTrainingEnvironment = 'anima';
+        fetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+                run: { environment: 'anima', status: 'running' },
+                records: [
+                    { step: 7, metrics: { step_speed_seconds: 3, loss: 1, samples_per_second: 24 } },
+                    { step: 8, metrics: { seconds_per_step: 0.5, iterations_per_minute_overall: 120, eta_seconds: 0 } },
+                    { step: 9, metrics: { iteration_step_time_seconds: -1, iterations_per_minute_5m: 121 } },
+                ],
+            }),
+        });
+        await state.loadTrainingRun();
+
+        expect(state.trainingTimings.map(({ key, value, step }) => [key, value, step])).toEqual([
+            ['seconds_per_step', 0.5, 8],
+            ['iterations_per_minute_overall', 2, 8],
+            ['samples_per_second', 24, 7],
+            ['iterations_per_minute_5m', 121, 9],
+            ['eta_seconds', 0, 8],
+        ]);
+        expect(state.formatTrainingTiming(state.trainingTimings[0])).toBe('0.5 s');
+    });
+
     test('preserves metric selection while silently refreshing a running run', async () => {
         state.selectedTrainingEnvironment = 'anima';
         state.trainingCharts = [{ id: 'chart-a', kind: 'scalar', name: 'Loss', metrics: ['train_loss'], metricSearch: '', smoothing: 0 }];

@@ -6999,7 +6999,7 @@ class Trainer:
             dynamic_ncols=True,
         )
         self.accelerator.wait_for_everyone()
-        self.iteration_tracker.mark_start()
+        self.iteration_tracker.mark_start(self.state["global_step"])
 
         # Some values that are required to be initialised later.
         step = self.state["global_step"]

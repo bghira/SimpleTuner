@@ -8,7 +8,7 @@ SimpleTuner बाहरी सेवा के बिना प्रशिक�
 
 `report_to=simpletuner,wandb` जैसे comma-separated values से local tracker और external tracker साथ में चालू करें। यह सभी model families पर लागू है; DDP में केवल main process फाइलें लिखता है।
 
-**Training Runs** सक्रिय workers से मिले प्रगति नमूने भी दिखाता है, जिनमें `report_to: none` वाले jobs शामिल हैं। loss, learning rate या throughput के लिए job चुनें। उपलब्ध होने पर सर्वर हाल के नमूने पाँच सेकंड के अंतराल पर रखता है। रन बढ़ने के साथ पुराने नमूने बड़े अंतराल पर रखे जाते हैं। सर्वर को दोबारा शुरू करने पर इतिहास फिर से बनता है। रिपोर्ट, validation media और timestep distribution सहेजे गए environment आउटपुट से उपलब्ध रहते हैं।
+**Training Runs** सक्रिय workers से मिले प्रगति नमूने भी दिखाता है, जिनमें `report_to: none` वाले jobs शामिल हैं। loss, learning rate या throughput के लिए job चुनें। उपलब्ध होने पर सर्वर हाल के नमूने पाँच सेकंड के अंतराल पर रखता है। रन बढ़ने के साथ पुराने नमूने बड़े अंतराल पर रखे जाते हैं। सर्वर को दोबारा शुरू करने के बाद भी सहेजे गए नमूने उपलब्ध रहते हैं। रिपोर्ट, validation media और timestep distribution सहेजे गए environment आउटपुट से उपलब्ध रहते हैं।
 
 ## आउटपुट फाइलें
 
@@ -25,6 +25,8 @@ Resume पर records जोड़े जाते हैं। HTML relative me
 ## WebUI और API
 
 **Metrics** में **Training Runs** खोलें। यहाँ step या minutes पर scalar, timestep distribution, हर step की validation gallery और offline report देख सकते हैं। **System** में **Machine** से orchestrator या उस worker को चुनें जिसे देखने की अनुमति है। अपडेट किए गए workers अपने heartbeat के साथ GPU रीडिंग और CPU व RAM का उपयोग भेजते हैं। GPU इतिहास हर मशीन के लिए अलग है। पेज पुरानी रीडिंग और अभी तक कोई नमूना न आने की स्थिति अलग दिखाता है।
+
+**Training timings** में उपलब्ध होने पर, घड़ी से मापी गई नवीनतम स्टेप अवधि, औसत और रोलिंग स्टेप दरें, नमूना दर और शेष समय का अनुमान दिखता है। हर मान के साथ माप का स्टेप दिखता है। स्थानीय रन SimpleTuner ट्रैकर का इस्तेमाल करते हैं। मल्टी-नोड रन की रीडिंग रैंक 0 से आती हैं, अलग-अलग GPU से नहीं। पैनल मौजूदा टेलीमेट्री का इस्तेमाल करता है और प्रोफ़ाइलर चालू नहीं करता।
 
 Prometheus के लिए **Metrics → System** में **Workers** श्रेणी चालू करें। `/api/metrics/prometheus` उन workers के नवीनतम hardware और सक्रिय training नमूने देता है जिन्हें आप देख सकते हैं। मेट्रिक्स में `worker_id`, devices के लिए `gpu_index` और training के लिए `job_id` होता है। timestamp मेट्रिक्स आखिरी नमूना मिलने का समय बताते हैं। पुरानी hardware रीडिंग शामिल नहीं होतीं।
 

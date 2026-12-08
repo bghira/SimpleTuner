@@ -115,6 +115,28 @@
                     </div>
                 </div>
 
+                <section class="training-timings" aria-label="Training timings" data-testid="training-timings">
+                    <h3>Training timings</h3>
+                    <template x-if="trainingTimings.length">
+                        <div>
+                            <p>
+                                <span x-text="trainingRunData.run.worker ? 'Reported by rank 0 on ' + trainingRunData.run.worker + '.' : 'Reported by the local trainer.'"></span>
+                                Wall-clock measurements, not per-GPU kernel timings.
+                            </p>
+                            <dl class="training-timings-grid">
+                                <template x-for="timing in trainingTimings" :key="timing.label">
+                                    <div :data-metric="timing.key">
+                                        <dt x-text="timing.label"></dt>
+                                        <dd x-text="formatTrainingTiming(timing)"></dd>
+                                        <dd class="training-timing-step" x-text="'Step ' + timing.step.toLocaleString()"></dd>
+                                    </div>
+                                </template>
+                            </dl>
+                        </div>
+                    </template>
+                    <p x-show="!trainingTimings.length">No timing data was reported for this run.</p>
+                </section>
+
                 <div class="training-metrics-layout"
                      :class="{ 'validation-collapsed': trainingMediaPanelCollapsed, 'scalar-only': trainingRunData.run.job_id }">
                     <section class="training-chart-workspace" aria-label="Scalar charts">

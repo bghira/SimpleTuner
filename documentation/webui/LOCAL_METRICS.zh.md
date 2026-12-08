@@ -8,7 +8,7 @@ SimpleTuner 可以在不使用外部服务的情况下记录训练指标：
 
 使用逗号分隔值（例如 `report_to=simpletuner,wandb`）可同时启用本地 tracker 和外部 tracker。它适用于所有模型系列；在 DDP 下仅主进程写入文件。
 
-**Training Runs** 也会显示活跃 worker 上报的进度，包括使用 `report_to: none` 的任务。选择任务即可查看损失、学习率和吞吐量曲线。如果数据充足，服务器会以五秒的分辨率保留近期样本，并随着运行时间增加逐步降低较早样本的密度。服务重启后会重新收集历史数据。离线报告、验证媒体和 timestep 分布仍从环境保存的输出中读取。
+**Training Runs** 也会显示活跃 worker 上报的进度，包括使用 `report_to: none` 的任务。选择任务即可查看损失、学习率和吞吐量曲线。如果数据充足，服务器会以五秒的分辨率保留近期样本，并随着运行时间增加逐步降低较早样本的密度。服务器重启后仍可查看已保存的样本。离线报告、验证媒体和 timestep 分布仍从环境保存的输出中读取。
 
 ## 输出文件
 
@@ -25,6 +25,8 @@ SimpleTuner 可以在不使用外部服务的情况下记录训练指标：
 ## WebUI 与 API
 
 打开 **Metrics** 和 **Training Runs**，可按 step 或分钟查看标量、查看 timestep 分布、按 step 浏览验证图库并打开离线报告。在 **System** 中，使用 **Machine** 选择编排服务器或有权查看的 worker。更新后的 worker 会随心跳发送 GPU 读数、CPU 使用率和内存使用率。GPU 图表的历史记录按机器区分，页面会标明数据已过期或尚未收到。
+
+**Training timings** 显示已有的最新单步实际耗时、平均和滚动窗口步率、样本速率及预计剩余时间。每个数值旁边都会标明采样步数。本地运行使用 SimpleTuner 记录器。多节点作业的数值由 rank 0 上报，不是逐个 GPU 的测量结果。该面板使用现有遥测数据，不会启用性能分析器。
 
 要使用 Prometheus，请在 **Metrics → System** 中启用 **Workers** 类别。`/api/metrics/prometheus` 导出有权查看的 worker 的最新硬件读数和活跃训练样本。指标包含 `worker_id` 标签，设备使用 `gpu_index`，训练使用 `job_id`。时间戳指标表示最近一次收到样本的时间。过期的硬件读数会被省略。
 

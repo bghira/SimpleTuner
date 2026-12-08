@@ -211,7 +211,19 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
             await jobs.add(job)
             await jobs.add(newer)
             live = WorkerRunMetrics()
-            report = {"current": 1, "metrics": {"loss": 0.3}}
+            timings = {
+                "iterations_per_minute_overall": 30.0,
+                "iterations_per_minute_5m": 31.0,
+                "iterations_per_minute_15m": 32.0,
+                "iterations_per_minute_30m": 33.0,
+                "iterations_per_minute_60m": 34.0,
+                "samples_per_second": 12.0,
+            }
+            report = {
+                "current": 1,
+                "eta_seconds": 3600,
+                "metrics": {"loss": 0.3, "iteration_step_time_seconds": 0.25, "unrecognized_timing": 1.0, **timings},
+            }
             with patch("simpletuner.simpletuner_sdk.server.services.worker_run_metrics.monotonic") as clock:
                 clock.return_value = 5
                 await live.capture(jobs, job, "Worker", report)
@@ -235,6 +247,10 @@ class WorkerTrainingMetricsTests(unittest.IsolatedAsyncioTestCase):
                 result = await TRAINING_METRICS_SERVICE.get_worker_run(job.job_id, owner)
                 self.assertEqual(result["run"]["status"], "failed")
                 self.assertEqual([row["step"] for row in result["records"]], [1, 2])
+                self.assertEqual(
+                    result["records"][0]["metrics"],
+                    {**timings, "loss": 0.3, "eta_seconds": 3600.0, "step_speed_seconds": 0.25},
+                )
                 self.assertEqual((await TRAINING_METRICS_SERVICE.get_worker_run(newer.job_id, owner))["run"]["last_step"], 7)
                 self.assertEqual(await TRAINING_METRICS_SERVICE.list_worker_runs(other), [])
                 with self.assertRaises(TrainingMetricsServiceError):

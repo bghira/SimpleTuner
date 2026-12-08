@@ -8,7 +8,7 @@ SimpleTuner puede registrar métricas sin un servicio externo. Configura:
 
 Usa valores separados por comas, como `report_to=simpletuner,wandb`, para activar el tracker local junto con uno externo. Funciona con todas las familias de modelos y, con DDP, solo escribe el proceso principal.
 
-**Training Runs** también muestra el progreso que reportan los workers activos, incluso con `report_to: none`. Selecciona el trabajo para ver la pérdida, la tasa de aprendizaje o el rendimiento. El servidor conserva las muestras recientes con una resolución de cinco segundos cuando están disponibles y reduce la frecuencia de las muestras antiguas a medida que avanza el entrenamiento. El historial vuelve a recopilarse tras reiniciar el servidor. Los informes, los medios de validación y las distribuciones de timesteps se consultan desde la salida guardada del entorno.
+**Training Runs** también muestra el progreso que reportan los workers activos, incluso con `report_to: none`. Selecciona el trabajo para ver la pérdida, la tasa de aprendizaje o el rendimiento. El servidor conserva las muestras recientes con una resolución de cinco segundos cuando están disponibles y reduce la frecuencia de las muestras antiguas a medida que avanza el entrenamiento. Las muestras guardadas siguen disponibles al reiniciar el servidor. Los informes, los medios de validación y las distribuciones de timesteps se consultan desde la salida guardada del entorno.
 
 ## Archivos de salida
 
@@ -27,6 +27,8 @@ Cuando un tracker no recopila telemetría del sistema de forma nativa, SimpleTun
 ## WebUI y API
 
 Abre **Metrics** y **Training Runs** para elegir escalares por paso o minutos, ver la distribución de timesteps, revisar galerías de validación por paso y abrir el informe. En **System**, usa **Machine** para elegir el orquestador o un worker al que tengas acceso. Los workers actualizados envían lecturas de GPU y uso de CPU y RAM con sus heartbeats. El historial de GPU se mantiene por máquina. La página distingue las muestras antiguas de las que aún no se han recibido.
+
+**Training timings** muestra la última duración real del paso, las tasas de pasos media y por ventana, la tasa de muestras y el tiempo restante estimado cuando están disponibles. Cada valor indica el paso medido. Los trabajos locales usan el tracker de SimpleTuner. Los trabajos multinodo reciben las mediciones del rango 0, no de cada GPU. El panel usa la telemetría existente y no activa un perfilador.
 
 Para Prometheus, activa la categoría **Workers** en **Metrics → System**. `/api/metrics/prometheus` exporta las últimas muestras de hardware visibles y de entrenamiento activo. Las métricas usan `worker_id`, con `gpu_index` para dispositivos y `job_id` para entrenamiento. Las métricas de tiempo indican cuándo llegó la última muestra. Las lecturas de hardware antiguas se omiten.
 

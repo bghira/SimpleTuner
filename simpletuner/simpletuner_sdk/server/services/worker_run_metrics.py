@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from threading import Lock
 from time import monotonic
 
+from simpletuner.helpers.training.iteration_tracker import IterationTracker
 from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES, WORKER_JOB_PROVIDERS
 
 from .callback_events import ProgressData, parse_number
@@ -21,6 +22,9 @@ _METRIC_NAMES = (
     "samples_per_second",
     "step_speed_seconds",
     "effective_batch_size",
+    "iterations_per_minute_overall",
+    "eta_seconds",
+    *(f"iterations_per_minute_{window}m" for window in IterationTracker.DEFAULT_WINDOWS),
 )
 _SAMPLE_INTERVAL = 5
 _PERSIST_INTERVAL = 30
@@ -68,6 +72,13 @@ class WorkerRunMetrics:
         if progress is None or progress.current is None or progress.current <= 0 or not progress.current.is_integer():
             return False
         metrics = {key: value for key in _METRIC_NAMES if (value := parse_number(progress.metrics.get(key))) is not None}
+        if "step_speed_seconds" not in metrics:
+            for alias in ("iteration_step_time_seconds", "seconds_per_step"):
+                if (duration := parse_number(progress.metrics.get(alias))) is not None:
+                    metrics["step_speed_seconds"] = duration
+                    break
+        if progress.eta_seconds is not None:
+            metrics["eta_seconds"] = progress.eta_seconds
         if not metrics:
             return False
 
