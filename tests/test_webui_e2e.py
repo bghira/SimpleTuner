@@ -103,7 +103,16 @@ class _TrainerPageMixin:
 class _TrainingWorkerFixture:
 
     def register_job(
-        self, job_id, worker_name, gpu, *, error_message=None, gpu_info=None, group=None, config_name="large-batch"
+        self,
+        job_id,
+        worker_name,
+        gpu,
+        *,
+        error_message=None,
+        gpu_info=None,
+        group=None,
+        config_name="large-batch",
+        status="running",
     ):
         import asyncio
         from unittest.mock import patch
@@ -131,7 +140,7 @@ class _TrainingWorkerFixture:
             job_id=job_id,
             job_type=JobType.LOCAL,
             provider="worker",
-            status="running",
+            status=status,
             config_name=config_name,
             created_at=datetime.now(timezone.utc).isoformat(),
             completed_at=datetime.now(timezone.utc).isoformat() if error_message else None,
@@ -548,6 +557,51 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
         requests.post(heartbeat_url, json={**heartbeat, "log_tail": raw_log}, headers=headers, timeout=10).raise_for_status()
         logs = requests.get(f"{self.base_url}/api/cloud/jobs/{job_id}/logs", timeout=10).json()["logs"]
         self.assertEqual(logs, final_log)
+
+    def test_starting_worker_shows_pending_badges_and_remains_stoppable(self):
+        job_id = "starting-worker-queue"
+        config_name = "Starting worker run"
+        self.register_job(job_id, "Starting test worker", "L40S", config_name=config_name, status="starting")
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            wait = WebDriverWait(driver, 20)
+            queue = wait.until(EC.visibility_of_element_located((By.ID, "job-queue-tab-content")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script("Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = true;")
+            row = wait.until(
+                EC.element_to_be_clickable(
+                    (By.XPATH, f"//div[contains(@class, 'job-queue-item')][.//div[text()='{config_name}']]")
+                )
+            )
+            row_badge = row.find_element(By.CSS_SELECTOR, ".status-badge.status-pending")
+            self.assertEqual(row_badge.text, "Pending")
+            self.assertTrue(row_badge.find_element(By.CSS_SELECTOR, "i.fa-clock").is_displayed())
+            self.assertTrue(row.find_element(By.CSS_SELECTOR, '[aria-label="Stop training run"]').is_enabled())
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", row)
+            row.click()
+            detail_badge = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, ".job-details-card .status-badge.status-pending"))
+            )
+            self.assertEqual(detail_badge.text, "Pending")
+            self.assertTrue(detail_badge.find_element(By.CSS_SELECTOR, "i.fa-clock").is_displayed())
+            self.assertTrue(queue.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").is_enabled())
+
+            requests.post(
+                f"{self.base_url}/api/workers/job/{job_id}/status",
+                json={"status": "training"},
+                headers={"X-Worker-Token": job_id + "-token"},
+                timeout=10,
+            ).raise_for_status()
+            driver.execute_async_script("Alpine.$data(arguments[0]).loadJobs(true).then(arguments[1])", queue)
+            detail_badge = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, ".job-details-card .status-badge.status-running"))
+            )
+            for badge in row.find_element(By.CSS_SELECTOR, ".status-badge.status-running"), detail_badge:
+                self.assertEqual(badge.text, "Running")
+                self.assertTrue(badge.find_element(By.CSS_SELECTOR, "i.fa-play").is_displayed())
+
+        self.for_each_browser("starting_worker_job_badge", scenario)
 
 
 class WorkerLatencyTestCase(WebUITestCase):
