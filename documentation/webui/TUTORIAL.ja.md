@@ -344,21 +344,17 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### 確認と保存
 
-選択したすべての値に満足している場合は、ウィザードを**完了**してください。
+設定内容を確認します。変更する場合は **Edit** で戻り、**Finish** で現在の環境に設定を反映します。
 
-そして、新しい環境がアクティブに選択され、トレーニングの準備ができていることがわかります!
+[![Edit と Finish がある設定の確認画面](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-ほとんどの場合、これらの設定がすべて設定する必要があったものです。追加のデータセットを追加したり、他の設定をいじったりすることもできます。
+**Environments** で保存済みの設定を管理できます。案内を閉じると環境一覧が表示されます。
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![トレーニング環境の案内と設定の種類](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-**環境**ページには、新しく設定されたトレーニングジョブと、テンプレートとして使用したい場合に設定をダウンロードまたは複製するボタンが表示されます。
+**Basic** タブには最初に **Quick Start — Easy Mode** が表示されます。パネルを閉じるとすべての設定が表示され、**Use environment defaults** で Default 環境の設定を継承できます。
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
-
-**注意**: **デフォルト**環境は特別であり、一般的なトレーニング環境として使用することは推奨されません。その設定は、そのオプションを有効にする任意の環境に自動的にマージできます、**環境のデフォルトを使用**:
-
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+[![Basic タブのクイックスタートパネル](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 **Training Events** ではワーカー別にログを絞り込み、検証後の画像をギャラリーで開けます。サーバー終了時は **Stop local jobs** が既定でオン、**Stop worker jobs** は任意です。**Stop local jobs** をオフにするとローカル学習を継続し、サーバーの再起動後に再接続できます。
 
