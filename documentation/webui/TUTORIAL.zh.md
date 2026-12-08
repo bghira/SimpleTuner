@@ -215,15 +215,9 @@ configs/
 
 #### 检查点频率
 
-训练时，您的模型会定期保存到磁盘。保留更多检查点需要更多磁盘空间。
+本例每 100 步保存一次检查点，并保留最近五个。可以从已保存的检查点恢复训练。
 
-检查点允许稍后恢复训练，而无需重复所有步骤。保留几个检查点可以让您测试模型的多个版本，并保留最适合您的版本。
-
-建议每 10% 保存一个检查点，不过这取决于您的训练数据量。对于小型数据集，您会希望更频繁地保存检查点，以确保没有过拟合。
-
-极大型数据集适合使用更长的检查点间隔，以避免浪费时间写入磁盘。
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
+[![保存间隔为 100 步、最多保留五个检查点](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
 #### 模型验证
 

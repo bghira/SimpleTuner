@@ -215,16 +215,9 @@ If you do select to publish your model, be mindful to select `Private repo` if y
 
 #### Checkpoint frequency
 
-When training, your model will be saved periodically to disk. Keeping more checkpoints requires greater disk space.
+This example saves a checkpoint every 100 steps and keeps the five newest checkpoints. Resume from a saved checkpoint to continue training.
 
-Checkpoints allow resuming training later without having to repeat all of the steps. Keeping a handful of checkpoints allows testing multiple versions of your model to keep the one that works the best for you.
-
-It's recommended to keep a checkpoint every 10% though it depends on how much data you're training on. With a small dataset, you'll want to checkpoint often to ensure you're not overfitting.
-
-Extremely large datasets will benefit from longer checkpoint intervals to avoid wasting time writing them to disk.
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
-
+[![Checkpoint interval set to 100 steps with a retention limit of five](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
 #### Model validations
 

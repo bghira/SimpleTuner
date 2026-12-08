@@ -215,15 +215,9 @@ Se voce optar por publicar seu modelo, lembre-se de selecionar `Private repo` se
 
 #### Frequencia de checkpoints
 
-Durante o treinamento, seu modelo sera salvo periodicamente em disco. Manter mais checkpoints exige mais espaco em disco.
+Neste exemplo, um checkpoint é salvo a cada 100 passos e os cinco mais recentes são mantidos. Retome o treinamento a partir de um checkpoint salvo.
 
-Checkpoints permitem retomar o treinamento depois sem repetir todos os passos. Manter alguns checkpoints permite testar varias versoes do seu modelo e ficar com a que funciona melhor para voce.
-
-E recomendado manter um checkpoint a cada 10%, embora isso dependa da quantidade de dados usada no treinamento. Com um dataset pequeno, convem salvar checkpoints com frequencia para garantir que voce nao esteja overfitting.
-
-Datasets extremamente grandes se beneficiam de intervalos de checkpoint maiores para evitar perder tempo gravando-os em disco.
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
+[![Intervalo de 100 passos e limite de cinco checkpoints](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
 #### Validacoes do modelo
 
