@@ -137,10 +137,11 @@ configs/
 
 如果您之前在没有 Web 界面的情况下使用过 SimpleTuner，您可以指向现有的 config/ 文件夹，所有环境都将被自动发现。
 
-对于新用户，配置和数据集的默认位置将是 `~/.simpletuner/`，建议将您的数据集移动到有更多空间的地方：
+#### 输出目录
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+选择 SimpleTuner 保存检查点和验证图像等训练输出的位置，然后点击 **Save & Continue**。
 
+[![设置向导中的输出目录](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### 多 GPU 选择和配置
 

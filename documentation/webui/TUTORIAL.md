@@ -137,10 +137,11 @@ configs/
 
 If you've been using SimpleTuner before without a WebUI, you can point to your existing config/ folder and all of your environments will be auto-discovered.
 
-For new users, the default location of your configs and datasets will `~/.simpletuner/` and it's recommended to move your datasets somewhere with more space:
+#### Output directory
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+Choose where SimpleTuner will write training outputs, including checkpoints and validation images. Select **Save & Continue**.
 
+[![Output directory in the setup wizard](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### (Multi-)GPU selection and configuration
 
