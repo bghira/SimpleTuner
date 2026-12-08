@@ -142,13 +142,13 @@
                         <h3>Dataset runtime</h3>
                         <p x-text="'Source shard cache activity reported by rank 0 on ' + trainingRunData.run.worker + '.'"></p>
                         <template x-for="dataset in trainingRunData.dataset_runtime" :key="dataset.dataset_id">
-                            <details class="mb-2">
+                            <details class="training-dataset-details">
                                 <summary>
                                     <strong x-text="dataset.dataset_id"></strong>
                                     <span x-text="' · ' + dataset.shard_cache.evictions.toLocaleString() + ' evictions · ' + formatBytes(dataset.shard_cache.evicted_bytes) + ' evicted'"></span>
                                 </summary>
                                 <div class="table-responsive">
-                                    <table class="table table-sm">
+                                    <table class="training-dataset-table">
                                         <thead>
                                             <tr>
                                                 <th scope="col">Reason</th><th scope="col">Hits</th><th scope="col">Misses</th>
@@ -172,8 +172,8 @@
                                     </table>
                                 </div>
                                 <div class="table-responsive" x-show="dataset.shard_cache.recent.length">
-                                    <table class="table table-sm">
-                                        <caption class="caption-top">Recently downloaded shards</caption>
+                                    <table class="training-dataset-table">
+                                        <caption>Recently downloaded shards</caption>
                                         <thead>
                                             <tr>
                                                 <th scope="col">Shard</th><th scope="col">Downloads this session</th>
