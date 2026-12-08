@@ -374,4 +374,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 ## 本地训练指标
 
-选择 **SimpleTuner (Local)** 作为 logging platform，然后打开 **Metrics → Training Runs**。文件格式、离线报告、压缩和 API 请参阅[本地训练指标](LOCAL_METRICS.md)。
+打开 **Metrics → Training Runs** 并在下拉菜单中选择要查看的运行。本例图表展示了 `train_loss` 在 100 个训练步中的变化。
+
+[![已选 Alpine lake LoRA 及训练损失随全局步数变化的曲线](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+有关离线报告和指标 API，请参阅[本地训练指标](LOCAL_METRICS.zh.md)。

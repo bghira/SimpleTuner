@@ -372,4 +372,8 @@ For terminal chat and template commands, see the [Agents guide](AGENTS_GUIDE.md)
 
 ## Local training metrics
 
-Choose **SimpleTuner (Local)** as the logging platform to record scalar charts and validation media in the output directory. Open **Metrics → Training Runs** to inspect them. See [Local training metrics](LOCAL_METRICS.md) for the file contract, offline report, compression options, and API.
+Open **Metrics → Training Runs** and choose your run from the dropdown. In this example, the chart shows how `train_loss` changed over 100 training steps.
+
+[![Alpine lake LoRA selected with training loss plotted against global step](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+See [Local training metrics](LOCAL_METRICS.md) for offline reports and the metrics API.

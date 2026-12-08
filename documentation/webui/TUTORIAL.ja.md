@@ -374,4 +374,8 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 ## ローカル学習メトリクス
 
-logging platform に **SimpleTuner (Local)** を選び、**Metrics → Training Runs** を開きます。ファイル、offline report、圧縮、API は [ローカル学習メトリクス](LOCAL_METRICS.md) を参照してください。
+**Metrics → Training Runs** を開き、一覧から実行を選びます。この例のグラフでは、100 ステップにわたる `train_loss` の変化を確認できます。
+
+[![Alpine lake LoRA を選んだ状態でのステップ別学習損失](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+オフラインレポートとメトリクス API については[ローカル学習メトリクス](LOCAL_METRICS.ja.md)を参照してください。

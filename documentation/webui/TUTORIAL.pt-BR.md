@@ -372,4 +372,8 @@ Para conversar e gerenciar modelos de instruções pelo terminal, consulte o [gu
 
 ## Métricas locais de treinamento
 
-Escolha **SimpleTuner (Local)** como plataforma de logging e abra **Metrics → Training Runs**. Consulte [Métricas locais](LOCAL_METRICS.md) para ver os arquivos, relatório offline, compressão e API.
+Abra **Metrics → Training Runs** e selecione o treinamento na lista. Neste exemplo, o gráfico mostra como `train_loss` variou ao longo de 100 passos.
+
+[![Treinamento Alpine lake LoRA selecionado com a perda por passo global](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+Consulte [Métricas locais de treinamento](LOCAL_METRICS.pt-BR.md) para saber mais sobre relatórios offline e a API de métricas.
