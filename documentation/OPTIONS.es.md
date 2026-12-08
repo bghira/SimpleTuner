@@ -75,6 +75,10 @@ Elige `model_flavour: "sft-edit"` o `"base-edit"` para entrenar con imágenes de
 
 Con `hdit_coarse_loops: 2`, la etapa de baja resolución se ejecuta dos veces por paso con pesos compartidos. Un modelo nuevo usa una pasada. Al omitir la opción se conserva el valor del checkpoint. Con varias pasadas se activa la autoatención exclusiva entre tokens de imagen. El entrenamiento suma a la pérdida final la media de las pérdidas de flujo de las predicciones RGB intermedias. El muestreo solo decodifica la última pasada. Usa `coarse_loops=1` en el pipeline para evaluar una salida temprana.
 
+### `--hdit_expert_routing`
+
+En un checkpoint MoE de denoisers completos, `fixed` selecciona el experto según los límites de sigma guardados. Con el muestreador de flujo predeterminado, cada réplica entrena un solo experto con todo su lote local. Cada imagen recibe un sigma propio dentro del intervalo. Las réplicas rotan entre estratos de probabilidad para conservar la mezcla logit-normal desplazada, CosMap y de bajo ruido. Los calendarios explícitos conservan su muestreo. `learned` usa la puerta condicionada por el texto y el tiempo. Si se omite la opción, se usa el valor del checkpoint. El modo fijo activa la detección de parámetros sin usar en DDP.
+
 ### `--hdit_cosmap_probability`
 
 Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuando HDiT+ usa su distribución logit-normal de entrenamiento predeterminada. Usa `0.01` para una mezcla del 1 % o `0` (valor predeterminado) para el muestreo original. Ambos componentes aplican el desplazamiento temporal del conjunto de datos y el desplazamiento de flujo configurado. El planificador de validación se configura por separado.
