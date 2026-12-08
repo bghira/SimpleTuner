@@ -155,11 +155,11 @@ configs/
 
 #### अपना पहला training environment बनाना
 
-यदि आपके `configs_dir` में कोई pre-existing configurations नहीं मिलीं, तो आपको **अपना पहला training environment** बनाने के लिए कहा जाएगा:
+यदि आपके `configs_dir` में कोई pre-existing configurations नहीं मिलीं, तो आपको **अपना पहला training environment** बनाने के लिए कहा जाएगा।
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+परिवेश को नाम दें और मॉडल परिवार व वेरिएंट चुनें। किसी मौजूदा उदाहरण से शुरुआत करने के लिए **Bootstrap From Example** चुनें। सहेजने के लिए **Create Environment** या चैट में आगे बढ़ने के लिए **Set up with agent** चुनें।
 
-**Bootstrap From Example** का उपयोग करके एक example config चुनकर शुरू करें, या यदि आप setup wizard उपयोग करना चाहते हैं तो एक वर्णनात्मक नाम दर्ज करके एक random environment बना लें।
+[![पहला परिवेश बनाने का फ़ॉर्म और एजेंट का विकल्प](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### Training environments के बीच स्विच करना
 
