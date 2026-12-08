@@ -196,13 +196,9 @@ Some small models like Cosmos2, Sana, and PixArt, really do not like being quant
 
 #### Full-rank training
 
-Full-rank training is discouraged, as it generally takes a lot longer and costs more in resources than a LoRA/LyCORIS, for the same dataset.
+Select **Full Model**, then choose **None**, **DeepSpeed**, or **FSDP2** under **Acceleration Strategy**. The wizard shows the controls for your choice. To split the attention context across GPUs, set **Context Parallel Size** above 1.
 
-However, if you do wish to train a full checkpoint, you're able to configure DeepSpeed ZeRO stages here which will be required for larger models like Auraflow, Flux, and larger.
-
-FSDP2 is supported, but not configurable in this wizard. Simply leave DeepSpeed disabled and manually configure FSDP2 later if you wish to use it
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
+[![Full model training with FSDP2 selected](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### How long do you want to train for?
 

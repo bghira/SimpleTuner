@@ -196,14 +196,9 @@ configs/
 
 #### 全秩训练
 
-不鼓励全秩训练，因为对于相同的数据集，它通常比 LoRA/LyCORIS 花费更长时间且消耗更多资源。
+选择 **Full Model**，然后在 **Acceleration Strategy** 下选择 **None**、**DeepSpeed** 或 **FSDP2**。向导会显示对应的设置。要跨 GPU 拆分注意力上下文，请将 **Context Parallel Size** 设为大于 1 的值。
 
-但是，如果您确实希望训练完整检查点，您可以在这里配置 DeepSpeed ZeRO 阶段，这对于 Auraflow、Flux 等更大的模型是必需的。
-
-支持 FSDP2，但在此向导中不可配置。只需保持 DeepSpeed 禁用，如果您希望使用它，稍后手动配置 FSDP2
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
-
+[![全模型训练中选中的 FSDP2 策略](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### 您想训练多长时间？
 

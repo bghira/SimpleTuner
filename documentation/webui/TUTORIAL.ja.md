@@ -196,14 +196,9 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 #### フルランクトレーニング
 
-フルランクトレーニングは推奨されません。通常、同じデータセットの場合、LoRA/LyCORIS よりもはるかに長い時間がかかり、リソースのコストも高くなります。
+**Full Model** を選び、**Acceleration Strategy** で **None**、**DeepSpeed**、**FSDP2** のいずれかを選ぶと、対応する設定が表示されます。アテンションのコンテキストを複数の GPU に分割するには、**Context Parallel Size** を 1 より大きくします。
 
-ただし、完全なチェックポイントをトレーニングしたい場合は、Auraflow、Flux などの大きなモデルに必要な DeepSpeed ZeRO ステージをここで設定できます。
-
-FSDP2 はサポートされていますが、このウィザードでは設定できません。DeepSpeed を無効のままにして、後で使用したい場合は FSDP2 を手動で設定してください
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
-
+[![フルモデルのトレーニングで FSDP2 を選択した画面](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### トレーニング期間の設定
 
