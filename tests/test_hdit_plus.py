@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import torch
 import torch.nn.functional as F
 from accelerate import Accelerator
+from accelerate.utils import DistributedDataParallelKwargs, DistributedType
 from diffusers import FlowMatchEulerDiscreteScheduler
 from skrample.diffusers import SkrampleWrapperScheduler
 from skrample.sampling.models import DataModel
@@ -118,6 +119,25 @@ class HDiTPlusTests(unittest.TestCase):
             sample = draw(32, 427)
             torch.set_rng_state(rng)
             torch.testing.assert_close(draw(32, 427), sample, atol=0, rtol=0)
+
+    def test_fixed_ddp_bucket_fits_all_trainable_experts(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(hdit_expert_routing="fixed")
+        model = nn.ParameterList([nn.Parameter(torch.empty(1 << 20, device="meta", dtype=torch.bfloat16)) for _ in range(2)])
+        model.append(nn.Parameter(torch.empty(1, device="meta")))
+        model.append(nn.Parameter(torch.empty(1 << 20, device="meta"), requires_grad=False))
+        handler = DistributedDataParallelKwargs(find_unused_parameters=True)
+        family.accelerator = SimpleNamespace(distributed_type=DistributedType.MULTI_GPU, ddp_handler=handler)
+        with patch.object(family, "get_trained_component", return_value=model):
+            family.before_accelerator_prepare()
+            self.assertEqual(handler.bucket_cap_mb, 5)
+            self.assertTrue(handler.find_unused_parameters)
+            for routing, backend in (("learned", DistributedType.MULTI_GPU), ("fixed", DistributedType.FSDP)):
+                family.config.hdit_expert_routing = routing
+                family.accelerator.distributed_type = backend
+                handler.bucket_cap_mb = 25
+                family.before_accelerator_prepare()
+                self.assertEqual(handler.bucket_cap_mb, 25)
 
     def test_fixed_band_sampler_handles_zero_scale_on_the_available_device(self):
         device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"

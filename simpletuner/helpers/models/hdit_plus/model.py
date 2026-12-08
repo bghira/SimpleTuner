@@ -4,7 +4,7 @@ import math
 from functools import cached_property
 
 import torch
-from accelerate.utils import DistributedDataParallelKwargs
+from accelerate.utils import DistributedDataParallelKwargs, DistributedType
 from diffusers import FlowMatchEulerDiscreteScheduler
 from mup import set_base_shapes
 from transformers import GemmaTokenizer, SiglipTextModel, T5Tokenizer, UMT5EncoderModel
@@ -130,6 +130,15 @@ class HDiTPlus(ImageModelFoundation):
             raise ValueError("The HDiT+ prototype uses the standard RGB flow objective.")
         if getattr(self.config, "crepa_enabled", False) and not getattr(self.config, "irepa_enabled", False):
             raise ValueError("Select iREPA for HDiT+ external representation alignment.")
+
+    def before_accelerator_prepare(self):
+        if self.accelerator.distributed_type != DistributedType.MULTI_GPU or self._expert_routing != "fixed":
+            return
+        # Ranks can run different experts. One bucket per dtype lets each rank
+        # finish its local backward before NCCL waits on the other experts.
+        model = self.get_trained_component(unwrap_model=False)
+        gradient_bytes = sum(p.numel() * p.element_size() for p in model.parameters() if p.requires_grad)
+        self.accelerator.ddp_handler.bucket_cap_mb = max(1, math.ceil(gradient_bytes / (1 << 20)))
 
     @property
     def _expert_config(self):
