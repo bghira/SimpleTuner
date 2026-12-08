@@ -109,6 +109,9 @@ Creating and updating templates accepts a UTF-8 prompt file or JSON from `templa
 
 ## Use Agents in the WebUI { #webui }
 
-Open **Administration → Agents** for visual setup, **Interact**, **Templates**, and **Runs**. The round robot button also opens floating chat. Use `simpletuner agents config launcher` to inspect its preferences. For step-by-step browser instructions, including run history and the log viewer, see [Agents in the Web UI tutorial](TUTORIAL.md#notification-agents).
+For setup and chat, see [Agents in the WebUI tutorial](TUTORIAL.md#notification-agents).
 
-During an Interact turn, each harness output update restarts the 90-second idle timer, including updates in the same tool stage. A silent harness can still time out.
+- **Validation images.** Use an image-capable model. Ask for the next page after the first four images. To browse a remote checkpoint, keep the lead worker connected.
+- **Event waits.** Ask the agent to wait for a checkpoint or validation on a specific job. Reopen the chat to see the result. Cancelling the wait leaves training running.
+- **Run history.** Open **Runs → View log** for tool output. Opening a failed run’s details marks that update as seen for all administrators.
+- **Chat timeout.** Each update from the coding tool restarts the 90-second idle timer.

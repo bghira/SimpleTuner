@@ -105,6 +105,9 @@ simpletuner agents runs log "$RUN_ID"
 
 ## 在 WebUI 中使用代理 { #webui }
 
-打开 **Administration → Agents** 进行可视化配置并使用 **Interact**、**Templates** 和 **Runs**。点击圆形机器人按钮也可打开浮动对话。用 `simpletuner agents config launcher` 查看其偏好设置。浏览器操作步骤、运行历史和日志查看器见 [Web UI 教程中的 Agents 部分](TUTORIAL.zh.md#notification-agents)。
+设置和聊天步骤见 [WebUI 教程中的代理一节](TUTORIAL.zh.md#notification-agents)。
 
-在 Interact 中，即使仍处于同一工具阶段，每次收到运行工具的新输出都会重置 90 秒的空闲计时器。持续没有输出时，该轮对话会超时。
+- **验证图像。** 选用支持图像输入的模型。看完前四张后，可以要求查看下一页。浏览远程检查点时，请保持主工作节点在线。
+- **等待事件。** 可以请代理等待指定作业保存检查点或完成验证。重新打开聊天即可查看结果。取消等待后，训练仍会继续。
+- **运行历史。** 在 **Runs → View log** 中查看工具输出。打开失败运行的详情后，所有管理员都会看到该次更新已读。
+- **聊天超时。** 编程工具每次发来更新，90 秒的空闲计时都会重新开始。

@@ -108,6 +108,9 @@ Para criar ou atualizar um modelo de prompt, use texto UTF-8 ou JSON de `templat
 
 ## Usar Agents na WebUI { #webui }
 
-Abra **Administration → Agents** para configurar o agente e usar **Interact**, **Templates** e **Runs**. O botão redondo com o robô também abre o chat flutuante. Veja suas preferências com `simpletuner agents config launcher`. Para instruções do navegador, histórico e visualizador de logs, consulte [Agents no tutorial da WebUI](TUTORIAL.pt-BR.md#notification-agents).
+Para configurar o agente e conversar, consulte [Agentes no tutorial da WebUI](TUTORIAL.pt-BR.md#notification-agents).
 
-No Interact, cada nova saída da ferramenta reinicia o prazo de inatividade de 90 segundos, mesmo durante a mesma etapa. Se a ferramenta deixar de enviar dados, o tempo pode se esgotar.
+- **Imagens de validação.** Use um modelo que aceite imagens. Depois das quatro primeiras, peça a próxima página. Para consultar um checkpoint remoto, mantenha o worker principal conectado.
+- **Espera por eventos.** Peça ao agente para aguardar um checkpoint ou uma validação de um job específico. Reabra o chat para ver o resultado. Cancelar a espera mantém o treinamento em andamento.
+- **Histórico.** Abra **Runs → View log** para ver a saída da ferramenta. Abrir os detalhes de uma execução com falha marca a atualização como vista para todos os administradores.
+- **Tempo de espera do chat.** Cada atualização da ferramenta reinicia o prazo de 90 segundos de inatividade.
