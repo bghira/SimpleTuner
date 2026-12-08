@@ -195,14 +195,9 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 
 #### Full-rank training
 
-Full-rank training की सलाह नहीं दी जाती, क्योंकि सामान्यतः यह LoRA/LyCORIS की तुलना में समान डेटासेट के लिए बहुत अधिक समय और संसाधन लेता है।
+**Full Model** चुनें, फिर **Acceleration Strategy** में **None**, **DeepSpeed** या **FSDP2** चुनें। विज़ार्ड उस विकल्प की सेटिंग दिखाएगा। अटेंशन कॉन्टेक्स्ट कई GPU में बाँटने के लिए **Context Parallel Size** को 1 से अधिक रखें।
 
-हालाँकि, यदि आप full checkpoint ट्रेन करना चाहते हैं, तो आप यहाँ DeepSpeed ZeRO stages कॉन्फ़िगर कर सकते हैं, जो Auraflow, Flux, और बड़े मॉडल्स के लिए आवश्यक होंगे।
-
-FSDP2 समर्थित है, लेकिन इस wizard में कॉन्फ़िगर नहीं किया जा सकता। यदि आप इसे उपयोग करना चाहते हैं तो DeepSpeed को disabled छोड़ दें और बाद में FSDP2 मैन्युअली कॉन्फ़िगर करें।
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
-
+[![पूरे मॉडल की ट्रेनिंग के लिए चुना गया FSDP2](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### आप कितने समय तक ट्रेन करना चाहते हैं?
 

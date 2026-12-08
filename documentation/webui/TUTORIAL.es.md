@@ -195,14 +195,9 @@ Algunos modelos pequeños como Cosmos2, Sana y PixArt no se llevan bien con la c
 
 #### Entrenamiento full-rank
 
-Se desaconseja el entrenamiento full-rank, ya que generalmente tarda más y cuesta más recursos que un LoRA/LyCORIS con el mismo dataset.
+Selecciona **Full Model** y elige **None**, **DeepSpeed** o **FSDP2** en **Acceleration Strategy**. El asistente muestra los ajustes correspondientes. Para repartir el contexto de atención entre varias GPU, usa un valor mayor que 1 en **Context Parallel Size**.
 
-Sin embargo, si deseas entrenar un checkpoint completo, puedes configurar aquí las etapas DeepSpeed ZeRO, que serán necesarias para modelos más grandes como Auraflow, Flux y otros más grandes.
-
-FSDP2 es compatible, pero no configurable en este asistente. Simplemente deja DeepSpeed deshabilitado y configura FSDP2 manualmente después si deseas usarlo.
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
-
+[![Entrenamiento del modelo completo con FSDP2](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### ¿Cuánto tiempo deseas entrenar?
 
