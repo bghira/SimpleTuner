@@ -4504,6 +4504,48 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def assert_timing_panels_use_theme(self, driver):
+        colors = driver.execute_script(
+            """
+            const root = document.getElementById('metrics-tab-content');
+            const initialTheme = document.body.dataset.theme;
+            const sample = document.createElement('span');
+            sample.hidden = true;
+            root.append(sample);
+            const properties = ['backgroundColor', 'color', 'borderTopColor'];
+            const panel = ['var(--panel-bg)', 'var(--text-primary)', 'var(--panel-border)'];
+            const field = ['var(--field-bg)', 'var(--text-primary)', 'var(--field-border)'];
+            const header = ['var(--panel-bg)', 'var(--text-heading)', 'var(--field-border)'];
+            const cell = ['transparent', 'var(--text-primary)', 'var(--field-border)'];
+            const checks = [
+                ['[data-testid="training-timings"]', panel],
+                ['[data-testid="dataset-runtime"]', panel],
+                ['.training-timings-grid > div', field],
+                ['.training-dataset-details', field],
+                ['.training-dataset-table :is(caption, thead th)', header],
+                ['.training-dataset-table tbody :is(th, td)', cell],
+            ];
+            const palette = element => properties.map(name => getComputedStyle(element)[name]);
+            try {
+                return ['dark', 'light', 'tron'].map(theme => {
+                    window.applyTheme(theme);
+                    return [theme, checks.map(([selector, tokens]) => {
+                        properties.forEach((name, index) => { sample.style[name] = tokens[index]; });
+                        return [selector, Array.from(root.querySelectorAll(selector), palette), palette(sample)];
+                    })];
+                });
+            } finally {
+                sample.remove();
+                window.applyTheme(initialTheme);
+            }
+            """
+        )
+        for theme, checks in colors:
+            for selector, rendered_colors, theme_colors in checks:
+                with self.subTest(theme=theme, selector=selector):
+                    self.assertTrue(rendered_colors, "No elements matched")
+                    self.assertEqual(rendered_colors, [theme_colors] * len(rendered_colors))
+
     def _complete_run(self, job_id):
         requests.post(
             f"{self.base_url}/api/workers/job/{job_id}/status",
@@ -4583,6 +4625,7 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
             driver.execute_script("arguments[0].click()", summary)
             wait.until(lambda _driver: "shard-1.parquet" in runtime.text and "carry over ×1" in runtime.text)
             self.assertIn("2 evictions", runtime.text)
+            self.assert_timing_panels_use_theme(driver)
             link = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Second H200']")))
             driver.execute_script("arguments[0].scrollIntoView({block:'center'})", link)
             wait.until(
