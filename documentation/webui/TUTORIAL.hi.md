@@ -137,10 +137,11 @@ configs/
 
 यदि आप पहले बिना WebUI के SimpleTuner उपयोग कर रहे थे, तो आप अपने मौजूदा config/ फ़ोल्डर को पॉइंट कर सकते हैं और आपके सभी environments अपने आप discover हो जाएंगे।
 
-नए उपयोगकर्ताओं के लिए, configs और datasets का डिफ़ॉल्ट लोकेशन `~/.simpletuner/` होगा और सलाह है कि datasets को अधिक स्पेस वाली जगह पर ले जाएँ:
+#### आउटपुट डायरेक्टरी
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+वह डायरेक्टरी चुनें जहाँ SimpleTuner चेकपॉइंट और वैलिडेशन इमेज सहेजेगा। फिर **Save & Continue** चुनें।
 
+[![सेटअप विज़ार्ड में आउटपुट डायरेक्टरी](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### (Multi-)GPU चयन और कॉन्फ़िगरेशन
 

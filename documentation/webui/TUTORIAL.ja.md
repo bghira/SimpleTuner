@@ -137,10 +137,11 @@ configs/
 
 以前に WebUI なしで SimpleTuner を使用していた場合、既存の config/ フォルダを指すことで、すべての環境が自動的に検出されます。
 
-新規ユーザーの場合、設定とデータセットのデフォルトの場所は `~/.simpletuner/` となり、データセットをより多くのスペースがある場所に移動することが推奨されます:
+#### 出力ディレクトリ
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+チェックポイントや検証画像などの出力を保存する場所を指定し、**Save & Continue** を選びます。
 
+[![セットアップウィザードの出力先](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### (マルチ-)GPU の選択と設定
 
