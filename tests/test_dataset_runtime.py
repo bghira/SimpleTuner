@@ -157,7 +157,7 @@ class DatasetRuntimeTests(unittest.TestCase):
         runtime.config = {**runtime.config, "webshart": {**settings, "sampling_order": "shuffled"}}
         self.assertEqual(runtime.occurrence_revision(args), legacy_revision)
 
-    def test_repacked_cache_budget_preserves_target_and_conditioning_occurrences(self):
+    def test_webshart_cache_settings_preserve_target_and_conditioning_occurrences(self):
         from simpletuner.helpers.metadata.preparation import DatasetDescription
 
         target = {"image_column": "target"}
@@ -169,9 +169,20 @@ class DatasetRuntimeTests(unittest.TestCase):
         args = SimpleNamespace()
         saved = self.runtime.occurrence_revision(args)
         for config in (self.runtime.config["webshart"], reference.config["webshart"]):
-            config["repacked_cache_gb"] = 1024
-            self.assertEqual(self.runtime.occurrence_revision(args), saved)
-            self.assertEqual(config["repacked_cache_gb"], 1024)
+            for key, value in {
+                "cache_dir": "cache/data",
+                "metadata_cache_dir": "cache/index",
+                "shard_cache_dir": "cache/shards",
+                "shard_cache_gb": 104,
+                "repacked_cache_gb": 96,
+                "parallel_downloads": 8,
+                "buffer_size": 128,
+            }.items():
+                with self.subTest(key=key), patch.dict(config, {key: value}):
+                    self.assertEqual(self.runtime.occurrence_revision(args), saved)
+                    self.assertEqual(config[key], value)
+        with patch.dict(reference.config["webshart"], max_file_size=1):
+            self.assertNotEqual(self.runtime.occurrence_revision(args), saved)
         reference.config["webshart"]["image_column"] = "other"
         self.assertNotEqual(self.runtime.occurrence_revision(args), saved)
 

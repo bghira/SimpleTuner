@@ -13,6 +13,17 @@ from .base import BaseBackendConfig
 logger = logging.getLogger("ImageBackendConfig")
 
 
+WEBSHART_CACHE_KEYS = (
+    "cache_dir",
+    "metadata_cache_dir",
+    "shard_cache_dir",
+    "shard_cache_gb",
+    "repacked_cache_gb",
+    "parallel_downloads",
+    "buffer_size",
+)
+
+
 def local_instance_data_dir(backend: dict) -> str:
     root = str(backend.get("instance_data_dir") or "").strip()
     return (root.rstrip("/") or "/") if root else ""

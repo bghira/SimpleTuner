@@ -973,6 +973,37 @@ class TestWebshartParquetBackend(unittest.TestCase):
                     if width is None:
                         states[width].pop("window_shards", None)  # Pre-option checkpoint.
 
+    def test_rank_shard_cursor_resumes_after_moving_and_resizing_caches(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.metadata.preparation import TrainingPreparation
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        self._publish_capture_manifest()
+        args = _CacheArgsNamespace(dict(output_dir=str(self.root), seed=19, max_train_steps=10))
+        accel = _CacheAcceleratorStub(device="cpu")
+        online = TrainingPreparation(online_text=True, ondemand_latents=True, requires_complete_view=False)
+        settings = dict(format="parquet", manifest="capture.json", sampling_policy="rank_shard_local")
+        config = dict(
+            id="tuning", type="webshart", source=str(self.source), resolution=64, resolution_type="pixel", crop=False
+        )
+        old = dict(config, webshart=settings, cache_dir=str(self.root / "old"), shard_cache_gb=48)
+        new = dict(
+            config, webshart=dict(settings, cache_dir=str(self.root / "new"), shard_cache_gb=104, parallel_downloads=2)
+        )
+        with closing(DatasetRuntime.from_config(old, args, accel)) as first:
+            self.assertTrue(first.prepare_for_training(online))
+            spec = first.metadata_backend.epoch_spec(1, 1, occurrence_revision=first.occurrence_revision(args))
+            with closing(first.open_epoch(spec)) as cursor:
+                cursor.next_batch()
+                saved = cursor.state_dict()
+                expected = cursor.next_batch()
+        with closing(DatasetRuntime.from_config(new, args, accel)) as second:
+            self.assertTrue(second.prepare_for_training(online))
+            spec = second.metadata_backend.epoch_spec(1, 1, occurrence_revision=second.occurrence_revision(args))
+            with closing(second.open_epoch(spec)) as cursor:
+                cursor.load_state_dict(saved)
+                self.assertEqual(cursor.next_batch(), expected)
+
     def test_online_training_opens_one_shard_window_and_resumes_the_consumed_batch(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
         from simpletuner.helpers.metadata.preparation import DatasetReadView, TrainingPreparation
@@ -3339,20 +3370,33 @@ class TestWebshartParquetBackend(unittest.TestCase):
             self.assertEqual(next(iter(sampler))[0], second)
             self.assertEqual(runtime.config["timestep_sampling_offset"], 0.7)
 
-            # Reproduce a checkpoint written when the configured offset was part of the hash.
-            checkpoint = sampler.state_manager.load_state(name)
-            old_layout = checkpoint["native_epoch"]["layout"]
-            old_revision = runtime.occurrence_revision(args, include_timestep_offset=True)
-            self.assertNotEqual(old_layout["occurrence_revision"], old_revision)
-            old_layout["occurrence_revision"] = old_revision
-            sampler.state_manager.save_state(checkpoint, name)
-            with patch.dict(runtime.config, crop=True), self.assertRaisesRegex(ValueError, "unchanged"):
-                sampler.load_states(name)
-            sampler.load_states(name)
-            sampler.save_state(name)
-            runtime.config["timestep_sampling_offset"] = -0.5
-            sampler.load_states(name)
-            self.assertEqual(next(iter(sampler))[0], second)
+            # Saved by the cache-sensitive writers, respectively without and with the timestep offset.
+            runtime.config["webshart"]["shard_cache_gb"] = 48
+            for old_revision in (
+                "12e3f7c0437a79310a6ee7aa766d407de1760ee3403de9071a213f1380463465",
+                "a11df663d0704d626e5fe8580bb6f78607f4ab40fdfdfee5550200f33a07d7ed",
+            ):
+                with self.subTest(revision=old_revision):
+                    checkpoint = sampler.state_manager.load_state(name)
+                    layout = checkpoint["native_epoch"]["layout"]
+                    self.assertNotEqual(layout["occurrence_revision"], old_revision)
+                    layout["occurrence_revision"] = old_revision
+                    sampler.state_manager.save_state(checkpoint, name)
+                    with patch.dict(runtime.config, crop=True), self.assertRaisesRegex(ValueError, "unchanged"):
+                        sampler.load_states(name)
+                    with (
+                        patch.dict(runtime.config["webshart"], shard_cache_gb=104),
+                        self.assertRaisesRegex(ValueError, "unchanged"),
+                    ):
+                        sampler.load_states(name)
+                    sampler.load_states(name)
+                    sampler.save_state(name)
+                    with (
+                        patch.dict(runtime.config["webshart"], shard_cache_gb=104),
+                        patch.dict(runtime.config, timestep_sampling_offset=-0.5),
+                    ):
+                        sampler.load_states(name)
+                        self.assertEqual(next(iter(sampler))[0], second)
             import random
 
             training_state = sampler.training_cursor.state_dict()

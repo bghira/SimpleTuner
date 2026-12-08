@@ -108,7 +108,7 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 from .builders import build_backend_from_config, create_backend_builder
 from .builders.base import create_metadata_provider
 from .config import ImageBackendConfig, ImageEmbedBackendConfig, TextEmbedBackendConfig, create_backend_config
-from .config.image import local_instance_data_dir
+from .config.image import WEBSHART_CACHE_KEYS, local_instance_data_dir
 from .config.relationships import resolve_dataset_relationships
 
 logger = logging.getLogger("DataBackendFactory")
@@ -462,17 +462,11 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
             "metadata_revision",
             "manifest",
             "columns",
-            "cache_dir",
-            "metadata_cache_dir",
-            "shard_cache_dir",
-            "shard_cache_gb",
-            "repacked_cache_gb",
+            *WEBSHART_CACHE_KEYS,
             "sampling_policy",
             "sampling_order",
             "window_shards",
             "shuffle_seed",
-            "parallel_downloads",
-            "buffer_size",
             "max_file_size",
             "caption_key",
             "optimize_captions",
@@ -3042,6 +3036,8 @@ class FactoryRegistry:
             "end_epoch",
             "end_step",
         )
+        if backend.get("type") == "webshart":
+            runtime_mutable_keys += ("instance_data_dir",)
         excluded_keys = [
             "probability",
             "ignore_epochs",
@@ -3071,10 +3067,11 @@ class FactoryRegistry:
             if backend.get("type") == "webshart" and isinstance(prev_config.get("webshart"), dict):
                 saved_native = prev_config["webshart"]
                 active_native = init_backend["config"].get("webshart") or {}
-                if active_native.get("sampling_policy"):
-                    saved_native["sampling_policy"] = active_native["sampling_policy"]
-                else:
-                    saved_native.pop("sampling_policy", None)
+                for key in ("sampling_policy", *WEBSHART_CACHE_KEYS):
+                    if key in active_native:
+                        saved_native[key] = active_native[key]
+                    else:
+                        saved_native.pop(key, None)
             for key, _ in prev_config.items():
                 logger.debug(f"Checking config key: {key}")
                 if key not in excluded_keys and not should_skip_public_config_key(key):
