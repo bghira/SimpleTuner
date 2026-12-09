@@ -2201,3 +2201,7 @@ Assistant LoRA 和 AnyFlow 会临时将 Dynamo 每段代码的编译缓存上限
 更新受监督的 GPU worker 时，用 `--branch` 选择 origin 分支，用 `--expected-revision` 指定完整的 Git SHA。重试任务时可用 `--require-revision` 要求相同版本。重复使用同一个 `--idempotency-key` 可取回同一重试任务的 ID，脚本可选用 `--format json`。
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+运行 `simpletuner worker` 时，使用 `--worker-token-file PATH`（或 `SIMPLETUNER_WORKER_TOKEN_FILE`）指定可写的私有凭据文件。首次使用时，工作节点会兑换注册票据并替换文件。详见[工作节点注册](experimental/server/WORKERS.zh.md#chat-enrollment)。

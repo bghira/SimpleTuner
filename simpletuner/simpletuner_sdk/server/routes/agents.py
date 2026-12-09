@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import sqlite3
 from contextlib import aclosing
 from pathlib import Path
@@ -451,10 +452,19 @@ async def _run_turn(
     *,
     on_activity: Callable[[], Awaitable[None]],
     image_path: Path | None = None,
+    enrollment_dir: Path | None = None,
     on_progress: Callable[[ProgressKind], Awaitable[None]] | None = None,
 ):
     task = asyncio.create_task(
-        ask_cli(cfg, executable, prompt, on_activity=on_activity, on_progress=on_progress, image_path=image_path)
+        ask_cli(
+            cfg,
+            executable,
+            prompt,
+            on_activity=on_activity,
+            on_progress=on_progress,
+            image_path=image_path,
+            enrollment_dir=enrollment_dir,
+        )
     )
     try:
         while True:
@@ -486,9 +496,19 @@ async def _form_user_message(payload: FormResponse, previous: list[dict]) -> dic
         raise InteractError(504, "The dataset path could not be verified in time") from exc
 
 
-async def _answer_chat(payload, user, store, prepared, template, messages, *, renew_lease, on_progress=None, wake=None):
+async def _answer_chat(
+    payload, user, store, prepared, template, messages, *, renew_lease, on_progress=None, wake=None, enrollment_url=None
+):
     settings, cfg, executable, _, context = prepared
     dataset_scopes = context.pop("dataset_scopes", {}) if context else {}
+    files = [
+        str(path)
+        for directory in cfg.directories()
+        for name in ("AGENTS.md", "CLAUDE.md")
+        if (path := directory / name).is_file()
+    ]
+    if files:
+        context = {**(context or {}), "instruction_files": files}
     if wake:
         context = {**(context or {}), "wake_result": wake}
     budget = await asyncio.to_thread(prompt_budget, cfg)
@@ -496,10 +516,18 @@ async def _answer_chat(payload, user, store, prepared, template, messages, *, re
     prompt = format_prompt(template, context, messages, budget_tokens=budget, byte_limit=byte_limit)
     async with turn_idle_timeout(renew_lease) as activity:
 
-        async def run(text, *, image_path=None):
+        async def run(text, *, image_path=None, enrollment_dir=None):
             await activity()
             result = await _run_turn(
-                store, settings, cfg, executable, text, on_activity=activity, on_progress=on_progress, image_path=image_path
+                store,
+                settings,
+                cfg,
+                executable,
+                text,
+                on_activity=activity,
+                on_progress=on_progress,
+                image_path=image_path,
+                enrollment_dir=enrollment_dir,
             )
             await activity()
             return result
@@ -511,6 +539,64 @@ async def _answer_chat(payload, user, store, prepared, template, messages, *, re
             reply = render_summary(await run_summary(action.get("job_id")))
             if len(reply) > MAX_REPLY:
                 reply = reply[: MAX_REPLY - 40].rsplit("\n", 1)[0] + "\nAdditional rows omitted from chat."
+            action = None
+        elif action and action["type"] == "enroll_worker":
+            if not enrollment_url or wake:
+                raise InteractError(
+                    403, "Worker enrollment requires an interactive request with worker administration permission"
+                )
+            from ..services.cloud.audit import AuditEventType, audit_log
+            from ..services.worker_repository import get_worker_repository
+            from .workers import is_worker_connected
+
+            repo = get_worker_repository()
+            worker_id, ticket = await asyncio.to_thread(repo.issue_enrollment, action["name"], user.id)
+
+            await audit_log(
+                AuditEventType.CONFIG_CHANGED,
+                "Issued worker enrollment from agent chat",
+                actor_id=user.id,
+                actor_username=user.username,
+                target_type="worker",
+                target_id=worker_id,
+            )
+            with TemporaryDirectory(prefix="simpletuner-enrollment-") as directory:
+                path = Path(directory) / "enrollment"
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+                    stream.write(ticket)
+                enrollment = {
+                    "worker_id": worker_id,
+                    "name": action["name"],
+                    "private_file": str(path),
+                    "orchestrator_url": enrollment_url,
+                    "instructions": (
+                        "Use the existing requested host or provision it using the site instructions. Transfer private_file as an opaque "
+                        "file over the approved transport to a fresh, writable mode-0600 file on the worker. "
+                        "Never read or print the file or kubeconfig. The ticket expires in ten minutes. Start "
+                        "simpletuner worker --worker-token-file PATH --name NAME --orchestrator-url URL there "
+                        "under the worker supervisor. Use this dashboard via reachable HTTPS or a loopback tunnel. "
+                        "The worker replaces the file during enrollment; preserve it on restart. Report errors "
+                        "accurately. Enroll only the requested worker; start training only when requested."
+                    ),
+                }
+                followup = format_prompt(
+                    template,
+                    {**(context or {}), "worker_enrollment": enrollment},
+                    messages,
+                    budget_tokens=budget,
+                    byte_limit=byte_limit,
+                )
+                reply, _ = await run(followup, enrollment_dir=path.parent)
+                reply = reply.replace(ticket, "[redacted]").replace(str(path), "[enrollment file]")
+            worker = await repo.get_worker(worker_id)
+            state = "awaiting registration"
+            if worker and worker.connected_at:
+                state = "online" if is_worker_connected(worker_id) else "registered, disconnected"
+            status = f"Dashboard worker {worker_id}: {state}."
+            if worker and worker.gpu_info:
+                gpu = worker.gpu_info
+                status += f" Reported GPUs: {gpu.get('count', 0)} ({str(gpu.get('name', 'unknown'))[:128]})."
+            reply = reply[: MAX_REPLY - len(status) - 2] + "\n\n" + status
             action = None
         elif action and action["type"] == "review_validation_images":
             page = await validation_page(action, payload.environment, user)
@@ -593,7 +679,7 @@ async def _answer_chat(payload, user, store, prepared, template, messages, *, re
     return assistant_message, action, wait
 
 
-async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=None):
+async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=None, enrollment_url=None):
     template = prepared[3]
     start = asyncio.create_task(
         asyncio.to_thread(chat.start, user.id, payload.session_id, payload.template_id, template, payload.revision)
@@ -629,6 +715,7 @@ async def _execute_turn(payload, user, chat, store, prepared, *, on_progress=Non
             template,
             messages,
             renew_lease=lambda: chat.renew_lease(session_id, lease),
+            enrollment_url=enrollment_url,
             on_progress=on_progress,
         )
         completed = [*messages, assistant_message]
@@ -724,7 +811,7 @@ def _accepts_progress(request: Request) -> bool:
     return False
 
 
-async def _turn_events(payload, user, chat, store, prepared):
+async def _turn_events(payload, user, chat, store, prepared, *, enrollment_url=None):
     queue = asyncio.Queue(maxsize=16)
 
     async def progress(status: ProgressKind):
@@ -735,7 +822,9 @@ async def _turn_events(payload, user, chat, store, prepared):
     def frame(**record):
         return json.dumps(record) + "\n"
 
-    task = asyncio.create_task(_execute_turn(payload, user, chat, store, prepared, on_progress=progress))
+    task = asyncio.create_task(
+        _execute_turn(payload, user, chat, store, prepared, on_progress=progress, enrollment_url=enrollment_url)
+    )
     next_status = asyncio.create_task(queue.get())
     try:
         while True:
@@ -796,12 +885,16 @@ async def interact_turn(
     response.headers.update(_INTERACT_HEADERS)
     try:
         prepared = await asyncio.to_thread(_prepare_turn, payload, store)
+        enrollment_url = None
+        if auth.has_permission("admin.workers"):
+            remote = getattr(request.app.state, "remote_access", None)
+            enrollment_url = (remote and remote.advertised_url) or agent_api_url(prepared[1], str(request.base_url))
         if _accepts_progress(request) and supports_live_progress(prepared[1].backend):
             return _InteractProgressResponse(
-                _turn_events(payload, auth.user, chat, store, prepared),
+                _turn_events(payload, auth.user, chat, store, prepared, enrollment_url=enrollment_url),
                 media_type=_NDJSON,
                 headers={**_INTERACT_HEADERS, "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
             )
-        return await _execute_turn(payload, auth.user, chat, store, prepared)
+        return await _execute_turn(payload, auth.user, chat, store, prepared, enrollment_url=enrollment_url)
     except InteractError as exc:
         raise HTTPException(exc.status, str(exc), headers=_INTERACT_HEADERS) from exc

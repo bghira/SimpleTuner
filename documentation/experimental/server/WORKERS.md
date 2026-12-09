@@ -69,6 +69,14 @@ Response includes the token (shown only once):
 }
 ```
 
+### Enrollment from agent chat { #chat-enrollment }
+
+Install a version with file enrollment on both hosts. Transfer the ticket as a private file (mode `0600`) into a writable directory on the worker. Use the dashboard’s reachable HTTPS address or an SSH tunnel to a loopback HTTP address. After registration, keep the file on the worker and restart with the same command. If an unused ticket expires, request a new one in chat.
+
+```bash
+simpletuner worker --orchestrator-url https://panel.example.com --worker-token-file ./worker.credential
+```
+
 ### 3. Start the Worker
 
 On the GPU machine:

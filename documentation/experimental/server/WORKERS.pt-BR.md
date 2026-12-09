@@ -69,6 +69,14 @@ A resposta inclui o token (exibido apenas uma vez):
 }
 ```
 
+### Registro pelo chat do agente { #chat-enrollment }
+
+Instale uma versão com registro por arquivo nos dois hosts. Transfira o ticket como arquivo privado (modo `0600`) para um diretório gravável no worker. Use um endereço HTTPS acessível do painel ou um túnel SSH para um endereço HTTP de loopback. Após o registro, mantenha o arquivo no worker e reinicie com o mesmo comando. Se o ticket expirar antes do uso, peça outro no chat.
+
+```bash
+simpletuner worker --orchestrator-url https://panel.example.com --worker-token-file ./worker.credential
+```
+
 ### 3. Inicie o worker
 
 Na maquina com GPU:

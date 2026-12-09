@@ -36,6 +36,7 @@ import httpx
 from simpletuner import __version__
 from simpletuner.code_version import get_code_version
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
+from simpletuner.worker_enrollment import WorkerEnrollmentError, worker_token_from_file
 from simpletuner.worker_protocol import (
     GPU_CIRCUIT_BREAKER_ENABLED_ENV,
     GPU_SLOWDOWN_POLLS_ENV,
@@ -56,29 +57,29 @@ class WorkerConfig:
     worker_token: str
     name: str
     persistent: bool = False
+    worker_token_file: Path | None = None
 
     @classmethod
     def from_env(cls) -> "WorkerConfig":
-        url = os.environ.get("SIMPLETUNER_ORCHESTRATOR_URL")
-        token = os.environ.get("SIMPLETUNER_WORKER_TOKEN")
-
-        if not url or not token:
-            raise ValueError("SIMPLETUNER_ORCHESTRATOR_URL and SIMPLETUNER_WORKER_TOKEN environment variables are required")
-
-        return cls(
-            orchestrator_url=url.rstrip("/"),
-            worker_token=token,
-            name=os.environ.get("SIMPLETUNER_WORKER_NAME", socket.gethostname()),
-            persistent=os.environ.get("SIMPLETUNER_WORKER_PERSISTENT", "").lower() == "true",
-        )
+        return cls.from_args(argparse.Namespace())
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "WorkerConfig":
+        url = getattr(args, "orchestrator_url", None) or os.environ.get("SIMPLETUNER_ORCHESTRATOR_URL")
+        token = getattr(args, "worker_token", None)
+        path = getattr(args, "worker_token_file", None)
+        if not token and not path:
+            token = os.environ.get("SIMPLETUNER_WORKER_TOKEN")
+            path = os.environ.get("SIMPLETUNER_WORKER_TOKEN_FILE")
+        if not url or not (token or path) or (token and path):
+            raise ValueError("Set the orchestrator URL and exactly one worker token or worker token file")
         return cls(
-            orchestrator_url=args.orchestrator_url.rstrip("/"),
-            worker_token=args.worker_token,
-            name=args.name or socket.gethostname(),
-            persistent=args.persistent,
+            orchestrator_url=url.rstrip("/"),
+            worker_token=token or "",
+            worker_token_file=Path(path).expanduser() if path else None,
+            name=getattr(args, "name", None) or os.environ.get("SIMPLETUNER_WORKER_NAME") or socket.gethostname(),
+            persistent=getattr(args, "persistent", False)
+            or os.environ.get("SIMPLETUNER_WORKER_PERSISTENT", "").lower() == "true",
         )
 
 
@@ -209,6 +210,8 @@ class WorkerAgent:
             try:
                 await self._register()
                 await self._run_event_loop()
+            except WorkerEnrollmentError:
+                raise
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 401:
                     logger.error("Invalid worker token, exiting")
@@ -242,6 +245,10 @@ class WorkerAgent:
         logger.info(f"Detected GPU: {gpu_info}")
 
         async with httpx.AsyncClient() as client:
+            if self.config.worker_token_file:
+                self.config.worker_token = await worker_token_from_file(
+                    self.config.worker_token_file, self.config.orchestrator_url, client
+                )
             response = await client.post(
                 f"{self.config.orchestrator_url}/api/workers/register",
                 headers={"X-Worker-Token": self.config.worker_token},
@@ -1098,6 +1105,7 @@ def main():
         "--orchestrator-url",
         help="URL of the orchestrator panel",
     )
+    parser.add_argument("--worker-token-file", help="Private enrollment file or saved worker credential")
     parser.add_argument(
         "--worker-token",
         help="Worker authentication token",
@@ -1127,10 +1135,7 @@ def main():
     )
 
     # Get config from args or environment
-    if args.orchestrator_url and args.worker_token:
-        config = WorkerConfig.from_args(args)
-    else:
-        config = WorkerConfig.from_env()
+    config = WorkerConfig.from_args(args)
 
     agent = WorkerAgent(config)
     asyncio.run(agent.run())

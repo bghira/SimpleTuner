@@ -2,6 +2,8 @@
 
 O SimpleTuner Agents executa um assistente de programação no servidor do SimpleTuner. Use **Interact** para fazer perguntas, preparar configurações ou investigar um problema no chat. Use **Runs** para aplicar um modelo de prompt a um job de treinamento manualmente ou em resposta a um evento. O ID da conversa é diferente do ID de uma execução autônoma.
 
+Em **Agents → Interact**, peça para provisionar e registrar um worker de GPU. Indique o script de provisionamento em um diretório de instruções configurado. O chat precisa de permissão para administrar workers. O agente transfere ao host um arquivo de registro válido por dez minutos. O worker o troca diretamente por sua credencial e o chat informa a conexão e as GPUs detectadas. [Registro pelo chat do agente](../experimental/server/WORKERS.pt-BR.md#chat-enrollment).
+
 ## Configurar a CLI { #setup }
 
 Inicie `simpletuner server` se ainda não estiver em execução. Instale a CLI de programação no servidor e faça login com a conta que executa o SimpleTuner. Por exemplo, com o Codex instalado e autenticado:

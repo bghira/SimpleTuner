@@ -2199,3 +2199,7 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 監視下の GPU ワーカーを更新するには、`--branch` で origin のブランチを選び、`--expected-revision` に完全な Git SHA を指定します。ジョブの再実行では `--require-revision` で同じ SHA を要求できます。同じ `--idempotency-key` を使うと再実行のジョブ ID を再取得できます。スクリプトでは `--format json` を指定します。
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+`simpletuner worker` の `--worker-token-file PATH`（または `SIMPLETUNER_WORKER_TOKEN_FILE`）で、書き込み可能な非公開の認証ファイルを指定します。初回にワーカーがチケットを交換し、ファイルを置き換えます。[ワーカー登録](experimental/server/WORKERS.ja.md#chat-enrollment)を参照してください。

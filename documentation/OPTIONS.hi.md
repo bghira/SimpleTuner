@@ -2196,3 +2196,7 @@ Assistant LoRA और AnyFlow, teacher, training और validation variants क�
 पर्यवेक्षित GPU वर्कर को अपडेट करते समय `--branch` से origin की शाखा चुनें और `--expected-revision` से पूरा Git SHA तय करें। जॉब दोबारा चलाते समय `--require-revision` से वही SHA माँगें। उसी प्रयास का जॉब ID पाने के लिए वही `--idempotency-key` दोबारा दें। स्क्रिप्ट में `--format json` का उपयोग करें।
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+`simpletuner worker` में `--worker-token-file PATH` (या `SIMPLETUNER_WORKER_TOKEN_FILE`) लिखने योग्य निजी क्रेडेंशियल फ़ाइल चुनता है। पहली बार वर्कर टिकट का आदान-प्रदान करके फ़ाइल बदलता है। [वर्कर पंजीकरण](experimental/server/WORKERS.hi.md#chat-enrollment) देखें।

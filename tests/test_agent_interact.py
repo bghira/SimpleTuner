@@ -61,6 +61,51 @@ class AgentInteractTest(unittest.TestCase):
             AgentConfig(enabled=True, backend="custom", binary=sys.executable, arguments=f'"{cli}" "{{template}}"')
         )
 
+    def test_enrollment_handoff_is_private_and_scoped_to_worker_admin(self):
+        from types import SimpleNamespace
+
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+
+        WorkerRepository.reset_instance()
+        self.addCleanup(WorkerRepository.reset_instance)
+        audit = self.enterContext(
+            patch("simpletuner.simpletuner_sdk.server.services.cloud.audit.audit_log", new_callable=AsyncMock)
+        )
+        repo = WorkerRepository(self.root / "workers.db")
+        self.enterContext(
+            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo)
+        )
+        self.configure(
+            r"""import json, pathlib, sys
+context = json.loads(sys.argv[1].split("\n\n",1)[1])["environment_context"] or {}
+grant = context.get("worker_enrollment")
+if grant:
+    path = pathlib.Path(grant["private_file"])
+    assert path.stat().st_mode & 0o777 == 0o600
+    # Deliberately echo the ticket to exercise transcript redaction.
+    print(json.dumps({"reply":path.read_text(), "action":None}))
+else:
+    print(json.dumps({"reply":"Preparing", "action":{"type":"enroll_worker","name":"studio"}}))
+"""
+        )
+        payload = {"message": "Deploy and enroll one worker using the configured wrapper"}
+        self.auth.side_effect = lambda _: AuthContext(
+            user=self.user, api_key=SimpleNamespace(scoped_permissions=["admin.config"])
+        )
+        self.assertEqual(self.client.post(self.url, json=payload).status_code, 403)
+        with repo.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM worker_enrollments").fetchone()[0], 0)
+        self.auth.side_effect = lambda _: AuthContext(user=self.user, session_id="fixture")
+        response = self.client.post(self.url, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        audit.assert_awaited_once()
+        self.assertIn("awaiting registration", result["reply"])
+        self.assertIn("[redacted]", result["reply"])
+        self.assertNotIn("st_enroll_", json.dumps(self.chats.history(result["session_id"], self.user.id)))
+        with repo.transaction() as db:
+            self.assertEqual(db.execute("SELECT user_id FROM worker_enrollments").fetchone()[0], self.user.id)
+
     def configure_chat_wait(self):
         self.enterContext(
             patch(
