@@ -231,6 +231,18 @@
         "name": "Kandinsky5-Video",
         "prediction_type": "flow_matching"
     },
+    "kandinsky6_video": {
+        "class_name": "Kandinsky6Video",
+        "flavour_choices": [
+            "pro-distill-5s-int8-convrot",
+            "pro-5s-int8-convrot",
+            "pro-5s",
+            "pro-distill-5s"
+        ],
+        "module_path": "simpletuner.helpers.models.kandinsky6_video.model",
+        "name": "Kandinsky 6 Video",
+        "prediction_type": "flow_matching"
+    },
     "kolors": {
         "class_name": "Kolors",
         "flavour_choices": [

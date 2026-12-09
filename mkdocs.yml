@@ -298,6 +298,7 @@ nav:
       - MiniMax H3: quickstart/MINIMAX_H3.md
       - Sana Video: quickstart/SANAVIDEO.md
       - Kandinsky 5 Video: quickstart/KANDINSKY5_VIDEO.md
+      - Kandinsky 6 Video: quickstart/KANDINSKY6_VIDEO.md
       - LongCat Video: quickstart/LONGCAT_VIDEO.md
       - LongCat Video Edit: quickstart/LONGCAT_VIDEO_EDIT.md
     - Audio Models:

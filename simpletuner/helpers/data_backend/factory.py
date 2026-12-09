@@ -1710,7 +1710,7 @@ class FactoryRegistry:
         matching conditioning-image-embed backends when none were supplied explicitly.
         """
         model_family = str(getattr(self.args, "model_family", "") or "")
-        if model_family.lower() not in ["wan", "kandinsky5-video", "kandinsky5_video", "hunyuanvideo"]:
+        if model_family.lower() not in ["wan", "kandinsky5-video", "kandinsky5_video", "kandinsky6_video", "hunyuanvideo"]:
             return data_backend_config
 
         auto_embed_configs: List[Dict[str, Any]] = []
@@ -1764,6 +1764,9 @@ class FactoryRegistry:
                 backend["conditioning"] = conditioning_entries
             else:
                 backend["conditioning"] = [new_conditioning_entry]
+
+            if model_family.lower() == "kandinsky6_video":
+                continue  # Kandinsky 6 conditions on VAE latents and has no vision-embedding cache.
 
             target_conditioning_id = f"{source_id}_conditioning_i2v_first_frame"
             embed_backend_id_base = f"{target_conditioning_id}_embeds"
@@ -1880,10 +1883,11 @@ class FactoryRegistry:
                 "source_dataset_id": source_id,
                 "cache_dir_vae": audio_vae_cache,
                 "probability": 0.0,
+                "disable_validation": True,
                 "audio": {
                     "source_from_video": True,
                     "allow_zero_audio": audio_config.get("allow_zero_audio", False),
-                    "sample_rate": audio_config.get("sample_rate", 16000),
+                    "sample_rate": audio_config.get("sample_rate", getattr(self.model, "DEFAULT_AUDIO_SAMPLE_RATE", 16000)),
                     "channels": channels,
                     "bucket_strategy": "duration",
                     "duration_interval": audio_config.get("duration_interval", 3.0),

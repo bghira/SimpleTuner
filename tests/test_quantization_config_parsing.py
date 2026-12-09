@@ -246,7 +246,7 @@ class TestQuantizationConfigParsing(unittest.TestCase):
         warning.assert_not_called()
 
     def test_convrot_loader_configures_sdnq_and_installs_scaled_mm_allocator(self):
-        from simpletuner.helpers.models.z_image import quantized_loading
+        from simpletuner.helpers.models import convrot
 
         class Dummy:
             from_float = staticmethod(lambda weight: weight)
@@ -290,7 +290,7 @@ class TestQuantizationConfigParsing(unittest.TestCase):
             patch("simpletuner.helpers.training.sdnq_compile.configure_sdnq_compile_mode") as configure,
             patch("simpletuner.helpers.training.sdnq_workarounds._install_triton_allocator") as install,
         ):
-            quantized_loading._load_sdnq_training_symbols()
+            convrot._load_sdnq_training_symbols()
             install.assert_called_once_with()
             self.assertEqual(scaled_mm_module.sdnq_scaled_mm._backend_fns[None](17), 17)
             self.assertEqual(install.call_count, 2)

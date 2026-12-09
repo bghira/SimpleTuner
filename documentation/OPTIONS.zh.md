@@ -434,7 +434,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
   - `torch-ffn`：在有清晰 FFN 边界的模型上，只 checkpoint feed-forward 部分。
   - `unsloth`：checkpoint 整个受支持 block，并把保存的 tensor 卸载到 CPU。
   - `unsloth-ffn`：只 checkpoint feed-forward 部分，并把保存的 tensor 卸载到 CPU。
-- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、LTXVideo2、MageFlow、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
+- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
 
 ### `--gradient_checkpointing_offload_attention`
 

@@ -434,7 +434,7 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
   - `torch-ffn`: 明確な FFN 境界があるモデルで feed-forward 側だけを checkpoint します。
   - `unsloth`: 対応 block 全体を checkpoint し、保存 tensor を CPU に offload します。
   - `unsloth-ffn`: feed-forward 側だけを checkpoint し、保存 tensor を CPU に offload します。
-- **注記**: `--gradient_checkpointing` が有効な場合のみ機能します。`unsloth` 系は CUDA が必要です。FFN-only 系は現在 Chroma、Flux、Krea 2、LTXVideo2、MageFlow、Wan、Z-Image に対応し、対応していない scope では明示的に失敗します。実測 tradeoff は [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) を参照してください。
+- **注記**: `--gradient_checkpointing` が有効な場合のみ機能します。`unsloth` 系は CUDA が必要です。FFN-only 系は現在 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Wan、Z-Image に対応し、対応していない scope では明示的に失敗します。実測 tradeoff は [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) を参照してください。
 
 ### `--gradient_checkpointing_offload_attention`
 

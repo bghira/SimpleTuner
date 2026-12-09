@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Optional, Tuple
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from peft.utils.other import ModulesToSaveWrapper
 
 from simpletuner.helpers.utils.torch_hub import load_torch_hub_model
 
@@ -13,6 +14,15 @@ if TYPE_CHECKING:
     from simpletuner.helpers.models.common import ModelFoundation
 
 logger = logging.getLogger(__name__)
+
+
+def _projector_dtype(projector: nn.Module) -> torch.dtype:
+    if isinstance(projector, ModulesToSaveWrapper):
+        active = projector.active_adapters
+        if not projector.disable_adapters and active and all(name in projector.modules_to_save for name in active):
+            return next(projector.modules_to_save[active[0]].parameters()).dtype
+        projector = projector.original_module
+    return next(projector.parameters()).dtype
 
 
 def spatial_zscore(features: torch.Tensor, alpha: float = 1.0, eps: float = 1e-6) -> torch.Tensor:
@@ -633,7 +643,7 @@ class CrepaRegularizer:
             raise ValueError(f"CREPA expected hidden states with 3 or 4 dims, got {hidden_states.shape}")
 
         b, t, p, d = hidden_states.shape
-        projector_dtype = next(self.projector.parameters()).dtype
+        projector_dtype = _projector_dtype(self.projector)
         flattened = hidden_states.to(dtype=projector_dtype).reshape(b * t * p, d)
         projected = self.projector(flattened)
         projected = projected.view(b, t, p, -1)
@@ -643,7 +653,7 @@ class CrepaRegularizer:
         self, hidden_states: torch.Tensor, latents: torch.Tensor
     ) -> Tuple[torch.Tensor, tuple[int, int]]:
         hidden_states, spatial_shape = self._reshape_irepa_hidden_states(hidden_states, latents)
-        projector_dtype = next(self.projector.parameters()).dtype
+        projector_dtype = _projector_dtype(self.projector)
         projected = self.projector(hidden_states.to(dtype=projector_dtype), spatial_shape=spatial_shape)
         return projected, spatial_shape
 
@@ -1214,7 +1224,7 @@ class UrepaRegularizer:
             raise ValueError(f"U-REPA expected 4D hidden states (B, C, H, W), got {hidden_states.shape}")
 
         b, c, h, w = hidden_states.shape
-        projector_dtype = next(self.projector.parameters()).dtype
+        projector_dtype = _projector_dtype(self.projector)
         hidden_states = hidden_states.to(dtype=projector_dtype)
         if self.irepa_enabled:
             sequence = hidden_states.permute(0, 2, 3, 1).reshape(b, 1, h * w, c)

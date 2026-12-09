@@ -4395,12 +4395,15 @@ class Trainer:
             self.config.ema_device = "accelerator"
 
         should_log = self.accelerator.is_main_process
-        # TwinFlow requires EMA on all ranks for teacher passes; create EMA everywhere when enabled.
-        twinflow_requires_full_rank = bool(getattr(self.config, "twinflow_enabled", False))
+        # Teacher forwards need EMA on every training rank, even if only rank zero validates.
+        crepa = getattr(self.model, "crepa_regularizer", None)
+        needs_ema_teacher = (
+            bool(getattr(self.config, "twinflow_enabled", False)) or getattr(crepa, "use_self_flow_features", False) is True
+        )
         distributed_ema_validation = self.config.ema_validation in ("comparison", "ema_only") and (
             Validation.uses_distributed_validation(self.config, self.accelerator)
         )
-        instantiate_on_rank = should_log or is_fsdp2_run or twinflow_requires_full_rank or distributed_ema_validation
+        instantiate_on_rank = should_log or is_fsdp2_run or needs_ema_teacher or distributed_ema_validation
         if should_log:
             logger.info("Using EMA. Creating EMAModel.")
 
@@ -7256,6 +7259,8 @@ class Trainer:
                                 for layer_id, module in tuner_layers:
                                     saved = {}
                                     for key, val in module.scaling.items():
+                                        if key == self.model.assistant_adapter_name:
+                                            continue
                                         saved[key] = val
                                         module.scaling[key] = val * strength
                                     slider_original_scaling[layer_id] = (module, saved)

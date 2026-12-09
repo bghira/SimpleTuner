@@ -440,7 +440,7 @@ Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses it
   - `torch-ffn`: checkpoint only the feed-forward side on models that expose a clean FFN boundary.
   - `unsloth`: checkpoint the whole supported block and offload saved tensors to CPU.
   - `unsloth-ffn`: checkpoint only the feed-forward side and offload its saved tensors to CPU.
-- **Note**: Only effective when `--gradient_checkpointing` is enabled. The `unsloth` variants require CUDA. FFN-only variants currently support Chroma, Flux, Krea 2, LTXVideo2, MageFlow, Wan, and Z-Image, and fail loudly when the model does not expose that scope. See [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) for measured tradeoffs.
+- **Note**: Only effective when `--gradient_checkpointing` is enabled. The `unsloth` variants require CUDA. FFN-only variants currently support Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Wan, and Z-Image, and fail loudly when the model does not expose that scope. See [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) for measured tradeoffs.
 
 ### `--gradient_checkpointing_offload_attention`
 

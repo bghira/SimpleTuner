@@ -582,7 +582,10 @@ class VAECache(WebhookMixin):
             logger.warning("Could not write NSFW classifier report to %s: %s", report_filename, exc)
 
     def _cache_vae_dtype(self) -> torch.dtype:
-        if self.dataset_type_enum is DatasetType.AUDIO and StateTracker.get_model_family() == "ltxvideo2":
+        if self.dataset_type_enum is DatasetType.AUDIO and StateTracker.get_model_family() in {
+            "ltxvideo2",
+            "kandinsky6_video",
+        }:
             return torch.float32
         return StateTracker.get_vae_dtype()
 
@@ -1017,6 +1020,7 @@ class VAECache(WebhookMixin):
             "sanavideo",
             "kandinsky5-video",
             "kandinsky5_video",
+            "kandinsky6_video",
             "hunyuanvideo",
             "longcat_video",
             "minimaxh3",

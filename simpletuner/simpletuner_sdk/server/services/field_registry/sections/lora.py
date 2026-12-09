@@ -299,8 +299,22 @@ def register_lora_fields(registry: "FieldRegistry") -> None:
 
     assistant_dependencies = [
         FieldDependency(field="model_type", value="lora"),
-        FieldDependency(field="model_family", operator="in", values=["flux", "flux3_image", "z_image", "ernie"]),
-        FieldDependency(field="model_flavour", operator="in", values=["schnell", "klein", "turbo"]),
+        FieldDependency(
+            field="model_family", operator="in", values=["flux", "flux3_image", "z_image", "ernie", "kandinsky6_video"]
+        ),
+        FieldDependency(
+            field="model_flavour",
+            operator="in",
+            values=[
+                "schnell",
+                "klein",
+                "turbo",
+                "pro-5s",
+                "pro-5s-int8-convrot",
+                "pro-distill-5s",
+                "pro-distill-5s-int8-convrot",
+            ],
+        ),
     ]
 
     registry._add_field(
@@ -314,7 +328,7 @@ def register_lora_fields(registry: "FieldRegistry") -> None:
             subsection="advanced",
             default_value=None,
             dependencies=assistant_dependencies,
-            help_text="Frozen assistant LoRA applied during training (Flux schnell / FLUX.3 Klein / Z-Image turbo / ERNIE turbo).",
+            help_text="Frozen assistant LoRA applied during training. Kandinsky 6 requires an explicit adapter path.",
             tooltip="Provide a safetensors path or Hub repo, or leave empty to use the model's default. Use Disable Assistant LoRA to opt out.",
             importance=ImportanceLevel.ADVANCED,
             order=8.5,

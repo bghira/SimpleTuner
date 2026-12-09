@@ -31,6 +31,7 @@ In the WebUI environment creator and setup wizard, select the model family first
 | InfiniteTalk | 14B | [INFINITETALK.md](quickstart/INFINITETALK.md) |
 | Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.md](quickstart/KANDINSKY5_IMAGE.md) |
 | Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.md](quickstart/KANDINSKY5_VIDEO.md) |
+| Kandinsky 6.0 Video Pro | 29B | [Kandinsky 6 Video](quickstart/KANDINSKY6_VIDEO.md) |
 | Kwai Kolors | 2.7B | [KOLORS.md](quickstart/KOLORS.md) |
 | Krea2 | Not specified | [KREA2.md](quickstart/KREA2.md) |
 | LongCat Image | 6B | [LONGCAT_IMAGE.md](quickstart/LONGCAT_IMAGE.md)<br>[LONGCAT_EDIT.md](quickstart/LONGCAT_EDIT.md) |
@@ -60,7 +61,7 @@ In the WebUI environment creator and setup wizard, select the model family first
 
 The complete compatibility matrix is split by feature area so each table stays readable.
 
-<details>
+<details markdown="1">
 <summary>Training support</summary>
 
 | Model | PEFT LoRA | LyCORIS | Full-Rank | ControlNet | Ref Inputs |
@@ -84,6 +85,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | InfiniteTalk | ✓ | ✓ | ✓* | ✗ | audio + I2V req |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓* | ✗ | ✓ I2I |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
+| Kandinsky 6.0 Video Pro | ✓ | ✗ | ✓ (dense only) | ✗ | ✓ I2V (first / first and last frames) |
 | Kwai Kolors | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
 | LongCat Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
@@ -111,7 +113,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Precision level support</summary>
 
 | Model | Quantization | Mixed Precision |
@@ -135,6 +137,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | InfiniteTalk | int8 optional | bf16 |
 | Kandinsky 5.0 Image | int8 optional | bf16 |
 | Kandinsky 5.0 Video | int8 optional | bf16 |
+| Kandinsky 6.0 Video Pro | built-in INT8 ConvRot or dense weights | bf16 |
 | Kwai Kolors | not recommended | bf16 |
 | Krea2 | int8 optional | bf16 |
 | LongCat Image | int8/fp8 optional | bf16 |
@@ -162,7 +165,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Checkpointing granularity</summary>
 
 | Model | Gradient Checkpoint | Interval | Segment Stride | Attention Offload |
@@ -186,6 +189,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 | InfiniteTalk | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | ✓ | ✓ | ✓ | ✓ CUDA |
 | Kwai Kolors | ✓ | ✗ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | ✓ | ✓ | ✓ | ✓ |
@@ -213,7 +217,7 @@ The complete compatibility matrix is split by feature area so each table stays r
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Flow, distillation, and alignment</summary>
 
 MixFlow post-training is available for every `flow matching` row below. See the [MixFlow guide](experimental/MIXFLOW.md).
@@ -239,6 +243,7 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | InfiniteTalk | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | flow matching | ✓ | ✓ (non-distilled Pro only) | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | Kwai Kolors | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Krea2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -266,7 +271,7 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Text encoders and VAE types</summary>
 
 | Model | Text Encoders | Text Encoder Params | VAE |
@@ -290,6 +295,7 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 | InfiniteTalk | UMT5 + Wav2Vec2 | not specified + 95M | Wan VAE |
 | Kandinsky 5.0 Image | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Flux VAE (AutoencoderKL) |
 | Kandinsky 5.0 Video | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE |
+| Kandinsky 6.0 Video Pro | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE + MMAudio VAE |
 | Kwai Kolors | ChatGLM-6B | 6B | AutoencoderKL |
 | Krea2 | Qwen3VL | not specified | Qwen Image VAE |
 | LongCat Image | Qwen2.5-VL | 7B | AutoencoderKL |
@@ -317,9 +323,12 @@ MixFlow post-training is available for every `flow matching` row below. See the 
 
 </details>
 
+Kandinsky 6 Video uses PiFlow for Pro Distill, and supports real CFG, AnyFlow and TwinFlow on non-distilled Pro. INT8 ConvRot flavours support PEFT LoRA only.
+
 An em dash (—) marks an unverified entry.
 
-*✓ = supported, ✓* = supported but usually requires DeepSpeed/FSDP2 for full-rank training, ✗ = not supported. Ref Inputs marks existing reference/edit/I2V conditioning paths; `opt` means optional and `req` means the edit/I2V flavour requires it.*
+*`✓` = supported, `✓*` = supported but usually requires DeepSpeed/FSDP2 for full-rank training, `✗` = not supported. Ref Inputs marks existing reference/edit/I2V conditioning paths; `opt` means optional and `req` means the edit/I2V flavour requires it.*
+
 *TwinFlow support is native when `twinflow_enabled=true`; diffusion models still require `diff2flow_enabled=true` plus `twinflow_allow_diff2flow=true`. Self-Flow refers to CREPA self-flow support. Internal Guidance covers diffusion transformers with an auxiliary denoising head. LayerSync marks backbones that expose hidden states for alignment. NextLat uses captured hidden states for the auxiliary next-latent objective. XM marks Explorative Modeling support: noise-candidate selection for diffusion models and route selection for autoregressive token models.*
 
 ### Fast paths: Z-Image Turbo & Flux Schnell

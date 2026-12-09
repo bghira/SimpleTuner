@@ -433,7 +433,7 @@ Define a probabilidade de sortear um passo de tempo com CosMap para cada exemplo
   - `torch-ffn`: checkpoint só do lado feed-forward em modelos com fronteira FFN limpa.
   - `unsloth`: checkpoint do bloco completo compatível e offload dos tensores salvos para CPU.
   - `unsloth-ffn`: checkpoint só do lado feed-forward e offload dos tensores salvos para CPU.
-- **Nota**: So funciona quando `--gradient_checkpointing` esta habilitado. As variantes `unsloth` requerem CUDA. As variantes FFN-only atualmente suportam Chroma, Flux, Krea 2, LTXVideo2, MageFlow, Wan e Z-Image, e falham explicitamente quando o modelo nao expoe esse escopo. Veja [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
+- **Nota**: So funciona quando `--gradient_checkpointing` esta habilitado. As variantes `unsloth` requerem CUDA. As variantes FFN-only atualmente suportam Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Wan e Z-Image, e falham explicitamente quando o modelo nao expoe esse escopo. Veja [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
 
 ### `--gradient_checkpointing_offload_attention`
 
