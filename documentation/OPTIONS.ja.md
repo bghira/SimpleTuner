@@ -71,6 +71,8 @@ simpletuner configure config/foo/config.json
 
 参照画像付きで学習するには `model_flavour: "sft-edit"` または `"base-edit"` を選びます。対応するSFTまたはBaseチェックポイントから開始し、アダプターで参照画像による条件付けを学習します。`simpletuner/examples/moss_image/sft-edit/default/peft-lora` または `moss_image/base-edit/default/peft-lora` を使用してください。いずれもバッチあたりターゲット1枚、512相当の学習、REPA、データセットによる検証を設定しています。
 
+`ideogram` の既定のバリアントは `4.6`（BF16）です。小さい 4.6 チェックポイントを使うには `4.6-fp8` または `4.6-nf4` を選びます。すべて参照画像を任意で指定でき、`lora_format=comfyui` に対応します。標準 LoRA 学習では凍結したアシスタントを既定で読み込みます。`disable_assistant_lora=true` で無効にできます。`fp8` または `nf4` を明示すると引き続き 4.0 が選択されます。 [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.ja.md).
+
 ### `--hdit_coarse_loops`
 
 `hdit_coarse_loops: 2` を指定すると、各ノイズ除去ステップで重みを共有した低解像度ステージを2回実行します。新規モデルの既定値は1回です。省略するとチェックポイントの設定を使います。複数回の場合、ボトルネックの画像トークンに排他的自己注意を適用します。学習時は中間の RGB 予測に対するフロー損失の平均を最終損失に加えます。サンプリング時は最後の出力だけをデコードします。パイプラインに `coarse_loops=1` を渡すと最初のパスでの予測を評価できます。
@@ -244,7 +246,7 @@ HDiT+ の既定のロジット正規分布で学習するとき、各サンプ�
 
 - **内容**: text embed cache に text encoder の完全な raw 出力を保存します。
 - **既定値**: `False`
-- **理由**: 既定ではモデル固有の compact cache layout を使えます。たとえば Ideogram 4 は、cache file に書き込む前に 13 層の Qwen hidden-state stack を transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で投影します。これらの layer は LoRA と full transformer training の両方で凍結されます。
+- **理由**: 既定ではモデル固有の compact cache layout を使えます。たとえば Ideogram 4.0 は、cache file に書き込む前に 13 層の Qwen hidden-state stack を transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で投影します。これらの layer は LoRA と full transformer training の両方で凍結されます。
 - **使用タイミング**: cache 互換性のデバッグ、raw で未投影の text encoder features が必要な場合、または text projection が固定済み pretrained component ではない Ideogram 風 architecture を scratch training に適用する場合に有効化します。
 
 ### `--text_cache_ondemand`

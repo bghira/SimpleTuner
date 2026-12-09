@@ -12,7 +12,7 @@ from safetensors.torch import load_file, save_file
 
 from simpletuner.helpers.models.ideogram.constants import LLM_TOKEN_INDICATOR, OUTPUT_IMAGE_INDICATOR
 from simpletuner.helpers.models.ideogram.model import Ideogram4
-from simpletuner.helpers.models.ideogram.pipeline import Ideogram4Pipeline
+from simpletuner.helpers.models.ideogram.pipeline import Ideogram4Pipeline, Ideogram4PipelineConfig
 from simpletuner.helpers.models.ideogram.prompting import Ideogram4JSONSchemaConverter
 from simpletuner.helpers.models.ideogram.scheduler import get_schedule_for_resolution
 from simpletuner.helpers.models.ideogram.text_projection import Ideogram4TextProjection, Ideogram4TextProjectionConfig
@@ -134,6 +134,7 @@ class Ideogram4PromptingTests(unittest.TestCase):
     def test_text_embed_cache_projection_uses_projection_component(self):
         model = Ideogram4.__new__(Ideogram4)
         model.config = types.SimpleNamespace(
+            model_flavour="fp8",
             text_embed_full_cache=False,
             model_type="lora",
             lora_type="standard",
@@ -161,6 +162,7 @@ class Ideogram4PromptingTests(unittest.TestCase):
     def test_text_embed_cache_projection_applies_to_full_training(self):
         model = Ideogram4.__new__(Ideogram4)
         model.config = types.SimpleNamespace(
+            model_flavour="fp8",
             text_embed_full_cache=False,
             model_type="full",
             train_text_encoder=False,
@@ -204,6 +206,7 @@ class Ideogram4PromptingTests(unittest.TestCase):
     def test_text_embed_full_cache_skips_ideogram_projection(self):
         model = Ideogram4.__new__(Ideogram4)
         model.config = types.SimpleNamespace(
+            model_flavour="fp8",
             text_embed_full_cache=True,
             model_type="lora",
             lora_type="standard",
@@ -289,7 +292,7 @@ class Ideogram4PromptingTests(unittest.TestCase):
         pipe.unconditional_transformer = None
         pipe.device = torch.device("cpu")
         pipe.dtype = torch.float32
-        pipe.config = types.SimpleNamespace(patch_size=2, ae_scale_factor=8, max_text_tokens=2048)
+        pipe.config = Ideogram4PipelineConfig(weights_repo=Ideogram4.HUGGINGFACE_PATHS["fp8"])
         pipe._verify_prompts = lambda *args, **kwargs: None
         pipe._decode = lambda z, **kwargs: [z]
 
@@ -377,6 +380,7 @@ class Ideogram4PromptingTests(unittest.TestCase):
 
     def test_vae_latent_norm_matches_flux2_batch_norm_layout(self):
         model = Ideogram4.__new__(Ideogram4)
+        model.config = types.SimpleNamespace(model_flavour="fp8")
         latents = torch.arange(1 * 32 * 4 * 4, dtype=torch.float32).view(1, 32, 4, 4) / 100.0
         bn = nn.BatchNorm2d(128, eps=1e-4, affine=False, track_running_stats=True)
         bn.running_mean.copy_(torch.linspace(-1.0, 1.0, 128))
@@ -475,6 +479,7 @@ class Ideogram4PromptingTests(unittest.TestCase):
         model = Ideogram4.__new__(Ideogram4)
         model.accelerator = types.SimpleNamespace(device=torch.device("cpu"))
         model.config = types.SimpleNamespace(
+            model_flavour="fp8",
             ideogram_auto_json=True,
             ideogram_prompt_upsample=True,
             resolution="768x1024",

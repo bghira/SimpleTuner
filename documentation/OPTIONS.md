@@ -71,6 +71,8 @@ For `moss_image`, the default `sft` flavour loads `OpenMOSS-Team/MOSS-Image-SFT`
 
 Choose `model_flavour: "sft-edit"` or `"base-edit"` to train with reference images. These flavours start from the corresponding SFT or Base checkpoint and learn reference conditioning through your adapter. Start with `simpletuner/examples/moss_image/sft-edit/default/peft-lora` or `moss_image/base-edit/default/peft-lora`; each uses one target per batch, 512-scale training, REPA, and dataset validation.
 
+For `ideogram`, the default flavour is `4.6` (BF16). Use `4.6-fp8` or `4.6-nf4` to load a smaller 4.6 checkpoint. All three support optional reference images and `lora_format=comfyui`. Standard LoRA training loads a frozen assistant by default. Set `disable_assistant_lora=true` to opt out. The explicit flavours `fp8` and `nf4` still select 4.0. [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.md).
+
 ### `--hdit_coarse_loops`
 
 Set `hdit_coarse_loops: 2` to run the entire coarse stage twice per denoising step with shared weights. A new model defaults to one pass. Omitting the option retains the checkpoint setting. Multiple passes enable exclusive image self-attention in the bottleneck. Training adds the mean flow loss of the intermediate RGB predictions to the final loss. Sampling decodes only the last pass. Pass `coarse_loops=1` to the pipeline to evaluate an early exit from a loop-trained checkpoint.
@@ -244,7 +246,7 @@ Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses it
 
 - **What**: Stores the full raw text encoder output in the text embed cache.
 - **Default**: `False`
-- **Why**: The default allows model-specific compact cache layouts. For example, Ideogram 4 projects its 13-layer Qwen hidden-state stack through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers before writing cache files; those layers stay frozen for both LoRA and full transformer training.
+- **Why**: The default allows model-specific compact cache layouts. For example, Ideogram 4.0 projects its 13-layer Qwen hidden-state stack through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers before writing cache files; those layers stay frozen for both LoRA and full transformer training.
 - **When to use**: Enable this for cache compatibility debugging, when you intentionally need raw unprojected text encoder features, or when adapting an Ideogram-style architecture for scratch training where the text projection is not a fixed pretrained component.
 
 ### `--text_cache_ondemand`

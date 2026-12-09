@@ -8,9 +8,18 @@ import torch
 import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
 
+from simpletuner.helpers.assistant_lora import load_assistant_adapter
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.ideogram.autoencoder import AutoEncoder
-from simpletuner.helpers.models.ideogram.constants import IMAGE_POSITION_OFFSET, LLM_TOKEN_INDICATOR, OUTPUT_IMAGE_INDICATOR
+from simpletuner.helpers.models.ideogram.constants import (
+    DEFAULT_IDEOGRAM_FLAVOUR,
+    IDEOGRAM_46_REPOS,
+    IDEOGRAM_REPOS,
+    IMAGE_POSITION_OFFSET,
+    LLM_TOKEN_INDICATOR,
+    OUTPUT_IMAGE_INDICATOR,
+    SEQUENCE_PADDING_INDICATOR,
+)
 from simpletuner.helpers.models.ideogram.pipeline import (
     Ideogram4Config,
     Ideogram4Pipeline,
@@ -19,16 +28,35 @@ from simpletuner.helpers.models.ideogram.pipeline import (
     _load_autoencoder,
     _load_indexed_or_single_state_dict,
     _load_qwen3_vl,
+    _tokenize_prompt,
 )
 from simpletuner.helpers.models.ideogram.prompt_enhancer import Ideogram4PromptEnhancerHead, IdeogramPromptUpsampler
 from simpletuner.helpers.models.ideogram.prompting import Ideogram4JSONSchemaConverter
 from simpletuner.helpers.models.ideogram.quantized_loading import dequantize_fp8_state_dict, is_fp8_state_dict
+from simpletuner.helpers.models.ideogram.reference import (
+    insert_reference_tokens,
+    normalize_v46_latents,
+    pack_reference_batch,
+    patchify_latents,
+)
 from simpletuner.helpers.models.ideogram.scheduler import get_schedule_for_resolution
 from simpletuner.helpers.models.ideogram.text_projection import Ideogram4TextProjection, Ideogram4TextProjectionConfig
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.flow_match import fix_flow_match_euler_schedule_bounds
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_flavour(config) -> str:
+    flavour = getattr(config, "model_flavour", None)
+    if flavour not in (None, "", "None"):
+        return flavour
+    for key in ("pretrained_transformer_model_name_or_path", "pretrained_model_name_or_path"):
+        repo = getattr(config, key, None)
+        for known_flavour, known_repo in IDEOGRAM_REPOS.items():
+            if repo == known_repo:
+                return known_flavour
+    return DEFAULT_IDEOGRAM_FLAVOUR
 
 
 class Ideogram4(ImageModelFoundation):
@@ -44,17 +72,17 @@ class Ideogram4(ImageModelFoundation):
     PIPELINE_CLASSES = {PipelineTypes.TEXT2IMG: Ideogram4Pipeline}
     TEXT_ENCODER_CONFIGURATION = {"text_encoder": {"name": "Qwen3-VL-8B-Instruct"}}
     LATENT_CHANNEL_COUNT = 32
-    DEFAULT_MODEL_FLAVOUR = "fp8"
-    HUGGINGFACE_PATHS = {
-        "fp8": "ideogram-ai/ideogram-4-fp8",
-        "nf4": "ideogram-ai/ideogram-4-nf4",
-    }
+    DEFAULT_MODEL_FLAVOUR = DEFAULT_IDEOGRAM_FLAVOUR
+    HUGGINGFACE_PATHS = IDEOGRAM_REPOS
     MODEL_LICENSE = "other"
     MODEL_LICENSE_NAME = "ideogram-4-non-commercial"
     MODEL_LICENSE_LINK = "https://huggingface.co/ideogram-ai/ideogram-4-fp8/blob/main/LICENSE.md"
     VALIDATION_USES_NEGATIVE_PROMPT = True
     VALIDATION_USE_AUTOCAST = False
     SUPPORTS_LORA = True
+    ASSISTANT_LORA_FLAVOURS = tuple(IDEOGRAM_46_REPOS)
+    ASSISTANT_LORA_PATH = "ostris/ideogram_4_training_adapter"
+    ASSISTANT_LORA_WEIGHT_NAME = "ideogram46_training_adapter_v1.safetensors"
     DEFAULT_LORA_TARGET = ["qkv", "o", "w1", "w2", "w3"]
     DEFAULT_PROMPT_ENHANCER_HEAD = "diffusers/qwen3-vl-8b-instruct-lm-head"
     TEXT_PROJECTION_COMPONENTS = {
@@ -77,21 +105,51 @@ class Ideogram4(ImageModelFoundation):
         return raw_prediction * -1
 
     def setup_model_flavour(self):
+        self.config.model_flavour = _resolve_flavour(self.config)
+        if self.config.pretrained_model_name_or_path in ("", "None"):
+            self.config.pretrained_model_name_or_path = None
         super().setup_model_flavour()
-        flavour = getattr(self.config, "model_flavour", None) or self.DEFAULT_MODEL_FLAVOUR
-        if getattr(self.config, "pretrained_model_name_or_path", None) in (None, "", "None"):
-            self.config.pretrained_model_name_or_path = self.HUGGINGFACE_PATHS.get(flavour, self.HUGGINGFACE_PATHS["fp8"])
+        if self._is_v46():
+            self.PIPELINE_CLASSES = {
+                **self.PIPELINE_CLASSES,
+                PipelineTypes.IMG2IMG: Ideogram4Pipeline,
+            }
+            self.MODEL_LICENSE_NAME = "ideogram-4-6-non-commercial"
+            self.MODEL_LICENSE_LINK = (
+                f"https://huggingface.co/{IDEOGRAM_46_REPOS['4.6']}/blob/main/"
+                "model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL"
+            )
+
+    def _is_v46(self) -> bool:
+        return _resolve_flavour(self.config) in IDEOGRAM_46_REPOS
+
+    def supports_conditioning_dataset(self) -> bool:
+        return _resolve_flavour(self.config) in IDEOGRAM_46_REPOS
+
+    def requires_conditioning_latents(self) -> bool:
+        return _resolve_flavour(self.config) in IDEOGRAM_46_REPOS or super().requires_conditioning_latents()
+
+    def requires_validation_edit_captions(self) -> bool:
+        return _resolve_flavour(self.config) in IDEOGRAM_46_REPOS
+
+    def uses_validation_negative_prompt(self) -> bool:
+        return not self._is_v46()
+
+    def validation_preserves_reference_images(self) -> bool:
+        return self._is_v46()
+
+    def _base_repo_id(self) -> str:
+        return (
+            getattr(self.config, "pretrained_model_name_or_path", None)
+            or self.HUGGINGFACE_PATHS[_resolve_flavour(self.config)]
+        )
 
     def _repo_id(self) -> str:
-        return (
-            getattr(self.config, "pretrained_transformer_model_name_or_path", None)
-            or getattr(self.config, "pretrained_model_name_or_path", None)
-            or self.HUGGINGFACE_PATHS["fp8"]
-        )
+        return getattr(self.config, "pretrained_transformer_model_name_or_path", None) or self._base_repo_id()
 
     def load_model(self, move_to_device: bool = True):
         repo_id = self._repo_id()
-        pipe_config = Ideogram4PipelineConfig(weights_repo=repo_id)
+        pipe_config = Ideogram4PipelineConfig(weights_repo=repo_id, is_v46=self._is_v46())
         state_dict = _load_indexed_or_single_state_dict(repo_id, pipe_config.conditional_index_filename)
         base_precision = getattr(self.config, "base_model_precision", None) or "no_change"
         quantization_requested = base_precision != "no_change"
@@ -102,7 +160,7 @@ class Ideogram4(ImageModelFoundation):
             # buffer, so a requested base_model_precision would otherwise silently no-op.
             state_dict = dequantize_fp8_state_dict(state_dict, self.config.weight_dtype)
         self.model = _build_transformer(
-            Ideogram4Config(),
+            pipe_config.transformer_config(),
             state_dict,
             self.accelerator.device,
             self.config.weight_dtype,
@@ -149,7 +207,7 @@ class Ideogram4(ImageModelFoundation):
         return transformer
 
     def load_vae(self, move_to_device: bool = True):
-        repo_id = getattr(self.config, "pretrained_model_name_or_path", None) or self.HUGGINGFACE_PATHS["fp8"]
+        repo_id = self._base_repo_id()
         pipe_config = Ideogram4PipelineConfig(weights_repo=repo_id)
         autoencoder_weights = hf_hub_download(repo_id=repo_id, filename=pipe_config.autoencoder_filename)
         device = self.accelerator.device if move_to_device else torch.device("cpu")
@@ -157,7 +215,7 @@ class Ideogram4(ImageModelFoundation):
         return self.vae
 
     def load_text_encoder(self, move_to_device: bool = True):
-        repo_id = getattr(self.config, "pretrained_model_name_or_path", None) or self.HUGGINGFACE_PATHS["fp8"]
+        repo_id = self._base_repo_id()
         pipe_config = Ideogram4PipelineConfig(weights_repo=repo_id)
         qwen_repo_id = self._get_optional_config_model_path("qwen_text_encoder_model_name_or_path")
         tokenizer, text_encoder = _load_qwen3_vl(
@@ -181,7 +239,7 @@ class Ideogram4(ImageModelFoundation):
         return self.prompt_enhancer_head
 
     def get_pipeline(self, pipeline_type: str = PipelineTypes.TEXT2IMG, load_base_model: bool = True):
-        if pipeline_type != PipelineTypes.TEXT2IMG:
+        if pipeline_type != PipelineTypes.TEXT2IMG and not (self._is_v46() and pipeline_type == PipelineTypes.IMG2IMG):
             raise ValueError(f"{self.NAME} only supports text-to-image validation.")
         if not getattr(self.config, "ideogram_validation", False):
             raise ValueError("Ideogram validation is disabled unless --ideogram_validation is supplied.")
@@ -195,7 +253,7 @@ class Ideogram4(ImageModelFoundation):
         if getattr(self, "text_encoders", None) is None:
             self.load_text_encoder(move_to_device=True)
 
-        repo_id = getattr(self.config, "pretrained_model_name_or_path", None) or self.HUGGINGFACE_PATHS["fp8"]
+        repo_id = self._base_repo_id()
         transformer = self.unwrap_model(self.model, keep_fp32_wrapper=False)
         pipeline = Ideogram4Pipeline(
             conditional_transformer=transformer,
@@ -203,7 +261,7 @@ class Ideogram4(ImageModelFoundation):
             text_encoder=self.text_encoders[0],
             text_tokenizer=self.tokenizers[0],
             autoencoder=self.vae,
-            config=Ideogram4PipelineConfig(weights_repo=repo_id),
+            config=Ideogram4PipelineConfig(weights_repo=repo_id, is_v46=self._is_v46()),
             device=self.accelerator.device,
             dtype=self.config.weight_dtype,
             prompt_enhancer_head=getattr(self, "prompt_enhancer_head", None),
@@ -215,8 +273,61 @@ class Ideogram4(ImageModelFoundation):
     def get_json_schema_converter(self):
         return Ideogram4JSONSchemaConverter() if getattr(self.config, "ideogram_auto_json", True) else None
 
+    @staticmethod
+    def _has_reference_prompt_context(context: dict) -> bool:
+        return bool(context.get("image_paths")) or context.get("conditioning_pixel_values") is not None
+
+    def requires_text_embed_image_context(self) -> bool:
+        return self._is_v46()
+
+    def requires_text_embed_conditioning_pixels(self) -> bool:
+        return False
+
+    def uses_image_context_dropout_caption_cache(self) -> bool:
+        return self._is_v46()
+
+    def should_precompute_dropout_caption(self) -> bool:
+        return not self._is_v46()
+
+    def text_embed_cache_namespace(self) -> str | None:
+        namespace = super().text_embed_cache_namespace()
+        if self._is_v46():
+            return f"ideogram-4.6:{namespace or 'raw'}"
+        return namespace
+
+    def text_embed_cache_context_key(self, metadata: dict, *, prompt=None) -> str | None:
+        if self._is_v46() and self._has_reference_prompt_context(metadata):
+            return "reference"
+        return None
+
+    def convert_prompts_to_json(self, text_batch, *, is_negative_prompt=False, prompt_contexts=None):
+        if self._is_v46() and prompt_contexts is not None:
+            # Edit instructions have a different schema from text-to-image captions.
+            converter = self.get_json_schema_converter()
+            if converter is None or (is_negative_prompt and not converter.CONVERT_NEGATIVE_PROMPTS):
+                return text_batch
+            return [
+                (
+                    prompt
+                    if self._has_reference_prompt_context(context or {})
+                    else converter.convert(
+                        prompt,
+                        height=(context or {}).get("height"),
+                        width=(context or {}).get("width"),
+                    )
+                )
+                for prompt, context in zip(text_batch, prompt_contexts, strict=True)
+            ]
+        return super().convert_prompts_to_json(
+            text_batch,
+            is_negative_prompt=is_negative_prompt,
+            prompt_contexts=prompt_contexts,
+        )
+
     def update_pipeline_call_kwargs(self, pipeline_kwargs):
-        pipeline_kwargs = super().update_pipeline_call_kwargs(pipeline_kwargs)
+        reference_images = pipeline_kwargs.get("image") if self._is_v46() else None
+        if reference_images is None:
+            pipeline_kwargs = super().update_pipeline_call_kwargs(pipeline_kwargs)
         if "prompt" in pipeline_kwargs and pipeline_kwargs["prompt"] is not None:
             pipeline_kwargs["prompts"] = pipeline_kwargs.pop("prompt")
         elif pipeline_kwargs.get("prompt") is None:
@@ -230,6 +341,12 @@ class Ideogram4(ImageModelFoundation):
             if seed is not None:
                 pipeline_kwargs["seed"] = int(seed)
         pipeline_kwargs.pop("num_images_per_prompt", None)
+        if self._is_v46():
+            pipeline_kwargs.pop("image", None)
+            if reference_images is not None:
+                images = list(reference_images) if isinstance(reference_images, (list, tuple)) else [reference_images]
+                pipeline_kwargs["reference_images"] = [images]
+            pipeline_kwargs.pop("guidance_scale", None)
         pipeline_kwargs.setdefault("raise_on_caption_issues", False)
         return pipeline_kwargs
 
@@ -279,27 +396,30 @@ class Ideogram4(ImageModelFoundation):
                     head_device = "unknown"
                 logger.info("Ideogram prompt enhancer head device: %s", head_device)
             self._logged_text_encoder_devices = True
+        pipe_config = Ideogram4PipelineConfig(weights_repo=self._repo_id(), is_v46=self._is_v46())
         encoder_shell = Ideogram4Pipeline(
             conditional_transformer=None,
             unconditional_transformer=getattr(self, "unconditional_transformer", None),
             text_encoder=self.text_encoders[0],
             text_tokenizer=tokenizer,
             autoencoder=None,
-            config=Ideogram4PipelineConfig(weights_repo=self._repo_id()),
+            config=pipe_config,
             device=self.accelerator.device,
             dtype=self.config.weight_dtype,
             prompt_enhancer_head=getattr(self, "prompt_enhancer_head", None),
         )
-        tokenized = []
-        for prompt in prompts:
-            messages = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
-            text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
-            encoded = tokenizer(text, return_tensors="pt", add_special_tokens=False)
-            tokenized.append(encoded["input_ids"][0])
+        contexts = self._current_prompt_contexts or [{} for _ in prompts]
+        tokenized = [
+            _tokenize_prompt(
+                tokenizer,
+                pipe_config,
+                prompt,
+                has_reference=self._has_reference_prompt_context(context or {}),
+            )[0]
+            for prompt, context in zip(prompts, contexts, strict=True)
+        ]
 
         max_text_tokens = max(int(tokens.shape[0]) for tokens in tokenized)
-        if max_text_tokens > 2048:
-            raise ValueError(f"prompt has {max_text_tokens} tokens, exceeds max_text_tokens=2048")
 
         batch_size = len(tokenized)
         token_ids = torch.zeros(batch_size, max_text_tokens, dtype=torch.long, device=self.accelerator.device)
@@ -359,9 +479,25 @@ class Ideogram4(ImageModelFoundation):
         self.apply_model_specific_freeze()
 
     def add_lora_adapter(self):
+        if self._uses_training_assistant():
+            self.assistant_lora_loaded = load_assistant_adapter(
+                transformer=self.unwrap_model(model=self.model),
+                pipeline_cls=Ideogram4Pipeline,
+                lora_path=self.config.assistant_lora_path,
+                adapter_name=self.assistant_adapter_name,
+                weight_name=getattr(self.config, "assistant_lora_weight_name", None),
+                low_cpu_mem_usage=getattr(self.config, "low_cpu_mem_usage", False),
+            )
         result = super().add_lora_adapter()
         self.apply_model_specific_freeze()
         return result
+
+    def _uses_training_assistant(self) -> bool:
+        return (
+            getattr(self.config, "model_type", None) == "lora"
+            and str(getattr(self.config, "lora_type", "standard")).lower() == "standard"
+            and self.supports_assistant_lora(self.config)
+        )
 
     def _text_projection_flavour(self) -> str:
         flavour = getattr(self.config, "model_flavour", None)
@@ -373,7 +509,7 @@ class Ideogram4(ImageModelFoundation):
         for known_flavour, known_repo in self.HUGGINGFACE_PATHS.items():
             if repo_id == known_repo:
                 return known_flavour
-        return self.DEFAULT_MODEL_FLAVOUR
+        return "fp8"
 
     def _text_projection_component_id(self) -> str:
         override = getattr(self.config, "pretrained_text_projection_model_name_or_path", None) or getattr(
@@ -385,6 +521,8 @@ class Ideogram4(ImageModelFoundation):
         return self.TEXT_PROJECTION_COMPONENTS[flavour]
 
     def _should_project_text_cache(self) -> bool:
+        if self._is_v46():
+            return False
         if getattr(self.config, "text_embed_full_cache", False):
             return False
         if getattr(self.config, "train_text_encoder", False):
@@ -532,25 +670,11 @@ class Ideogram4(ImageModelFoundation):
         return mean
 
     def _patchify_vae_latents(self, latents: torch.Tensor) -> torch.Tensor:
-        batch_size, channels, height, width = latents.shape
-        patch = self.PATCH_SIZE
-        if height % patch != 0 or width % patch != 0:
-            raise ValueError(f"Ideogram latent height/width must be divisible by {patch}, got {height}x{width}.")
-        latents = latents.view(batch_size, channels, height // patch, patch, width // patch, patch)
-        latents = latents.permute(0, 2, 4, 3, 5, 1).contiguous()
-        latents = latents.view(batch_size, height // patch, width // patch, patch * patch * channels)
-        return latents.permute(0, 3, 1, 2).contiguous()
-
-    def _unpatchify_vae_latents(self, latents: torch.Tensor) -> torch.Tensor:
-        batch_size, channels, height, width = latents.shape
-        patch = self.PATCH_SIZE
-        ae_channels = channels // (patch * patch)
-        latents = latents.permute(0, 2, 3, 1).contiguous()
-        latents = latents.view(batch_size, height, width, patch, patch, ae_channels)
-        latents = latents.permute(0, 5, 1, 3, 2, 4).contiguous()
-        return latents.view(batch_size, ae_channels, height * patch, width * patch)
+        return patchify_latents(latents, self.PATCH_SIZE)
 
     def _normalize_packed_vae_latents(self, latents: torch.Tensor) -> torch.Tensor:
+        if self._is_v46():
+            return normalize_v46_latents(latents).to(latents.dtype)
         vae = self.get_vae()
         if vae is None:
             raise ValueError("Cannot normalize Ideogram latents without a loaded VAE.")
@@ -677,6 +801,21 @@ class Ideogram4(ImageModelFoundation):
             return tuple(self._repeat_xm_candidate_value(item, candidate_count) for item in value)
         return value
 
+    def prepare_batch_conditions(self, batch: dict, state: dict) -> dict:
+        if self._is_v46() and batch.get("conditioning_latents"):
+            references = [[] for _ in range(batch["latents"].shape[0])]
+            for latents, indices in zip(
+                batch["conditioning_latents"],
+                batch["conditioning_latents_sample_indices"],
+                strict=True,
+            ):
+                for latent, index in zip(latents, indices, strict=True):
+                    references[index].append(latent)
+            batch["ideogram_reference_batch"] = pack_reference_batch(
+                references, patch=self.PATCH_SIZE, device=self.accelerator.device
+            )
+        return super().prepare_batch_conditions(batch, state)
+
     def _prepare_xm_noise_candidates(self, prepared_batch: dict) -> dict:
         xm_config = self.xm_config
         candidate_count = xm_config.candidate_count
@@ -774,12 +913,25 @@ class Ideogram4(ImageModelFoundation):
             ],
             dim=1,
         )
+        if self._is_v46():
+            indicator[:, :text_tokens].masked_fill_(~attention_mask, SEQUENCE_PADDING_INDICATOR)
+            segment_ids[:, :text_tokens].masked_fill_(~attention_mask, SEQUENCE_PADDING_INDICATOR)
+        reference_batch = prepared_batch.get("ideogram_reference_batch")
+        conditioning_tokens = text_tokens
+        inputs = {
+            "position_ids": position_ids,
+            "segment_ids": segment_ids,
+            "indicator": indicator,
+        }
+        if reference_batch is not None:
+            inputs, ref_tokens = insert_reference_tokens(inputs, text_tokens, reference_batch)
+            conditioning_tokens += ref_tokens
         llm_features = torch.cat(
             [
                 prompt_embeds,
                 torch.zeros(
                     batch_size,
-                    image_tokens,
+                    conditioning_tokens - text_tokens + image_tokens,
                     prompt_embeds.shape[-1],
                     dtype=prompt_embeds.dtype,
                     device=self.accelerator.device,
@@ -789,7 +941,7 @@ class Ideogram4(ImageModelFoundation):
         )
         text_z_padding = torch.zeros(
             batch_size,
-            text_tokens,
+            conditioning_tokens,
             packed_latents.shape[-1],
             dtype=packed_latents.dtype,
             device=self.accelerator.device,
@@ -805,13 +957,11 @@ class Ideogram4(ImageModelFoundation):
             llm_features=llm_features,
             x=model_input,
             t=timesteps,
-            position_ids=position_ids,
-            segment_ids=segment_ids,
-            indicator=indicator,
+            **inputs,
             **capture_kwargs,
             **transformer_kwargs,
         )
-        packed_prediction = model_output[:, text_tokens:]
+        packed_prediction = model_output[:, conditioning_tokens:]
         model_prediction = self._unpack_latents(packed_prediction, latent_height, latent_width)
         output = {"model_prediction": self.raw_model_prediction_to_model_prediction(model_prediction)}
         if hidden_states_buffer is not None:
@@ -925,6 +1075,23 @@ class Ideogram4(ImageModelFoundation):
         super().check_user_config()
         self.config.prediction_type = "flow_matching"
         self._validate_xm_support()
+        if self._is_v46():
+            if getattr(self.config, "ideogram_load_unconditional_transformer", False):
+                raise ValueError("Ideogram 4.6 is CFG-free and does not release an unconditional transformer.")
+            if getattr(self.config, "ideogram_prompt_upsample", False):
+                raise ValueError("The Ideogram 4.0 prompt upsampler does not support Ideogram 4.6.")
+            if self.config.model_flavour == "4.6-nf4" and getattr(self.config, "base_model_precision", None) not in (
+                None,
+                "no_change",
+            ):
+                raise ValueError("Use base_model_precision=no_change with the native Ideogram 4.6 NF4 checkpoint.")
+        if self._uses_training_assistant():
+            if getattr(self.config, "assistant_lora_path", None) in (None, "", "None"):
+                self.config.assistant_lora_path = self.ASSISTANT_LORA_PATH
+            if getattr(self.config, "assistant_lora_weight_name", None) in (None, "", "None"):
+                self.config.assistant_lora_weight_name = (
+                    self.ASSISTANT_LORA_WEIGHT_NAME if self.config.assistant_lora_path == self.ASSISTANT_LORA_PATH else None
+                )
         if getattr(self.config, "ideogram_uncond_ramtorch", False) and not getattr(
             self.config, "ideogram_load_unconditional_transformer", False
         ):

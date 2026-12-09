@@ -506,13 +506,13 @@ class CollateFunctionTests(unittest.TestCase):
             )
             for path, key in zip(refs, ("second", "first"), strict=True)
         ]
-        model = _StubModel(requires_text_embed_image_context=True)
+        model = _StubModel(requires_conditioning_latents=True, requires_text_embed_image_context=True)
         patchers, _ = self._patch_state_tracker(
             model=model, data_backend=dataset, text_outputs={"prompt_embeds": torch.zeros(2, 1)}
         )
         with ExitStack() as stack:
             mocks = [stack.enter_context(patcher) for patcher in patchers]
-            mocks[7].return_value = [torch.zeros(4, 4, 4), torch.zeros(4, 4, 4)]
+            mocks[7].side_effect = lambda paths, *_, **__: [torch.zeros(4, 4, 4) for _ in paths]
             stack.enter_context(
                 patch(
                     "simpletuner.helpers.training.collate.conditioning_pixels",
@@ -526,7 +526,8 @@ class CollateFunctionTests(unittest.TestCase):
             )
             for dropout, prompts in ((0.0, ["second", "first"]), (1.0, ["", ""])):
                 self.base_args.caption_dropout_probability = dropout
-                collate_fn(copy.deepcopy(batch))
+                result = collate_fn(copy.deepcopy(batch))
+                self.assertEqual(result["conditioning_latents_sample_indices"], [[1], [0]])
                 requests = mocks[9].call_args.args[0]
                 self.assertEqual([record["prompt"] for record in requests], prompts)
                 self.assertEqual([record["metadata"]["image_paths"] for record in requests], [[path] for path in refs])

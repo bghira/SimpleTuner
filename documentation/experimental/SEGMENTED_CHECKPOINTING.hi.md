@@ -391,7 +391,7 @@ HunyuanVideo इस training shape पर activation-heavy है। Per-block �
 
 ### Ideogram 4.0
 
-Example: `ideogram/fp8/default/peft-lora`. Resolution: 1024x1024. `fp8` flavour Ideogram 4 के native weight-only fp8 checkpoint का उपयोग करता है (`base_model_precision=no_change`); `bf16-upcast` `ideogram_fp8_base_upcast=true` सेट करता है ताकि load पर base weights को bf16 में dequantize किया जाए। कोई भी अन्य `base_model_precision` (जैसे `int8-sdnq`) मांगने पर भी पहले dequantize होता है, ताकि quantizer असली weights पर काम करे।
+इन मापों में पुराने Ideogram 4.0 उदाहरण का उपयोग हुआ था। वही मॉडल चुनने के लिए `model_family=ideogram` और `model_flavour=fp8` सेट करें। Resolution: 1024x1024. `fp8` flavour Ideogram 4 के native weight-only fp8 checkpoint का उपयोग करता है (`base_model_precision=no_change`); `bf16-upcast` `ideogram_fp8_base_upcast=true` सेट करता है ताकि load पर base weights को bf16 में dequantize किया जाए। कोई भी अन्य `base_model_precision` (जैसे `int8-sdnq`) मांगने पर भी पहले dequantize होता है, ताकि quantizer असली weights पर काम करे।
 
 इस table के पहले के संस्करण तब मापे गए थे जब Ideogram `gradient_checkpointing_interval`, `gradient_checkpointing_segment_stride` या `gradient_checkpointing_backend` को लागू नहीं करता था (उसका custom loader साझा wiring छोड़ देता था), और जब `int8-sdnq` वास्तव में fp8 checkpoint को quantize नहीं करता था — सभी checkpointing rows चुपचाप fp8-native weights पर full-layer torch checkpointing थीं। नीचे के H100 आंकड़े fix के बाद के हैं; L40S rows की re-measurement बाकी है।
 

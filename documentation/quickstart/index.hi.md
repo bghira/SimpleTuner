@@ -31,7 +31,8 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | **Mage-Flow** | 4B | [MIT](https://opensource.org/license/mit) | हाँ | [Mage-Flow गाइड](MAGEFLOW.hi.md) |
 | **Boogu-Image** | - | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | हाँ | [Boogu-Image गाइड](BOOGU_IMAGE.hi.md) |
 | **zlab i1** | 3B | [MIT](https://opensource.org/license/mit) | हाँ | [zlab i1 गाइड](ZLAB_i1.hi.md) |
-| **Ideogram 4** | 9B | [Ideogram 4 Non-Commercial](https://huggingface.co/ideogram-ai/ideogram-4-nf4/blob/main/LICENSE.md) | नहीं<sup>5</sup> | [Ideogram 4 गाइड](IDEOGRAM4.hi.md) |
+| **Ideogram 4.6** | 9B | [Ideogram 4.6 Non-Commercial](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) | नहीं<sup>5</sup> | [Ideogram 4.6 Dev](IDEOGRAM4.hi.md) |
+| **Ideogram 4.0** | 9B | [Ideogram 4 Non-Commercial](https://huggingface.co/ideogram-ai/ideogram-4-nf4/blob/main/LICENSE.md) | नहीं<sup>5</sup> | [Ideogram 4.0 गाइड](IDEOGRAM4.hi.md#ideogram-40) |
 | **ERNIE-Image** | - | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | हाँ | [ERNIE गाइड](ERNIE.md) |
 
 ### DiT / ट्रांसफ़ॉर्मर

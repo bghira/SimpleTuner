@@ -1,343 +1,216 @@
-# Ideogram 4 Quickstart
+# Ideogram 4.6 Dev Quickstart
 
-This guide covers LoRA training for Ideogram 4 in SimpleTuner. Ideogram 4 is a large flow-matching image model with strong typography and prompt-following behaviour. The public Ideogram 4 checkpoint is distributed as FP8 weights; SimpleTuner uses that FP8 release by default.
+Ideogram 4.6 Dev is the default for `model_family=ideogram`. Start with the bundled text-to-image LoRA if you want to make sure the model loads. If you're training an edit, start with the paired dataset walkthrough below. The same checkpoint does both jobs, but the captions and validation inputs are different.
 
-The included starter config is:
+## 1. Pick a checkpoint
 
-```bash
-simpletuner/examples/ideogram/fp8/default/peft-lora/config.json
-```
+| Flavour | Published weights | Bundled LoRA presets |
+| --- | --- | --- |
+| `4.6` | [BF16](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) | `default`, `48g`, `80g` |
+| `4.6-fp8` | [FP8](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-fp8) | `24g`, `32g` |
+| `4.6-nf4` | [NF4](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-nf4) | Copy the starter and change its flavour |
 
-## Hardware requirements
+Install SimpleTuner for your device using the [installation guide](../INSTALL.md). Accept the Hugging Face access gate for the flavour you choose and log in on the machine that will download it with `hf auth login`.
 
-Ideogram 4 is around 9B parameters, so treat it as a large transformer model when planning memory.
+- Keep `base_model_precision=no_change` to use the published weights and `mixed_precision=bf16` for training. You don't need to add a second quantizer to use the FP8 or NF4 checkpoint.
+- The BF16 transformer weights alone take about 18 GiB. Activations, the text encoder, the VAE, the assistant adapter, and validation have their own memory costs. Start with batch size 1 and gradient checkpointing. The VRAM tiers are starting presets, not measured minimums for 4.6.
+- Try native FP8 for a tighter CUDA budget, then NF4 if needed. SimpleTuner's NF4 loader requires CUDA and bitsandbytes. On Apple Silicon, start with BF16. The native FP8 weights dequantize on MPS, so don't choose FP8 expecting the same memory savings as CUDA.
+- References make the sequence longer. Start with one reference per edit and 1024-scale images. Add more references or raise the resolution after the first run is working. Allow room on disk for both VAE latents and text embeddings.
 
-Recommended starting points:
+## 2. Start with a working LoRA config
 
-- **Best default:** FP8 base weights, bf16 trainable LoRA weights, rank 16-32.
-- **Low VRAM fallback:** NF4 quantisation for the base model.
-- **High VRAM / fastest iteration:** bf16-upcast transformer weights (`ideogram_fp8_base_upcast=true`) if you have enough VRAM and want to avoid quantised base loading. This dequantizes the native FP8 checkpoint to the training dtype at load time (~18 GiB transformer).
+**WebUI.** Run `simpletuner server`, open `http://localhost:8001`, and create an environment from the Ideogram 4.6 PEFT LoRA example. Choose the flavour that fits your device. The demo dataset is for text-to-image. For editing, replace it with the datasets below and set the validation options in the same environment.
 
-Expected memory varies with rank, optimiser, resolution, validation, and offload strategy. Measured on an H100 80GB with native FP8 (`base_model_precision=fp8-torchao`, `quantize_via=pipeline`), rank 32 LoRA, bf16 mixed precision, gradient checkpointing enabled, 1024px square training, and validation disabled:
+**Command line.** From the checkout, copy the BF16 starter and its shared dataloader. This demo trains on Domokun and generates validation images along the way.
 
-| Batch size | Peak VRAM |
-| --- | ---: |
-| 1 | 15,999 MiB / 15.6 GiB |
-| 2 | 20,095 MiB / 19.6 GiB |
-| 4 | 28,603 MiB / 27.9 GiB |
-
-Validation has a separate generation peak, so leave extra headroom when `ideogram_validation=true`. On smaller cards, start with FP8 or NF4, rank 8-16, gradient checkpointing, and offload.
-
-### Apple Silicon (MPS)
-
-Ideogram 4 trains on Apple Silicon (M-series) GPUs through the Metal (MPS) backend. The public checkpoint ships as FP8, which MPS cannot store, so SimpleTuner dequantises it to bf16 automatically on load. A bf16 base is large (the transformer alone is roughly 18 GiB of unified memory), so for memory reduction set `base_model_precision=int8-sdnq`: SDNQ quantises the base transformer to int8 (Apple-compatible) and roughly halves its weight footprint.
-
-```bash
-pip install 'simpletuner[apple]'
-```
-
-```json
-{
-  "base_model_precision": "int8-sdnq",
-  "quantize_via": "cpu"
-}
-```
-
-Keep `quantize_via=cpu` so quantisation runs on the host before the model moves to the GPU. Native FP8 and NF4 are CUDA-only and unavailable on Apple; SDNQ is the supported low-memory path on MPS. Expect slower steps than CUDA: there is no fused FP8 matmul on MPS (weights run as SDNQ int8, or bf16 without quantisation), SDNQ uses its Triton-free eager path, and the `float64` schedule math runs on CPU. Budget a unified-memory machine accordingly.
-
-### Torch compile
-
-For `torch.compile`, prefer regional compilation with native FP8 weights:
-
-```json
-{
-  "dynamo_backend": "inductor",
-  "dynamo_use_regional_compilation": true
-}
-```
-
-Plain `dynamo_backend="inductor"` also works, but the whole-model first-step compile is slow. Avoid `dynamo_mode="reduce-overhead"` and `dynamo_fullgraph=true` for Ideogram 4 LoRA for now; PEFT LoRA layers can trip CUDA graph output reuse during the second compiled invocation.
-
-## Installation
-
-Install SimpleTuner via pip:
-
-```bash
-pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/whl/cu132
-
-# CUDA 13 / Blackwell users
-pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
-
-# Apple Silicon (M-series, MPS) — see Apple Silicon notes above; use base_model_precision=int8-sdnq
-pip install 'simpletuner[apple]'
-```
-
-For manual installation or development setup, see the [installation documentation](../INSTALL.md).
-
-## Configuration
-
-Copy the example config and dataloader into your config directory:
+Use `simpletuner examples list` to find the other presets. Copy the one you want in place of the BF16 starter. If you already have a `config/config.json`, save it before copying.
 
 ```bash
 mkdir -p config/examples/_shared
-cp simpletuner/examples/ideogram/fp8/default/peft-lora/config.json config/config.json
-cp simpletuner/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json config/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json
+cp simpletuner/examples/ideogram/4.6/default/peft-lora/config.json config/config.json
+cp simpletuner/examples/_shared/multidatabackend-ideogram46-dreambooth-1024px.json config/examples/_shared/
+simpletuner train
 ```
 
-Important fields:
+The examples use `model_type=lora`, `lora_type=standard`, rank 32, and `lora_format=comfyui`. The last setting writes the fused transformer keys ComfyUI expects. It works for all three 4.6 flavours. Standard PEFT LoRA training also loads [Ostris's frozen training assistant](https://huggingface.co/ostris/ideogram_4_training_adapter/blob/main/ideogram46_training_adapter_v1.safetensors) by default. Validation leaves it off by default. Set `disable_assistant_lora=true` to skip it, or set `assistant_lora_path` to use a different adapter. Neither setting is needed to train plain 4.0.
+
+For your own **text-to-image** data, point the dataloader at your images and use captions that describe the finished image. `ideogram_auto_json=true` wraps plain captions in the generation schema. Keep `validation_using_datasets` off and choose a few validation prompts that cover the subject or style you want to learn.
+
+## 3. Set up an edit dataset
+
+An edit pair consists of the **original image** the model sees, the **edited image** it should produce, and an **instruction** that explains what should change. In this example, the original package goes in `before` and the corrected label goes in `after`. The caption lives next to the target in `after`, even though it tells the model what to do to the original.
+
+SimpleTuner encodes the original as reference conditioning and learns to denoise a separate set of output latents toward the edited target. It doesn't start denoising from the original image or freeze the pixels outside the edit.
+
+```text
+label-edits/
+├── train/
+│   ├── after/
+│   │   ├── bottle-001.png
+│   │   ├── bottle-001.txt
+│   │   ├── bottle-002.png
+│   │   └── bottle-002.txt
+│   └── before/
+│       ├── bottle-001.png
+│       └── bottle-002.png
+└── validation/
+    ├── after/
+    │   ├── bottle-051.png
+    │   └── bottle-051.txt
+    └── before/
+        └── bottle-051.png
+```
+
+Pair files by the same relative path, including filename and extension. `after/bottle-001.png` goes with `before/bottle-001.png`, not `before/bottle-001.jpg`. If the files are in subfolders, mirror those subfolders. Keep the validation products out of the training split if you want to measure how well the edit transfers to a new product.
+
+### Choose strict or loose references
+
+| Mode | What SimpleTuner does | Use it for |
+| --- | --- | --- |
+| `reference_strict` | Uses the target's crop and aspect-bucket metadata for the reference | Aligned before/after pairs, such as retouching, recoloring, label fixes, or restoration |
+| `reference_loose` | Processes the reference independently of the target crop | Subject, product, or style references photographed or framed differently |
+
+Strict mode keeps an **already aligned** pair aligned. It doesn't register two photos taken from different angles. For a first run, use matching image sizes and framing, and inspect the crops to make sure the edit stays in frame. The 1024-square example below avoids odd reference dimensions. With other buckets, each reference side must be a multiple of 32 pixels **after** preprocessing. See [conditioning dataset fields](../DATALOADER.md#conditioning_type).
+
+### Add the before and after folders to the dataloader
+
+Keep the LoRA settings from the starter. Merge this block into `config/config.json` for your edit run. Remove the starter's Domokun `validation_prompt`, since the instructions now come from the held-out set.
 
 ```json
 {
-  "model_type": "lora",
-  "model_family": "ideogram",
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu",
-  "mixed_precision": "bf16",
-  "train_batch_size": 1,
-  "resolution": 1024,
-  "resolution_type": "pixel_area",
-  "gradient_checkpointing": true,
-  "ideogram_auto_json": true,
+  "data_backend_config": "config/multidatabackend.json",
+  "output_dir": "output/ideogram46-label-edits",
   "ideogram_validation": true,
-  "ideogram_schedule_mu": 0.0,
-  "ideogram_schedule_std": 1.5,
-  "validation_guidance": 3.0,
-  "validation_num_inference_steps": 12
+  "validation_using_datasets": true,
+  "eval_dataset_id": "validation-edits",
+  "num_eval_images": 4,
+  "validation_resolution": "1024x1024",
+  "validation_num_inference_steps": 12,
+  "validation_seed": 42
 }
 ```
 
-### Quantisation choice
+Save the next block as `config/multidatabackend.json`. Replace `/datasets/label-edits` with the absolute path to your data. `conditioning_data` on each **target** names its reference dataset. `source_dataset_id` on each **reference** points back to that target so the strict crop and caption lookup use the right split. Leave the reference's `caption_strategy` as `null` to use the edit captions.
 
-Use the FP8 checkpoint first:
-
-```json
-{
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu"
-}
-```
-
-For lower VRAM systems, NF4 is the next recommendation:
-
-```json
-{
-  "base_model_precision": "nf4-bnb",
-  "base_model_default_dtype": "bf16",
-  "quantize_via": "cpu"
-}
-```
-
-On Apple Silicon (MPS), FP8 and NF4 are unavailable; use SDNQ int8 instead (see [Apple Silicon (MPS)](#apple-silicon-mps)):
-
-```json
-{
-  "base_model_precision": "int8-sdnq",
-  "quantize_via": "cpu"
-}
-```
-
-If startup is slow or memory-constrained, keep `quantize_via` on `cpu` so the model is prepared before moving to the GPU.
-
-### Text embed cache
-
-Ideogram 4's text encoder output is a concatenation of 13 Qwen hidden-state layers. By default, SimpleTuner projects those raw features through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers before writing text embed cache files. This keeps cache files much smaller while preserving the conditioning tensor the transformer consumes.
-
-The projection layers are frozen for both LoRA and full transformer training. For text encoder training, non-standard LoRA, or LoRA targets that explicitly include `llm_cond_norm` or `llm_cond_proj`, SimpleTuner keeps the raw text encoder output in the cache.
-
-The large cache cost comes from feature width, not saved padding. Text embed precomputation writes one file per prompt at that prompt's actual token length; batch padding happens later in memory. The raw 13-layer tensor is `13 * 4096 = 53,248` float32 values per token, or about 0.203 MiB per token before serialization overhead. A 512-token caption is therefore about 104 MiB raw, while the projected bf16 cache is about 4.5 MiB.
-
-If you adapt this path to train a comparable Ideogram-style model from scratch and the text projection is not a fixed pretrained component, disable the projected cache and budget for the much larger raw text embed storage.
-
-Use the full cache only when you intentionally need raw text encoder features or are debugging cache compatibility:
-
-```json
-{
-  "text_embed_full_cache": true
-}
-```
-
-This disables the Ideogram 4 projected text embed cache optimisation and stores the full 13-layer text encoder output.
-
-### Validation
-
-Ideogram validation is disabled unless you opt in:
-
-```json
-{
-  "ideogram_validation": true
-}
-```
-
-Ideogram's upstream inference path expects a separate image-only unconditional transformer for CFG. With `ideogram_validation=true` alone, validation approximates the unconditional pass by feeding negative-prompt embeds through the conditional transformer so you can still check prompt and negative-prompt behaviour.
-
-To run real asymmetric CFG instead of the proxy, load the separate unconditional transformer:
-
-```json
-{
-  "ideogram_validation": true,
-  "ideogram_load_unconditional_transformer": true
-}
-```
-
-This loads Ideogram 4's frozen image-only unconditional transformer alongside the conditional one. Validation then runs the real unconditional pass with zeroed text conditioning, and AnyFlow distillation computes its fused-guidance targets against the real unconditional branch instead of the negative-prompt proxy. Budget roughly 10 GiB extra VRAM for the FP8 checkpoint, or about 18 GiB when `ideogram_fp8_base_upcast=true` dequantizes it to bf16.
-
-If that does not fit, set `ideogram_uncond_ramtorch=true` to hold the unconditional transformer in CPU RAM via RamTorch and stream its layers to the accelerator per forward pass, trading generation speed for VRAM.
-
-Use JSON-style validation prompts whenever possible. Short natural-language prompts can trigger Ideogram's built-in filtering or weak prompt behaviour, while structured prompts are more reliable.
-
-## Caption format
-
-Ideogram 4 expects structured JSON captions. A good caption has:
-
-- `high_level_description`
-- `style_description`
-- `style_description.color_palette` with hex colours
-- `compositional_deconstruction.background`
-- `compositional_deconstruction.elements`
-- optional element `bbox` values as `[x1, y1, x2, y2]`
-
-Example:
-
-```json
-{
-  "high_level_description": "A cinematic 35mm film photograph of a lone wooden sailboat on a glassy lake at sunset, the boat on a right-third vertical with the horizon at the lower third, in a cool muted blue palette.",
-  "style_description": {
-    "aesthetics": "Cinematic, minimal, serene, quiet stillness.",
-    "lighting": "Cool overcast dusk light with a small warm sun low at the horizon; muted and low-contrast.",
-    "photo": "35mm motion-picture film still, 16:9 framing, subtle grain, slightly desaturated.",
-    "medium": "Photograph.",
-    "color_palette": ["#1B3A5C", "#5B8FB9"]
-  },
-  "compositional_deconstruction": {
-    "background": "Windless evening on a wide lake; horizon at the lower third. Dusty blue-violet sky with a small amber sun at the horizon and a thin gold streak across the glassy teal water. Subtle 35mm grain.",
-    "elements": [
-      {
-        "type": "obj",
-        "bbox": [380, 590, 660, 720],
-        "desc": "Lone wooden sailboat on the right-third vertical in the midground, dark varnished hull and a single tall mast with a slack white sail hanging limp in the still air."
-      }
-    ]
-  }
-}
-```
-
-### Auto JSON wrapping
-
-If your dataset has mixed plain text and JSON captions, keep this enabled:
-
-```json
-{
-  "ideogram_auto_json": true
-}
-```
-
-Plain prompts are wrapped into the Ideogram JSON schema. Existing JSON captions are canonicalised and preserved. This is useful when converting older datasets, but hand-written JSON captions are still better.
-
-### Prompt upsampling
-
-Prompt upsampling can be enabled with:
-
-```json
-{
-  "ideogram_prompt_upsample": true,
-  "ideogram_prompt_enhancer_head_id": "diffusers/qwen3-vl-8b-instruct-lm-head"
-}
-```
-
-Prompt upsampling rewrites positive training captions and validation prompts before JSON conversion and text embedding. Negative prompts and empty dropout captions are kept unchanged. Expanded embeddings are cached separately from plain-prompt embeddings; the original caption files are preserved.
-
-## Dataset configuration
-
-The included example uses the Domokun demo dataset and a JSON instance prompt:
-
-```bash
-simpletuner/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json
-```
-
-For your own local dataset, use the same shape:
+<details>
+<summary>Full dataloader with a held-out split</summary>
 
 ```json
 [
   {
-    "id": "dreambooth-1024",
+    "id": "train-edits",
     "type": "local",
-    "crop": true,
-    "crop_style": "random",
-    "crop_aspect": "square",
-    "minimum_image_size": 256,
-    "maximum_image_size": 1024,
-    "target_downsample_size": 1024,
+    "instance_data_dir": "/datasets/label-edits/train/after",
+    "caption_strategy": "textfile",
     "resolution": 1024,
     "resolution_type": "pixel_area",
-    "metadata_backend": "discovery",
-    "caption_strategy": "instanceprompt",
-    "instance_data_dir": "datasets/ideogram-subject",
-    "instance_prompt": "{\"high_level_description\":\"A detailed photograph of <token> as the main subject.\",\"style_description\":{\"aesthetics\":\"Clean, detailed, natural.\",\"lighting\":\"Soft natural light.\",\"photo\":\"Sharp 35mm photograph, square framing.\",\"medium\":\"Photograph.\",\"color_palette\":[\"#4A4A4A\",\"#D8D0C4\"]},\"compositional_deconstruction\":{\"background\":\"Simple uncluttered background.\",\"elements\":[{\"type\":\"obj\",\"bbox\":[260,180,760,860],\"desc\":\"<token> centered as the main subject.\"}]}}",
-    "cache_dir_vae": "cache/vae/ideogram/dreambooth-1024"
+    "crop": true,
+    "crop_style": "center",
+    "crop_aspect": "square",
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/train/after",
+    "conditioning_data": [
+      "train-references"
+    ]
+  },
+  {
+    "id": "train-references",
+    "type": "local",
+    "dataset_type": "conditioning",
+    "conditioning_type": "reference_strict",
+    "source_dataset_id": "train-edits",
+    "instance_data_dir": "/datasets/label-edits/train/before",
+    "caption_strategy": null,
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/train/before"
+  },
+  {
+    "id": "validation-edits",
+    "type": "local",
+    "dataset_type": "eval",
+    "instance_data_dir": "/datasets/label-edits/validation/after",
+    "caption_strategy": "textfile",
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop": true,
+    "crop_style": "center",
+    "crop_aspect": "square",
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/validation/after",
+    "conditioning_data": [
+      "validation-references"
+    ]
+  },
+  {
+    "id": "validation-references",
+    "type": "local",
+    "dataset_type": "conditioning",
+    "conditioning_type": "reference_strict",
+    "source_dataset_id": "validation-edits",
+    "instance_data_dir": "/datasets/label-edits/validation/before",
+    "caption_strategy": null,
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/validation/before"
   },
   {
     "id": "text-embeds",
+    "type": "local",
     "dataset_type": "text_embeds",
     "default": true,
-    "type": "local",
-    "cache_dir": "cache/text/ideogram"
+    "cache_dir": "cache/text/ideogram46/label-edits"
   }
 ]
 ```
 
-Text embeds are cached without padding; padding is applied at batch time. This keeps cached prompts compact while still allowing variable-length structured captions.
+</details>
 
-## LoRA targets
+The `eval` dataset stays out of training. Unlike the Kontext guide, enable `validation_using_datasets` here to run paired image validation. `eval_dataset_id` names the held-out **target** dataset, not its reference dataset. For a quick wiring check before you have a holdout, temporarily select `train-edits`. Training pairs can show whether conditioning works, but not whether it generalizes.
 
-The standard PEFT example targets attention projections:
+### Write the edit instruction
 
-```json
-{
-  "lora_type": "standard",
-  "lora_rank": 32
-}
-```
+In `after/bottle-001.txt`, put one instruction on one line. For example, “Change the bottom line from ‘250 ml’ to ‘330 ml’. Keep the font, line position, label artwork, and bottle unchanged.” Avoid describing the entire finished photo. For native structured prompts, put a one-line JSON `instruction_caption` in the text file, with separate change and preservation instructions. 4.6 preserves edit captions as supplied. [Upstream edit-caption schema](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/prompting.md#instruction-caption-schema).
 
-For LyCORIS/LoKr, the default SimpleTuner targets work because Ideogram exposes `Attention` and `FeedForward` module classes:
+- **Precise edits** benefit from pairs where only the requested change and its natural consequences differ. Avoid incidental crops, exposure adjustments, or recompression in just one half of the pair.
+- **Multiple references** can be supplied by adding more dataset IDs to `conditioning_data`. Use `conditioning_multidataset_sampling=combined` when the instruction needs them together. Start with the image being edited first, add matching files in every reference folder, and name the references by position in the caption. Use `reference_loose` for a supplementary reference with a different framing. In combined mode, keep the instructions on the target.
+- **Restoration** is a good fit for automatic pairs. If you only have sharp originals, merge this block into the training target entry **instead of** linking a pre-made reference for it. Keep the sharp original as the target and use a caption such as “Deblur the image without changing its contents.” SimpleTuner generates and stores the blurry reference at startup. Keep distinct held-out pairs for validation. See [automatic conditioning](../CONTROLNET.md) for other generators.
 
 ```json
 {
-  "lora_type": "lycoris",
-  "lycoris_config": "config/lycoris_config.json"
+  "conditioning": [
+    {
+      "type": "superresolution",
+      "blur_type": "gaussian",
+      "blur_radius": 3.0,
+      "add_noise": false
+    }
+  ]
 }
 ```
 
-Full-matrix LoKr can be very large. In one smoke run, a one-step full-matrix LoKr adapter saved as a multi-GB file. Start with PEFT LoRA unless you specifically need LyCORIS.
-
-## Training
-
-From the SimpleTuner directory:
+## 4. Run training and inspect validation
 
 ```bash
 simpletuner train
 ```
 
-or, from a development checkout:
+The first run builds the metadata, VAE latent caches, and text embed cache before the first training step. Keep separate cache directories for the before and after inputs and for each split. Don't reuse 4.0 caches or resume a 4.0 run with 4.6. The latent normalization changed. 4.6 also caches the raw 13-layer Qwen features, roughly 104 MiB for a 512-token caption before serialization, so check disk space if you're working with long captions or a large dataset.
 
-```bash
-CONFIG_BACKEND=json CONFIG_PATH=config/config.json .venv/bin/python simpletuner/train.py
-```
+4.6 uses CFG-free sampling in SimpleTuner. Start with 12 validation steps and leave the 4.0 upsampler, negative prompts, and separate unconditional transformer off. Compare checkpoints with the same held-out pairs, seed, and resolution. Look at the reference, the training target, and the generated edit side by side. Ask whether the requested detail changed, and then check whether the rest of the image drifted. A pretty sample that ignores the instruction isn't a useful edit.
 
-This will cache text embeds and VAE latents, then begin training.
+### What to change after the first run
 
-## Loss expectations
+Keep rank 32 and the starter's learning rate for an initial comparison. Save and inspect an early checkpoint before extending the run. If the edits are weak, first check the pair alignment and captions. If a late checkpoint edits stronger but redraws unrelated details, compare it with an earlier one on the same held-out products before raising rank or training longer.
 
-Ideogram loss can look high compared with other models. Values near or above `1.0` do not automatically mean the model is broken or that validation images will be incoherent.
+### Snapback and inference
 
-In test runs, Ideogram produced coherent validation images even while step losses bounced through roughly `0.3-1.3`, with occasional higher spikes. Judge the run by validation image coherence, prompt adherence, and whether loss is exploding, not by expecting a very low scalar loss.
+SimpleTuner validation shows the raw model output. Upstream Ideogram 4.6 and the ComfyUI edit workflow can also use **Snapback**, which compares the decoded output with the first reference and blends original pixels back into areas with little change. It's useful for preserving a label's surroundings over several edits, but it can undo a subtle recolor or a gentle whole-image restyle. Compare base and LoRA outputs without Snapback first. Then try the same outputs with it for the workflow you'll actually use. [Upstream Snapback behavior](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/inference.md#keeping-unedited-pixels-exact-snapback).
 
-## Troubleshooting
+## 5. Troubleshooting
 
-- **Validation is skipped:** add `--ideogram_validation` or set `"ideogram_validation": true`.
-- **Validation is noise or a flat colour:** ensure validation autocast is disabled for Ideogram, use the current SimpleTuner pipeline, and prefer JSON validation prompts.
-- **Short prompts produce weak or filtered images:** use structured JSON captions or keep `ideogram_auto_json=true`.
-- **OOM at startup:** use native FP8 first, then NF4 for lower VRAM, lower LoRA rank, enable gradient checkpointing, and use CPU quantisation/offload.
-- **LoKr attaches zero modules:** use current SimpleTuner where Ideogram modules are named `Attention` and `FeedForward`, or target those names explicitly.
-- **Adapter files are huge:** full-matrix LoKr is expected to be much larger than PEFT LoRA. Use standard LoRA for quick iteration.
+| Symptom | Check first |
+| --- | --- |
+| Missing reference, or previews look like text-to-image | Check the same relative filename and extension in both folders. Check `conditioning_data`, `source_dataset_id`, `validation_using_datasets`, and that `eval_dataset_id` points to the held-out targets. |
+| The edit moves or re-frames the subject | Check original pair alignment and inspect the shared crop. Use strict mode for aligned pairs and keep unintended global differences out of the targets. |
+| Out of memory before the first step | Try `offload_during_startup=true` for the cache-building phase. If the run still runs out during training, try one reference, lower resolution, or a native quantized flavour. |
+| Fine text or a small repair keeps disappearing | Check that it survives the training crop and is visible at training resolution. Compare the raw output before deciding the LoRA failed. Snapback can erase small or low-contrast changes. |
+| Validation is skipped | Set `ideogram_validation=true` and a positive `validation_steps` interval. For paired validation, check the logs for how many edit-validation samples were collected. |
+
+## Ideogram 4.0
+
+Use `model_flavour=fp8` or `model_flavour=nf4` to keep training Ideogram 4.0. An explicit official 4.0 repository also selects its legacy flavour if none is set. For a custom 4.0 checkpoint, set the flavour explicitly. 4.0 is text-to-image only, can use the projected text cache, and does not load the 4.6 assistant. The old prompt upsampler and asymmetric CFG options apply to 4.0 only.

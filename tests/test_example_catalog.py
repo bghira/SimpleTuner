@@ -54,6 +54,36 @@ class ExampleCatalogTests(unittest.TestCase):
                     if reference.startswith("_shared/"):
                         self.assertTrue((root / reference).is_file(), reference)
 
+    def test_ideogram_46_examples_use_native_weights_and_separate_caches(self):
+        root = get_examples_dir()
+        catalog = {name: path for name, path in discover_examples(root).items() if name.startswith("ideogram/")}
+        default_name = "ideogram/4.6/default/peft-lora"
+        self.assertEqual(
+            set(catalog),
+            {
+                default_name,
+                "ideogram/4.6/48g/image.peft-lora",
+                "ideogram/4.6/80g/image.peft-lora",
+                "ideogram/4.6-fp8/24g/image.peft-lora",
+                "ideogram/4.6-fp8/32g/image.peft-lora",
+            },
+        )
+        for name, path in catalog.items():
+            with self.subTest(example=name):
+                config = json.loads(path.read_text())
+                self.assertEqual(config["lora_format"], "comfyui")
+                self.assertEqual(config["base_model_precision"], "no_change")
+                self.assertEqual(config["mixed_precision"], "bf16")
+                self.assertTrue(config["ideogram_validation"])
+                self.assertNotIn("validation_negative_prompt", config)
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(copy_example(default_name, directory))
+            bundle = Path(directory) / default_name
+            config = json.loads((bundle / "config.json").read_text())
+            dataset, text_cache = json.loads((bundle / config["data_backend_config"]).read_text())
+            self.assertTrue(dataset["cache_dir_vae"].startswith("cache/vae/ideogram46/"))
+            self.assertEqual(text_cache["cache_dir"], "cache/text/ideogram46")
+
     def test_copy_nested_example_keeps_shared_and_local_assets(self):
         name = "flux3_image/klein/24g/peft-lora"
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):

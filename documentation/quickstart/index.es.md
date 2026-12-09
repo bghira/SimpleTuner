@@ -31,7 +31,8 @@ Guías paso a paso para entrenar cada arquitectura de modelo compatible.
 | **Mage-Flow** | 4B | [MIT](https://opensource.org/license/mit) | Sí | [Guía de Mage-Flow](MAGEFLOW.es.md) |
 | **Boogu-Image** | - | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Sí | [Guía de Boogu-Image](BOOGU_IMAGE.es.md) |
 | **zlab i1** | 3B | [MIT](https://opensource.org/license/mit) | Sí | [Guía de zlab i1](ZLAB_i1.es.md) |
-| **Ideogram 4** | 9B | [Ideogram 4 Non-Commercial](https://huggingface.co/ideogram-ai/ideogram-4-nf4/blob/main/LICENSE.md) | No<sup>5</sup> | [Guía de Ideogram 4](IDEOGRAM4.es.md) |
+| **Ideogram 4.6** | 9B | [Ideogram 4.6 Non-Commercial](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) | No<sup>5</sup> | [Ideogram 4.6 Dev](IDEOGRAM4.es.md) |
+| **Ideogram 4.0** | 9B | [Ideogram 4 Non-Commercial](https://huggingface.co/ideogram-ai/ideogram-4-nf4/blob/main/LICENSE.md) | No<sup>5</sup> | [Guía de Ideogram 4.0](IDEOGRAM4.es.md#ideogram-40) |
 | **ERNIE-Image** | - | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Sí | [Guía de ERNIE](ERNIE.md) |
 
 ### DiT / Transformer

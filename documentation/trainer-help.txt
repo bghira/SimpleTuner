@@ -2031,16 +2031,16 @@ options:
                         Convert non-JSON Ideogram 4 prompts into the
                         structured JSON caption schema.
   --ideogram_validation [IDEOGRAM_VALIDATION]
-                        Temporarily enable Ideogram validation by reusing the
-                        conditional transformer for CFG's unconditional pass.
+                        Enable Ideogram validation. Ideogram 4.6 samples
+                        without classifier-free guidance.
   --ideogram_prompt_upsample [IDEOGRAM_PROMPT_UPSAMPLE]
-                        Use Ideogram 4's prompt enhancer to rewrite prompts
-                        before text embedding cache generation.
+                        Use the Ideogram 4.0 prompt enhancer before text
+                        embedding cache generation. Not supported on 4.6.
   --ideogram_fp8_base_upcast [IDEOGRAM_FP8_BASE_UPCAST]
                         Dequantize Ideogram 4's native FP8 transformer weights
                         to the training dtype (bf16) at load time.
   --ideogram_prompt_enhancer_head_id IDEOGRAM_PROMPT_ENHANCER_HEAD_ID
-                        Hugging Face repo id for Ideogram 4's prompt
+                        Hugging Face repo ID for the Ideogram 4.0 prompt
                         upsampling LM head.
   --ideogram_schedule_mu IDEOGRAM_SCHEDULE_MU
                         Base mean used by Ideogram 4's resolution-aware logit-
@@ -2049,11 +2049,10 @@ options:
                         Standard deviation used by Ideogram 4's logit-normal
                         training timestep schedule.
   --ideogram_load_unconditional_transformer [IDEOGRAM_LOAD_UNCONDITIONAL_TRANSFORMER]
-                        Load Ideogram 4's frozen image-only unconditional
-                        transformer for real asymmetric CFG during validation
-                        and distillation.
+                        Load the frozen Ideogram 4.0 image-only unconditional
+                        transformer for asymmetric CFG. Not supported on 4.6.
   --ideogram_uncond_ramtorch [IDEOGRAM_UNCOND_RAMTORCH]
-                        Hold the Ideogram 4 unconditional transformer in CPU
+                        Hold the Ideogram 4.0 unconditional transformer in CPU
                         RAM via RamTorch instead of fully on-GPU.
   --krea2_reference_latents [KREA2_REFERENCE_LATENTS]
                         Enable Krea 2 reference-dataset training with image-
