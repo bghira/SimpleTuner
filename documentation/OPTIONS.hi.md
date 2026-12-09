@@ -71,6 +71,8 @@ simpletuner configure config/foo/config.json
 
 रेफ़रेंस इमेज के साथ ट्रेन करने के लिए `model_flavour: "sft-edit"` या `"base-edit"` चुनें। ये फ़्लेवर संबंधित SFT या Base checkpoint से शुरू होते हैं और आपके adapter के माध्यम से रेफ़रेंस कंडीशनिंग सीखते हैं। `simpletuner/examples/moss_image/sft-edit/default/peft-lora` या `moss_image/base-edit/default/peft-lora` से शुरू करें; इनमें प्रति बैच एक लक्ष्य इमेज, 512-स्केल ट्रेनिंग, REPA और डेटासेट वैलिडेशन शामिल हैं।
 
+`ideogram` का डिफ़ॉल्ट फ़्लेवर `4.6` (BF16) है। छोटे 4.6 चेकपॉइंट के लिए `4.6-fp8` या `4.6-nf4` चुनें। तीनों में वैकल्पिक रेफ़रेंस इमेज और `lora_format=comfyui` उपलब्ध हैं। स्टैंडर्ड LoRA ट्रेनिंग में फ़्रोज़न असिस्टेंट डिफ़ॉल्ट रूप से लोड होता है। इसे बंद करने के लिए `disable_assistant_lora=true` सेट करें। `fp8` या `nf4` स्पष्ट रूप से चुनने पर अब भी 4.0 लोड होता है। [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.hi.md).
+
 ### `--hdit_coarse_loops`
 
 हर डीनॉइज़िंग चरण में कम रिज़ॉल्यूशन वाले ब्लॉक उन्हीं वज़नों के साथ दो बार चलाने के लिए `hdit_coarse_loops: 2` सेट करें। नया मॉडल एक पास चलाता है। विकल्प छोड़ने पर चेकपॉइंट का मान लागू होता है। कई पास होने पर बॉटलनेक में इमेज टोकन के लिए एक्सक्लूसिव सेल्फ़-अटेंशन सक्रिय होता है। प्रशिक्षण में अंतिम लॉस में बीच के RGB अनुमानों के फ़्लो लॉस का औसत जोड़ा जाता है। सैंपलिंग में केवल अंतिम पास डिकोड होता है। पहले पास का परिणाम देखने के लिए पाइपलाइन में `coarse_loops=1` दें।
@@ -244,7 +246,7 @@ simpletuner configure config/foo/config.json
 
 - **What**: text embed cache में पूरा raw text encoder output store करता है।
 - **Default**: `False`
-- **Why**: default setting model-specific compact cache layouts को allow करती है। उदाहरण के लिए, Ideogram 4 cache files लिखने से पहले अपने 13-layer Qwen hidden-state stack को transformer की frozen `llm_cond_norm` और `llm_cond_proj` layers से project करता है; ये layers LoRA और full transformer training दोनों में frozen रहती हैं।
+- **Why**: default setting model-specific compact cache layouts को allow करती है। उदाहरण के लिए, Ideogram 4.0 cache files लिखने से पहले अपने 13-layer Qwen hidden-state stack को transformer की frozen `llm_cond_norm` और `llm_cond_proj` layers से project करता है; ये layers LoRA और full transformer training दोनों में frozen रहती हैं।
 - **When to use**: cache compatibility debugging के लिए, जब आपको raw unprojected text encoder features चाहिए हों, या जब आप Ideogram-style architecture को scratch training के लिए adapt कर रहे हों और text projection fixed pretrained component न हो।
 
 ### `--text_cache_ondemand`

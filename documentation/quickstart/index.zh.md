@@ -31,7 +31,8 @@
 | **Mage-Flow** | 4B | [MIT](https://opensource.org/license/mit) | 是 | [Mage-Flow 指南](MAGEFLOW.zh.md) |
 | **Boogu-Image** | - | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | 是 | [Boogu-Image 指南](BOOGU_IMAGE.zh.md) |
 | **zlab i1** | 3B | [MIT](https://opensource.org/license/mit) | 是 | [zlab i1 指南](ZLAB_i1.zh.md) |
-| **Ideogram 4** | 9B | [Ideogram 4 Non-Commercial](https://huggingface.co/ideogram-ai/ideogram-4-nf4/blob/main/LICENSE.md) | 否<sup>5</sup> | [Ideogram 4 指南](IDEOGRAM4.zh.md) |
+| **Ideogram 4.6** | 9B | [Ideogram 4.6 Non-Commercial](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL) | 否<sup>5</sup> | [Ideogram 4.6 Dev](IDEOGRAM4.zh.md) |
+| **Ideogram 4.0** | 9B | [Ideogram 4 Non-Commercial](https://huggingface.co/ideogram-ai/ideogram-4-nf4/blob/main/LICENSE.md) | 否<sup>5</sup> | [Ideogram 4.0 指南](IDEOGRAM4.zh.md#ideogram-40) |
 | **ERNIE-Image** | - | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | 是 | [ERNIE 指南](ERNIE.md) |
 
 ### DiT / Transformer

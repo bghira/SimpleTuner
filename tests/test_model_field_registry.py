@@ -85,23 +85,29 @@ class TestModelFieldRegistry(unittest.TestCase):
         self.assertIn("validation_lyrics", validation_fields)
         self.assertIn("validation_audio_duration", validation_fields)
 
-    def test_flux3_assistant_controls_are_available_for_distilled_lora(self):
+    def test_assistant_controls_are_available_for_supported_lora_flavours(self):
         assistant_fields = {
             "assistant_lora_path",
             "assistant_lora_strength",
             "assistant_lora_inference_strength",
             "disable_assistant_lora",
         }
-        for flavour, model_type, expected in (
-            ("klein", "lora", True),
-            ("klein-base", "lora", False),
-            ("klein", "full", False),
+        for family, flavour, model_type, expected in (
+            ("flux3_image", "klein", "lora", True),
+            ("flux3_image", "klein-base", "lora", False),
+            ("flux3_image", "klein", "full", False),
+            ("ideogram", "4.6", "lora", True),
+            ("ideogram", "4.6-fp8", "lora", True),
+            ("ideogram", "4.6-nf4", "lora", True),
+            ("ideogram", "fp8", "lora", False),
+            ("ideogram", "nf4", "lora", False),
+            ("ideogram", "4.6", "full", False),
         ):
-            with self.subTest(flavour=flavour, model_type=model_type):
+            with self.subTest(family=family, flavour=flavour, model_type=model_type):
                 fields = {
                     field.name
                     for field in self.registry.get_fields_for_tab(
-                        "model", context={"model_family": "flux3_image", "model_flavour": flavour, "model_type": model_type}
+                        "model", context={"model_family": family, "model_flavour": flavour, "model_type": model_type}
                     )
                 }
                 self.assertEqual(fields & assistant_fields, assistant_fields if expected else set())

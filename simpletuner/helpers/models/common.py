@@ -166,7 +166,7 @@ upstream_config_sources = {
     "wan": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
     "infinitetalk": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
     "hunyuanvideo": "tencent/HunyuanVideo-1.5",
-    "ideogram": "ideogram-ai/ideogram-4-fp8",
+    "ideogram": "ideogram-ai/Ideogram-4.6-dev",
     "krea2": "krea/Krea-2-Raw",
     "minimaxh3": "MiniMaxAI/MiniMax-H3",
 }

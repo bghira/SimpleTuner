@@ -5512,6 +5512,31 @@ class TrainingWorkflowTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_ideogram_46_restores_the_saved_assistant_opt_out(self):
+        self.with_sample_environment()
+        config_path = self.config_dir / "test-config" / "config.json"
+        config = json.loads(config_path.read_text())
+        config.update(
+            {
+                "--model_family": "ideogram",
+                "--model_flavour": "4.6",
+                "--pretrained_model_name_or_path": "ideogram-ai/Ideogram-4.6-dev",
+                "--disable_assistant_lora": True,
+            }
+        )
+        config_path.write_text(json.dumps(config))
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.switch_to_model_tab()
+            page.wait_for_tab("model")
+            opt_out = (By.CSS_SELECTOR, "#model-tab-content input#disable_assistant_lora")
+            WebDriverWait(driver, 15).until(EC.element_located_to_be_selected(opt_out))
+
+        self.for_each_browser("ideogram_assistant_opt_out", scenario)
+
     def test_configure_and_start_training(self) -> None:
         self.with_sample_environment()
 

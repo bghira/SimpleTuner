@@ -300,7 +300,9 @@ def register_lora_fields(registry: "FieldRegistry") -> None:
     assistant_dependencies = [
         FieldDependency(field="model_type", value="lora"),
         FieldDependency(
-            field="model_family", operator="in", values=["flux", "flux3_image", "z_image", "ernie", "kandinsky6_video"]
+            field="model_family",
+            operator="in",
+            values=["flux", "flux3_image", "z_image", "ernie", "kandinsky6_video", "ideogram"],
         ),
         FieldDependency(
             field="model_flavour",
@@ -313,6 +315,9 @@ def register_lora_fields(registry: "FieldRegistry") -> None:
                 "pro-5s-int8-convrot",
                 "pro-distill-5s",
                 "pro-distill-5s-int8-convrot",
+                "4.6",
+                "4.6-fp8",
+                "4.6-nf4",
             ],
         ),
     ]

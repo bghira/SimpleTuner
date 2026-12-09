@@ -1,210 +1,42 @@
-# Ideogram 4 クイックスタート
+# Ideogram 4.6 Dev クイックスタート
 
-このガイドでは、SimpleTuner で Ideogram 4 LoRA を学習する方法を説明します。Ideogram 4 は約9Bパラメータの flow-matching 画像モデルで、文字表現、レイアウト、複雑なプロンプト追従に強いモデルです。公開チェックポイントは FP8 重みで配布されており、SimpleTuner でも FP8 をデフォルトとして使います。
+`model_family=ideogram` の既定のチェックポイントは Ideogram 4.6 Dev です。BF16 版（`model_flavour=4.6`）はテキストからの画像生成と、任意の参照画像を使った学習に対応します。使用する Hugging Face リポジトリへのアクセスを承認してください。
 
-スターター設定:
+## 学習の開始
 
-```bash
-simpletuner/examples/ideogram/fp8/default/peft-lora/config.json
-```
-
-## ハードウェアと精度
-
-推奨開始点:
-
-- **標準:** FP8 ベース重み、bf16 の LoRA 学習重み、rank 16-32。
-- **低VRAM:** ベースモデルに NF4 を使う。
-- **高VRAM:** 十分なVRAMがある場合は bf16-upcast 重み（`ideogram_fp8_base_upcast=true`）で量子化ロードを避ける。ロード時にネイティブFP8チェックポイントを学習dtypeへ逆量子化します（transformerは約18 GiB）。
-
-H100 80GB での実測値です。native FP8（`base_model_precision=fp8-torchao`、`quantize_via=pipeline`）、rank 32 LoRA、bf16 mixed precision、gradient checkpointing 有効、1024px square、validation 無効のトレーニングピーク:
-
-| Batch size | Peak VRAM |
-| --- | ---: |
-| 1 | 15,999 MiB / 15.6 GiB |
-| 2 | 20,095 MiB / 19.6 GiB |
-| 4 | 28,603 MiB / 27.9 GiB |
-
-Validation には別の生成ピークがあるため、`ideogram_validation=true` を使う場合は余裕を見てください。小さいGPUでは FP8 または NF4、rank 8-16、gradient checkpointing、offload から始めてください。Apple Silicon（MPS）でも Ideogram 4 を学習できます。FP8 チェックポイントは読み込み時に自動で bf16 へ逆量子化されます。メモリ削減には `base_model_precision=int8-sdnq` と `quantize_via=cpu` を指定してください（FP8/NF4 は CUDA 専用です）。
-
-### Torch compile
-
-`torch.compile` では、native FP8 重みに regional compilation を使う設定を推奨します:
-
-```json
-{
-  "dynamo_backend": "inductor",
-  "dynamo_use_regional_compilation": true
-}
-```
-
-通常の `dynamo_backend="inductor"` も動作しますが、モデル全体の初回 step コンパイルは遅くなります。現時点では Ideogram 4 LoRA で `dynamo_mode="reduce-overhead"` や `dynamo_fullgraph=true` は避けてください。PEFT LoRA レイヤーが 2 回目の compiled invocation で CUDA graph output reuse を踏むことがあります。
-
-## 設定
-
-設定と dataloader をコピーします:
+[インストールガイド](../INSTALL.ja.md)に従って SimpleTuner を導入します。チェックアウトから BF16 の初期設定と共有データローダーをコピーして学習を開始します。この例は Domokun のデモデータセットを使用し、検証も有効にします。
 
 ```bash
 mkdir -p config/examples/_shared
-cp simpletuner/examples/ideogram/fp8/default/peft-lora/config.json config/config.json
-cp simpletuner/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json config/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json
-```
-
-重要な項目:
-
-```json
-{
-  "model_type": "lora",
-  "model_family": "ideogram",
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu",
-  "mixed_precision": "bf16",
-  "train_batch_size": 1,
-  "resolution": 1024,
-  "resolution_type": "pixel_area",
-  "gradient_checkpointing": true,
-  "ideogram_auto_json": true,
-  "ideogram_validation": true,
-  "ideogram_schedule_mu": 0.0,
-  "ideogram_schedule_std": 1.5
-}
-```
-
-FP8 が最初の推奨です:
-
-```json
-{
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu"
-}
-```
-
-低VRAMでは NF4 を使えます:
-
-```json
-{
-  "base_model_precision": "nf4-bnb",
-  "base_model_default_dtype": "bf16",
-  "quantize_via": "cpu"
-}
-```
-
-Apple Silicon（MPS）では、代わりに SDNQ int8 を使用してください：
-
-```json
-{
-  "base_model_precision": "int8-sdnq",
-  "quantize_via": "cpu"
-}
-```
-
-## Text Embed Cache
-
-Ideogram 4 の text encoder 出力は、13 層の Qwen hidden-state を連結したものです。デフォルトでは、SimpleTuner は text embed cache ファイルへ書き込む前に、transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で raw features を投影します。これにより cache file は大幅に小さくなり、transformer が実際に消費する conditioning tensor を保持できます。
-
-この projection layer は LoRA と full transformer training の両方で凍結されます。text encoder training、標準以外の LoRA、または `llm_cond_norm` / `llm_cond_proj` を明示的に含む LoRA target では、SimpleTuner は raw text encoder output を cache に保持します。
-
-cache の大きなコストは保存された padding ではなく feature 幅です。text embed precompute は prompt ごとの実際の token 長で 1 ファイルを書きます。batch padding は後でメモリ上だけで行われます。raw 13-layer tensor は `13 * 4096 = 53,248` 個の float32 値/token、serialization overhead 前で約 0.203 MiB/token です。512-token caption は raw で約 104 MiB、projected bf16 cache では約 4.5 MiB になります。
-
-この経路を使って Ideogram に似たモデルを scratch から学習し、text projection が固定済み pretrained component ではない場合は、projected cache を無効化し、raw text embed storage がかなり大きくなる前提で計画してください。
-
-raw text encoder features が必要な場合、または cache 互換性をデバッグする場合だけ full cache を使ってください:
-
-```json
-{
-  "text_embed_full_cache": true
-}
-```
-
-これは Ideogram 4 の projected text embed cache 最適化を無効化し、13 層すべての text encoder output を保存します。
-
-## 検証
-
-Ideogram の検証は明示的に有効化するまで無効です:
-
-```json
-{
-  "ideogram_validation": true
-}
-```
-
-上流の Ideogram CFG 推論は、画像のみを処理する別の unconditional transformer を想定しています。`ideogram_validation=true` のみの場合、検証は negative prompt の embeds を conditional transformer に通して unconditional pass を近似するため、プロンプトと negative prompt の挙動を確認できます。
-
-プロキシではなく本物の非対称 CFG を実行するには、別の unconditional transformer を読み込みます:
-
-```json
-{
-  "ideogram_validation": true,
-  "ideogram_load_unconditional_transformer": true
-}
-```
-
-これは Ideogram 4 の凍結された画像専用 unconditional transformer を conditional と並行して読み込みます。検証はテキスト conditioning をゼロにした本物の unconditional pass を実行し、AnyFlow 蒸留は fused guidance のターゲットを negative prompt によるプロキシではなく本物の unconditional ブランチに対して計算します。FP8 チェックポイントでは約 10 GiB、`ideogram_fp8_base_upcast=true` で bf16 に逆量子化する場合は約 18 GiB の追加 VRAM を見込んでください。
-
-VRAM が足りない場合は `ideogram_uncond_ramtorch=true` を設定すると、unconditional transformer を RamTorch 経由で CPU RAM に保持し、forward pass ごとにレイヤーをアクセラレータへストリーミングします（生成速度と引き換えに VRAM を節約）。
-
-## Caption 形式
-
-Ideogram 4 では構造化 JSON caption が望ましいです。推奨フィールド:
-
-- `high_level_description`
-- `style_description`
-- `style_description.color_palette`、hex color を使う
-- `compositional_deconstruction.background`
-- `compositional_deconstruction.elements`
-- 任意の `bbox`、形式は `[x1, y1, x2, y2]`
-
-通常テキストと JSON caption が混在する場合は、次を有効のままにします:
-
-```json
-{
-  "ideogram_auto_json": true
-}
-```
-
-通常テキストは Ideogram JSON schema に包まれ、既存 JSON は正規化されて保持されます。ただし、構図、背景、要素、色まで書いた手動 JSON caption のほうが安定します。
-
-## Prompt upsampling
-
-任意で prompt upsampling を有効化できます:
-
-```json
-{
-  "ideogram_prompt_upsample": true,
-  "ideogram_prompt_enhancer_head_id": "diffusers/qwen3-vl-8b-instruct-lm-head"
-}
-```
-
-アップサンプラーは JSON 変換と埋め込みの前に、正の学習キャプションと検証プロンプトを書き直します。負のプロンプトと dropout の空キャプションは保持されます。展開した埋め込みは別にキャッシュされ、元のファイルも保持されます。
-
-## LoRA と LyCORIS
-
-標準 PEFT LoRA は attention projection を対象にします:
-
-```json
-{
-  "lora_type": "standard",
-  "lora_rank": 32
-}
-```
-
-LyCORIS/LoKr は Ideogram が公開している `Attention` と `FeedForward` モジュールクラスを対象にできます。full-matrix LoKr は非常に大きくなる場合があるため、素早い反復では標準 LoRA から始めてください。
-
-## Loss の目安
-
-Ideogram の loss は他のモデルより高く見えることがあります。`1.0` 付近またはそれ以上でも、モデルが壊れているとは限らず、検証画像の一貫性が失われるとは限りません。
-
-テストでは、step loss が約 `0.3-1.3` の範囲で揺れ、時々より高い spike が出ても、Ideogram は一貫した検証画像を生成しました。低い scalar loss だけを期待せず、検証画像、プロンプト追従、loss が継続的に発散していないかを見て判断してください。
-
-## 学習
-
-```bash
+cp simpletuner/examples/ideogram/4.6/default/peft-lora/config.json config/config.json
+cp simpletuner/examples/_shared/multidatabackend-ideogram46-dreambooth-1024px.json config/examples/_shared/
 simpletuner train
 ```
 
-開発環境:
+## チェックポイントとサンプル設定
 
-```bash
-CONFIG_BACKEND=json CONFIG_PATH=config/config.json .venv/bin/python simpletuner/train.py
-```
+| バリアント | 公開の重み | 同梱の LoRA プリセット |
+| --- | --- | --- |
+| `4.6` | [BF16](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) | `default`, `48g`, `80g` |
+| `4.6-fp8` | [FP8](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-fp8) | `24g`, `32g` |
+| `4.6-nf4` | [NF4](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-nf4) | BF16 の設定をコピーしてバリアントを変更 |
+
+公開された精度で重みを読み込むには `base_model_precision=no_change`、学習には `mixed_precision=bf16` を使います。BF16 の transformer は重みだけで約 18 GiB あり、活性化、アシスタント、テキストエンコード、検証には別途メモリが必要です。まずバッチサイズ 1 と勾配チェックポイントから試してください。VRAM 別の設定は目安であり、4.6 で測定した最小値ではありません。CUDA でメモリを節約するならネイティブ FP8 または NF4 を使えます。NF4 には CUDA と bitsandbytes が必要です。Apple Silicon では BF16 を使ってください。MPS では FP8 を読み込む際に逆量子化するため、モデルのメモリは減りません。
+
+## LoRA と検証
+
+同梱の設定は標準 PEFT LoRA を使い、`lora_format=comfyui` で ComfyUI の結合済みキーに書き出します。対象には結合済み QKV、attention 出力、FFN の射影が含まれます。どの 4.6 バリアントでも、標準 LoRA 学習時は既定で [Ostris Ideogram 4.6](https://huggingface.co/ostris/ideogram_4_training_adapter/blob/main/ideogram46_training_adapter_v1.safetensors) を読み込み、凍結します。ダウンロードと読み込みを省くには `disable_assistant_lora=true`、別のアダプターを使うには `assistant_lora_path` を設定します。検証時は既定で無効です。
+
+サンプルを生成するには `ideogram_validation=true` にし、`validation_num_inference_steps=12` から試してください。Ideogram 4.6 は CFG、ネガティブプロンプト、独立した無条件 transformer を使用しません。4.0 のプロンプト拡張器は無効のままにしてください。
+
+## キャプション、参照画像、キャッシュ
+
+テキストから画像を生成する学習には、自分のキャプションを使うか、[付属のデータローダー](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/_shared/multidatabackend-ideogram46-dreambooth-1024px.json)を編集します。`ideogram_auto_json=true` では平文が Ideogram の JSON スキーマに変換されます。構造化キャプションには `high_level_description`、`style_description`、背景と要素を持つ `compositional_deconstruction` を指定できます。参照データセットなしでも学習できます。
+
+編集を学習するには `conditioning_data` で 1 つ以上の条件データセットをターゲットに紐付け、ファイル名でペアにします。クロップを揃える場合は `reference_strict`、縦横比が異なる場合は `reference_loose` を使います。前処理後の参照画像は幅と高さを 32 ピクセルの倍数にします。ターゲットのキャプションに編集指示を書きます。`instruction_caption` を含む JSON もそのまま保持されます。`validation_using_datasets=true` でペアの参照画像を検証するか、プロンプトライブラリで参照画像を指定します。[データローダーガイド](../DATALOADER.ja.md)を参照してください。
+
+4.0 から移行する際は新しいキャッシュと出力ディレクトリを使います。4.6 の VAE 潜在表現は正規化が異なります。テキストキャッシュは Qwen の 13 層の特徴を射影せずパディングなしで保存し、512 トークンでシリアライズ前に約 104 MiB を使います。同梱の設定では `cache/vae/ideogram46` と `cache/text/ideogram46` を使います。4.0 のチェックポイントやアダプターから再開せず、新しい学習を開始してください。
+
+## Ideogram 4.0
+
+旧 Ideogram 4.0 を使うには `model_flavour=fp8` または `model_flavour=nf4` を選択します。公式 4.0 リポジトリを直接指定した場合も、バリアント未指定なら旧版が選択されます。カスタム 4.0 チェックポイントの場合はバリアントを明示してください。4.0 はテキストからの画像生成専用で、射影済みテキストキャッシュを利用でき、4.6 のアシスタントは読み込みません。CFG、`ideogram_load_unconditional_transformer`、プロンプト拡張器は 4.0 専用です。

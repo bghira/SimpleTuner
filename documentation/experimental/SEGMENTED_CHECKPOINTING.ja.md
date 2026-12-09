@@ -391,7 +391,7 @@ HunyuanVideo はこの training shape では activation が重いです。Per-bl
 
 ### Ideogram 4.0
 
-Example: `ideogram/fp8/default/peft-lora`. Resolution: 1024x1024. `fp8` flavour は Ideogram 4 の native weight-only fp8 checkpoint を使います (`base_model_precision=no_change`)。`bf16-upcast` は `ideogram_fp8_base_upcast=true` を設定し、ロード時に base weights を bf16 に dequantize します。他の `base_model_precision`（例: `int8-sdnq`）を指定した場合も先に dequantize されるため、quantizer は実際の weights に対して動作します。
+以下の測定には旧 Ideogram 4.0 のサンプルを使用しました。同じモデルを選択するには `model_family=ideogram` と `model_flavour=fp8` を設定します。Resolution: 1024x1024. `fp8` flavour は Ideogram 4 の native weight-only fp8 checkpoint を使います (`base_model_precision=no_change`)。`bf16-upcast` は `ideogram_fp8_base_upcast=true` を設定し、ロード時に base weights を bf16 に dequantize します。他の `base_model_precision`（例: `int8-sdnq`）を指定した場合も先に dequantize されるため、quantizer は実際の weights に対して動作します。
 
 このテーブルの以前の版は、Ideogram が `gradient_checkpointing_interval`、`gradient_checkpointing_segment_stride`、`gradient_checkpointing_backend` を反映する前（custom loader が共有の wiring をスキップしていた）、かつ `int8-sdnq` が fp8 checkpoint を実際に quantize する前に測定されたものです — すべての checkpointing 行は、実際には fp8-native weights に対する full-layer torch checkpointing でした。以下の H100 の数値は修正後のもので、L40S 行は再測定待ちです。
 

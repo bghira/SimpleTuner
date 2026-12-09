@@ -27,7 +27,7 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 | HeartMuLa | 3B | [HEARTMULA.es.md](quickstart/HEARTMULA.es.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.es.md](quickstart/HIDREAM.es.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.es.md](quickstart/HUNYUANVIDEO.es.md) |
-| Ideogram 4 | 9B | [IDEOGRAM4.es.md](quickstart/IDEOGRAM4.es.md) |
+| Ideogram 4.6 / 4.0 | 9B | [IDEOGRAM4.es.md](quickstart/IDEOGRAM4.es.md) |
 | InfiniteTalk | 14B | [INFINITETALK.es.md](quickstart/INFINITETALK.es.md) |
 | Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.es.md](quickstart/KANDINSKY5_IMAGE.es.md) |
 | Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.es.md](quickstart/KANDINSKY5_VIDEO.es.md) |
@@ -81,7 +81,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
-| Ideogram 4 | ✓ | ✓ | ✓* | ✗ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓* | ✗ | ✓ opcionales (4.6) |
 | InfiniteTalk | ✓ | ✓ | ✓* | ✗ | audio + I2V req |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓* | ✗ | ✓ I2I |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
@@ -133,7 +133,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
-| Ideogram 4 | fp8 default, nf4 optional | bf16 |
+| Ideogram 4.6 / 4.0 | 4.6: BF16 predeterminado, FP8 o NF4 opcional<br>4.0: FP8 o NF4 explícito | bf16 |
 | InfiniteTalk | int8 optional | bf16 |
 | Kandinsky 5.0 Image | int8 optional | bf16 |
 | Kandinsky 5.0 Video | int8 optional | bf16 |
@@ -185,7 +185,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | ✓ | ✓ | ✓ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓ | ✗ |
 | InfiniteTalk | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓ | ✓ |
@@ -239,7 +239,7 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Ideogram 4.6 / 4.0 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
 | InfiniteTalk | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -291,7 +291,7 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
-| Ideogram 4 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
+| Ideogram 4.6 / 4.0 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
 | InfiniteTalk | UMT5 + Wav2Vec2 | no especificado + 95M | Wan VAE |
 | Kandinsky 5.0 Image | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Flux VAE (AutoencoderKL) |
 | Kandinsky 5.0 Video | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE |

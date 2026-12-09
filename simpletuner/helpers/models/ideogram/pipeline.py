@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import types
 import warnings
 from dataclasses import dataclass
@@ -16,16 +17,20 @@ from huggingface_hub import hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError
 from PIL import Image
 from safetensors.torch import load_file
+from torch.nn.functional import pad
 from transformers import AutoConfig, AutoModel, AutoTokenizer
 from transformers.masking_utils import create_causal_mask
 
 from simpletuner.helpers.models.ideogram.autoencoder import AutoEncoder, AutoEncoderParams, convert_diffusers_state_dict
 from simpletuner.helpers.models.ideogram.caption_verifier import CaptionVerifier
 from simpletuner.helpers.models.ideogram.constants import (
+    DEFAULT_IDEOGRAM_FLAVOUR,
+    IDEOGRAM_46_REPOS,
     IMAGE_POSITION_OFFSET,
     LLM_TOKEN_INDICATOR,
     OUTPUT_IMAGE_INDICATOR,
     QWEN3_VL_ACTIVATION_LAYERS,
+    REFERENCE_PATCH_SIZE,
     SEQUENCE_PADDING_INDICATOR,
 )
 from simpletuner.helpers.models.ideogram.prompt_enhancer import (
@@ -45,6 +50,12 @@ from simpletuner.helpers.models.ideogram.quantized_loading import (
     swap_linears_to_bnb4bit,
     swap_linears_to_fp8,
 )
+from simpletuner.helpers.models.ideogram.reference import (
+    insert_reference_tokens,
+    normalize_v46_latents,
+    pack_reference_batch,
+    patchify_latents,
+)
 from simpletuner.helpers.models.ideogram.scheduler import (
     LogitNormalSchedule,
     get_schedule_for_resolution,
@@ -52,7 +63,7 @@ from simpletuner.helpers.models.ideogram.scheduler import (
 )
 from simpletuner.helpers.models.ideogram.transformer import Ideogram4Config, Ideogram4Transformer
 from simpletuner.helpers.models.prompt_upsampling import upsample_prompt_batch
-from simpletuner.helpers.training.lora_format import get_peft_kwargs
+from simpletuner.helpers.training.lora_format import collect_lora_alphas, get_peft_kwargs
 
 
 def _load_subfolder_state_dict(repo_id: str, subfolder: str, basename: str) -> dict[str, torch.Tensor]:
@@ -166,6 +177,8 @@ def _build_transformer(
     device: torch.device,
     dtype: torch.dtype,
 ) -> "Ideogram4Transformer":
+    if transformer_config.ref_in_channels is not None:
+        _fuse_attention_weights(state_dict, transformer_config.num_layers)
     fp8 = is_fp8_state_dict(state_dict)
     if fp8 and not device_supports_float8(device):
         # MPS (and other backends without float8 storage) can't hold the FP8
@@ -182,17 +195,33 @@ def _build_transformer(
         model.rotary_emb.materialize_buffers(device)
         load_fp8_state_dict(model, state_dict, device=device, dtype=dtype, assign=True)
     elif is_bnb4bit_state_dict(state_dict):
-        model = Ideogram4Transformer(transformer_config)
         if device.type != "cuda":
             raise ValueError(f"bnb 4-bit weights require a CUDA device, got device={device}")
-        swap_linears_to_bnb4bit(model, compute_dtype=dtype)
-        load_bnb4bit_state_dict(model, state_dict, device=device, dtype=dtype)
-    else:
         model = Ideogram4Transformer(transformer_config)
-        model.load_state_dict(state_dict)
+        swap_linears_to_bnb4bit(model, compute_dtype=dtype, state_dict=state_dict)
+        load_bnb4bit_state_dict(model, state_dict, device=device, dtype=dtype)
+        model.is_loaded_in_4bit = True
+        if transformer_config.ref_in_channels is not None:
+            model.rotary_emb.materialize_buffers(device)
+    else:
+        with torch.device("meta"):
+            model = Ideogram4Transformer(transformer_config)
+        model.load_state_dict(state_dict, assign=True)
+        model.rotary_emb.materialize_buffers(device)
         model.to(device=device, dtype=dtype)
     model.eval()
     return model
+
+
+def _fuse_attention_weights(state_dict: dict[str, torch.Tensor], num_layers: int) -> None:
+    # The BF16 release splits Q/K/V. The quantized releases and ComfyUI already use fused weights.
+    for layer in range(num_layers):
+        prefix = f"layers.{layer}.attention."
+        if prefix + "to_q.weight" in state_dict:
+            state_dict[prefix + "qkv.weight"] = torch.cat(
+                [state_dict.pop(prefix + f"to_{axis}.weight") for axis in "qkv"], dim=0
+            )
+            state_dict[prefix + "o.weight"] = state_dict.pop(prefix + "to_out.0.weight")
 
 
 def _load_autoencoder(weights_path: str, device: torch.device, dtype: torch.dtype):
@@ -258,7 +287,7 @@ def _load_indexed_or_single_state_dict(repo_id: str, index_filename: str) -> dic
 
 @dataclass
 class Ideogram4PipelineConfig:
-    weights_repo: str = "ideogram-ai/ideogram-4-nf4"
+    weights_repo: str = IDEOGRAM_46_REPOS[DEFAULT_IDEOGRAM_FLAVOUR]
     conditional_index_filename: str = "transformer/diffusion_pytorch_model.safetensors.index.json"
     unconditional_index_filename: str = "unconditional_transformer/diffusion_pytorch_model.safetensors.index.json"
     autoencoder_filename: str = "vae/diffusion_pytorch_model.safetensors"
@@ -267,6 +296,35 @@ class Ideogram4PipelineConfig:
     patch_size: int = 2
     ae_scale_factor: int = 8
     max_text_tokens: int = 2048
+    is_v46: bool | None = None
+
+    def __post_init__(self):
+        if self.is_v46 is None:
+            self.is_v46 = self.weights_repo in IDEOGRAM_46_REPOS.values()
+
+    def transformer_config(self) -> Ideogram4Config:
+        return Ideogram4Config(ref_in_channels=512 if self.is_v46 else None)
+
+
+def _tokenize_prompt(
+    tokenizer,
+    config: Ideogram4PipelineConfig,
+    prompt: str,
+    *,
+    has_reference: bool = False,
+):
+    if config.is_v46:
+        text = f"<|im_start|>user\n{prompt}<|im_end|>\n"
+        if not has_reference:
+            text += "<|im_start|>assistant\n"
+    else:
+        messages = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
+        text = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
+    token_ids = tokenizer(text, return_tensors="pt", add_special_tokens=False)["input_ids"][0]
+    count = token_ids.shape[0]
+    if count > config.max_text_tokens:
+        raise ValueError(f"prompt has {count} tokens, exceeds max_text_tokens={config.max_text_tokens}")
+    return token_ids, count
 
 
 class Ideogram4LoraLoaderMixin(LoraBaseMixin):
@@ -342,7 +400,7 @@ class Ideogram4LoraLoaderMixin(LoraBaseMixin):
         kwargs["return_lora_metadata"] = True
         state_dict, metadata = self.lora_state_dict(pretrained_model_name_or_path_or_dict, **kwargs)
 
-        if not all("lora" in key for key in state_dict):
+        if not all("lora" in key or key.endswith(".alpha") for key in state_dict):
             raise ValueError("Invalid LoRA checkpoint. Make sure all LoRA parameter names contain `lora`.")
 
         self.load_lora_into_transformer(
@@ -396,10 +454,11 @@ class Ideogram4LoraLoaderMixin(LoraBaseMixin):
 
         from peft import LoraConfig, inject_adapter_in_model, set_peft_model_state_dict
 
-        prefix = f"{cls.transformer_name}."
-        prefixed_keys = [key for key in state_dict if key.startswith(prefix)]
-        if prefixed_keys:
-            state_dict = {key[len(prefix) :]: value for key, value in state_dict.items() if key in prefixed_keys}
+        for prefix in (f"{cls.transformer_name}.", "diffusion_model."):
+            prefixed = {key.removeprefix(prefix): value for key, value in state_dict.items() if key.startswith(prefix)}
+            if prefixed:
+                state_dict = prefixed
+                break
 
         if not state_dict:
             warnings.warn("No Ideogram transformer LoRA keys were found in the provided state dict.", stacklevel=2)
@@ -408,15 +467,20 @@ class Ideogram4LoraLoaderMixin(LoraBaseMixin):
         if adapter_name in getattr(transformer, "peft_config", {}):
             raise ValueError(f"Adapter name {adapter_name} already exists in the transformer.")
 
+        alphas = {f"{name}.alpha": alpha for name, alpha in collect_lora_alphas(state_dict).items()}
+        state_dict = {key: value for key, value in state_dict.items() if not key.endswith((".alpha", ".lora_alpha"))}
         rank = {}
         for key, value in state_dict.items():
             if "lora_B" in key and value.ndim > 1:
                 rank[key] = value.shape[1]
 
-        lora_config_kwargs = get_peft_kwargs(rank, network_alpha_dict=None, peft_state_dict=state_dict)
+        lora_config_kwargs = get_peft_kwargs(rank, network_alpha_dict=alphas, peft_state_dict=state_dict)
         if "use_dora" in lora_config_kwargs and not lora_config_kwargs["use_dora"]:
             lora_config_kwargs.pop("use_dora")
         lora_config = LoraConfig(**lora_config_kwargs)
+        register_custom_modules = getattr(transformer, "register_lora_custom_modules", None)
+        if callable(register_custom_modules):
+            register_custom_modules(lora_config)
 
         if adapter_name is None:
             adapter_name = get_adapter_name(transformer)
@@ -426,6 +490,7 @@ class Ideogram4LoraLoaderMixin(LoraBaseMixin):
             peft_kwargs["low_cpu_mem_usage"] = low_cpu_mem_usage
 
         inject_adapter_in_model(lora_config, transformer, adapter_name=adapter_name, **peft_kwargs)
+        transformer._hf_peft_config_loaded = True
         incompatible_keys = set_peft_model_state_dict(transformer, state_dict, adapter_name, **peft_kwargs)
         if incompatible_keys is not None:
             unexpected_keys = getattr(incompatible_keys, "unexpected_keys", None)
@@ -563,19 +628,21 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
         prompt_enhancer_head: Ideogram4PromptEnhancerHead | None = None,
     ) -> "Ideogram4Pipeline":
         config = config or Ideogram4PipelineConfig()
-        transformer_config = transformer_config or Ideogram4Config()
+        transformer_config = transformer_config or config.transformer_config()
         device = torch.device(device)
 
         conditional_state_dict = _load_indexed_or_single_state_dict(config.weights_repo, config.conditional_index_filename)
-        unconditional_state_dict = _load_indexed_or_single_state_dict(
-            config.weights_repo, config.unconditional_index_filename
-        )
         autoencoder_weights = hf_hub_download(repo_id=config.weights_repo, filename=config.autoencoder_filename)
 
         conditional_transformer = _build_transformer(transformer_config, conditional_state_dict, device, dtype)
         del conditional_state_dict
-        unconditional_transformer = _build_transformer(transformer_config, unconditional_state_dict, device, dtype)
-        del unconditional_state_dict
+        unconditional_transformer = None
+        if not config.is_v46:
+            unconditional_state_dict = _load_indexed_or_single_state_dict(
+                config.weights_repo, config.unconditional_index_filename
+            )
+            unconditional_transformer = _build_transformer(transformer_config, unconditional_state_dict, device, dtype)
+            del unconditional_state_dict
 
         text_tokenizer, text_encoder = _load_qwen3_vl(
             config.weights_repo,
@@ -627,25 +694,23 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
         contexts = [{"reference_images": reference_images}] * len(prompts) if reference_images else None
         return upsample_prompt_batch(self._prompt_upsampler, prompts, height=height, width=width, prompt_contexts=contexts)
 
-    def _tokenize(self, prompt: str) -> tuple[torch.Tensor, int]:
-        """Build chat-formatted token ids for a single prompt."""
-        messages = [{"role": "user", "content": [{"type": "text", "text": prompt}]}]
-        text = self.text_tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
-        encoded = self.text_tokenizer(text, return_tensors="pt", add_special_tokens=False)
-        token_ids = encoded["input_ids"][0]
-        num_text_tokens = int(token_ids.shape[0])
-        if num_text_tokens > self.config.max_text_tokens:
-            raise ValueError(f"prompt has {num_text_tokens} tokens, exceeds max_text_tokens={self.config.max_text_tokens}")
-        return token_ids, num_text_tokens
+    def _tokenize(self, prompt: str, *, has_reference: bool = False) -> tuple[torch.Tensor, int]:
+        return _tokenize_prompt(self.text_tokenizer, self.config, prompt, has_reference=has_reference)
 
     def _build_inputs(
         self,
         prompts: list[str],
         height: int,
         width: int,
+        *,
+        reference_images: Sequence[Sequence[Image.Image]] | None = None,
     ) -> dict[str, torch.Tensor]:
         """Build the packed sequence (text tokens + image tokens) for one batch."""
-        tokenized = [self._tokenize(p) for p in prompts]
+        tokenized = (
+            [self._tokenize(p) for p in prompts]
+            if reference_images is None
+            else [self._tokenize(p, has_reference=bool(images)) for p, images in zip(prompts, reference_images, strict=True)]
+        )
         batch_size = len(prompts)
 
         patch = self.config.patch_size * self.config.ae_scale_factor
@@ -750,14 +815,7 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
         )
         indicator[:, max_text_tokens:] = OUTPUT_IMAGE_INDICATOR
 
-        llm_features = torch.zeros(
-            batch_size,
-            total_seq_len,
-            prompt_embeds.shape[-1],
-            dtype=prompt_embeds.dtype,
-            device=prompt_embeds.device,
-        )
-        llm_features[:, :max_text_tokens] = prompt_embeds
+        llm_features = prompt_embeds if self.config.is_v46 else pad(prompt_embeds, (0, 0, 0, num_image_tokens))
 
         return {
             "text_position_ids": text_position_ids.to(self.device),
@@ -872,6 +930,19 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
             raise ValueError(f"negative_prompts must have length {batch_size}, got {len(negative_prompts)}")
         return negative_prompts
 
+    def _encode_reference_image(self, image: Image.Image) -> torch.Tensor:
+        image = image.convert("RGB")
+        multiple = self.config.ae_scale_factor * REFERENCE_PATCH_SIZE
+        scale = min(1.0, math.sqrt(4096**2 / (image.width * image.height)))
+        size = tuple(max(multiple, int(side * scale) // multiple * multiple) for side in image.size)
+        if image.size != size:
+            image = image.resize(size, Image.Resampling.BICUBIC)
+        pixels = torch.frombuffer(bytearray(image.tobytes()), dtype=torch.uint8)
+        pixels = pixels.reshape(image.height, image.width, 3).permute(2, 0, 1).unsqueeze(0)
+        pixels = pixels.to(device=self.device, dtype=torch.float32) / 127.5 - 1.0
+        mean, _ = self.autoencoder.encoder(pixels.to(self.dtype)).chunk(2, dim=1)
+        return normalize_v46_latents(patchify_latents(mean, self.config.patch_size))[0]
+
     @torch.no_grad()
     def __call__(
         self,
@@ -882,13 +953,14 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
         negative_prompts: str | list[str] | None = None,
         negative_prompt_embeds: torch.Tensor | None = None,
         negative_prompt_attention_mask: torch.Tensor | None = None,
+        reference_images: Sequence[Sequence[Image.Image]] | None = None,
         height: int = 1024,
         width: int = 1024,
-        num_steps: int = 128,
+        num_steps: int | None = None,
         guidance_scale: float = 7.0,
         guidance_schedule: Optional[Sequence[float] | torch.Tensor] = None,
-        mu: float = 0.0,
-        std: float = 1.5,
+        mu: float | None = None,
+        std: float | None = None,
         prompt_upsampling: bool = False,
         prompt_upsampling_temperature: float = PROMPT_UPSAMPLE_TEMPERATURE,
         seed: Optional[int] = None,
@@ -898,11 +970,27 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
         """Generate images for the given prompts."""
         if prompts is not None and isinstance(prompts, str):
             prompts = [prompts]
+        is_v46 = self.config.is_v46
+        if reference_images is not None:
+            if not is_v46:
+                raise ValueError("Reference images require an Ideogram 4.6 model.")
+            batch_size = (
+                (1 if prompt_embeds.ndim == 2 else prompt_embeds.shape[0])
+                if prompt_embeds is not None
+                else len(prompts or [])
+            )
+            if len(reference_images) != batch_size:
+                raise ValueError("Provide one list of reference images per prompt.")
+        num_steps = num_steps if num_steps is not None else (12 if is_v46 else 128)
+        mu = mu if mu is not None else (1.25 if is_v46 else 0.0)
+        std = std if std is not None else (2.25 if is_v46 else 1.5)
 
         if prompt_embeds is None:
             if prompts is None:
                 raise ValueError("Either prompts or prompt_embeds must be provided.")
             if prompt_upsampling:
+                if is_v46:
+                    raise ValueError("The Ideogram 4.0 prompt upsampler does not support Ideogram 4.6.")
                 prompts = self.upsample_prompt(
                     prompts,
                     height=height,
@@ -911,22 +999,42 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
                     max_new_tokens=self.config.max_text_tokens,
                     device=self.device,
                 )
-            self._verify_prompts(prompts, raise_on_issues=raise_on_caption_issues)
+            text_only_prompts = (
+                prompts
+                if reference_images is None
+                else [prompt for prompt, images in zip(prompts, reference_images, strict=True) if not images]
+            )
+            self._verify_prompts(text_only_prompts, raise_on_issues=raise_on_caption_issues)
 
-        schedule = schedule or get_schedule_for_resolution((height, width), known_mean=mu, std=std)
+        schedule = schedule or get_schedule_for_resolution(
+            (height, width), known_mean=mu, std=std, alpha=0.25 if is_v46 else 0.5
+        )
         step_intervals = make_step_intervals(num_steps).to(self.device)
 
-        if guidance_schedule is not None:
+        if is_v46:
+            gw_per_step = None
+        elif guidance_schedule is not None:
             gw_per_step = torch.as_tensor(guidance_schedule, dtype=torch.float32, device=self.device)
             if gw_per_step.shape != (num_steps,):
                 raise ValueError(f"guidance_schedule must have shape ({num_steps},), " f"got {tuple(gw_per_step.shape)}")
         else:
-            gw_per_step = torch.full((num_steps,), float(guidance_scale), dtype=torch.float32, device=self.device)
-        do_cfg = bool(torch.any(gw_per_step > 1.0).item())
+            gw_per_step = torch.full(
+                (num_steps,),
+                float(guidance_scale),
+                dtype=torch.float32,
+                device=self.device,
+            )
+        do_cfg = gw_per_step is not None and bool(torch.any(gw_per_step > 1.0).item())
 
         if prompt_embeds is None:
-            inputs = self._build_inputs(prompts, height=height, width=width)
-            llm_features = self._encode_text(inputs["token_ids"], inputs["text_position_ids"], inputs["indicator"])
+            reference_kwargs = {"reference_images": reference_images} if reference_images is not None else {}
+            inputs = self._build_inputs(prompts, height=height, width=width, **reference_kwargs)
+            text_end = inputs["max_text_tokens"] if is_v46 else None
+            llm_features = self._encode_text(
+                inputs["token_ids"][:, :text_end],
+                inputs["text_position_ids"][:, :text_end],
+                inputs["indicator"][:, :text_end],
+            )
             batch_size = len(prompts)
         else:
             if prompt_embeds.dim() == 2:
@@ -940,6 +1048,17 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
         grid_h, grid_w = inputs["grid_h"], inputs["grid_w"]
         max_text_tokens = inputs["max_text_tokens"]
         latent_dim = self.conditional_transformer.config.in_channels
+        conditioning_tokens = max_text_tokens
+        reference_kwargs = {}
+        if reference_images is not None:
+            references = [[self._encode_reference_image(image) for image in images] for images in reference_images]
+            reference_batch = pack_reference_batch(references, patch=self.config.patch_size, device=self.device)
+            if reference_batch is not None:
+                inputs, ref_tokens = insert_reference_tokens(inputs, max_text_tokens, reference_batch)
+                conditioning_tokens += ref_tokens
+                reference_kwargs["ref_latents"] = inputs["ref_latents"]
+        if is_v46:
+            llm_features = pad(llm_features, (0, 0, 0, conditioning_tokens - max_text_tokens + num_image_tokens))
 
         neg_inputs = None
         neg_llm_features = None
@@ -1003,7 +1122,7 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
 
         text_z_padding = torch.zeros(  # type: ignore[call-overload]
             batch_size,
-            max_text_tokens,
+            conditioning_tokens,
             latent_dim,
             dtype=torch.float32,
             device=self.device,
@@ -1028,12 +1147,13 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
                 position_ids=inputs["position_ids"],
                 segment_ids=inputs["segment_ids"],
                 indicator=inputs["indicator"],
+                **reference_kwargs,
                 **flowmap_kwargs,
             )
-            pos_v = pos_out[:, max_text_tokens:]
+            pos_v = pos_out[:, conditioning_tokens:]
 
-            gw_i = gw_per_step[i]
             if do_cfg:
+                gw_i = gw_per_step[i]
                 if self.unconditional_transformer is None:
                     neg_z = torch.cat([neg_text_z_padding, z], dim=1)
                     neg_out = self.conditional_transformer(
@@ -1068,10 +1188,13 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
         batch_size = z.shape[0]
         patch = self.config.patch_size
 
-        bn_mean = self.autoencoder.bn.running_mean.view(1, 1, -1).to(device=z.device, dtype=z.dtype)
-        bn_std = torch.sqrt(self.autoencoder.bn.running_var + self.autoencoder.bn.eps).view(1, 1, -1)
-        bn_std = bn_std.to(device=z.device, dtype=z.dtype)
-        z = z * bn_std + bn_mean
+        if self.config.is_v46:
+            z = normalize_v46_latents(z.transpose(1, 2).unsqueeze(-1), inverse=True).squeeze(-1).transpose(1, 2)
+        else:
+            bn_mean = self.autoencoder.bn.running_mean.view(1, 1, -1).to(device=z.device, dtype=z.dtype)
+            bn_std = torch.sqrt(self.autoencoder.bn.running_var + self.autoencoder.bn.eps).view(1, 1, -1)
+            bn_std = bn_std.to(device=z.device, dtype=z.dtype)
+            z = z * bn_std + bn_mean
 
         ae_channels = z.shape[-1] // (patch * patch)
         z = z.view(batch_size, grid_h, grid_w, patch, patch, ae_channels)

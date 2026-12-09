@@ -71,6 +71,8 @@ Para `moss_image`, la variante predeterminada `sft` carga `OpenMOSS-Team/MOSS-Im
 
 Elige `model_flavour: "sft-edit"` o `"base-edit"` para entrenar con imágenes de referencia. Estas variantes parten del checkpoint SFT o Base correspondiente y aprenden el condicionamiento mediante tu adaptador. Empieza con `simpletuner/examples/moss_image/sft-edit/default/peft-lora` o `moss_image/base-edit/default/peft-lora`; usan una imagen objetivo por lote, entrenamiento a escala 512, REPA y validación del conjunto de datos.
 
+Para `ideogram`, la variante predeterminada es `4.6` (BF16). Usa `4.6-fp8` o `4.6-nf4` para cargar un checkpoint más pequeño. Las tres variantes admiten referencias opcionales y `lora_format=comfyui`. En el entrenamiento LoRA estándar se carga un asistente congelado. Usa `disable_assistant_lora=true` para desactivarlo. Las variantes explícitas `fp8` y `nf4` siguen seleccionando el 4.0. [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.es.md).
+
 ### `--hdit_coarse_loops`
 
 Con `hdit_coarse_loops: 2`, la etapa de baja resolución se ejecuta dos veces por paso con pesos compartidos. Un modelo nuevo usa una pasada. Al omitir la opción se conserva el valor del checkpoint. Con varias pasadas se activa la autoatención exclusiva entre tokens de imagen. El entrenamiento suma a la pérdida final la media de las pérdidas de flujo de las predicciones RGB intermedias. El muestreo solo decodifica la última pasada. Usa `coarse_loops=1` en el pipeline para evaluar una salida temprana.
@@ -245,7 +247,7 @@ Define la probabilidad por ejemplo de muestrear un paso temporal con CosMap cuan
 
 - **Qué**: Guarda la salida raw completa del text encoder en el cache de text embeds.
 - **Predeterminado**: `False`
-- **Por qué**: El valor predeterminado permite layouts de cache compactos específicos del modelo. Por ejemplo, Ideogram 4 proyecta su pila Qwen de 13 capas mediante las capas congeladas `llm_cond_norm` y `llm_cond_proj` del transformer antes de escribir los archivos de cache; esas capas permanecen congeladas tanto en LoRA como en entrenamiento full del transformer.
+- **Por qué**: El valor predeterminado permite layouts de cache compactos específicos del modelo. Por ejemplo, Ideogram 4.0 proyecta su pila Qwen de 13 capas mediante las capas congeladas `llm_cond_norm` y `llm_cond_proj` del transformer antes de escribir los archivos de cache; esas capas permanecen congeladas tanto en LoRA como en entrenamiento full del transformer.
 - **Cuándo usarlo**: Actívalo para depurar compatibilidad de cache, cuando necesites explícitamente features raw y sin proyección del text encoder, o al adaptar una arquitectura estilo Ideogram para entrenamiento desde cero donde la proyección de texto no sea un componente preentrenado fijo.
 
 ### `--text_cache_ondemand`

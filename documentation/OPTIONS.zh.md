@@ -71,6 +71,8 @@ simpletuner configure config/foo/config.json
 
 选择 `model_flavour: "sft-edit"` 或 `"base-edit"`，即可使用参考图像训练。这两个变体从对应的 SFT 或 Base 检查点开始，通过适配器学习参考图像条件。可从 `simpletuner/examples/moss_image/sft-edit/default/peft-lora` 或 `moss_image/base-edit/default/peft-lora` 开始；两者均采用每批一个目标、512 等效分辨率训练、REPA 和数据集验证。
 
+`ideogram` 的默认变体是 `4.6`（BF16）。如需加载较小的 4.6 检查点，可选择 `4.6-fp8` 或 `4.6-nf4`。三者均支持可选的参考图和 `lora_format=comfyui`。标准 LoRA 训练默认加载冻结的辅助适配器，设置 `disable_assistant_lora=true` 可跳过加载。显式选择 `fp8` 或 `nf4` 仍会加载 4.0。 [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.zh.md).
+
 ### `--hdit_coarse_loops`
 
 设置 `hdit_coarse_loops: 2` 可在每个去噪步骤中用同一组权重运行两次低分辨率阶段。新模型默认运行一次，省略此项时沿用检查点中的设置。多次循环会在瓶颈层的图像词元之间启用排他自注意力。训练时将各中间 RGB 预测的平均流匹配损失加到最终损失上。采样时仅解码最后一次循环的输出。向管线传入 `coarse_loops=1` 可评估第一次循环的结果。
@@ -244,7 +246,7 @@ HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本
 
 - **内容**：在 text embed cache 中保存完整的 raw text encoder 输出。
 - **默认值**：`False`
-- **原因**：默认值允许按模型定制的紧凑 cache 布局。例如，Ideogram 4 会在写入 cache 文件前，通过 transformer 中冻结的 `llm_cond_norm` 和 `llm_cond_proj` 层投影 13 层 Qwen hidden-state 堆栈；这些层在 LoRA 和 full transformer 训练中都会保持冻结。
+- **原因**：默认值允许按模型定制的紧凑 cache 布局。例如，Ideogram 4.0 会在写入 cache 文件前，通过 transformer 中冻结的 `llm_cond_norm` 和 `llm_cond_proj` 层投影 13 层 Qwen hidden-state 堆栈；这些层在 LoRA 和 full transformer 训练中都会保持冻结。
 - **何时使用**：用于调试缓存兼容性、确实需要 raw 未投影的 text encoder features，或在改造类似 Ideogram 的架构进行从零训练且 text projection 不是固定预训练组件时启用。
 
 ### `--text_cache_ondemand`
