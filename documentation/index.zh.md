@@ -113,7 +113,7 @@
 | 类型 | 模型 |
 |------|------|
 | **图像** | [HDiT+](quickstart/HDIT_PLUS.zh.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.zh.md), [MOSS-Image](quickstart/MOSS_IMAGE.zh.md)、SD3、SDXL、Chroma、Auraflow、PixArt、Sana、Lumina2、HiDream 等 |
-| **视频** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、LongCat |
+| **视频** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、[Kandinsky 6](quickstart/KANDINSKY6_VIDEO.zh.md)、LongCat |
 | **音频** | ACE-Step |
 
 查看[模型指南](quickstart/index.md)了解完整文档。

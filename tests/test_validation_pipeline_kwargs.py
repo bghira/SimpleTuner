@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
+from PIL import Image
 
 from simpletuner.helpers.training.validation import Validation
 
@@ -93,6 +94,19 @@ class ValidationPipelineKwargsTests(unittest.TestCase):
         result = self.validation._extract_pipeline_media(SimpleNamespace(videos=videos))
 
         self.assertIs(result, videos)
+
+    def test_stitch_reference_images_on_each_video_frame(self):
+        references = [Image.new("RGB", (32, 32), color) for color in ("red", "green")]
+        frames = [Image.new("RGB", (32, 32), color) for color in ("blue", "yellow")]
+        labels = ["input", "checkpoint"]
+        result = self.validation.stitch_validation_input_image(frames, references, labels=labels)
+        self.assertEqual(labels, ["input", "checkpoint"])
+        self.assertEqual(len(result), len(frames))
+        for actual, frame in zip(result, frames, strict=True):
+            self.assertEqual(actual.size, (106, 32))
+            self.assertEqual(actual.getpixel((0, 0)), references[0].getpixel((0, 0)))
+            self.assertEqual(actual.getpixel((37, 0)), references[1].getpixel((0, 0)))
+            self.assertEqual(actual.getpixel((74, 0)), frame.getpixel((0, 0)))
 
     def test_pipeline_media_extraction_prefers_video_over_audio(self):
         videos = [["frame-1", "frame-2"]]

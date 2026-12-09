@@ -248,6 +248,51 @@ class ScheduledSamplingRolloutTests(unittest.TestCase):
         assert "_reflexflow_clean_pred" in updated
         assert "_reflexflow_biased_pred" in updated
 
+    def test_continuous_flow_rollout_slices_references_and_advances_paired_audio(self):
+        class _JointFlowModel(_DummyFlowModel):
+            SCHEDULED_SAMPLING_FLOW_TIMESTEP_SCALE = 1000.0
+            SCHEDULED_SAMPLING_JOINT_AUDIO = True
+            SCHEDULED_SAMPLING_BATCHED_REFERENCES = True
+
+            def model_predict(self, prepared_batch):
+                self.calls.append(prepared_batch)
+                return {
+                    "model_prediction": torch.zeros_like(prepared_batch["noisy_latents"]),
+                    "audio_prediction": torch.full_like(prepared_batch["audio_noisy_latents"], 2.0),
+                }
+
+        model = _JointFlowModel()
+        model.calls = []
+        video = torch.zeros(2, 1, 2, 1, 1)
+        audio = torch.zeros(2, 3, 1)
+        base_timesteps = torch.tensor([500.25, 400.5])
+        sigmas = base_timesteps / 1000
+        batch = {
+            "latents": video,
+            "noise": torch.ones_like(video),
+            "sigmas": sigmas.clone(),
+            "noisy_latents": torch.ones_like(video) * sigmas[:, None, None, None, None],
+            "timesteps": base_timesteps.clone(),
+            "audio_latents": audio,
+            "audio_noise": torch.ones_like(audio),
+            "audio_noisy_latents": torch.ones_like(audio) * sigmas[:, None, None],
+            "conditioning_latents": [torch.full_like(video[:, :, :1], value) for value in (1.0, 2.0)],
+            "scheduled_sampling_plan": ScheduledSamplingPlan(
+                target_timesteps=torch.tensor([500, 400]),
+                source_timesteps=torch.tensor([502, 400]),
+                rollout_steps=torch.tensor([2, 0]),
+            ),
+        }
+        apply_scheduled_sampling_rollout(
+            model, batch, _DummyFlowScheduler(1000), SimpleNamespace(scheduled_sampling_reflexflow=True)
+        )
+        self.assertEqual([call["timesteps"].item() for call in model.calls], [500.25, 502.25, 501.25, 500.25, 400.5])
+        self.assertTrue(all(ref.shape[0] == 1 for call in model.calls for ref in call["conditioning_latents"]))
+        assert_close(batch["timesteps"], base_timesteps)
+        assert_close(batch["sigmas"], sigmas)
+        assert_close(batch["noisy_latents"][:, 0, 0, 0, 0], torch.tensor([0.50225, 0.4005]))
+        assert_close(batch["audio_noisy_latents"][:, 0, 0], torch.tensor([0.49825, 0.4005]))
+
 
 class ReflexFlowDefaultToggleTests(unittest.TestCase):
     def _make_model(self, prediction_type, config):

@@ -5343,7 +5343,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             teacher_component = self.get_trained_component(unwrap_model=False)
             if teacher_component is None:
                 raise ValueError("EMA teacher unavailable because no trainable component was found.")
-            teacher_parameters = list(teacher_component.parameters())
+            teacher_parameters = [parameter for parameter in teacher_component.parameters() if parameter.requires_grad]
             ema_model.store(teacher_parameters)
             ema_model.copy_to(teacher_parameters)
 

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import json
 import os
-from typing import Any
 from urllib.parse import urlparse
 
 import torch
 import torch.nn as nn
 from huggingface_hub import hf_hub_download
 from safetensors import safe_open
+
+from simpletuner.helpers.models.convrot import _decode_comfy_quant, _wrap_convrot_linear
 
 PATCH_KEY = "2-1"
 
@@ -70,39 +70,9 @@ def _map_zimage_comfy_key_to_diffusers(key: str) -> list[str]:
     return [key]
 
 
-def _decode_comfy_quant(value: torch.Tensor) -> dict[str, Any]:
-    if value.dtype != torch.uint8:
-        raise ValueError(f"Expected uint8 comfy_quant metadata, got {value.dtype}")
-    raw = bytes(value.cpu().tolist()).decode("utf-8").rstrip("\x00")
-    return json.loads(raw)
-
-
-def _get_module(root: nn.Module, module_name: str) -> nn.Module:
-    module = root
-    for part in module_name.split("."):
-        if isinstance(module, nn.ModuleDict):
-            module = module[part]
-        elif isinstance(module, nn.ModuleList):
-            module = module[int(part)]
-        else:
-            module = getattr(module, part)
-    return module
-
-
-def _set_module(root: nn.Module, module_name: str, value: nn.Module) -> None:
-    parent_name, child_name = module_name.rsplit(".", 1)
-    parent = _get_module(root, parent_name)
-    if isinstance(parent, nn.ModuleDict):
-        parent[child_name] = value
-    elif isinstance(parent, nn.ModuleList):
-        parent[int(child_name)] = value
-    else:
-        setattr(parent, child_name, value)
-
-
 def _set_buffer(root: nn.Module, buffer_name: str, value: torch.Tensor) -> None:
     parent_name, child_name = buffer_name.rsplit(".", 1)
-    parent = _get_module(root, parent_name)
+    parent = root.get_submodule(parent_name)
     parent._buffers[child_name] = value
 
 
@@ -116,95 +86,10 @@ def _materialize_zimage_meta_buffers(model: nn.Module) -> None:
         raise RuntimeError(f"Z-Image ConvRot loader left unexpected meta buffer: {name}")
 
 
-def _load_sdnq_training_symbols():
-    from simpletuner.helpers.training.sdnq_compile import configure_sdnq_compile_mode
-    from simpletuner.helpers.training.sdnq_workarounds import apply_sdnq_workarounds
-
-    configure_sdnq_compile_mode()
-    try:
-        from sdnq.dequantizer import SDNQDequantizer
-        from sdnq.layers import get_sdnq_wrapper_class
-        from sdnq.training.forward import get_forward_func
-        from sdnq.training.tensor import SDNQTensor
-    except ImportError as exc:
-        raise ImportError("Z-Image ConvRot INT8 weights require SDNQ. Install it with `pip install sdnq`.") from exc
-    apply_sdnq_workarounds()
-    return SDNQDequantizer, SDNQTensor, get_sdnq_wrapper_class, get_forward_func
-
-
 def _validate_shape(key: str, tensor: torch.Tensor, expected: torch.Tensor) -> torch.Tensor:
     if tensor.shape != expected.shape:
         raise RuntimeError(f"Z-Image ConvRot tensor {key} has shape {tuple(tensor.shape)}, expected {tuple(expected.shape)}")
     return tensor
-
-
-def _wrap_convrot_linear(
-    model: nn.Module,
-    module_name: str,
-    weight: torch.Tensor,
-    scale: torch.Tensor,
-    *,
-    result_dtype: torch.dtype,
-    hadamard_group_size: int,
-) -> None:
-    SDNQDequantizer, SDNQTensor, get_sdnq_wrapper_class, get_forward_func = _load_sdnq_training_symbols()
-
-    module = _get_module(model, module_name)
-    if not isinstance(module, nn.Linear):
-        raise RuntimeError(f"Z-Image ConvRot target {module_name} is {module.__class__.__name__}, expected Linear")
-    if tuple(weight.shape) != tuple(module.weight.shape):
-        raise RuntimeError(
-            f"Z-Image ConvRot tensor {module_name}.weight has shape {tuple(weight.shape)}, "
-            f"expected {tuple(module.weight.shape)}"
-        )
-    if tuple(scale.shape) != (weight.shape[0], 1):
-        raise RuntimeError(
-            f"Z-Image ConvRot tensor {module_name}.weight_scale has shape {tuple(scale.shape)}, "
-            f"expected {(weight.shape[0], 1)}"
-        )
-
-    dequantizer = SDNQDequantizer(
-        result_dtype=result_dtype,
-        result_shape=None,
-        original_shape=weight.shape,
-        original_stride=list(weight.stride()),
-        quantized_weight_shape=weight.shape,
-        weights_dtype="int8",
-        quantized_matmul_dtype="int8",
-        hadamard_group_size=hadamard_group_size,
-        group_size=-1,
-        svd_rank=32,
-        svd_steps=8,
-        use_quantized_matmul=False,
-        re_quantize_for_matmul=False,
-        use_stochastic_rounding=False,
-        use_hadamard=True,
-        layer_class_name="Linear",
-    )
-    module.weight = nn.Parameter(
-        SDNQTensor(
-            weight=weight.contiguous(),
-            scale=scale.to(torch.float32).contiguous(),
-            zero_point=None,
-            svd_up=None,
-            svd_down=None,
-            sdnq_dequantizer=dequantizer,
-        ),
-        requires_grad=module.weight.requires_grad,
-    )
-    module.weight._is_hf_initialized = True
-
-    forward = get_forward_func(
-        "int8",
-        "int8",
-        True,
-        True,
-        True,
-        -1,
-    )
-    wrapped_module = get_sdnq_wrapper_class(module, forward)
-    wrapped_module.compute_dtype = result_dtype
-    _set_module(model, module_name, wrapped_module)
 
 
 def _validate_quant_metadata(checkpoint, key: str) -> int:

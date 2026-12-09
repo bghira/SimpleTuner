@@ -113,7 +113,7 @@
 | タイプ | モデル |
 |--------|--------|
 | **画像** | [HDiT+](quickstart/HDIT_PLUS.ja.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.ja.md), [MOSS-Image](quickstart/MOSS_IMAGE.ja.md)、SD3、SDXL、Chroma、Auraflow、PixArt、Sana、Lumina2、HiDream など |
-| **動画** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、LongCat |
+| **動画** | Wan、LTX Video、Hunyuan Video、Kandinsky 5、[Kandinsky 6](quickstart/KANDINSKY6_VIDEO.ja.md)、LongCat |
 | **音声** | ACE-Step |
 
 詳細は[モデルガイド](quickstart/index.md)をご覧ください。

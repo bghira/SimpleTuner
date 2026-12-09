@@ -1915,15 +1915,18 @@ class TestTrainer(unittest.TestCase):
         trainer.config = SimpleNamespace(
             use_ema=True, ema_device="cpu", ema_cpu_only=True, controlnet=False, ema_decay=0.99, ema_foreach_disable=False
         )
-        for mode, validation, expected in (
-            ("batch-parallel", "comparison", True),
-            ("batch-parallel", "ema_only", True),
-            ("batch-parallel", "none", False),
-            ("single-gpu", "comparison", False),
+        for mode, validation, self_flow, expected in (
+            ("batch-parallel", "comparison", False, True),
+            ("batch-parallel", "ema_only", False, True),
+            ("batch-parallel", "none", False, False),
+            ("single-gpu", "comparison", False, False),
+            ("single-gpu", "none", True, True),
         ):
-            with self.subTest(mode=mode, validation=validation):
+            with self.subTest(mode=mode, validation=validation, self_flow=self_flow):
                 trainer.config.validation_multigpu = mode
                 trainer.config.ema_validation = validation
+                if self_flow:
+                    trainer.model.crepa_regularizer = SimpleNamespace(use_self_flow_features=True)
                 trainer.init_ema_model()
                 self.assertEqual(trainer.ema_model is not None, expected)
                 self.assertIs(trainer.ema_model, trainer.model.ema_model)

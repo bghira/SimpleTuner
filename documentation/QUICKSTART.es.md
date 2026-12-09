@@ -31,6 +31,7 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 | InfiniteTalk | 14B | [INFINITETALK.es.md](quickstart/INFINITETALK.es.md) |
 | Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.es.md](quickstart/KANDINSKY5_IMAGE.es.md) |
 | Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.es.md](quickstart/KANDINSKY5_VIDEO.es.md) |
+| Kandinsky 6.0 Video Pro | 29B | [Kandinsky 6 Video](quickstart/KANDINSKY6_VIDEO.es.md) |
 | Kwai Kolors | 2.7B | [KOLORS.es.md](quickstart/KOLORS.es.md) |
 | Krea2 | Not specified | [KREA2.es.md](quickstart/KREA2.es.md) |
 | LongCat Image | 6B | [LONGCAT_IMAGE.es.md](quickstart/LONGCAT_IMAGE.es.md)<br>[LONGCAT_EDIT.es.md](quickstart/LONGCAT_EDIT.es.md) |
@@ -60,7 +61,7 @@ En el creador de entornos y el asistente de configuración de la WebUI, seleccio
 
 La matriz completa de compatibilidad se divide por área de función para que cada tabla sea legible.
 
-<details>
+<details markdown="1">
 <summary>Soporte de entrenamiento</summary>
 
 | Modelo | PEFT LoRA | LyCORIS | Rango completo | ControlNet | Ref Inputs |
@@ -84,6 +85,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | InfiniteTalk | ✓ | ✓ | ✓* | ✗ | audio + I2V req |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓* | ✗ | ✓ I2I |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
+| Kandinsky 6.0 Video Pro | ✓ | ✗ | ✓ (solo pesos densos) | ✗ | ✓ I2V (primer fotograma o primero y último) |
 | Kwai Kolors | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
 | LongCat Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
@@ -111,7 +113,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Compatibilidad de precisión</summary>
 
 | Modelo | Cuantización | Precisión mixta |
@@ -135,6 +137,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | InfiniteTalk | int8 optional | bf16 |
 | Kandinsky 5.0 Image | int8 optional | bf16 |
 | Kandinsky 5.0 Video | int8 optional | bf16 |
+| Kandinsky 6.0 Video Pro | INT8 ConvRot integrado o pesos densos | bf16 |
 | Kwai Kolors | not recommended | bf16 |
 | Krea2 | int8 optional | bf16 |
 | LongCat Image | int8/fp8 optional | bf16 |
@@ -162,7 +165,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Granularidad de checkpointing</summary>
 
 | Modelo | Checkpointing de gradiente | Intervalo | Segment stride | Offload de atención |
@@ -186,6 +189,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 | InfiniteTalk | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | ✓ | ✓ | ✓ | ✓ CUDA |
 | Kwai Kolors | ✓ | ✗ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | ✓ | ✓ | ✓ | ✓ |
@@ -213,7 +217,7 @@ La matriz completa de compatibilidad se divide por área de función para que ca
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Flujo, destilación y alineación</summary>
 
 El post-entrenamiento MixFlow está disponible para todas las filas `flow matching`. Consulta la [guía MixFlow](experimental/MIXFLOW.md).
@@ -239,6 +243,7 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 | InfiniteTalk | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | flow matching | ✓ | ✓ (solo Pro sin destilar) | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | Kwai Kolors | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Krea2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -266,7 +271,7 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Encoders de texto y tipos de VAE</summary>
 
 | Modelo | Encoders de texto | Parámetros de encoder | VAE |
@@ -290,6 +295,7 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 | InfiniteTalk | UMT5 + Wav2Vec2 | no especificado + 95M | Wan VAE |
 | Kandinsky 5.0 Image | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Flux VAE (AutoencoderKL) |
 | Kandinsky 5.0 Video | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE |
+| Kandinsky 6.0 Video Pro | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE + MMAudio VAE |
 | Kwai Kolors | ChatGLM-6B | 6B | AutoencoderKL |
 | Krea2 | Qwen3VL | not specified | Qwen Image VAE |
 | LongCat Image | Qwen2.5-VL | 7B | AutoencoderKL |
@@ -317,9 +323,12 @@ El post-entrenamiento MixFlow está disponible para todas las filas `flow matchi
 
 </details>
 
+Kandinsky 6 Video usa PiFlow en Pro Distill y admite CFG real, AnyFlow y TwinFlow en Pro sin destilar. Las variantes INT8 ConvRot solo admiten PEFT LoRA.
+
 Una raya (—) indica una entrada sin verificar.
 
-*✓ = soportado, ✓* = soportado pero normalmente requiere DeepSpeed/FSDP2 para entrenamiento full-rank, ✗ = no soportado. Ref Inputs marca rutas existentes de condicionamiento por referencia/edición/I2V; `opt` significa opcional y `req` significa requerido por el flavour de edición/I2V.*
+*`✓` = soportado, `✓*` = soportado pero normalmente requiere DeepSpeed/FSDP2 para entrenamiento full-rank, `✗` = no soportado. Ref Inputs marca rutas existentes de condicionamiento por referencia/edición/I2V; `opt` significa opcional y `req` significa requerido por el flavour de edición/I2V.*
+
 *TwinFlow es nativo cuando `twinflow_enabled=true`; los modelos de difusión aún requieren `diff2flow_enabled=true` y `twinflow_allow_diff2flow=true`. Self-Flow se refiere al soporte CREPA self-flow. Internal Guidance usa una cabeza auxiliar en diffusion transformers. LayerSync marca backbones que exponen estados ocultos para alineación. NextLat usa estados ocultos capturados para el objetivo auxiliar next-latent. XM marca soporte de Explorative Modeling: selección de candidatos de ruido para modelos de difusión y selección de ruta para modelos autorregresivos de tokens.*
 
 ### Rutas rápidas: Z-Image Turbo y Flux Schnell

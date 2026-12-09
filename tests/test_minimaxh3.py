@@ -3631,7 +3631,7 @@ class MiniMaxH3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = f"{tmpdir}/tiny-h3-vae-convrot.safetensors"
             save_file(state_dict, path)
-            with patch("simpletuner.helpers.models.z_image.quantized_loading._wrap_convrot_linear") as wrap_convrot:
+            with patch("simpletuner.helpers.models.convrot._wrap_convrot_linear") as wrap_convrot:
                 loaded = AutoencoderKLMiniMaxH3.from_single_file(path, torch_dtype=torch.float32)
 
         wrap_convrot.assert_called_once()
@@ -3664,7 +3664,7 @@ class MiniMaxH3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = f"{tmpdir}/tiny-h3-vae-convrot-qkv.safetensors"
             save_file(state_dict, path)
-            with patch("simpletuner.helpers.models.z_image.quantized_loading._wrap_convrot_linear") as wrap_convrot:
+            with patch("simpletuner.helpers.models.convrot._wrap_convrot_linear") as wrap_convrot:
                 AutoencoderKLMiniMaxH3.from_single_file(
                     path,
                     torch_dtype=torch.bfloat16,
@@ -3821,7 +3821,7 @@ class MiniMaxH3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = f"{tmpdir}/tiny-h3-convrot.safetensors"
             save_file(state_dict, path)
-            with patch("simpletuner.helpers.models.z_image.quantized_loading._wrap_convrot_linear") as wrap_convrot:
+            with patch("simpletuner.helpers.models.convrot._wrap_convrot_linear") as wrap_convrot:
                 MiniMaxH3Transformer3DModel.from_single_file(path, torch_dtype=torch.float32)
 
         wrap_convrot.assert_called_once()
@@ -3853,7 +3853,7 @@ class MiniMaxH3Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = f"{tmpdir}/tiny-h3-mixed-convrot.safetensors"
             save_file(state_dict, path)
-            with patch("simpletuner.helpers.models.z_image.quantized_loading._wrap_convrot_linear") as wrap_convrot:
+            with patch("simpletuner.helpers.models.convrot._wrap_convrot_linear") as wrap_convrot:
                 loaded = MiniMaxH3Transformer3DModel.from_single_file(path, torch_dtype=torch.float32)
 
         group_sizes_by_module = {call.args[1]: call.kwargs["hadamard_group_size"] for call in wrap_convrot.call_args_list}
