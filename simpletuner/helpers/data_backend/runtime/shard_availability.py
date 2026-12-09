@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from threading import Event
+from traceback import format_exception
 from uuid import uuid4
 
 import torch.distributed as dist
@@ -34,7 +35,8 @@ class ShardAvailability:
             self.published = value
         while not self.stop.is_set():
             if self.store.check(["failed"]):
-                raise RuntimeError("Another training rank failed while preparing a dataset batch.")
+                origin = self.store.get("failed").decode()
+                raise RuntimeError(f"Another training rank failed while preparing a dataset batch.\n{origin}")
             if self.store.check(keys):
                 values = list(map(int, self.store.multi_get(keys)))
                 self.limit = min(n if n >= 0 else -1 - n for n in values)
@@ -54,8 +56,10 @@ class DistributedShardReaders:
     def fetch(self, iterator, *args):
         try:
             return iterator(*args)
-        except Exception:
-            self.store.set("failed", "1")
+        except Exception as error:
+            if not self.store.check(["failed"]):
+                trace = "".join(format_exception(error))[-16384:]
+                self.store.compare_set("failed", "", f"Original traceback from rank {dist.get_rank()}:\n{trace}")
             raise
 
     @classmethod

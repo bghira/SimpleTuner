@@ -244,7 +244,7 @@ Follow the instructions to log in to both services.
 From the SimpleTuner directory, one simply has to run:
 
 ```bash
-bash train.sh
+bash simpletuner/train.sh
 ```
 
 This will begin the text embed and VAE output caching to disk.

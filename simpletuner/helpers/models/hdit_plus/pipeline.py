@@ -151,6 +151,11 @@ class HDiTPlusPipeline(DiffusionPipeline):
             )
         for step, timestep in enumerate(self.progress_bar(self.scheduler.timesteps)):
             sigma = model_sigmas[step].expand(batch_size)
+            if (
+                getattr(self.transformer.config, "expert_sigma_boundaries", None)
+                and getattr(self.transformer.config, "expert_routing", "learned") == "learned"
+            ):
+                transformer_kwargs["expert_ids"] = self.transformer.router(sigma, *positive).argmax(-1)
             clean = self.transformer(image, sigma, *positive, **transformer_kwargs)
             if guidance_scale > 1:
                 uncond_clean = self.transformer(image, sigma, *negative, **transformer_kwargs)

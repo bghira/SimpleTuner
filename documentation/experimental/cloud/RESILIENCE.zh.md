@@ -308,7 +308,7 @@ ERROR - All 3 attempts failed: TimeoutError
 ### 提供商设置
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
+curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
   -H "Content-Type: application/json" \
   -d '{"http_timeout": 60.0}'
 ```
@@ -362,7 +362,7 @@ reset_all_circuit_breakers()
 - 检查异常类型是否在 `retryable_exceptions`
 - 检查 HTTP 状态码是否在 `retryable_status_codes`
 
-## GPU 断路器
+## GPU 断路器 { #gpu-circuit-breaker }
 
 除了外部服务断路器外，SimpleTuner 还包含 **GPU 断路器**，用于监控 GPU 硬件健康状态并在训练期间检测 CUDA 故障。这对于云训练尤为重要，因为 GPU 硬件故障如果不及时检测会浪费金钱。
 

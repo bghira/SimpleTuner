@@ -41,6 +41,8 @@
 ]
 ```
 
+Datasets जोड़ने, संपादित करने या हटाने के लिए `simpletuner config [CONFIG_FILE]` में **Dataset Plan** का उपयोग करें। Plan सहेजने के बाद उसका `data_backend_config` संदर्भ मॉडल configuration में लिखने के लिए **Review & Save** का उपयोग करें। Plan के relative paths को working directory से पढ़ा जाता है।
+
 ## Configuration Options
 
 ### `id`
@@ -922,7 +924,7 @@ WebUI file browser में datasets browse करते समय, किस�
 2. `resolution_type=pixel` के लिए, `minimum_image_size` minimum shorter edge length है
 3. `resolution_type=area` या `pixel_area` के लिए, `minimum_image_size` minimum total area है
 
-अधिक details के लिए नीचे [Troubleshooting](#filtered-datasets-का-troubleshooting) section देखें।
+अधिक details के लिए नीचे [Troubleshooting](DATALOADER.md#troubleshooting-filtered-datasets) section देखें।
 
 ### `slider_strength`
 
@@ -946,6 +948,14 @@ WebUI file browser में datasets browse करते समय, किस�
 - **Values:** `true` | `false`
 - **Description:** Dataset पर enable होने पर missing VAE latents startup में precompute होने के बजाय training के दौरान encode होकर उस dataset के VAE cache में लिखे जाते हैं।
 - **Note:** Global `--vae_cache_ondemand` अभी भी सभी datasets पर लागू होता है। जब global option false हो और केवल चुने हुए datasets के VAE latents on demand encode करने हों, तब यह dataset option उपयोग करें।
+
+### `disable_validation`
+
+Dataset को training में रखते हुए validation samples के स्रोत से हटाने के लिए `disable_validation: true` सेट करें।
+
+### `compress_cache`
+
+इस dataset की disk cache को compress करने के लिए `compress_cache: true` और compression बंद करने के लिए `false` सेट करें। `--compress_disk_cache` की setting इस्तेमाल करने के लिए key छोड़ दें।
 
 ### `vae_cache_disable`
 
@@ -1258,7 +1268,7 @@ s/this/will be found and replaced/
 ]
 ```
 
-## Parquet caption strategy / JSON Lines datasets
+## Parquet caption strategy / JSON Lines datasets { #parquet-caption-strategy-json-lines-datasets }
 
 > ⚠️ यह advanced फीचर है और अधिकांश users के लिए आवश्यक नहीं होगा।
 
@@ -1327,7 +1337,7 @@ Parquet caption strategy आपको अपनी सभी files को उन
 - प्रशिक्षण runs के बीच किसी sample के caption को अपडेट करने पर नया embed cache होगा, लेकिन पुराना (orphaned) unit हटेगा नहीं।
 - जब किसी dataset में image मौजूद नहीं है, तो उसका filename caption के रूप में उपयोग होगा और error emit होगा।
 
-## Cloud dataset के साथ local cache
+## Cloud dataset के साथ local cache { #local-cache-with-cloud-dataset }
 
 महंगे local NVMe storage का अधिकतम उपयोग करने के लिए, आप image files (png, jpg) को S3 bucket पर रख सकते हैं, और local storage को text encoder(s) और VAE (यदि लागू हों) से निकाले गए feature maps cache करने के लिए उपयोग कर सकते हैं।
 
@@ -1381,7 +1391,9 @@ Parquet caption strategy आपको अपनी सभी files को उन
 
 **Note:** `image_embeds` dataset में data paths सेट करने के विकल्प नहीं होते। ये image backend पर `cache_dir_vae` के जरिए कॉन्फ़िगर किए जाते हैं।
 
-### Hugging Face Datasets Support
+### Hugging Face Datasets Support { #hugging-face-datasets-support }
+
+अगर Hub पर column नाम अलग हैं, तो video dataset के लिए `video_column` या audio dataset के लिए `audio_column` सेट करें। इनके default क्रमशः `video` और `audio` हैं। ये keys `huggingface` object में भी मान्य हैं।
 
 SimpleTuner अब Hugging Face Hub से सीधे datasets लोड करना सपोर्ट करता है, बिना पूरे dataset को local डाउनलोड किए। यह experimental फीचर निम्न के लिए आदर्श है:
 
@@ -1451,6 +1463,7 @@ Webshart datasets `webshart` package के जरिए WebDataset-style tar sh
 - Hub पर Parquet के लिए स्रोत कमिट को `webshart.revision` और मेटाडेटा इंडेक्स के कमिट को `webshart.metadata_revision` में सेट करें। दोनों में पूरा 40-अक्षर वाला SHA दें। अगर इंडेक्स स्रोत का कमिट तय करता है, तो स्रोत रिविज़न खाली छोड़ें या वही कमिट दें।
 - Hub के Parquet शार्ड में चित्र सपाट बाइनरी कॉलम में हों तो `webshart.repacked_cache_gb` से अतिरिक्त डिस्क सीमा GiB में तय करें। Webshart छोटे पेज वाली प्रतियों की जाँच करके उन्हें शार्ड कैश की `.repacked` डायरेक्टरी में रखता है। डिफ़ॉल्ट 0 (बंद) है। स्रोत शार्ड कैश चालू करें और इस सुविधा वाला Webshart तथा PyArrow इंस्टॉल करें। कैश में डेटा न होने पर मूल Hub रिविज़न से पढ़ा जा सकता है।
 - आस्पेक्ट बकेट का क्रमिक प्रीफ़ेच सैंपलर के क्रम में मौजूदा विंडो और डिफ़ॉल्ट रूप से एक अगली विंडो को पढ़ता है। यह `shard_cache_gb` की डिस्क सीमा का पालन करता है। हर साझा कैश का एक वर्कर एक साथ अधिकतम `parallel_downloads` डाउनलोड करता है। प्रशिक्षण फिर शुरू करने पर यह सहेजी गई विंडो से चलता है और इस्तेमाल हो चुके शार्ड को कैश से हटाने देता है। प्रशिक्षण फिर शुरू करते समय पृष्ठभूमि में एक साथ चलने वाले डाउनलोड की संख्या अलग से तय करने के लिए `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` सेट करें। डिस्क कैश की क्षमता से अलग प्रीफ़ेच की सीमा तय करने के लिए `SIMPLETUNER_WEBSHART_PREFILL_GIB` सेट करें (इसके लिए `sequential_prefill(max_bytes=...)` का समर्थन करने वाला Webshart चाहिए)। मौजूदा विंडो डिस्क कैश में समाती है तो उसे प्रीफ़ेच किया जाता है। `0` पर केवल मौजूदा विंडो प्रीफ़ेच होती है।
+- प्रशिक्षण फिर शुरू करते समय आप Webshart की कैश डायरेक्टरी, डिस्क की सीमा, `parallel_downloads` और `buffer_size` बदल सकते हैं। तैयार डेटासेट का कैश स्थानांतरित करने पर मूल सैंपल इंडेक्स और छवियों की ज्यामिति की जानकारी नए स्थान पर उपलब्ध रखें। यदि पुराने चेकपॉइंट के सैंपलर फ़िंगरप्रिंट में कैश सेटिंग्स शामिल हैं, तो पहले मूल सेटिंग्स के साथ प्रशिक्षण फिर शुरू करें और नया चेकपॉइंट सहेजें। उसके बाद सेटिंग्स बदलें।
 - किसी वर्कर पर अलग-अलग Webshart डेटासेट की डिस्क क्षमता बदलने के लिए `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB` को `{"photos": 96}` जैसे JSON ऑब्जेक्ट पर सेट करें। हर डेटासेट ID के लिए मान GiB में एक धनात्मक सीमा है। यह परिवर्तन वर्कर शुरू होने पर लागू होता है और डेटासेट कॉन्फ़िगरेशन तथा सैंपलर चेकपॉइंट को सुरक्षित रखता है।
 - DEBUG लॉग स्तर पर नेटिव बैच के लिए आस्पेक्ट बकेट, फ़िज़िकल शार्ड की संख्या और बैच चुनने, इमेज पढ़ने, रिकॉर्ड बनाने तथा कंडीशनिंग इनपुट तैयार करने का समय दिखता है। आस्पेक्ट प्रीफ़ेच चालू होने पर ज़रूरी शार्ड की लीज़ लेने का समय चयन में शामिल रहता है और अलग से भी दिखता है। इसमें स्थानीय कैश का समय शामिल हो सकता है।
 - `webshart.metadata_cache_dir` में shard catalogue और capture manifest index रहते हैं। डिफ़ॉल्ट पथ `webshart.cache_dir` के भीतर `metadata_cache` है।
@@ -1464,6 +1477,7 @@ Webshart datasets `webshart` package के जरिए WebDataset-style tar sh
 - डेटासेट के शीर्ष-स्तरीय `filter_func` में एक या दोनों सीमाएँ तय करें, जैसे `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`। बकेट बनाते समय Webshart इंडेक्स से `white_fraction` और `black_fraction` पढ़ता है। इनके मान 0 से 1 के बीच होते हैं। छवि तभी शामिल होती है जब हर निर्धारित सीमा के लिए मान मौजूद हो और उस सीमा से कम या उसके बराबर हो। कोई मान गायब या अमान्य होने पर छवि तभी छोड़ी जाती है जब उसकी सीमा तय की गई हो। बिना स्कैन की गई छवियाँ शामिल करने के लिए दोनों सीमाएँ छोड़ दें।
 - Webshart Parquet में `filter_func` के अंतर्गत `caption_exclude_substrings` और `max_p_watermark` भी उपलब्ध हैं। पहला विकल्प किसी भी कैप्शन में सूचीबद्ध वाक्यांश मिलने पर पंक्ति को हटा देता है और बड़े तथा छोटे अक्षरों में भेद नहीं करता। दूसरा केवल संख्यात्मक `p_watermark` कॉलम वाले स्रोतों पर लगाएँ। अनुपलब्ध या अमान्य स्कोर वाली पंक्तियाँ हट जाती हैं। टेक्स्ट कैश तैयार करते समय या ऑनलाइन प्रशिक्षण में प्रत्येक शार्ड विंडो खोलते समय फ़िल्टर लागू होता है। `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - `shard_local` में `webshart.shuffle_seed` से हर रैंक अपने क्रम में शार्ड पढ़ती है और हर बकेट में अलग पंक्तियाँ लेती है। किसी शार्ड में रैंक की संख्या से कम पंक्तियों वाले बकेट छोड़ दिए जाते हैं। प्रीफ़ेच हर रैंक की कैश उपनिर्देशिका में उसी क्रम का उपयोग करता है।
+- `webshart.window_shards` तय करता है कि आस्पेक्ट रेशियो के अनुसार बकेट बनाने के लिए एक विंडो में कितने लगातार शार्ड लिए जाएँ। `shard_local` का डिफ़ॉल्ट 4 है। बड़ी विंडो से अधिक बकेट भर सकते हैं, लेकिन शुरुआत में अधिक मेटाडेटा पढ़ना पड़ता है। `rank_shard_local` या स्पष्ट रूप से सेट किए गए `webshart.shuffle_seed` के साथ चौड़ाई 1 होनी चाहिए। प्रशिक्षण फिर शुरू करते समय वही चौड़ाई रखें।
 - पहले से तैयार इंडेक्स के बिना TAR और Parquet इमेज डेटासेट हर शार्ड विंडो खुलने पर आस्पेक्ट बकेट बना सकते हैं। `shard_local` या `rank_shard_local`, डेटासेट मिक्सिंग के लिए `uniform` या `round-robin`, और टेक्स्ट व लेटेंट की ऑन-डिमांड एन्कोडिंग इस्तेमाल करें। पिक्सेल-स्पेस मॉडल को लेटेंट की ज़रूरत नहीं होती। अधूरे बकेट अगली विंडो तक रखे जाते हैं। ऑटोमैटिक वेटिंग, ऑफ़लाइन कैश तैयारी और डेटासेट-आधारित वैलिडेशन के लिए इंडेक्स चाहिए।
 - Parquet एडिट डेटासेट लक्ष्य वाली भौतिक पंक्ति से एक `reference_strict` कंडीशनिंग इमेज पढ़ सकता है। दोनों एंट्री का स्रोत, मेटाडेटा, सबफ़ोल्डर, मैनिफ़ेस्ट और रिविज़न एक जैसे रखें। लक्ष्य पर `delete_problematic_images` चालू करें और दोनों में टेक्स्ट व लेटेंट ऑन-डिमांड एन्कोड करें। एरर स्कैन या पूरे व्यू की ज़रूरत वाली सुविधाएँ इंडेक्स का इस्तेमाल करती हैं।
 - यदि शार्ड कैटलॉग भौतिक पंक्तियों की संख्या देता है, तो सख्त एपोक सीमा वाले रन (`num_train_epochs` के साथ `max_train_steps=0` सहित) भी विंडो के हिसाब से डेटा तैयार कर सकते हैं। यह संख्या लर्निंग रेट शेड्यूल और प्रगति सूचक की ऊपरी सीमा तय करती है। फ़िल्टर और आस्पेक्ट रेशियो बकेट में बचे अधूरे बैच से एपोक छोटा हो सकता है। शार्ड-स्थानीय सैंपलिंग अधूरे बैच छोड़ देती है और उपलब्ध बैच समाप्त होने पर एपोक पूरा होता है।

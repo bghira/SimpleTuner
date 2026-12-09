@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 The JSON filename expected is `config.json` and the key names are the same as the below `--arguments`. The leading `--` is not required for the JSON file, but it can be left in as well.
 
-Looking for ready-to-run examples? See the curated presets in [simpletuner/examples/README.md](/simpletuner/examples/README.md).
+Looking for ready-to-run examples? See the curated presets in [simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.md).
 
 ### Easy configure script (***RECOMMENDED***)
 
@@ -71,9 +71,19 @@ For `moss_image`, the default `sft` flavour loads `OpenMOSS-Team/MOSS-Image-SFT`
 
 Choose `model_flavour: "sft-edit"` or `"base-edit"` to train with reference images. These flavours start from the corresponding SFT or Base checkpoint and learn reference conditioning through your adapter. Start with `simpletuner/examples/moss_image/sft-edit/default/peft-lora` or `moss_image/base-edit/default/peft-lora`; each uses one target per batch, 512-scale training, REPA, and dataset validation.
 
+For `ideogram`, the default flavour is `4.6` (BF16). Use `4.6-fp8` or `4.6-nf4` to load a smaller 4.6 checkpoint. All three support optional reference images and `lora_format=comfyui`. Standard LoRA training loads a frozen assistant by default. Set `disable_assistant_lora=true` to opt out. The explicit flavours `fp8` and `nf4` still select 4.0. [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.md).
+
 ### `--hdit_coarse_loops`
 
 Set `hdit_coarse_loops: 2` to run the entire coarse stage twice per denoising step with shared weights. A new model defaults to one pass. Omitting the option retains the checkpoint setting. Multiple passes enable exclusive image self-attention in the bottleneck. Training adds the mean flow loss of the intermediate RGB predictions to the final loss. Sampling decodes only the last pass. Pass `coarse_loops=1` to the pipeline to evaluate an early exit from a loop-trained checkpoint.
+
+### `--hdit_expert_routing`
+
+For a whole-denoiser MoE checkpoint, `fixed` selects the expert by its saved sigma boundaries. With the default flow sampler, one data replica trains one expert on its entire local batch. Each image draws its own sigma inside that band. Replicas rotate through probability strata across updates, preserving the shifted logit-normal, CosMap and near-clean mixture over training. Explicit timestep schedules retain their own draws. `learned` selects the text- and timestep-conditioned gate. Omitting the option uses the checkpoint setting. Fixed routing enables DDP unused-parameter detection.
+
+### `--hdit_cosmap_probability`
+
+Sets the per-example probability of drawing a CosMap timestep when HDiT+ uses its default logit-normal training schedule. Use `0.01` for a 1% mixture or `0` (default) for the original sampler. Both components use the dataset timestep offset and the configured flow shift. The validation scheduler is configured separately.
 
 ### `--lora_format`
 
@@ -236,7 +246,7 @@ Set `hdit_coarse_loops: 2` to run the entire coarse stage twice per denoising st
 
 - **What**: Stores the full raw text encoder output in the text embed cache.
 - **Default**: `False`
-- **Why**: The default allows model-specific compact cache layouts. For example, Ideogram 4 projects its 13-layer Qwen hidden-state stack through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers before writing cache files; those layers stay frozen for both LoRA and full transformer training.
+- **Why**: The default allows model-specific compact cache layouts. For example, Ideogram 4.0 projects its 13-layer Qwen hidden-state stack through the transformer's frozen `llm_cond_norm` and `llm_cond_proj` layers before writing cache files; those layers stay frozen for both LoRA and full transformer training.
 - **When to use**: Enable this for cache compatibility debugging, when you intentionally need raw unprojected text encoder features, or when adapting an Ideogram-style architecture for scratch training where the text projection is not a fixed pretrained component.
 
 ### `--text_cache_ondemand`
@@ -432,7 +442,7 @@ Set `hdit_coarse_loops: 2` to run the entire coarse stage twice per denoising st
   - `torch-ffn`: checkpoint only the feed-forward side on models that expose a clean FFN boundary.
   - `unsloth`: checkpoint the whole supported block and offload saved tensors to CPU.
   - `unsloth-ffn`: checkpoint only the feed-forward side and offload its saved tensors to CPU.
-- **Note**: Only effective when `--gradient_checkpointing` is enabled. The `unsloth` variants require CUDA. FFN-only variants currently support Chroma, Flux, Krea 2, LTXVideo2, MageFlow, Wan, and Z-Image, and fail loudly when the model does not expose that scope. See [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) for measured tradeoffs.
+- **Note**: Only effective when `--gradient_checkpointing` is enabled. The `unsloth` variants require CUDA. FFN-only variants currently support Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Wan, and Z-Image, and fail loudly when the model does not expose that scope. See [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) for measured tradeoffs.
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -711,6 +721,22 @@ Dataset download seats. An ordered JSON array of Hugging Face seat names for rou
 
 - **What**: If provided, your model will be uploaded to [Huggingface Hub](https://huggingface.co) once training completes. Using `--push_checkpoints_to_hub` will additionally push every intermediary checkpoint.
 
+### `--push_checkpoints_to_hub`
+
+Upload intermediate checkpoints to the same Hugging Face repository during training. By default each upload updates the repository root and adds a separate `checkpoint-<step>/` copy. Leave this disabled to upload only at the end of training when `--push_to_hub` is enabled.
+
+### `--hub_checkpoint_root_only`
+
+When both `--push_to_hub` and `--push_checkpoints_to_hub` are enabled, set this option to update only the repository root at each checkpoint. It defaults to false. This does not remove existing remote checkpoint folders or change local checkpoint retention.
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **What**: Uploads to Hugging Face Hub from a background worker so checkpoint pushes do not pause the training loop.
@@ -797,6 +823,10 @@ This is useful for monitoring tools receiving webhooks from multiple training ru
   - `round-robin` - Take one batch from each active dataset in configuration order. The first enabled dataset must stay active and sets the epoch length. Shorter datasets repeat as needed. Use probability 1 to enable a dataset or 0 to skip it. Slider groups and probability decay are unsupported.
   - `uniform` draws among active datasets using their configured `probability` weights. Equal weights give each dataset the same chance per draw.
   - `auto-weighting` (default) multiplies each dataset’s `probability` by the number of training batches it provides. For equal probabilities, a dataset with twice as many batches has twice the selection weight. `disable_after_epoch_step` can decay that weight during the epoch.
+
+### `--native_pass_seed_stride`
+
+For native Webshart datasets in `round-robin` mixing, each new pass through a shorter dataset adds this positive integer to its sampling seed, wrapping modulo 2⁶⁴. The default is `1`. Pass zero uses the original seed. Keep the same stride when resuming. An explicit `webshart.shuffle_seed` still determines shard traversal independently.
 
 ### `--vae_enable_tiling`
 
@@ -2148,7 +2178,7 @@ JPEG XL requires the `simpletuner[jxl]` extra and a browser that supports `image
 The above options apply for the most part, to `config.json` - but some entries must be set inside `config.env` instead.
 
 - `TRAINING_NUM_PROCESSES` should be set to the number of GPUs in the system. For most use-cases, this is enough to enable DistributedDataParallel (DDP) training. Use `num_processes` inside `config.json` if you prefer to not use `config.env`.
-- In the WebUI, **Hardware → Training GPUs (process count)** controls how many GPUs a single host uses. Keep **Use global defaults** selected to inherit the local GPU selection from UI Settings. Clear it to set this environment’s count or pin specific local GPU IDs. A worker group derives its topology from its workers. An explicit Accelerate config file takes precedence.
+- In the WebUI, **Hardware → Training GPUs (process count)** controls how many GPUs a single host uses. Keep **Use global defaults** selected to inherit the local GPU selection from UI Settings. Clear it to set this environment’s count or pin specific local GPU IDs. A worker group derives its topology from its workers. An explicit Accelerate config file takes precedence. To use different CUDA GPU models in one group, enable [Allow mixed GPU models](experimental/server/WORKERS.md).
 - `TRAINING_DYNAMO_BACKEND` defaults to `no` but can be set to any supported torch.compile backend (e.g. `inductor`, `aot_eager`, `cudagraphs`) and combined with `--dynamo_mode`, `--dynamo_fullgraph`, or `--dynamo_use_regional_compilation` for finer tuning
 - Set `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` on each host to give each local training rank its own TorchInductor cache under `rank-<LOCAL_RANK>`.
 - `SIMPLETUNER_LOG_LEVEL` defaults to `INFO` but can be set to `DEBUG` to add more information for issue reports into `debug.log`
@@ -2188,3 +2218,13 @@ Assistant LoRA and AnyFlow temporarily raise Dynamo’s per-code compile-cache l
 ### `--minimax_h3_prompt_expander_url`
 
 Optionally set `minimax_h3_prompt_expander_url` to an OpenAI-compatible server hosting `MiniMaxAI/MiniMax-H3-Image-PE`. The released text-to-image/editing prompts expand positive captions before caching; reference images are included for edits. Set `MINIMAX_H3_PROMPT_EXPANDER_API_KEY` in the environment if authentication is required. Leave the URL empty to preserve dataset captions. `h3_image` LoRA training automatically loads the frozen assistant from `SimpleTuner/minimax-h3-image-training-assistant` (`pytorch_lora_weights.safetensors`). Override it with `assistant_lora_path` or opt out with `disable_assistant_lora=true`.
+
+## Worker repair commands
+
+For a supervised GPU worker, select the origin branch with `--branch` and pin its full Git SHA with `--expected-revision`. A job retry can require that SHA with `--require-revision`. Reuse the same `--idempotency-key` to recover the same retry job ID, and select `--format json` for scripts.
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+For `simpletuner worker`, `--worker-token-file PATH` (or `SIMPLETUNER_WORKER_TOKEN_FILE`) selects a writable private credential file. On first use the worker exchanges its enrollment ticket and replaces the file. See [worker enrollment](experimental/server/WORKERS.md#chat-enrollment).

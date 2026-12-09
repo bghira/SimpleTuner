@@ -11,8 +11,6 @@ os.environ.setdefault("SIMPLETUNER_SKIP_TORCH", "1")
 
 import argparse
 
-import simpletuner.helpers.log_format  # noqa: F401
-
 from .common import _candidate_config_paths, get_version
 
 
@@ -55,6 +53,14 @@ def create_parser() -> argparse.ArgumentParser:
     # --- configure command ---
     _add_configure_parser(subparsers)
 
+    from .worker import add_workers_parser
+
+    add_workers_parser(subparsers)
+
+    from .agents import add_agents_parser
+
+    add_agents_parser(subparsers)
+
     # --- server command ---
     _add_server_parser(subparsers)
 
@@ -68,6 +74,7 @@ def create_parser() -> argparse.ArgumentParser:
 
     # --- jobs command (local job queue) ---
     _add_jobs_parser(subparsers)
+    _add_monitor_parser(subparsers)
 
     # --- quota command ---
     _add_quota_parser(subparsers)
@@ -179,6 +186,7 @@ def _add_configure_parser(subparsers):
 
     configure_parser = subparsers.add_parser(
         "configure",
+        aliases=["config"],
         help="Run the configuration wizard",
         description="Interactive configuration wizard for SimpleTuner.",
     )
@@ -186,8 +194,7 @@ def _add_configure_parser(subparsers):
     configure_parser.add_argument(
         "output_file",
         nargs="?",
-        default="config.json",
-        help="Output configuration file (default: config.json)",
+        help="Configuration file to load or create",
     )
 
 
@@ -326,6 +333,19 @@ def _cmd_shutdown(args) -> int:
         return 1
 
 
+def _add_monitor_parser(subparsers):
+    """Add the interactive terminal job monitor."""
+    parser = subparsers.add_parser("monitor", help="Monitor training jobs in the terminal")
+    parser.add_argument("job_id", nargs="?", help="Job ID to select on launch")
+    parser.set_defaults(func=_cmd_monitor)
+
+
+def _cmd_monitor(args):
+    from .monitor import cmd_monitor
+
+    return cmd_monitor(args)
+
+
 def _add_jobs_parser(subparsers):
     """Add the jobs command parser for local job queue."""
     from . import jobs
@@ -391,6 +411,19 @@ def _add_jobs_parser(subparsers):
     )
     submit_parser.add_argument("config", help="Configuration name to run")
     submit_parser.add_argument(
+        "--allow-mixed-gpu-models",
+        action="store_true",
+        default=None,
+        help="Allow different CUDA GPU models in the selected worker group.",
+    )
+    submit_parser.add_argument(
+        "--worker",
+        action="append",
+        dest="worker_ids",
+        metavar="ID",
+        help="Use this worker for this run. Repeat in machine-rank order.",
+    )
+    submit_parser.add_argument(
         "--dry-run",
         "-n",
         action="store_true",
@@ -422,6 +455,7 @@ def _add_jobs_parser(subparsers):
     # cancel
     cancel_parser = jobs_subparsers.add_parser(
         "cancel",
+        aliases=["stop"],
         help="Cancel a job",
         description="Cancel one or more jobs that are currently running or queued.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -451,6 +485,10 @@ def _add_jobs_parser(subparsers):
         help="Skip confirmation prompt for bulk cancel",
     )
 
+    for command, action in (("checkpoint", "a checkpoint"), ("validate", "validation")):
+        action_parser = jobs_subparsers.add_parser(command, help=f"Queue {action} for an active training job")
+        action_parser.add_argument("job_id", help="Job ID to control")
+
     # delete
     delete_parser = jobs_subparsers.add_parser(
         "delete",
@@ -468,10 +506,13 @@ def _add_jobs_parser(subparsers):
     # retry
     retry_parser = jobs_subparsers.add_parser(
         "retry",
-        help="Retry a failed job",
+        help="Replay a failed or cancelled worker job",
         description="Resubmit a failed or cancelled job.",
     )
     retry_parser.add_argument("job_id", help="Job ID to retry")
+    retry_parser.add_argument("--require-revision", help="Require all original workers to load this full Git revision")
+    retry_parser.add_argument("--idempotency-key", help="Return the same retry job if this request is repeated")
+    retry_parser.add_argument("--format", choices=["json", "text"], default="text", help="Output format")
 
     # logs
     logs_parser = jobs_subparsers.add_parser(
@@ -1023,6 +1064,7 @@ def _add_worker_parser(subparsers):
 Environment variables:
   SIMPLETUNER_ORCHESTRATOR_URL  Orchestrator URL
   SIMPLETUNER_WORKER_TOKEN      Worker authentication token
+  SIMPLETUNER_WORKER_TOKEN_FILE Private enrollment or credential file
   SIMPLETUNER_WORKER_NAME       Worker name (defaults to hostname)
   SIMPLETUNER_WORKER_PERSISTENT Set to "true" for persistent worker
 """,
@@ -1033,6 +1075,7 @@ Environment variables:
         "--orchestrator-url",
         help="URL of the orchestrator panel",
     )
+    worker_parser.add_argument("--worker-token-file", help="Private enrollment file or saved worker credential")
     worker_parser.add_argument(
         "--worker-token",
         help="Worker authentication token",
@@ -1064,6 +1107,13 @@ def main() -> int:
         os.environ["SIMPLETUNER_SSL_ENABLED"] = "true"
     if getattr(args, "ssl_no_verify", False):
         os.environ["SIMPLETUNER_SSL_NO_VERIFY"] = "true"
+
+    if args.command == "agents":
+        from .agents import dispatch
+
+        return dispatch(args)
+
+    import simpletuner.helpers.log_format  # noqa: F401
 
     if not args.command:
         parser.print_help()

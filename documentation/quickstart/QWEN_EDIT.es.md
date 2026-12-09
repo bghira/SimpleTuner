@@ -189,20 +189,10 @@ Usa tantos datasets de control como imágenes de referencia tengas (1–3). Simp
 
 ## 4. Ejecutar el entrenamiento
 
-La prueba rápida más simple es ejecutar uno de los presets de ejemplo:
+Guarda la configuración en `config/config.json` y apunta `data_backend_config` al archivo de datos emparejados de la sección anterior. Desde el directorio que contiene `config/`, ejecuta el siguiente comando.
 
 ```bash
-simpletuner train example=qwen_image.edit-v1-lora
-# o
-simpletuner train example=qwen_image.edit-v2-lora
-```
-
-Para lanzar manualmente:
-
-```bash
-simpletuner train \
-  --config config/config.json \
-  --data config/qwen_edit/multidatabackend.json
+simpletuner train
 ```
 
 ### Consejos

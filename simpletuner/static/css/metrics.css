@@ -1009,6 +1009,113 @@
     white-space: nowrap;
 }
 
+.training-timings {
+    min-width: 0;
+    margin-bottom: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--panel-border);
+    border-radius: var(--border-radius-md);
+    color: var(--text-primary);
+    background: var(--panel-bg);
+}
+
+.training-timings h3 {
+    margin: 0 0 0.25rem;
+    color: var(--text-heading);
+    font-size: 1rem;
+}
+
+.training-timings p,
+.training-timing-step {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.training-timings p {
+    margin: 0 0 0.75rem;
+}
+
+.training-timings p:last-child {
+    margin-bottom: 0;
+}
+
+.training-timings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: 0.5rem;
+    margin: 0;
+}
+
+.training-timings-grid > div {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--field-border);
+    border-radius: var(--border-radius-md);
+    background: var(--field-bg);
+}
+
+.training-timings-grid dt {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.training-timings-grid dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.training-dataset-details {
+    border: 1px solid var(--field-border);
+    border-radius: var(--border-radius-md);
+    background: var(--field-bg);
+}
+
+.training-dataset-details + .training-dataset-details {
+    margin-top: 0.5rem;
+}
+
+.training-dataset-details > summary {
+    padding: 0.5rem 0.75rem;
+    border-radius: inherit;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.training-dataset-details > summary:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+.training-dataset-details > summary span {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+#metrics-tab-content .training-dataset-table {
+    width: 100%;
+    border-collapse: collapse;
+    color: var(--text-primary);
+    background: transparent;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+#metrics-tab-content .training-dataset-table :is(th, td, caption) {
+    padding: 0.4rem 0.75rem;
+    border: 0;
+    border-top: 1px solid var(--field-border);
+    color: var(--text-primary);
+    background: transparent;
+}
+
+#metrics-tab-content .training-dataset-table :is(thead th, caption) {
+    color: var(--text-heading);
+    background: var(--panel-bg);
+}
+
+.training-dataset-table caption {
+    caption-side: top;
+}
+
 .training-metrics-layout {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr);

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from ...services.cloud.base import CloudJobStatus
 from ...services.cloud.factory import ProviderFactory
+from ...services.cloud.replicate_client import managed_replicate_webhook
 from ...services.cloud.secrets import get_secrets_manager
 from ._shared import (
     ExternalWebhookTestResponse,
@@ -214,11 +215,6 @@ async def update_provider_config(provider: str, update: ProviderConfigUpdate) ->
 
     HTTPClientFactory.reset()
 
-    # Reconfigure rate limiters with new settings
-    from ._shared import configure_rate_limits_from_provider
-
-    await configure_rate_limits_from_provider(provider)
-
     return ProviderConfigResponse(provider=provider, config=config)
 
 
@@ -351,17 +347,27 @@ async def test_webhook_connection(provider: str) -> WebhookTestResponse:
         }
 
         start_time = time.time()
+        probe_url = managed_replicate_webhook(webhook_url, probe=True) if provider == "replicate" else None
 
         async with get_async_client(timeout=10.0) as client:
             response = await client.post(
-                webhook_url,
+                probe_url or webhook_url,
                 json=test_payload,
                 headers={"Content-Type": "application/json", "X-SimpleTuner-Test": "true"},
             )
 
         latency_ms = (time.time() - start_time) * 1000
 
-        if response.status_code < 400:
+        if response.is_success:
+            if probe_url and (
+                not response.headers.get("content-type", "").startswith("application/json")
+                or response.json() != {"service": "simpletuner", "status": "reachable"}
+            ):
+                return WebhookTestResponse(
+                    success=False,
+                    message="Unexpected probe response",
+                    error="The public URL did not reach the SimpleTuner webhook probe.",
+                )
             return WebhookTestResponse(
                 success=True, message=f"Webhook reachable (HTTP {response.status_code})", latency_ms=round(latency_ms, 2)
             )
@@ -447,7 +453,13 @@ async def test_webhook_external(provider: str) -> ExternalWebhookTestResponse:
             prediction_response = await client.post(
                 "https://api.replicate.com/v1/predictions",
                 headers={"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"},
-                json={"version": latest_version, "input": {"webhook_url": webhook_url, "timeout_seconds": 30.0}},
+                json={
+                    "version": latest_version,
+                    "input": {
+                        "webhook_url": managed_replicate_webhook(webhook_url, probe=True) or webhook_url,
+                        "timeout_seconds": 30.0,
+                    },
+                },
             )
 
             if prediction_response.status_code != 201:

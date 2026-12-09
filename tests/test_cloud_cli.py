@@ -170,7 +170,7 @@ class TestCloudJobsCommands(unittest.TestCase):
 
         self.assertEqual(result, 0)
 
-    @patch("simpletuner.cli.cloud.jobs.cloud_api_request")
+    @patch("simpletuner.cli.cloud.job_control.cloud_api_request")
     def test_cancel_job_success(self, mock_api):
         """Test canceling a job successfully."""
         from simpletuner.cli.cloud.jobs import cmd_cloud_cancel
@@ -185,7 +185,7 @@ class TestCloudJobsCommands(unittest.TestCase):
         mock_api.assert_called_once()
         self.assertIn("job-123", mock_api.call_args[0][1])
 
-    @patch("simpletuner.cli.cloud.jobs.cloud_api_request")
+    @patch("simpletuner.cli.cloud.job_control.cloud_api_request")
     def test_cancel_job_not_found(self, mock_api):
         """Test canceling a non-existent job."""
         from simpletuner.cli.cloud.jobs import cmd_cloud_cancel

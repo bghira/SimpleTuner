@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 अपेक्षित JSON फ़ाइल‑नाम `config.json` है और key नाम नीचे दिए `--arguments` जैसे ही हैं। JSON फ़ाइल में अग्रणी `--` आवश्यक नहीं है, लेकिन चाहें तो रख सकते हैं।
 
-Ready‑to‑run उदाहरण ढूँढ रहे हैं? [simpletuner/examples/README.md](/simpletuner/examples/README.md) में curated presets देखें।
+Ready‑to‑run उदाहरण ढूँढ रहे हैं? [simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.hi.md) में curated presets देखें।
 
 ### Easy configure script (***RECOMMENDED***)
 
@@ -71,9 +71,19 @@ simpletuner configure config/foo/config.json
 
 रेफ़रेंस इमेज के साथ ट्रेन करने के लिए `model_flavour: "sft-edit"` या `"base-edit"` चुनें। ये फ़्लेवर संबंधित SFT या Base checkpoint से शुरू होते हैं और आपके adapter के माध्यम से रेफ़रेंस कंडीशनिंग सीखते हैं। `simpletuner/examples/moss_image/sft-edit/default/peft-lora` या `moss_image/base-edit/default/peft-lora` से शुरू करें; इनमें प्रति बैच एक लक्ष्य इमेज, 512-स्केल ट्रेनिंग, REPA और डेटासेट वैलिडेशन शामिल हैं।
 
+`ideogram` का डिफ़ॉल्ट फ़्लेवर `4.6` (BF16) है। छोटे 4.6 चेकपॉइंट के लिए `4.6-fp8` या `4.6-nf4` चुनें। तीनों में वैकल्पिक रेफ़रेंस इमेज और `lora_format=comfyui` उपलब्ध हैं। स्टैंडर्ड LoRA ट्रेनिंग में फ़्रोज़न असिस्टेंट डिफ़ॉल्ट रूप से लोड होता है। इसे बंद करने के लिए `disable_assistant_lora=true` सेट करें। `fp8` या `nf4` स्पष्ट रूप से चुनने पर अब भी 4.0 लोड होता है। [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.hi.md).
+
 ### `--hdit_coarse_loops`
 
 हर डीनॉइज़िंग चरण में कम रिज़ॉल्यूशन वाले ब्लॉक उन्हीं वज़नों के साथ दो बार चलाने के लिए `hdit_coarse_loops: 2` सेट करें। नया मॉडल एक पास चलाता है। विकल्प छोड़ने पर चेकपॉइंट का मान लागू होता है। कई पास होने पर बॉटलनेक में इमेज टोकन के लिए एक्सक्लूसिव सेल्फ़-अटेंशन सक्रिय होता है। प्रशिक्षण में अंतिम लॉस में बीच के RGB अनुमानों के फ़्लो लॉस का औसत जोड़ा जाता है। सैंपलिंग में केवल अंतिम पास डिकोड होता है। पहले पास का परिणाम देखने के लिए पाइपलाइन में `coarse_loops=1` दें।
+
+### `--hdit_expert_routing`
+
+पूरे डीनॉइज़र को विशेषज्ञ मानने वाले MoE चेकपॉइंट में `fixed` सहेजी गई सिग्मा सीमाओं से विशेषज्ञ चुनता है। डिफ़ॉल्ट फ़्लो सैंपलर के साथ हर डेटा प्रतिकृति अपने पूरे स्थानीय बैच से एक विशेषज्ञ को प्रशिक्षित करती है। हर चित्र का सिग्मा उसी अंतराल में अलग से चुना जाता है। प्रतिकृतियाँ हर अपडेट पर प्रायिकता स्तर बदलती हैं, जिससे शिफ़्ट किए गए लॉजिट-नॉर्मल, CosMap और कम शोर वाले घटक का मिश्रण बना रहता है। स्पष्ट टाइमस्टेप शेड्यूल अपना सैंपलिंग बनाए रखते हैं। `learned` टेक्स्ट और टाइमस्टेप पर आधारित गेट चुनता है। विकल्प छोड़ने पर चेकपॉइंट की सेटिंग लागू होती है। फ़िक्स्ड रूटिंग DDP में अप्रयुक्त पैरामीटर की पहचान चालू करती है।
+
+### `--hdit_cosmap_probability`
+
+जब HDiT+ प्रशिक्षण में डिफ़ॉल्ट लॉजिट-नॉर्मल वितरण का उपयोग करता है, तो यह विकल्प हर उदाहरण के लिए CosMap से टाइमस्टेप चुनने की संभावना तय करता है। 1% मिश्रण के लिए `0.01` और मूल सैंपलर के लिए `0` (डिफ़ॉल्ट) रखें। डेटासेट का टाइमस्टेप ऑफ़सेट और निर्धारित फ़्लो शिफ़्ट दोनों वितरणों पर लागू होते हैं। वैलिडेशन का शेड्यूलर अलग से सेट करें।
 
 ### `--lora_format`
 
@@ -236,7 +246,7 @@ simpletuner configure config/foo/config.json
 
 - **What**: text embed cache में पूरा raw text encoder output store करता है।
 - **Default**: `False`
-- **Why**: default setting model-specific compact cache layouts को allow करती है। उदाहरण के लिए, Ideogram 4 cache files लिखने से पहले अपने 13-layer Qwen hidden-state stack को transformer की frozen `llm_cond_norm` और `llm_cond_proj` layers से project करता है; ये layers LoRA और full transformer training दोनों में frozen रहती हैं।
+- **Why**: default setting model-specific compact cache layouts को allow करती है। उदाहरण के लिए, Ideogram 4.0 cache files लिखने से पहले अपने 13-layer Qwen hidden-state stack को transformer की frozen `llm_cond_norm` और `llm_cond_proj` layers से project करता है; ये layers LoRA और full transformer training दोनों में frozen रहती हैं।
 - **When to use**: cache compatibility debugging के लिए, जब आपको raw unprojected text encoder features चाहिए हों, या जब आप Ideogram-style architecture को scratch training के लिए adapt कर रहे हों और text projection fixed pretrained component न हो।
 
 ### `--text_cache_ondemand`
@@ -425,7 +435,7 @@ simpletuner configure config/foo/config.json
   - `torch-ffn`: साफ FFN boundary वाले models पर केवल feed-forward side checkpoint करता है।
   - `unsloth`: पूरे supported block को checkpoint करता है और saved tensors CPU पर offload करता है।
   - `unsloth-ffn`: केवल feed-forward side checkpoint करता है और उसके saved tensors CPU पर offload करता है।
-- **Note**: केवल `--gradient_checkpointing` enabled होने पर प्रभावी। `unsloth` variants के लिए CUDA आवश्यक है। FFN-only variants अभी Chroma, Flux, Krea 2, LTXVideo2, MageFlow, Wan, और Z-Image support करते हैं, और unsupported scope पर साफ error मिलता है। Measured tradeoffs के लिए [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) देखें।
+- **Note**: केवल `--gradient_checkpointing` enabled होने पर प्रभावी। `unsloth` variants के लिए CUDA आवश्यक है। FFN-only variants अभी Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Wan, और Z-Image support करते हैं, और unsupported scope पर साफ error मिलता है। Measured tradeoffs के लिए [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) देखें।
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -686,6 +696,22 @@ Alternative attention mechanisms समर्थित हैं, जिनक�
 
 - **What**: यदि दिया गया, तो training पूरी होने पर आपका मॉडल [Huggingface Hub](https://huggingface.co) पर upload होगा। `--push_checkpoints_to_hub` उपयोग करने पर हर intermediary checkpoint भी push होगा।
 
+### `--push_checkpoints_to_hub`
+
+ट्रेनिंग के दौरान बीच के चेकपॉइंट उसी Hugging Face रिपॉज़िटरी में अपलोड करता है। डिफ़ॉल्ट रूप से हर अपलोड रिपॉज़िटरी के रूट को अपडेट करता है और `checkpoint-<step>/` में एक अलग कॉपी बनाता है। अगर `--push_to_hub` चालू है और यह विकल्प बंद है, तो मॉडल सिर्फ़ ट्रेनिंग पूरी होने पर अपलोड होगा।
+
+### `--hub_checkpoint_root_only`
+
+जब `--push_to_hub` और `--push_checkpoints_to_hub` दोनों चालू हों, तो हर चेकपॉइंट पर सिर्फ़ रिपॉज़िटरी का रूट अपडेट करने के लिए यह विकल्प चालू करें। यह डिफ़ॉल्ट रूप से बंद है। इससे पहले से मौजूद रिमोट चेकपॉइंट फ़ोल्डर नहीं हटते और लोकल चेकपॉइंट को रखने की नीति नहीं बदलती।
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **What**: Hugging Face Hub पर background worker से uploads करता है ताकि checkpoint pushes training loop को pause न करें।
@@ -772,6 +798,10 @@ Alternative attention mechanisms समर्थित हैं, जिनक�
   - `round-robin` - कॉन्फ़िगरेशन के क्रम में हर सक्रिय डेटासेट से एक बैच लें। पहला सक्षम डेटासेट हमेशा सक्रिय रहना चाहिए और उसी से एपॉक की लंबाई तय होती है। छोटे डेटासेट ज़रूरत के अनुसार दोहराए जाते हैं। डेटासेट को शामिल करने के लिए probability 1 और छोड़ने के लिए 0 रखें। स्लाइडर समूह और घटती probability समर्थित नहीं हैं।
   - `uniform` सक्रिय डेटासेट के `probability` वज़न से चुनता है। समान वज़न पर हर चयन में सभी डेटासेट की संभावना बराबर होती है।
   - `auto-weighting` (डिफ़ॉल्ट) हर डेटासेट की `probability` को उसके ट्रेनिंग बैचों की संख्या से गुणा करता है। समान `probability` पर दोगुने बैच वाले डेटासेट का वज़न दोगुना होता है। `disable_after_epoch_step` से एपॉक के दौरान वह वज़न घटाया जा सकता है।
+
+### `--native_pass_seed_stride`
+
+Webshart के नेटिव सैम्पलर के साथ `round-robin` मिश्रण में छोटे डेटासेट का हर नया पास उसके सैम्पलिंग सीड में यह धनात्मक पूर्णांक जोड़ता है। परिणाम 2⁶⁴ के मॉड्यूलो में लिया जाता है। डिफ़ॉल्ट `1` है। पहले पास में मूल सीड इस्तेमाल होता है। प्रशिक्षण फिर शुरू करते समय यही वृद्धि रखें। स्पष्ट रूप से सेट किया गया `webshart.shuffle_seed` शार्ड का क्रम अलग से तय करता है।
 
 ### `--vae_enable_tiling`
 
@@ -2117,12 +2147,12 @@ JPEG XL के लिए `simpletuner[jxl]` एक्स्ट्रा और `
 - **What**: WebP, JPEG और JPEG XL quality, 1 से 100।
 - **Default**: 90। PNG के लिए ignored है।
 
-## Environment configuration variables
+## Environment configuration variables { #environment-configuration-variables }
 
 ऊपर दिए गए विकल्प अधिकतर `config.json` पर लागू होते हैं — लेकिन कुछ entries `config.env` में सेट करनी पड़ती हैं।
 
 - `TRAINING_NUM_PROCESSES` को सिस्टम में GPUs की संख्या पर सेट करें। अधिकांश उपयोग‑मामलों में इससे DistributedDataParallel (DDP) training सक्षम हो जाती है। यदि आप `config.env` उपयोग नहीं करना चाहते, तो `config.json` में `num_processes` उपयोग करें।
-- WebUI में **Hardware → Training GPUs (process count)** एक होस्ट पर उपयोग होने वाले GPU की संख्या तय करता है। UI Settings से स्थानीय GPU का चयन लेने के लिए **Use global defaults** चालू रखें। इसे बंद करके इस परिवेश के लिए संख्या या स्थानीय GPU ID चुनें। वर्कर समूह की टोपोलॉजी उसके नोड से तय होती है। स्पष्ट रूप से दी गई Accelerate कॉन्फ़िगरेशन फ़ाइल को प्राथमिकता मिलती है।
+- WebUI में **Hardware → Training GPUs (process count)** एक होस्ट पर उपयोग होने वाले GPU की संख्या तय करता है। UI Settings से स्थानीय GPU का चयन लेने के लिए **Use global defaults** चालू रखें। इसे बंद करके इस परिवेश के लिए संख्या या स्थानीय GPU ID चुनें। वर्कर समूह की टोपोलॉजी उसके नोड से तय होती है। स्पष्ट रूप से दी गई Accelerate कॉन्फ़िगरेशन फ़ाइल को प्राथमिकता मिलती है। एक समूह में अलग-अलग CUDA GPU मॉडल इस्तेमाल करने के लिए यह विकल्प चुनें [Allow mixed GPU models](experimental/server/WORKERS.hi.md)।
 - `TRAINING_DYNAMO_BACKEND` डिफ़ॉल्ट रूप से `no` है, लेकिन इसे किसी भी समर्थित torch.compile backend (उदा. `inductor`, `aot_eager`, `cudagraphs`) पर सेट किया जा सकता है और `--dynamo_mode`, `--dynamo_fullgraph`, या `--dynamo_use_regional_compilation` के साथ finer tuning के लिए जोड़ा जा सकता है
 - हर होस्ट पर `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` सेट करके हर लोकल रैंक को `rank-<LOCAL_RANK>` में अपना TorchInductor कैश दें।
 - `SIMPLETUNER_LOG_LEVEL` डिफ़ॉल्ट रूप से `INFO` है, लेकिन issue reports के लिए `debug.log` में अधिक जानकारी जोड़ने हेतु इसे `DEBUG` पर सेट किया जा सकता है
@@ -2162,3 +2192,13 @@ Assistant LoRA और AnyFlow, teacher, training और validation variants क�
 ### `--minimax_h3_prompt_expander_url`
 
 वैकल्पिक रूप से `minimax_h3_prompt_expander_url` को `MiniMaxAI/MiniMax-H3-Image-PE` होस्ट करने वाले OpenAI-compatible server पर सेट करें। आधिकारिक text-to-image और editing prompts कैशिंग से पहले positive captions का विस्तार करते हैं; editing में reference images भी भेजी जाती हैं। प्रमाणीकरण के लिए environment variable `MINIMAX_H3_PROMPT_EXPANDER_API_KEY` उपयोग करें। मूल captions रखने के लिए URL खाली छोड़ें। `h3_image` LoRA प्रशिक्षण में `SimpleTuner/minimax-h3-image-training-assistant` का frozen assistant (`pytorch_lora_weights.safetensors`) अपने आप लोड होता है। इसे `assistant_lora_path` से बदलें या `disable_assistant_lora=true` से बंद करें।
+
+## वर्कर की मरम्मत के लिए कमांड
+
+पर्यवेक्षित GPU वर्कर को अपडेट करते समय `--branch` से origin की शाखा चुनें और `--expected-revision` से पूरा Git SHA तय करें। जॉब दोबारा चलाते समय `--require-revision` से वही SHA माँगें। उसी प्रयास का जॉब ID पाने के लिए वही `--idempotency-key` दोबारा दें। स्क्रिप्ट में `--format json` का उपयोग करें।
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+`simpletuner worker` में `--worker-token-file PATH` (या `SIMPLETUNER_WORKER_TOKEN_FILE`) लिखने योग्य निजी क्रेडेंशियल फ़ाइल चुनता है। पहली बार वर्कर टिकट का आदान-प्रदान करके फ़ाइल बदलता है। [वर्कर पंजीकरण](experimental/server/WORKERS.hi.md#chat-enrollment) देखें।

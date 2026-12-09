@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 期待される JSON ファイル名は `config.json` で、キー名は以下の `--arguments` と同じです。JSON では先頭の `--` は不要ですが、残していても構いません。
 
-すぐに使える例を探している場合は、[simpletuner/examples/README.md](/simpletuner/examples/README.md) のプリセットを参照してください。
+すぐに使える例を探している場合は、[simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.ja.md) のプリセットを参照してください。
 
 ### 簡単設定スクリプト（***推奨***）
 
@@ -71,9 +71,19 @@ simpletuner configure config/foo/config.json
 
 参照画像付きで学習するには `model_flavour: "sft-edit"` または `"base-edit"` を選びます。対応するSFTまたはBaseチェックポイントから開始し、アダプターで参照画像による条件付けを学習します。`simpletuner/examples/moss_image/sft-edit/default/peft-lora` または `moss_image/base-edit/default/peft-lora` を使用してください。いずれもバッチあたりターゲット1枚、512相当の学習、REPA、データセットによる検証を設定しています。
 
+`ideogram` の既定のバリアントは `4.6`（BF16）です。小さい 4.6 チェックポイントを使うには `4.6-fp8` または `4.6-nf4` を選びます。すべて参照画像を任意で指定でき、`lora_format=comfyui` に対応します。標準 LoRA 学習では凍結したアシスタントを既定で読み込みます。`disable_assistant_lora=true` で無効にできます。`fp8` または `nf4` を明示すると引き続き 4.0 が選択されます。 [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.ja.md).
+
 ### `--hdit_coarse_loops`
 
 `hdit_coarse_loops: 2` を指定すると、各ノイズ除去ステップで重みを共有した低解像度ステージを2回実行します。新規モデルの既定値は1回です。省略するとチェックポイントの設定を使います。複数回の場合、ボトルネックの画像トークンに排他的自己注意を適用します。学習時は中間の RGB 予測に対するフロー損失の平均を最終損失に加えます。サンプリング時は最後の出力だけをデコードします。パイプラインに `coarse_loops=1` を渡すと最初のパスでの予測を評価できます。
+
+### `--hdit_expert_routing`
+
+完全なデノイザーを専門家とする MoE チェックポイントでは、`fixed` は保存された sigma 境界で専門家を選択します。標準のフローサンプラーでは、各データレプリカがローカルバッチ全体で一つの専門家を学習し、各画像の sigma はその区間内で個別にサンプリングされます。更新ごとにレプリカが担当する確率層を交代し、シフトした logit-normal、CosMap、低ノイズ成分の混合分布を保ちます。明示的な時間ステップ設定では元のサンプリングを使います。`learned` はテキストと時間ステップに応じたゲートを使います。省略時はチェックポイントの設定に従います。固定ルーティングでは DDP の未使用パラメータ検出が有効になります。
+
+### `--hdit_cosmap_probability`
+
+HDiT+ の既定のロジット正規分布で学習するとき、各サンプルのタイムステップを CosMap から選ぶ確率を設定します。1% 混ぜるには `0.01`、元のサンプラーを使うには `0`（既定値）を指定します。データセットのタイムステップオフセットと設定済みのフローシフトは両方の分布に適用されます。検証用のスケジューラは別途設定します。
 
 ### `--lora_format`
 
@@ -236,7 +246,7 @@ simpletuner configure config/foo/config.json
 
 - **内容**: text embed cache に text encoder の完全な raw 出力を保存します。
 - **既定値**: `False`
-- **理由**: 既定ではモデル固有の compact cache layout を使えます。たとえば Ideogram 4 は、cache file に書き込む前に 13 層の Qwen hidden-state stack を transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で投影します。これらの layer は LoRA と full transformer training の両方で凍結されます。
+- **理由**: 既定ではモデル固有の compact cache layout を使えます。たとえば Ideogram 4.0 は、cache file に書き込む前に 13 層の Qwen hidden-state stack を transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で投影します。これらの layer は LoRA と full transformer training の両方で凍結されます。
 - **使用タイミング**: cache 互換性のデバッグ、raw で未投影の text encoder features が必要な場合、または text projection が固定済み pretrained component ではない Ideogram 風 architecture を scratch training に適用する場合に有効化します。
 
 ### `--text_cache_ondemand`
@@ -426,7 +436,7 @@ simpletuner configure config/foo/config.json
   - `torch-ffn`: 明確な FFN 境界があるモデルで feed-forward 側だけを checkpoint します。
   - `unsloth`: 対応 block 全体を checkpoint し、保存 tensor を CPU に offload します。
   - `unsloth-ffn`: feed-forward 側だけを checkpoint し、保存 tensor を CPU に offload します。
-- **注記**: `--gradient_checkpointing` が有効な場合のみ機能します。`unsloth` 系は CUDA が必要です。FFN-only 系は現在 Chroma、Flux、Krea 2、LTXVideo2、MageFlow、Wan、Z-Image に対応し、対応していない scope では明示的に失敗します。実測 tradeoff は [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) を参照してください。
+- **注記**: `--gradient_checkpointing` が有効な場合のみ機能します。`unsloth` 系は CUDA が必要です。FFN-only 系は現在 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Wan、Z-Image に対応し、対応していない scope では明示的に失敗します。実測 tradeoff は [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) を参照してください。
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -687,6 +697,22 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
 
 - **内容**: 指定すると、学習完了後にモデルを [Hugging Face Hub](https://huggingface.co) にアップロードします。`--push_checkpoints_to_hub` を使うと中間チェックポイントもすべてプッシュされます。
 
+### `--push_checkpoints_to_hub`
+
+学習中の中間チェックポイントを同じ Hugging Face リポジトリにアップロードします。既定では、アップロードのたびにリポジトリのルートを更新し、`checkpoint-<step>/` にもコピーを作成します。`--push_to_hub` のみを有効にした場合は、学習完了時にのみモデルをアップロードします。
+
+### `--hub_checkpoint_root_only`
+
+`--push_to_hub` と `--push_checkpoints_to_hub` の両方を有効にしている場合、このオプションを有効にすると、各チェックポイントのアップロード時にリポジトリのルートだけを更新します。既定では無効です。既存のリモートチェックポイントフォルダーは削除されず、ローカルのチェックポイント保持設定も変わりません。
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **内容**: バックグラウンドワーカーから Hugging Face Hub にアップロードし、チェックポイント送信で学習ループが停止しないようにします。
@@ -773,6 +799,10 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
   - `round-robin` - 設定順に、有効な各データセットから 1 バッチずつ取得します。最初に有効なデータセットは常に有効である必要があり、その長さでエポックが決まります。短いデータセットは必要に応じて繰り返します。確率 1 で有効、0 でスキップします。スライダーグループと確率の減衰は使用できません。
   - `uniform` は有効なデータセットの `probability` を重みに使います。重みが同じなら各データセットの選択確率は同じです。
   - `auto-weighting`（既定）は `probability` に各データセットの学習バッチ数を掛けます。同じ `probability` ならバッチ数が2倍のデータセットの重みも2倍です。`disable_after_epoch_step` でエポック内の重みを減衰できます。
+
+### `--native_pass_seed_stride`
+
+Webshart のネイティブサンプラーで `round-robin` を使うと、短いデータセットを一巡するたびに、そのサンプリングシードにこの正の整数を加えます（2⁶⁴ を法とします）。既定値は `1` で、初回は元のシードを使います。再開時も同じ増分を指定してください。`webshart.shuffle_seed` を明示した場合、シャードの巡回順は引き続きその設定で決まります。
 
 ### `--vae_enable_tiling`
 
@@ -2120,12 +2150,12 @@ JPEG XL を使うには `simpletuner[jxl]` の追加インストールと、`ima
 - **内容**: WebP、JPEG、JPEG XL の品質（1 から 100）。
 - **デフォルト**: 90。PNG では無視されます。
 
-## 環境設定変数
+## 環境設定変数 { #environment-configuration-variables }
 
 上記オプションは主に `config.json` に適用されますが、一部の項目は `config.env` 内で設定する必要があります。
 
 - `TRAINING_NUM_PROCESSES` はシステム内の GPU 数に設定します。ほとんどの用途で DistributedDataParallel（DDP）を有効化するには十分です。`config.env` を使いたくない場合は、`config.json` の `num_processes` を使用してください。
-- WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると UI Settings のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。
+- WebUI の **Hardware → Training GPUs (process count)** で、単一ホストが使用する GPU 数を設定します。**Use global defaults** を有効にすると UI Settings のローカル GPU 選択を継承します。無効にすると環境ごとに台数やローカル GPU ID を指定できます。ワーカーグループの構成は参加ノードから決まります。明示した Accelerate 設定ファイルが優先されます。 異なる CUDA GPU モデルを同じグループで使うには、次の設定を有効にします [Allow mixed GPU models](experimental/server/WORKERS.ja.md)。
 - `TRAINING_DYNAMO_BACKEND` は既定で `no` ですが、対応する torch.compile バックエンド（例: `inductor`, `aot_eager`, `cudagraphs`）に設定でき、`--dynamo_mode`、`--dynamo_fullgraph`、`--dynamo_use_regional_compilation` と組み合わせて微調整できます。
 - 各ホストに `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` を設定すると、ローカルランクごとに `rank-<LOCAL_RANK>` 以下に TorchInductor キャッシュを作成します。
 - `SIMPLETUNER_LOG_LEVEL` は既定で `INFO` ですが、`DEBUG` にすると `debug.log` に問題報告向けの詳細情報を追加できます。
@@ -2165,3 +2195,13 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 ### `--minimax_h3_prompt_expander_url`
 
 任意で `minimax_h3_prompt_expander_url` に `MiniMaxAI/MiniMax-H3-Image-PE` を提供する OpenAI 互換サーバーを指定します。公式の文生画像・編集プロンプトで正のキャプションをキャッシュ前に展開し、編集時には参照画像も渡します。認証には環境変数 `MINIMAX_H3_PROMPT_EXPANDER_API_KEY` を使用します。URL を空にすると元のキャプションを保持します。`h3_image` の LoRA 学習では、`SimpleTuner/minimax-h3-image-training-assistant` の補助モデル（`pytorch_lora_weights.safetensors`）を自動的に読み込み、凍結します。`assistant_lora_path` で変更するか、`disable_assistant_lora=true` で無効にできます。
+
+## ワーカー修復用のコマンド
+
+監視下の GPU ワーカーを更新するには、`--branch` で origin のブランチを選び、`--expected-revision` に完全な Git SHA を指定します。ジョブの再実行では `--require-revision` で同じ SHA を要求できます。同じ `--idempotency-key` を使うと再実行のジョブ ID を再取得できます。スクリプトでは `--format json` を指定します。
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+`simpletuner worker` の `--worker-token-file PATH`（または `SIMPLETUNER_WORKER_TOKEN_FILE`）で、書き込み可能な非公開の認証ファイルを指定します。初回にワーカーがチケットを交換し、ファイルを置き換えます。[ワーカー登録](experimental/server/WORKERS.ja.md#chat-enrollment)を参照してください。

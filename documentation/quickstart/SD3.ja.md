@@ -244,7 +244,7 @@ huggingface-cli login
 SimpleTunerディレクトリから、以下を実行するだけです:
 
 ```bash
-bash train.sh
+bash simpletuner/train.sh
 ```
 
 これにより、テキスト埋め込みとVAE出力のディスクへのキャッシングが開始されます。

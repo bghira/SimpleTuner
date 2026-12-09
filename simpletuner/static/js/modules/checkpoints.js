@@ -18,15 +18,12 @@ if (!window.checkpointsManager) {
 
             // State
             checkpoints: [],
-            workerJobs: [],
-            workerJobId: '',
-            workerCheckpoints: [],
-            workerJobsLoading: false,
-            workerCheckpointsLoading: false,
-            workerJobsError: null,
-            workerCheckpointsError: null,
-            workerCheckpointRequest: 0,
+            checkpointSource: null,
+            checkpointJobId: null,
+            checkpointsError: null,
             selectedCheckpoint: null,
+            gallery: { assets: [], nextOffset: 0, loading: false, error: null },
+            galleryRequest: null,
             environment: null,
             sortBy: 'step-desc',
             retentionLimit: 10,
@@ -130,7 +127,6 @@ if (!window.checkpointsManager) {
 
                 // Load hint state first (non-blocking)
                 this.loadHints();
-                this.loadWorkerJobs();
 
                 try {
                     await this.ensureEnvironment();
@@ -152,6 +148,12 @@ if (!window.checkpointsManager) {
                 await this.checkHuggingFaceAuth();
                 await this.loadUploadConfig();
                 await this.loadCloudOutputs();
+            },
+
+            destroy() {
+                this.galleryRequest?.abort();
+                this.sseListenerCleanup?.();
+                if (this.lightbox.isOpen) this.closeLightbox();
             },
 
             async ensureEnvironment() {
@@ -267,90 +269,51 @@ if (!window.checkpointsManager) {
 
             // Data Loading
             async loadCheckpoints() {
+                if (this.loading.checkpoints) return;
                 this.loading.checkpoints = true;
+                this.checkpointsError = null;
                 try {
                     const environment = await this.ensureEnvironment();
-                    const response = await fetch(`/api/checkpoints?environment=${encodeURIComponent(environment)}&sort_by=${this.sortBy}`);
+                    const response = await ApiClient.fetch(`/api/checkpoints?environment=${encodeURIComponent(environment)}`);
+                    const data = await response.json();
                     if (!response.ok) {
-                        throw new Error('Failed to load checkpoints');
+                        throw new Error(data.detail || 'Failed to load checkpoints');
                     }
 
-                    const data = await response.json();
+                    const source = data.source || 'local';
+                    const jobId = data.job_id ?? null;
+                    const sameRun = source === this.checkpointSource && jobId === this.checkpointJobId;
+                    const selectedId = sameRun ? this.selectedCheckpoint?.id : null;
+                    if (!sameRun) {
+                        this.inferenceSelection = [];
+                        this.cleanupPreview = null;
+                        this.validationResult = null;
+                    }
+                    this.checkpointSource = source;
+                    this.checkpointJobId = jobId;
                     const checkpoints = Array.isArray(data.checkpoints) ? data.checkpoints : [];
                     this.checkpoints = checkpoints.map((cp, idx) => this.normalizeCheckpoint(cp, idx));
+                    this.setSelectedCheckpoint(this.checkpoints.find(cp => cp.id === selectedId) || null);
                     const availableNames = new Set(this.checkpoints.map(cp => cp.name));
                     this.inferenceSelection = this.inferenceSelection.filter(name => availableNames.has(name));
                     this.sortCheckpoints();
 
-                    // Calculate common aspect ratio from existing validation images
                     this.$nextTick(() => {
                         this.updatePlaceholderAspectRatios();
                     });
                 } catch (error) {
                     console.error('Failed to load checkpoints:', error);
-                    if (window.showToast) {
-                        window.showToast('Failed to load checkpoints', 'error');
-                    }
+                    this.checkpointsError = error.message;
+                    this.checkpointSource = null;
+                    this.checkpointJobId = null;
                     this.checkpoints = [];
+                    this.setSelectedCheckpoint(null);
+                    this.inferenceSelection = [];
+                    this.cleanupPreview = null;
+                    this.validationResult = null;
                 } finally {
                     this.loading.checkpoints = false;
                 }
-            },
-
-            async loadWorkerJobs() {
-                this.workerJobsLoading = true;
-                this.workerJobsError = null;
-                try {
-                    const response = await ApiClient.fetch('/api/checkpoints/worker-jobs');
-                    if (!response.ok) {
-                        throw new Error('Could not load remote worker runs.');
-                    }
-                    const data = await response.json();
-                    this.workerJobs = data.jobs;
-                } catch (error) {
-                    this.workerJobsError = error.message;
-                } finally {
-                    this.workerJobsLoading = false;
-                }
-            },
-
-            async loadWorkerCheckpoints(jobId) {
-                const request = ++this.workerCheckpointRequest;
-                this.workerJobId = jobId;
-                this.workerCheckpoints = [];
-                this.workerCheckpointsError = null;
-                this.workerCheckpointsLoading = Boolean(jobId);
-                if (!jobId) return;
-
-                try {
-                    const response = await ApiClient.fetch(`/api/checkpoints/worker-jobs/${encodeURIComponent(jobId)}`);
-                    const data = await response.json();
-                    if (!response.ok) {
-                        throw new Error(data.detail || 'Could not load worker checkpoints.');
-                    }
-                    if (request === this.workerCheckpointRequest) {
-                        this.workerCheckpoints = data.checkpoints;
-                    }
-                } catch (error) {
-                    if (request === this.workerCheckpointRequest) {
-                        this.workerCheckpointsError = error.message;
-                    }
-                } finally {
-                    if (request === this.workerCheckpointRequest) {
-                        this.workerCheckpointsLoading = false;
-                    }
-                }
-            },
-
-            async refreshWorkerCheckpoints() {
-                await this.loadWorkerJobs();
-                const selected = this.workerJobs.some(job => job.job_id === this.workerJobId);
-                await this.loadWorkerCheckpoints(selected ? this.workerJobId : '');
-            },
-
-            workerJobLabel(job) {
-                const date = this.formatDateTime(job.started_at || job.created_at);
-                return `${job.config_name || job.job_id} · ${job.worker_name} · ${date} · ${job.status}`;
             },
 
             async loadRetentionConfig() {
@@ -405,14 +368,16 @@ if (!window.checkpointsManager) {
             },
 
             // Checkpoint Selection
-            async selectCheckpoint(id) {
+            selectCheckpoint(id) {
                 const checkpoint = this.checkpoints.find(cp => cp.id === id || cp.name === id);
                 if (!checkpoint) {
                     return;
                 }
 
-                this.selectedCheckpoint = checkpoint;
-                this.validationResult = null;
+                if (this.selectedCheckpoint?.id !== checkpoint.id) {
+                    this.setSelectedCheckpoint(checkpoint);
+                    this.validationResult = null;
+                }
 
                 // Collapse the checkpoint notes section when switching checkpoints
                 this.$nextTick(() => {
@@ -424,6 +389,61 @@ if (!window.checkpointsManager) {
                         }
                     }
                 });
+            },
+
+            showCheckpointGallery(id) {
+                this.selectCheckpoint(id);
+                this.$nextTick(() => {
+                    document.getElementById('checkpoint-gallery-heading')?.scrollIntoView({ block: 'center' });
+                });
+            },
+
+            setSelectedCheckpoint(checkpoint) {
+                this.galleryRequest?.abort();
+                if (this.lightbox.isOpen) this.closeLightbox();
+                this.selectedCheckpoint = checkpoint;
+                this.gallery = { assets: [], nextOffset: 0, loading: false, error: null };
+                if (checkpoint) this.loadGalleryPage();
+            },
+
+            async loadGalleryPage() {
+                if (!this.selectedCheckpoint || this.gallery.loading || this.gallery.nextOffset === null) return;
+
+                const checkpoint = this.selectedCheckpoint;
+                const request = new AbortController();
+                this.galleryRequest = request;
+                const offset = this.gallery.nextOffset;
+                this.gallery.loading = true;
+                this.gallery.error = null;
+                const params = new URLSearchParams({ environment: this.environment, offset, limit: 4 });
+                if (this.checkpointJobId) params.set('job_id', this.checkpointJobId);
+                try {
+                    const response = await ApiClient.fetch(
+                        `/api/checkpoints/${encodeURIComponent(checkpoint.name)}/assets?${params}`,
+                        { signal: request.signal }
+                    );
+                    if (!response.ok) {
+                        const data = await response.json();
+                        throw new Error(data.detail || 'Could not load checkpoint validation media.');
+                    }
+
+                    const data = await response.json();
+                    if (request.signal.aborted) return;
+                    this.gallery.assets = offset === 0
+                        ? data.assets
+                        : [...this.gallery.assets, ...data.assets];
+                    this.gallery.nextOffset = data.next_offset;
+                    if (this.lightbox.isOpen) this.lightbox.images = this.getGalleryImages();
+                } catch (error) {
+                    if (request.signal.aborted) return;
+                    this.gallery.error = error.message;
+                    if (offset === 0) this.gallery.assets = checkpoint.assets;
+                } finally {
+                    if (!request.signal.aborted) {
+                        this.gallery.loading = false;
+                        this.galleryRequest = null;
+                    }
+                }
             },
 
             // Validation
@@ -515,7 +535,7 @@ if (!window.checkpointsManager) {
                     this.inferenceSelection = this.inferenceSelection.filter(name => name !== checkpoint.name);
 
                     if (this.selectedCheckpoint && (this.selectedCheckpoint.id === checkpoint.id || this.selectedCheckpoint.name === checkpoint.name)) {
-                        this.selectedCheckpoint = null;
+                        this.setSelectedCheckpoint(null);
                         this.validationResult = null;
                     }
 
@@ -1136,7 +1156,7 @@ if (!window.checkpointsManager) {
 
                     this.cleanupPreview = null;
                     if (this.selectedCheckpoint && removedIds.includes(this.selectedCheckpoint.id)) {
-                        this.selectedCheckpoint = null;
+                        this.setSelectedCheckpoint(null);
                         this.validationResult = null;
                     }
                 } catch (error) {
@@ -1571,14 +1591,12 @@ if (!window.checkpointsManager) {
             },
 
             // Lightbox Methods
-            openLightbox(event, imageSrc, caption = '', allImages = [], currentIndex = 0) {
+            openLightbox(event, images, currentIndex) {
                 event.stopPropagation();
-
-                this.openLightboxDirect(imageSrc, caption, allImages, currentIndex);
 
                 this.lightbox.isOpen = true;
                 this.lightbox.currentIndex = currentIndex;
-                this.lightbox.images = allImages.length > 0 ? allImages : [{ src: imageSrc, caption: caption }];
+                this.lightbox.images = images;
                 this.lightbox.zoom = 1;
                 this.lightbox.imagePosition = { x: 0, y: 0 };
                 this.lightbox.isDragging = false;
@@ -1588,85 +1606,9 @@ if (!window.checkpointsManager) {
                 document.addEventListener('keydown', this._boundKeydownHandler);
             },
 
-            openLightboxDirect(imageSrc, caption, allImages, currentIndex) {
-                const testLightbox = document.createElement('div');
-                testLightbox.id = 'test-lightbox';
-                testLightbox.style.cssText = `
-                    position: fixed !important;
-                    top: 0 !important;
-                    left: 0 !important;
-                    width: 100vw !important;
-                    height: 100vh !important;
-                    background: rgba(0, 0, 0, 0.9) !important;
-                    z-index: 999999 !important;
-                    display: flex !important;
-                    align-items: center !important;
-                    justify-content: center !important;
-                    opacity: 1 !important;
-                    visibility: visible !important;
-                `;
-
-                const isVideo = imageSrc && imageSrc.startsWith('data:video/');
-                let mediaElement;
-
-                if (isVideo) {
-                    mediaElement = document.createElement('video');
-                    mediaElement.src = imageSrc;
-                    mediaElement.controls = true;
-                    mediaElement.autoplay = true;
-                    mediaElement.loop = true;
-                } else {
-                    mediaElement = document.createElement('img');
-                    mediaElement.src = imageSrc;
-                }
-
-                mediaElement.style.cssText = `
-                    max-width: 90vw !important;
-                    max-height: 90vh !important;
-                    object-fit: contain !important;
-                `;
-
-                const closeBtn = document.createElement('button');
-                closeBtn.textContent = '✕';
-                closeBtn.style.cssText = `
-                    position: absolute !important;
-                    top: 20px !important;
-                    right: 20px !important;
-                    width: 40px !important;
-                    height: 40px !important;
-                    background: rgba(255, 255, 255, 0.2) !important;
-                    border: none !important;
-                    border-radius: 50% !important;
-                    color: white !important;
-                    font-size: 20px !important;
-                    cursor: pointer !important;
-                    z-index: 10 !important;
-                `;
-
-                closeBtn.onclick = () => {
-                    document.body.removeChild(testLightbox);
-                    document.body.style.overflow = '';
-                };
-
-                testLightbox.onclick = (e) => {
-                    if (e.target === testLightbox) {
-                        document.body.removeChild(testLightbox);
-                        document.body.style.overflow = '';
-                    }
-                };
-
-                mediaElement.onclick = (e) => {
-                    e.stopPropagation();
-                };
-
-                testLightbox.appendChild(mediaElement);
-                testLightbox.appendChild(closeBtn);
-                document.body.appendChild(testLightbox);
-                document.body.style.overflow = 'hidden';
-            },
-
             closeLightbox() {
                 this.lightbox.isOpen = false;
+                this.lightbox.images = [];
                 this.lightbox.zoom = 1;
                 this.lightbox.imagePosition = { x: 0, y: 0 };
                 this.lightbox.isDragging = false;
@@ -1687,8 +1629,16 @@ if (!window.checkpointsManager) {
                 };
             },
 
-            navigateLightbox(direction) {
-                const newIndex = this.lightbox.currentIndex + direction;
+            async navigateLightbox(direction) {
+                const currentIndex = this.lightbox.currentIndex;
+                const newIndex = currentIndex + direction;
+                if (newIndex === this.lightbox.images.length && this.gallery.nextOffset !== null) {
+                    if (this.gallery.loading) return;
+                    const checkpoint = this.selectedCheckpoint;
+                    await this.loadGalleryPage();
+                    if (!this.lightbox.isOpen || this.selectedCheckpoint !== checkpoint ||
+                        this.lightbox.currentIndex !== currentIndex) return;
+                }
                 if (newIndex >= 0 && newIndex < this.lightbox.images.length) {
                     this.lightbox.currentIndex = newIndex;
                     this.lightbox.zoom = 1;
@@ -1772,33 +1722,16 @@ if (!window.checkpointsManager) {
                 }
             },
 
-            onLightboxImageLoad() {
-                console.log('Lightbox image loaded');
+            getGalleryImages() {
+                return this.gallery.assets.map(asset => ({
+                    src: asset.data || asset.url,
+                    caption: asset.name,
+                    isVideo: asset.mime?.startsWith('video/')
+                }));
             },
 
-            getCheckpointImages(checkpoint) {
-                const images = [];
-
-                if (checkpoint.assets && checkpoint.assets.length > 0) {
-                    checkpoint.assets.forEach((asset, index) => {
-                        images.push({
-                            src: asset.data,
-                            caption: asset.name || `Step ${checkpoint.step} - Validation ${index + 1}`
-                        });
-                    });
-                }
-
-                return images;
-            },
-
-            handleImageClick(event, checkpoint, imageIndex = null) {
-                const images = this.getCheckpointImages(checkpoint);
-                const currentIndex = imageIndex !== null ? imageIndex : images.length - 1;
-                const currentImage = images[currentIndex];
-
-                if (currentImage) {
-                    this.openLightbox(event, currentImage.src, currentImage.caption, images, currentIndex);
-                }
+            openGalleryMedia(event, index) {
+                this.openLightbox(event, this.getGalleryImages(), index);
             },
 
             // Cloud Outputs Methods

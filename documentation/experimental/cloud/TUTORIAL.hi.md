@@ -50,13 +50,9 @@ Training पूरी होने के बाद, मॉडल को कि�
 
 मॉडल्स को वापस अपनी मशीन पर upload करवाएँ। इसके लिए server को internet पर expose करना होगा।
 
-1. Tunnel शुरू करें:
-   ```bash
-   ngrok http 8001   # या: cloudflared tunnel --url http://localhost:8001
-   ```
-2. Public URL कॉपी करें (जैसे `https://abc123.ngrok.io`)
-3. Cloud tab → Settings → Webhook URL में URL पेस्ट करें
-4. Models `~/.simpletuner/cloud_outputs/` में आएँगे
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
+
+Models `~/.simpletuner/cloud_outputs/` में आएँगे
 
 ### Option 3: External S3
 
@@ -239,14 +235,14 @@ jobs:
 
 Automated pipelines के लिए session auth की बजाय API keys बनाएं।
 
-**UI के जरिए:** Cloud tab → Settings → API Keys → Create New Key
+कुंजी बनाने के लिए खाता मेनू में **API Keys** खोलें। नीचे के API उदाहरण के लिए पहले साइन इन करें और सत्र की कुकी को `cookies.txt` में सहेजें। [API ट्यूटोरियल](../../api/TUTORIAL.hi.md).
 
 **API के जरिए:**
 
 ```bash
-curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
+curl -s -X POST 'http://localhost:8001/api/auth/api-keys' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_SESSION_TOKEN' \
+  -b cookies.txt \
   -d '{
     "name": "ci-pipeline",
     "expires_days": 90,
@@ -261,7 +257,7 @@ curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
 ```bash
 curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer stk_abc123...' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -d '{...}'
 ```
 
@@ -307,7 +303,7 @@ Provider-specific समस्याओं (credentials, queuing, hardware) क�
 | `/api/cloud/jobs/{id}` | DELETE | Completed job delete करें |
 | `/api/metrics` | GET | Job और cost metrics प्राप्त करें |
 | `/api/cloud/metrics/cost-limit` | GET | वर्तमान cost limit status प्राप्त करें |
-| `/api/cloud/providers/{provider}` | PUT | Provider settings अपडेट करें |
+| `/api/cloud/providers/{provider}/config` | PUT | Provider settings अपडेट करें |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | S3-compatible upload endpoint |
 
 Provider-specific endpoints के लिए देखें:

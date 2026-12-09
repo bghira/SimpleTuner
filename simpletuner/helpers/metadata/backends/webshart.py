@@ -39,6 +39,7 @@ from simpletuner.helpers.metadata.backends.webshart_epoch import (
     ShardLocalBatches,
     WebshartEpoch,
     WindowedWebshartEpoch,
+    default_window_shards,
     rank_owned_batches,
     seeded_published_batches,
 )
@@ -70,6 +71,7 @@ from simpletuner.helpers.metadata.backends.webshart_transforms import (
     prepared_fields,
     recrop_record,
 )
+from simpletuner.helpers.metadata.backends.webshart_window_cache import pinned_tar, prepared_shard
 from simpletuner.helpers.metadata.preparation import (
     DatasetDescription,
     DatasetReadView,
@@ -116,7 +118,6 @@ class _TrainingWindow(NamedTuple):
 class WebshartMetadataBackend(MetadataBackend):
     native_policy = None
     epoch_recrop_version = 1
-    window_shards = 4
     maximum_canvas_size = None
     on_demand_pair_id: str | None = None
     collect_exclusions = collect_exclusions
@@ -203,9 +204,11 @@ class WebshartMetadataBackend(MetadataBackend):
 
         self._geometry_digest = None
         self.maximum_canvas_size = maximum_canvas_size
-        self.native_policy = (self.dataset_config.get("webshart") or {}).get("sampling_policy")
-        if self.native_policy == "rank_shard_local" or data_backend.shuffle_seed is not None:
-            self.window_shards = 1
+        settings = self.dataset_config.get("webshart") or {}
+        self.native_policy = settings.get("sampling_policy")
+        self.window_shards = settings.get("window_shards") or default_window_shards(
+            self.native_policy, data_backend.shuffle_seed
+        )
         self._artifact_models = {}
         self._snapshot = None
         self._accepted_geometry = None
@@ -259,6 +262,22 @@ class WebshartMetadataBackend(MetadataBackend):
 
         refs = [self.data_backend.normalize_sample_id(ref) for ref in refs]
         captions = window.captions
+        if (
+            self._window_recipe is not None
+            and self.data_backend.format == "tar"
+            and self.data_backend.caption_key is not None
+        ):
+            owners = defaultdict(list)
+            for ref in refs:
+                if ref not in captions:
+                    shard = self.data_backend.shard_of(ref)
+                    if pinned_tar(self.data_backend.dataset.get_shard_info(shard).get("tar_path")):
+                        owners[shard // self.window_shards].append(ref)
+            if owners:
+                captions = {ref: captions[ref] for ref in refs if ref in captions}
+                for owner, members in owners.items():
+                    prepared = self._open_training_partition(owner).captions
+                    captions.update((ref, prepared[ref]) for ref in members if ref in prepared)
         missing = [ref for ref in refs if ref not in captions]
         projected = iter(self.data_backend.read_caption_batch(missing) if missing else ())
         return [deepcopy(captions[ref]) if ref in captions else next(projected) for ref in refs]
@@ -434,6 +453,7 @@ class WebshartMetadataBackend(MetadataBackend):
             occurrence_revision=occurrence_revision,
             sampling_order=sampling_order,
             shuffle_seed=self.data_backend.shuffle_seed,
+            pass_seed_stride=getattr(args, "native_pass_seed_stride", 1),
         )
 
     def _check_publication(self, pages):
@@ -523,8 +543,60 @@ class WebshartMetadataBackend(MetadataBackend):
     def _window_shard_revision(self, index):
         if self.data_backend.format == "parquet":
             return self.data_backend.dataset.source_revision_for_shard(index)
-        metadata = self.data_backend.get_shard_metadata(index)
+        metadata = self.data_backend.loader.get_metadata(index)
         return sha256(json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def _training_window_rows(self, indices, pins, captions):
+        backend = self.data_backend
+
+        def scan(shard_indices, stats, selected):
+            return self._scan_rows(
+                (),
+                stats,
+                self._window_require_captions,
+                None,
+                recipe=self._window_recipe,
+                shard_indices=shard_indices,
+                transforms=self._window_transforms,
+                window_captions=selected if self._window_require_captions else None,
+            )
+
+        if backend.format != "tar" or backend.caption_key is None:
+            yield from scan(indices, _empty_filtering_statistics(), captions)
+            return
+        for index, pin in zip(indices, pins, strict=True):
+            info = backend.dataset.get_shard_info(index)
+            url = info.get("tar_path")
+            if not pinned_tar(url):
+                yield from scan([index], _empty_filtering_statistics(), captions)
+                continue
+
+            def build():
+                entries = backend.get_shard_metadata(index)
+                needs_payload = any(m.get("json_path") and m.get("json_metadata") is None for m in entries.values())
+                lease = None
+                if needs_payload and backend.shard_cache_dir and 0 < info["size"] <= backend.shard_cache_gb * 1024**3:
+                    lease = backend.dataset._prefill_acquire(index)
+                try:
+                    stats = _empty_filtering_statistics()
+                    selected = {}
+                    rows = list(scan([index], stats, selected))
+                    return rows, selected, not stats["skipped"]["error"]
+                finally:
+                    del lease
+
+            rows, selected = prepared_shard(
+                Path(backend.metadata_cache_dir) / "prepared-windows-v1",
+                (self.id, self._window_revision, index, pin, url),
+                build,
+                geometry_slot=(self.id, index),
+            )
+            captions.update(selected)
+            for bucket, ref, record in rows:
+                for field in ("original_size", "target_size", "intermediary_size", "crop_coordinates"):
+                    if field in record:
+                        record[field] = tuple(record[field])
+                yield bucket, ref, record
 
     def _open_training_partition(self, partition):
         window = self._recent_windows.get(partition)
@@ -536,16 +608,7 @@ class WebshartMetadataBackend(MetadataBackend):
         indices = range(start, min(start + self.window_shards, self.data_backend.num_shards()))
         pins = [self._window_shard_revision(shard) for shard in indices]
         records, buckets, captions = {}, defaultdict(list), {}
-        rows = self._scan_rows(
-            (),
-            _empty_filtering_statistics(),
-            self._window_require_captions,
-            None,
-            recipe=self._window_recipe,
-            shard_indices=indices,
-            transforms=self._window_transforms,
-            window_captions=captions if self._window_require_captions else None,
-        )
+        rows = self._training_window_rows(indices, pins, captions)
         for bucket, ref, record in rows:
             if self._allows_native_aspect(bucket, self._window_recipe):
                 buckets[bucket].append(ref)
@@ -1015,7 +1078,14 @@ class WebshartMetadataBackend(MetadataBackend):
             found = {}
             for owner, members in by_partition.items():
                 window = self._open_training_partition(owner)
-                found.update((ref, window.records.get(ref)) for ref in members)
+                for ref in members:
+                    record = window.records.get(ref)
+                    if record and record.get("_webshart_deferred_json"):
+                        record = record.copy()
+                        del record["_webshart_deferred_json"]
+                        record["json_metadata"] = self.data_backend.get_sample_metadata(ref)["json_metadata"]
+                        window.records[ref] = record
+                    found[ref] = record
             records = [found[ref] for ref in refs]
         else:
             records = self._published_metadata_batch(refs)
@@ -1407,7 +1477,13 @@ class WebshartMetadataBackend(MetadataBackend):
             if (
                 prepared is not None
                 and require_captions
-                and not self._entry_has_caption(shard_metadata, entry, sample_path, window_captions=window_captions)
+                and not self._entry_has_caption(
+                    shard_metadata,
+                    entry,
+                    sample_path,
+                    window_captions=window_captions,
+                    json_metadata=sample_metadata.get("json_metadata"),
+                )
             ):
                 raise CaptionNotFoundError(f"Could not find caption for {sample_path}")
             return sample_metadata, prepared, None
@@ -1477,9 +1553,17 @@ class WebshartMetadataBackend(MetadataBackend):
         return entries
 
     def _entry_has_caption(
-        self, shard_metadata: dict, entry: dict, sample_path: str, *, window_captions: dict[str, CaptionValue] | None = None
+        self,
+        shard_metadata: dict,
+        entry: dict,
+        sample_path: str,
+        *,
+        window_captions: dict[str, CaptionValue] | None = None,
+        json_metadata: dict | None = None,
     ) -> bool:
         file_metadata = shard_metadata.get(str(entry["filename"]), {}) or {}
+        if self.data_backend.format == "tar" and self.data_backend.caption_key is not None and json_metadata is not None:
+            file_metadata = {**file_metadata, "json_metadata": json_metadata}
         if (
             self.data_backend.format == "parquet"
             and self.data_backend.caption_key is None

@@ -27,10 +27,11 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | HeartMuLa | 3B | [HEARTMULA.ja.md](quickstart/HEARTMULA.ja.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.ja.md](quickstart/HIDREAM.ja.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.ja.md](quickstart/HUNYUANVIDEO.ja.md) |
-| Ideogram 4 | 9B | [IDEOGRAM4.ja.md](quickstart/IDEOGRAM4.ja.md) |
+| Ideogram 4.6 / 4.0 | 9B | [IDEOGRAM4.ja.md](quickstart/IDEOGRAM4.ja.md) |
 | InfiniteTalk | 14B | [INFINITETALK.ja.md](quickstart/INFINITETALK.ja.md) |
 | Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.ja.md](quickstart/KANDINSKY5_IMAGE.ja.md) |
 | Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.ja.md](quickstart/KANDINSKY5_VIDEO.ja.md) |
+| Kandinsky 6.0 Video Pro | 29B | [Kandinsky 6 Video](quickstart/KANDINSKY6_VIDEO.ja.md) |
 | Kwai Kolors | 2.7B | [KOLORS.ja.md](quickstart/KOLORS.ja.md) |
 | Krea2 | Not specified | [KREA2.ja.md](quickstart/KREA2.ja.md) |
 | LongCat Image | 6B | [LONGCAT_IMAGE.ja.md](quickstart/LONGCAT_IMAGE.ja.md)<br>[LONGCAT_EDIT.ja.md](quickstart/LONGCAT_EDIT.ja.md) |
@@ -39,8 +40,8 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | LTX Video 2 | 19B | [LTXVIDEO2.ja.md](quickstart/LTXVIDEO2.ja.md) |
 | Lumina2 | 2B | [LUMINA2.ja.md](quickstart/LUMINA2.ja.md) |
 | Mage-Flow | 4B | [MAGEFLOW.ja.md](quickstart/MAGEFLOW.ja.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.ja.md](/documentation/quickstart/MINIMAX_H3.ja.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.ja.md](/documentation/quickstart/MINIMAX_MUSIC.ja.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.ja.md](quickstart/MINIMAX_H3.ja.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.ja.md](quickstart/MINIMAX_MUSIC.ja.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.ja.md) |
 | OmniGen | 3.8B | [OMNIGEN.ja.md](quickstart/OMNIGEN.ja.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.ja.md](quickstart/SIGMA.ja.md) |
@@ -60,7 +61,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 完全な互換性マトリクスは、読みやすいように機能領域ごとに分割しています。
 
-<details>
+<details markdown="1">
 <summary>トレーニングサポート</summary>
 
 | モデル | PEFT LoRA | LyCORIS | フルランク | ControlNet | Ref Inputs |
@@ -80,10 +81,11 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
-| Ideogram 4 | ✓ | ✓ | ✓* | ✗ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓* | ✗ | ✓ 任意（4.6） |
 | InfiniteTalk | ✓ | ✓ | ✓* | ✗ | audio + I2V req |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓* | ✗ | ✓ I2I |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
+| Kandinsky 6.0 Video Pro | ✓ | ✗ | ✓ (非量子化のみ) | ✗ | ✓ I2V (最初のフレーム、または最初と最後のフレーム) |
 | Kwai Kolors | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
 | LongCat Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
@@ -111,7 +113,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>精度レベルのサポート</summary>
 
 | モデル | 量子化 | 混合精度 |
@@ -131,10 +133,11 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
-| Ideogram 4 | fp8 default, nf4 optional | bf16 |
+| Ideogram 4.6 / 4.0 | 4.6：既定は BF16、FP8 と NF4 も可<br>4.0：FP8 または NF4 を明示 | bf16 |
 | InfiniteTalk | int8 optional | bf16 |
 | Kandinsky 5.0 Image | int8 optional | bf16 |
 | Kandinsky 5.0 Video | int8 optional | bf16 |
+| Kandinsky 6.0 Video Pro | 組み込み INT8 ConvRot または非量子化の重み | bf16 |
 | Kwai Kolors | not recommended | bf16 |
 | Krea2 | int8 optional | bf16 |
 | LongCat Image | int8/fp8 optional | bf16 |
@@ -162,7 +165,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>チェックポイント粒度</summary>
 
 | モデル | Gradient Checkpoint | Interval | Segment Stride | Attention Offload |
@@ -182,10 +185,11 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | ✓ | ✓ | ✓ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓ | ✗ |
 | InfiniteTalk | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | ✓ | ✓ | ✓ | ✓ CUDA |
 | Kwai Kolors | ✓ | ✗ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | ✓ | ✓ | ✓ | ✓ |
@@ -213,7 +217,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Flow・蒸留・アラインメント</summary>
 
 下表の `flow matching` の全モデルで MixFlow post-training を利用できます。[MixFlow guide](experimental/MIXFLOW.md) を参照してください。
@@ -235,10 +239,11 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Ideogram 4.6 / 4.0 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
 | InfiniteTalk | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | flow matching | ✓ | ✓ (非蒸留 Pro のみ) | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | Kwai Kolors | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Krea2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -266,7 +271,7 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>テキストエンコーダーと VAE タイプ</summary>
 
 | モデル | Text Encoders | Text Encoder Params | VAE |
@@ -286,10 +291,11 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
-| Ideogram 4 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
+| Ideogram 4.6 / 4.0 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
 | InfiniteTalk | UMT5 + Wav2Vec2 | 未指定 + 95M | Wan VAE |
 | Kandinsky 5.0 Image | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Flux VAE (AutoencoderKL) |
 | Kandinsky 5.0 Video | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE |
+| Kandinsky 6.0 Video Pro | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE + MMAudio VAE |
 | Kwai Kolors | ChatGLM-6B | 6B | AutoencoderKL |
 | Krea2 | Qwen3VL | not specified | Qwen Image VAE |
 | LongCat Image | Qwen2.5-VL | 7B | AutoencoderKL |
@@ -317,9 +323,11 @@ WebUI の環境作成画面とセットアップウィザードでは、先に�
 
 </details>
 
+Kandinsky 6 Video は Pro Distill で PiFlow を使用します。非蒸留 Pro は実際の CFG、AnyFlow、TwinFlow に対応します。INT8 ConvRot フレーバーは PEFT LoRA 専用です。
+
 ダッシュ（—）は未確認の項目です。
 
-*✓ = サポート、✓* = サポートされていますが、full-rank training では通常 DeepSpeed/FSDP2 が必要、✗ = 未サポート。Ref Inputs は既存の reference/edit/I2V conditioning path を示します。`opt` は任意、`req` は edit/I2V flavour で必須です。*
+*`✓` = サポート、✓* = サポートされていますが、full-rank training では通常 DeepSpeed/FSDP2 が必要、✗ = 未サポート。Ref Inputs は既存の reference/edit/I2V conditioning path を示します。`opt` は任意、`req` は edit/I2V flavour で必須です。*
 *TwinFlow は `twinflow_enabled=true` のとき native support です。diffusion models では `diff2flow_enabled=true` と `twinflow_allow_diff2flow=true` も必要です。Self-Flow は CREPA self-flow support です。Internal Guidance は diffusion transformer に auxiliary head を追加します。LayerSync は alignment 用 hidden states を公開する backbone を示します。NextLat はキャプチャした hidden states を auxiliary next-latent objective に使用します。XM は Explorative Modeling support を示し、diffusion models では noise-candidate selection、autoregressive token models では route selection を使います。*
 
 ### 高速パス: Z-Image TurboとFlux Schnell

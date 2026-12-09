@@ -38,7 +38,7 @@ Testes foram feitos com OpenLDAP + Dex, Keycloak e Auth0.
 ### Configuracao via API
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "corporate-sso",
@@ -60,12 +60,7 @@ curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
 Configure seu provedor de identidade com a URL de callback:
 
 ```
-https://your-simpletuner-host/api/cloud/external-auth/oidc/{provider-name}/callback
-```
-
-Por exemplo, se seu provedor se chama `corporate-sso`:
-```
-https://simpletuner.example.com/api/cloud/external-auth/oidc/corporate-sso/callback
+https://simpletuner.example.com/api/auth/external/oidc/callback-redirect
 ```
 
 ### Fluxo de login OIDC
@@ -105,7 +100,7 @@ Testes foram feitos com FreeIPA e OpenLDAP.
 ### Configuracao via API
 
 ```bash
-curl -X POST http://localhost:8001/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8001/api/auth/external/providers \
   -H "Content-Type: application/json" \
   -d '{
     "name": "company-ldap",
@@ -139,7 +134,7 @@ Login LDAP e baseado em usuario/senha. Usuarios inserem suas credenciais LDAP na
 
 ```bash
 # API login
-curl -X POST http://localhost:8001/api/cloud/external-auth/ldap/login \
+curl -X POST http://localhost:8001/api/auth/external/ldap/login \
   -H "Content-Type: application/json" \
   -d '{
     "username": "jsmith",
@@ -185,20 +180,20 @@ Defina `auto_create_users: false` para exigir criacao manual de usuarios. Usuari
 
 | Metodo | Endpoint | Descricao |
 |--------|----------|-------------|
-| GET | `/api/cloud/external-auth/providers` | Listar provedores configurados |
-| POST | `/api/cloud/external-auth/providers` | Criar um provedor |
-| PATCH | `/api/cloud/external-auth/providers/{name}` | Atualizar um provedor |
-| DELETE | `/api/cloud/external-auth/providers/{name}` | Deletar um provedor |
-| GET | `/api/cloud/external-auth/providers/{name}/test` | Testar conexao do provedor |
-| GET | `/api/cloud/external-auth/oidc/{provider}/start` | Iniciar fluxo OIDC |
-| GET | `/api/cloud/external-auth/oidc/callback` | Callback OIDC |
-| POST | `/api/cloud/external-auth/ldap/login` | Login LDAP |
-| GET | `/api/cloud/external-auth/available` | Listar provedores disponiveis (publico) |
+| GET | `/api/auth/external/providers` | Listar provedores configurados |
+| POST | `/api/auth/external/providers` | Criar um provedor |
+| PATCH | `/api/auth/external/providers/{name}` | Atualizar um provedor |
+| DELETE | `/api/auth/external/providers/{name}` | Deletar um provedor |
+| POST | `/api/auth/external/providers/{name}/test` | Testar conexao do provedor |
+| GET | `/api/auth/external/oidc/start?provider={provider}&redirect_uri={redirect_uri}` | Iniciar fluxo OIDC |
+| GET | `/api/auth/external/oidc/callback` | Callback OIDC |
+| POST | `/api/auth/external/ldap/login` | Login LDAP |
+| GET | `/api/auth/external/available` | Listar provedores disponiveis (publico) |
 
 ## Comandos CLI
 
 ```bash
-# List providers (requires admin access)
+# Verificar se há provedores externos configurados
 simpletuner auth users auth-status
 
 # External auth is managed via the web UI or API

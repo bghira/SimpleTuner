@@ -44,7 +44,7 @@ Em **Check remote access**, **Check Access and routes** mostra a cobertura do Cl
 
 ### 2. Crie um token de worker
 
-**Via Web UI:** Administration → Workers → Create Worker
+**Via Web UI:** GPU Workers → Add Worker → Create Worker
 
 **Via API:**
 
@@ -67,6 +67,14 @@ A resposta inclui o token (exibido apenas uma vez):
   "token": "wt_xxxxxxxxxxxx",
   "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
+```
+
+### Registro pelo chat do agente { #chat-enrollment }
+
+Instale uma versão com registro por arquivo nos dois hosts. Transfira o ticket como arquivo privado (modo `0600`) para um diretório gravável no worker. Use um endereço HTTPS acessível do painel ou um túnel SSH para um endereço HTTP de loopback. Após o registro, mantenha o arquivo no worker e reinicie com o mesmo comando. Se o ticket expirar antes do uso, peça outro no chat.
+
+```bash
+simpletuner worker --orchestrator-url https://panel.example.com --worker-token-file ./worker.credential
 ```
 
 ### 3. Inicie o worker
@@ -101,7 +109,7 @@ O worker vai:
 
 ### 4. Envie jobs para workers
 
-**Via Web UI:** Configure seu treinamento e clique em **Train in Cloud** → selecione **Worker** como target.
+No treinador, selecione o ambiente e clique em **Run**. Para alterar os hosts salvos apenas nesta execução, escolha **Change workers for this run**, selecione os hosts em ordem de rank e clique em **Run on selected workers**.
 
 **Via API:**
 
@@ -174,14 +182,14 @@ OPTIONS:
 O orquestrador monitora a saude dos workers:
 
 - **Intervalo de heartbeat:** 30 segundos (worker → orquestrador)
-- **Limite de timeout:** 120 segundos sem heartbeat → marcar offline
+- **Limite de timeout:** 120 segundos sem heartbeat em condições normais ou 20 minutos para um worker persistente executando um job
 - **Loop de health check:** Roda a cada 60 segundos no orquestrador
 
 ### Tratamento de falhas
 
 **Worker fica offline durante um job:**
 
-Após uma suspensão do orquestrador, os workers têm um prazo de heartbeat para reconectar. Se um worker individual ficar offline, seu job pode voltar à fila uma vez por padrão. Ao retornar, ele pode reassumir o job que ainda executa se estiver pendente e continuar atribuído a ele. Se um membro de um grupo multinó ficar offline durante o treinamento, o job falha e os demais workers recebem pedidos de cancelamento.
+O prazo para reconectar começa no último heartbeat ou, se ocorrer depois, quando o orquestrador sai da suspensão ou reinicia. O job continua atribuído durante esse prazo. Uma falha de treinamento reportada é tratada imediatamente. Se um worker individual ficar offline, seu job pode voltar à fila uma vez por padrão. Ao retornar, ele pode reassumir o job que ainda executa se estiver pendente e continuar atribuído a ele. Se um membro de um grupo multinó ficar offline durante o treinamento, o job falha e os demais workers recebem pedidos de cancelamento.
 
 **Orquestrador reinicia:**
 
@@ -227,9 +235,17 @@ O scheduler faz matching de jobs para workers com base em:
 
 Para reutilizar um grupo, abra **Hardware** no ambiente. Feche a introdução se ela aparecer e use **Multi-node setup**. Selecione os hosts, ordene-os com **Move up** e **Move down**, confira os caminhos dos dados e da saída compartilhada e clique em **Save**. **Run** usa o grupo salvo. **Change workers for this run** altera a seleção apenas para essa execução. O grupo aguarda se houver hosts ocupados. Reconecte ou substitua hosts indisponíveis. Cópias locais mantêm o grupo e exportações omitem os identificadores.
 
+Para verificar os datasets antes do treinamento, selecione um ou mais workers em **Hardware → Multi-node setup** e clique em **Test datasets**. O teste usa a configuração salva do ambiente e verifica cada host na ordem exibida. Salve as alterações dos datasets antes de testar. O botão **Datasets → Test connection** verifica o dataset a partir do orquestrador.
+
+Também é possível executar `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Use `--format json` em scripts. Se algum host falhar ou estiver indisponível, o comando retorna um código diferente de zero. O worker usa a cópia gerenciada da configuração do dataset quando disponível e lê sua própria configuração nos demais casos. O teste verifica o acesso à origem e as permissões do cache local, incluindo a pasta pai existente mais próxima caso o cache ainda não exista. Testes de somente leitura podem deixar a escrita em caches remotos sem verificação. O teste não inicia o treinamento nem cria diretórios de cache local.
+
+As verificações usam os mesmos marcadores de caminho e diretórios de cache padrão do treinador. Em uma execução distribuída, cada worker verifica os caminhos de todos os seus ranks de GPU locais. Um grupo sem topologia de execução distribuída ainda pode verificar caminhos comuns. Caminhos que dependem de um rank distribuído aparecem como indisponíveis.
+
 Com todos os workers livres, **Test group** executa uma redução coletiva NCCL nas GPUs selecionadas e exibe o resultado por host e rank. O teste usa o endereço e a porta indicados sem carregar um modelo.
 
-Em **Run**, marque os hosts com o mesmo modelo de GPU CUDA na ordem de rank desejada. O primeiro recebe o rank 0. O trabalho aguarda até que todos estejam livres. Cada host usa a mesma quantidade de GPUs do host com menos GPUs no grupo. Training Progress lista os workers juntos em ordem de rank.
+Em **Run**, selecione os hosts na ordem dos ranks das máquinas. O primeiro recebe o rank 0. O trabalho aguarda até que todos estejam livres. Cada host usa a mesma quantidade de GPUs do host com menos GPUs no grupo. Training Progress lista os workers juntos em ordem de rank.
+
+Por padrão, os workers devem ter o mesmo modelo de GPU. Para combinar modelos CUDA como H100 e H200, marque **Allow mixed GPU models**. Salve a opção em **Hardware** para o ambiente ou selecione-a em **Run** para uma única execução. Escolha um tamanho de lote por GPU que caiba na placa com menos memória e use **Test group** para verificar a conectividade NCCL.
 
 Atualize o agente em cada host. Os hosts devem conseguir se comunicar e resolver o nome do host de rank 0. Antes de iniciar o agente, você pode definir `SIMPLETUNER_WORKER_ADDRESS` com um nome ou IP acessível. Libere o tráfego do backend distribuído e a porta `main_process_port` (padrão 29500) no rank 0. Os caminhos dos dados devem funcionar em todos os hosts. Com saída local por nó, o DDP reúne o checkpoint completo no rank 0. Copie-o para o `output_dir` de cada nó antes de retomar com a mesma topologia. Checkpoints fragmentados de FSDP e DeepSpeed exigem armazenamento compartilhado. [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.pt-BR.md)
 
@@ -237,7 +253,18 @@ Em **GPU Workers**, abra **Configure Worker** no host que pretende usar como ran
 
 Em **Training GPU IDs**, selecione os dispositivos na ordem em que o worker deve usá-los. Os IDs correspondem aos dispositivos CUDA visíveis para esse agente. Limpe a seleção para restaurar os padrões do worker. O grupo usa o mesmo número de processos em cada host, usando as primeiras GPUs atribuídas até a menor contagem disponível no grupo. Ao selecionar workers remotos em **Hardware**, edite as atribuições em **GPU Workers**.
 
-Em **Checkpoints**, selecione uma execução em **Remote Worker Checkpoints** para ver os caminhos, os tamanhos e os nomes dos arquivos dos checkpoints no diretório de saída do worker. Execuções com vários nós usam o rank 0. Para consultar os checkpoints, o agente líder precisa estar atualizado e conectado. A consulta continua disponível após o fim da execução, desde que o worker mantenha a configuração do job e o diretório de saída.
+Em **Configure Worker**, use **GPU circuit breaker** para controlar o disjuntor de software nas próximas inicializações desse worker. Por padrão, ele vem ativado e dispara após uma leitura de desaceleração de hardware. Aumente **Consecutive hardware slowdown polls** para exigir leituras consecutivas de `hw_slowdown` da mesma GPU a cada cinco segundos. Com o disjuntor ativado, o freio de potência, o limite de erros ECC e temperaturas próximas ao desligamento ainda podem dispará-lo na primeira leitura. Use um agente atualizado.
+
+O botão **Remove worker** verifica quais ambientes salvos e jobs de treinamento ativos usam o worker. Se o worker não tiver atribuições, marque a caixa de confirmação. Se a caixa de diálogo listar um ambiente ou job, revise-o e digite **DELETE** em maiúsculas. Remover um worker pode interromper o treinamento. Atualize a seleção de workers nos ambientes listados antes de iniciá-los novamente.
+
+A aba **Checkpoints** acompanha automaticamente o ambiente de treinamento ativo. Em uma execução remota, os cartões mostram os checkpoints do diretório de saída do worker líder (rank 0 em jobs com vários nós). A aba usa a execução ativa, quando disponível, ou a última execução iniciada naquele ambiente. O agente líder precisa estar conectado. A consulta continua disponível após o fim da execução remota enquanto o worker mantiver a configuração do job e o diretório de saída.
+
+Os seletores de retomada do modo fácil e do formulário completo usam a mesma origem de checkpoints da aba **Checkpoints**. Antes de iniciar o treinamento, selecione um worker ou um diretório compartilhado que tenha acesso ao checkpoint. A seleção não copia os arquivos. Para consultar uma execução específica, passe o `job_id` dela junto com `environment` para `GET /api/checkpoints`. Para jobs locais e de worker, o inventário corresponde ao diretório de saída registrado, que pode ser compartilhado com outras execuções.
+
+O orquestrador salva a configuração de dados do worker líder com os campos de credenciais e a autenticação das URLs removidos. Em **Job Queue**, selecione um job encerrado e abra **Dataset configuration** para consultar o snapshot mesmo com o worker desconectado. Em jobs antigos sem snapshot, a interface pode exibir a configuração enviada no lançamento, quando disponível. O editor de datasets usa a configuração local quando a execução termina ou quando você habilita uma cópia local.
+
+O histórico de métricas mantém até 720 amostras da atribuição mais recente de cada job, preservando as mais recentes e reduzindo a quantidade de amostras antigas. O orquestrador salva a primeira amostra, grava atualizações no máximo a cada 30 segundos durante o treinamento e grava as amostras restantes quando o worker informa conclusão, falha ou cancelamento. Uma interrupção inesperada do servidor pode perder as últimas amostras pendentes. A aba de métricas lista até 100 execuções remotas com histórico. O histórico de um job fica disponível até o registro do job ser removido.
+
 
 ## Monitorar outro nó de um trabalho distribuído
 
@@ -320,7 +347,39 @@ Solicite a drenagem deste worker.
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-O orquestrador registra `DRAINING` e envia um evento `drain` se o worker estiver conectado. O agente atual ignora esse evento e continua o job em andamento. Um heartbeat posterior pode restaurar o estado `BUSY` ou `IDLE`. Quando volta ao estado ocioso, o worker pode receber novos jobs.
+A drenagem permite que o trabalho atual termine e impede novas atribuições individuais ou em grupo. A pausa persiste após heartbeats, reconexões e reinicializações do orquestrador. Use **Resume scheduling** em GPU Workers ou os comandos abaixo. Ao retomar, o host pode receber trabalhos quando estiver conectado e ocioso.
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+Use os IDs do inventário. A ordem dos workers no comando define os ranks das máquinas. A seleção vale apenas para essa execução e preserva o grupo salvo no ambiente.
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
+
+### Atualizar o código de um worker { #update-a-workers-source }
+
+Em **GPU Workers**, checkouts limpos com árvores Git idênticas aparecem como **Up to date**, mesmo que os IDs dos commits sejam diferentes após um merge. **Needs update** indica que o worker informou um commit anterior com conteúdo diferente ou uma versão anterior, ou que a conexão não oferece suporte à galeria de checkpoints. Passe o cursor sobre o indicador para ver a comparação. **Different build** pode indicar um checkout mais recente ou divergente. Para workers offline, a página mostra o último relatório. Aguarde o término do job em andamento antes de atualizar a instalação e reiniciar o worker. O indicador é atualizado após a reconexão.
+
+Em um worker persistente sob sua gestão, defina `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` para apontar para um checkout Git exclusivo e sem alterações locais. A partir desse checkout, instale o SimpleTuner no ambiente Python do worker com `python -m pip install -e .` e inicie o worker no modo persistente. Ative este recurso apenas se confiar nos administradores de workers do orquestrador para escolher código do remoto `origin`.
+
+Um administrador com a permissão `admin.workers` pode executar:
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+A solicitação impede que o worker ocioso receba novas tarefas, verifica o commit exato na ponta do branch em `origin`, muda para um novo branch local ou avança o branch local existente até esse commit sem mesclar históricos e substitui o processo com a mesma invocação do Python. Ela não instala dependências. São recusados checkouts com alterações locais, branches com commits exclusivamente locais ou em uso em outra árvore de trabalho e workers com tarefas atribuídas. O worker permanece indisponível para novas tarefas em caso de sucesso ou falha.
+
+Antes de retomar o agendamento com `simpletuner workers resume WORKER_ID`, confirme que `revision` corresponde ao SHA esperado, que `connected` é verdadeiro e que `session_id` é diferente do valor retornado pelo comando de atualização. Mudar apenas o checkout não confirma que o novo processo esteja em execução.
 
 ### Rotacionar token
 
@@ -387,7 +446,7 @@ Veja [Audit Guide](AUDIT.md) para acesso aos logs.
 
 ### Worker fica offline inesperadamente
 
-**Timeout de heartbeat (120s)**
+**Heartbeats não recebidos**
 - Verifique estabilidade de rede entre worker e orquestrador
 - Procure exaustao de recursos (CPU/memoria) no worker
 
@@ -430,6 +489,7 @@ Veja [Audit Guide](AUDIT.md) para acesso aos logs.
 | `/api/admin/workers/{id}` | PATCH | Configurar `gpu_ids` ou `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | Remover worker |
 | `/api/admin/workers/{id}/drain` | POST | Drenar worker |
+| `/api/admin/workers/{id}/resume` | POST | Retomar a atribuição de trabalhos ao worker |
 | `/api/admin/workers/{id}/token` | POST | Rotacionar token |
 
 ## Veja tambem

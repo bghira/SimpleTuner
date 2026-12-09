@@ -333,9 +333,10 @@ if __name__ == "__main__":
                     webhook_handler=StateTracker.get_webhook_handler(),
                     job_id=StateTracker.get_job_id(),
                 )
-                gpu_idx = get_current_gpu_index()
-                circuit_breaker.record_cuda_error(e, gpu_idx)
-                logger.error(f"GPU circuit breaker triggered by CUDA error on GPU {gpu_idx}: {e}")
+                if circuit_breaker.enabled:
+                    gpu_idx = get_current_gpu_index()
+                    circuit_breaker.record_cuda_error(e, gpu_idx)
+                    logger.error(f"GPU circuit breaker triggered by CUDA error on GPU {gpu_idx}: {e}")
             except Exception as cb_err:
                 logger.warning(f"Failed to trigger GPU circuit breaker: {cb_err}")
 

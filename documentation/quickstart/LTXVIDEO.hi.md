@@ -441,7 +441,7 @@ simpletuner train
 
 **विकल्प 3 (Legacy विधि - अभी भी काम करता है):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 इससे text embed और VAE आउटपुट कैशिंग डिस्क पर शुरू होगी।

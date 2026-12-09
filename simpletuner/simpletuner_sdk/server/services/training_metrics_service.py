@@ -67,6 +67,10 @@ class TrainingMetricsService:
             config, _metadata = store.load_config(environment)
         except FileNotFoundError as exc:
             raise TrainingMetricsServiceError(f"Environment '{environment}' not found.", status.HTTP_404_NOT_FOUND) from exc
+        except ValueError as exc:
+            raise TrainingMetricsServiceError(f"Environment '{environment}' contains invalid configuration.", 422) from exc
+        if not isinstance(config, dict):
+            raise TrainingMetricsServiceError(f"Environment '{environment}' must contain a model configuration object.", 422)
         output_dir = config.get("--output_dir") or config.get("output_dir")
         if not output_dir:
             raise TrainingMetricsServiceError(
@@ -167,9 +171,10 @@ class TrainingMetricsService:
 
     async def list_worker_runs(self, user: User) -> list[dict]:
         runs = []
-        for job in await self._visible_worker_jobs(user):
-            if snapshot := self._worker_run(job):
-                runs.append(snapshot[0])
+        jobs = get_job_repository()
+        user_id = None if user.has_permission("job.view.all") else user.id
+        for job, saved in await jobs.list_worker_history_jobs("metrics", user_id):
+            runs.append(self._worker_run(job, saved)[0])
         return runs
 
     async def latest_worker_samples(self, user: User) -> list[dict]:
@@ -181,30 +186,30 @@ class TrainingMetricsService:
         return samples
 
     @staticmethod
-    def _worker_run(job: UnifiedJob) -> tuple[dict, list[dict], list[str]] | None:
-        if job.status not in WORKER_JOB_ACTIVE_STATUSES or not (snapshot := WORKER_RUN_METRICS.snapshot(job)):
-            return None
-        worker_name, records = snapshot
+    def _worker_run(job: UnifiedJob, saved: dict) -> tuple[dict, list[dict], list[str]]:
+        snapshot = WORKER_RUN_METRICS.snapshot(job, include_stale=True)
+        if snapshot:
+            worker_name, records = snapshot
+        else:
+            worker_name = saved["worker_name"]
+            records = saved["older"] + saved["recent"]
         config = (job.metadata or {}).get("config") or {}
         if not isinstance(config, dict):
             config = {}
         metric_names = sorted({name for record in records for name in record["metrics"]})
         environment = job.config_name
+        lead = job.metadata["worker_id"]
+        worker_ids = job.metadata.get("worker_ids") or [lead]
+        names_by_id = dict(zip(worker_ids, job.metadata.get("worker_names") or []))
+        names_by_id.setdefault(lead, worker_name)
         run = {
             "job_id": job.job_id,
             "environment": environment,
             "worker": worker_name,
-            "workers": [
-                {"id": worker_id, "name": name}
-                for worker_id, name in zip(
-                    job.metadata.get("worker_ids") or [job.metadata["worker_id"]],
-                    job.metadata.get("worker_names") or [worker_name],
-                    strict=True,
-                )
-            ],
+            "workers": [{"id": worker_id, "name": names_by_id.get(worker_id, worker_id)} for worker_id in worker_ids],
             "run_name": config.get("--tracker_run_name") or config.get("tracker_run_name") or environment or job.job_id,
             "model_family": config.get("--model_family") or config.get("model_family"),
-            "status": "running",
+            "status": job.status,
             "last_step": records[-1]["step"],
             "record_count": len(records),
             "metric_count": len(metric_names),
@@ -223,17 +228,19 @@ class TrainingMetricsService:
         max_points: int = 2000,
         metric_names: Optional[list[str]] = None,
     ) -> dict:
-        job = await get_job_repository().get(job_id)
+        jobs = get_job_repository()
+        job = await jobs.get(job_id)
         if job is None or not job.can_access(user.id, user.has_permission("job.view.all")):
             raise TrainingMetricsServiceError("Worker training run not found.", status.HTTP_404_NOT_FOUND)
-        snapshot = self._worker_run(job)
-        if snapshot is None:
+        saved = await jobs.get_worker_run_history(job, "metrics")
+        if saved is None:
             raise TrainingMetricsServiceError("Worker training run not found.", status.HTTP_404_NOT_FOUND)
-        run, records, available_metrics = snapshot
+        run, records, available_metrics = self._worker_run(job, saved)
         return {
             "run": run,
             "records": _select_records(records, start_step, end_step, max_points, metric_names),
             "available_metrics": available_metrics,
+            "dataset_runtime": WORKER_RUN_METRICS.dataset_runtime(job) or saved.get("dataset_runtime") or [],
             "media": [],
             "timesteps": [],
         }

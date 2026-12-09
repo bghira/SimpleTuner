@@ -44,7 +44,7 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 ### 2. 创建 Worker Token
 
-**Web UI：** Administration → Workers → Create Worker
+**Web UI：** GPU Workers → Add Worker → Create Worker
 
 **API：**
 
@@ -67,6 +67,14 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
   "token": "wt_xxxxxxxxxxxx",
   "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
+```
+
+### 通过智能体聊天注册 { #chat-enrollment }
+
+两台主机都要安装支持文件注册的版本。将票据作为私有文件（权限 `0600`）传到工作节点的可写目录。使用可访问的面板 HTTPS 地址，或通过 SSH 隧道连接到回环 HTTP 地址。注册后将文件保留在工作节点上，重启时使用相同命令。未使用的票据过期后可在聊天中重新申请。
+
+```bash
+simpletuner worker --orchestrator-url https://panel.example.com --worker-token-file ./worker.credential
 ```
 
 ### 3. 启动 Worker
@@ -101,7 +109,7 @@ Worker 将执行：
 
 ### 4. 提交任务给 Worker
 
-**Web UI：** 配置训练后点击 **Train in Cloud** → 选择 **Worker**
+在训练器中选择环境并点击 **Run**。如需仅对此次训练更换主机，请选择 **Change workers for this run**，按 rank 顺序勾选主机，再点击 **Run on selected workers**。
 
 **API：**
 
@@ -174,14 +182,14 @@ OPTIONS:
 编排器监控 Worker 状态：
 
 - **心跳间隔：** 30 秒（Worker → 编排器）
-- **超时阈值：** 120 秒未心跳即标记离线
+- **超时阈值：** 通常为 120 秒未收到心跳，正在运行任务的常驻 Worker 则为 20 分钟
 - **健康检查循环：** 编排器每 60 秒执行一次
 
 ### 故障处理
 
 **Worker 在任务中掉线：**
 
-编排器从挂起状态恢复后，会给工作节点一个心跳超时周期来重新连接。单节点任务掉线后默认可重新排队一次。如果原节点仍在训练，且任务仍在等待并分配给它，重连时可以恢复运行状态。托管多节点训练中有一个节点掉线时，任务会失败，其余节点会收到取消请求。
+重连宽限期从最后一次心跳开始计算。如果编排器之后从挂起状态恢复或重启，则从恢复或重启时开始计算。宽限期内保留任务分配。收到明确的训练失败报告时仍会立即处理。单节点任务掉线后默认可重新排队一次。如果原节点仍在训练，且任务仍在等待并分配给它，重连时可以恢复运行状态。托管多节点训练中有一个节点掉线时，任务会失败，其余节点会收到取消请求。
 
 **编排器重启：**
 
@@ -227,9 +235,17 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 打开环境的 **Hardware** 标签页。如果显示介绍，请先关闭，然后在 **Multi-node setup** 中勾选主机，用 **Move up** 和 **Move down** 调整排名，确认数据路径及共享输出目录后点击 **Save**。**Run** 将使用保存的主机。**Change workers for this run** 仅更改本次运行的主机。若有主机忙碌，整组任务会排队；不可用的主机需要重新连接或替换。本地复制环境时会保留该组，导出的配置会省略工作节点 ID。
 
+训练前，可在 **Hardware → Multi-node setup** 中选中一个或多个工作节点，然后点击 **Test datasets**。检查会使用环境中已保存的数据集配置，按界面中的排名顺序检查各主机。如有数据集编辑，请先保存。**Datasets → Test connection** 则从协调服务器检查连接。
+
+也可以运行 `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`。用于脚本时可添加 `--format json`。任一主机检查失败或不可用时，命令会返回非零退出码。存在托管数据集快照时，工作节点使用该快照，否则读取节点自身的数据集配置。检查内容包括数据源访问及本地缓存权限，并会检查新缓存路径最近的现有父目录。只读检查可能无法确认远程缓存的写入权限。检查不会启动训练或创建本地缓存目录。
+
+检查使用与训练器相同的数据集占位符和默认缓存目录。分布式运行时，每个工作节点都会检查其所有本地 GPU 进程对应的路径。即使所选节点无法组成分布式拓扑，也可以检查普通路径；需要分布式进程编号的路径将显示为不可用。
+
 当所有选中的节点均空闲时，点击 **Test group**，即可使用显示的地址和端口在所选 GPU 上执行 NCCL 全归约，并按节点排名查看结果。测试无需加载模型。
 
-在 **Run** 中，按所需的节点排名顺序勾选 CUDA GPU 型号相同的主机。第一个勾选的主机为 rank 0。所有选中的主机都空闲后，任务才会启动。每台主机使用的 GPU 数量与组内 GPU 最少的主机相同。Training Progress 按排名顺序显示同一任务的所有节点。
+在 **Run** 中按机器排名顺序选择主机。第一个勾选的主机为 rank 0。所有选中的主机都空闲后，任务才会启动。每台主机使用的 GPU 数量与组内 GPU 最少的主机相同。Training Progress 按排名顺序显示同一任务的所有节点。
+
+默认情况下，各工作节点须使用相同型号的 GPU。要混用 H100 和 H200 等 CUDA GPU，请勾选 **Allow mixed GPU models**。在 **Hardware** 中保存此环境的设置，或在 **Run** 中仅为本次运行勾选。每张 GPU 的批量大小应能放入显存最小的设备，并可使用 **Test group** 检查 NCCL 连接。
 
 在每台主机上运行最新版工作节点代理。各主机需要能够互相通信，并解析 rank 0 的主机名。可在启动代理前通过 `SIMPLETUNER_WORKER_ADDRESS` 指定可访问的主机名或 IP。允许分布式后端所需的通信，并在 rank 0 开放 `main_process_port`（默认 29500）。确保所有主机都能访问数据集路径。DDP 使用节点本地存储时，rank 0 会收集完整检查点。以相同拓扑恢复前，请将其复制到每个节点的 `output_dir`。FSDP 和 DeepSpeed 的分片检查点需要共享存储。 [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.zh.md)
 
@@ -237,7 +253,18 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 在 **Training GPU IDs** 中，按希望工作节点使用设备的顺序选择 GPU。ID 对应此代理可见的 CUDA 设备。清空选择即可恢复工作节点的默认设置。组内各主机使用相同的进程数，以可用 GPU 最少的主机为准，从各自分配的 GPU 中按顺序取用。在 **Hardware** 中选择远程工作节点后，请到 **GPU Workers** 修改各节点的 GPU 分配。
 
-在 **Checkpoints** 标签页的 **Remote Worker Checkpoints** 中选择一次运行，即可查看 Worker 输出目录中的检查点路径、大小和文件名。多节点运行使用 rank 0。浏览需要已更新且保持连接的主节点代理。只要 Worker 保留了作业配置和输出目录，运行结束后仍可浏览检查点。
+在 **Configure Worker** 中，使用 **GPU circuit breaker** 设置该工作节点后续启动时的软件熔断器。默认启用，并在首次检测到硬件降速时触发。提高 **Consecutive hardware slowdown polls**，可要求同一 GPU 每隔五秒连续报告 `hw_slowdown` 后才触发。启用熔断器时，电源制动、达到 ECC 错误阈值及接近关机温度仍可在首次检测到时触发。请使用已更新的工作节点代理。
+
+**Remove worker** 按钮会检查哪些已保存的环境和正在运行的训练任务使用此工作节点。如果工作节点没有任何分配，请勾选确认框。如果对话框列出了环境或任务，请查看详情并输入全大写的 **DELETE**。移除工作节点可能会中断训练。重新启动列出的环境之前，请更新它们的工作节点选择。
+
+**Checkpoints** 标签页会自动跟随当前的训练环境。对于远程运行，卡片会显示主 Worker 输出目录中的检查点，多节点作业使用 rank 0。标签页优先使用正在运行的作业，否则使用该环境中最近启动的作业。主节点代理必须保持连接。只要 Worker 保留了作业配置和输出目录，远程运行结束后仍可浏览检查点。
+
+简易模式和完整表单中的恢复训练选择器使用与 **Checkpoints** 标签页相同的检查点来源。开始训练前，请选择可以访问该检查点的 Worker 或共享输出目录。选择检查点不会复制文件。要查看某次运行的检查点，请在 `GET /api/checkpoints` 中同时传入 `environment` 和该次运行的 `job_id`。对于本地和 Worker 作业，清单涵盖该作业记录的输出目录，该目录可能与其他运行共享。
+
+编排器会移除凭据字段和 URL 认证信息，然后保存主 Worker 的数据集配置。在 **Job Queue** 中选择已结束的 Worker 作业并打开 **Dataset configuration**，即使 Worker 离线也能查看快照。对于没有快照的旧作业，如果启动时附带了数据集配置，则可以查看该配置。运行结束后，或启用本地副本后，数据集编辑器使用本地配置。
+
+Worker 的指标历史为每个作业的最新分配保留最多 720 个样本，保留近期样本，并对旧样本进行稀疏采样。编排器保存第一个样本，训练期间最多每 30 秒保存一次更新，并在 Worker 报告完成、失败或取消时保存其余样本。服务器意外停止时可能丢失最近尚未保存的样本。Metrics 标签页最多列出 100 次有历史记录的 Worker 运行。作业历史保留至作业记录被删除。
+
 
 ## 监控分布式作业的其他节点
 
@@ -320,7 +347,39 @@ curl -s http://localhost:8001/api/admin/workers | jq
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-编排器将状态设为 `DRAINING`。如果 Worker 已连接，编排器还会发送 `drain` 事件。当前版本的 Worker 代理会忽略该事件并继续执行当前任务。后续心跳可能会将状态恢复为 `BUSY` 或 `IDLE`。恢复为空闲状态后，Worker 可以接收新任务。
+排空时会让当前作业运行完毕，并暂停新的单机或多机任务分配。心跳、重新连接或重启编排器都不会解除暂停。在 GPU Workers 中选择 **Resume scheduling**，或运行以下命令。恢复后，已连接且空闲的主机可以接收新任务。
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+使用列表中的 Worker ID。命令行中的顺序决定机器排名。本次运行的选择不会修改环境中保存的分组。
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
+
+### 更新 Worker 的源代码 { #update-a-workers-source }
+
+在 **GPU Workers** 中，如果工作节点和编排器的工作区均无源码改动，且 Git 树相同，即使合并后的提交 ID 不同，也会显示 **Up to date**。**Needs update** 表示工作节点使用的是内容不同的较早提交或较早的发布版本，或该连接不支持检查点图库。将鼠标悬停在标记上即可查看比较详情。**Different build** 也可能表示工作节点的提交更新或来自不同分支。节点离线时显示上次报告的信息。如需更新，请等待当前作业完成，再更新安装并重启工作节点。节点重新连接后，标记会随之刷新。
+
+对于自行管理的持久 Worker，将 `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` 设置为该 Worker 独占且没有本地修改的 Git 工作目录。在该目录中运行 `python -m pip install -e .`，将 SimpleTuner 安装到 Worker 的 Python 环境，然后以持久模式启动 Worker。只有在信任编排器的 Worker 管理员可以从该目录的 `origin` 选择代码时，才启用此功能。
+
+具有 `admin.workers` 权限的管理员可以运行：
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+更新请求会让空闲的 Worker 停止接收新任务，验证 `origin` 上指定分支的最新提交与预期 SHA 完全一致，然后切换到指向该提交的新本地分支，或以快进方式更新并切换到已有本地分支，并用原来的 Python 启动方式替换 Worker 进程。此操作不安装依赖项。如果工作目录有本地更改、分支有仅存在于本地的提交、分支被另一个工作树使用，或 Worker 已获分配任务，则拒绝更新。无论更新成功还是失败，Worker 都不会自动恢复接收任务。
+
+使用 `simpletuner workers resume WORKER_ID` 恢复调度前，确认 `revision` 匹配预期 SHA、`connected` 为 true，且 `session_id` 与更新命令返回的值不同。只有 Git 工作目录发生变化，并不能证明新进程已经运行。
 
 ### 轮换 Token
 
@@ -387,7 +446,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 
 ### Worker 意外离线
 
-**心跳超时（120 秒）**
+**未收到心跳**
 - 检查 Worker 与编排器之间的网络稳定性
 - 检查 Worker 机器资源耗尽（CPU/内存）
 
@@ -430,6 +489,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/admin/workers/{id}` | PATCH | 设置 `gpu_ids` 或 `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | 删除 Worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain Worker |
+| `/api/admin/workers/{id}/resume` | POST | 恢复向此工作节点分配任务 |
 | `/api/admin/workers/{id}/token` | POST | 轮换 Token |
 
 ## 另请参阅

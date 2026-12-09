@@ -14,6 +14,22 @@ Em **Job Queue**, **Clear visible jobs** seleciona em todas as páginas os jobs 
 
 Clientes da API podem listar os IDs com `GET /api/cloud/jobs/clearable-ids` e enviar um array JSON de 1 a 200 IDs selecionados a `POST /api/cloud/jobs/clear-history`. Verifique `cleared` e `error` porque o lote pode ter êxito parcial.
 
+## Monitor no terminal
+
+Execute `simpletuner monitor` para navegar pelos jobs ou `simpletuner monitor JOB_ID` para abrir uma execução específica. Use as setas para cima e para baixo para selecionar um job, Tab para alternar entre visão geral, logs, checkpoints, validação e datasets, e Page Up e Page Down para rolar. Pressione Q para sair. O monitor mantém o ID selecionado durante as atualizações da fila e após o fim da execução.
+
+As linhas do log se ajustam à largura do terminal. Em **Validation**, pressione D, digite o número ao lado do anexo e pressione Enter para salvá-lo no diretório atual. Esc cancela a seleção.
+
+O painel **Datasets** mostra a configuração somente leitura do job de worker ou Kubeflow selecionado, com as credenciais removidas. Ele indica se a origem é o worker em execução, um snapshot salvo ou a configuração de lançamento. Os snapshots salvos podem ser consultados após a desconexão do worker.
+
+A visão geral mostra posição na fila, etapas da preparação, progresso, perda, taxa de processamento e métricas de GPU conforme o servidor recebe os dados. Quando os controles estiverem disponíveis, pressione C para solicitar um checkpoint, V para solicitar validação ou S e depois Y para confirmar a interrupção do job. As solicitações de checkpoint e validação são executadas na próxima sincronização dos gradientes.
+
+Em scripts, use `simpletuner jobs checkpoint JOB_ID`, `simpletuner jobs validate JOB_ID` ou `simpletuner jobs stop JOB_ID`. Uma solicitação bem-sucedida de checkpoint ou validação indica que o servidor a colocou na fila. Use `simpletuner jobs logs JOB_ID --follow` ou `simpletuner cloud jobs logs JOB_ID --follow` para acompanhar os logs até o fim do job.
+
+O monitor usa as mesmas configurações de servidor dos outros comandos da CLI, incluindo `SIMPLETUNER_HOST`, `SIMPLETUNER_PORT` e `SIMPLETUNER_API_KEY`. Para um servidor HTTPS remoto, passe `--ssl` antes do comando.
+
+Na fila de trabalhos da WebUI, selecione **Self-hosted** e use **Execution** para filtrar por Local, GPU worker ou Kubeflow. Os detalhes do trabalho selecionado mostram onde ele é executado.
+
 ## Status da fila
 
 Acesse o painel da fila clicando no **icone de fila** na barra de acoes da aba Cloud. O painel mostra:
@@ -483,7 +499,7 @@ GET /api/queue/stats
 Controle quantos jobs locais e GPUs podem ser usados simultaneamente via o endpoint de concorrencia existente:
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 
@@ -583,6 +599,17 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 ```
 
 </details>
+
+
+### Reexecutar um job de worker com falha
+
+O proprietário do job ou um administrador do servidor com permissão de envio pode reexecutar por ID um job de worker com falha ou cancelado. A nova execução tem outro ID e referencia o job original com `parent_job_id`. Ela usa a configuração registrada e os workers originais na mesma ordem de ranks, e grava em um novo diretório de saída ao lado do original. Se uma revisão completa do Git for informada, todos os workers precisam carregá-la antes do despacho. Reutilize a mesma chave de idempotência para recuperar a mesma execução sem criar outro job.
+
+```bash
+simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
+```
+
+A reexecução verifica a **configuração** do dataset, não os dados. Um checkpoint local específico é lido do diretório original e precisa continuar existindo em cada worker. O conteúdo dos arquivos não é verificado. Execuções com `latest`, checkpoints ambíguos, publicação externa ou sem registro de início não podem ser reexecutadas.
 
 ### Selecao de workers
 

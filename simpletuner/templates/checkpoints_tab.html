@@ -74,6 +74,7 @@
                 </div>
                 <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
                     <button type="button"
+                            x-show="checkpointSource === 'local'"
                             class="btn btn-sm btn-primary checkpoint-inference-launch"
                             :disabled="inferenceSelection.length === 0"
                             @click="openInferenceWorkspace('setup')">
@@ -85,6 +86,7 @@
                     </button>
                     <button type="button"
                             class="btn btn-sm btn-outline-secondary"
+                            x-show="checkpointSource === 'local'"
                             title="Inference history"
                             @click="openInferenceWorkspace('history')">
                         <i class="fas fa-images"></i>
@@ -96,6 +98,7 @@
                     </button>
                     <button type="button"
                             class="btn btn-sm"
+                            x-show="checkpointSource === 'local'"
                             :class="canUpload() ? 'btn-outline-success' : 'btn-outline-secondary'"
                             :disabled="!canUpload() || checkpoints.length === 0"
                             :title="getUploadTooltip()"
@@ -168,8 +171,11 @@
                 <p class="text-muted mb-0">Loading checkpoints...</p>
             </div>
 
+            <div x-show="checkpointsError" x-cloak role="alert" class="alert alert-warning mb-0"
+                 x-text="checkpointsError"></div>
+
             <!-- Empty state -->
-            <div x-show="!loading.checkpoints && checkpoints.length === 0" class="empty-state text-center py-5">
+            <div x-show="!loading.checkpoints && !checkpointsError && checkpoints.length === 0" class="empty-state text-center py-5">
                 <i class="fas fa-box-open fa-3x text-muted mb-3"></i>
                 <h6 class="text-muted">No Checkpoints Found</h6>
                 <p class="text-muted small mb-0">Checkpoints will appear here after training runs complete.</p>
@@ -186,12 +192,13 @@
                          @click="selectCheckpoint(checkpoint.id)">
                         <div class="checkpoint-card-content">
                             <div class="checkpoint-header">
-                                <div class="checkpoint-title">
-                                    <i class="fas fa-cube me-2"></i>
+                                <button type="button" class="checkpoint-title" aria-controls="checkpoint-details"
+                                        :aria-expanded="selectedCheckpoint?.id === checkpoint.id">
+                                    <i class="fas fa-cube me-2" aria-hidden="true"></i>
                                     <span x-text="`Step ${checkpoint.step}`"></span>
-                                </div>
+                                </button>
                                 <div class="d-flex align-items-center gap-2">
-                                    <div class="form-check checkpoint-inference-check">
+                                    <div class="form-check checkpoint-inference-check" x-show="checkpointSource === 'local'">
                                         <input class="form-check-input"
                                                type="checkbox"
                                                :id="`inference-${checkpoint.id}`"
@@ -202,6 +209,7 @@
                                     </div>
                                     <button type="button"
                                             class="btn btn-sm"
+                                            x-show="checkpointSource === 'local'"
                                             :class="canUpload() ? 'btn-success' : 'btn-secondary'"
                                             :disabled="!canUpload() || checkpoint.uploading"
                                             :title="getUploadTooltip()"
@@ -227,17 +235,19 @@
                                 </div>
                             </div>
                             <div class="checkpoint-preview-image" x-show="visibilitySettings.images">
-                                <video x-show="checkpoint.assets && checkpoint.assets.length > 0 && checkpoint.assets[checkpoint.assets.length - 1]?.mime?.startsWith('video/')"
-                                       :src="checkpoint.assets && checkpoint.assets.length > 0 ? checkpoint.assets[checkpoint.assets.length - 1]?.data : ''"
-                                       @click="handleImageClick($event, checkpoint)"
-                                       style="cursor: pointer;"
-                                       muted loop autoplay playsinline>
-                                </video>
-                                <img x-show="checkpoint.assets && checkpoint.assets.length > 0 && !checkpoint.assets[checkpoint.assets.length - 1]?.mime?.startsWith('video/')"
-                                     :src="checkpoint.assets && checkpoint.assets.length > 0 ? checkpoint.assets[checkpoint.assets.length - 1]?.data : ''"
-                                     :alt="checkpoint.assets && checkpoint.assets.length > 0 ? checkpoint.assets[checkpoint.assets.length - 1]?.name : ''"
-                                     @click="handleImageClick($event, checkpoint)"
-                                     style="cursor: pointer;">
+                                <template x-if="checkpoint.assets.length">
+                                    <button type="button" class="checkpoint-preview-trigger"
+                                            title="Open validation gallery"
+                                            :aria-label="`Open validation gallery for step ${checkpoint.step}`"
+                                            @click.stop="showCheckpointGallery(checkpoint.id)">
+                                        <template x-if="checkpoint.assets.at(-1).mime?.startsWith('video/')">
+                                            <video :src="checkpoint.assets.at(-1).data" muted loop autoplay playsinline></video>
+                                        </template>
+                                        <template x-if="!checkpoint.assets.at(-1).mime?.startsWith('video/')">
+                                            <img :src="checkpoint.assets.at(-1).data" :alt="checkpoint.assets.at(-1).name">
+                                        </template>
+                                    </button>
+                                </template>
                                 <div x-show="!checkpoint.assets || checkpoint.assets.length === 0"
                                      class="no-validation-placeholder">
                                     <i class="fas fa-image text-muted"></i>
@@ -288,7 +298,7 @@
     </div>
 
     <!-- Selected Checkpoint Details -->
-    <div x-show="selectedCheckpoint" x-cloak class="card mb-4">
+    <div id="checkpoint-details" x-show="selectedCheckpoint" x-cloak class="card mb-4 checkpoint-details">
         <div class="card-header">
             <h5 class="mb-1"><i class="fas fa-info-circle me-2"></i>Checkpoint Details</h5>
             <p class="text-muted mb-0">Detailed information about the selected checkpoint.</p>
@@ -361,19 +371,43 @@
                         </div>
                     </div>
 
-                    <div class="col-12" x-show="selectedCheckpoint.assets && selectedCheckpoint.assets.length">
-                        <div class="detail-card">
-                            <h6 class="mb-3">Validation Gallery</h6>
+                    <div class="col-12">
+                        <div class="detail-card" aria-labelledby="checkpoint-gallery-heading"
+                             :aria-busy="gallery.loading">
+                            <h6 id="checkpoint-gallery-heading" class="mb-3">Validation Gallery</h6>
                             <div class="checkpoint-gallery">
-                                <template x-for="(asset, index) in selectedCheckpoint.assets" :key="asset.name">
+                                <template x-for="(asset, index) in gallery.assets" :key="asset.name">
                                     <figure class="gallery-item">
-                                        <img :src="asset.data" :alt="asset.name"
-                                             @click="handleImageClick($event, selectedCheckpoint, index)"
-                                             style="cursor: pointer;">
+                                        <button type="button" class="gallery-media"
+                                                :aria-label="`Open ${asset.name}`"
+                                                @click="openGalleryMedia($event, index)">
+                                            <template x-if="asset.mime?.startsWith('video/')">
+                                                <video :src="asset.data || asset.url" muted playsinline preload="metadata"></video>
+                                            </template>
+                                            <template x-if="!asset.mime?.startsWith('video/')">
+                                                <img :src="asset.data || asset.url" :alt="asset.name" loading="lazy">
+                                            </template>
+                                        </button>
                                         <figcaption x-text="asset.name"></figcaption>
                                     </figure>
                                 </template>
                             </div>
+                            <p x-show="gallery.loading" role="status" class="text-muted mt-2 mb-0">
+                                Loading validation media…
+                            </p>
+                            <p x-show="gallery.error" role="alert" class="text-warning mt-2 mb-0">
+                                <span x-text="gallery.error"></span>
+                                <span x-show="gallery.assets.length && gallery.nextOffset === 0">Showing available previews.</span>
+                            </p>
+                            <p x-show="!gallery.loading && !gallery.error && gallery.nextOffset === null && !gallery.assets.length"
+                               class="text-muted mt-2 mb-0">
+                                No validation media was saved for this checkpoint.
+                            </p>
+                            <button type="button" x-show="gallery.nextOffset !== null && (gallery.error || gallery.nextOffset > 0)"
+                                    :disabled="gallery.loading" @click="loadGalleryPage()"
+                                    class="btn btn-sm btn-secondary mt-3" data-testid="checkpoint-load-more-media"
+                                    x-text="gallery.error ? 'Retry' : 'Load more validation media'">
+                            </button>
                         </div>
                     </div>
 
@@ -397,7 +431,7 @@
                     </div>
 
                     <!-- Actions -->
-                    <div class="col-12">
+                    <div class="col-12" x-show="checkpointSource === 'local'">
                         <div class="detail-card">
                             <h6 class="mb-3">Actions</h6>
                             <div class="d-flex gap-2">
@@ -430,86 +464,13 @@
         </div>
     </div>
 
-    <section id="worker-checkpoints" class="card mb-4" aria-labelledby="worker-checkpoints-heading">
-        <div class="card-header">
-            <h5 class="mb-0" id="worker-checkpoints-heading">
-                <i class="fas fa-server me-2"></i>Remote Worker Checkpoints
-            </h5>
-        </div>
-        <div class="card-body">
-            <label for="checkpoint-worker-job" class="form-label">Remote training run</label>
-            <div class="d-flex flex-wrap gap-2 mb-2">
-                <select id="checkpoint-worker-job" class="form-select form-select-sm w-auto flex-grow-1"
-                        x-model="workerJobId"
-                        :disabled="workerJobsLoading || workerJobs.length === 0"
-                        @change="loadWorkerCheckpoints($event.target.value)">
-                    <option value="">Select a remote run</option>
-                    <template x-for="job in workerJobs" :key="job.job_id">
-                        <option :value="job.job_id" x-text="workerJobLabel(job)"></option>
-                    </template>
-                </select>
-                <button type="button" class="btn btn-sm btn-outline-primary"
-                        @click="refreshWorkerCheckpoints()" :disabled="workerJobsLoading || workerCheckpointsLoading">
-                    <i class="fas fa-sync-alt me-1"></i>Refresh
-                </button>
-            </div>
-            <p class="small text-muted mb-0">Browse the output directory on the run's lead worker (rank 0).</p>
-            <p class="small mt-2 mb-0 text-muted" role="status"
-               x-show="workerJobsLoading || workerCheckpointsLoading"
-               x-text="workerJobsLoading ? 'Loading remote runs…' : 'Loading remote checkpoints…'"></p>
-            <p class="small mt-2 mb-0 text-danger" role="alert" x-show="workerJobsError || workerCheckpointsError"
-               x-text="workerJobsError || workerCheckpointsError"></p>
-            <p class="small mt-2 mb-0 text-muted"
-               x-show="!workerJobsLoading && !workerJobsError && workerJobs.length === 0">No remote worker runs found.</p>
-            <p class="small mt-2 mb-0 text-muted"
-               x-show="workerJobId && !workerCheckpointsLoading && !workerCheckpointsError && workerCheckpoints.length === 0">
-                No checkpoints found in this run's output directory.
-            </p>
-            <div class="table-responsive mt-3" x-show="workerCheckpoints.length">
-                <table class="table table-sm align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th scope="col">Checkpoint</th>
-                            <th scope="col">Modified</th>
-                            <th scope="col">Size</th>
-                            <th scope="col">Files</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-for="checkpoint in workerCheckpoints" :key="checkpoint.name">
-                            <tr>
-                                <th scope="row">
-                                    <span x-text="checkpoint.name"></span>
-                                    <code class="small d-block fw-normal text-break" x-text="checkpoint.path"></code>
-                                </th>
-                                <td x-text="formatDateTime(checkpoint.modified_at * 1000)"></td>
-                                <td x-text="formatSize(checkpoint.size_bytes)"></td>
-                                <td>
-                                    <details x-show="checkpoint.files.length">
-                                        <summary x-text="`${checkpoint.file_count} files`"></summary>
-                                        <ul class="small mb-1">
-                                            <template x-for="filename in checkpoint.files" :key="filename">
-                                                <li x-text="filename"></li>
-                                            </template>
-                                        </ul>
-                                        <small x-show="checkpoint.file_count > checkpoint.files.length"
-                                               x-text="`Showing ${checkpoint.files.length} of ${checkpoint.file_count} files.`"></small>
-                                    </details>
-                                    <span x-show="!checkpoint.files.length">0 files</span>
-                                </td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </section>
-
     <!-- Cleanup Configuration -->
     <div class="card mb-4">
         <div class="card-header">
-            <h5 class="mb-1"><i class="fas fa-broom me-2"></i>Checkpoint Cleanup</h5>
-            <p class="text-muted mb-0">Manage checkpoint retention and cleanup old checkpoints.</p>
+            <h5 class="mb-1">
+                <i class="fas fa-broom me-2"></i><span x-text="checkpointSource === 'worker' ? 'Checkpoint Retention' : 'Checkpoint Cleanup'"></span>
+            </h5>
+            <p class="text-muted mb-0" x-show="checkpointSource === 'local'">Manage checkpoint retention and cleanup old checkpoints.</p>
         </div>
         <div class="card-body">
             <div class="row g-4">
@@ -543,7 +504,7 @@
                 </div>
 
                 <!-- Cleanup Preview -->
-                <div class="col-md-6">
+                <div class="col-md-6" x-show="checkpointSource === 'local'">
                     <div class="cleanup-card">
                         <h6 class="mb-3">Cleanup Preview</h6>
                         <div x-show="!cleanupPreview" class="text-muted small">
@@ -1073,70 +1034,69 @@
         </div>
     </div>
 
-    <!-- Lightbox Element - inside component scope -->
+    <template x-teleport="body">
     <div id="checkpoint-lightbox"
          class="lightbox"
-         x-show="lightbox.isOpen"
-         x-transition:enter="transition ease-out duration-300"
-         x-transition:enter-start="opacity-0"
-         x-transition:enter-end="opacity-100"
-         x-transition:leave="transition ease-in duration-200"
-         x-transition:leave-start="opacity-100"
-         x-transition:leave-end="opacity-0"
-         @click="closeLightbox()">
+         x-show="lightbox.isOpen" :class="{ 'active': lightbox.isOpen }" x-cloak
+         role="dialog" aria-label="Checkpoint validation media"
+         @click.self="closeLightbox()">
         <div class="lightbox-content" @click.stop>
-            <div class="lightbox-loading" x-show="lightbox.loading">
-                <div class="spinner"></div>
-                <div>Loading...</div>
-            </div>
-            <img class="lightbox-image"
-                 :src="lightbox.images[lightbox.currentIndex]?.src"
-                 :alt="lightbox.images[lightbox.currentIndex]?.caption"
-                 :style="getLightboxImageStyle()"
-                 @mousedown="startLightboxDrag($event)"
-                 @wheel="handleLightboxWheel($event)"
-                 @load="onLightboxImageLoad()">
-            <button class="lightbox-close" @click="closeLightbox()">
-                <i class="fas fa-times"></i>
+            <template x-if="lightbox.images[lightbox.currentIndex]?.isVideo">
+                <video class="lightbox-image" :src="lightbox.images[lightbox.currentIndex].src"
+                       controls autoplay loop playsinline></video>
+            </template>
+            <template x-if="lightbox.images[lightbox.currentIndex] && !lightbox.images[lightbox.currentIndex].isVideo">
+                <img class="lightbox-image"
+                     :src="lightbox.images[lightbox.currentIndex].src"
+                     :alt="lightbox.images[lightbox.currentIndex].caption"
+                     :style="getLightboxImageStyle()"
+                     @mousedown="startLightboxDrag($event)"
+                     @wheel="handleLightboxWheel($event)">
+            </template>
+        </div>
+        <button type="button" class="lightbox-close" aria-label="Close gallery viewer" @click="closeLightbox()">
+            <i class="fas fa-times"></i>
+        </button>
+        <button type="button" class="lightbox-nav prev" aria-label="Previous media"
+                @click="navigateLightbox(-1)"
+                :disabled="lightbox.currentIndex === 0">
+            <i class="fas fa-chevron-left"></i>
+        </button>
+        <button type="button" class="lightbox-nav next" aria-label="Next media"
+                @click="navigateLightbox(1)"
+                :disabled="lightbox.currentIndex === lightbox.images.length - 1 && (gallery.nextOffset === null || gallery.loading)">
+            <i class="fas fa-chevron-right"></i>
+        </button>
+        <div class="lightbox-counter" x-show="lightbox.images.length > 1">
+            <span x-text="`${lightbox.currentIndex + 1} / ${lightbox.images.length}${gallery.nextOffset !== null && !gallery.error ? '+' : ''}`"></span>
+        </div>
+        <div class="lightbox-caption" x-show="lightbox.images[lightbox.currentIndex]?.caption">
+            <span x-text="lightbox.images[lightbox.currentIndex]?.caption"></span>
+        </div>
+        <div class="lightbox-zoom" x-show="!lightbox.images[lightbox.currentIndex]?.isVideo">
+            <button class="lightbox-zoom-btn"
+                    @click="zoomLightbox('out')"
+                    :class="{ 'disabled': lightbox.zoom <= 0.5 }">
+                <i class="fas fa-search-minus"></i>
             </button>
-            <button class="lightbox-nav prev"
-                    @click="navigateLightbox(-1)"
-                    :class="{ 'disabled': lightbox.currentIndex === 0 }">
-                <i class="fas fa-chevron-left"></i>
+            <button class="lightbox-zoom-btn"
+                    @click="zoomLightbox('reset')"
+                    :class="{ 'active': lightbox.zoom === 1 }">
+                <i class="fas fa-compress"></i>
             </button>
-            <button class="lightbox-nav next"
-                    @click="navigateLightbox(1)"
-                    :class="{ 'disabled': lightbox.currentIndex === lightbox.images.length - 1 }">
-                <i class="fas fa-chevron-right"></i>
+            <button class="lightbox-zoom-btn"
+                    @click="zoomLightbox('in')"
+                    :class="{ 'disabled': lightbox.zoom >= 3 }">
+                <i class="fas fa-search-plus"></i>
             </button>
-            <div class="lightbox-counter" x-show="lightbox.images.length > 1">
-                <span x-text="`${lightbox.currentIndex + 1} / ${lightbox.images.length}`"></span>
-            </div>
-            <div class="lightbox-caption" x-show="lightbox.images[lightbox.currentIndex]?.caption">
-                <span x-text="lightbox.images[lightbox.currentIndex]?.caption"></span>
-            </div>
-            <div class="lightbox-zoom">
-                <button class="lightbox-zoom-btn"
-                        @click="zoomLightbox('out')"
-                        :class="{ 'disabled': lightbox.zoom <= 0.5 }">
-                    <i class="fas fa-search-minus"></i>
-                </button>
-                <button class="lightbox-zoom-btn"
-                        @click="zoomLightbox('reset')"
-                        :class="{ 'active': lightbox.zoom === 1 }">
-                    <i class="fas fa-compress"></i>
-                </button>
-                <button class="lightbox-zoom-btn"
-                        @click="zoomLightbox('in')"
-                        :class="{ 'disabled': lightbox.zoom >= 3 }">
-                    <i class="fas fa-search-plus"></i>
-                </button>
-            </div>
-            <div class="lightbox-hint">
-                Use arrow keys to navigate, ESC to close, scroll to zoom, drag to pan
-            </div>
+        </div>
+        <div class="lightbox-hint">
+            <span x-show="gallery.loading" role="status">Loading validation media…</span>
+            <span x-show="gallery.error" role="alert" x-text="gallery.error"></span>
+            <span x-show="!gallery.loading && !gallery.error">Use arrow keys to navigate, ESC to close, scroll to zoom, drag to pan</span>
         </div>
     </div>
+    </template>
 
     </div>
     </template>

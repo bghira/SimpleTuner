@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## 初回セットアップ: 管理者アカウントの作成
 
-初回起動時、SimpleTuner は管理者アカウントの作成を要求します。初めて WebUI にアクセスすると、最初の管理者ユーザーを作成するよう促すセットアップ画面が表示されます。
+ローカル学習にはシングルユーザーモードを利用できます。複数ユーザーでの利用や管理対象の Cloudflare Tunnel を有効にするには、**Manage Users** で最初の管理者を作成し、サインインしてください。
 
 メールアドレス、ユーザー名、および安全なパスワードを入力してください。このアカウントは完全な管理者権限を持ちます。
 
@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 ページが読み込まれると、環境をセットアップするためのオンボーディング質問が表示されます。
 
+**Create Your First Environment** では **Set up with agent** を選べます。Agents が無効な場合は、インストール済みのコーディングツールを選んで有効にします。選択した環境設定を引き継いだフローティングチャットが開き、エージェントが残りの設定に必要な情報を尋ねます。
+
 #### 設定ディレクトリ
 
 特別な設定値 `configs_dir` は、すべての SimpleTuner 設定を含むフォルダを指すために導入されました。サブディレクトリに整理することが推奨されます - **Web UI がこれを自動的に行います**:
@@ -135,10 +137,11 @@ configs/
 
 以前に WebUI なしで SimpleTuner を使用していた場合、既存の config/ フォルダを指すことで、すべての環境が自動的に検出されます。
 
-新規ユーザーの場合、設定とデータセットのデフォルトの場所は `~/.simpletuner/` となり、データセットをより多くのスペースがある場所に移動することが推奨されます:
+#### 出力ディレクトリ
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+チェックポイントや検証画像などの出力を保存する場所を指定し、**Save & Continue** を選びます。
 
+[![セットアップウィザードの出力先](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### (マルチ-)GPU の選択と設定
 
@@ -148,15 +151,15 @@ configs/
 
 複数の GPU があり、2 番目のものだけを使用したい場合は、ここで設定できます。
 
-> **マルチ GPU ユーザーへの注意:** 複数の GPU でトレーニングする場合、データセットサイズの要件は比例して増加します。有効なバッチサイズは `train_batch_size × num_gpus × gradient_accumulation_steps` として計算されます。データセットがこの値より小さい場合は、データセット設定で `repeats` 設定を増やすか、詳細設定で `--allow_dataset_oversubscription` オプションを有効にする必要があります。詳細については、以下の[バッチサイズセクション](#マルチ-gpu-バッチサイズの考慮事項)を参照してください。
+複数の GPU を使う場合は、データセットが[実効バッチサイズ](#マルチ-gpu-バッチサイズの考慮事項)を満たすか確認してください。
 
 #### 最初のトレーニング環境の作成
 
-`configs_dir` に既存の設定が見つからなかった場合、**最初のトレーニング環境**を作成するよう求められます:
+`configs_dir` に既存の設定が見つからなかった場合、**最初のトレーニング環境**を作成するよう求められます。
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+環境名、モデルファミリー、バリアントを指定します。同梱の設定例から始めるには **Bootstrap From Example** を使います。**Create Environment** で保存するか、**Set up with agent** でチャットに進みます。
 
-**例から起動**を使用して、開始する例の設定を選択するか、説明的な名前を入力してランダムな環境を作成することもできます。セットアップウィザードを使用したい場合は後者を選択してください。
+[![最初の環境の作成フォームとエージェント設定の選択肢](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### トレーニング環境の切り替え
 
@@ -172,13 +175,13 @@ configs/
 
 最も重要な設定のいくつかを、分かりやすいブートストラップで設定するための包括的なセットアップウィザードを提供するために努力しました。
 
+どのステップでも **Send to agent** を選ぶと、それまでの選択を引き継いでフローティングチャットで続けられます。既存の会話や下書きがある場合は、そのまま残すか、ウィザード用の新しいチャットを始めるかを選べます。
+
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-左上のナビゲーションメニューで、ウィザードボタンをクリックすると選択ダイアログが表示されます:
+サイドバーから **Wizard** を開き、**Model Family** でトレーニングするアーキテクチャを選びます。複数のバリアントがある場合は、次のステップで選びます。
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-そして、すべての組み込みモデルバリアントが提供されます。各バリアントは、アテンションマスキングや拡張トークン制限などの必要な設定を事前に有効にします。
+[![ウィザードのモデルファミリー選択画面](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### LoRA モデルオプション
 
@@ -192,14 +195,9 @@ Cosmos2、Sana、PixArt などの一部の小さなモデルは、量子化を�
 
 #### フルランクトレーニング
 
-フルランクトレーニングは推奨されません。通常、同じデータセットの場合、LoRA/LyCORIS よりもはるかに長い時間がかかり、リソースのコストも高くなります。
+**Full Model** を選び、**Acceleration Strategy** で **None**、**DeepSpeed**、**FSDP2** のいずれかを選ぶと、対応する設定が表示されます。アテンションのコンテキストを複数の GPU に分割するには、**Context Parallel Size** を 1 より大きくします。
 
-ただし、完全なチェックポイントをトレーニングしたい場合は、Auraflow、Flux などの大きなモデルに必要な DeepSpeed ZeRO ステージをここで設定できます。
-
-FSDP2 はサポートされていますが、このウィザードでは設定できません。DeepSpeed を無効のままにして、後で使用したい場合は FSDP2 を手動で設定してください
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
-
+[![フルモデルのトレーニングで FSDP2 を選択した画面](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### トレーニング期間の設定
 
@@ -217,65 +215,47 @@ FSDP2 はサポートされていますが、このウィザードでは設定�
 
 #### チェックポイント頻度
 
-トレーニング中、モデルは定期的にディスクへ保存されます。より多くのチェックポイントを保持するには、より多くのディスク容量が必要です。
+この例では 100 ステップごとにチェックポイントを保存し、最新の 5 個を保持します。保存したチェックポイントから学習を再開できます。
 
-チェックポイントがあると、すべてのステップを繰り返さずに後でトレーニングを再開できます。いくつかのチェックポイントを保持しておくと、モデルの複数のバージョンを試し、自分にとって最も良いものを残せます。
+[![保存間隔が 100 ステップ、保持数が 5 の設定](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
-10% ごとにチェックポイントを保持することが推奨されますが、トレーニングするデータ量によって異なります。小さなデータセットでは、過学習していないことを確認するために頻繁にチェックポイントを保存するとよいでしょう。
-
-非常に大きなデータセットでは、ディスクへの書き込みに時間を浪費しないよう、チェックポイント間隔を長くする方が有利です。
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
+<a id="tutorial-validations"></a>
 
 #### モデルの検証
 
-トレーナーに定期的に画像を生成させたい場合は、ウィザードのこの時点で単一の検証プロンプトを設定できます。複数のプロンプトライブラリは、ウィザード完了後に `Validations & Output` タブで設定できます。
+検証を有効にしてプロンプトを入力し、何ステップごとにサンプルを生成するかを指定します。複数のプロンプトを使う場合は、ウィザードの完了後に **Validations & Output** でライブラリを追加します。
 
-参照画像を受け取るモデルでは、テキストプロンプトと編集指示を同じライブラリに登録できます。編集項目の `image_path` にワーカー上のファイルを指定します。相対パスの基準はライブラリのあるディレクトリです。
+検証中の途中画像を設定済みの raw webhook に送るには、**Stream validation previews** を有効にし、サンプリング何ステップごとに送るかを指定します。対応モデルには HDiT+、DeepFloyd IF、Flux、SDXL、SD3 があります。
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![検証プロンプトとプレビュー間隔](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-検証を独自のスクリプトやサービスにアウトソースしたいですか? ウィザード後に検証タブで**検証方法**を `external-script` に切り替え、`--validation_external_script` を指定してください。`{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}` などのプレースホルダーを使用して、トレーニングコンテキストをスクリプトに渡すことができます。また、任意の `validation_*` 設定値(例: `validation_num_inference_steps`、`validation_guidance`、`validation_noise_scheduler`)も使用できます。トレーニングをブロックせずに実行するには、`--validation_external_background` を有効にしてください。
+サンプルが保存されたら、**Checkpoints** で該当するステップを選びます。**Validation Gallery** のサムネイルをクリックすると原寸で表示されます。
 
-チェックポイントがディスクに保存された瞬間にフックが必要ですか? 各保存の直後(アップロード開始前)にスクリプトを実行するには、`--post_checkpoint_script` を使用してください。同じプレースホルダーを受け入れ、`{remote_checkpoint_path}` は空のままです。
+[![高山の湖のサンプルがある検証ギャラリー](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-SimpleTuner の組み込み公開プロバイダー(または Hugging Face Hub アップロード)を保持しながら、リモート URL で独自の自動化をトリガーしたい場合は、代わりに `--post_upload_script` を使用してください。プレースホルダー `{remote_checkpoint_path}`、`{local_checkpoint_path}`、`{global_step}`、`{tracker_run_name}`、`{tracker_project_name}`、`{model_family}`、`{huggingface_path}` を使用して、アップロードごとに 1 回実行されます。SimpleTuner はスクリプトの出力をキャプチャしません—スクリプトから直接トラッカーの更新を発行してください。
+外部スクリプトやチェックポイントの保存・アップロード時に使えるフックは、[オプションと使用例](../OPTIONS.ja.md#-validation_external_script)を参照してください。
 
-フックの例:
+??? example "プロンプトライブラリで参照画像を使う場合"
 
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
+    参照画像を受け取るモデルでは、テキストプロンプトと編集指示を同じライブラリに登録できます。編集項目の `image_path` にワーカー上のファイルを指定します。相対パスの基準はライブラリのあるディレクトリです。
 
-ここで、`notify.sh` は URL をトラッカーの Web API に投稿します。Slack、カスタムダッシュボード、またはその他の統合に自由に適応させてください。
-
-実際のサンプル: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` は、`{remote_checkpoint_path}`、`{model_family}`、`{model_type}`、`{lora_type}`、`{huggingface_path}` を使用して、アップロード後に Replicate 推論をトリガーする方法を示しています。
-
-別のサンプル: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` は WaveSpeed API を呼び出し、同じプレースホルダーを使用して結果をポーリングします。
-
-Flux に焦点を当てたサンプル: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` は fal.ai Flux LoRA エンドポイントを呼び出します。`FAL_KEY` が必要で、`model_family` に `flux` が含まれている場合にのみ実行されます。
-
-ローカル GPU サンプル: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` は別の GPU(デフォルトは `cuda:1`)で Flux LoRA 推論を実行し、アップロードが発生しない場合でも使用できます。
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### トレーニング統計のログ記録
 
-SimpleTuner は、トレーニング統計を送信したい場合、複数のターゲット API をサポートしています。
+**SimpleTuner (Local)** を選ぶと、指標と検証サンプルがトレーニングの出力先に保存されます。**Metrics → Training Runs** で確認できます。外部トラッカーや **None** も選べます。
+
+[![SimpleTuner (Local) を選択したログ設定](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 注意: 個人データ、トレーニングログ、キャプション、またはデータは SimpleTuner プロジェクト開発者に**決して**送信されません。データの制御は**あなた**の手にあります。
 
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
-
 #### データセット設定
 
-この時点で、既存のデータセットを保持するか、データセット作成ウィザードを通じて新しい設定を作成する(他のデータセットはそのまま)かを決定できます。クリックすると表示されます。
+現在の設定を使うには **Keep existing datasets**、データセットウィザードを開くには **Create new dataset** を選びます。
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-**Datasets** に表示されるワーカーの設定は読み取り専用です。編集には **Pull locally**、**Enable local copy** の順に選びます。スキャンにはサーバー、学習にはワーカーのストレージ認証情報が使われます。保存した変更は次回の実行で反映されます。Cloudflare R2 では、ログイン中の管理者が **Browse Cloudflare R2 buckets** で管轄区域別にバケットを選択できます。
 
 ##### データセットウィザード
 
@@ -283,17 +263,15 @@ SimpleTuner は、トレーニング統計を送信したい場合、複数の�
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+データセットの種類と保存先を選びます。音声対応モデルでは **Audio Dataset** が表示されます。TAR または Parquet 形式の画像シャードには **webshart dataset** を選びます。
 
-ローカルデータセットの場合、**ディレクトリを参照**ボタンを使用してデータセットブラウザモーダルにアクセスできます。
+[![データセットの種類と webshart などの保存形式](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+ログイン中の管理者は、データセットのストレージ設定にある **Browse Cloudflare R2 buckets** で管轄区域に応じたバケットを選べます。
 
-オンボーディング中にデータセットディレクトリを正しく指定した場合、ここにファイルが表示されます。
+ローカルデータには **Browse directories** を開きます。表示中のフォルダーなら **Use Current**、子フォルダーならクリックして **Select: フォルダー名** で確定します。**New Folder** と **Upload** も利用できます。
 
-追加したいディレクトリをクリックして、**ディレクトリを選択**してください。
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![ローカルのフォルダー選択画面で portraits を選択](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 その後、解像度値とクロッピングの設定を案内されます。
 
@@ -311,13 +289,21 @@ SimpleTuner は、トレーニング統計を送信したい場合、複数の�
 - SimpleTuner にそのフォルダに ZIP を展開させます(ローカルバックエンド用にサイズ設定されています。非常に大きなアーカイブは拒否されます)。
 - UI を離れることなく、ブラウザで新しくアップロードされたフォルダをすぐに選択し、ウィザードを続行します。
 
+##### ワーカーのデータセット設定を編集する
+
+**Datasets** には読み取り専用の設定とワーカー名が表示されます。**Pull locally** で設定をサーバーにコピーします。
+
+[![studio-gpu の読み取り専用設定と Pull locally ボタン](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+**Enable local copy** を選び、データセットを編集して保存します。変更は次の実行から有効です。スキャンはサーバーのストレージ認証情報を、リモート学習はワーカーの認証情報を使います。
+
+[![ローカルコピーの準備完了を示す Enable local copy ボタン](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
+
 #### 学習率、バッチサイズ、オプティマイザ
 
-データセットウィザードを完了すると(または既存のデータセットを保持することを選択した場合)、オプティマイザ/学習率とバッチサイズのプリセットが提供されます。
+プリセットを選ぶと、オプティマイザ、学習率、バッチサイズ、勾配累積がまとめて設定されます。個別に指定するには **Manual configuration** を選びます。
 
-これらは、初心者が最初のいくつかのトレーニング実行でやや良い選択をするのに役立つ出発点です - 経験豊富なユーザーは、完全な制御のために**手動設定**を使用してください。
-
-**注意**: 後で DeepSpeed を使用する予定がある場合、ここでのオプティマイザの選択はあまり重要ではありません。
+[![プリセット別の学習率、バッチサイズ、勾配累積](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
 ##### マルチ GPU バッチサイズの考慮事項 {#マルチ-gpu-バッチサイズの考慮事項}
 
@@ -328,47 +314,68 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 データセットがこの値より小さい場合、SimpleTuner は特定のガイダンスを含むエラーを発生させます。次のことができます:
+
 - バッチサイズを減らす
 - データセット設定で `repeats` 値を増やす
 - 詳細設定で**データセットオーバーサブスクリプションを許可**を有効にして、繰り返しを自動的に調整する
 
 データセットのサイズ設定の詳細については、[DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) を参照してください。
 
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
-
 #### メモリ最適化プリセット
 
-コンシューマーハードウェアでのより簡単なセットアップのために、各モデルには、軽量、バランス、または積極的なメモリ節約を選択できるカスタムプリセットが含まれています。
+**Model** を開きます。Easy Mode が表示されている場合は閉じて、すべての設定を表示します。**Memory Optimisation** で **Load Presets** を選びます。
 
-**トレーニング**タブの**メモリ最適化**セクションに、**プリセットの読み込み**ボタンがあります:
+[![Model タブのメモリ設定にある Load Presets ボタン](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+モデルに合わせてプリセットを選び、**Apply to Form** で反映してから **Save** で環境を保存します。
 
-このインターフェースが表示されます:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![フォームに反映する Balanced ブロックスワッププリセット](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### 確認と保存
 
-選択したすべての値に満足している場合は、ウィザードを**完了**してください。
+設定内容を確認します。変更する場合は **Edit** で戻り、**Finish** で現在の環境に設定を反映します。
 
-そして、新しい環境がアクティブに選択され、トレーニングの準備ができていることがわかります!
+[![Edit と Finish がある設定の確認画面](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-ほとんどの場合、これらの設定がすべて設定する必要があったものです。追加のデータセットを追加したり、他の設定をいじったりすることもできます。
+**Environments** で保存済みの設定を管理できます。案内を閉じると環境一覧が表示されます。
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![トレーニング環境の案内と設定の種類](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-**環境**ページには、新しく設定されたトレーニングジョブと、テンプレートとして使用したい場合に設定をダウンロードまたは複製するボタンが表示されます。
+**Basic** タブには最初に **Quick Start — Easy Mode** が表示されます。パネルを閉じるとすべての設定が表示され、**Use environment defaults** で Default 環境の設定を継承できます。
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
+[![Basic タブのクイックスタートパネル](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-**注意**: **デフォルト**環境は特別であり、一般的なトレーニング環境として使用することは推奨されません。その設定は、そのオプションを有効にする任意の環境に自動的にマージできます、**環境のデフォルトを使用**:
+### トレーニングの進捗を確認する
 
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+ページ下部の **Training Events** を開きます。ワーカーのログが届いたら **Worker** で名前を選ぶと、そのマシンのログだけを追えます。**Training Progress** は見出しの矢印で折りたためます。
 
-**Training Events** ではワーカー別にログを絞り込み、検証後の画像をギャラリーで開けます。サーバー終了時は **Stop local jobs** が既定でオン、**Stop worker jobs** は任意です。**Stop local jobs** をオフにするとローカル学習を継続し、サーバーの再起動後に再接続できます。
+[![検証中の studio-gpu のイベントに絞ったログ](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+保存済みの画像はチェックポイントの[検証ギャラリー](#tutorial-validations)で確認できます。端末では `simpletuner monitor JOB_ID` でジョブのログ、検証出力、データセット設定を確認できます。
+
+### サーバーを終了する
+
+**Shutdown** をクリックすると停止対象を選べます。**Stop local jobs** は既定でオンです。ローカルトレーナーを実行したままサーバー再起動後に再接続するには、チェックを外します。リモート学習も停止する場合は **Stop worker jobs** を選んでから確定します。
+
+## エージェント { #notification-agents }
+
+- **コーディングツールを接続する。** 管理者として **Administration → Agents → Configuration** を開き、**Set up an agent** を選びます。サーバーにインストール済みのツールを選び、必要なら SimpleTuner の実行ユーザーでツールにログインしてから、**Continue → Enable agents** を選びます。
+
+![Codex を選択し、Continue を押せる状態のセットアップ画面](screenshots/agents-setup.png)
+
+- **学習について質問する。** **Interact** で「今は何を学習中？」「直近の検証画像を確認して」と聞いてみましょう。**Provide extra info to agent** をオンにすると、選択中の環境の情報を共有できます。他のページではロボットのボタンからチャットを開けます。
+
+![実行中の学習についての質問を入力した Interact のチャット画面](screenshots/agents-interact.png)
+
+- **作業を自動化する。** **Templates** で指示の確認や作成ができます。自動実行は初期状態でオフです。組み込みの修復テンプレートはファイルを変更してプルリクエストを作成できるため、有効にする前に指示を確認してください。
+- **結果を確認する。** **Runs → View log** で、そのジョブに対してツールが行った操作を確認できます。
+
+ターミナルでのチャットとテンプレート操作は[エージェントガイド](AGENTS_GUIDE.ja.md)を参照してください。
 
 ## ローカル学習メトリクス
 
-logging platform に **SimpleTuner (Local)** を選び、**Metrics → Training Runs** を開きます。ファイル、offline report、圧縮、API は [ローカル学習メトリクス](LOCAL_METRICS.md) を参照してください。
+**Metrics → Training Runs** を開き、一覧から実行を選びます。この例のグラフでは、100 ステップにわたる `train_loss` の変化を確認できます。
+
+[![Alpine lake LoRA を選んだ状態でのステップ別学習損失](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+オフラインレポートとメトリクス API については[ローカル学習メトリクス](LOCAL_METRICS.ja.md)を参照してください。

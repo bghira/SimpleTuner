@@ -38,6 +38,10 @@ from simpletuner.simpletuner_sdk.server.services.dataset_upload_service import (
 )
 from simpletuner.simpletuner_sdk.server.services.dataset_viewer_service import DatasetViewerService
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
+from simpletuner.simpletuner_sdk.server.services.worker_dataset_preflight import (
+    DatasetPreflightRequest,
+    preflight_worker_datasets,
+)
 from simpletuner.simpletuner_sdk.server.services.worker_dataset_service import get_worker_dataset_config
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
 
@@ -204,11 +208,18 @@ async def list_blueprints(_user: User = Depends(get_current_user)) -> Dict[str, 
 
 @router.get("/remote-config")
 async def get_remote_dataset_config(
-    environment: str, response: Response, user: User = Depends(get_current_user)
+    environment: str,
+    response: Response,
+    user: User = Depends(get_current_user),
+    job_id: str | None = None,
+    active_only: bool = False,
 ) -> dict | None:
-    """Return the active worker's dataloader config for this environment."""
+    """Return the dataset configuration for a visible remote training run."""
     response.headers["Cache-Control"] = "no-store"
-    return await get_worker_dataset_config(environment, user)
+    result = await get_worker_dataset_config(environment, user, job_id, active_only=active_only)
+    if job_id is not None and result is None:
+        raise HTTPException(status_code=404, detail="Worker training run not found.")
+    return result
 
 
 @router.get("/plan", response_model=DatasetPlanResponse)
@@ -263,6 +274,12 @@ def test_dataset_connection(request: DatasetConnectionRequest, _user: User = Dep
         if exc.backend:
             detail["backend"] = exc.backend
         raise HTTPException(status_code=exc.status_code, detail=detail)
+
+
+@router.post("/worker-preflight")
+async def test_worker_datasets(request: DatasetPreflightRequest, user: User = Depends(get_current_user)) -> dict:
+    """Test a saved environment's dataset access on selected workers."""
+    return await preflight_worker_datasets(request, user)
 
 
 async def _persist_plan(payload: DatasetPlanPayload) -> DatasetPlanResponse:
@@ -357,18 +374,7 @@ async def update_dataset_plan(payload: DatasetPlanPayload, _user: User = Depends
 # File Browser and Dataset Detection Endpoints
 
 
-def _resolve_datasets_dir_and_validate_path(
-    path: Optional[str] = None,
-) -> Tuple[Path, Optional[str], bool]:
-    """
-    Resolve datasets_dir from WebUI state and validate the requested path.
-
-    Returns:
-        Tuple of (validated_path_obj, datasets_dir, allow_outside)
-
-    Raises:
-        HTTPException: If path validation fails or access is denied
-    """
+def _dataset_browse_scope() -> Tuple[Optional[str], bool]:
     # Load resolved defaults from WebUIStateStore (includes fallbacks)
     webui_state = WebUIStateStore()
     defaults_bundle = webui_state.get_defaults_bundle()
@@ -386,7 +392,17 @@ def _resolve_datasets_dir_and_validate_path(
         if not datasets_dir:
             datasets_dir = defaults_bundle["fallbacks"].get("datasets_dir")
 
-    allow_outside = bool(resolved.get("allow_dataset_paths_outside_dir", False))
+    return datasets_dir, bool(resolved.get("allow_dataset_paths_outside_dir", False))
+
+
+def _resolve_datasets_dir_and_validate_path(
+    path: Optional[str] = None,
+    *,
+    scope: Tuple[Optional[str], bool] | None = None,
+    require_directory: bool = True,
+) -> Tuple[Path, Optional[str], bool]:
+    """Resolve and validate a dataset browser target using the WebUI path policy."""
+    datasets_dir, allow_outside = scope if scope is not None else _dataset_browse_scope()
 
     # Use provided path or fall back to resolved datasets_dir (which includes fallback)
     if path is None:
@@ -414,7 +430,7 @@ def _resolve_datasets_dir_and_validate_path(
             detail=f"Directory does not exist: {path_obj}",
         )
 
-    if not path_obj.is_dir():
+    if require_directory and not path_obj.is_dir():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Path is not a directory: {path_obj}",

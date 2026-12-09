@@ -114,7 +114,7 @@ class Ideogram4TextProjection(nn.Module):
             swap_linears_to_fp8(self, state_dict, compute_dtype=dtype)
             load_fp8_state_dict(self, state_dict, device=device, dtype=dtype)
         elif is_bnb4bit_state_dict(state_dict):
-            swap_linears_to_bnb4bit(self, compute_dtype=dtype)
+            swap_linears_to_bnb4bit(self, compute_dtype=dtype, state_dict=state_dict)
             load_bnb4bit_state_dict(self, state_dict, device=device, dtype=dtype)
         else:
             self.load_state_dict(state_dict)

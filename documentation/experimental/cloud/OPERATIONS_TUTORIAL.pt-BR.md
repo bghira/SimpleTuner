@@ -15,7 +15,7 @@ O servidor faz conexoes HTTPS de saida para provedores de nuvem configurados. Ca
 
 | Fonte | Endpoint | Proposito |
 |--------|----------|---------|
-| Infraestrutura do provedor de nuvem | `/api/webhooks/{provider}` | Atualizacoes de status de job |
+| Infraestrutura do provedor de nuvem | `/api/webhooks/replicate/prediction` | Atualizacoes de status de job |
 | Job de treinamento em nuvem | `/api/cloud/storage/{bucket}/{key}` | Upload de outputs de treinamento |
 | Sistemas de monitoramento | `/api/cloud/health`, `/api/cloud/metrics/prometheus` | Health e metricas |
 
@@ -37,7 +37,7 @@ Para maior seguranca, voce pode restringir a entrega de webhooks a ranges de IP 
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -109,7 +109,7 @@ export SIMPLETUNER_HTTP_TIMEOUT="60"
 
 ```python
 # Via API
-PUT /api/cloud/providers/{provider}
+PUT /api/cloud/providers/{provider}/config
 {
     "ssl_verify": true,
     "ssl_ca_bundle": "/etc/pki/tls/certs/corporate-ca.crt",
@@ -242,7 +242,7 @@ Templates de inicio rapido para casos comuns:
 <summary>Aplicar um template</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/templates/standard
+curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 
@@ -553,11 +553,12 @@ Para jobs em nuvem fazerem upload para seu servidor local, voce precisa:
 
 1. **Endpoint HTTPS publico** - Provedores de nuvem nao alcancam `localhost`
 2. **Certificado SSL** - A maioria dos provedores exige HTTPS
-3. **Acesso no firewall** - Permita conexoes de entrada na porta escolhida
 
 ### Opcao 1: Cloudflared Tunnel (recomendado)
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) fornece um tunel seguro sem abrir portas no firewall.
+
+Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
 
 <details>
 <summary>Instrucoes de setup</summary>
@@ -604,12 +605,7 @@ sudo cloudflared service install
 
 **Configure o SimpleTuner:**
 
-```bash
-# Set the public URL for S3 uploads
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com"
-```
-
-Ou via a aba Cloud → Advanced Configuration → Public URL.
+Informe a origem HTTPS em **Public URL**, em **Cloud → Configuration → Webhook**.
 </details>
 
 ### Opcao 2: ngrok
@@ -645,9 +641,7 @@ ngrok http 8001
 
 **Configure o SimpleTuner:**
 
-```bash
-export SIMPLETUNER_PUBLIC_URL="https://abc123.ngrok.io"
-```
+Informe a origem HTTPS em **Public URL**, em **Cloud → Configuration → Webhook**.
 
 **Nota:** URLs gratuitas do ngrok mudam a cada reinicio. Para producao, use um plano pago com dominios reservados ou Cloudflared.
 </details>
@@ -679,9 +673,7 @@ sudo apt install certbot
 sudo certbot certonly --standalone -d simpletuner.yourdomain.com
 
 # Configure SimpleTuner
-export SIMPLETUNER_SSL_CERT="/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem"
-export SIMPLETUNER_SSL_KEY="/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com:8001"
+simpletuner server --ssl --port 8001 --ssl-cert "/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem" --ssl-key "/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
 ```
 </details>
 
@@ -693,12 +685,10 @@ Configure o comportamento do endpoint S3 via configuracoes do provedor:
 <summary>Configuracao via API</summary>
 
 ```bash
-curl -X PUT http://localhost:8001/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
-    "s3_endpoint_enabled": true,
-    "s3_public_url": "https://simpletuner.yourdomain.com",
-    "s3_output_path": "~/.simpletuner/outputs"
+    "webhook_url": "https://simpletuner.yourdomain.com"
   }'
 ```
 </details>

@@ -2,6 +2,35 @@
     'use strict';
 
     const MAX_CHART_METRICS = 8;
+    const TRAINING_TIMINGS = [
+        { label: 'Latest step time', unit: 's', keys: ['step_speed_seconds', 'iteration_step_time_seconds', 'seconds_per_step'] },
+        { label: 'Average step rate', unit: 'steps/s', keys: ['steps_per_second', 'iterations_per_minute_overall'] },
+        { label: 'Sample rate', unit: 'samples/s', keys: ['samples_per_second'] },
+        ...[5, 15, 30, 60].map(minutes => ({
+            label: `${minutes} min step rate`,
+            unit: 'steps/min',
+            keys: [`iterations_per_minute_${minutes}m`],
+        })),
+        { label: 'Last ETA', unit: 's', keys: ['eta_seconds'] },
+    ];
+
+    function latestTrainingTimings(records) {
+        return TRAINING_TIMINGS.flatMap(({ label, unit, keys }) => {
+            for (let index = records.length - 1; index >= 0; index--) {
+                const record = records[index];
+                for (const key of keys) {
+                    const value = record.metrics?.[key];
+                    if (Number.isFinite(value) && value >= 0) {
+                        return [{
+                            key, label, unit, step: record.step,
+                            value: key === 'iterations_per_minute_overall' ? value / 60 : value,
+                        }];
+                    }
+                }
+            }
+            return [];
+        });
+    }
 
     function chartId() {
         if (global.crypto && typeof global.crypto.randomUUID === 'function') {
@@ -82,6 +111,7 @@
             selectedTrainingRunKey: '',
             selectedTrainingEnvironment: '',
             trainingRunData: null,
+            trainingTimings: [],
             trainingMetricsLoading: false,
             trainingMetricsError: null,
             selectedTrainingMetrics: [],
@@ -286,6 +316,7 @@
                     const data = await response.json();
                     if (key !== this.selectedTrainingRunKey) return;
                     this.trainingRunData = data;
+                    this.trainingTimings = latestTrainingTimings(data.records || []);
                     const available = this.trainingRunData.available_metrics || [];
                     this.syncTrainingCharts(available, preserveSelections);
                     this.selectDefaultTrainingMedia({ preserveSelection: preserveSelections });
@@ -625,6 +656,13 @@
                 return global.TrainingMetricsCharts.formatMetricValue(value);
             },
 
+            formatTrainingTiming(timing) {
+                if (timing.key === 'eta_seconds' && timing.value >= 60) {
+                    return global.UIHelpers.formatDuration(timing.value);
+                }
+                return `${this.formatTrainingMetric(timing.value)} ${timing.unit}`;
+            },
+
             trainingMediaSteps() {
                 if (!this.trainingRunData) return [];
                 return Array.from(
@@ -828,7 +866,7 @@
                     if (this.activeMetricsSection !== 'training') return;
                     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
                     const status = this.trainingRunData && this.trainingRunData.run && this.trainingRunData.run.status;
-                    if (status && status !== 'running') return;
+                    if (status && !['starting', 'training', 'running'].includes(status)) return;
                     this.loadTrainingRuns({ silent: true });
                 }, this.trainingMetricsPollMs);
             },

@@ -15,6 +15,8 @@ window.jobQueueManager = function jobQueueManager() {
         // State
         jobs: [],
         selectedJob: null,
+        datasetHistory: null,
+        datasetRequest: 0,
         loading: false,
         jobsRequest: 0,
         pageSize: 100,
@@ -88,13 +90,26 @@ window.jobQueueManager = function jobQueueManager() {
             }
         },
 
+        executionTarget(job) {
+            if (job.provider === 'worker') return { label: 'GPU worker', icon: 'fa-server' };
+            if (job.provider === 'kubeflow') return { label: 'Kubeflow', icon: 'fa-cubes' };
+            if (job.job_type === 'cloud') return { label: 'Cloud', icon: 'fa-cloud' };
+            return { label: 'Local', icon: 'fa-desktop' };
+        },
+
+        setTypeFilter(type) {
+            this.typeFilter = type;
+            this.providerFilter = '';
+            this.loadJobs();
+        },
+
         jobFilters() {
             const params = new URLSearchParams();
 
             if (this.typeFilter !== 'all') {
                 params.set('job_type', this.typeFilter);
             }
-            if (this.typeFilter === 'cloud' && this.providerFilter) {
+            if (this.providerFilter) {
                 params.set('provider', this.providerFilter);
             }
             if (this.statusFilter) {
@@ -124,13 +139,13 @@ window.jobQueueManager = function jobQueueManager() {
 
                     // Update selected job if still in list
                     if (this.selectedJob) {
-                        this.selectedJob = this.jobs.find(j => j.job_id === this.selectedJob.job_id) || null;
+                        this.selectJob(this.jobs.find(j => j.job_id === this.selectedJob.job_id) || null);
                     }
                 }
             } catch (error) {
                 if (request === this.jobsRequest && !silent) {
                     this.jobs = [];
-                    this.selectedJob = null;
+                    this.selectJob(null);
                 }
                 console.error('Failed to load jobs:', error);
             } finally {
@@ -139,7 +154,33 @@ window.jobQueueManager = function jobQueueManager() {
         },
 
         selectJob(job) {
+            if (this.selectedJob?.job_id !== job?.job_id) {
+                ++this.datasetRequest;
+                this.datasetHistory = null;
+            }
             this.selectedJob = job;
+        },
+
+        async toggleDatasetHistory(job) {
+            const request = ++this.datasetRequest;
+            if (this.datasetHistory?.jobId === job.job_id) {
+                this.datasetHistory = null;
+                return;
+            }
+            const jobId = job.job_id;
+            this.datasetHistory = { jobId, loading: true, data: null, error: null };
+            const isCurrent = () => request === this.datasetRequest && this.selectedJob?.job_id === jobId;
+            try {
+                const params = new URLSearchParams({ environment: job.config_name, job_id: jobId });
+                const response = await fetch(`/api/datasets/remote-config?${params}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || 'Could not load the dataset configuration.');
+                if (isCurrent()) this.datasetHistory.data = data;
+            } catch (error) {
+                if (isCurrent()) this.datasetHistory.error = error.message;
+            } finally {
+                if (isCurrent()) this.datasetHistory.loading = false;
+            }
         },
 
         async cancelJob(jobId) {
@@ -270,7 +311,10 @@ window.jobQueueManager = function jobQueueManager() {
             }
         },
 
-        // Status icon mapping
+        displayStatus(status) {
+            return status === 'starting' ? 'pending' : status;
+        },
+
         statusIcon(status) {
             const icons = {
                 'pending': 'fa-clock',
@@ -281,7 +325,7 @@ window.jobQueueManager = function jobQueueManager() {
                 'failed': 'fa-times',
                 'cancelled': 'fa-ban'
             };
-            return icons[status] || 'fa-question';
+            return icons[this.displayStatus(status)] || 'fa-question';
         },
 
         // Format relative date - delegates to UIHelpers

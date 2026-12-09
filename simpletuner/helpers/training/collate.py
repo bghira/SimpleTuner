@@ -703,12 +703,14 @@ def collate_fn(batch, *, dataset=None):
                 conditioning_image_embeds = torch.stack(embed_tensors, dim=0)
 
     conditioning_pairs_by_backend: dict[str, list[tuple[TrainingSample, str, dict | TrainingSample]]] = defaultdict(list)
+    conditioning_indices_by_backend: dict[str, list[int]] = defaultdict(list)
     conditioning_types_by_backend: dict[str, str] = {}
     conditioning_type = None
     loss_mask_type = None
     conditioning_pixel_values = None
     conditioning_latents = None
     conditioning_latents_type = None
+    conditioning_latents_sample_indices = None
     reference_pixels = {}
 
     sampling_mode = getattr(StateTracker.get_args(), "conditioning_multidataset_sampling", "combined")
@@ -744,8 +746,8 @@ def collate_fn(batch, *, dataset=None):
                 f"{detail_suffix}"
             )
 
-        normalized_training_examples: dict[str, list[dict | TrainingSample]] = defaultdict(list)
-        for training_example in examples:
+        normalized_training_examples: dict[str, list[tuple[int, dict | TrainingSample]]] = defaultdict(list)
+        for index, training_example in enumerate(examples):
             training_image_path = (
                 training_example.get("image_path")
                 if isinstance(training_example, dict)
@@ -753,7 +755,7 @@ def collate_fn(batch, *, dataset=None):
             )
             identifier = normalize_data_path(training_image_path, training_data_root)
             if identifier:
-                normalized_training_examples[identifier].append(training_example)
+                normalized_training_examples[identifier].append((index, training_example))
 
         occurrence_positions = Counter()
 
@@ -799,14 +801,16 @@ def collate_fn(batch, *, dataset=None):
                 )
                 continue
 
-            paired_training_example = _next_training_example_for_path(training_pair_path, backend_id)
-            if paired_training_example is None:
+            matched = _next_training_example_for_path(training_pair_path, backend_id)
+            if matched is None:
                 training_resolution_errors.append(
                     f"{backend_id}: missing training metadata for {cond_example.image_path(basename_only=False)} (paired path: {training_pair_path})"
                 )
                 continue
 
+            index, paired_training_example = matched
             conditioning_pairs_by_backend[backend_id].append((cond_example, training_pair_path, paired_training_example))
+            conditioning_indices_by_backend[backend_id].append(index)
 
         if training_resolution_errors:
             preview = "; ".join(training_resolution_errors[:3])
@@ -878,6 +882,7 @@ def collate_fn(batch, *, dataset=None):
             if latent_source_backends and requires_conditioning_latents:
                 conditioning_latents = []
                 conditioning_latents_type = []
+                conditioning_latents_sample_indices = []
                 debug_log("Compute conditioning latents from reference/untyped backends")
                 for backend_id in latent_source_backends:
                     backend_pairs = conditioning_pairs_by_backend.get(backend_id, [])
@@ -925,6 +930,7 @@ def collate_fn(batch, *, dataset=None):
                     )
                     conditioning_latents.append(_latents)
                     conditioning_latents_type.append(backend_cond_type)
+                    conditioning_latents_sample_indices.append(conditioning_indices_by_backend[backend_id])
 
             # Preserve the existing group order while recording exact text context per occurrence.
             if latent_source_backends and needs_reference_pixels:
@@ -1275,6 +1281,7 @@ def collate_fn(batch, *, dataset=None):
         "conditioning_pixel_values": conditioning_pixel_values,
         "conditioning_latents": conditioning_latents,
         "conditioning_latents_type": conditioning_latents_type,
+        "conditioning_latents_sample_indices": conditioning_latents_sample_indices,
         "conditioning_image_embeds": conditioning_image_embeds,
         "conditioning_captions": conditioning_captions,
         "encoder_attention_mask": all_text_encoder_outputs.get("attention_masks"),

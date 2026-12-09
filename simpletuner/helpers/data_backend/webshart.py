@@ -391,7 +391,7 @@ def test_webshart_connection(config: ImageBackendConfig, *, token_names=()) -> d
         elif config.webshart_subfolder:
             next(iter(hub.list_repo_tree(repo, config.webshart_subfolder, repo_type="dataset", **revision)), None)
         else:
-            hub.dataset_info(repo, expand=["id"], timeout=10, **revision)
+            hub.dataset_info(repo, expand=["sha"], timeout=10, **revision)
     except (HfHubHTTPError, RequestError, requests.RequestException, HFValidationError) as exc:
         raise ValueError(
             "Unable to access the WebShart source on Hugging Face. Check the repository, path and token."
@@ -664,7 +664,12 @@ class WebshartDataBackend(BaseDataBackend):
         # Keep foreground I/O and the checkpointed dataset configuration independent.
         reader = self._open_source() if self.format == "tar" else self.open_refresh_source().dataset
         reader.enable_shard_cache(self.shard_cache_dir, self.shard_cache_gb, downloads)
+        self._share_retrieval_stats(reader)
         return reader.sequential_prefill(**options)
+
+    def _share_retrieval_stats(self, reader):
+        if self.shard_cache_dir is not None and (share := getattr(reader, "share_shard_retrieval_stats", None)) is not None:
+            share(self.dataset)
 
     def aspect_batch_prefill(self, transport, *, rank=None):
         if transport is None:
@@ -673,7 +678,9 @@ class WebshartDataBackend(BaseDataBackend):
 
         budget = int(self.repacked_cache_gb * 1024**3) if self.repacked_cache_gb else transport.budget
         shared_ranks = int(os.environ.get("LOCAL_WORLD_SIZE", 1)) if rank is not None and self.shuffle_seed is None else 1
-        return AspectBatchPrefill(transport, budget, rank=rank, shared_ranks=shared_ranks)
+        return AspectBatchPrefill(
+            transport, budget, rank=rank, shared_ranks=shared_ranks, range_read_on_miss=self.format == "tar"
+        )
 
     def open_refresh_source(self):
         """An unpinned Parquet reader using the same transport and cache settings."""
@@ -681,6 +688,7 @@ class WebshartDataBackend(BaseDataBackend):
         fresh._shard_metadata_lock = Lock()
         fresh._shard_metadata_cache = {}
         fresh.dataset = fresh._open_source()
+        self._share_retrieval_stats(fresh.dataset)
         if fresh.dataset.fingerprint != self.dataset.fingerprint:
             raise ValueError("The Webshart catalogue changed. Reopen the dataset before preparing the new catalogue.")
         fresh.loader = self.webshart.ParquetDataLoader(fresh.dataset)
@@ -1197,6 +1205,9 @@ class WebshartDataBackend(BaseDataBackend):
 
     @property
     def supports_sparse_payload_reads(self):
+        # Indexed TAR members use byte ranges on a cache miss, including rows carried from an older shard.
+        if self.format == "tar":
+            return True
         return self.format == "parquet" and getattr(self.loader, "supports_sparse_payload_reads", False) is True
 
     def read_image_batch(self, filepaths: list, delete_problematic_images: bool = False, *, cache_payload=None):
@@ -1359,6 +1370,11 @@ class WebshartDataBackend(BaseDataBackend):
         if callable(value):
             return int(value())
         return int(value)
+
+    def worker_runtime_stats(self):
+        snapshot = getattr(self.dataset, "get_shard_retrieval_stats", None)
+        if snapshot is not None and (cache := snapshot()) is not None:
+            return {"shard_cache": cache}
 
     def get_shard_metadata(self, shard_idx: int) -> dict:
         # Caption scans call this once per sample; without memoization each call

@@ -341,6 +341,7 @@ class Trainer:
                 disable_accelerator=disable_accelerator,
                 exit_on_error=exit_on_error,
             )
+            self._report_run_observation()
             parsed_config = getattr(self, "config", None)
             if parsed_config is not None and "learning_rate" in vars(parsed_config):
                 self.lr = float(parsed_config.learning_rate)
@@ -2737,6 +2738,8 @@ class Trainer:
                 distillation_method=getattr(self.config, "distillation_method", None),
             )
             self.model.bind_training_datasets(configured_backends.datasets)
+            if self.webhook_handler is not None and self.accelerator.is_main_process:
+                self.webhook_handler.watch_worker_datasets(configured_backends.datasets)
             self._distillation_caches = configured_backends.distillation_caches
             self._emit_event(
                 lifecycle_stage_event(
@@ -4392,12 +4395,15 @@ class Trainer:
             self.config.ema_device = "accelerator"
 
         should_log = self.accelerator.is_main_process
-        # TwinFlow requires EMA on all ranks for teacher passes; create EMA everywhere when enabled.
-        twinflow_requires_full_rank = bool(getattr(self.config, "twinflow_enabled", False))
+        # Teacher forwards need EMA on every training rank, even if only rank zero validates.
+        crepa = getattr(self.model, "crepa_regularizer", None)
+        needs_ema_teacher = (
+            bool(getattr(self.config, "twinflow_enabled", False)) or getattr(crepa, "use_self_flow_features", False) is True
+        )
         distributed_ema_validation = self.config.ema_validation in ("comparison", "ema_only") and (
             Validation.uses_distributed_validation(self.config, self.accelerator)
         )
-        instantiate_on_rank = should_log or is_fsdp2_run or twinflow_requires_full_rank or distributed_ema_validation
+        instantiate_on_rank = should_log or is_fsdp2_run or needs_ema_teacher or distributed_ema_validation
         if should_log:
             logger.info("Using EMA. Creating EMAModel.")
 
@@ -5033,6 +5039,24 @@ class Trainer:
             f"(scheduler step {scheduler_step}) with learning rates {restored_lrs}."
         )
 
+    def _report_run_observation(self, resume="pending", checkpoint=None, step=None):
+        job_id = getattr(self, "job_id", None)
+        worker = os.environ.get("SIMPLETUNER_WORKER_STATUS_URL")
+        if not job_id or (not worker and os.environ.get("SIMPLETUNER_LOCAL_RUN_ID") != job_id) or self.accelerator is None:
+            return
+        from simpletuner.helpers.training.run_observation import RankObservation
+
+        try:
+            observation = RankObservation.observe(self.accelerator, resume, checkpoint, step).model_dump()
+            if worker:
+                self.webhook_handler.report_worker_rank(observation)
+            else:
+                from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
+
+                get_job_repository().record_rank_observation(job_id, "", observation)
+        except Exception:
+            logger.warning("Could not record this trainer rank for the run summary", exc_info=True)
+
     def init_resume_checkpoint(self, lr_scheduler):
         # Potentially load in the weights and states from a previous save
         self.config.total_steps_remaining_at_start = self.config.max_train_steps
@@ -5060,6 +5084,7 @@ class Trainer:
                 )
             else:
                 logger.info("Not resuming from checkpoint.")
+            self._report_run_observation("fresh")
             return lr_scheduler
         resume_value = str(self.config.resume_from_checkpoint)
         delete_invalid_value = getattr(self.config, "delete_invalid_checkpoints", False)
@@ -5077,7 +5102,12 @@ class Trainer:
 
         while True:
             checkpoint_dir = None
-            if resume_value != "latest" and self._resume_path_is_remote(resume_value):
+            if replay_checkpoint := os.environ.get("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"):
+                if os.path.basename(replay_checkpoint) != resume_value or not os.path.isdir(replay_checkpoint):
+                    raise ValueError("The recorded replay checkpoint is unavailable.")
+                checkpoint_dir = replay_checkpoint
+                path = resume_value
+            elif resume_value != "latest" and self._resume_path_is_remote(resume_value):
                 checkpoint_dir = self._download_remote_checkpoint(resume_value)
                 path = os.path.basename(checkpoint_dir.rstrip("/"))
             elif resume_value != "latest":
@@ -5109,6 +5139,7 @@ class Trainer:
                 self._emit_event(event)
 
                 self.config.resume_from_checkpoint = None
+                self._report_run_observation("fresh")
                 return lr_scheduler
 
             if path in deleted_checkpoint_names:
@@ -5268,6 +5299,7 @@ class Trainer:
             )
             self._emit_event(completion_event, message_level="info")
 
+        self._report_run_observation("loaded", checkpoint_dir, self.state["global_resume_step"])
         return lr_scheduler
 
     def _resolve_wandb_run_id(self, public_args_hash: str) -> str:
@@ -6972,7 +7004,7 @@ class Trainer:
             dynamic_ncols=True,
         )
         self.accelerator.wait_for_everyone()
-        self.iteration_tracker.mark_start()
+        self.iteration_tracker.mark_start(self.state["global_step"])
 
         # Some values that are required to be initialised later.
         step = self.state["global_step"]
@@ -7227,6 +7259,8 @@ class Trainer:
                                 for layer_id, module in tuner_layers:
                                     saved = {}
                                     for key, val in module.scaling.items():
+                                        if key == self.model.assistant_adapter_name:
+                                            continue
                                         saved[key] = val
                                         module.scaling[key] = val * strength
                                     slider_original_scaling[layer_id] = (module, saved)

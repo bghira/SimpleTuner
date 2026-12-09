@@ -1,5 +1,6 @@
 """Tests for Replicate SimpleTuner hardware profile routing."""
 
+import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -107,13 +108,25 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
         client.get_effective_version = AsyncMock(return_value="simpletuner/advanced-trainer-h100:version123")
         client._get_http_client = AsyncMock(return_value=http_client)
 
+        config = {"--model_type": "lora", "agent_config": {"enabled": True}, "--agent_config": "private.json"}
         with patch.object(client, "_get_headers", return_value={"Authorization": "Bearer r8-token"}):
-            await client.run_job(config={}, dataloader=[], lycoris_config={"algo": "lokr"})
+            await client.run_job(config=config, dataloader=[], lycoris_config={"algo": "lokr"})
 
         prediction_input = http_client.payload["input"]
+        self.assertEqual(json.loads(prediction_input["config_json"]), {"--model_type": "lora"})
+        self.assertIn("agent_config", config)
+        self.assertIn("--agent_config", config)
         self.assertNotIn("images", prediction_input)
         self.assertIn("lycoris_config", prediction_input)
         self.assertNotIn("lycoris_json", prediction_input)
+
+        await client.run_job(config=config, dataloader=[], webhook_url="https://train.example.net/")
+        self.assertEqual(http_client.payload["webhook"], "https://train.example.net/api/webhooks/replicate/prediction")
+        self.assertEqual(http_client.payload["webhook_events_filter"], ["start", "completed"])
+        self.assertNotIn("webhook_config", http_client.payload["input"])
+        await client.run_job(config=config, dataloader=[], webhook_url="https://example.net/custom")
+        self.assertNotIn("webhook", http_client.payload)
+        self.assertEqual(json.loads(http_client.payload["input"]["webhook_config"])[0]["url"], "https://example.net/custom")
 
 
 if __name__ == "__main__":

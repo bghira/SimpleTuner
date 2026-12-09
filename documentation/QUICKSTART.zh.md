@@ -27,10 +27,11 @@
 | HeartMuLa | 3B | [HEARTMULA.zh.md](quickstart/HEARTMULA.zh.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.zh.md](quickstart/HIDREAM.zh.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.zh.md](quickstart/HUNYUANVIDEO.zh.md) |
-| Ideogram 4 | 9B | [IDEOGRAM4.zh.md](quickstart/IDEOGRAM4.zh.md) |
+| Ideogram 4.6 / 4.0 | 9B | [IDEOGRAM4.zh.md](quickstart/IDEOGRAM4.zh.md) |
 | InfiniteTalk | 14B | [INFINITETALK.zh.md](quickstart/INFINITETALK.zh.md) |
 | Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.zh.md](quickstart/KANDINSKY5_IMAGE.zh.md) |
 | Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.zh.md](quickstart/KANDINSKY5_VIDEO.zh.md) |
+| Kandinsky 6.0 Video Pro | 29B | [Kandinsky 6 Video](quickstart/KANDINSKY6_VIDEO.zh.md) |
 | Kwai Kolors | 2.7B | [KOLORS.zh.md](quickstart/KOLORS.zh.md) |
 | Krea2 | Not specified | [KREA2.zh.md](quickstart/KREA2.zh.md) |
 | LongCat Image | 6B | [LONGCAT_IMAGE.zh.md](quickstart/LONGCAT_IMAGE.zh.md)<br>[LONGCAT_EDIT.zh.md](quickstart/LONGCAT_EDIT.zh.md) |
@@ -39,8 +40,8 @@
 | LTX Video 2 | 19B | [LTXVIDEO2.zh.md](quickstart/LTXVIDEO2.zh.md) |
 | Lumina2 | 2B | [LUMINA2.zh.md](quickstart/LUMINA2.zh.md) |
 | Mage-Flow | 4B | [MAGEFLOW.zh.md](quickstart/MAGEFLOW.zh.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.zh.md](/documentation/quickstart/MINIMAX_H3.zh.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.zh.md](/documentation/quickstart/MINIMAX_MUSIC.zh.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.zh.md](quickstart/MINIMAX_H3.zh.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.zh.md](quickstart/MINIMAX_MUSIC.zh.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.zh.md) |
 | OmniGen | 3.8B | [OMNIGEN.zh.md](quickstart/OMNIGEN.zh.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.zh.md](quickstart/SIGMA.zh.md) |
@@ -60,7 +61,7 @@
 
 完整兼容性矩阵按功能领域拆分，以保持每张表易读。
 
-<details>
+<details markdown="1">
 <summary>训练支持</summary>
 
 | 模型 | PEFT LoRA | LyCORIS | 全秩 | ControlNet | Ref Inputs |
@@ -80,10 +81,11 @@
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
-| Ideogram 4 | ✓ | ✓ | ✓* | ✗ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓* | ✗ | ✓ 可选（4.6） |
 | InfiniteTalk | ✓ | ✓ | ✓* | ✗ | audio + I2V req |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓* | ✗ | ✓ I2I |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
+| Kandinsky 6.0 Video Pro | ✓ | ✗ | ✓ (仅限未量化权重) | ✗ | ✓ I2V (首帧或首尾帧) |
 | Kwai Kolors | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
 | LongCat Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
@@ -111,7 +113,7 @@
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>精度级别支持</summary>
 
 | 模型 | 量化 | 混合精度 |
@@ -131,10 +133,11 @@
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
-| Ideogram 4 | fp8 default, nf4 optional | bf16 |
+| Ideogram 4.6 / 4.0 | 4.6：默认 BF16，可选 FP8 或 NF4<br>4.0：显式选择 FP8 或 NF4 | bf16 |
 | InfiniteTalk | int8 optional | bf16 |
 | Kandinsky 5.0 Image | int8 optional | bf16 |
 | Kandinsky 5.0 Video | int8 optional | bf16 |
+| Kandinsky 6.0 Video Pro | 内置 INT8 ConvRot 或未量化权重 | bf16 |
 | Kwai Kolors | not recommended | bf16 |
 | Krea2 | int8 optional | bf16 |
 | LongCat Image | int8/fp8 optional | bf16 |
@@ -162,7 +165,7 @@
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>检查点粒度</summary>
 
 | 模型 | Gradient Checkpoint | Interval | Segment Stride | Attention Offload |
@@ -182,10 +185,11 @@
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | ✓ | ✓ | ✓ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓ | ✗ |
 | InfiniteTalk | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | ✓ | ✓ | ✓ | ✓ CUDA |
 | Kwai Kolors | ✓ | ✗ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | ✓ | ✓ | ✓ | ✓ |
@@ -213,7 +217,7 @@
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Flow、蒸馏与对齐</summary>
 
 下表中所有 `flow matching` 模型都支持 MixFlow 后训练。请参阅 [MixFlow 指南](experimental/MIXFLOW.md)。
@@ -235,10 +239,11 @@
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Ideogram 4.6 / 4.0 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
 | InfiniteTalk | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | flow matching | ✓ | ✓ (仅限非蒸馏 Pro) | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | Kwai Kolors | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Krea2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -266,7 +271,7 @@
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>文本编码器与 VAE 类型</summary>
 
 | 模型 | Text Encoders | Text Encoder Params | VAE |
@@ -286,10 +291,11 @@
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
-| Ideogram 4 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
+| Ideogram 4.6 / 4.0 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
 | InfiniteTalk | UMT5 + Wav2Vec2 | 未指定 + 95M | Wan VAE |
 | Kandinsky 5.0 Image | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Flux VAE (AutoencoderKL) |
 | Kandinsky 5.0 Video | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE |
+| Kandinsky 6.0 Video Pro | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE + MMAudio VAE |
 | Kwai Kolors | ChatGLM-6B | 6B | AutoencoderKL |
 | Krea2 | Qwen3VL | not specified | Qwen Image VAE |
 | LongCat Image | Qwen2.5-VL | 7B | AutoencoderKL |
@@ -317,9 +323,11 @@
 
 </details>
 
+Kandinsky 6 Video 的 Pro Distill 使用 PiFlow，非蒸馏 Pro 支持真正的 CFG、AnyFlow 和 TwinFlow。INT8 ConvRot 变体仅支持 PEFT LoRA。
+
 破折号（—）表示尚未验证。
 
-*✓ = 支持，✓* = 支持但 full-rank training 通常需要 DeepSpeed/FSDP2，✗ = 不支持。Ref Inputs 标记现有 reference/edit/I2V conditioning paths；`opt` 表示可选，`req` 表示 edit/I2V flavour 必需。*
+*`✓` = 支持，✓* = 支持但 full-rank training 通常需要 DeepSpeed/FSDP2，✗ = 不支持。Ref Inputs 标记现有 reference/edit/I2V conditioning paths；`opt` 表示可选，`req` 表示 edit/I2V flavour 必需。*
 *TwinFlow 在 `twinflow_enabled=true` 时为原生支持；diffusion models 仍需要 `diff2flow_enabled=true` 和 `twinflow_allow_diff2flow=true`。Self-Flow 指 CREPA self-flow support。Internal Guidance 在 diffusion transformer 上使用 auxiliary head。LayerSync 标记公开 hidden states 用于 alignment 的 backbones。NextLat 使用捕获的 hidden states 作为辅助 next-latent 目标。XM 标记 Explorative Modeling support：diffusion models 使用 noise-candidate selection，autoregressive token models 使用 route selection。*
 
 ### 快速通道：Z-Image Turbo 和 Flux Schnell

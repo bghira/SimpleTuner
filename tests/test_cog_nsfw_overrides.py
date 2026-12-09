@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import sys
 import types
@@ -76,6 +77,27 @@ class TestCogNsfwOverrides(unittest.TestCase):
         self.assertIn(f"{model_dir}:threshold=0.5", specs)
         self.assertIn("AdamCodd/vit-base-nsfw-detector:threshold=0.5", specs)
         self.assertIn("hoangtrung1801/nsfw-vit-model:threshold=0.5", specs)
+
+    def test_training_drops_orchestrator_agent_settings_from_json_and_overrides(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            runner = self.cog.SimpleTunerCogRunner(
+                dataset_root=root / "datasets", output_root=root / "output", config_root=root
+            )
+            base = {"agent_config": {"enabled": True}, "--model_type": "lora"}
+            path = root / "input.json"
+            path.write_text(json.dumps(base), encoding="utf-8")
+            for source in ({"base_config_path": path}, {"base_config_dict": base}):
+                with self.subTest(source=next(iter(source))):
+                    result = runner.run(
+                        **source,
+                        dataloader_config_dict=[],
+                        config_overrides={"--agent_config": {"enabled": True}},
+                    )
+                    training = result["training_result"]
+                    self.assertNotIn("agent_config", training)
+                    self.assertNotIn("--agent_config", training)
+                    self.assertEqual(training["--model_type"], "lora")
 
     def test_run_applies_nsfw_overrides_after_user_config(self):
         with TemporaryDirectory() as temp_dir:

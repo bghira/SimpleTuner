@@ -481,7 +481,7 @@ simpletuner train
 
 **オプション 3 (レガシー方式 - まだ動きます):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 これにより、テキスト埋め込みと VAE 出力のディスクキャッシュが開始されます。

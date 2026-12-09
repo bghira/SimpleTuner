@@ -255,7 +255,7 @@ simpletuner train
 
 **Option 3 (Legacy method - still works):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 This will begin the text embed and VAE output caching to disk.

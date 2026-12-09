@@ -10,7 +10,7 @@ from torch.testing import assert_close
 from simpletuner.diff2flow.bridge import DiffusionToFlowBridge
 from simpletuner.helpers.models.common import ModelFoundation, PredictionTypes
 from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan, build_rollout_schedule
-from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
+from simpletuner.helpers.scheduled_sampling.rollout import _slice_batch_for_index, apply_scheduled_sampling_rollout
 from simpletuner.helpers.scheduled_sampling.skrample_adapter import make_sampler, make_sigma_schedule_from_ddpm
 
 
@@ -53,6 +53,20 @@ class _DummyFlowModel:
 
 
 class ScheduledSamplingRolloutTests(unittest.TestCase):
+    def test_nested_conditioning_latents_follow_batched_references_flag(self):
+        references = [torch.tensor([[1], [2]]), torch.tensor([[3, 4], [5, 6]])]
+        batch = {"model_inputs": {"video": {"conditioning_latents": references}}}
+        device = torch.device("cpu")
+
+        sliced = _slice_batch_for_index(batch, 1, device, batched_references=True)
+        nested = sliced["model_inputs"]["video"]["conditioning_latents"]
+        self.assertEqual(len(nested), len(references))
+        for result, reference in zip(nested, references):
+            assert_close(result, reference[1:2])
+
+        unsliced = _slice_batch_for_index(batch, 1, device)
+        self.assertIs(unsliced["model_inputs"]["video"]["conditioning_latents"], references)
+
     def test_diff2flow_bridge_matches_flow_target(self):
         scheduler = DDPMScheduler(num_train_timesteps=8)
         bridge = DiffusionToFlowBridge(alphas_cumprod=scheduler.alphas_cumprod)
@@ -247,6 +261,51 @@ class ScheduledSamplingRolloutTests(unittest.TestCase):
         # ReflexFlow caches should be populated
         assert "_reflexflow_clean_pred" in updated
         assert "_reflexflow_biased_pred" in updated
+
+    def test_continuous_flow_rollout_slices_references_and_advances_paired_audio(self):
+        class _JointFlowModel(_DummyFlowModel):
+            SCHEDULED_SAMPLING_FLOW_TIMESTEP_SCALE = 1000.0
+            SCHEDULED_SAMPLING_JOINT_AUDIO = True
+            SCHEDULED_SAMPLING_BATCHED_REFERENCES = True
+
+            def model_predict(self, prepared_batch):
+                self.calls.append(prepared_batch)
+                return {
+                    "model_prediction": torch.zeros_like(prepared_batch["noisy_latents"]),
+                    "audio_prediction": torch.full_like(prepared_batch["audio_noisy_latents"], 2.0),
+                }
+
+        model = _JointFlowModel()
+        model.calls = []
+        video = torch.zeros(2, 1, 2, 1, 1)
+        audio = torch.zeros(2, 3, 1)
+        base_timesteps = torch.tensor([500.25, 400.5])
+        sigmas = base_timesteps / 1000
+        batch = {
+            "latents": video,
+            "noise": torch.ones_like(video),
+            "sigmas": sigmas.clone(),
+            "noisy_latents": torch.ones_like(video) * sigmas[:, None, None, None, None],
+            "timesteps": base_timesteps.clone(),
+            "audio_latents": audio,
+            "audio_noise": torch.ones_like(audio),
+            "audio_noisy_latents": torch.ones_like(audio) * sigmas[:, None, None],
+            "conditioning_latents": [torch.full_like(video[:, :, :1], value) for value in (1.0, 2.0)],
+            "scheduled_sampling_plan": ScheduledSamplingPlan(
+                target_timesteps=torch.tensor([500, 400]),
+                source_timesteps=torch.tensor([502, 400]),
+                rollout_steps=torch.tensor([2, 0]),
+            ),
+        }
+        apply_scheduled_sampling_rollout(
+            model, batch, _DummyFlowScheduler(1000), SimpleNamespace(scheduled_sampling_reflexflow=True)
+        )
+        self.assertEqual([call["timesteps"].item() for call in model.calls], [500.25, 502.25, 501.25, 500.25, 400.5])
+        self.assertTrue(all(ref.shape[0] == 1 for call in model.calls for ref in call["conditioning_latents"]))
+        assert_close(batch["timesteps"], base_timesteps)
+        assert_close(batch["sigmas"], sigmas)
+        assert_close(batch["noisy_latents"][:, 0, 0, 0, 0], torch.tensor([0.50225, 0.4005]))
+        assert_close(batch["audio_noisy_latents"][:, 0, 0], torch.tensor([0.49825, 0.4005]))
 
 
 class ReflexFlowDefaultToggleTests(unittest.TestCase):

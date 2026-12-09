@@ -22,7 +22,7 @@ Replicate ML models चलाने के लिए एक cloud प्ले�
 |-----------|-------------|-----------|
 | Training images | Replicate upload servers (GCP) | Job के बाद delete |
 | Training config | Replicate API | Job metadata के साथ stored |
-| API token | केवल आपका environment | SimpleTuner कभी स्टोर नहीं करता |
+| API token | सर्वर का परिवेश या WebUI का **Save & Connect** फ़ॉर्म | फ़ॉर्म में दर्ज टोकन सर्वर की सीक्रेट फ़ाइल में सहेजा जाता है |
 | Trained model | HuggingFace Hub, S3, या local | आपके नियंत्रण में |
 | Job logs | Replicate servers | 30 days |
 
@@ -78,9 +78,9 @@ Cloud tab → Settings में spending limits सेट करें:
 
 ### Option 2: Webhook के जरिए Local Download
 
-1. Tunnel शुरू करें: `ngrok http 8080` या `cloudflared tunnel --url http://localhost:8080`
-2. Cloud tab → **Webhook URL** में tunnel URL सेट करें
-3. Models `~/.simpletuner/cloud_outputs/` में डाउनलोड होंगे
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
+
+Models `~/.simpletuner/cloud_outputs/` में डाउनलोड होंगे
 
 ### Option 3: External S3
 
@@ -97,33 +97,11 @@ SimpleTuner इन Replicate endpoints से कनेक्ट करता �
 | `api.replicate.com` | API calls (job submission, status) | Yes |
 | `*.replicate.delivery` | File uploads/downloads | Yes |
 | `www.replicatestatus.com` | Status page API | No (degrades gracefully) |
-| `api.replicate.com/v1/webhooks/default/secret` | Webhook signing secret | केवल जब signature validation सक्षम हो |
+| `api.replicate.com/v1/webhooks/default/secret` | Webhook signing secret | हस्ताक्षरित प्रेडिक्शन अपडेट के लिए |
 
 ### Webhook Source IPs {#webhook-ips}
 
-Replicate webhooks Google Cloud के `us-west1` region से आते हैं:
-
-| IP Range | Notes |
-|----------|-------|
-| `34.82.0.0/16` | Primary webhook source |
-| `35.185.0.0/16` | Secondary range |
-
-सबसे वर्तमान IP ranges के लिए:
-- [Replicate webhook documentation](https://replicate.com/docs/webhooks) देखें
-- या [Google's published IP ranges](https://www.gstatic.com/ipranges/cloud.json) में `us-west1` फ़िल्टर करें
-
-<details>
-<summary>IP allowlist configuration example</summary>
-
-```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
-  -H "Content-Type: application/json" \
-  -d '{
-    "webhook_allowed_ips": ["34.82.0.0/16", "35.185.0.0/16"]
-  }'
-```
-
-</details>
+ऑर्केस्ट्रेटर हर प्रेडिक्शन कॉलबैक के हस्ताक्षर की जाँच करता है। यदि आप स्रोत पतों को भी सीमित करते हैं, तो अनुमति सूची चालू करने से पहले अपने परिनियोजन के पते सत्यापित करें। [Replicate](https://replicate.com/docs/topics/webhooks/verify-webhook)
 
 ### Firewall Rules {#firewall}
 
@@ -135,32 +113,15 @@ curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
 | `*.replicate.delivery` | 443 | File uploads/downloads |
 | `replicate.com` | 443 | Model metadata |
 
-<details>
-<summary>Strict egress rules के लिए IP ranges</summary>
-
-Replicate Google Cloud पर चलता है। strict firewall rules के लिए:
-
-```
-34.82.0.0/16
-34.83.0.0/16
-35.185.0.0/16 - 35.247.0.0/16  (इस रेंज के सभी /16 blocks)
-```
-
-**सरल विकल्प:** DNS-based egress को `*.replicate.com` और `*.replicate.delivery` तक allow करें।
-
-</details>
-
-**Inbound (Replicate → आपका सर्वर):**
-
-```
-Allow TCP from 34.82.0.0/16, 35.185.0.0/16 to your webhook port
-```
-
 ## Production Deployment
 
-Webhook endpoint: **`POST /api/webhooks/replicate`**
+**Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलकर ऑर्केस्ट्रेटर कनेक्ट करें या पहले से जुड़े टनल का उपयोग करें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** चुनें। यदि होस्टनाम Cloudflare Access से सुरक्षित है, तो `/api/webhooks/replicate/prediction` और `/api/webhooks/replicate/probe` पर मशीन अनुरोधों को अनुमति दें। ऑर्केस्ट्रेटर अपडेट पर Replicate का हस्ताक्षर सत्यापित करता है। प्रोब केवल कनेक्टिविटी जाँचता है।
+
+Webhook endpoint: **`POST /api/webhooks/replicate/prediction`**
 
 Cloud tab में अपना public URL (path के बिना) सेट करें। SimpleTuner webhook path अपने आप जोड़ देता है।
+
+मैन्युअल रिवर्स प्रॉक्सी में ऊपर दिए गए दोनों कॉलबैक पथ ऑर्केस्ट्रेटर तक पहुँचाएँ। WebUI और अन्य API मार्गों पर मौजूदा पहुँच नियंत्रण रखें। मॉडल स्थानीय रूप से प्राप्त करने के लिए `PUT /api/cloud/storage/{bucket}/{key}` भी फ़ॉरवर्ड करें ताकि ट्रेनिंग जॉब अपने टोकन से अपलोड कर सके।
 
 <details>
 <summary>nginx configuration</summary>
@@ -177,11 +138,7 @@ server {
     ssl_certificate     /etc/ssl/certs/training.crt;
     ssl_certificate_key /etc/ssl/private/training.key;
 
-    location /api/webhooks/ {
-        allow 34.82.0.0/16;
-        allow 35.185.0.0/16;
-        deny all;
-
+    location ~ ^/api/webhooks/replicate/(prediction|probe)$ {
         proxy_pass http://simpletuner;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -209,7 +166,7 @@ server {
 
 ```caddyfile
 training.yourcompany.com {
-    @webhook path /api/webhooks/*
+    @webhook path /api/webhooks/replicate/prediction /api/webhooks/replicate/probe
     handle @webhook {
         reverse_proxy localhost:8080
     }
@@ -234,12 +191,8 @@ services:
     image: simpletuner:latest
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.simpletuner.rule=Host(`training.yourcompany.com`)"
-      - "traefik.http.routers.simpletuner.tls=true"
       - "traefik.http.services.simpletuner.loadbalancer.server.port=8080"
-      - "traefik.http.middlewares.replicate-ips.ipwhitelist.sourcerange=34.82.0.0/16,35.185.0.0/16"
-      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && PathPrefix(`/api/webhooks`)"
-      - "traefik.http.routers.webhook.middlewares=replicate-ips"
+      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && (Path(`/api/webhooks/replicate/prediction`) || Path(`/api/webhooks/replicate/probe`))"
       - "traefik.http.routers.webhook.tls=true"
 ```
 
@@ -247,13 +200,7 @@ services:
 
 ## Webhook Events {#webhook-events}
 
-| Event | Description |
-|-------|-------------|
-| `start` | Job started running |
-| `logs` | Training log output |
-| `output` | Job produced output |
-| `completed` | Job finished successfully |
-| `failed` | Job failed with error |
+प्रबंधित प्रेडिक्शन कॉलबैक के लिए SimpleTuner `start` और `completed` माँगता है। `completed` में अंतिम स्थिति `succeeded`, `failed` या `canceled` मिलती है। [Replicate](https://replicate.com/docs/topics/webhooks/setup-webhook)
 
 ## Troubleshooting {#troubleshooting}
 
@@ -278,7 +225,7 @@ services:
 **Webhook events नहीं मिल रहे**
 - सुनिश्चित करें कि tunnel चल रहा है और accessible है
 - webhook URL में `https://` शामिल हो
-- मैन्युअल टेस्ट: `curl -X POST https://your-url/api/webhooks/replicate -d '{}'`
+- मैन्युअल टेस्ट: `curl -X POST https://your-url/api/webhooks/replicate/probe -d '{}'`
 
 **Proxy के जरिए कनेक्शन issues**
 ```bash
@@ -299,7 +246,7 @@ env | grep -i proxy
 | `PUT /api/cloud/providers/replicate/token` | API token save करें |
 | `DELETE /api/cloud/providers/replicate/token` | API token हटाएँ |
 | `POST /api/cloud/jobs/submit` | Training job submit करें |
-| `POST /api/webhooks/replicate` | Webhook receiver |
+| `POST /api/webhooks/replicate/prediction` | Webhook receiver |
 
 ## Links
 

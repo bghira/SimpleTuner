@@ -8,6 +8,7 @@ from diffusers.models.modeling_utils import ModelMixin
 from mup import MuReadout, set_base_shapes
 from torch import nn
 
+from simpletuner.helpers.models.hdit_plus.router import HDiTPlusRouter, route_batch
 from simpletuner.helpers.training.kohaku_fa_cute import neighborhood_attention
 
 HEAD_DIM = 64
@@ -154,6 +155,9 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         reference_conditioning: bool = False,
         deep_cross_attention: bool = False,
         coarse_loops: int = 1,
+        expert_sigma_boundaries: tuple[float, ...] | None = None,
+        near_clean_probability: float = 0.0,
+        expert_routing: str = "learned",
     ):
         super().__init__()
         self._validate_loops(coarse_loops)
@@ -166,6 +170,32 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
             raise ValueError("HDiT+ attention widths must be positive multiples of the head dimension.")
         self.local_width = local_width
         self.width = width
+        if not 0 <= near_clean_probability < 1 or (near_clean_probability and not expert_sigma_boundaries):
+            raise ValueError("Near-clean sampling requires experts and probability in [0, 1).")
+        if expert_routing not in {"learned", "fixed"} or (expert_routing == "fixed" and not expert_sigma_boundaries):
+            raise ValueError(
+                "HDiT+ fixed routing requires expert sigma boundaries. Valid routing modes are learned and fixed."
+            )
+        if expert_sigma_boundaries is not None:
+            self.router = HDiTPlusRouter(expert_sigma_boundaries, (SIGLIP_WIDTH, UMT5_WIDTH))
+            self.experts = nn.ModuleList(
+                HDiTPlusTransformer2DModel(
+                    width_multiplier=width_multiplier,
+                    patch_size=patch_size,
+                    local_depth=local_depth,
+                    coarse_depth=coarse_depth,
+                    text_attention_interval=text_attention_interval,
+                    window_size=window_size,
+                    base_widths=base_widths,
+                    reference_conditioning=reference_conditioning,
+                    deep_cross_attention=deep_cross_attention,
+                    coarse_loops=coarse_loops,
+                )
+                for _ in range(len(expert_sigma_boundaries) + 1)
+            )
+            self.gradient_checkpointing = False
+            set_base_shapes(self.router, None, rescale_params=False)
+            return
         rgb_width = 3 * patch_size**2
         self.patch_in = nn.Linear(rgb_width, local_width, bias=False)
         self.time_proj = Timesteps(192, flip_sin_to_cos=True, downscale_freq_shift=0)
@@ -224,6 +254,11 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         return result
 
     def set_mup_shapes(self, *, rescale_params):
+        if self.config.expert_sigma_boundaries is not None:
+            set_base_shapes(self.router, None, rescale_params=False)
+            for expert in self.experts:
+                expert.set_mup_shapes(rescale_params=rescale_params)
+            return
         shape_keys = (
             "patch_size",
             "local_depth",
@@ -299,7 +334,36 @@ class HDiTPlusTransformer2DModel(ModelMixin, ConfigMixin):
         reference=None,
         coarse_loops=None,
         return_loop_predictions=False,
+        routing_target=None,
+        expert_ids=None,
     ):
+        if self.config.expert_sigma_boundaries is not None:
+            fixed = self.config.expert_routing == "fixed"
+            prediction = route_batch(
+                self.experts,
+                self.router,
+                image,
+                sigma,
+                (siglip, siglip_mask, umt5, umt5_mask),
+                hidden_states_buffer,
+                reference,
+                coarse_loops,
+                return_loop_predictions,
+                routing_target,
+                expert_ids,
+                fixed=fixed,
+            )
+            if self.training and torch.is_grad_enabled() and hasattr(self, "crepa_projector"):
+                # DDP discovers the projector here. Its actual loss is evaluated after forward.
+                prediction, gate_loss = prediction if routing_target is not None and not fixed else (prediction, None)
+                anchor = sum(p.flatten()[0] * 0 for p in self.crepa_projector.parameters())
+                if return_loop_predictions:
+                    prediction = (*prediction[:-1], prediction[-1] + anchor)
+                else:
+                    prediction = prediction + anchor
+                if gate_loss is not None:
+                    return prediction, gate_loss
+            return prediction
         loops = self.config.coarse_loops if coarse_loops is None else coarse_loops
         self._validate_loops(loops)
         patch = self.config.patch_size

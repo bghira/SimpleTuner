@@ -90,14 +90,10 @@ Notas:
 
 ## 5) Comandos de inferencia / validación
 
-Validación rápida por CLI:
+Para un trabajo en curso gestionado por el orquestador, solicita muestras con sus ajustes de validación. Busca su ID con `simpletuner monitor`.
+
 ```bash
-simpletuner validate \
-  --model_family longcat_image \
-  --model_flavour edit \
-  --validation_resolution 768x768 \
-  --validation_guidance 4.5 \
-  --validation_num_inference_steps 40
+simpletuner jobs validate JOB_ID
 ```
 
 WebUI: elige el pipeline **Edit**, proporciona la imagen fuente y la instrucción de edición.
@@ -108,7 +104,7 @@ WebUI: elige el pipeline **Edit**, proporciona la imagen fuente y la instrucció
 
 Después de configurar config y dataloader:
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 Asegúrate de que el dataset de referencia esté presente durante el entrenamiento para que los latentes de condicionamiento se puedan calcular o cargar desde caché.
 

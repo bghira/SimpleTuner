@@ -189,20 +189,10 @@ Use quantos datasets de controle você tiver (1–3). O SimpleTuner mantém o al
 
 ## 4. Rodando o trainer
 
-O teste mais rápido é usar um dos presets de exemplo:
+Salve os ajustes em `config/config.json` e aponte `data_backend_config` para o arquivo do conjunto de dados pareado da seção anterior. No diretório que contém `config/`, execute o comando abaixo.
 
 ```bash
-simpletuner train example=qwen_image.edit-v1-lora
-# ou
-simpletuner train example=qwen_image.edit-v2-lora
-```
-
-Ao executar manualmente:
-
-```bash
-simpletuner train \
-  --config config/config.json \
-  --data config/qwen_edit/multidatabackend.json
+simpletuner train
 ```
 
 ### Dicas

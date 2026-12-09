@@ -15,7 +15,7 @@
 
 | 来源 | Endpoint | 目的 |
 |--------|----------|---------|
-| 云提供商基础设施 | `/api/webhooks/{provider}` | 任务状态更新 |
+| 云提供商基础设施 | `/api/webhooks/replicate/prediction` | 任务状态更新 |
 | 云训练任务 | `/api/cloud/storage/{bucket}/{key}` | 上传训练输出 |
 | 监控系统 | `/api/cloud/health`, `/api/cloud/metrics/prometheus` | 健康与指标 |
 
@@ -37,7 +37,7 @@
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -109,7 +109,7 @@ export SIMPLETUNER_HTTP_TIMEOUT="60"
 
 ```python
 # Via API
-PUT /api/cloud/providers/{provider}
+PUT /api/cloud/providers/{provider}/config
 {
     "ssl_verify": true,
     "ssl_ca_bundle": "/etc/pki/tls/certs/corporate-ca.crt",
@@ -242,7 +242,7 @@ curl -X PUT http://localhost:8080/api/cloud/metrics/config \
 <summary>应用模板</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/templates/standard
+curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 
@@ -553,11 +553,12 @@ SimpleTuner 提供 S3 兼容端点，用于将云训练输出（检查点、样�
 
 1. **公网 HTTPS 端点** - 云提供商无法访问 `localhost`
 2. **SSL 证书** - 多数提供商要求 HTTPS
-3. **防火墙放行** - 允许选定端口入站
 
 ### 方案 1：Cloudflared Tunnel（推荐）
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) 可在不开放防火墙端口的情况下提供安全隧道。
+
+在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
 
 <details>
 <summary>设置说明</summary>
@@ -604,12 +605,7 @@ sudo cloudflared service install
 
 **配置 SimpleTuner：**
 
-```bash
-# Set the public URL for S3 uploads
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com"
-```
-
-或通过 Cloud 选项卡 → Advanced Configuration → Public URL 设置。
+在 **Cloud → Configuration → Webhook** 的 **Public URL** 中填入 HTTPS 源地址。
 </details>
 
 ### 方案 2：ngrok
@@ -645,9 +641,7 @@ ngrok http 8001
 
 **配置 SimpleTuner：**
 
-```bash
-export SIMPLETUNER_PUBLIC_URL="https://abc123.ngrok.io"
-```
+在 **Cloud → Configuration → Webhook** 的 **Public URL** 中填入 HTTPS 源地址。
 
 **注记：** 免费 ngrok URL 每次重启都会变化。生产环境建议使用付费固定域名或 Cloudflared。
 </details>
@@ -679,9 +673,7 @@ sudo apt install certbot
 sudo certbot certonly --standalone -d simpletuner.yourdomain.com
 
 # Configure SimpleTuner
-export SIMPLETUNER_SSL_CERT="/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem"
-export SIMPLETUNER_SSL_KEY="/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com:8001"
+simpletuner server --ssl --port 8001 --ssl-cert "/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem" --ssl-key "/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
 ```
 </details>
 
@@ -693,12 +685,10 @@ export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com:8001"
 <summary>API 配置</summary>
 
 ```bash
-curl -X PUT http://localhost:8001/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
-    "s3_endpoint_enabled": true,
-    "s3_public_url": "https://simpletuner.yourdomain.com",
-    "s3_output_path": "~/.simpletuner/outputs"
+    "webhook_url": "https://simpletuner.yourdomain.com"
   }'
 ```
 </details>

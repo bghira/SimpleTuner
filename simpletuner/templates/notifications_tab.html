@@ -6,8 +6,7 @@
 <div class="tab-fragment"
      id="notifications-tab-content"
      data-tab-name="notifications"
-     x-data="notificationsComponent()"
-     x-init="init()">
+     x-data="notificationsComponent()">
 
     <!-- Page Header -->
     <div class="notifications-header">
@@ -205,7 +204,7 @@
                                             </div>
                                             <div class="category-events" x-show="expandedCategories.includes(category)" x-collapse>
                                                 <template x-for="event in events" :key="event.id">
-                                                    <div class="event-item">
+                                                    <div class="notification-preference-row">
                                                         <div class="event-name" x-text="event.name"></div>
                                                         <select class="form-select form-select-sm event-channel-select"
                                                                 @change="updatePreference(event.id, $event.target.value)"

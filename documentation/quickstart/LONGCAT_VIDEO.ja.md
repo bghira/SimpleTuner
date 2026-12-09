@@ -71,7 +71,7 @@ VRAM 節約オプション:
 
 ### トレーニング開始（CLI）
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 または Web UI を起動し、同じ設定でジョブを送信します。
 

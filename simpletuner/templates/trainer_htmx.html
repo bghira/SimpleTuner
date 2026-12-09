@@ -32,10 +32,22 @@
 <!-- Streaming validation lightbox -->
 <link href="/static/css/streaming-validation-lightbox.css" rel="stylesheet" id="css-streaming-validation-lightbox">
 <script>document.getElementById('css-streaming-validation-lightbox').href = '/static/css/streaming-validation-lightbox.css?t=' + cssTimestamp;</script>
+<link href="/static/css/agent-launcher.css?v={{ asset_version }}" rel="stylesheet">
+<link href="/static/css/agent-chat.css?v={{ asset_version }}" rel="stylesheet">
+<script src="/static/js/agent_launcher.js?v={{ asset_version }}"></script>
 {% endblock %}
 
 {% block body %}
 <script>
+function trainerTabFromLocation() {
+    const url = new URL(window.location.href);
+    if (url.hash === '#notifications' && agentSections.includes(url.searchParams.get('agents'))) {
+        url.hash = 'agents';
+        history.replaceState(history.state, '', url);
+    }
+    return url.hash.slice(1);
+}
+
 function trainerNextTick(callback) {
     if (window.Alpine && typeof window.Alpine.nextTick === 'function') {
         return window.Alpine.nextTick(callback);
@@ -448,7 +460,13 @@ function isActiveTrainingRun(run) {
 }
 
 function trainingProgressList() {
+    const collapseKey = 'simpletuner.trainingProgressCollapsed';
     return {
+        collapsed: localStorage.getItem(collapseKey) === 'true',
+        setCollapsed(value) {
+            this.collapsed = value;
+            localStorage.setItem(collapseKey, String(value));
+        },
         query: '',
         updateClock: Date.now(),
         updateClockTimer: null,
@@ -470,6 +488,7 @@ function trainingProgressList() {
             if (!this.remainingRuns.length) this.query = '';
         },
         showRestoredJob(jobId) {
+            this.setCollapsed(false);
             this.query = '';
             this.$nextTick(() => {
                 const card = this.$el.querySelector('.training-run[aria-label="' + CSS.escape(jobId) + '"]');
@@ -684,7 +703,7 @@ function trainerComponent() {
             return `${filename}.backup-${timestamp}`;
         },
          // Tab management
-         activeTab: window.location.hash.slice(1) || localStorage.getItem('activeTab') || 'basic',
+         activeTab: trainerTabFromLocation() || localStorage.getItem('activeTab') || 'basic',
 
         switchTab(tabName, updateHash = true) {
             console.log('Alpine store switchTab called with:', tabName);
@@ -706,7 +725,10 @@ function trainerComponent() {
 
             // Update URL if needed
             if (updateHash && window.location.hash.slice(1) !== tabName) {
-                history.replaceState(null, '', '#' + tabName);
+                const url = new URL(window.location.href);
+                if (tabName !== 'agents') url.searchParams.delete('agents');
+                url.hash = tabName;
+                history.replaceState(history.state, '', url);
             }
 
             // Ensure tab button gets active class
@@ -888,6 +910,8 @@ function trainerComponent() {
         configJsonError: '',
         _modelDetailsCache: {},
          overlayVisible: false,
+         onboardingAgentPaused: false,
+         onboardingHandoffEdits: {},
          overlaySaving: false,
          overlayError: '',
          onboardingSteps: [],
@@ -3278,6 +3302,9 @@ function trainerComponent() {
                     } else {
                         delete webshart.shuffle_seed;
                     }
+                    if (samplingPolicy !== 'shard_local' || webshart.shuffle_seed != null || webshart.window_shards == null || webshart.window_shards === '') {
+                        delete webshart.window_shards;
+                    }
                     for (const key of ['revision', 'metadata_revision']) {
                         const value = this._coerceString(options[key]);
                         if (format === 'parquet' && value) webshart[key] = value;
@@ -3618,7 +3645,7 @@ function trainerComponent() {
         get eventDockPaddingStyle() {
             return this.eventDockCollapsed
                 ? 'padding-bottom: 4rem;'
-                : `padding-bottom: calc(${this.eventDockHeight}px + 3rem);`;
+                : `padding-bottom: calc(min(${this.eventDockHeight}px, var(--agent-events-height-cap, 90vh)) + 3rem);`;
         },
         systemStatus: null,
         systemStatusLoading: false,
@@ -4039,6 +4066,44 @@ function trainerComponent() {
                 this.workerDatasetCopyPending = false;
             }
         },
+        async fetchResumeCheckpoints(environment) {
+            const pending = this._resumeCheckpointsRequest;
+            if (pending?.environment === environment) return pending.promise;
+            const request = { environment };
+            request.promise = (async () => {
+                const response = await fetch(`/api/checkpoints/for-resume?environment=${encodeURIComponent(environment)}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || 'Could not list checkpoints.');
+                return data.checkpoints;
+            })();
+            this._resumeCheckpointsRequest = request;
+            try {
+                return await request.promise;
+            } finally {
+                if (this._resumeCheckpointsRequest?.promise === request.promise) this._resumeCheckpointsRequest = null;
+            }
+        },
+        async updateResumeCheckpointField(select, environment) {
+            if (!environment) return;
+            const feedback = select.parentElement.querySelector('[data-checkpoint-list-status]');
+            const removeChoices = () => select.querySelectorAll('[data-checkpoint-choice]').forEach(option => {
+                if (!option.selected) option.remove();
+            });
+            removeChoices();
+            feedback.textContent = '';
+            try {
+                const checkpoints = await this.fetchResumeCheckpoints(environment);
+                if (!select.isConnected || this.activeEnvironment !== environment) return;
+                for (const checkpoint of checkpoints) {
+                    if (Array.from(select.options).some(option => option.value === checkpoint.name)) continue;
+                    const option = new Option(checkpoint.label, checkpoint.name);
+                    option.dataset.checkpointChoice = '';
+                    select.add(option);
+                }
+            } catch (error) {
+                if (select.isConnected && this.activeEnvironment === environment) feedback.textContent = error.message;
+            }
+        },
         loadDatasetsAfterEnvironmentChange() {
             const normalized = this.buildNormalizedConfig(this.activeEnvironmentConfig);
             const path = this.firstNonEmpty(
@@ -4080,7 +4145,7 @@ function trainerComponent() {
 
                 try {
                     const remote = resolveEnvironment && environment && !this.workerDatasetCopy?.enabled
-                        ? await readJson(`/api/datasets/remote-config?environment=${encodeURIComponent(environment)}`)
+                        ? await readJson(`/api/datasets/remote-config?active_only=true&environment=${encodeURIComponent(environment)}`)
                         : null;
                     if (!isCurrent()) return;
                     this.remoteDatasetConfig = remote;
@@ -4422,7 +4487,7 @@ function trainerComponent() {
                this.preserveDefaultsOption = normalizedDefaults.auto_preserve_defaults;
                this.onboardingSteps = onboarding.steps || [];
                this.overlayVisible = Boolean(onboarding.overlay_required);
-                await this.setActiveOnboardingStep();
+                await this.setActiveOnboardingStep({ restoreAgentHandoff: true });
                 if (typeof window.applyTheme === 'function' && normalizedDefaults.theme) {
                     window.applyTheme(normalizedDefaults.theme);
                 }
@@ -4622,8 +4687,9 @@ function trainerComponent() {
 
             return payload;
         },
-        async setActiveOnboardingStep() {
+        async setActiveOnboardingStep({ restoreAgentHandoff = false } = {}) {
             const nextStep = this.onboardingSteps.find(step => !step.is_complete && step.required);
+            this.onboardingAgentPaused = false;
             if (nextStep) {
                 this.activeOnboardingStep = nextStep;
                 const fallback = nextStep.applies_to_default && this.defaults
@@ -4636,7 +4702,12 @@ function trainerComponent() {
                 } else {
                     this.onboardingForm.value = nextStep.value || fallback || '';
                 }
-                this.overlayVisible = true;
+                if (restoreAgentHandoff && nextStep.input_type === 'environment') {
+                    const chat = Alpine.store('agentChat');
+                    chat.syncWizardScope();
+                    this.onboardingAgentPaused = chat.pendingWizardHandoff?.source === 'onboarding-environment';
+                }
+                this.overlayVisible = !this.onboardingAgentPaused;
                 this.overlayError = '';
                 trainerNextTick(async () => {
                     if (this.$refs.onboardingInput && nextStep.input_type === 'directory') {
@@ -4799,6 +4870,7 @@ function trainerComponent() {
                 this.onboardingSteps = data.onboarding.steps || [];
                 this.overlayVisible = Boolean(data.onboarding.overlay_required);
                 this.onboardingForm = { value: '' };
+                this.onboardingHandoffEdits = {};
                 this.onboardingAccelerate = { mode: 'auto', manualCount: 1, deviceIds: [] };
                 await this.setActiveOnboardingStep();
 
@@ -5801,6 +5873,7 @@ function trainerComponent() {
                 if (this.workerGroupDraft?.environment === this.activeEnvironment) {
                     formData.set('__worker_environment', this.activeEnvironment);
                     formData.set('__default_worker_ids', JSON.stringify(this.workerGroupDraft.ids));
+                    formData.set('__allow_mixed_gpu_models', String(this.workerGroupDraft.allowMixedGpuModels));
                 }
                 const params = {};
                 formData.forEach((value, key) => {
@@ -6142,7 +6215,7 @@ function trainerComponent() {
 
          // Listen for browser back/forward navigation
          window.addEventListener('hashchange', () => {
-             const tab = window.location.hash.slice(1) || 'basic';
+             const tab = trainerTabFromLocation() || 'basic';
              if (tab !== $data.activeTab) {
                  $data.activateTab(tab, false);
              }
@@ -6291,7 +6364,9 @@ function trainerComponent() {
                 <p class="step-description" x-text="activeOnboardingStep ? activeOnboardingStep.prompt : ''"></p>
             </div>
 
-            <form @submit.prevent="submitOnboardingStep">
+            <form @submit.prevent="submitOnboardingStep"
+                  @input.capture="if (['directory', 'accelerate_auto'].includes(activeOnboardingStep?.input_type)) onboardingHandoffEdits[activeOnboardingStep.id] = true"
+                  @change.capture="if (activeOnboardingStep?.input_type === 'accelerate_auto') onboardingHandoffEdits[activeOnboardingStep.id] = true">
                 <!-- Directory Input -->
                 <div class="onboarding-form-section" x-show="activeOnboardingStep && activeOnboardingStep.input_type === 'directory'">
                     <div class="mb-3">
@@ -6448,6 +6523,8 @@ function trainerComponent() {
                         <template x-if="!envCreated">
                             <div x-data="createEnvironmentFormComponent({ resetOnSuccess: false, autoLoad: false })"
                                  x-ref="onboardingEnvironmentForm"
+                                 @input.capture="recordEnvironmentHandoffChoice($event.target.dataset.handoffChoice)"
+                                 @change.capture="recordEnvironmentHandoffChoice($event.target.dataset.handoffChoice)"
                                  @environment-created="envCreated = true; createdEnvName = $event.detail?.environment?.name || $event.detail?.payload?.name; handleOnboardingEnvironmentCreated($event.detail)">
                                 <template x-if="loadingInitialData">
                                     <div class="alert alert-info d-flex align-items-center gap-2">
@@ -6490,7 +6567,7 @@ function trainerComponent() {
                                             </label>
                                             <select class="form-select"
                                                     :class="{'is-invalid': !newEnvironment.model_family}"
-                                                    x-model="newEnvironment.model_family"
+                                                    x-model="newEnvironment.model_family" data-handoff-choice="model_family"
                                                     required
                                                     @change="handleModelFamilyChange($event.target.value)">
                                                 <option value="" disabled>Select model...</option>
@@ -6504,7 +6581,7 @@ function trainerComponent() {
                                                 <span class="field-badge field-badge--optional">2b</span>
                                                 Model Flavour
                                             </label>
-                                            <select class="form-select" x-model="newEnvironment.model_flavour" :disabled="exampleLocked">
+                                            <select class="form-select" x-model="newEnvironment.model_flavour" data-handoff-choice="model_flavour" :disabled="exampleLocked">
                                                 <option value="">Default</option>
                                                 <template x-for="flavour in modelFlavours" :key="flavour">
                                                     <option :value="flavour" x-text="flavour"></option>
@@ -6519,7 +6596,7 @@ function trainerComponent() {
                                                 Bootstrap From Example
                                             </label>
                                             <select class="form-select"
-                                                    x-model="newEnvironment.example"
+                                                    x-model="newEnvironment.example" data-handoff-choice="example"
                                                     @change="handleExampleSelection($event.target.value)">
                                                 <option value="">Start fresh (manual configuration)</option>
                                                 <template x-for="example in filteredExamples" :key="example.name">
@@ -6549,7 +6626,7 @@ function trainerComponent() {
                                                 Training Type
                                             </label>
                                             <select class="form-select"
-                                                    x-model="newEnvironment.model_type"
+                                                    x-model="newEnvironment.model_type" data-handoff-choice="model_type"
                                                     :disabled="exampleLocked"
                                                     @change="handleModelTypeChange($event.target.value)">
                                                 <template x-for="type in modelTypes" :key="type.value">
@@ -6562,7 +6639,7 @@ function trainerComponent() {
                                                 <span class="field-badge field-badge--optional">4b</span>
                                                 LoRA Type
                                             </label>
-                                            <select class="form-select" x-model="newEnvironment.lora_type" :disabled="exampleLocked">
+                                            <select class="form-select" x-model="newEnvironment.lora_type" data-handoff-choice="lora_type" :disabled="exampleLocked">
                                                 <template x-for="lora in loraTypes" :key="lora.value">
                                                     <option :value="lora.value" :disabled="lora.disabled" x-text="lora.label"></option>
                                                 </template>
@@ -6580,6 +6657,7 @@ function trainerComponent() {
                                             <div class="form-check mb-2" :class="{ 'opacity-50': !exampleHasDataloader }">
                                                 <input class="form-check-input" type="radio" name="onb-dataset-choice" id="onb-dataset-example"
                                                        value="example"
+                                                       data-handoff-choice="dataset"
                                                        :checked="getDatasetChoice() === 'example'"
                                                        :disabled="!exampleHasDataloader"
                                                        @change="setDatasetChoice('example')">
@@ -6598,6 +6676,7 @@ function trainerComponent() {
                                             <div class="form-check mb-2">
                                                 <input class="form-check-input" type="radio" name="onb-dataset-choice" id="onb-dataset-new"
                                                        value="new"
+                                                       data-handoff-choice="dataset"
                                                        :checked="getDatasetChoice() === 'new'"
                                                        @change="setDatasetChoice('new')">
                                                 <label class="form-check-label" for="onb-dataset-new">
@@ -6608,6 +6687,7 @@ function trainerComponent() {
                                                            class="form-control form-control-sm"
                                                            placeholder="Leave blank for default path"
                                                            :value="newEnvironment.dataloader_path"
+                                                           data-handoff-choice="dataloader_path"
                                                            @input="markEnvironmentPathTouched(); newEnvironment.dataloader_path = $event.target.value">
                                                     <small class="text-muted">Path relative to configs directory</small>
                                                 </div>
@@ -6617,6 +6697,7 @@ function trainerComponent() {
                                             <div class="form-check mb-2" x-show="dataloaderConfigs.length > 0">
                                                 <input class="form-check-input" type="radio" name="onb-dataset-choice" id="onb-dataset-existing"
                                                        value="existing"
+                                                       data-handoff-choice="dataset"
                                                        :checked="getDatasetChoice() === 'existing'"
                                                        @change="setDatasetChoice('existing')">
                                                 <label class="form-check-label" for="onb-dataset-existing">
@@ -6624,7 +6705,7 @@ function trainerComponent() {
                                                 </label>
                                                 <div class="ms-4 mt-1" x-show="getDatasetChoice() === 'existing'">
                                                     <select class="form-select form-select-sm"
-                                                            x-model="selectedDataloaderPath"
+                                                            x-model="selectedDataloaderPath" data-handoff-choice="dataset_config"
                                                             @change="selectExistingDataloader($event.target.value)">
                                                         <template x-for="config in dataloaderConfigs" :key="config.path">
                                                             <option :value="config.path"
@@ -6647,14 +6728,21 @@ function trainerComponent() {
                                                 <span class="field-badge field-badge--optional">6</span>
                                                 Description
                                             </label>
-                                            <textarea class="form-control" rows="2" x-model="newEnvironment.description" placeholder="Optional: describe what this environment is for"></textarea>
+                                            <textarea class="form-control" rows="2" x-model="newEnvironment.description" data-handoff-choice="description" placeholder="Optional: describe what this environment is for"></textarea>
                                         </div>
                                     </div>
                                 </div>
                                 <template x-if="error">
                                     <div class="alert alert-danger mt-3 mb-0 py-2 px-3" x-text="error"></div>
                                 </template>
-                                <div class="d-flex justify-content-end gap-2 mt-3">
+                                <div class="d-flex justify-content-end flex-wrap gap-2 mt-3">
+                                    <button type="button" class="btn btn-outline-primary btn-lg"
+                                            x-show="$store.agentChat.storageKey"
+                                            :disabled="submitting || loadingInitialData"
+                                            title="Share your setup selections and continue in agent chat"
+                                            @click="if (sendOnboardingToAgent(onboardingSteps, onboardingHandoffEdits)) { onboardingAgentPaused = true; overlayVisible = false }">
+                                        <i class="fas fa-robot me-2"></i>Set up with agent
+                                    </button>
                                     <button type="button"
                                             class="btn btn-primary btn-lg"
                                             :disabled="submitting || loadingInitialData || !newEnvironment.name || !newEnvironment.model_family"
@@ -6739,6 +6827,14 @@ function trainerComponent() {
         </div>
     </div>
 
+    <div class="alert alert-info mx-3 mt-3" x-cloak x-show="onboardingAgentPaused && !overlayVisible">
+        First environment setup is paused.
+        <button type="button" class="btn btn-sm btn-outline-primary ms-2"
+                @click="onboardingAgentPaused = false; overlayVisible = true">
+            Resume setup
+        </button>
+    </div>
+
     <!-- Mobile sidebar backdrop - click to close -->
     <div class="sidebar-backdrop"
          x-show="sidebarOpen"
@@ -6758,7 +6854,7 @@ function trainerComponent() {
             <p class="sidebar-version" x-show="sidebarVersionText()" x-text="sidebarVersionText()"></p>
         </div>
 
-        <nav class="sidebar-nav"
+        <nav class="sidebar-nav" hx-sync="#tab-content:replace"
              x-init="$nextTick(() => {
                  const el = $el;
                  let startY = 0;
@@ -6780,7 +6876,8 @@ function trainerComponent() {
                 <div class="nav-section-title">Configuration</div>
 
                 <!-- Search Box -->
-                <div class="sidebar-search" x-data="searchComponent()">
+                <div class="sidebar-search" x-data="searchComponent()"
+                     @agent-parameter-search.window="$event.detail.completion = searchFromAgent($event.detail.query)">
                     <div class="search-input-wrapper">
                         <i class="fas fa-search search-icon"></i>
                         <input
@@ -6807,7 +6904,7 @@ function trainerComponent() {
                     </div>
 
                     <!-- Search Results Dropdown -->
-                    <div class="search-results" x-show="showResults && (results.tabs.length > 0 || results.fields.length > 0)" x-transition>
+                    <div class="search-results" x-show="showResults && query.length >= 2" x-transition>
                         <div class="search-section" x-show="results.tabs.length > 0">
                             <div class="search-section-title">Tabs</div>
                             <template x-for="(result, index) in results.tabs" :key="`tab-${index}`">
@@ -6911,6 +7008,22 @@ function trainerComponent() {
                     <i class="fas fa-bell"></i> Notifications
                 </button>
                 <button type="button"
+                        class="tab-btn agents-btn"
+                        data-tab="agents"
+                        :class="{ 'active': activeTab === 'agents' }"
+                        x-effect="$store.agentRunStatus.setScope($store.agentRunStatus.adminScope)"
+                        @visibilitychange.document="$store.agentRunStatus.refresh()"
+                        hx-get="/web/trainer/tabs/agents"
+                        hx-target="#tab-content"
+                        hx-swap="innerHTML"
+                        @click="switchTab('agents'); closeSidebar()"
+                        title="Configure coding assistants and manage their runs">
+                    <i class="fas fa-robot"></i> Agents
+                    <span class="ms-1 text-warning" x-show="$store.agentRunStatus.unreadFailure" x-cloak data-testid="agents-tab-warning">
+                        <span aria-hidden="true">⚠️</span><span class="visually-hidden">Unread agent failure</span>
+                    </span>
+                </button>
+                <button type="button"
                         class="tab-btn quotas-btn"
                         data-tab="quotas"
                         :class="{ 'active': activeTab === 'quotas' }"
@@ -7009,7 +7122,18 @@ function trainerComponent() {
                          }
                      },
 
-                     // switchConfig is no longer needed - using $root.switchEnvironment instead
+                    async switchFromAgent(name) {
+                        const trainer = Alpine.store('trainer');
+                        if (name === trainer.activeEnvironment) return 'already_active';
+                        const listed = () => this.configs.some(config => config.name === name);
+                        if (!listed()) await this.loadConfigs();
+                        if (!listed()) {
+                            window.showToast('The requested environment is unavailable in the selector.', 'warning');
+                            return 'unavailable';
+                        }
+                        if (trainer.formDirty && !window.confirm(`Discard unsaved changes and switch to ${name}?`)) return 'cancelled';
+                        return await trainer.switchEnvironment(name) ? 'switched' : 'failed';
+                    },
 
                     async validateActiveConfig() {
                         const current = sanitizeConfigName(this.activeConfig);
@@ -7243,6 +7367,7 @@ function trainerComponent() {
             </script>
             <div class="config-selector"
                  x-data="configSelectorComponent()"
+                 @agent-switch-environment.window="$event.detail.completion = switchFromAgent($event.detail.environment)"
                  x-init="(async () => {
                     // Wait for auth before making any API calls
                     const canProceed = await window.waitForAuthReady();
@@ -7483,11 +7608,20 @@ function trainerComponent() {
                      @training-progress-restored.window="showRestoredJob($event.detail)"
                      x-show="remainingRuns.length" x-cloak aria-label="Training Progress">
                 <div class="training-progress-header">
-                    <h5><i class="fas fa-chart-line" aria-hidden="true"></i> Training Progress</h5>
-                    <input type="search" class="form-control form-control-sm" x-model="query"
+                    <h5>
+                        <button type="button" class="training-progress-toggle" @click="setCollapsed(!collapsed)"
+                                :aria-expanded="String(!collapsed)" aria-controls="training-progress-filter training-progress-runs"
+                                :title="collapsed ? 'Expand Training Progress' : 'Collapse Training Progress'">
+                            <i class="fas fa-chart-line" aria-hidden="true"></i> Training Progress
+                            <i class="fas" :class="collapsed ? 'fa-chevron-right' : 'fa-chevron-down'" aria-hidden="true"></i>
+                        </button>
+                    </h5>
+                    <input id="training-progress-filter" type="search" x-show="!collapsed" class="form-control form-control-sm" x-model="query"
                            placeholder="Worker, env, or GPU…" aria-label="Filter jobs by worker, environment, GPU, or job ID">
                 </div>
-                <div class="training-run-list" x-visible-jobs="defaults?.training_progress_visible_jobs ?? 4">
+                <div id="training-progress-runs" class="training-run-list" x-show="!collapsed"
+                     x-visible-jobs="defaults?.training_progress_visible_jobs ?? 4">
+                    <p class="text-muted small mb-0" x-show="!matchingRuns.length" role="status">No matching jobs.</p>
                     <template x-for="run in matchingRuns" :key="run.job_id">
                         <article class="training-run" :aria-label="run.job_id" tabindex="-1">
                             <button type="button" class="training-run-dismiss" title="Dismiss from Training Progress"
@@ -7537,7 +7671,6 @@ function trainerComponent() {
                         </article>
                     </template>
                 </div>
-                <p class="text-muted small mb-0" x-show="!matchingRuns.length" role="status">No matching jobs.</p>
             </section>
 
             {% with placement='panel' %}
@@ -7547,7 +7680,7 @@ function trainerComponent() {
             <!-- Training Form -->
             <form id="trainer-form">
                 <!-- Tab Content -->
-                <div id="tab-content" class="tab-content-wrapper">
+                <div id="tab-content" class="tab-content-wrapper" tabindex="-1">
                     <!-- Default basic config content will be loaded via HTMX -->
                     <div class="text-center py-5">
                         <i class="fas fa-spinner fa-spin fa-2x"></i>
@@ -7721,7 +7854,7 @@ function trainerComponent() {
     </div>
 
     <!-- Training Events Dock -->
-    <div class="event-dock-shell">
+    <div class="event-dock-shell" :class="{ 'agent-launcher-manual-menu': !!manualMenu }">
         <div class="event-dock"
              :class="{
                  'collapsed': eventDockCollapsed,
@@ -7876,7 +8009,9 @@ function trainerComponent() {
         </div>
     </div>
 
+    {% include 'partials/agent_launcher.html' %}
 </div>
+{% include 'partials/agent_form_dialog.html' %}
 {% endblock %}
 
 {% block extra_js %}
@@ -8209,7 +8344,7 @@ window.showToast = window.showToast || function(message, type) {
 <script src="/static/js/modules/search.js?v={{ asset_version }}"></script>
 
 <!-- Load tab-specific modules early so they're available when tabs load -->
-<!-- Markdown rendering dependencies (for checkpoints tab) -->
+<!-- Markdown rendering for checkpoint READMEs and agent chat -->
 <script src="https://cdn.jsdelivr.net/npm/js-yaml@4/dist/js-yaml.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/markdown-it@14/dist/markdown-it.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>

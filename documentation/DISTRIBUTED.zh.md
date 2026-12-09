@@ -417,7 +417,7 @@ Discord 警报的 `webhooks.json` 示例：
 - 由于分布式通信失败，所有节点上的训练作业都会失败
 - 编排器应监控集群中任何节点的故障
 
-详细的 webhook 负载格式和编程访问，请参阅 [弹性基础设施](experimental/cloud/RESILIENCE.md#gpu-断路器)。
+详细的 webhook 负载格式和编程访问，请参阅 [弹性基础设施](experimental/cloud/RESILIENCE.zh.md#gpu-circuit-breaker)。
 
 ## 分布式训练注意事项
 

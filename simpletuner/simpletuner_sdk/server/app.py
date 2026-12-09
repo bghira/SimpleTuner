@@ -243,7 +243,7 @@ async def _autostart_training(env: str) -> None:
         RuntimeError: If configuration validation fails
     """
     from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
-    from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+    from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore, config_revision
     from simpletuner.simpletuner_sdk.server.services.training_service import (
         apply_local_accelerate,
         start_training_job,
@@ -257,6 +257,7 @@ async def _autostart_training(env: str) -> None:
 
     config_path, backend = _resolve_config_path(env)
     config_data = _load_config_from_path(config_path, backend)
+    saved_revision = config_revision(config_data) if backend != "env" else None
     complete_config = _coerce_cli_keys(config_data)
 
     store = ConfigStore()
@@ -268,7 +269,7 @@ async def _autostart_training(env: str) -> None:
         error_list = ", ".join(validation_result.errors)
         raise RuntimeError(f"Configuration validation failed: {error_list}")
 
-    job_id = start_training_job(complete_config, env_name=env)
+    job_id = start_training_job(complete_config, env_name=env, saved_config_revision=saved_revision)
     logger.info("Auto-started training job: %s", job_id)
 
 
@@ -348,6 +349,10 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("SimpleTuner server starting up...")
 
+    from simpletuner.code_version import get_code_version
+
+    await asyncio.to_thread(get_code_version)
+
     # Configure third-party loggers after imports
     try:
         from simpletuner.helpers import log_format
@@ -417,15 +422,6 @@ async def lifespan(app: FastAPI):
         logger.warning("Failed to start background tasks: %s", e)
         stop_background_tasks = None
 
-    # Configure rate limiters from provider config
-    try:
-        from simpletuner.simpletuner_sdk.server.routes.cloud._shared import configure_rate_limits_from_provider
-
-        await configure_rate_limits_from_provider()
-        logger.debug("Rate limiters configured from provider config")
-    except Exception as e:
-        logger.debug("Failed to configure rate limiters: %s", e)
-
     # Initialize the shared Worker manager used by both ordinary Workers and
     # one-shot Kubeflow Workers.
     remote_access = None
@@ -434,9 +430,10 @@ async def lifespan(app: FastAPI):
 
         remote_access = app.state.remote_access = RemoteAccess(app)
 
+    from .services.cloud.container import get_job_store
+
     worker_manager = None
     try:
-        from simpletuner.simpletuner_sdk.server.services.cloud.container import get_job_store
         from simpletuner.simpletuner_sdk.server.services.sse_manager import get_sse_manager
         from simpletuner.simpletuner_sdk.server.services.worker_manager import initialize_worker_manager
         from simpletuner.simpletuner_sdk.server.services.worker_repository import get_worker_repository
@@ -460,6 +457,19 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Kubeflow scheduling requires an initialized WorkerManager")
         logger.info("Kubeflow single-GPU job service started")
 
+    from .routes.agents import dispatch_chat_waits
+    from .services.agents.interact import InteractStore
+    from .services.agents.runner import dispatch as dispatch_agents
+    from .services.agents.store import AgentStore
+
+    agent_dispatch = chat_dispatch = None
+    if app.state.mode in (ServerMode.TRAINER, ServerMode.UNIFIED):
+        app.state.agent_store = AgentStore(get_job_store().get_database_path())
+        app.state.agent_interact_store = InteractStore(app.state.agent_store.get_database_path())
+        origin = getattr(app.state, "remote_access_origin", "http://localhost:8001")
+        agent_dispatch = asyncio.create_task(dispatch_agents(app.state.agent_store, origin))
+        chat_dispatch = asyncio.create_task(dispatch_chat_waits(app.state.agent_interact_store, app.state.agent_store))
+
     if remote_access:
         remote_access.start()
 
@@ -473,6 +483,11 @@ async def lifespan(app: FastAPI):
 
         if remote_access:
             await remote_access.close()
+
+        if agent_dispatch:
+            agent_dispatch.cancel()
+            chat_dispatch.cancel()
+            await asyncio.gather(agent_dispatch, chat_dispatch, return_exceptions=True)
 
         # Stop background tasks
         if stop_background_tasks:
@@ -584,9 +599,11 @@ def create_app(
 
         setup_security_middleware(app)
 
+    from .middleware.agent_access import AgentAccessGate
     from .middleware.remote_access import RemoteAccessGate
 
     app.add_middleware(RemoteAccessGate)
+    app.add_middleware(AgentAccessGate)
 
     # Mount avatars directory FIRST (more specific path must come before /static)
     # User-uploaded content stored in SimpleTuner home dir, not package static dir
@@ -745,6 +762,7 @@ def _add_trainer_routes(app: FastAPI):
 
     # Add API routes
     from .routes import global_router
+    from .routes.agents import router as agents_router
     from .routes.caption_filters import router as caption_filters_router
     from .routes.checkpoints import router as checkpoints_router
     from .routes.cloud import router as cloud_router
@@ -768,6 +786,7 @@ def _add_trainer_routes(app: FastAPI):
 
     for router in (
         global_router,
+        agents_router,
         models_router,
         datasets_router,
         dataset_viewer_router,

@@ -1,5 +1,5 @@
 <p class="text-muted small mt-2">Publish this WebUI and the worker API at a Cloudflare hostname. Users sign in with their SimpleTuner account and workers use their enrollment token.</p>
-<p class="small" x-show="!$store.cloudAuth.authStatus.inUse">Set up your first administrator in <a href="#users">Manage Users</a> to enable remote access.</p>
+<p class="small" x-show="!$store.cloudAuth.authStatus.inUse">Set up your first administrator in <a href="#users" @click="$el.closest('dialog')?.close()">Manage Users</a> to enable remote access.</p>
 <div class="small mb-2" x-show="!status.installed">
     <button type="button" class="btn btn-sm btn-outline-secondary" x-show="status.install_manager"
             :disabled="busy || !$store.cloudAuth.authStatus.inUse" @click="installConnector()"
@@ -8,15 +8,15 @@
        target="_blank" rel="noopener noreferrer">Manual cloudflared installation</a>
 </div>
 <div x-show="!status.enabled">
-    <label for="remote-access-hostname" class="form-label">Public hostname</label>
-    <input class="form-control mb-2" id="remote-access-hostname" type="text" placeholder="training.example.com" x-model.trim="hostname">
-    <label for="remote-access-token" class="form-label">Cloudflare provisioning token</label>
-    <input class="form-control" id="remote-access-token" type="password" autocomplete="off" x-model="token">
+    <label for="{{ remote_id | default('remote-access') }}-hostname" class="form-label">Public hostname</label>
+    <input class="form-control mb-2" id="{{ remote_id | default('remote-access') }}-hostname" type="text" placeholder="training.example.com" x-model.trim="hostname">
+    <label for="{{ remote_id | default('remote-access') }}-token" class="form-label">Cloudflare provisioning token</label>
+    <input class="form-control" id="{{ remote_id | default('remote-access') }}-token" type="password" autocomplete="off" x-model="token">
     <p class="form-text"><a href="https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&amp;permissionGroupKeys=%5B%7B%22key%22%3A%22c07321b023e944ff818fec44d8203567%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%224755a26eedb94da69e1066d98aa820be%22%2C%22type%22%3A%22edit%22%7D%5D&amp;name=SimpleTuner+Tunnel" target="_blank" rel="noopener noreferrer">Create a scoped token</a> for the account and DNS zone that own this hostname. Reconnecting the same hostname uses the saved connector token.</p>
     <button type="button" class="btn btn-sm btn-outline-secondary mb-2" :disabled="busy || !token || !$store.cloudAuth.authStatus.inUse" @click="inspect()">Find zones and check access</button>
     <div class="mb-2" x-show="zones.length">
-        <label class="form-label" for="remote-access-zone">DNS zone</label>
-        <select id="remote-access-zone" class="form-select" x-model="zone" @change="inspect()" :disabled="busy || !token">
+        <label class="form-label" for="{{ remote_id | default('remote-access') }}-zone">DNS zone</label>
+        <select id="{{ remote_id | default('remote-access') }}-zone" class="form-select" x-model="zone" @change="inspect()" :disabled="busy || !token">
             <option value="">Select a zone</option>
             <template x-for="name in zones" :key="name"><option :value="name" x-text="name"></option></template>
         </select>

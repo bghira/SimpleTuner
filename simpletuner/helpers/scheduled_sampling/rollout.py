@@ -10,7 +10,9 @@ from simpletuner.helpers.scheduled_sampling.skrample_adapter import (
 )
 
 
-def _slice_batch_for_index(batch: dict[str, Any], idx: int, device: torch.device) -> dict[str, Any]:
+def _slice_batch_for_index(
+    batch: dict[str, Any], idx: int, device: torch.device, *, batched_references: bool = False
+) -> dict[str, Any]:
     """
     Create a shallow copy of the batch with tensors sliced to a single item.
     Non-tensor entries are reused.
@@ -25,8 +27,9 @@ def _slice_batch_for_index(batch: dict[str, Any], idx: int, device: torch.device
             else:
                 sliced[key] = value.to(device=device)
         elif isinstance(value, dict):
-            # Recursively slice dict values
-            sliced[key] = _slice_batch_for_index(value, idx, device)
+            sliced[key] = _slice_batch_for_index(value, idx, device, batched_references=batched_references)
+        elif batched_references and key == "conditioning_latents" and isinstance(value, list):
+            sliced[key] = [reference[idx : idx + 1].to(device=device) for reference in value]
         else:
             sliced[key] = value
     return sliced
@@ -94,6 +97,12 @@ def _apply_flow_matching_rollout(model, prepared_batch: dict, noise_schedule, co
     base_sigmas = prepared_batch.get("sigmas")
     num_train_timesteps = int(getattr(getattr(noise_schedule, "config", None), "num_train_timesteps", 1000) or 1000)
     denom = max(float(num_train_timesteps - 1), 1.0)
+    timestep_scale = getattr(model, "SCHEDULED_SAMPLING_FLOW_TIMESTEP_SCALE", None)
+    batched_references = getattr(model, "SCHEDULED_SAMPLING_BATCHED_REFERENCES", False)
+    joint_audio = (
+        getattr(model, "SCHEDULED_SAMPLING_JOINT_AUDIO", False) and prepared_batch.get("audio_noisy_latents") is not None
+    )
+    new_audio = prepared_batch["audio_noisy_latents"].clone() if joint_audio else None
 
     reflex_enabled = bool(getattr(config, "scheduled_sampling_reflexflow", False))
     clean_preds = torch.zeros_like(latents) if reflex_enabled else None
@@ -103,6 +112,14 @@ def _apply_flow_matching_rollout(model, prepared_batch: dict, noise_schedule, co
     new_timesteps = base_timesteps.clone()
     new_sigmas = base_sigmas.clone() if base_sigmas is not None else torch.zeros_like(base_timesteps, dtype=dtype)
 
+    def predict(sample_batch):
+        if getattr(config, "controlnet", False):
+            return model.controlnet_predict(prepared_batch=sample_batch)
+        return model.model_predict(prepared_batch=sample_batch)
+
+    def video_prediction(output):
+        return output["model_prediction"] if isinstance(output, dict) else output
+
     bsz = latents.shape[0]
     for i in range(bsz):
         offset = int(rollout_steps[i].item())
@@ -110,22 +127,20 @@ def _apply_flow_matching_rollout(model, prepared_batch: dict, noise_schedule, co
         source_t = int(source_ts[i].item())
         target_t = max(0, min(target_t, num_train_timesteps - 1))
         source_t = max(0, min(source_t, num_train_timesteps - 1))
-        source_frac = float(source_t) / denom
-        target_frac = float(target_t) / denom
+        sample_batch = _slice_batch_for_index(prepared_batch, i, device, batched_references=batched_references)
+        target_time = float(base_timesteps[i]) if timestep_scale is not None else float(target_t)
+
+        def coordinates(step):
+            if timestep_scale is not None:
+                # Preserve fractional model time and use the same sigma for noising and Euler integration.
+                model_time = target_time + (step - target_t)
+                sigma = model_time / timestep_scale
+                return model_time, sigma, sigma
+            return float(step), float(step) / denom, _flow_timestep_to_sigma(noise_schedule, step, num_train_timesteps)
 
         # Always record the "clean" prediction at the target timestep for ReflexFlow weighting.
         if reflex_enabled:
-            clean_batch = _slice_batch_for_index(prepared_batch, i, device)
-            clean_batch["noisy_latents"] = base_noisy[i : i + 1]
-            clean_batch["timesteps"] = base_timesteps[i : i + 1]
-            if base_sigmas is not None:
-                clean_batch["sigmas"] = base_sigmas[i : i + 1]
-            clean_batch.pop("scheduled_sampling_plan", None)
-            if getattr(config, "controlnet", False):
-                clean_out = model.controlnet_predict(prepared_batch=clean_batch)
-            else:
-                clean_out = model.model_predict(prepared_batch=clean_batch)
-            clean_pred = clean_out.get("model_prediction", clean_out) if isinstance(clean_out, dict) else clean_out
+            clean_pred = video_prediction(predict(dict(sample_batch)))
             clean_preds[i : i + 1] = clean_pred.to(device=device, dtype=dtype)
 
         # No rollout requested; keep original noisy/step/prediction.
@@ -134,60 +149,62 @@ def _apply_flow_matching_rollout(model, prepared_batch: dict, noise_schedule, co
                 biased_preds[i : i + 1] = clean_preds[i : i + 1]
             continue
 
-        source_sigma = _flow_timestep_to_sigma(noise_schedule, source_t, num_train_timesteps)
-        target_sigma = _flow_timestep_to_sigma(noise_schedule, target_t, num_train_timesteps)
-
-        current = (1 - source_frac) * latents[i : i + 1] + source_frac * noise[i : i + 1]
+        current_time, source_frac, current_sigma = coordinates(source_t)
+        _, _, target_sigma = coordinates(target_t)
+        clean, input_noise = latents[i : i + 1], noise[i : i + 1]
+        if timestep_scale is not None:
+            clean, input_noise = clean.float(), input_noise.float()
+        current = (1 - source_frac) * clean + source_frac * input_noise
         current_frac = source_frac
-        current_sigma = source_sigma
+        current_audio = (
+            sample_batch["audio_latents"].float().lerp(sample_batch["audio_noise"].float(), source_frac)
+            if joint_audio
+            else None
+        )
+
+        def predict_state(time, sigma):
+            mini_batch = dict(
+                sample_batch,
+                noisy_latents=current,
+                timesteps=base_timesteps.new_tensor([time]),
+                sigmas=latents.new_tensor([sigma]),
+            )
+            if joint_audio:
+                mini_batch["audio_noisy_latents"] = current_audio
+            return predict(mini_batch)
 
         for t in range(source_t, target_t, -1):
             if t <= 0:
                 break
             next_t = max(target_t, t - 1)
-            next_frac = float(next_t) / denom
-            next_sigma = _flow_timestep_to_sigma(noise_schedule, next_t, num_train_timesteps)
-
-            mini_batch = _slice_batch_for_index(prepared_batch, i, device)
-            mini_batch["noisy_latents"] = current
-            mini_batch["timesteps"] = torch.tensor([t], device=device, dtype=base_timesteps.dtype)
-            mini_batch["sigmas"] = torch.tensor([current_sigma], device=device, dtype=dtype)
-            mini_batch.pop("scheduled_sampling_plan", None)
-
-            if getattr(config, "controlnet", False):
-                model_out = model.controlnet_predict(prepared_batch=mini_batch)
-            else:
-                model_out = model.model_predict(prepared_batch=mini_batch)
-
-            model_pred = model_out.get("model_prediction", model_out) if isinstance(model_out, dict) else model_out
+            next_time, next_frac, next_sigma = coordinates(next_t)
+            model_out = predict_state(current_time, current_sigma)
             delta_t = next_frac - current_frac
-            current = current + delta_t * model_pred
+            current = current + delta_t * video_prediction(model_out)
+            if joint_audio:
+                current_audio = current_audio + delta_t * model_out["audio_prediction"]
+            current_time = next_time
             current_frac = next_frac
             current_sigma = next_sigma
 
         # One final prediction at the target state for FC weighting
         if reflex_enabled:
-            final_batch = _slice_batch_for_index(prepared_batch, i, device)
-            final_batch["noisy_latents"] = current
-            final_batch["timesteps"] = torch.tensor([target_t], device=device, dtype=base_timesteps.dtype)
-            final_batch["sigmas"] = torch.tensor([max(current_sigma, target_sigma)], device=device, dtype=dtype)
-            final_batch.pop("scheduled_sampling_plan", None)
-            if getattr(config, "controlnet", False):
-                final_out = model.controlnet_predict(prepared_batch=final_batch)
-            else:
-                final_out = model.model_predict(prepared_batch=final_batch)
-            final_pred = final_out.get("model_prediction", final_out) if isinstance(final_out, dict) else final_out
+            final_pred = video_prediction(predict_state(target_time, max(current_sigma, target_sigma)))
             biased_preds[i : i + 1] = final_pred.to(device=device, dtype=dtype)
 
         new_noisy[i : i + 1] = current.to(device=device, dtype=dtype)
-        new_timesteps[i] = torch.as_tensor(target_t, device=device, dtype=base_timesteps.dtype)
+        new_timesteps[i] = target_time
         if new_sigmas is not None:
-            new_sigmas[i] = torch.as_tensor(target_sigma, device=device, dtype=dtype)
+            new_sigmas[i] = target_sigma
+        if joint_audio:
+            new_audio[i : i + 1] = current_audio
 
     prepared_batch["noisy_latents"] = new_noisy
     prepared_batch["timesteps"] = new_timesteps
     if new_sigmas is not None:
         prepared_batch["sigmas"] = new_sigmas
+    if joint_audio:
+        prepared_batch["audio_noisy_latents"] = new_audio
 
     if reflex_enabled:
         prepared_batch["_reflexflow_clean_pred"] = clean_preds.detach()

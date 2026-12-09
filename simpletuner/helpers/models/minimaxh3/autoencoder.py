@@ -922,7 +922,7 @@ class AutoencoderKLMiniMaxH3(ModelMixin, ConfigMixin, AttentionMixin, Autoencode
 
                 tensor = checkpoint.get_tensor(raw_key)
                 if tensor.dtype == torch.int8:
-                    from simpletuner.helpers.models.z_image.quantized_loading import _decode_comfy_quant
+                    from simpletuner.helpers.models.convrot import _decode_comfy_quant
 
                     scale_key = f"{raw_key}_scale"
                     if scale_key not in checkpoint_keys:
@@ -1025,7 +1025,7 @@ class AutoencoderKLMiniMaxH3(ModelMixin, ConfigMixin, AttentionMixin, Autoencode
 
         hadamard_group_sizes: set[int] = set()
         if quantized_weights:
-            from simpletuner.helpers.models.z_image.quantized_loading import _wrap_convrot_linear
+            from simpletuner.helpers.models.convrot import _wrap_convrot_linear
 
             for weight_key, (weight, scale, hadamard_group_size) in quantized_weights.items():
                 if weight_key not in expected_state_dict:

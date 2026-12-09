@@ -41,6 +41,8 @@
 ]
 ```
 
+在 `simpletuner config [CONFIG_FILE]` 中使用 **Dataset Plan** 添加、编辑或移除数据集。保存数据集方案后，使用 **Review & Save** 将其 `data_backend_config` 引用写入模型配置。数据集方案的相对路径以当前工作目录为基准。
+
 ## 配置选项
 
 ### `id`
@@ -921,7 +923,7 @@ SimpleTuner 处理数据集时会追踪被过滤掉的文件数量及原因。�
 2. 对于 `resolution_type=pixel`，`minimum_image_size` 是最小短边长度
 3. 对于 `resolution_type=area` 或 `pixel_area`，`minimum_image_size` 是最小总面积
 
-详见下方[故障排除](#故障排除-过滤后的数据集)部分。
+详见下方[故障排除](DATALOADER.md#troubleshooting-filtered-datasets)部分。
 
 ### `slider_strength`
 
@@ -945,6 +947,14 @@ SimpleTuner 处理数据集时会追踪被过滤掉的文件数量及原因。�
 - **取值:** `true` | `false`
 - **说明:** 在数据集上启用后，缺失的 VAE 潜变量不会在启动时预计算，而会在训练期间编码并写入该数据集的 VAE 缓存。
 - **注记:** 全局 `--vae_cache_ondemand` 仍会应用于所有数据集。当全局选项为 false 且仅需为选定数据集按需编码 VAE 潜变量时，请使用此数据集选项。
+
+### `disable_validation`
+
+设置 `disable_validation: true` 可阻止验证过程从此数据集抽取样本，同时继续将其用于训练。
+
+### `compress_cache`
+
+将 `compress_cache` 设置为 `true` 可压缩此数据集的磁盘缓存，设置为 `false` 则禁用压缩。省略此键可继承 `--compress_disk_cache`。
 
 ### `vae_cache_disable`
 
@@ -1258,7 +1268,7 @@ s/this/will be found and replaced/
 ]
 ```
 
-## Parquet 字幕策略 / JSON Lines 数据集
+## Parquet 字幕策略 / JSON Lines 数据集 { #parquet-caption-strategy-json-lines-datasets }
 
 > ⚠️ 这是高级功能，大多数用户不需要。
 
@@ -1327,7 +1337,7 @@ s/this/will be found and replaced/
 - 在两次训练之间更新样本字幕会缓存新的嵌入，但不会删除旧的（孤立）单元。
 - 当数据集中不存在图像时，其文件名会被用作字幕，并记录错误。
 
-## 云端数据集与本地缓存
+## 云端数据集与本地缓存 { #local-cache-with-cloud-dataset }
 
 为了最大化利用昂贵的本地 NVMe 存储，你可以将图像文件（png、jpg）存放在 S3 存储桶中，并使用本地存储来缓存文本编码器和 VAE（如适用）的特征图。
 
@@ -1381,7 +1391,9 @@ s/this/will be found and replaced/
 
 **注记:** `image_embeds` 数据集没有用于设置数据路径的选项。它们通过图像后端的 `cache_dir_vae` 配置。
 
-### Hugging Face 数据集支持
+### Hugging Face 数据集支持 { #hugging-face-datasets-support }
+
+如果 Hub 上使用了不同的列名，请为视频数据集设置 `video_column`，或为音频数据集设置 `audio_column`。默认值分别为 `video` 和 `audio`。也可以在 `huggingface` 对象内设置这些键。
 
 SimpleTuner 现在支持直接从 Hugging Face Hub 加载数据集，无需完整下载到本地。该实验性功能适用于：
 
@@ -1449,6 +1461,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - 使用 Hub 上的 Parquet 时，可用 `webshart.revision` 指定数据源提交，用 `webshart.metadata_revision` 指定配套索引提交。两者均使用完整的 40 位 SHA。如果索引已固定数据源提交，可省略数据源版本；如填写则必须一致。
 - 对于以扁平二进制列存储图像的 Hub Parquet 分片，可用 `webshart.repacked_cache_gb` 指定额外的磁盘预算（GiB）。Webshart 会验证小数据页副本并将其保存在分片缓存的 `.repacked` 目录中。默认值为 0（关闭）。需启用源分片缓存，并安装支持此功能的 Webshart 和 PyArrow。缓存未命中时仍可从原 Hub 修订版本读取。
 - 按宽高比分桶顺序预取时，预取器按采样器的顺序读取当前窗口，默认再预取一个窗口，并遵守 `shard_cache_gb` 的磁盘容量限制。每个共享缓存由一个工作进程负责，最多同时执行 `parallel_downloads` 个下载。恢复训练时从已保存的窗口开始，已用完的分片可被缓存淘汰。 恢复训练时，可以用 `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` 单独调整后台并发下载数。 设置 `SIMPLETUNER_WEBSHART_PREFILL_GIB` 可单独限制预取量（需要支持 `sequential_prefill(max_bytes=...)` 的 Webshart）。只要当前窗口能放入磁盘缓存，就仍会预取。设为 `0` 时仅预取当前窗口。
+- 恢复训练时，可以更改 Webshart 的缓存目录、磁盘容量上限、`parallel_downloads` 和 `buffer_size`。如果移动已准备好的数据集缓存，请确保新位置能读取原有的样本索引和几何信息。如果旧检查点的采样器指纹包含缓存设置，请先按原设置恢复一次并保存新检查点，再调整缓存。
 - 若要调整工作节点上各 Webshart 数据集的磁盘容量，请将 `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB` 设置为类似 `{"photos": 96}` 的 JSON 对象。键为数据集 ID，值为以 GiB 为单位的正数上限。此设置在工作节点启动时生效，并保留数据集配置与采样器检查点。
 - DEBUG 日志会记录原生批次的宽高比分桶、物理分片数，以及批次选择、图像读取、记录组装和条件输入准备的耗时。启用按宽高比预取时，前台获取分片租约的时间计入选择耗时，并单独记录。该时间可能包含本地缓存访问。
 - `webshart.metadata_cache_dir` 存放分片目录和采集清单索引。默认位于 `webshart.cache_dir` 下的 `metadata_cache`。
@@ -1462,6 +1475,7 @@ Webshart 数据集通过 `webshart` 包加载 WebDataset 风格的 tar shards。
 - 在数据集顶层的 `filter_func` 中设置一个或两个上限，例如 `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`。Webshart 在准备分桶时从索引读取 `white_fraction` 和 `black_fraction`，取值范围为 0 到 1。只有每个设置了上限的测量值都存在且小于或等于对应上限时，才会保留图像。未测量或无效的值仅在该项设置了上限时导致图像被跳过。省略两个上限可保留未经扫描的图像。
 - Webshart Parquet 的 `filter_func` 也支持 `caption_exclude_substrings` 和 `max_p_watermark`。前者会排除任一描述包含指定短语的行，不区分大小写。后者仅适用于提供数值列 `p_watermark` 的数据源，缺失或无效的分数会被排除。缓存文本时在准备阶段过滤；按分片在线训练时在打开各分片窗口时过滤。 `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - 在 `shard_local` 模式下设置 `webshart.shuffle_seed` 后，各数据并行进程按独立顺序访问分片，并从每个分桶中读取互不重叠的行。分片内行数少于进程数的桶会被跳过。预取在各进程的缓存子目录中遵循同一顺序。
+- `webshart.window_shards` 指定按宽高比分桶时每个窗口包含多少个相邻分片。`shard_local` 的默认值为 4。增大窗口可以填满更多桶，但需要预先读取更多元数据。使用 `rank_shard_local` 或显式设置 `webshart.shuffle_seed` 时，窗口宽度必须为 1。恢复训练时请保持实际宽度一致。
 - 尚无预建索引的 TAR 和 Parquet 图像数据集可在打开每个分片窗口时建立宽高比分桶。使用 `shard_local` 或 `rank_shard_local`，以 `uniform` 或 `round-robin` 混合数据集，并按需编码文本和潜变量（像素空间模型无需潜变量）。未满的桶会保留到下一窗口。自动加权、离线缓存准备和基于数据集的验证需要索引。
 - Parquet 编辑数据集可以从目标图像所在的物理行读取一张 `reference_strict` 条件图像。两项配置须使用相同的数据源、元数据、子目录、清单和固定版本。在目标条目上启用 `delete_problematic_images`，两项均按需编码文本和潜变量。错误扫描等需要完整视图的功能使用索引。
 - 如果分片目录提供物理行数，严格按轮次训练（包括同时设置 `max_train_steps=0` 和 `num_train_epochs`）也可以逐窗口准备数据。物理行数决定学习率调度和进度显示所用的上限。筛选和未满的宽高比分桶可能缩短每一轮。按分片采样会丢弃不完整的批次，所有可用批次耗尽后该轮结束。

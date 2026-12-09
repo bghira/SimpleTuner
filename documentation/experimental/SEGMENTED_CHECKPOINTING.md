@@ -391,7 +391,7 @@ HunyuanVideo is activation-heavy at this training shape. Per-block and interval-
 
 ### Ideogram 4.0
 
-Example: `ideogram/fp8/default/peft-lora`. Resolution: 1024x1024. The fp8 flavour uses Ideogram 4's native weight-only fp8 checkpoint (`base_model_precision=no_change`); `bf16-upcast` sets `ideogram_fp8_base_upcast=true` to dequantize the base weights to bf16 at load. Requesting any other `base_model_precision` (e.g. `int8-sdnq`) also dequantizes first so the quantizer operates on real weights.
+Historical preset: the following measurements used the former Ideogram 4.0 example. To select the same model, set `model_family=ideogram` and `model_flavour=fp8`. Resolution: 1024x1024. The fp8 flavour uses Ideogram 4's native weight-only fp8 checkpoint (`base_model_precision=no_change`); `bf16-upcast` sets `ideogram_fp8_base_upcast=true` to dequantize the base weights to bf16 at load. Requesting any other `base_model_precision` (e.g. `int8-sdnq`) also dequantizes first so the quantizer operates on real weights.
 
 Earlier revisions of this table were measured before Ideogram honored `gradient_checkpointing_interval`, `gradient_checkpointing_segment_stride`, or `gradient_checkpointing_backend` (its custom loader skipped the shared wiring), and before `int8-sdnq` actually quantized the fp8 checkpoint — all checkpointing rows were silently full-layer torch checkpointing over fp8-native weights. The H100 numbers below are post-fix; L40S rows await re-measurement.
 

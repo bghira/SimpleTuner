@@ -255,7 +255,7 @@ async def get_queue_stats(
         if all_workers:
             stats_by_status = {"idle": 0, "busy": 0, "offline": 0, "draining": 0}
             for w in all_workers:
-                status_key = w.status.value if hasattr(w.status, "value") else str(w.status)
+                status_key = w.scheduling_status.value
                 if status_key in stats_by_status:
                     stats_by_status[status_key] += 1
 
@@ -601,6 +601,11 @@ class LocalJobSubmitRequest(BaseModel):
     """Request to submit a local training job."""
 
     config_name: str = Field(..., description="Name of config to load from disk")
+    worker_ids: list[str] = Field(default_factory=list, description="One-run worker selection in machine-rank order")
+    allow_mixed_gpu_models: bool | None = Field(
+        None, description="Override the saved compatibility policy for a one-run selection"
+    )
+    preview_workers: bool = Field(False, description="Validate selected workers without queuing a job")
     no_wait: bool = Field(False, description="Reject immediately if GPUs unavailable")
     any_gpu: bool = Field(False, description="Use any available GPUs instead of configured device IDs")
     for_approval: bool = Field(False, description="Request approval to exceed org GPU quota")
@@ -624,22 +629,22 @@ class LocalJobSubmitResponse(BaseModel):
     reason: Optional[str] = None
 
 
-async def submit_selected_worker_job(name, config, store, user, ids):
+async def submit_selected_worker_job(
+    name, config, store, user, ids, *, allow_mixed_gpu_models=False, saved_config_revision=None
+):
     """Send the same environment and managed dataset snapshot through either submission API."""
-    import json
+    from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
 
-    from ..utils.paths import resolve_config_path
-
-    config = {key.removeprefix("--"): value for key, value in config.items()}
-    dataloader = None
-    if path := config.get("data_backend_config"):
-        resolved = resolve_config_path(path, config_dir=store.config_dir, check_cwd_first=False)
-        if resolved and resolved.resolve().is_relative_to(store.config_dir.resolve()) and resolved.suffix == ".json":
-            dataloader = json.loads(resolved.read_text(encoding="utf-8"))
-            if not isinstance(dataloader, list):
-                raise ValueError("The selected dataset configuration must contain a list of datasets.")
+    config, dataloader = resolve_worker_dataset_snapshot(config, store.config_dir)
     return await submit_worker_job(
-        name, config, user, target_worker_id=ids[0], target_worker_ids=ids if len(ids) > 1 else None, dataloader=dataloader
+        name,
+        config,
+        user,
+        saved_config_revision=saved_config_revision,
+        target_worker_id=ids[0],
+        target_worker_ids=ids if len(ids) > 1 else None,
+        dataloader=dataloader,
+        allow_mixed_gpu_models=allow_mixed_gpu_models,
     )
 
 
@@ -651,6 +656,8 @@ async def submit_worker_job(
     target_worker_id: Optional[str] = None,
     target_worker_ids: Optional[list[str]] = None,
     group_check: bool = False,
+    saved_config_revision: str | None = None,
+    allow_mixed_gpu_models: bool = False,
     dataloader: Optional[list] = None,
 ) -> LocalJobSubmitResponse:
     """Queue a configuration snapshot and let the worker scheduler assign it."""
@@ -667,10 +674,14 @@ async def submit_worker_job(
     job_id = f"wjob-{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc).isoformat()
     metadata = {"config": config, "target": "worker"}
+    if saved_config_revision is not None:
+        metadata["saved_config_revision"] = saved_config_revision
     if group_check:
         metadata["group_check"] = True
     if target_worker_ids:
         metadata["target_worker_ids"] = target_worker_ids
+        if allow_mixed_gpu_models:
+            metadata["allow_mixed_gpu_models"] = True
     if target_worker_id:
         metadata["target_worker_id"] = target_worker_id
     if dataloader is not None:
@@ -714,11 +725,19 @@ async def submit_local_job(
     """
     from pathlib import Path
 
-    from ..services.config_store import ConfigStore
+    from ..services.config_store import ConfigStore, config_revision
     from ..services.training_service import apply_local_accelerate, start_training_job
     from ..services.webui_state import WebUIStateStore
 
     try:
+        if request.worker_ids and request.target not in ("worker", "auto"):
+            return LocalJobSubmitResponse(success=False, error="Worker selection requires target worker or auto.")
+        if request.allow_mixed_gpu_models is not None and not request.worker_ids:
+            return LocalJobSubmitResponse(
+                success=False, error="A one-run GPU compatibility override requires selected workers."
+            )
+        if request.preview_workers and not request.worker_ids:
+            return LocalJobSubmitResponse(success=False, error="Select workers to preview.")
         # Load config from disk
         defaults = WebUIStateStore().load_defaults()
         if not defaults.configs_dir:
@@ -740,6 +759,7 @@ async def submit_local_job(
                 error=f"Config '{request.config_name}' not found",
             )
 
+        saved_revision = config_revision(config)
         if request.target == "kubeflow":
             from ..services.kubeflow_job_service import get_kubeflow_job_service
 
@@ -765,12 +785,36 @@ async def submit_local_job(
                 allocated_worker_id=(job.metadata or {}).get("worker_id"),
             )
 
-        if request.target in ("worker", "auto") and metadata.default_worker_ids:
+        ids = request.worker_ids or metadata.default_worker_ids
+        if request.target in ("worker", "auto") and ids:
             from ..services.worker_groups import launch_inventory, resolve_worker_group
 
-            ids = metadata.default_worker_ids
-            resolve_worker_group(ids, await launch_inventory(user))
-            return await submit_selected_worker_job(request.config_name, config, config_store, user, ids)
+            mixed = (
+                metadata.allow_mixed_gpu_models if request.allow_mixed_gpu_models is None else request.allow_mixed_gpu_models
+            )
+            hosts = resolve_worker_group(ids, await launch_inventory(user), allow_mixed_gpu_models=mixed)
+            if request.preview_workers:
+                available = all(host.status.value == "idle" and not host.current_job_id for host in hosts)
+                return LocalJobSubmitResponse(
+                    success=True,
+                    status="idle" if available else "busy",
+                    reason=", ".join(f"rank {rank}: {host.name} ({host.status.value})" for rank, host in enumerate(hosts)),
+                )
+            if (
+                request.worker_ids
+                and request.no_wait
+                and any(host.current_job_id or host.status.value != "idle" for host in hosts)
+            ):
+                return LocalJobSubmitResponse(success=False, status="rejected", reason="A selected worker is busy.")
+            return await submit_selected_worker_job(
+                request.config_name,
+                config,
+                config_store,
+                user,
+                ids,
+                allow_mixed_gpu_models=mixed,
+                saved_config_revision=saved_revision,
+            )
 
         # Always initialize worker repository to ensure consistent state
         # This fixes an issue where target=local would fail but target=auto would work
@@ -814,7 +858,12 @@ async def submit_local_job(
 
         # Dispatch to worker if requested/available
         if use_worker:
-            return await submit_worker_job(request.config_name, config, user)
+            from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
+
+            config, dataloader = resolve_worker_dataset_snapshot(config, config_store.config_dir)
+            return await submit_worker_job(
+                request.config_name, config, user, dataloader=dataloader, saved_config_revision=saved_revision
+            )
 
         # Get user's org_id for quota checks
         user_org_id = user.org_id if user else None
@@ -826,6 +875,7 @@ async def submit_local_job(
         result = start_training_job(
             config,
             env_name=request.config_name,
+            saved_config_revision=saved_revision,
             no_wait=request.no_wait,
             any_gpu=request.any_gpu,
             for_approval=request.for_approval,

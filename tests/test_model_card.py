@@ -14,7 +14,7 @@ from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
 from simpletuner.helpers.metadata.backends.base import MetadataBackend
 from simpletuner.helpers.metadata.backends.discovery import DiscoveryMetadataBackend
 from simpletuner.helpers.metadata.preparation import DatasetDescription
-from simpletuner.helpers.publishing.huggingface import HubManager
+from simpletuner.helpers.publishing.huggingface import LORA_SAFETENSORS_FILENAME, HubManager
 from simpletuner.helpers.publishing.metadata import *
 from simpletuner.helpers.publishing.metadata import (
     _audio_dataset_overview,
@@ -697,6 +697,66 @@ class TestMetadataFunctions(unittest.TestCase):
 
         self.assertNotIn("base_model", yaml.safe_load(card.split("---", 2)[1]))
         self.assertIn("This model was trained from scratch.", card)
+
+    def test_interval_uploads_reuse_root_paths_with_optional_checkpoint_folders(self):
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch("simpletuner.helpers.publishing.huggingface.save_training_config"),
+            patch("simpletuner.helpers.publishing.huggingface.save_model_card"),
+        ):
+            checkpoints = [Path(tmpdir, f"checkpoint-{step}") for step in (100, 200)]
+            for checkpoint in checkpoints:
+                (checkpoint / "assets").mkdir(parents=True)
+                for name in ("assets/image_0.png", LORA_SAFETENSORS_FILENAME, "README.md", "simpletuner_config.json"):
+                    (checkpoint / name).write_text(checkpoint.name)
+
+            manager = object.__new__(HubManager)
+            manager.config = self.args
+            manager.config.output_dir = tmpdir
+            manager.config.push_to_hub = manager.config.push_checkpoints_to_hub = True
+            manager.config.use_ema = False
+            manager.repo_id = manager._repo_id = "owner/model"
+            manager.hub_token = None
+            manager.model = MagicMock()
+            manager.validation_prompts = manager.validation_shortnames = None
+            manager._commit_message = MagicMock(return_value="Checkpoint")
+
+            for model_type in ("full", "lora"):
+                for root_only in (False, True):
+                    with self.subTest(model_type=model_type, root_only=root_only):
+                        manager.config.model_type = model_type
+                        manager.config.hub_checkpoint_root_only = root_only
+                        for checkpoint in checkpoints:
+                            manager._hub_api = MagicMock()
+                            url = manager._repo_url()
+                            expected_url = url if root_only else manager._repo_url(checkpoint.name)
+                            self.assertEqual(
+                                manager.upload_latest_checkpoint(validation_images=None, checkpoint_path=str(checkpoint)),
+                                (expected_url, str(checkpoint), url),
+                            )
+
+                            # Expand upload_folder as well as upload_file so duplicate assets are visible.
+                            paths = []
+                            for call in manager._hub_api.upload_folder.call_args_list:
+                                folder = Path(call.kwargs["folder_path"])
+                                self.assertTrue(folder == checkpoint or folder.is_relative_to(checkpoint))
+                                paths.extend(
+                                    (Path(call.kwargs["path_in_repo"]) / f.relative_to(folder)).as_posix()
+                                    for f in folder.rglob("*")
+                                    if f.is_file()
+                                )
+                            for call in manager._hub_api.upload_file.call_args_list:
+                                self.assertTrue(Path(call.kwargs["path_or_fileobj"]).is_relative_to(checkpoint))
+                                paths.append(call.kwargs["path_in_repo"])
+                            expected = [
+                                "assets/image_0.png",
+                                LORA_SAFETENSORS_FILENAME,
+                                "README.md",
+                                "simpletuner_config.json",
+                            ]
+                            if not root_only:
+                                expected += [f"{checkpoint.name}/{name}" for name in expected]
+                            self.assertCountEqual(paths, expected)
 
     def test_upload_full_model_uses_empty_repo_path_for_top_level_uploads(self):
         hub_manager = object.__new__(HubManager)

@@ -210,6 +210,8 @@ base_deps = [
     "torchsde>=0.2.6",
     "torchmetrics>=1.1.1",
     "colorama>=0.4.6",
+    "windows-curses; platform_system == 'Windows'",
+    "wcwidth>=0.9.5",
     "numpy>=2.2.0",
     "num2words>=0.5.13",
     "peft>=0.21.3",
@@ -257,6 +259,7 @@ base_deps = [
     "aiosqlite>=0.19.0",
     "aiohttp>=3.9.0",
     "httpx>=0.28.0",
+    "icmplib>=3.0.4,<4",
     "psutil>=5.9.0",
     "webshart>=0.9.10",
 ]

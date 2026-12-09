@@ -33,7 +33,7 @@ Glance は本格的な蒸留パイプラインというより、「スケジュ�
 
 ## Step 2 – Slow LoRA（初期ステップ）を学習
 
-`config/glance-slow.json` を作成し、初期ステップのリストを指定します:
+`config/glance-slow/config.json` を作成し、初期ステップのリストを指定します:
 
 ```json
 {
@@ -52,12 +52,12 @@ Glance は本格的な蒸留パイプラインというより、「スケジュ�
 実行:
 
 ```bash
-simpletuner train --config config/glance-slow.json
+simpletuner train --env glance-slow
 ```
 
 ## Step 3 – Fast LoRA（後半ステップ）を学習
 
-設定を `config/glance-fast.json` にコピーし、出力パスとタイムステップを変更します:
+設定を `config/glance-fast/config.json` にコピーし、出力パスとタイムステップを変更します:
 
 ```json
 {
@@ -76,7 +76,7 @@ simpletuner train --config config/glance-slow.json
 実行:
 
 ```bash
-simpletuner train --config config/glance-fast.json
+simpletuner train --env glance-fast
 ```
 
 注記:

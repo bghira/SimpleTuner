@@ -18,6 +18,10 @@ from .webshart_membership import IndexedMembership, MembershipPages, shard_runs_
 from .webshart_prefill import BatchShardSchedule
 
 
+def default_window_shards(policy, shuffle_seed):
+    return 1 if policy == "rank_shard_local" or shuffle_seed is not None else 4
+
+
 @dataclass(frozen=True)
 class EpochSpec:
     dataset_id: str
@@ -34,10 +38,13 @@ class EpochSpec:
     occurrence_revision: str | None = None
     sampling_order: str = "shuffled"
     shuffle_seed: int | None = None
+    pass_seed_stride: int = 1
 
     def __post_init__(self):
         if self.policy not in {"global", "shard_local", "rank_shard_local"}:
             raise ValueError("Webshart sampling must be global, shard_local or rank_shard_local.")
+        if type(self.pass_seed_stride) is not int or not 1 <= self.pass_seed_stride <= 2**53 - 1:
+            raise ValueError("Native pass seed stride must be a positive, JSON-safe integer.")
         allowed_orders = ("shuffled", "sequential") if self.policy != "global" else ("shuffled",)
         if self.sampling_order not in allowed_orders:
             raise ValueError("Webshart sampling order must be shuffled, or sequential with shard-local sampling.")
@@ -73,6 +80,8 @@ class EpochSpec:
 
     def checkpoint_layout(self):
         layout = {**asdict(self), "topology": list(self.topology)}
+        if self.pass_seed_stride == 1:
+            layout.pop("pass_seed_stride")
         if self.shuffle_seed is None:
             layout.pop("shuffle_seed")
         if self.sampling_order == "shuffled":
@@ -668,6 +677,7 @@ class ShardLocalBatches:
 
         if self.prefill is not None:
             self.batch_plan = BatchShardSchedule()
+            self.incoming_shards = frozenset(self.shard_of(ref) for rows in self.incoming.values() for _, ref in rows)
             self.carried_shards = (
                 ()
                 if self.sparse_payload_reads
@@ -746,6 +756,7 @@ class ShardLocalBatches:
                 self.batch_in_window,
                 self._prefill_shards(result[1]),
                 chain(self.carried_shards, upcoming),
+                carry_over=self.incoming_shards,
             )
         self.position += 1
         self.batch_in_window += 1
@@ -768,7 +779,7 @@ class ShardLocalBatches:
         return self._last_emitted or self._checkpoint()
 
     def _checkpoint(self):
-        return dict(
+        state = dict(
             version=self.version,
             source=self.source,
             view=self.view,
@@ -780,9 +791,16 @@ class ShardLocalBatches:
             incoming=self.incoming,
             pins=self.incoming_pins,
         )
+        if isinstance(self.open_partition, PublishedShardWindows):
+            state["window_shards"] = self.window_shards
+        return state
 
     def load_state_dict(self, state):
         expected = self.state_dict()
+        if "window_shards" in expected:
+            previous = state.get("window_shards", default_window_shards(self.spec.policy, self.spec.shuffle_seed))
+            if previous != self.window_shards:
+                raise ValueError("Webshart resume requires the same shard window width.")
         if any(state.get(k) != expected[k] for k in ("version", "source", "view", "layout")):
             raise ValueError("Webshart resume requires unchanged source, accepted view, sampling policy and layout.")
         pos, slot, batch = (state[k] for k in ("position", "window", "batch_in_window"))

@@ -48,6 +48,31 @@ window.adminWorkerMethods = {
         return classes[status] || 'bg-secondary';
     },
 
+    getWorkerCodeLabel(worker) {
+        if (!worker.connected) {
+            if (worker.code_status === 'outdated') return 'Last reported: needs update';
+            return worker.worker_code ? `Last reported: ${worker.worker_code}` : 'Code not reported';
+        }
+        switch (worker.code_status) {
+            case 'outdated': return 'Needs update';
+            case 'current': return 'Up to date';
+            case 'different': return 'Different build';
+            default: return 'Code status unknown';
+        }
+    },
+
+    getWorkerCodeDetails(worker) {
+        const details = [];
+        if (!worker.connected) {
+            details.push('The worker is disconnected. Its current code cannot be checked.');
+        }
+        details.push(`Worker code: ${worker.worker_code || 'not reported'}. Orchestrator code: ${worker.orchestrator_code || 'unknown'}.`);
+        if (worker.code_status === 'outdated') {
+            details.push('Update the worker install to match the orchestrator version or revision and restart the worker when idle.');
+        }
+        return details.join(' ');
+    },
+
     formatWorkerTimeAgo(timestamp) {
         if (!timestamp) return 'Never';
         const date = new Date(timestamp);
@@ -77,15 +102,15 @@ window.adminWorkerMethods = {
         return days > 0 ? `${days}d ${timePart}` : timePart;
     },
 
-    formatWorkerUptime(worker) {
-        if (!worker || !worker.connected || !Number.isFinite(worker.uptime_seconds)) {
+    formatWorkerUptime(worker, seconds) {
+        if (!worker || !worker.connected || !Number.isFinite(seconds)) {
             return '--';
         }
         let deltaSeconds = 0;
         if (Number.isFinite(this.workerUptimeLoadedAt) && Number.isFinite(this.workerUptimeTick)) {
             deltaSeconds = (this.workerUptimeTick - this.workerUptimeLoadedAt) / 1000;
         }
-        return this.formatDurationClock(worker.uptime_seconds + deltaSeconds);
+        return this.formatDurationClock(seconds + deltaSeconds);
     },
 
     parseWorkerLabels(str) {
@@ -160,18 +185,27 @@ window.adminWorkerMethods = {
     showConfigureWorkerModal(worker) {
         this.workerConfig = {
             worker, address: worker.distributed_address_override || '',
-            ids: [...(worker.gpu_ids || [])], saving: false, error: '',
+            ids: [...(worker.gpu_ids || [])],
+            breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
+            slowdownPolls: worker.gpu_slowdown_polls ?? 1,
+            saving: false, error: '',
         };
         this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
     },
 
     workerConfigChanges() {
-        const {worker, address, ids} = this.workerConfig;
+        const {worker, address, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
         const changes = {};
         if (address.trim() !== (worker.distributed_address_override || '')) {
             changes.distributed_address_override = address.trim() || null;
         }
         if (JSON.stringify(ids) !== JSON.stringify(worker.gpu_ids || [])) changes.gpu_ids = ids.length ? ids : null;
+        if (breakerEnabled !== (worker.gpu_circuit_breaker_enabled ?? true)) {
+            changes.gpu_circuit_breaker_enabled = breakerEnabled;
+        }
+        if (breakerEnabled && slowdownPolls !== (worker.gpu_slowdown_polls ?? 1)) {
+            changes.gpu_slowdown_polls = slowdownPolls;
+        }
         return changes;
     },
 
@@ -202,24 +236,21 @@ window.adminWorkerMethods = {
     },
 
     async drainWorker(worker) {
-        if (!confirm(`Drain worker ${worker.name}? It will finish the current job and stop accepting new ones.`)) {
-            return;
-        }
-
+        const resume = worker.status === 'draining';
+        const action = resume ? 'resume' : 'drain';
+        const question = resume ? `Return ${worker.name} to scheduling?` :
+            `Drain worker ${worker.name}? It will finish its current job and wait until scheduling resumes.`;
+        if (!confirm(question)) return;
         try {
-            const response = await fetch(`/api/admin/workers/${worker.worker_id}/drain`, {
-                method: 'POST',
-            });
-            if (response.ok) {
-                if (window.showToast) window.showToast('Worker draining initiated', 'success');
-                await this.loadWorkers();
-            } else {
+            const response = await fetch(`/api/admin/workers/${worker.worker_id}/${action}`, {method: 'POST'});
+            if (!response.ok) {
                 const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to drain worker', 'error');
+                throw new Error(data.detail || `Unable to ${action} worker`);
             }
+            await this.loadWorkers();
+            window.showToast?.(resume ? 'Worker scheduling resumed' : 'Worker drained', 'success');
         } catch (error) {
-            console.error('Failed to drain worker:', error);
-            if (window.showToast) window.showToast('Failed to drain worker', 'error');
+            window.showToast?.(error.message, 'error');
         }
     },
 
@@ -249,32 +280,78 @@ window.adminWorkerMethods = {
     },
 
     confirmDeleteWorker(worker) {
-        this.deletingWorker = worker;
-        this.deleteWorkerOpen = true;
+        this.workerRemoval = {
+            worker,
+            impact: null,
+            acknowledged: false,
+            text: '',
+            loading: false,
+            saving: false,
+            error: '',
+        };
+        this.$nextTick(() => this.$refs.workerRemovalDialog.showModal());
+        return this.checkWorkerRemoval();
+    },
+
+    async checkWorkerRemoval(message = '') {
+        const removal = this.workerRemoval;
+        removal.loading = true;
+        removal.impact = null;
+        removal.acknowledged = false;
+        removal.text = '';
+        removal.error = message;
+        try {
+            const response = await fetch(`/api/admin/workers/${encodeURIComponent(removal.worker.worker_id)}/removal-impact`, {
+                cache: 'no-store',
+            });
+            if (!response.ok) throw new Error('Could not check worker usage.');
+            removal.impact = await response.json();
+        } catch (error) {
+            removal.error = 'Could not check worker usage. Try again.';
+        } finally {
+            removal.loading = false;
+        }
+    },
+
+    requiresDeleteText() {
+        const impact = this.workerRemoval?.impact;
+        return Boolean(impact && (impact.environments.length || impact.active_jobs.length || impact.assigned_job_id));
+    },
+
+    canDeleteWorker() {
+        const removal = this.workerRemoval;
+        return Boolean(removal?.impact && !removal.loading && !removal.saving &&
+            (this.requiresDeleteText() ? removal.text === 'DELETE' : removal.acknowledged));
     },
 
     async deleteWorker() {
-        if (!this.deletingWorker) return;
-
-        this.saving = true;
+        if (!this.canDeleteWorker()) return;
+        const removal = this.workerRemoval;
+        removal.saving = true;
+        removal.error = '';
         try {
-            const response = await fetch(`/api/admin/workers/${this.deletingWorker.worker_id}`, {
+            const response = await fetch(`/api/admin/workers/${encodeURIComponent(removal.worker.worker_id)}`, {
                 method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    impact: removal.impact,
+                    confirmation: this.requiresDeleteText() ? removal.text : 'acknowledged',
+                }),
             });
             if (response.ok) {
-                if (window.showToast) window.showToast('Worker removed', 'success');
-                this.deleteWorkerOpen = false;
-                this.deletingWorker = null;
+                this.$refs.workerRemovalDialog.close();
+                window.showToast?.('Worker removed', 'success');
                 await this.loadWorkers();
+            } else if (response.status === 409) {
+                await this.checkWorkerRemoval('Worker usage changed. Review it again before removing the worker.');
             } else {
                 const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to remove worker', 'error');
+                removal.error = window.UIHelpers.extractErrorMessage(data, 'Failed to remove worker.');
             }
         } catch (error) {
-            console.error('Failed to remove worker:', error);
-            if (window.showToast) window.showToast('Failed to remove worker', 'error');
+            removal.error = 'Failed to remove worker. Check your connection and try again.';
         } finally {
-            this.saving = false;
+            removal.saving = false;
         }
     },
 
@@ -355,8 +432,7 @@ window.workersPageComponent = function() {
         workerTokenModalOpen: false,
         workerToken: '',
         workerConnectionCommand: '',
-        deleteWorkerOpen: false,
-        deletingWorker: null,
+        workerRemoval: null,
 
         // Auto-refresh
         workerRefreshInterval: null,
@@ -377,5 +453,106 @@ window.workersPageComponent = function() {
 
         // Include all worker methods
         ...window.adminWorkerMethods,
+    };
+};
+
+window.workerNetworkTest = function(kind) {
+    return {
+        schedule: 'parallel',
+        duplex: 'half',
+        progress: '',
+        request: null,
+        candidates: [],
+        selected: [],
+        picker: false,
+        search: '',
+        running: false,
+        error: '',
+        results: null,
+
+        open() {
+            if (!this.running) {
+                this.candidates = [...this.workers];
+                this.selectAll();
+                this.error = '';
+            }
+            this.search = '';
+            this.picker = false;
+            this.$refs.dialog.showModal();
+        },
+
+        selectAll() {
+            this.selected = this.candidates.map(worker => worker.worker_id);
+            this.results = null;
+        },
+
+        get matches() {
+            const query = this.search.trim().toLowerCase();
+            return this.candidates.filter(worker =>
+                [worker.name, worker.worker_id].some(value => value.toLowerCase().includes(query))
+            );
+        },
+
+        get nodes() {
+            return this.candidates.filter(worker => this.selected.includes(worker.worker_id));
+        },
+
+        cell(source, target) {
+            if (source === target) return '—';
+            const value = this.results?.[source]?.[target];
+            if (typeof value === 'number') return value.toLocaleString(undefined, {maximumFractionDigits: 3}) + (kind === 'throughput' ? ' Gbit/s' : ' ms');
+            return value ?? (this.running ? '…' : '—');
+        },
+
+        async measure(ids) {
+            const body = {worker_ids: ids};
+            if (kind === 'throughput') body.duplex = this.duplex;
+            const response = await fetch('/api/admin/workers/' + kind + '-test', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body),
+                signal: this.request.signal,
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Network test failed.');
+            for (const [source, row] of Object.entries(data)) {
+                this.results[source] = {...this.results[source], ...row};
+            }
+        },
+
+        async run() {
+            if (this.running || this.selected.length < 2) return;
+            this.picker = false;
+            this.running = true;
+            this.results = {};
+            this.error = '';
+            this.request = new AbortController();
+            try {
+                const ids = [...this.selected];
+                if (kind === 'throughput' && this.schedule === 'sequential') {
+                    const pairs = ids.length * (ids.length - 1) / 2;
+                    let completed = 0;
+                    for (let i = 0; i < ids.length; i++) {
+                        for (const target of ids.slice(i + 1)) {
+                            this.progress = `Testing pair ${++completed} of ${pairs}…`;
+                            await this.measure([ids[i], target]);
+                            await this.$nextTick();
+                        }
+                    }
+                } else {
+                    this.progress = kind === 'latency' ? 'Pinging peers…' : 'Measuring throughput…';
+                    await this.measure(ids);
+                }
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                this.request = null;
+                this.running = false;
+            }
+        },
+
+        destroy() {
+            this.request?.abort();
+        },
     };
 };

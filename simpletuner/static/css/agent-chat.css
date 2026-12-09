@@ -1,0 +1,227 @@
+#agents-tab-content .agents-chat {
+    max-width: 62rem;
+}
+.agents-chat-heading {
+    flex: 1 1 8rem;
+    min-width: 0;
+}
+.agents-session-title, .agents-session-choice {
+    border: 0;
+    color: var(--text-primary);
+    background: transparent;
+    text-align: start;
+}
+.agents-session-title {
+    max-width: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: .4rem;
+    font-size: .85rem;
+    padding: 0;
+}
+.agents-session-title span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.agents-session-choice {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    padding: .45rem;
+    overflow-wrap: anywhere;
+    border-radius: .25rem;
+}
+.agents-session-choice:hover, .agents-session-choice:focus-visible {
+    background: var(--card-bg-hover);
+}
+.agents-chat-history-frame {
+    position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.agents-chat-history {
+    overflow-y: auto;
+    max-height: 48vh;
+}
+.agents-chat-messages {
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+    padding: .75rem 0;
+}
+.agents-chat-jump.btn {
+    position: absolute;
+    inset-inline-end: 1rem;
+    bottom: clamp(.25rem, calc(var(--chat-history-covered, 0px) + .25rem), calc(100% - 2.75rem));
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0 !important;
+    border-radius: 50% !important;
+    box-shadow: var(--shadow-lg);
+}
+.agents-chat-message {
+    align-self: flex-start;
+    max-width: 94%;
+    min-width: 0;
+    padding: .65rem 1rem;
+    border-inline-start: 3px solid var(--bs-secondary);
+}
+.agents-history-tool {
+    display: grid;
+    place-items: center;
+    min-width: 1.75rem;
+    min-height: 1.75rem;
+    border: 0;
+    border-radius: .25rem;
+    background: transparent;
+    color: var(--text-secondary);
+}
+.agents-history-tool:hover, .agents-history-tool:focus-visible {
+    background: var(--card-bg-hover);
+    color: var(--text-primary);
+}
+.agents-chat-message:has(.agents-history-editor) {
+    width: min(100%, 32rem);
+}
+.agents-chat-user {
+    align-self: flex-end;
+    border-color: var(--bs-primary);
+    color: var(--text-primary);
+    background: var(--card-bg-elevated);
+}
+.agents-chat-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.agents-chat-markdown {
+    white-space: normal;
+    overflow-x: auto;
+}
+.agents-chat-markdown :is(p, ul, ol, pre, blockquote) {
+    margin-block: 0 .5rem;
+}
+.agents-chat-markdown :is(ul, ol) {
+    padding-inline-start: 1.6rem;
+}
+.agents-chat-markdown > :last-child {
+    margin-bottom: 0;
+}
+.agents-progress:has(span:last-child:not(:empty)) {
+    margin-block: .5rem;
+}
+
+.agents-chat-compact-host,
+.agents-chat-compact,
+.agents-chat-compact .notifications-card-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+.agents-chat-compact-host {
+    min-height: 100%;
+    height: 100%;
+}
+.agents-chat-compact .notifications-card-header,
+.agents-chat-compact .notifications-card-body {
+    padding: 0;
+}
+.agents-chat-compact .notifications-card-header {
+    flex: none;
+    margin-bottom: .5rem;
+    border: 0;
+}
+.agents-chat-compact .notifications-card-header h5 {
+    font-size: .9rem;
+}
+.agents-chat-options {
+    flex: none;
+    font-size: .875rem;
+}
+.agents-chat-compact .agents-chat-history-frame {
+    flex: 1;
+    min-height: 3.5rem;
+}
+.agents-chat-compact .agents-chat-history {
+    max-height: none;
+    overscroll-behavior: contain;
+}
+.agents-chat-compact .agents-chat-messages {
+    padding: .5rem 0;
+}
+.agents-chat-compact .agents-chat-message {
+    padding: .35rem .65rem;
+}
+.agents-chat-compact-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: .5rem;
+    margin-top: .5rem;
+}
+.agents-chat-compact-composer .form-label {
+    margin-bottom: .25rem;
+    font-size: .875rem;
+}
+.agents-chat-compact-composer textarea {
+    font-size: max(1rem, 16px);
+    resize: none;
+}
+
+.agent-form-dialog {
+    width: min(34rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+    max-height: calc(100dvh - 2rem);
+    padding: clamp(.85rem, 4vw, 1.5rem);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    background: var(--sidebar-bg);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+}
+.agent-form-dialog::backdrop {
+    background: rgb(0 0 0 / .6);
+}
+.agent-form-dialog input,
+.agent-form-dialog select {
+    font-size: max(1rem, 16px);
+}
+.agent-form-path-list {
+    max-height: 40vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.agent-form-path-list .list-group-item {
+    background: var(--card-bg-elevated);
+    border-color: var(--panel-border);
+}
+.agent-form-path-list .btn {
+    color: var(--text-primary);
+}
+.agent-form-path-list .btn:hover,
+.agent-form-path-list .btn:focus-visible {
+    background: var(--card-bg-hover);
+}
+.agent-form-dialog code {
+    color: var(--text-primary);
+}
+
+.agent-run-log-dialog {
+    width: min(56rem, calc(100% - 2rem));
+}
+
+.agent-log-scroll {
+    max-height: 55dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.agent-log-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

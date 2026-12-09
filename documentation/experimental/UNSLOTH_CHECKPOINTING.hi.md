@@ -4,7 +4,7 @@
 
 `unsloth` backend saved activation tensors को CPU पर offload करता है। `torch` backend उन्हें drop करके backward में recompute करता है। Unsloth आखिरी कुछ GiB बचा सकता है ताकि batch, resolution, या frames बढ़ सकें। यह free speed नहीं है। अगर run `torch` backend से fit हो रहा है, तो आम तौर पर `torch` बेहतर default है।
 
-## Controls
+## Controls { #controls }
 
 ```json
 {
@@ -82,7 +82,7 @@ Frozen `32` layers, width `4096`, `3072` tokens:
 
 Full trainable weights ने picture बदल दी: gradients और optimizer state peak dominate कर रहे थे, इसलिए उस synthetic run में `unsloth` ने `torch` से ज्यादा memory नहीं बचाई। PEFT frozen-weight case के ज्यादा करीब है।
 
-## Practical Rule
+## Practical Rule { #decision-rule }
 
 1. अगर job checkpointing के बिना fit होता है, इसे off रखें।
 2. अगर fit नहीं होता, `gradient_checkpointing_backend: torch-ffn` try करें।

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -15,7 +16,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 from simpletuner.worker_agent import WorkerAgent, WorkerConfig
-from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
+from simpletuner.worker_protocol import GPU_CIRCUIT_BREAKER_ENABLED_ENV, GPU_SLOWDOWN_POLLS_ENV, WORKER_LOG_TAIL_SIZE
 
 
 class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
@@ -105,6 +106,71 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["size_bytes"], 12)
         self.assertEqual(result["files"], ["adapter_model.safetensors", "shards/state.bin"])
         self.assertEqual(result["file_count"], 2)
+
+    async def test_checkpoint_gallery_reads_completed_rank_zero_and_rejects_external_asset(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        rank_zero = root / "node-0"
+        rank_zero.mkdir()
+        output_dir = root / "output"
+        assets = output_dir / "checkpoint-100" / "assets"
+        assets.mkdir(parents=True)
+        for index in range(6):
+            (assets / f"{index}.png").write_bytes(b"image")
+        (root / "external.png").write_bytes(b"private")
+        (assets / "external.png").symlink_to(root / "external.png")
+        (rank_zero / "config.json").write_text(json.dumps({"--output_dir": str(output_dir)}))
+        (root / "config.json").write_text(json.dumps({"--output_dir": str(root / "wrong-output")}))
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "test-token", "lead"))
+        client = AsyncMock()
+        post = client.__aenter__.return_value.post
+        post.return_value = Mock(status_code=200)
+        event = {
+            "job_id": "completed-group",
+            "request_id": "request",
+            "distributed": True,
+            "checkpoint_name": "checkpoint-100",
+        }
+        with (
+            patch.object(agent, "_job_directory", side_effect=lambda job, rank: root / f"node-{rank}"),
+            patch("simpletuner.worker_agent.httpx.AsyncClient", return_value=client),
+        ):
+            await agent._send_checkpoint_gallery({**event, "offset": 4, "limit": 4, "images_only": False})
+            self.assertTrue(post.call_args.args[0].endswith("/job/completed-group/checkpoint-gallery"))
+            page = post.call_args.kwargs["json"]["page"]
+            self.assertEqual([asset["name"] for asset in page["assets"]], ["4.png", "5.png"])
+            self.assertIsNone(page["next_offset"])
+            await agent._send_checkpoint_gallery({**event, "name": "5.png", "offset": 0})
+            self.assertEqual(post.call_args.kwargs["json"]["chunk"]["data"], "aW1hZ2U=")
+            await agent._send_checkpoint_gallery({**event, "name": "external.png", "offset": 0})
+            self.assertIsNone(post.call_args.kwargs["json"]["chunk"])
+
+    def test_checkpoint_listing_validates_full_model_component_weights(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = root / "config.json"
+        config.write_text(json.dumps({"output_dir": str(root)}))
+        for step, weight_file, has_state in (
+            (100, "transformer/diffusion_pytorch_model.safetensors", True),
+            (200, "unet/diffusion_pytorch_model.safetensors", True),
+            (300, "transformer_ema/diffusion_pytorch_model.safetensors", True),
+            (400, "transformer/diffusion_pytorch_model.safetensors", False),
+            (500, "adapter_model.safetensors", True),
+        ):
+            checkpoint = root / f"checkpoint-{step}"
+            weights = checkpoint / weight_file
+            weights.parent.mkdir(parents=True)
+            weights.write_bytes(b"model")
+            if has_state:
+                (checkpoint / "training_state.json").write_text(json.dumps({"global_step": step}))
+
+        result = {item["step"]: item["validation"] for item in WorkerAgent._read_job_checkpoints(config)}
+
+        self.assertEqual(result[100], {"valid": True, "error": None})
+        self.assertEqual(result[200], {"valid": True, "error": None})
+        self.assertFalse(result[300]["valid"])
+        self.assertIn("missing model or adapter weight files", result[300]["error"])
+        self.assertFalse(result[400]["valid"])
+        self.assertIn("training_state.json", result[400]["error"])
+        self.assertEqual(result[500], {"valid": True, "error": None})
 
     def test_worker_config_has_no_kubeflow_runtime_fields(self) -> None:
         """Verify Kubernetes integration does not change Worker configuration."""
@@ -296,6 +362,8 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             "job_id": job_id,
             "provider": "worker",
             "config": {"num_processes": 1},
+            "gpu_circuit_breaker_enabled": False,
+            "gpu_slowdown_polls": 4,
             "upload_endpoint": "/api/cloud/storage",
             "distributed": {"nnodes": 2, "nproc_per_node": 8, "node_rank": 1, "master_addr": "leader", "master_port": 29501},
         }
@@ -320,7 +388,10 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
                 "simpletuner.train",
             ],
         )
-        config = json.loads(Path(popen.call_args.kwargs["env"]["CONFIG_PATH"]).read_text())
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(env[GPU_CIRCUIT_BREAKER_ENABLED_ENV], "0")
+        self.assertEqual(env[GPU_SLOWDOWN_POLLS_ENV], "4")
+        config = json.loads(Path(env["CONFIG_PATH"]).read_text())
         self.assertEqual((config["num_machines"], config["num_processes"]), (2, 16))
 
     async def test_nccl_check_reports_timeout_and_releases_ephemeral_worker(self):
@@ -446,6 +517,35 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(post.await_args.kwargs["json"]["status"], "completed")
             self.assertEqual(post.await_args.kwargs["json"]["log_tail"], output[-WORKER_LOG_TAIL_SIZE:])
 
+    async def test_registration_reports_process_code_without_enabling_verified_updates(self):
+        from simpletuner import __version__
+        from simpletuner.code_version import CodeVersion
+
+        for code, reported_version, reported_revision in (
+            (CodeVersion(__version__, source=False), __version__, None),
+            (CodeVersion(__version__, source=True, revision="a" * 40, source_dirty=False), __version__, "a" * 40),
+            (CodeVersion(__version__, source=True, revision="a" * 40, source_dirty=True), None, None),
+        ):
+            with (
+                self.subTest(code=code),
+                patch("simpletuner.worker_agent.worker_checkout", return_value=(None, None)),
+                patch("simpletuner.worker_agent.get_code_version", return_value=code) as identify,
+                patch("simpletuner.worker_agent.detect_gpu_info", return_value={}),
+                patch("simpletuner.worker_agent.httpx.AsyncClient") as client,
+            ):
+                agent = WorkerAgent(WorkerConfig("https://orchestrator.example", "test-token", "node"))
+                post = client.return_value.__aenter__.return_value.post
+                post.return_value = Mock()
+                post.return_value.json.return_value = {"worker_id": "node"}
+                for _ in range(2):
+                    await agent._register()
+                    report = post.await_args.kwargs["json"]
+                    self.assertEqual(report["package_version"], reported_version)
+                    self.assertEqual(report["code_revision"], reported_revision)
+                    self.assertIsNone(report["revision"])
+                    self.assertFalse(report["update_enabled"])
+                identify.assert_called_once()
+
     async def test_reconnect_preserves_training_log_capture_and_completion(self) -> None:
         agent = WorkerAgent(
             WorkerConfig(
@@ -517,6 +617,43 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             timeout=10,
         )
         self.assertIsNone(agent.current_job)
+
+    async def test_process_monitor_distinguishes_cancellation_from_unexpected_termination(self):
+        for cancelled in (True, False):
+            with self.subTest(cancelled=cancelled):
+                agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker", persistent=True))
+                agent.current_job = {"job_id": "job-1"}
+                started = asyncio.Event()
+                reports = []
+
+                async def report(status, error=None):
+                    reports.append((status, error))
+                    if status == "training":
+                        started.set()
+                    elif status == "cancelled":
+                        # Let the monitor observe the exit while the cancellation acknowledgement is in flight.
+                        await asyncio.wait_for(monitor, timeout=5)
+
+                with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as process:
+                    agent.training_process = process
+                    with patch.object(agent, "_report_job_status", side_effect=report):
+                        monitor = asyncio.create_task(agent._monitor_training(Path(".")))
+                        try:
+                            await asyncio.wait_for(started.wait(), timeout=5)
+                            if cancelled:
+                                await agent._handle_sse_line('data: {"type":"job_cancel","job_id":"job-1"}')
+                            else:
+                                process.terminate()
+                            await asyncio.wait_for(monitor, timeout=5)
+                        finally:
+                            if process.poll() is None:
+                                process.kill()
+
+                expected = (
+                    ("cancelled", None) if cancelled else ("failed", f"Training exited with code {process.returncode}")
+                )
+                self.assertEqual(reports, [("training", None), expected])
+                self.assertIsNone(agent.current_job)
 
     async def test_stop_current_job_awaits_async_subprocess(self) -> None:
         """Verify Kubeflow cancellation awaits the asyncio subprocess API."""

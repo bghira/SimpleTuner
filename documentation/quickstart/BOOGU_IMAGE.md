@@ -152,8 +152,8 @@ simpletuner train env=examples/boogu_image/v0.1-base/default/lycoris-lokr
 Legacy wrapper form:
 
 ```bash
-ENV=examples/boogu_image/v0.1-base/default/peft-lora ./train.sh
-ENV=examples/boogu_image/v0.1-base/default/lycoris-lokr ./train.sh
+ENV=examples/boogu_image/v0.1-base/default/peft-lora bash simpletuner/train.sh
+ENV=examples/boogu_image/v0.1-base/default/lycoris-lokr bash simpletuner/train.sh
 ```
 
 ## FP8 flavours

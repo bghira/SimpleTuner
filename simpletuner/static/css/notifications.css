@@ -284,7 +284,7 @@
     padding-left: 1.5rem;
 }
 
-.event-item {
+.notification-preference-row {
     display: flex;
     align-items: center;
     padding: 0.375rem 0;
@@ -364,4 +364,22 @@
     .channel-type-options {
         flex-direction: column;
     }
+}
+
+#agents-tab-content fieldset,
+#agents-tab-content .notifications-card,
+#agents-tab-content .list-group-item > div {
+    min-width: 0;
+}
+
+#agents-tab-content pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow: auto;
+}
+
+#agents-tab-content .agents-easy-form {
+    max-width: 34rem;
+    min-width: 0;
 }

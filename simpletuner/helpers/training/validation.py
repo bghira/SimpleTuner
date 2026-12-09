@@ -512,9 +512,9 @@ def retrieve_validation_images():
         args, "validation_using_datasets", False
     )
 
-    if (
-        model.requires_validation_edit_captions() or model.requires_validation_i2v_samples()
-    ) and not use_simple_image_path_for_i2v:
+    if model.requires_validation_edit_captions() or (
+        model.requires_validation_i2v_samples() and not use_simple_image_path_for_i2v
+    ):
         return retrieve_validation_edit_images()
 
     # When using simple image path for i2v, we want image datasets, not conditioning datasets.
@@ -4304,10 +4304,10 @@ class Validation:
         validation_image_result,
         validation_input_image,
         separator_width=5,
-        labels=["input", "checkpoint"],
+        labels=("input", "checkpoint"),
     ):
         """
-        Stitch validation input image to the left of the validation output.
+        Stitch reference images to the left of an output image or each video frame.
         Handles different sizes by centering vertically when heights differ.
 
         Args:
@@ -4346,62 +4346,12 @@ class Validation:
                     x_offset += separator_width
 
             validation_input_image = composite_input
-            labels[0] = "inputs" if labels[0] == "input" else labels[0]  # Pluralize
+            if labels and labels[0] == "input":
+                labels = ("inputs", *labels[1:])
 
-        input_width, input_height = validation_input_image.size
-        output_width, output_height = validation_image_result.size
-
-        # Calculate new canvas dimensions
-        new_width = input_width + separator_width + output_width
-        new_height = max(input_height, output_height)
-
-        # Create new image with white background
-        new_image = Image.new("RGB", (new_width, new_height), color="white")
-
-        # Calculate vertical positions for centering if heights differ
-        input_y_offset = (new_height - input_height) // 2 if input_height < new_height else 0
-        output_y_offset = (new_height - output_height) // 2 if output_height < new_height else 0
-
-        # Paste input image on the left
-        new_image.paste(validation_input_image, (0, input_y_offset))
-
-        # Paste output image on the right
-        new_image.paste(validation_image_result, (input_width + separator_width, output_y_offset))
-
-        # Create drawing object for text and separator
-        draw = ImageDraw.Draw(new_image)
-
-        # Use a default font
-        font = get_font_for_labels()
-
-        # Add text labels if provided
-        if labels[0] is not None:
-            draw.text(
-                (10, 10),
-                labels[0],
-                fill=(255, 255, 255),
-                font=font,
-                stroke_width=2,
-                stroke_fill=(0, 0, 0),
-            )
-
-        if labels[1] is not None:
-            draw.text(
-                (input_width + separator_width + 10, 10),
-                labels[1],
-                fill=(255, 255, 255),
-                font=font,
-                stroke_width=2,
-                stroke_fill=(0, 0, 0),
-            )
-
-        # Draw vertical separator line
-        line_color = (200, 200, 200)  # Light gray
-        for i in range(separator_width):
-            x = input_width + i
-            draw.line([(x, 0), (x, new_height)], fill=line_color)
-
-        return new_image
+        if isinstance(validation_image_result, list):
+            validation_input_image = [validation_input_image] * len(validation_image_result)
+        return stitch_images_or_videos(validation_input_image, validation_image_result, separator_width, labels)
 
     def _validation_types(self):
         types = ["checkpoint"]
@@ -5041,7 +4991,7 @@ class Validation:
                     if font is not None:
                         # Add the validation prompt text to the bottom of each image
                         for idx, validation_result in enumerate(display_validation_results):
-                            if not isinstance(self.model, AudioModelFoundation):
+                            if isinstance(validation_result, Image.Image):
                                 display_validation_results[idx] = draw_text_on_image(
                                     validation_result, f"Prompt: {prompt}", font=font
                                 )

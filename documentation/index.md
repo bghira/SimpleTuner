@@ -20,6 +20,10 @@
 
     [:octicons-arrow-right-24: Web UI Tutorial](webui/TUTORIAL.md)
 
+    [:octicons-arrow-right-24: Monitor jobs in the terminal](JOB_QUEUE.md)
+
+    [:octicons-arrow-right-24: Agents](webui/AGENTS_GUIDE.md)
+
 -   :material-chart-line:{ .lg .middle } __Local Metrics__
 
     ---
@@ -109,7 +113,7 @@
 | Type | Models |
 |------|--------|
 | **Image** | [HDiT+](quickstart/HDIT_PLUS.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.md), [MOSS-Image](quickstart/MOSS_IMAGE.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream, and more |
-| **Video** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, LongCat |
+| **Video** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.md), LongCat |
 | **Audio** | ACE-Step |
 
 See [Model Guides](quickstart/index.md) for complete documentation.

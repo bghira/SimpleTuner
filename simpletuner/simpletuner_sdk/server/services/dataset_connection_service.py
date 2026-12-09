@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -11,10 +12,26 @@ from fastapi import status
 from simpletuner.helpers.data_backend.aws import test_s3_connection
 from simpletuner.helpers.data_backend.config.image import ImageBackendConfig
 from simpletuner.helpers.data_backend.csv_url_list import test_csv_manifest
+from simpletuner.helpers.data_backend.hub_credentials import sdk_token
 from simpletuner.helpers.data_backend.huggingface import test_huggingface_dataset
 from simpletuner.helpers.data_backend.webshart import test_webshart_connection
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
+
+
+def resolve_worker_dataset_snapshot(config: dict, config_dir: Path) -> tuple[dict, list[dict] | None]:
+    """Bundle a managed dataloader exactly as for worker launch."""
+    if not isinstance(config, dict):
+        raise ValueError("The selected environment must contain a model configuration object.")
+    config = {key.removeprefix("--"): value for key, value in config.items()}
+    if path := config.get("data_backend_config"):
+        resolved = resolve_config_path(path, config_dir=config_dir, check_cwd_first=False)
+        if resolved and resolved.resolve().is_relative_to(config_dir.resolve()) and resolved.suffix == ".json":
+            dataloader = json.loads(resolved.read_text(encoding="utf-8"))
+            if not isinstance(dataloader, list):
+                raise ValueError("The selected dataset configuration must contain a list of datasets.")
+            return config, dataloader
+    return config, None
 
 
 class DatasetConnectionError(Exception):
@@ -60,24 +77,33 @@ class DatasetConnectionService:
             return candidate
         return None
 
-    def test_connection(self, dataset: Dict[str, Any], configs_dir: Optional[str | Path] = None) -> Dict[str, Any]:
+    def test_connection(
+        self,
+        dataset: Dict[str, Any],
+        configs_dir: Optional[str | Path] = None,
+        *,
+        metadata_only: bool = False,
+        token_names: tuple[str, ...] = (),
+    ) -> Dict[str, Any]:
         dataset_type = (dataset or {}).get("type") or "local"
         dataset_type = str(dataset_type).lower()
 
         if dataset_type == "csv":
-            return self._test_csv(dataset, configs_dir)
+            return self._test_csv(dataset, configs_dir, metadata_only=metadata_only)
         if dataset_type == "huggingface":
-            return self._test_huggingface(dataset)
+            return self._test_huggingface(dataset, metadata_only=metadata_only, token_names=token_names)
         if dataset_type == "aws":
             return self._test_aws(dataset)
         if dataset_type == "webshart":
-            return self._test_webshart(dataset)
+            return self._test_webshart(dataset, token_names=token_names)
 
         raise DatasetConnectionError(
             f"Connection tests are not supported for dataset type '{dataset_type}'.", backend=dataset_type
         )
 
-    def _test_csv(self, dataset: Dict[str, Any], configs_dir: Optional[str | Path]) -> Dict[str, Any]:
+    def _test_csv(
+        self, dataset: Dict[str, Any], configs_dir: Optional[str | Path], *, metadata_only: bool
+    ) -> Dict[str, Any]:
         csv_file = dataset.get("csv_file")
         caption_column = dataset.get("csv_caption_column") or dataset.get("caption_column")
         url_column = dataset.get("csv_url_column") or dataset.get("url_column") or dataset.get("url")
@@ -88,7 +114,8 @@ class DatasetConnectionService:
             raise DatasetConnectionError("CSV file path is required", backend="csv")
 
         try:
-            details = test_csv_manifest(target, caption_column=caption_column, url_column=url_column)
+            limits = {"max_bytes": 65536} if metadata_only else {}
+            details = test_csv_manifest(target, caption_column=caption_column, url_column=url_column, **limits)
         except ValueError as exc:
             raise DatasetConnectionError(str(exc), backend="csv") from exc
 
@@ -109,13 +136,25 @@ class DatasetConnectionService:
             "details": details,
         }
 
-    def _test_huggingface(self, dataset: Dict[str, Any]) -> Dict[str, Any]:
+    def _test_huggingface(
+        self, dataset: Dict[str, Any], *, metadata_only: bool, token_names: tuple[str, ...]
+    ) -> Dict[str, Any]:
         dataset_name = dataset.get("dataset_name")
         dataset_config = dataset.get("dataset_config") or dataset.get("config")
         split = dataset.get("split")
         revision = dataset.get("revision")
         streaming = bool(dataset.get("streaming"))
         auth_token = dataset.get("auth_token") or dataset.get("token")
+
+        token = sdk_token(token_names, auth_token)
+        if metadata_only:
+            details = self._huggingface_metadata(dataset_name, dataset_config, revision, token)
+            return {
+                "status": "ok",
+                "backend": "huggingface",
+                "message": "Hugging Face metadata is reachable",
+                "details": details,
+            }
 
         try:
             details = test_huggingface_dataset(
@@ -124,7 +163,7 @@ class DatasetConnectionService:
                 split=split,
                 revision=revision,
                 streaming=streaming,
-                token=auth_token,
+                token=token,
                 sample_count=1,
             )
         except ImportError as exc:
@@ -144,6 +183,40 @@ class DatasetConnectionService:
             "message": message,
             "details": details,
         }
+
+    @staticmethod
+    def _huggingface_metadata(dataset_name, dataset_config, revision, token) -> dict:
+        """Read declared split metadata without resolving or downloading samples."""
+        from httpx import RequestError
+        from huggingface_hub import HfApi
+        from huggingface_hub.errors import HfHubHTTPError, HFValidationError
+
+        try:
+            hub = HfApi(token=token)
+            info = hub.dataset_info(dataset_name, revision=revision, expand=["cardData", "gated"], timeout=10)
+            if info.gated:
+                hub.auth_check(dataset_name, repo_type="dataset")
+        except (HfHubHTTPError, HFValidationError, RequestError, ValueError) as exc:
+            raise DatasetConnectionError("Could not read Hugging Face dataset metadata.", backend="huggingface") from exc
+
+        entries = info.card_data.get("dataset_info") if info.card_data else None
+        if isinstance(entries, dict):
+            entries = [entries]
+        entries = [entry for entry in (entries or []) if isinstance(entry, dict)]
+        selected = next(
+            (entry for entry in entries if entry.get("config_name") == (dataset_config or "default")),
+            None,
+        )
+        if selected is None and len(entries) == 1 and not entries[0].get("config_name"):
+            selected = entries[0]
+        if selected is None and len(entries) == 1 and dataset_config is None:
+            selected = entries[0]
+        splits = (selected or {}).get("splits")
+        if isinstance(splits, dict):
+            return {"available_splits": list(splits)}
+        if isinstance(splits, list):
+            return {"available_splits": [item["name"] for item in splits if isinstance(item, dict) and item.get("name")]}
+        return {"available_splits": []}
 
     def _test_aws(self, dataset: Dict[str, Any]) -> Dict[str, Any]:
         bucket = dataset.get("aws_bucket_name")
@@ -177,10 +250,10 @@ class DatasetConnectionService:
             "details": details,
         }
 
-    def _test_webshart(self, dataset: Dict[str, Any]) -> Dict[str, Any]:
+    def _test_webshart(self, dataset: Dict[str, Any], *, token_names: tuple[str, ...]) -> Dict[str, Any]:
         try:
             config = ImageBackendConfig.from_dict({"id": "connection-test", **dataset, "type": "webshart"}, {})
-            details = test_webshart_connection(config)
+            details = test_webshart_connection(config, token_names=token_names)
         except ImportError as exc:
             raise DatasetConnectionError(
                 "Install WebShart and its storage dependencies to test this connection.",

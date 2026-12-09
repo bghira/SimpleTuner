@@ -43,7 +43,7 @@ SimpleTuner のクラウド学習システムは、独自のインフラを構�
 | 宛先 | 設定 | 最適用途 |
 |-------------|-------|----------|
 | **HuggingFace Hub** | `HF_TOKEN` を設定、Publishing タブで有効化 | 共有・簡単アクセス |
-| **ローカルダウンロード** | Webhook URL を設定し ngrok などで公開 | プライバシー・ローカル運用 |
+| **ローカルダウンロード** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | プライバシー・ローカル運用 |
 | **S3 ストレージ** | Publishing タブでエンドポイント設定 | チーム共有・アーカイブ |
 
 [Receiving Trained Models](TUTORIAL.md#receiving-trained-models) を参照して段階的に設定してください。
@@ -170,7 +170,7 @@ GET /api/cloud/storage  (list buckets)
 2. SimpleTuner が S3 公開設定を自動構成
 3. 学習済みモデルがローカルにアップロードされる
 
-**注記:** クラウドプロバイダが到達できるよう、ngrok、cloudflared などでローカル SimpleTuner を公開する必要があります。
+**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
 
 ## 新しいプロバイダの追加
 

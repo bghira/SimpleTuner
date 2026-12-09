@@ -1915,15 +1915,18 @@ class TestTrainer(unittest.TestCase):
         trainer.config = SimpleNamespace(
             use_ema=True, ema_device="cpu", ema_cpu_only=True, controlnet=False, ema_decay=0.99, ema_foreach_disable=False
         )
-        for mode, validation, expected in (
-            ("batch-parallel", "comparison", True),
-            ("batch-parallel", "ema_only", True),
-            ("batch-parallel", "none", False),
-            ("single-gpu", "comparison", False),
+        for mode, validation, self_flow, expected in (
+            ("batch-parallel", "comparison", False, True),
+            ("batch-parallel", "ema_only", False, True),
+            ("batch-parallel", "none", False, False),
+            ("single-gpu", "comparison", False, False),
+            ("single-gpu", "none", True, True),
         ):
-            with self.subTest(mode=mode, validation=validation):
+            with self.subTest(mode=mode, validation=validation, self_flow=self_flow):
                 trainer.config.validation_multigpu = mode
                 trainer.config.ema_validation = validation
+                if self_flow:
+                    trainer.model.crepa_regularizer = SimpleNamespace(use_self_flow_features=True)
                 trainer.init_ema_model()
                 self.assertEqual(trainer.ema_model is not None, expected)
                 self.assertIs(trainer.ema_model, trainer.model.ema_model)
@@ -3114,6 +3117,7 @@ class TestTrainer(unittest.TestCase):
                 delete_invalid_checkpoints=True,
             )
             trainer.accelerator = Mock(num_processes=1)
+            trainer._report_run_observation = Mock()
             trainer.accelerator.load_state.side_effect = [RuntimeError("bad safetensors"), None]
             trainer.accelerator.wait_for_everyone = Mock()
             trainer.state = {"global_step": 0, "first_epoch": 1, "current_epoch": 1}
@@ -3136,6 +3140,7 @@ class TestTrainer(unittest.TestCase):
                                 with patch("simpletuner.helpers.training.state_tracker.StateTracker.set_epoch"):
                                     trainer.init_resume_checkpoint(lr_scheduler=lr_scheduler)
 
+            trainer._report_run_observation.assert_called_once_with("loaded", os.path.join(tmpdir, "checkpoint-100"), 100)
             deleted_path = Path(tmpdir, "checkpoint-200")
             self.assertFalse(deleted_path.exists())
             trainer.accelerator.load_state.assert_any_call(os.path.join(tmpdir, "checkpoint-200"))

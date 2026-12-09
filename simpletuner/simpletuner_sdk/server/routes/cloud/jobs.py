@@ -5,26 +5,33 @@ Thin route handlers that delegate to service modules.
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import logging
 import os
 import signal
 import time
 from datetime import datetime, timezone
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import StreamingResponse
-from pydantic import Field
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
 
+from simpletuner.helpers.utils.log_text import new_log_lines
+
+from ...services.callback_presenter import CallbackPresenter
 from ...services.cloud import CloudJobStatus, JobType, UnifiedJob
-from ...services.cloud.auth import get_optional_user
+from ...services.cloud.auth import get_current_user, get_optional_user, require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.commands import CommandContext, SubmitJobCommand
 from ...services.cloud.exceptions import PermissionDeniedError
 from ...services.cloud.external_ids import get_external_job_id
 from ...services.cloud.factory import ProviderFactory
-from ...services.cloud.job_logs import fetch_job_logs
+from ...services.cloud.job_logs import fetch_job_log_streams
 from ...services.cloud.job_logs import get_inline_progress as get_job_inline_progress
+from ...services.cloud.job_logs import render_log_streams
 from ...services.cloud.job_sync import sync_active_job_statuses, sync_replicate_jobs
 from ._shared import (
     JobListResponse,
@@ -115,6 +122,7 @@ async def list_jobs(
     sync_active: bool = Query(False, description="Sync status of active cloud jobs from provider"),
     user: Optional[User] = Depends(get_optional_user),
     user_id: int | None = None,
+    summary: bool = False,
 ) -> JobListResponse:
     """List jobs with optional filtering."""
     store = get_job_store()
@@ -143,6 +151,11 @@ async def list_jobs(
         provider=provider,
     )
 
+    if summary:
+        return JobListResponse(
+            jobs=[{"job_id": job.job_id, "config_name": job.config_name, "status": job.status} for job in jobs],
+            total=len(jobs),
+        )
     job_dicts = await enrich_jobs_with_queue_info(jobs)
     return JobListResponse(jobs=job_dicts, total=len(jobs))
 
@@ -182,6 +195,206 @@ async def get_job(
     return JobResponse(job=enriched[0])
 
 
+class WorkerRetryRequest(BaseModel):
+    require_revision: str | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+retry_submitter = require_permission("job.submit")
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_worker_job(
+    job_id: str,
+    request: Request,
+    body: WorkerRetryRequest | None = None,
+    user: User = Depends(retry_submitter),
+) -> Dict[str, Any]:
+    from ...services.worker_retry import retry_worker_job as replay
+
+    body = body or WorkerRetryRequest()
+    run = request.scope.get("simpletuner_agent_run") or {}
+    return await replay(
+        job_id,
+        user,
+        require_revision=body.require_revision,
+        idempotency_key=body.idempotency_key,
+        agent_run_id=run.get("id"),
+        bound_job_id=run.get("job_id"),
+    )
+
+
+_CANCELLABLE_STATES = ("pending", "uploading", "queued", "running", "starting", "training")
+
+
+def _can_cancel_job(job: UnifiedJob, user: User | None) -> bool:
+    return (
+        user is None
+        or user.has_permission("job.cancel.all")
+        or (job.user_id == user.id and user.has_permission("job.cancel.own"))
+    )
+
+
+@router.get("/jobs/{job_id}/monitor")
+async def monitor_job(job_id: str, user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    """Return operational details scoped to one queue record."""
+    from ...services.callback_events import EventType
+    from ...services.callback_service import get_default_callback_service
+    from ...services.system_metrics_service import worker_system_status
+    from ...services.worker_repository import get_worker_repository
+    from ..training import _manual_targets
+
+    job = await get_job_store().get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    _require_job_view(job, user)
+    fields = ("job_id", "config_name", "provider", "status", "error_message")
+    (detail,) = await enrich_jobs_with_queue_info([{key: getattr(job, key) for key in fields}])
+
+    callback = get_default_callback_service()
+    _, runs = callback.training_runs_since(-1, user)
+    run = next((item for item in runs or [] if item["job_id"] == job_id), {})
+    events = [event for event in callback.stream_since(-1) if event.job_id == job_id]
+    stages = {event.stage.key: event.stage.to_dict() for event in events if event.stage}
+    validation_events = [event for event in events if event.type == EventType.VALIDATION][-5:]
+    validations = [_validation_references(event) for event in validation_events]
+
+    metadata = job.metadata or {}
+    worker_ids = metadata.get("worker_ids") or ([metadata["worker_id"]] if metadata.get("worker_id") else [])
+    workers = await asyncio.gather(*(get_worker_repository().get_worker(worker_id) for worker_id in worker_ids))
+    members = [
+        {
+            "id": worker_id,
+            "rank": rank,
+            "name": worker.name if worker else worker_id,
+            "status": worker.status.value if worker else "offline",
+            **(worker_system_status(worker) if worker and worker.current_job_id == job_id else {}),
+        }
+        for rank, (worker_id, worker) in enumerate(zip(worker_ids, workers, strict=True))
+    ]
+    if job.provider in (None, "local") and job.allocated_gpus and job.status in {"running", "training"}:
+        from simpletuner.helpers.training.gpu_circuit_breaker import get_gpu_circuit_breaker
+
+        gpus = await asyncio.to_thread(get_gpu_circuit_breaker().get_gpu_thermal_status)
+        allocated = {str(index) for index in job.allocated_gpus}
+        members.append({"rank": 0, "name": "Local", "gpus": [gpu for gpu in gpus if str(gpu.get("index")) in allocated]})
+    target = None
+    if job.status in _CANCELLABLE_STATES:
+        target = next((item for item in await _manual_targets(user) if item["job_id"] == job_id), None)
+    return {
+        "job": detail,
+        "progress": run.get("progress"),
+        "stages": list(stages.values()),
+        "members": members,
+        "validations": validations,
+        "can_cancel": job.status in _CANCELLABLE_STATES and _can_cancel_job(job, user),
+        "can_run_manual_action": bool(target and target["available"]),
+    }
+
+
+_VALIDATION_MEDIA = {
+    "image": {
+        "image/png": "png",
+        "image/jpeg": "jpg",
+        "image/webp": "webp",
+        "image/jxl": "jxl",
+    },
+    "video": {"video/mp4": "mp4", "video/webm": "webm"},
+    "audio": {"audio/wav": "wav", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/flac": "flac"},
+}
+_VALIDATION_SOURCES = {
+    "image": ("images", CallbackPresenter._normalise_image_src),
+    "video": ("videos", CallbackPresenter._normalise_video_src),
+    "audio": ("audios", CallbackPresenter._normalise_audio_src),
+}
+
+
+def _validation_source(item, normalize, *, preview=False):
+    source = (item.get("src") or item.get("url")) if isinstance(item, dict) else item
+    if isinstance(source, str):
+        if source.startswith(("https://", "http://", "/api/")):
+            return source
+        if preview:
+            # A short prefix is enough to determine the format. Decode the complete payload on download.
+            item = {**item, "src": source[:64]} if isinstance(item, dict) else source[:64]
+    return normalize(item) or ""
+
+
+def _validation_media_type(source: str, kind: str) -> str:
+    # Inspect only the data URI header. Attachment bodies are decoded on demand.
+    header, separator, _ = source[:64].partition(",")
+    if separator and header.startswith("data:") and header.endswith(";base64"):
+        media_type = header[5:-7]
+        if media_type in _VALIDATION_MEDIA[kind]:
+            return media_type
+    return ""
+
+
+def _validation_references(event) -> dict:
+    """Describe validation output without embedding media bytes."""
+    outputs = []
+    for kind, (attribute, normalize) in _VALIDATION_SOURCES.items():
+        for index, item in enumerate(getattr(event, attribute), 1):
+            source = _validation_source(item, normalize, preview=True)
+            reference = (
+                source if source.startswith(("https://", "http://", "/api/")) else f"Event {event.id}, {kind} {index}"
+            )
+            outputs.append(
+                {
+                    "kind": kind,
+                    "index": index,
+                    "reference": reference,
+                    "downloadable": bool(_validation_media_type(source, kind)),
+                }
+            )
+    return {"id": event.id, "timestamp": event.timestamp.isoformat(), "message": event.message, "outputs": outputs}
+
+
+@router.get("/jobs/{job_id}/validation/{event_id}/{kind}/{output_index}")
+async def download_validation_output(
+    job_id: str, event_id: int, kind: str, output_index: int, user: User = Depends(get_current_user)
+) -> Response:
+    """Return one retained validation attachment visible to the job's viewers."""
+    from ...services.callback_events import EventType
+    from ...services.callback_service import get_default_callback_service
+
+    job = await get_job_store().get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    _require_job_view(job, user)
+
+    def missing():
+        return HTTPException(status_code=404, detail="Validation output is unavailable")
+
+    if event_id < 0 or output_index < 1 or kind not in _VALIDATION_SOURCES:
+        raise missing()
+    event = next(iter(get_default_callback_service().stream_since(event_id - 1)), None)
+    if event is None or event.index != event_id or event.job_id != job_id or event.type != EventType.VALIDATION:
+        raise missing()
+    attribute, normalize = _VALIDATION_SOURCES[kind]
+    items = getattr(event, attribute)
+    if output_index > len(items):
+        raise missing()
+    source = _validation_source(items[output_index - 1], normalize)
+    if not (media_type := _validation_media_type(source, kind)):
+        raise missing()
+
+    try:
+        content = await asyncio.to_thread(base64.b64decode, source.partition(",")[2], validate=True)
+    except binascii.Error as exc:
+        raise missing() from exc
+    extension = _VALIDATION_MEDIA[kind][media_type]
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="validation-{event_id}-{kind}-{output_index}.{extension}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(
     job_id: str,
@@ -204,26 +417,11 @@ async def cancel_job(
     if job is None:
         raise JobNotFoundError(job_id)
 
-    if user:
-        is_own_job = job.user_id == user.id
-        can_cancel_all = user.has_permission("job.cancel.all")
-        can_cancel_own = user.has_permission("job.cancel.own")
+    if not _can_cancel_job(job, user):
+        raise PermissionDeniedError("job.cancel.own" if job.user_id == user.id else "job.cancel.all")
 
-        if is_own_job and not can_cancel_own and not can_cancel_all:
-            raise PermissionDeniedError("job.cancel.own")
-        if not is_own_job and not can_cancel_all:
-            raise PermissionDeniedError("job.cancel.all")
-
-    cancellable_states = [
-        CloudJobStatus.PENDING.value,
-        CloudJobStatus.UPLOADING.value,
-        CloudJobStatus.QUEUED.value,
-        CloudJobStatus.RUNNING.value,
-        "starting",
-        "training",
-    ]
-    if job.status not in cancellable_states:
-        raise JobStateError(job_id, job.status, cancellable_states)
+    if job.status not in _CANCELLABLE_STATES:
+        raise JobStateError(job_id, job.status, list(_CANCELLABLE_STATES))
 
     if job.job_type == JobType.CLOUD and job.provider:
         try:
@@ -280,8 +478,6 @@ async def cancel_job(
                     logger.warning("Could not kill job %s - no process found", job_id)
         except Exception as exc:
             logger.warning("Could not terminate local process %s: %s", job_id, exc)
-
-    from datetime import datetime, timezone
 
     await store.update_job(
         job_id,
@@ -457,7 +653,7 @@ def _require_job_view(job: UnifiedJob, user: User | None) -> None:
 
 
 @router.get("/jobs/{job_id}/logs")
-async def get_job_logs(job_id: str, user: Optional[User] = Depends(get_optional_user)) -> Dict[str, Any]:
+async def get_job_logs(job_id: str, user: User = Depends(get_current_user)) -> Dict[str, Any]:
     """Fetch logs for a job."""
     store = get_job_store()
     job = await store.get_job(job_id)
@@ -466,39 +662,39 @@ async def get_job_logs(job_id: str, user: Optional[User] = Depends(get_optional_
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Job not found: {job_id}")
 
     _require_job_view(job, user)
-    logs = await fetch_job_logs(job)
-    return {"job_id": job_id, "logs": logs}
+    streams = await fetch_job_log_streams(job)
+    return {"job_id": job_id, "status": job.status, "logs": render_log_streams(streams), "streams": streams}
 
 
 @router.get("/jobs/{job_id}/logs/stream")
-async def stream_job_logs(job_id: str) -> StreamingResponse:
-    """Stream logs for a job in real-time (SSE).
-
-    Tails the log file and sends new lines as they appear.
-    Ends when the job reaches a terminal state.
-    """
-    import asyncio
-
-    from ...services.cloud.job_logs import stream_local_logs
-
+async def stream_job_logs(job_id: str, user: User = Depends(get_current_user)) -> StreamingResponse:
+    """Stream provider log snapshots as new lines until the job finishes."""
     store = get_job_store()
     job = await store.get_job(job_id)
 
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Job not found: {job_id}")
+    _require_job_view(job, user)
 
     async def event_generator():
-        terminal_states = {"completed", "failed", "cancelled"}
+        previous = {}
+        updated_job = job
+        while updated_job is not None:
+            streams = await fetch_job_log_streams(updated_job)
+            current = {source: logs.splitlines() for source, logs in streams.items()}
+            for source, lines in current.items():
+                for line in new_log_lines(previous.get(source, []), lines):
+                    label = f"[{source}] " if source and len(current) > 1 else ""
+                    yield f"data: {label}{line}\n\n"
 
-        async for line in stream_local_logs(job):
-            # Send line as SSE event
-            yield f"data: {line}\n\n"
-
-            # Check if job finished
-            updated_job = await store.get_job(job_id)
-            if updated_job and updated_job.status in terminal_states:
+            previous = current
+            if CloudJobStatus.is_terminal(updated_job.status):
                 yield f"event: done\ndata: {updated_job.status}\n\n"
-                break
+                return
+
+            yield ": keep-alive\n\n"
+            await asyncio.sleep(1)
+            updated_job = await store.get_job(job_id)
 
         yield "event: done\ndata: stream_end\n\n"
 
@@ -514,7 +710,7 @@ async def stream_job_logs(job_id: str) -> StreamingResponse:
 
 
 @router.get("/jobs/{job_id}/inline-progress")
-async def get_inline_progress(job_id: str) -> Dict[str, Any]:
+async def get_inline_progress(job_id: str, user: User = Depends(get_current_user)) -> Dict[str, Any]:
     """Get compact inline progress for job list display."""
     store = get_job_store()
     job = await store.get_job(job_id)
@@ -522,6 +718,7 @@ async def get_inline_progress(job_id: str) -> Dict[str, Any]:
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Job not found: {job_id}")
 
+    _require_job_view(job, user)
     progress = await get_job_inline_progress(job)
     return {
         "job_id": progress.job_id,

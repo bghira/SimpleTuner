@@ -369,7 +369,8 @@ class TestWebshartParquetBackend(unittest.TestCase):
             mb.compute_aspect_ratio_bucket_indices()
             spec = mb.epoch_spec(1, 1)
             first, resumed = (
-                Mock(
+                SimpleNamespace(
+                    acquire=Mock(),
                     directory=self.root,
                     parallelism=1,
                     count=3,
@@ -389,7 +390,10 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 with closing(runtime.open_epoch(spec)) as cursor:
                     cursor.load_state_dict(state)
                     _, refs = cursor.next_batch()
-                    self.assertEqual(set(cursor.prefill.leases), {runtime.data_backend.shard_of(ref) for ref in refs})
+                    shards = {runtime.data_backend.shard_of(ref) for ref in refs}
+                    self.assertEqual(set(cursor.prefill.leases), shards)
+                    for shard in shards:
+                        resumed.acquire.assert_any_call(shard)
             self.assertTrue(first.acquire.called)
 
     def test_grouped_shuffle_matches_remote_prefill_and_keeps_the_partial_window_last(self):
@@ -824,6 +828,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
                             self.assertEqual(list(iter(resumed.next_batch, None)), rest)
                         self.assertEqual(len([first, *rest]), 3 if policy == "shard_local" else (4, 2)[rank])
                     self.assertFalse(metadata.membership_path.exists())
+
     def test_aligned_reference_uses_target_window_without_publishing_membership(self):
         from accelerate import Accelerator
 
@@ -914,6 +919,94 @@ class TestWebshartParquetBackend(unittest.TestCase):
                 self.assertEqual(conditioning.image_path(), edit["image_path"])
                 self.assertEqual(conditioning.image.size, edit["decoded_training_image"].size)
             self.assertFalse(runtime.metadata_backend.membership_path.exists())
+
+    def test_configured_window_width_preserves_carry_and_guards_resume(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.data_backend.factory import init_backend_config
+        from simpletuner.helpers.metadata.preparation import TrainingPreparation
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        for index in range(7):
+            pq.write_table(pa.Table.from_pylist([self.rows[0]]), self.source / f"sample-{index}.parquet")
+        self._publish_capture_manifest()
+        args = _CacheArgsNamespace(dict(output_dir=str(self.root), seed=19, max_train_steps=10))
+        accel = _CacheAcceleratorStub(device="cpu")
+        online = TrainingPreparation(online_text=True, ondemand_latents=True, requires_complete_view=False)
+        settings = dict(format="parquet", manifest="capture.json", sampling_policy="shard_local")
+        config = dict(
+            id="width",
+            type="webshart",
+            source=str(self.source),
+            webshart=settings,
+            resolution=64,
+            resolution_type="pixel",
+            caption_strategy="webshart",
+            crop=False,
+        )
+        for published in (False, True):
+            states = {}
+            for width in (None, 1, 4, 32):
+                cfg = {**config, "webshart": {**settings, **({"window_shards": width} if width else {})}}
+                with (
+                    self.subTest(width=width, published=published),
+                    closing(DatasetRuntime.from_config(cfg, args, accel)) as runtime,
+                ):
+                    training_config = init_backend_config(cfg, args, accel)["config"]
+                    self.assertEqual(training_config["webshart"].get("window_shards"), width)
+                    meta = runtime.metadata_backend
+                    self.assertEqual(meta.window_shards, width or 4)
+                    if published:
+                        runtime.prepare_view()
+                    else:
+                        self.assertTrue(runtime.prepare_for_training(online))
+                    spec = meta.epoch_spec(1, 3, occurrence_revision=runtime.occurrence_revision(args))
+                    with closing(runtime.open_epoch(spec)) as cursor:
+                        cursor.next_batch()
+                        state = cursor.state_dict()
+                        expected = cursor.next_batch()
+                    with closing(runtime.open_epoch(spec)) as resumed:
+                        resumed.load_state_dict(state)
+                        self.assertEqual(resumed.next_batch(), expected)
+                        if width == 4:
+                            resumed.load_state_dict(states[None])
+                            self.assertEqual(resumed.next_batch(), expected)
+                        elif width is not None:
+                            with self.assertRaisesRegex(ValueError, "width|unchanged"):
+                                resumed.load_state_dict(states[None])
+                    states[width] = dict(state)
+                    if width is None:
+                        states[width].pop("window_shards", None)  # Pre-option checkpoint.
+
+    def test_rank_shard_cursor_resumes_after_moving_and_resizing_caches(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.metadata.preparation import TrainingPreparation
+        from simpletuner.simpletuner_sdk.server.services.cache_job_service import _CacheAcceleratorStub, _CacheArgsNamespace
+
+        self._publish_capture_manifest()
+        args = _CacheArgsNamespace(dict(output_dir=str(self.root), seed=19, max_train_steps=10))
+        accel = _CacheAcceleratorStub(device="cpu")
+        online = TrainingPreparation(online_text=True, ondemand_latents=True, requires_complete_view=False)
+        settings = dict(format="parquet", manifest="capture.json", sampling_policy="rank_shard_local")
+        config = dict(
+            id="tuning", type="webshart", source=str(self.source), resolution=64, resolution_type="pixel", crop=False
+        )
+        old = dict(config, webshart=settings, cache_dir=str(self.root / "old"), shard_cache_gb=48)
+        new = dict(
+            config, webshart=dict(settings, cache_dir=str(self.root / "new"), shard_cache_gb=104, parallel_downloads=2)
+        )
+        with closing(DatasetRuntime.from_config(old, args, accel)) as first:
+            self.assertTrue(first.prepare_for_training(online))
+            spec = first.metadata_backend.epoch_spec(1, 1, occurrence_revision=first.occurrence_revision(args))
+            with closing(first.open_epoch(spec)) as cursor:
+                cursor.next_batch()
+                saved = cursor.state_dict()
+                expected = cursor.next_batch()
+        with closing(DatasetRuntime.from_config(new, args, accel)) as second:
+            self.assertTrue(second.prepare_for_training(online))
+            spec = second.metadata_backend.epoch_spec(1, 1, occurrence_revision=second.occurrence_revision(args))
+            with closing(second.open_epoch(spec)) as cursor:
+                cursor.load_state_dict(saved)
+                self.assertEqual(cursor.next_batch(), expected)
 
     def test_online_training_opens_one_shard_window_and_resumes_the_consumed_batch(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
@@ -2956,9 +3049,11 @@ class TestWebshartParquetBackend(unittest.TestCase):
         self._assert_prefetched_mixer_resume(round_robin=False)
 
     def test_round_robin_repeats_native_and_local_auxiliaries_and_restores_consumed_phase(self):
-        self._assert_prefetched_mixer_resume(round_robin=True)
+        for stride in (1, 1_000_003):
+            with self.subTest(stride=stride):
+                self._assert_prefetched_mixer_resume(round_robin=True, stride=stride)
 
-    def _assert_prefetched_mixer_resume(self, round_robin):
+    def _assert_prefetched_mixer_resume(self, round_robin, stride=1):
         from accelerate import PartialState
         from torch.utils.data import DataLoader
 
@@ -2992,8 +3087,9 @@ class TestWebshartParquetBackend(unittest.TestCase):
             disable_bucket_pruning=False,
             gradient_accumulation_steps=1,
             max_train_steps=0,
-            seed=9,
+            seed=9 if stride == 1 else (1 << 64) - 1,
             data_backend_sampling="round-robin" if round_robin else "uniform",
+            native_pass_seed_stride=stride,
             print_sampler_statistics=False,
         )
 
@@ -3100,6 +3196,15 @@ class TestWebshartParquetBackend(unittest.TestCase):
             )
             for batch in consumed:
                 original[batch["data_backend_id"]].acknowledge_batch(batch["dataset_continuation"])
+            if round_robin:
+                repeated = [
+                    batch["dataset_continuation"] for batch in consumed if batch["data_backend_id"] == self.backend.id
+                ]
+                self.assertGreater(repeated[-1]["mixing_pass"], 0)
+                for state in repeated:
+                    self.assertEqual(state["layout"]["seed"], (args.seed + state.get("mixing_pass", 0) * stride) % (1 << 64))
+                    self.assertEqual(state["layout"].get("pass_seed_stride", 1), stride)
+                    self.assertEqual("pass_seed_stride" in state["layout"], stride != 1)
             checkpoint = str(self.root / "mixed-train-state.json")
             for dataset in original.values():
                 dataset.save_checkpoint(checkpoint)
@@ -3115,6 +3220,10 @@ class TestWebshartParquetBackend(unittest.TestCase):
             resumed = make_runtimes()
             for dataset in resumed.values():
                 dataset.restore_checkpoint(checkpoint)
+            if round_robin:
+                with patch.object(args, "native_pass_seed_stride", stride + 1):
+                    with self.assertRaisesRegex(ValueError, "unchanged"):
+                        make_runtimes()[self.backend.id].restore_checkpoint(checkpoint)
             replay = fetch(resumed, saved=consumed[-1]["dataset_mixer_state"])
             self.assertEqual([replay.next_response(step) for step in remaining], expected)
 
@@ -3265,20 +3374,33 @@ class TestWebshartParquetBackend(unittest.TestCase):
             self.assertEqual(next(iter(sampler))[0], second)
             self.assertEqual(runtime.config["timestep_sampling_offset"], 0.7)
 
-            # Reproduce a checkpoint written when the configured offset was part of the hash.
-            checkpoint = sampler.state_manager.load_state(name)
-            old_layout = checkpoint["native_epoch"]["layout"]
-            old_revision = runtime.occurrence_revision(args, include_timestep_offset=True)
-            self.assertNotEqual(old_layout["occurrence_revision"], old_revision)
-            old_layout["occurrence_revision"] = old_revision
-            sampler.state_manager.save_state(checkpoint, name)
-            with patch.dict(runtime.config, crop=True), self.assertRaisesRegex(ValueError, "unchanged"):
-                sampler.load_states(name)
-            sampler.load_states(name)
-            sampler.save_state(name)
-            runtime.config["timestep_sampling_offset"] = -0.5
-            sampler.load_states(name)
-            self.assertEqual(next(iter(sampler))[0], second)
+            # Saved by the cache-sensitive writers, respectively without and with the timestep offset.
+            runtime.config["webshart"]["shard_cache_gb"] = 48
+            for old_revision in (
+                "12e3f7c0437a79310a6ee7aa766d407de1760ee3403de9071a213f1380463465",
+                "a11df663d0704d626e5fe8580bb6f78607f4ab40fdfdfee5550200f33a07d7ed",
+            ):
+                with self.subTest(revision=old_revision):
+                    checkpoint = sampler.state_manager.load_state(name)
+                    layout = checkpoint["native_epoch"]["layout"]
+                    self.assertNotEqual(layout["occurrence_revision"], old_revision)
+                    layout["occurrence_revision"] = old_revision
+                    sampler.state_manager.save_state(checkpoint, name)
+                    with patch.dict(runtime.config, crop=True), self.assertRaisesRegex(ValueError, "unchanged"):
+                        sampler.load_states(name)
+                    with (
+                        patch.dict(runtime.config["webshart"], shard_cache_gb=104),
+                        self.assertRaisesRegex(ValueError, "unchanged"),
+                    ):
+                        sampler.load_states(name)
+                    sampler.load_states(name)
+                    sampler.save_state(name)
+                    with (
+                        patch.dict(runtime.config["webshart"], shard_cache_gb=104),
+                        patch.dict(runtime.config, timestep_sampling_offset=-0.5),
+                    ):
+                        sampler.load_states(name)
+                        self.assertEqual(next(iter(sampler))[0], second)
             import random
 
             training_state = sampler.training_cursor.state_dict()

@@ -233,7 +233,7 @@ huggingface-cli login
 从 SimpleTuner 目录，只需运行：
 
 ```bash
-bash train.sh
+bash simpletuner/train.sh
 ```
 
 这将开始将文本嵌入和 VAE 输出缓存到磁盘。

@@ -22,19 +22,33 @@ import os
 import re
 import signal
 import socket
-import stat
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from time import monotonic, sleep, time
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 import httpx
 
+from simpletuner import __version__
+from simpletuner.code_version import get_code_version
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
-from simpletuner.worker_protocol import WORKER_HEARTBEAT_SECONDS, WORKER_LOG_TAIL_SIZE, redact_dataset_config
+from simpletuner.worker_enrollment import WorkerEnrollmentError, worker_token_from_file
+from simpletuner.worker_protocol import (
+    GPU_CIRCUIT_BREAKER_ENABLED_ENV,
+    GPU_SLOWDOWN_POLLS_ENV,
+    WORKER_HEARTBEAT_SECONDS,
+    WORKER_LOG_TAIL_SIZE,
+    redact_dataset_config,
+)
+from simpletuner.worker_throughput import ThroughputEndpoint
+from simpletuner.worker_update import clean_revision, restart_worker, update_worker_checkout, worker_checkout
 
 logger = logging.getLogger(__name__)
+PROCESS_SESSION_ID = uuid4().hex
 
 
 @dataclass
@@ -43,29 +57,29 @@ class WorkerConfig:
     worker_token: str
     name: str
     persistent: bool = False
+    worker_token_file: Path | None = None
 
     @classmethod
     def from_env(cls) -> "WorkerConfig":
-        url = os.environ.get("SIMPLETUNER_ORCHESTRATOR_URL")
-        token = os.environ.get("SIMPLETUNER_WORKER_TOKEN")
-
-        if not url or not token:
-            raise ValueError("SIMPLETUNER_ORCHESTRATOR_URL and SIMPLETUNER_WORKER_TOKEN environment variables are required")
-
-        return cls(
-            orchestrator_url=url.rstrip("/"),
-            worker_token=token,
-            name=os.environ.get("SIMPLETUNER_WORKER_NAME", socket.gethostname()),
-            persistent=os.environ.get("SIMPLETUNER_WORKER_PERSISTENT", "").lower() == "true",
-        )
+        return cls.from_args(argparse.Namespace())
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> "WorkerConfig":
+        url = getattr(args, "orchestrator_url", None) or os.environ.get("SIMPLETUNER_ORCHESTRATOR_URL")
+        token = getattr(args, "worker_token", None)
+        path = getattr(args, "worker_token_file", None)
+        if not token and not path:
+            token = os.environ.get("SIMPLETUNER_WORKER_TOKEN")
+            path = os.environ.get("SIMPLETUNER_WORKER_TOKEN_FILE")
+        if not url or not (token or path) or (token and path):
+            raise ValueError("Set the orchestrator URL and exactly one worker token or worker token file")
         return cls(
-            orchestrator_url=args.orchestrator_url.rstrip("/"),
-            worker_token=args.worker_token,
-            name=args.name or socket.gethostname(),
-            persistent=args.persistent,
+            orchestrator_url=url.rstrip("/"),
+            worker_token=token or "",
+            worker_token_file=Path(path).expanduser() if path else None,
+            name=getattr(args, "name", None) or os.environ.get("SIMPLETUNER_WORKER_NAME") or socket.gethostname(),
+            persistent=getattr(args, "persistent", False)
+            or os.environ.get("SIMPLETUNER_WORKER_PERSISTENT", "").lower() == "true",
         )
 
 
@@ -128,14 +142,32 @@ class WorkerAgent:
 
     def __init__(self, config: WorkerConfig):
         self.config = config
+        self._started_at = monotonic()
+        self.session_id = PROCESS_SESSION_ID
+        configured_checkout = os.environ.get("SIMPLETUNER_WORKER_UPDATE_CHECKOUT")
+        if configured_checkout is not None and not config.persistent:
+            raise ValueError("Source updates require a persistent worker.")
+        self._update_checkout, self.revision = worker_checkout(Path(__file__), configured_checkout)
+        self.code_revision = self.revision
+        self.package_version = __version__
+        if not self.revision:
+            code = get_code_version()
+            if code.source:
+                # The display can compare source code even when unrelated local files preclude a managed update.
+                self.code_revision = code.revision if code.source_dirty is False else None
+                if not self.code_revision:
+                    self.package_version = None
+        self._throughput = ThroughputEndpoint()
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
+        self._stopping_job: dict | None = None
         self.shutdown_requested = False
         self.training_process: Optional[Any] = None
         self._heartbeat_task: Optional[asyncio.Task] = None
         self._log_tail = ""
         self._job_config_path: Path | None = None
         self._response_tasks: set[asyncio.Task] = set()
+        self._dataset_preflight_task: asyncio.Task | None = None
         self._system_metrics = SystemMetricsSampler(output_dir=Path.cwd())
 
     @staticmethod
@@ -178,6 +210,8 @@ class WorkerAgent:
             try:
                 await self._register()
                 await self._run_event_loop()
+            except WorkerEnrollmentError:
+                raise
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 401:
                     logger.error("Invalid worker token, exiting")
@@ -206,9 +240,15 @@ class WorkerAgent:
     async def _register(self):
         """Register with orchestrator"""
         gpu_info = detect_gpu_info()
+        gpu_info["hostname"] = socket.gethostname()
+        gpu_info["worker_replay_protocol"] = 1
         logger.info(f"Detected GPU: {gpu_info}")
 
         async with httpx.AsyncClient() as client:
+            if self.config.worker_token_file:
+                self.config.worker_token = await worker_token_from_file(
+                    self.config.worker_token_file, self.config.orchestrator_url, client
+                )
             response = await client.post(
                 f"{self.config.orchestrator_url}/api/workers/register",
                 headers={"X-Worker-Token": self.config.worker_token},
@@ -216,6 +256,11 @@ class WorkerAgent:
                     "name": self.config.name,
                     "gpu_info": gpu_info,
                     "persistent": self.config.persistent,
+                    "revision": self.revision,
+                    "package_version": self.package_version,
+                    "code_revision": self.code_revision,
+                    "session_id": self.session_id,
+                    "update_enabled": self._update_checkout is not None,
                     "current_job_id": self.current_job["job_id"] if self.current_job else None,
                 },
                 timeout=30,
@@ -246,9 +291,15 @@ class WorkerAgent:
                     headers={"X-Worker-Token": self.config.worker_token},
                     params={
                         "worker_id": self.worker_id,
+                        "session_id": self.session_id,
+                        "worker_uptime_seconds": monotonic() - self._started_at,
                         "manual_controls": "true",
+                        "latency_test": "true",
+                        "throughput_test": "true",
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",
+                        "checkpoint_gallery": "true",
+                        "dataset_preflight": "true",
                     },
                 ) as response:
                     response.raise_for_status()
@@ -259,6 +310,10 @@ class WorkerAgent:
                             break
                         await self._handle_sse_line(line)
         finally:
+            self._throughput.close()
+            if self._dataset_preflight_task and not self._dataset_preflight_task.done():
+                self._dataset_preflight_task.cancel()
+                await asyncio.gather(self._dataset_preflight_task, return_exceptions=True)
             if self._heartbeat_task:
                 self._heartbeat_task.cancel()
                 try:
@@ -289,12 +344,33 @@ class WorkerAgent:
                 await self._report_job_status("failed", error=str(exc))
                 self.current_job = None
                 self.training_process = None
+        elif event_type == "worker_update":
+            await self._update_source(event)
         elif event_type == "job_manual_action":
             self._signal_manual_action(event)
         elif event_type == "job_dataset_config":
             self._start_dataset_config_response(event)
+        elif event_type == "throughput_test":
+            session = event["session"]
+            if event["action"] == "listen":
+                try:
+                    port = await self._throughput.listen(session, event["tickets"], event["full"], event["lifetime"])
+                except OSError:
+                    port = "Listener unavailable"
+                self._start_response(self._send_probe_result("throughput", event["request_id"], result=port))
+            elif event["action"] == "measure":
+                self._start_response(self._measure_throughput(event))
+            elif event["action"] == "close" and session == self._throughput.session:
+                self._throughput.close()
+        elif event_type == "latency_test":
+            self._start_response(self._send_latency_result(event))
+        elif event_type == "dataset_preflight":
+            if self._dataset_preflight_task is None or self._dataset_preflight_task.done():
+                self._dataset_preflight_task = self._start_response(self._run_dataset_preflight(event))
         elif event_type == "job_checkpoints":
             self._start_response(self._send_job_checkpoints(event))
+        elif event_type == "job_checkpoint_gallery":
+            self._start_response(self._send_checkpoint_gallery(event))
         elif event_type == "job_cancel" and self.current_job and self.current_job["job_id"] == event.get("job_id"):
             await self._stop_current_job()
         elif event_type == "shutdown":
@@ -302,6 +378,108 @@ class WorkerAgent:
             self.shutdown_requested = True
         elif event_type == "ping":
             pass  # Keepalive, no action needed
+
+    async def _update_source(self, event: dict) -> None:
+        if event.get("session_id") != self.session_id:
+            return
+        try:
+            if time() >= event["deadline"]:
+                raise ValueError("The source update request expired before reaching the worker.")
+            if self._update_checkout is None or self.revision is None:
+                raise ValueError("Source updates are not enabled for this worker.")
+            if (
+                self.shutdown_requested
+                or self.current_job is not None
+                or (self.training_process is not None and self._is_process_running(self.training_process))
+                or (self._dataset_preflight_task is not None and not self._dataset_preflight_task.done())
+            ):
+                raise ValueError("The worker is not idle.")
+            await asyncio.to_thread(
+                update_worker_checkout, self._update_checkout, event["branch"], event["expected_revision"], self.revision
+            )
+            if self.shutdown_requested:
+                raise ValueError("The worker shut down before it could restart.")
+            restart_worker()
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            if isinstance(exc, OSError):
+                message = "The worker could not update or restart its process."
+            elif isinstance(exc, subprocess.TimeoutExpired):
+                message = "A Git command timed out."
+            else:
+                message = str(exc)
+            logger.error("Worker source update failed: %s", message)
+            try:
+                async with httpx.AsyncClient() as client:
+                    response = await client.post(
+                        f"{self.config.orchestrator_url}/api/workers/update-failed",
+                        headers={"X-Worker-Token": self.config.worker_token},
+                        json={"request_id": event["request_id"], "session_id": self.session_id, "error": message},
+                        timeout=10,
+                    )
+                    response.raise_for_status()
+            except httpx.HTTPError:
+                logger.warning("Could not report the worker source update failure.")
+
+    async def _send_latency_result(self, event: dict) -> None:
+        from simpletuner.worker_latency import ping_peers
+
+        results = await ping_peers(event["targets"])
+        await self._send_probe_result("latency", event["request_id"], results=results)
+
+    async def _measure_throughput(self, event):
+        result = await self._throughput.measure_targets(event["session"], event["targets"], event["full"])
+        await self._send_probe_result("throughput", event["request_id"], result=result)
+
+    async def _run_dataset_preflight(self, event: dict) -> None:
+        from simpletuner.worker_dataset_preflight import PREFLIGHT_WORKER_TIMEOUT, DatasetProbeResult, ProbeError
+
+        dataloader = event.get("dataloader")
+        source = "managed" if dataloader is not None else "worker"
+        env = {**os.environ, "SIMPLETUNER_SKIP_TORCH": "1", **event.get("dataset_token_env", {})}
+        payload = json.dumps(
+            {"config": event["config"], "dataloader": dataloader, "topology": event.get("topology")}
+        ).encode()
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "simpletuner.worker_dataset_preflight",
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            output, _ = await asyncio.wait_for(process.communicate(payload), PREFLIGHT_WORKER_TIMEOUT)
+            if process.returncode:
+                result = DatasetProbeResult(source=source, error=ProbeError.PROBE_FAILED)
+            else:
+                result = DatasetProbeResult.model_validate_json(output)
+        except TimeoutError:
+            result = DatasetProbeResult(source=source, error=ProbeError.TIMED_OUT)
+        except (OSError, ValueError):
+            result = DatasetProbeResult(source=source, error=ProbeError.PROBE_FAILED)
+        finally:
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+        await self._send_probe_result("dataset-preflight", event["request_id"], result=result.model_dump(mode="json"))
+
+    async def _send_probe_result(self, kind, request_id, **payload):
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.config.orchestrator_url}/api/workers/{kind}-result",
+                    headers={"X-Worker-Token": self.config.worker_token},
+                    json={"request_id": request_id, **payload},
+                    timeout=5,
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("Could not deliver %s measurements: %s", kind, exc)
 
     def _start_dataset_config_response(self, event: dict) -> None:
         job, config_path = self.current_job, self._job_config_path
@@ -315,26 +493,18 @@ class WorkerAgent:
             return
         self._start_response(self._send_dataset_config(job, config_path, event["request_id"]))
 
-    def _start_response(self, response) -> None:
+    def _start_response(self, response) -> asyncio.Task:
         task = asyncio.create_task(response)
         self._response_tasks.add(task)
         task.add_done_callback(self._response_tasks.discard)
+        return task
 
     @staticmethod
     def _read_dataset_config(config_path: Path) -> list[dict]:
-        from simpletuner.helpers.configuration.json_file import config_environment, normalize_args
+        from simpletuner.helpers.configuration.json_file import worker_dataloader_path
 
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        prefix = "--data_backend_config="
-        argument = next(
-            (arg.removeprefix(prefix) for arg in reversed(normalize_args(config)) if arg.startswith(prefix)), None
-        )
-        if argument:
-            dataloader_path = Path(argument)
-        else:
-            environment = config_environment()
-            config_dir = Path("config") / environment if environment and environment != "default" else Path("config")
-            dataloader_path = config_dir / "multidatabackend.json"
+        dataloader_path = worker_dataloader_path(config)
         if not dataloader_path.is_file():
             raise FileNotFoundError
         datasets = json.loads(dataloader_path.read_text(encoding="utf-8"))
@@ -385,9 +555,8 @@ class WorkerAgent:
         return directory if node_rank is None else directory / f"node-{node_rank}"
 
     @staticmethod
-    def _read_job_checkpoints(config_path: Path) -> list[dict]:
+    def _checkpoint_output_dir(config_path: Path) -> Path:
         from simpletuner.helpers.configuration.json_file import normalize_args
-        from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
         from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
 
         config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -399,36 +568,20 @@ class WorkerAgent:
         )
         if not output_dir:
             raise ValueError("The training output directory is empty")
-        manager = CheckpointManager(str(Path(output_dir).resolve()))
-        checkpoints = []
-        for checkpoint in manager.list_checkpoints(include_metadata=False):
-            path = Path(checkpoint["path"])
-            try:
-                info = path.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISDIR(info.st_mode):
-                continue
+        return Path(output_dir)
 
-            files = []
-            file_count = size = 0
-            for directory, children, names in os.walk(path):
-                children.sort()
-                for name in sorted(names):
-                    file = Path(directory) / name
-                    try:
-                        entry = file.stat(follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    if stat.S_ISREG(entry.st_mode):
-                        file_count += 1
-                        size += entry.st_size
-                        if len(files) < 25:
-                            files.append(file.relative_to(path).as_posix())
-            checkpoints.append(
-                {**checkpoint, "modified_at": info.st_mtime, "size_bytes": size, "files": files, "file_count": file_count}
-            )
-        return checkpoints
+    @staticmethod
+    def _read_job_checkpoints(config_path: Path, *, names_only: bool = False) -> list[dict]:
+        from simpletuner.simpletuner_sdk.server.services.checkpoints_service import (
+            CHECKPOINT_PREVIEW_BUDGET,
+            CheckpointsService,
+        )
+
+        output_dir = WorkerAgent._checkpoint_output_dir(config_path)
+        if names_only:
+            return CheckpointsService.list_output_checkpoint_names(output_dir)
+        previews = CheckpointsService(preview_byte_budget=CHECKPOINT_PREVIEW_BUDGET)
+        return previews.list_output_checkpoints(output_dir, include_previews=True)
 
     async def _send_job_checkpoints(self, event: dict) -> None:
         job_id = event["job_id"]
@@ -436,7 +589,9 @@ class WorkerAgent:
             return
         directory = self._job_directory(job_id, 0 if event["distributed"] else None)
         try:
-            checkpoints = await asyncio.to_thread(self._read_job_checkpoints, directory / "config.json")
+            checkpoints = await asyncio.to_thread(
+                self._read_job_checkpoints, directory / "config.json", names_only=event.get("names_only", False)
+            )
         except (OSError, ValueError) as exc:
             logger.warning("Could not list checkpoints for job %s: %s", job_id, type(exc).__name__)
             checkpoints = None
@@ -453,6 +608,45 @@ class WorkerAgent:
                     response.raise_for_status()
         except httpx.HTTPError as exc:
             logger.warning("Could not return checkpoints for job %s: %s", job_id, type(exc).__name__)
+
+    async def _send_checkpoint_gallery(self, event: dict) -> None:
+        from simpletuner.simpletuner_sdk.server.services.checkpoints_service import (
+            CHECKPOINTS_SERVICE,
+            CheckpointsServiceError,
+        )
+
+        job_id = event["job_id"]
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
+            return
+        operation = "chunk" if "name" in event else "page"
+
+        def read():
+            directory = self._job_directory(job_id, 0 if event["distributed"] else None)
+            output_dir = self._checkpoint_output_dir(directory / "config.json")
+            checkpoint = event["checkpoint_name"]
+            if operation == "chunk":
+                return CHECKPOINTS_SERVICE.gallery_chunk(output_dir, checkpoint, event["name"], event["offset"])
+            return CHECKPOINTS_SERVICE.gallery_page(
+                output_dir, checkpoint, offset=event["offset"], limit=event["limit"], images_only=event["images_only"]
+            )
+
+        try:
+            result = await asyncio.to_thread(read)
+        except (CheckpointsServiceError, OSError, ValueError) as exc:
+            logger.warning("Could not read checkpoint media for job %s: %s", job_id, type(exc).__name__)
+            result = None
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.config.orchestrator_url}/api/workers/job/{job_id}/checkpoint-gallery",
+                    headers={"X-Worker-Token": self.config.worker_token},
+                    json={"request_id": event["request_id"], operation: result},
+                    timeout=5,
+                )
+                if response.status_code != 404:
+                    response.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("Could not return checkpoint media for job %s: %s", job_id, type(exc).__name__)
 
     def _signal_manual_action(self, event: Dict[str, Any]) -> None:
         action = event.get("action")
@@ -473,6 +667,94 @@ class WorkerAgent:
         pending.write_text(json.dumps(counts))
         pending.replace(path)
 
+    @staticmethod
+    def _claim_replay_output(path: Path, nonce: str, rank: int) -> None:
+        """Let each assigned rank enter a new, server-identified output directory once."""
+        if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            raise ValueError("Invalid worker replay output identity.")
+        marker = path / f".simpletuner-replay-{nonce}"
+        try:
+            path.mkdir(parents=True)
+        except FileExistsError:
+            if path.is_symlink() or not path.is_dir():
+                raise ValueError("The retry output path already exists and is not a regular directory.") from None
+            # The rank that won mkdir publishes the marker immediately. A process
+            # interrupted before doing so leaves an unclaimed directory, which must not be reused.
+            deadline = monotonic() + 1
+            while not marker.is_file() and monotonic() < deadline:
+                sleep(0.025)
+            if marker.is_symlink() or not marker.is_file():
+                raise ValueError("The retry output directory is not owned by this replay.") from None
+        else:
+            marker.touch(exist_ok=False)
+
+        try:
+            marker.with_name(f"{marker.name}-rank-{rank}").touch(exist_ok=False)
+        except FileExistsError:
+            raise ValueError("This rank has already claimed the retry output directory.") from None
+
+    @staticmethod
+    def _prepare_replay_inputs(event, config, job_dir):
+        """Record the effective launch input, then verify it before applying replay-only output changes."""
+        from hashlib import sha256
+
+        from simpletuner.helpers.configuration.json_file import normalize_args, worker_dataloader_path
+        from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
+
+        args = dict(arg.removeprefix("--").partition("=")[::2] for arg in normalize_args(config))
+        output_dir = Path(args.get("output_dir") or field_registry.get_field("output_dir").default_value).resolve()
+        resume = args.get("resume_from_checkpoint")
+        checkpoint = None
+        details = {"checkpoint_kind": "none"}
+        if resume not in (None, "", "None"):
+            # The normal trainer resolves a bare checkpoint name inside output_dir.
+            details["checkpoint_kind"] = "unverifiable"
+            if resume not in {"latest", ".", ".."} and Path(resume).name == resume:
+                candidate = (output_dir / resume).resolve()
+                if candidate.is_dir() and candidate.parent == output_dir:
+                    details.update(
+                        checkpoint_kind="local", checkpoint_path_sha256=sha256(os.fsencode(candidate)).hexdigest()
+                    )
+                    checkpoint = candidate
+
+        data = event.get("dataloader")
+        local_data = None
+        if data is not None:
+            dataset_bytes = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+        else:
+            path = worker_dataloader_path(config)
+            try:
+                local_data = path.read_bytes() if path.is_file() else None
+            except FileNotFoundError:
+                local_data = None
+            dataset_bytes = local_data
+        if dataset_bytes is not None:
+            details["dataset_sha256"] = sha256(dataset_bytes).hexdigest()
+        launch_settings = [sorted(args.items()), str(output_dir), os.environ.get("CUDA_VISIBLE_DEVICES")]
+        details["config_sha256"] = sha256(json.dumps(launch_settings).encode()).hexdigest()
+
+        replay = event.get("replay_input")
+        if replay is not None:
+            if replay != details:
+                raise ValueError("Original worker launch config, dataset config, or checkpoint input changed.")
+            if details["checkpoint_kind"] == "unverifiable" or dataset_bytes is None:
+                raise ValueError("The original worker launch input cannot be verified.")
+            replay_output = output_dir.with_name(f"{output_dir.name}-retry-{event['job_id']}")
+            rank = (event.get("distributed") or {}).get("node_rank", 0)
+            WorkerAgent._claim_replay_output(replay_output, event["replay_output_nonce"], rank)
+            config.pop("--output_dir", None)
+            config["output_dir"] = str(replay_output)
+            config.pop("--delete_invalid_checkpoints", None)
+            config["delete_invalid_checkpoints"] = False
+
+        if local_data is not None:
+            with NamedTemporaryFile(dir=job_dir, prefix="worker-dataloader-", suffix=".json", delete=False) as handle:
+                handle.write(local_data)
+            config.pop("--data_backend_config", None)
+            config["data_backend_config"] = handle.name
+        event["launch_input"] = details
+        return checkpoint if replay is not None else None
+
     async def _start_job(self, event: Dict[str, Any]):
         """Start a training job received from the orchestrator.
 
@@ -482,6 +764,18 @@ class WorkerAgent:
         if self.current_job:
             logger.warning("Already running a job, ignoring new job request")
             return
+
+        expected_revision = event.get("expected_worker_revision")
+        if expected_revision is not None or self._update_checkout is not None:
+            self.current_job = event
+            if expected_revision is not None and self.revision != expected_revision:
+                raise ValueError("The worker is not running the required source revision.")
+            if self._update_checkout is not None:
+                revision = await asyncio.to_thread(clean_revision, self._update_checkout)
+            else:
+                _, revision = await asyncio.to_thread(worker_checkout, Path(__file__), None)
+            if revision != self.revision:
+                raise ValueError("The worker checkout no longer matches the running process revision.")
 
         credentials = event.pop("dataset_token_env", {})
         self.current_job = event
@@ -497,6 +791,9 @@ class WorkerAgent:
         config_path = job_dir / "config.json"
         is_kubeflow_job = event.get("provider") == "kubeflow"
         job_config = copy.deepcopy(event["config"])
+        checkpoint = None
+        if event.get("provider") == "worker" and not event.get("group_check"):
+            checkpoint = await asyncio.to_thread(self._prepare_replay_inputs, event, job_config, job_dir)
         dataloader = event.get("dataloader")
         if event.get("provider") in ("kubeflow", "worker") and dataloader is not None:
             dataloader_path = job_dir / "dataloader.json"
@@ -529,6 +826,9 @@ class WorkerAgent:
 
         # Set up environment
         env = os.environ.copy()
+        env.pop("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT", None)
+        if checkpoint is not None:
+            env["SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"] = str(checkpoint)
         env.update(
             {
                 "SIMPLETUNER_UPLOAD_ENDPOINT": f"{self.config.orchestrator_url}{event['upload_endpoint']}",
@@ -541,6 +841,10 @@ class WorkerAgent:
                 "SIMPLETUNER_CONFIG_BACKEND": "json",
             }
         )
+        if "gpu_circuit_breaker_enabled" in event:
+            env[GPU_CIRCUIT_BREAKER_ENABLED_ENV] = str(int(event["gpu_circuit_breaker_enabled"]))
+        if "gpu_slowdown_polls" in event:
+            env[GPU_SLOWDOWN_POLLS_ENV] = str(event["gpu_slowdown_polls"])
         if gpu_ids:
             mask = env.get("CUDA_VISIBLE_DEVICES")
             visible = mask.split(",") if mask is not None else None
@@ -638,7 +942,7 @@ class WorkerAgent:
                     if self.current_job is job:
                         self._log_tail = (self._log_tail + line)[-WORKER_LOG_TAIL_SIZE:]
             exit_code = await asyncio.to_thread(process.wait)
-        if self.current_job is not job:
+        if self.current_job is not job or self._stopping_job is job:
             return
         logger.info(f"Training finished with exit code: {exit_code}")
 
@@ -650,7 +954,7 @@ class WorkerAgent:
                 error = f"NCCL check exited with code {exit_code} on {self.config.name}. See the worker log for details."
             await self._report_job_status("failed", error=error)
 
-        if self.current_job is not job:
+        if self.current_job is not job or self._stopping_job is job:
             return
 
         # Cleanup
@@ -670,6 +974,7 @@ class WorkerAgent:
 
     async def _stop_current_job(self):
         """Stop the current training job"""
+        self._stopping_job = self.current_job
         process = self.training_process
         if process and self._is_process_running(process):
             logger.info("Stopping current job")
@@ -695,6 +1000,7 @@ class WorkerAgent:
 
         self.current_job = None
         self.training_process = None
+        self._stopping_job = None
 
     async def _report_job_status(self, status: str, error: Optional[str] = None):
         """Report job status to orchestrator"""
@@ -703,10 +1009,24 @@ class WorkerAgent:
 
         job_id = self.current_job["job_id"]
         payload = {"status": status, "error": error}
+        job = self.current_job
+        if status == "starting" and job.get("launch_input"):
+            payload["launch_input"] = job["launch_input"]
+        config_path = self._job_config_path
+        if (
+            status == "starting"
+            and config_path is not None
+            and job.get("provider") in ("worker", "kubeflow")
+            and not job.get("group_check")
+            and (job.get("distributed") or {}).get("node_rank", 0) == 0
+        ):
+            try:
+                payload["dataloader"] = await asyncio.to_thread(self._read_dataset_config, config_path)
+            except (OSError, ValueError):
+                pass
         if status in ("completed", "failed", "cancelled") and self._log_tail:
             payload["log_tail"] = self._log_tail
 
-        job = self.current_job
         group_result = job.get("distributed") and status in {"completed", "failed", "cancelled"}
         while self.current_job is job:
             try:
@@ -785,6 +1105,7 @@ def main():
         "--orchestrator-url",
         help="URL of the orchestrator panel",
     )
+    parser.add_argument("--worker-token-file", help="Private enrollment file or saved worker credential")
     parser.add_argument(
         "--worker-token",
         help="Worker authentication token",
@@ -814,10 +1135,7 @@ def main():
     )
 
     # Get config from args or environment
-    if args.orchestrator_url and args.worker_token:
-        config = WorkerConfig.from_args(args)
-    else:
-        config = WorkerConfig.from_env()
+    config = WorkerConfig.from_args(args)
 
     agent = WorkerAgent(config)
     asyncio.run(agent.run())

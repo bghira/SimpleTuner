@@ -13,6 +13,17 @@ from .base import BaseBackendConfig
 logger = logging.getLogger("ImageBackendConfig")
 
 
+WEBSHART_CACHE_KEYS = (
+    "cache_dir",
+    "metadata_cache_dir",
+    "shard_cache_dir",
+    "shard_cache_gb",
+    "repacked_cache_gb",
+    "parallel_downloads",
+    "buffer_size",
+)
+
+
 def local_instance_data_dir(backend: dict) -> str:
     root = str(backend.get("instance_data_dir") or "").strip()
     return (root.rstrip("/") or "/") if root else ""
@@ -203,6 +214,7 @@ class ImageBackendConfig(BaseBackendConfig):
             if "filter_func" in backend_dict:
                 config.config["filter_func"] = backend_dict["filter_func"]
             validators.validate_webshart_sampling_policy(backend_dict.get("webshart"))
+            validators.validate_webshart_window_shards(backend_dict.get("webshart"))
             validators.validate_webshart_sampling_order(backend_dict.get("webshart"))
             validators.validate_webshart_shuffle_seed(backend_dict.get("webshart"))
             webshart_block = backend_dict.get("webshart") or {}
@@ -618,6 +630,7 @@ class ImageBackendConfig(BaseBackendConfig):
                 "columns",
                 "sampling_policy",
                 "sampling_order",
+                "window_shards",
                 "shuffle_seed",
                 "repacked_cache_gb",
             ):

@@ -41,7 +41,7 @@ apt -y install nvidia-cuda-toolkit
 {
   "model_type": "lora",
   "model_family": "sdxl",
-  "output_dir": "/home/user/output/sdxl-lcm",
+  "output_dir": "output/sdxl-lcm",
   "pretrained_model_name_or_path": "stabilityai/stable-diffusion-xl-base-1.0",
 
   "distillation_method": "lcm",
@@ -175,7 +175,7 @@ apt -y install nvidia-cuda-toolkit
 
 2. **开始训练**：
    ```bash
-   bash train.sh
+   bash simpletuner/train.sh
    ```
 
 3. **监控进度**：

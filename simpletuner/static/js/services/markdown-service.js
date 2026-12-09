@@ -3,6 +3,7 @@
         constructor() {
             const markdownCtor = window.markdownit || window.markdownIt;
             if (typeof markdownCtor === 'function') {
+                this._chatMarkdown = markdownCtor({ html: false, breaks: true }).disable('image');
                 this._markdown = markdownCtor({
                     html: true,
                     linkify: true,
@@ -11,6 +12,16 @@
                 });
             } else {
                 this._markdown = null;
+            }
+        }
+
+        renderChatMessage(element, message) {
+            const formatted = message.role === 'assistant' && Boolean(this._chatMarkdown);
+            element.classList.toggle('agents-chat-markdown', formatted);
+            if (formatted) {
+                element.innerHTML = this._sanitize(this._chatMarkdown.render(message.content));
+            } else {
+                element.textContent = message.content;
             }
         }
 

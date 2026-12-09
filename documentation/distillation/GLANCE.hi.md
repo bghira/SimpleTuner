@@ -33,7 +33,7 @@ Glance एक "single-image LoRA with a split schedule" जैसा है, न
 
 ## स्टेप 2 – Slow LoRA ट्रेन करें (early steps)
 
-early-step सूची के साथ `config/glance-slow.json` बनाएँ:
+early-step सूची के साथ `config/glance-slow/config.json` बनाएँ:
 
 ```json
 {
@@ -52,12 +52,12 @@ early-step सूची के साथ `config/glance-slow.json` बनाए�
 चलाएँ:
 
 ```bash
-simpletuner train --config config/glance-slow.json
+simpletuner train --env glance-slow
 ```
 
 ## स्टेप 3 – Fast LoRA ट्रेन करें (late steps)
 
-कॉन्फ़िग को `config/glance-fast.json` में कॉपी करें, output path और timestep list बदलें:
+कॉन्फ़िग को `config/glance-fast/config.json` में कॉपी करें, output path और timestep list बदलें:
 
 ```json
 {
@@ -76,7 +76,7 @@ simpletuner train --config config/glance-slow.json
 चलाएँ:
 
 ```bash
-simpletuner train --config config/glance-fast.json
+simpletuner train --env glance-fast
 ```
 
 नोट्स:

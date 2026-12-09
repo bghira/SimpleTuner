@@ -179,7 +179,7 @@ window.cloudSubmissionMethods = {
 
     async checkWebhookReachability() {
         // Skip if no webhook configured
-        if (!this.webhookUrl) {
+        if (!this.savedWebhookUrl) {
             this.preSubmitModal.webhookCheck.tested = true;
             this.preSubmitModal.webhookCheck.skipped = true;
             return;
@@ -189,26 +189,9 @@ window.cloudSubmissionMethods = {
         this.preSubmitModal.webhookCheck.error = null;
 
         try {
-            const fullUrl = this.webhookUrl.replace(/\/$/, '') + '/api/cloud/webhook/replicate';
-            const response = await fetch('/api/cloud/webhook/test', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    webhook_url: fullUrl,
-                    provider: this.activeProvider || 'replicate',
-                    method: 'direct',  // Quick internal test
-                }),
-            });
-
-            if (response.ok) {
-                const result = await response.json();
-                this.preSubmitModal.webhookCheck.success = result.success;
-                this.preSubmitModal.webhookCheck.error = result.error || null;
-            } else {
-                const data = await response.json();
-                this.preSubmitModal.webhookCheck.success = false;
-                this.preSubmitModal.webhookCheck.error = data.detail || 'Webhook test failed';
-            }
+            const result = await this.requestWebhookCheck();
+            this.preSubmitModal.webhookCheck.success = result.success;
+            this.preSubmitModal.webhookCheck.error = result.error || null;
         } catch (error) {
             this.preSubmitModal.webhookCheck.success = false;
             this.preSubmitModal.webhookCheck.error = 'Network error: ' + error.message;
@@ -421,7 +404,7 @@ window.cloudSubmissionMethods = {
         const hardwareProfile = this.preSubmitModal.hardwareProfile ||
                                 this.getDefaultReplicateHardwareProfile();
         return {
-            webhook_url: this.webhookUrl || null,
+            webhook_url: this.savedWebhookUrl || null,
             snapshot_name: this.preSubmitModal.snapshotName || null,
             snapshot_message: this.preSubmitModal.snapshotMessage || null,
             tracker_run_name: this.preSubmitModal.trackerRunName || null,

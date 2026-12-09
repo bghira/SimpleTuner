@@ -1,4 +1,4 @@
-"""Dataset blueprint metadata exposed to the Web UI."""
+"""Dataset blueprint metadata for configuration editors."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ class DatasetField(BaseModel):
     max: Optional[float] = None
     step: Optional[float] = None
     advanced: bool = False
+    datasetTypes: Optional[List[str]] = None
 
 
 class BlueprintMetadata(BaseModel):
@@ -743,9 +744,9 @@ _BLUEPRINTS: List[BackendBlueprint] = [
         {
             "id": "huggingface-image",
             "backendType": "huggingface",
-            "datasetTypes": ["image", "video", "caption"],
+            "datasetTypes": ["image", "video", "audio", "caption"],
             "label": "hugging face dataset",
-            "description": "stream images from the hugging face hub",
+            "description": "load media from the Hugging Face Hub",
             "defaults": {
                 "type": "huggingface",
                 "metadata_backend": "huggingface",
@@ -779,6 +780,9 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "defaultValue": "image",
                     "options": [
                         {"value": "image", "label": "image"},
+                        {"value": "video", "label": "video"},
+                        {"value": "audio", "label": "audio"},
+                        {"value": "caption", "label": "caption"},
                     ],
                 },
                 {
@@ -809,6 +813,21 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                     "label": "image column",
                     "type": "text",
                     "defaultValue": "image",
+                    "datasetTypes": ["image"],
+                },
+                {
+                    "id": "video_column",
+                    "label": "video column",
+                    "type": "text",
+                    "defaultValue": "video",
+                    "datasetTypes": ["video"],
+                },
+                {
+                    "id": "audio_column",
+                    "label": "audio column",
+                    "type": "text",
+                    "defaultValue": "audio",
+                    "datasetTypes": ["audio", "video"],
                 },
                 {
                     "id": "caption_column",
@@ -938,6 +957,15 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                         {"value": "shard_local", "label": "Shard-local"},
                         {"value": "rank_shard_local", "label": "Rank-owned shards"},
                     ],
+                },
+                {
+                    "id": "webshart.window_shards",
+                    "label": "shards per sampling window",
+                    "description": "Shard-local sampling groups four shards by default. Rank-owned or explicitly seeded traversal uses one.",
+                    "type": "number",
+                    "min": 1,
+                    "step": 1,
+                    "advanced": True,
                 },
                 {
                     "id": "webshart.sampling_order",
@@ -1423,6 +1451,34 @@ _BLUEPRINTS.extend(
         ),
     ]
 )
+
+
+_MEDIA_DATASET_FIELDS = (
+    DatasetField(
+        id="disable_validation",
+        label="exclude from validation samples",
+        description="keep training with this dataset without sampling inputs from it for validation",
+        type="toggle",
+        defaultValue=False,
+        datasetTypes=["image", "video", "audio", "eval"],
+        advanced=True,
+    ),
+    DatasetField(
+        id="compress_cache",
+        label="compress disk cache",
+        description="override --compress_disk_cache for this dataset; leave unset to inherit the training setting",
+        type="toggle",
+        advanced=True,
+    ),
+)
+
+for _blueprint in _BLUEPRINTS:
+    if not set(_blueprint.datasetTypes).issubset({"text_embeds", "image_embeds"}):
+        _blueprint.fields.extend(
+            field
+            for field in _MEDIA_DATASET_FIELDS
+            if not field.datasetTypes or set(field.datasetTypes).intersection(_blueprint.datasetTypes)
+        )
 
 
 def get_dataset_blueprints() -> List[BackendBlueprint]:

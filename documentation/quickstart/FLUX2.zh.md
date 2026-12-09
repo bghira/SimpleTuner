@@ -4,7 +4,7 @@
 
 > **注意**：默认模型版本为 `klein-9b`，但本指南以 `dev`（完整的 12B transformer 配合 24B Mistral-3 文本编码器）为重点，因为它的资源需求最高。Klein 模型更易于运行 - 请参阅下方的[模型变体](#模型变体)。
 
-## 模型变体
+## 模型变体 { #模型变体 }
 
 FLUX.2 有三个变体：
 
@@ -361,7 +361,7 @@ simpletuner train
 或通过脚本：
 
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 ## 验证提示词

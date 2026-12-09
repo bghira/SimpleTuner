@@ -213,7 +213,7 @@ class MultiAspectSampler(torch.utils.data.Sampler):
                 occurrence_revision=self.dataset_runtime.occurrence_revision(StateTracker.get_args()),
             )
             if self.mixing_pass:
-                spec = replace(spec, seed=(spec.seed + self.mixing_pass) % (1 << 64))
+                spec = replace(spec, seed=(spec.seed + self.mixing_pass * spec.pass_seed_stride) % (1 << 64))
             self.training_cursor = (
                 self.epoch_provider.open_checkpoint_epoch(spec, checkpoint_version)
                 if checkpoint_version is not None
@@ -414,8 +414,10 @@ class MultiAspectSampler(torch.utils.data.Sampler):
             args = StateTracker.get_args()
             revision = self.dataset_runtime.occurrence_revision(args)
             saved = layout.get("occurrence_revision")
-            if saved != revision and saved == self.dataset_runtime.occurrence_revision(args, include_timestep_offset=True):
-                # Older checkpoints hashed the explicit offset along with the dataset configuration.
+            if saved != revision and (
+                saved == self.dataset_runtime.occurrence_revision(args, include_webshart_cache=True)
+                or saved == self.dataset_runtime.occurrence_revision(args, include_timestep_offset=True)
+            ):
                 layout["occurrence_revision"] = revision
 
         if self.epoch_provider is not None:

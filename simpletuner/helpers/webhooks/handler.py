@@ -13,6 +13,7 @@ import requests
 from simpletuner.helpers.logging import get_logger
 from simpletuner.helpers.multiaspect.image import MultiaspectImage
 from simpletuner.helpers.webhooks.config import WebhookConfig
+from simpletuner.helpers.webhooks.events import trainer_milestone
 from simpletuner.helpers.webhooks.worker_telemetry import WorkerTelemetrySender
 
 # Define log levels
@@ -122,9 +123,16 @@ class WebhookHandler:
             self.message_prefix = f"`({project_name})` "
             self.log_level = log_levels["info"]
 
+    def report_worker_rank(self, observation: dict) -> None:
+        self._worker_telemetry.enqueue({"rank_observation": observation})
+
     def close_worker_telemetry(self) -> None:
         if self._worker_telemetry is not None:
             self._worker_telemetry.close()
+
+    def watch_worker_datasets(self, datasets) -> None:
+        if self._worker_telemetry is not None:
+            self._worker_telemetry.watch_datasets(datasets)
 
     def _create_backend(self, config: WebhookConfig, project_name: str) -> dict:
         """Create a webhook backend configuration."""
@@ -758,6 +766,10 @@ class WebhookHandler:
                     )
             except Exception as exc:
                 logging.warning("Could not prepare worker validation output: %s", exc)
+
+        milestone = trainer_milestone(payload) if telemetry is not None else None
+        if milestone:
+            telemetry.enqueue_milestone({"event": milestone, "timestamp": payload["timestamp"]})
 
         # Send to all raw webhook backends that meet the log level.
         for backend in self.backends:

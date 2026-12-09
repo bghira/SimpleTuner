@@ -417,7 +417,7 @@ Discord アラート用の `webhooks.json` 例：
 - 分散通信の失敗により、すべてのノードで学習ジョブが失敗
 - オーケストレータはクラスタ内のすべてのノードからの障害を監視する必要がある
 
-詳細な webhook ペイロード形式とプログラムによるアクセスについては、[レジリエンスインフラストラクチャ](experimental/cloud/RESILIENCE.md#gpu-サーキットブレーカ) を参照してください。
+詳細な webhook ペイロード形式とプログラムによるアクセスについては、[レジリエンスインフラストラクチャ](experimental/cloud/RESILIENCE.ja.md#gpu-circuit-breaker) を参照してください。
 
 ## 分散学習の注意点
 

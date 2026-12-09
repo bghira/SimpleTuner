@@ -10,6 +10,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from simpletuner.simpletuner_sdk.server.services.config_store import config_revision
 from tests.unittest_support import AsyncAPITestCase
 
 
@@ -275,6 +276,51 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
 
         await super().asyncTearDown()
 
+    async def test_selected_workers_override_saved_order_and_preview_without_dispatch(self):
+        from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
+        from simpletuner.simpletuner_sdk.server.routes.queue import LocalJobSubmitRequest, submit_local_job
+
+        hosts = [
+            Worker(
+                id_,
+                id_,
+                WorkerType.PERSISTENT,
+                WorkerStatus.IDLE,
+                "",
+                1,
+                gpu_info={"count": 2, "accelerator": "cuda", "name": "H200", "distributed_address": id_},
+            )
+            for id_ in ["a", "b"]
+        ]
+        config = {"model_family": "flux"}
+        metadata = MagicMock(default_worker_ids=["a"], allow_mixed_gpu_models=False)
+        with (
+            patch("simpletuner.simpletuner_sdk.server.services.webui_state.WebUIStateStore") as defaults,
+            patch("simpletuner.simpletuner_sdk.server.services.config_store.ConfigStore") as stores,
+            patch("simpletuner.simpletuner_sdk.server.services.worker_groups.launch_inventory", return_value=hosts),
+            patch("simpletuner.simpletuner_sdk.server.routes.queue.submit_selected_worker_job") as submit,
+        ):
+            defaults.return_value.load_defaults.return_value.configs_dir = "/configs"
+            stores.return_value.load_config.return_value = config, metadata
+            user = MagicMock()
+            req = LocalJobSubmitRequest(config_name="env", worker_ids=["b", "a"], preview_workers=True)
+            result = await submit_local_job(req, user)
+            self.assertEqual(result.status, "idle")
+            self.assertIn("rank 0: b", result.reason)
+            submit.assert_not_awaited()
+            req.preview_workers = False
+            await submit_local_job(req, user)
+            submit.assert_awaited_once_with(
+                "env",
+                config,
+                stores.return_value,
+                user,
+                ["b", "a"],
+                allow_mixed_gpu_models=False,
+                saved_config_revision=config_revision(config),
+            )
+            self.assertEqual(metadata.default_worker_ids, ["a"])
+
     async def test_submit_local_job_initializes_worker_repo(self) -> None:
         """Test that submit_local_job initializes worker repo for all targets.
 
@@ -404,7 +450,9 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
             result = await submit_local_job(request, user=None)
             submit_remote.assert_not_awaited()
             await submit_local_job(LocalJobSubmitRequest(config_name="test-config", target="worker"), user=None)
-            submit_remote.assert_awaited_once_with("test-config", mock_config, None)
+            submit_remote.assert_awaited_once_with(
+                "test-config", mock_config, None, dataloader=None, saved_config_revision=config_revision(mock_config)
+            )
 
         # Should fall through to local execution
         self.assertTrue(result.success)

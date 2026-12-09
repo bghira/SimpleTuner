@@ -1,0 +1,75 @@
+{% macro agent_log_entries(entries, log) %}
+    <template x-for="(entry, index) in {{ entries }}.slice(0, {{ log }}.visibleEntries)" :key="index">
+        <div class="mb-2">
+            <template x-if="entry.type === 'event'">
+                <div class="border rounded p-2">
+                    <strong class="text-break" x-text="entry.label"></strong>
+                    <div class="agent-log-text" x-show="entry.text" x-text="entry.text"></div>
+                    <details>
+                        <summary>JSON event details</summary>
+                        <pre class="agent-log-text mb-0" x-text="entry.details"></pre>
+                    </details>
+                </div>
+            </template>
+            <template x-if="entry.type === 'text'">
+                <pre class="agent-log-text mb-0" x-text="entry.text"></pre>
+            </template>
+            <template x-if="entry.type === 'notice'">
+                <p class="small text-muted mb-0" x-text="entry.text"></p>
+            </template>
+        </div>
+    </template>
+    <button type="button" class="btn btn-sm btn-outline-secondary" x-show="{{ entries }}.length > {{ log }}.visibleEntries"
+            @click="showMoreLogEntries({{ log }})">Show more entries</button>
+{% endmacro %}
+
+{% macro agent_run_log(log, run, id, modal=false) %}
+    <div{% if not modal %} id="{{ id }}"{% endif %}>
+        <div role="status" aria-live="polite" class="mb-2">
+            <span x-show="{{ log }}.loading">Loading session log…</span>
+            <span x-show="!{{ log }}.loading && !{{ log }}.page?.text"
+                  x-text="emptyLogMessage({{ log }}.page)"></span>
+        </div>
+        <p class="text-danger" role="alert" x-show="{{ log }}.error" x-text="{{ log }}.error"></p>
+        {% if modal %}
+        <div class="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Log display" x-show="{{ log }}.page?.text">
+            <button type="button" class="btn btn-sm btn-outline-primary"
+                    :aria-pressed="{{ log }}.view === 'readable'" @click="{{ log }}.view = 'readable'">Readable events</button>
+            <button type="button" class="btn btn-sm btn-outline-primary"
+                    :aria-pressed="{{ log }}.view === 'raw'" @click="{{ log }}.view = 'raw'">Raw output</button>
+        </div>
+        {% endif %}
+        <div id="{{ id }}-events" class="agent-log-scroll border rounded p-2 mb-2"
+             tabindex="0" role="region" aria-label="Readable session events"
+             x-show="{{ log }}.page?.text && {{ log }}.view === 'readable'">
+            <p class="small text-muted" x-show="{{ log }}.page?.starts_mid_line">
+                This page starts in the middle of a line. The continuation is shown as terminal text.
+            </p>
+            {{ agent_log_entries(log ~ '.entries', log) }}
+        </div>
+        {% if modal %}
+        <pre id="agents-session-log-output" class="agent-log-text agent-log-scroll border rounded p-2 mb-2"
+             tabindex="0" aria-label="Raw terminal output"
+             x-show="{{ log }}.page?.text && {{ log }}.view === 'raw'" x-text="{{ log }}.page?.text ?? ''"></pre>
+        {% else %}
+        <details class="mb-2" x-show="savedRunOutput.length" :open="!{{ log }}.page?.text">
+            <summary>Saved output tail</summary>
+            <div id="{{ id }}-saved" class="agent-log-scroll border rounded p-2"
+                 tabindex="0" role="region" aria-label="Saved agent output">
+                {{ agent_log_entries('savedRunOutput', log) }}
+            </div>
+        </details>
+        {% endif %}
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <button type="button" class="btn btn-sm btn-outline-primary"
+                    @click="loadLogPage({{ run }}, {{ log }}, {{ log }}.pageNumber)" :disabled="{{ log }}.loading">Refresh log</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    @click="loadLogPage({{ run }}, {{ log }}, {{ log }}.pageNumber - 1)"
+                    :disabled="{{ log }}.loading || !{{ log }}.pageNumber">Previous page</button>
+            <span x-show="{{ log }}.page?.text" aria-live="polite" x-text="'Page ' + ({{ log }}.pageNumber + 1)"></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    @click="loadLogPage({{ run }}, {{ log }}, {{ log }}.pageNumber + 1, {{ log }}.page.cursor)"
+                    :disabled="{{ log }}.loading || !{{ log }}.page?.has_more">Next page</button>
+        </div>
+    </div>
+{% endmacro %}

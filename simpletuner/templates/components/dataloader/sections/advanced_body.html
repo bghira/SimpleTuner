@@ -72,6 +72,33 @@
         </div>
     </div>
 
+    <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type) && matchesParamFilter('compress', 'disk', 'cache')">
+        <label class="form-label small" :for="'compress-cache-' + editingDataset.id">
+            Compress Disk Cache
+        </label>
+        <select class="form-select form-select-sm"
+                :id="'compress-cache-' + editingDataset.id"
+                x-effect="$el.value = editingDataset.compress_cache == null ? '' : String(editingDataset.compress_cache)"
+                @change="if ($event.target.value === '') delete editingDataset.compress_cache; else editingDataset.compress_cache = $event.target.value === 'true'; markAsUnsaved()">
+            <option value="">Use training setting</option>
+            <option value="true">Enabled</option>
+            <option value="false">Disabled</option>
+        </select>
+    </div>
+
+    <div class="section-group" x-show="['image','video','audio','eval'].includes(editingDataset.dataset_type) && matchesParamFilter('validation', 'exclude', 'samples', 'disable')">
+        <div class="form-check">
+            <input class="form-check-input"
+                   type="checkbox"
+                   :id="'disable-validation-' + editingDataset.id"
+                   x-model="editingDataset.disable_validation"
+                   @change="markAsUnsaved()">
+            <label class="form-check-label small" :for="'disable-validation-' + editingDataset.id">
+                Exclude from validation samples
+            </label>
+        </div>
+    </div>
+
     <!-- Metadata Refresh -->
     <div class="section-group" x-show="!['text_embeds','image_embeds'].includes(editingDataset.dataset_type) && matchesParamFilter('metadata', 'update', 'interval', 'refresh')">
         <h6 class="modal-section-title">Metadata Refresh</h6>

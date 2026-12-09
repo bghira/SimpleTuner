@@ -43,7 +43,7 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 | 目标 | 设置 | 最佳用途 |
 |-------------|-------|----------|
 | **HuggingFace Hub** | 设置 `HF_TOKEN` 环境变量，并在 Publishing 选项卡启用 | 共享模型、易访问 |
-| **本地下载** | 设置 webhook URL，并用 ngrok 暴露服务器 | 隐私、本地工作流 |
+| **本地下载** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | 隐私、本地工作流 |
 | **S3 存储** | 在 Publishing 选项卡配置端点 | 团队共享、归档 |
 
 详细步骤请参见 [Receiving Trained Models](TUTORIAL.md#receiving-trained-models)。
@@ -170,7 +170,7 @@ GET /api/cloud/storage  (list buckets)
 2. SimpleTuner 自动配置 S3 发布设置
 3. 训练模型回传到本机
 
-**注记：** 需要通过 ngrok、cloudflared 等将本地 SimpleTuner 暴露给云提供商访问。
+在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
 
 ## 添加新提供商
 

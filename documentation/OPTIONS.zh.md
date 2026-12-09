@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 默认 JSON 文件名为 `config.json`，键名与下方 `--arguments` 一致。JSON 中不需要前导 `--`，但也可以保留。
 
-需要可直接运行的示例？请查看 [simpletuner/examples/README.md](/simpletuner/examples/README.md) 中的预置。
+需要可直接运行的示例？请查看 [simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.zh.md) 中的预置。
 
 ### 简易配置脚本（***推荐***）
 
@@ -71,9 +71,19 @@ simpletuner configure config/foo/config.json
 
 选择 `model_flavour: "sft-edit"` 或 `"base-edit"`，即可使用参考图像训练。这两个变体从对应的 SFT 或 Base 检查点开始，通过适配器学习参考图像条件。可从 `simpletuner/examples/moss_image/sft-edit/default/peft-lora` 或 `moss_image/base-edit/default/peft-lora` 开始；两者均采用每批一个目标、512 等效分辨率训练、REPA 和数据集验证。
 
+`ideogram` 的默认变体是 `4.6`（BF16）。如需加载较小的 4.6 检查点，可选择 `4.6-fp8` 或 `4.6-nf4`。三者均支持可选的参考图和 `lora_format=comfyui`。标准 LoRA 训练默认加载冻结的辅助适配器，设置 `disable_assistant_lora=true` 可跳过加载。显式选择 `fp8` 或 `nf4` 仍会加载 4.0。 [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.zh.md).
+
 ### `--hdit_coarse_loops`
 
 设置 `hdit_coarse_loops: 2` 可在每个去噪步骤中用同一组权重运行两次低分辨率阶段。新模型默认运行一次，省略此项时沿用检查点中的设置。多次循环会在瓶颈层的图像词元之间启用排他自注意力。训练时将各中间 RGB 预测的平均流匹配损失加到最终损失上。采样时仅解码最后一次循环的输出。向管线传入 `coarse_loops=1` 可评估第一次循环的结果。
+
+### `--hdit_expert_routing`
+
+对于以完整去噪器为专家的 MoE 检查点，`fixed` 按保存的 sigma 边界选择专家。使用默认流采样器时，每个数据副本用整个本地批次训练一个专家，每张图像在该区间内独立采样 sigma。各副本随训练步轮换概率分层，从而保留偏移后的 logit-normal、CosMap 和低噪声混合分布。显式时间步计划仍按原方式采样。`learned` 使用以文本和时间步为条件的路由器。省略此选项将沿用检查点设置。固定路由会启用 DDP 的未使用参数检测。
+
+### `--hdit_cosmap_probability`
+
+HDiT+ 使用默认的 logit-normal 分布训练时，此选项指定每个样本从 CosMap 分布抽取时间步的概率。设为 `0.01` 表示混入 1%，设为 `0`（默认值）则使用原采样器。两种分布均使用数据集的时间步偏移和配置的流偏移。验证调度器单独配置。
 
 ### `--lora_format`
 
@@ -236,7 +246,7 @@ simpletuner configure config/foo/config.json
 
 - **内容**：在 text embed cache 中保存完整的 raw text encoder 输出。
 - **默认值**：`False`
-- **原因**：默认值允许按模型定制的紧凑 cache 布局。例如，Ideogram 4 会在写入 cache 文件前，通过 transformer 中冻结的 `llm_cond_norm` 和 `llm_cond_proj` 层投影 13 层 Qwen hidden-state 堆栈；这些层在 LoRA 和 full transformer 训练中都会保持冻结。
+- **原因**：默认值允许按模型定制的紧凑 cache 布局。例如，Ideogram 4.0 会在写入 cache 文件前，通过 transformer 中冻结的 `llm_cond_norm` 和 `llm_cond_proj` 层投影 13 层 Qwen hidden-state 堆栈；这些层在 LoRA 和 full transformer 训练中都会保持冻结。
 - **何时使用**：用于调试缓存兼容性、确实需要 raw 未投影的 text encoder features，或在改造类似 Ideogram 的架构进行从零训练且 text projection 不是固定预训练组件时启用。
 
 ### `--text_cache_ondemand`
@@ -426,7 +436,7 @@ simpletuner configure config/foo/config.json
   - `torch-ffn`：在有清晰 FFN 边界的模型上，只 checkpoint feed-forward 部分。
   - `unsloth`：checkpoint 整个受支持 block，并把保存的 tensor 卸载到 CPU。
   - `unsloth-ffn`：只 checkpoint feed-forward 部分，并把保存的 tensor 卸载到 CPU。
-- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、LTXVideo2、MageFlow、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
+- **说明**：仅在启用 `--gradient_checkpointing` 时生效。`unsloth` 变体需要 CUDA。FFN-only 变体目前支持 Chroma、Flux、Krea 2、Kandinsky 6 Video、LTXVideo2、MageFlow、Wan 和 Z-Image；模型不支持该 scope 时会直接报错。实测 tradeoff 见 [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md)。
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -689,6 +699,22 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 - **内容**：提供后，训练完成会将模型上传至 [Hugging Face Hub](https://huggingface.co)。使用 `--push_checkpoints_to_hub` 还会推送每个中间检查点。
 
+### `--push_checkpoints_to_hub`
+
+在训练过程中将中间检查点上传到同一个 Hugging Face 仓库。默认情况下，每次上传都会更新仓库根目录，并在 `checkpoint-<step>/` 中保存一份副本。启用 `--push_to_hub` 但不启用此选项时，只会在训练结束后上传模型。
+
+### `--hub_checkpoint_root_only`
+
+同时启用 `--push_to_hub` 和 `--push_checkpoints_to_hub` 时，开启此选项可在每次上传检查点时仅更新仓库根目录。默认关闭。此选项不会删除远程仓库中已有的检查点目录，也不会影响本地检查点的保留策略。
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **内容**：使用后台工作线程上传至 Hugging Face Hub，使检查点推送不会暂停训练循环。
@@ -775,6 +801,10 @@ TRAINING_DYNAMO_BACKEND=inductor
   - `round-robin` - 按配置顺序从每个活跃数据集轮流取一个批次。第一个启用的数据集必须始终活跃，其长度决定每轮训练的长度。较短的数据集按需重复。概率设为 1 表示启用，设为 0 表示跳过。不支持滑块分组和概率衰减。
   - `uniform` 按活动数据集的 `probability` 权重抽样。权重相同，各数据集每次被选中的概率就相同。
   - `auto-weighting`（默认）将各数据集的 `probability` 乘以其训练批次数。`probability` 相同时，批次数翻倍，抽样权重也翻倍。`disable_after_epoch_step` 可在轮内逐渐降低该权重。
+
+### `--native_pass_seed_stride`
+
+使用 Webshart 原生采样器进行 `round-robin` 混合时，较短的数据集每重复一轮，其采样种子就增加这个正整数，并对 2⁶⁴ 取模。默认值为 `1`。首轮使用原始种子。恢复训练时请保持增量一致。显式设置的 `webshart.shuffle_seed` 仍独立决定分片遍历顺序。
 
 ### `--vae_enable_tiling`
 
@@ -2122,12 +2152,12 @@ JPEG XL 需要安装 `simpletuner[jxl]` 可选依赖，并使用支持 `image/jx
 - **内容**：WebP、JPEG 和 JPEG XL 的质量，范围 1 到 100。
 - **默认值**：90。PNG 会忽略此项。
 
-## 环境配置变量
+## 环境配置变量 { #environment-configuration-variables }
 
 上述选项大多适用于 `config.json`，但有些条目必须在 `config.env` 中设置。
 
 - `TRAINING_NUM_PROCESSES` 应设置为系统中的 GPU 数量。多数场景下已足够启用 DistributedDataParallel（DDP）。如果不想使用 `config.env`，可在 `config.json` 中设置 `num_processes`。
-- 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 UI Settings 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。
+- 在 WebUI 中，**Hardware → Training GPUs (process count)** 控制单机使用的 GPU 数量。勾选 **Use global defaults** 可继承 UI Settings 中的本地 GPU 设置。取消勾选后可为当前环境指定数量或本地 GPU ID。工作节点组根据成员确定拓扑。显式指定的 Accelerate 配置文件优先。 要在同一组中使用不同型号的 CUDA GPU，请启用 [Allow mixed GPU models](experimental/server/WORKERS.zh.md)。
 - `TRAINING_DYNAMO_BACKEND` 默认 `no`，但可设置为任意支持的 torch.compile 后端（例如 `inductor`, `aot_eager`, `cudagraphs`），并与 `--dynamo_mode`、`--dynamo_fullgraph` 或 `--dynamo_use_regional_compilation` 配合微调。
 - 在每台主机上设置 `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT`，即可让每个本地训练进程在 `rank-<LOCAL_RANK>` 下使用独立的 TorchInductor 缓存。
 - `SIMPLETUNER_LOG_LEVEL` 默认 `INFO`，设置为 `DEBUG` 可在 `debug.log` 中记录更多问题报告信息。
@@ -2167,3 +2197,13 @@ Assistant LoRA 和 AnyFlow 会临时将 Dynamo 每段代码的编译缓存上限
 ### `--minimax_h3_prompt_expander_url`
 
 可选设置 `minimax_h3_prompt_expander_url`，连接部署 `MiniMaxAI/MiniMax-H3-Image-PE` 的 OpenAI 兼容服务。缓存前使用官方文生图或编辑提示词扩展正向描述，编辑请求包含参考图像。需要认证时设置环境变量 `MINIMAX_H3_PROMPT_EXPANDER_API_KEY`。URL 留空可保留数据集原始描述。`h3_image` LoRA 训练会自动加载并冻结 `SimpleTuner/minimax-h3-image-training-assistant` 中的辅助模型（`pytorch_lora_weights.safetensors`）。使用 `assistant_lora_path` 指定其他辅助模型，或设置 `disable_assistant_lora=true` 禁用。
+
+## Worker 修复命令
+
+更新受监督的 GPU worker 时，用 `--branch` 选择 origin 分支，用 `--expected-revision` 指定完整的 Git SHA。重试任务时可用 `--require-revision` 要求相同版本。重复使用同一个 `--idempotency-key` 可取回同一重试任务的 ID，脚本可选用 `--format json`。
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+运行 `simpletuner worker` 时，使用 `--worker-token-file PATH`（或 `SIMPLETUNER_WORKER_TOKEN_FILE`）指定可写的私有凭据文件。首次使用时，工作节点会兑换注册票据并替换文件。详见[工作节点注册](experimental/server/WORKERS.zh.md#chat-enrollment)。

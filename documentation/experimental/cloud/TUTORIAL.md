@@ -50,13 +50,9 @@ Push directly to your HuggingFace account:
 
 Have models upload back to your machine. Requires exposing your server to the internet.
 
-1. Start a tunnel:
-   ```bash
-   ngrok http 8001   # or: cloudflared tunnel --url http://localhost:8001
-   ```
-2. Copy the public URL (e.g., `https://abc123.ngrok.io`)
-3. In Cloud tab → Settings → Webhook URL, paste the URL
-4. Models land in `~/.simpletuner/cloud_outputs/`
+In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
+
+Models land in `~/.simpletuner/cloud_outputs/`
 
 ### Option 3: External S3
 
@@ -239,14 +235,14 @@ jobs:
 
 For automated pipelines, create API keys instead of session authentication.
 
-**Via UI:** Cloud tab → Settings → API Keys → Create New Key
+Open **API Keys** in the account menu to create a key. For the API example below, sign in first and save your session cookie to `cookies.txt` as shown in the [API tutorial](../../api/TUTORIAL.md).
 
 **Via API:**
 
 ```bash
-curl -s -X POST 'http://localhost:8001/api/cloud/auth/api-keys' \
+curl -s -X POST 'http://localhost:8001/api/auth/api-keys' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer YOUR_SESSION_TOKEN' \
+  -b cookies.txt \
   -d '{
     "name": "ci-pipeline",
     "expires_days": 90,
@@ -261,7 +257,7 @@ The full key is only returned once. Store it securely.
 ```bash
 curl -s -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=PROVIDER' \
   -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer stk_abc123...' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -d '{...}'
 ```
 
@@ -307,7 +303,7 @@ For provider-specific issues (credentials, queuing, hardware), see your provider
 | `/api/cloud/jobs/{id}` | DELETE | Delete a completed job |
 | `/api/metrics` | GET | Get job and cost metrics |
 | `/api/cloud/metrics/cost-limit` | GET | Get current cost limit status |
-| `/api/cloud/providers/{provider}` | PUT | Update provider settings |
+| `/api/cloud/providers/{provider}/config` | PUT | Update provider settings |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | S3-compatible upload endpoint |
 
 For provider-specific endpoints, see:

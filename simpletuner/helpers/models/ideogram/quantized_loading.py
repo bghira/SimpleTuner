@@ -146,12 +146,14 @@ def swap_linears_to_bnb4bit(
     module: nn.Module,
     compute_dtype: torch.dtype,
     *,
+    state_dict: dict[str, torch.Tensor],
     quant_type: str = "nf4",
     compress_statistics: bool = False,
 ) -> None:
     bnb = _require_bitsandbytes()
-    for name, child in list(module.named_children()):
-        if isinstance(child, nn.Linear):
+    quantized_modules = {key.split(".weight.quant_state.", 1)[0] for key in state_dict if ".weight.quant_state." in key}
+    for path, child in list(module.named_modules()):
+        if path in quantized_modules and isinstance(child, nn.Linear):
             new_linear = bnb.nn.Linear4bit(
                 child.in_features,
                 child.out_features,
@@ -160,14 +162,8 @@ def swap_linears_to_bnb4bit(
                 compress_statistics=compress_statistics,
                 quant_type=quant_type,
             )
-            setattr(module, name, new_linear)
-        else:
-            swap_linears_to_bnb4bit(
-                child,
-                compute_dtype,
-                quant_type=quant_type,
-                compress_statistics=compress_statistics,
-            )
+            parent_path, _, name = path.rpartition(".")
+            setattr(module.get_submodule(parent_path), name, new_linear)
 
 
 def load_bnb4bit_state_dict(

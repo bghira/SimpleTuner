@@ -27,10 +27,11 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | HeartMuLa | 3B | [HEARTMULA.hi.md](quickstart/HEARTMULA.hi.md) |
 | HiDream | 17B (8.5B MoE) | [HIDREAM.hi.md](quickstart/HIDREAM.hi.md) |
 | Hunyuan Video | 8.3B | [HUNYUANVIDEO.hi.md](quickstart/HUNYUANVIDEO.hi.md) |
-| Ideogram 4 | 9B | [IDEOGRAM4.hi.md](quickstart/IDEOGRAM4.hi.md) |
+| Ideogram 4.6 / 4.0 | 9B | [IDEOGRAM4.hi.md](quickstart/IDEOGRAM4.hi.md) |
 | InfiniteTalk | 14B | [INFINITETALK.hi.md](quickstart/INFINITETALK.hi.md) |
 | Kandinsky 5.0 Image | 6B (lite) | [KANDINSKY5_IMAGE.hi.md](quickstart/KANDINSKY5_IMAGE.hi.md) |
 | Kandinsky 5.0 Video | 2B lite, 19B pro | [KANDINSKY5_VIDEO.hi.md](quickstart/KANDINSKY5_VIDEO.hi.md) |
+| Kandinsky 6.0 Video Pro | 29B | [Kandinsky 6 Video](quickstart/KANDINSKY6_VIDEO.hi.md) |
 | Kwai Kolors | 2.7B | [KOLORS.hi.md](quickstart/KOLORS.hi.md) |
 | Krea2 | Not specified | [KREA2.hi.md](quickstart/KREA2.hi.md) |
 | LongCat Image | 6B | [LONGCAT_IMAGE.hi.md](quickstart/LONGCAT_IMAGE.hi.md)<br>[LONGCAT_EDIT.hi.md](quickstart/LONGCAT_EDIT.hi.md) |
@@ -39,8 +40,8 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | LTX Video 2 | 19B | [LTXVIDEO2.hi.md](quickstart/LTXVIDEO2.hi.md) |
 | Lumina2 | 2B | [LUMINA2.hi.md](quickstart/LUMINA2.hi.md) |
 | Mage-Flow | 4B | [MAGEFLOW.hi.md](quickstart/MAGEFLOW.hi.md) |
-| MiniMax H3 | 33B | [MINIMAX_H3.hi.md](/documentation/quickstart/MINIMAX_H3.hi.md) |
-| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.hi.md](/documentation/quickstart/MINIMAX_MUSIC.hi.md) |
+| MiniMax H3 | 33B | [MINIMAX_H3.hi.md](quickstart/MINIMAX_H3.hi.md) |
+| MiniMax Music 3 | 2.4B transformer + 8B AR | [MINIMAX_MUSIC.hi.md](quickstart/MINIMAX_MUSIC.hi.md) |
 | MOSS-Image | 5B | [MOSS_IMAGE.md](quickstart/MOSS_IMAGE.hi.md) |
 | OmniGen | 3.8B | [OMNIGEN.hi.md](quickstart/OMNIGEN.hi.md) |
 | PixArt Sigma | 0.6B-0.9B | [SIGMA.hi.md](quickstart/SIGMA.hi.md) |
@@ -60,7 +61,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 पूरी compatibility matrix को feature area के अनुसार बांटा गया है ताकि हर table पढ़ने योग्य रहे।
 
-<details>
+<details markdown="1">
 <summary>Training support</summary>
 
 | मॉडल | PEFT LoRA | LyCORIS | Full-Rank | ControlNet | Ref Inputs |
@@ -80,10 +81,11 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | HeartMuLa | ✓ | ✓ | ✓* | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓* | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
-| Ideogram 4 | ✓ | ✓ | ✓* | ✗ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓* | ✗ | ✓ वैकल्पिक (4.6) |
 | InfiniteTalk | ✓ | ✓ | ✓* | ✗ | audio + I2V req |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓* | ✗ | ✓ I2I |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓* | ✗ | ✓ I2V |
+| Kandinsky 6.0 Video Pro | ✓ | ✗ | ✓ (केवल डेंस वज़न) | ✗ | ✓ I2V (पहला या पहला और आखिरी फ़्रेम) |
 | Kwai Kolors | ✓ | ✓ | ✓ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓* | ✗ | ✓ opt |
 | LongCat Image | ✓ | ✓ | ✓* | ✗ | ✓ req (Edit) |
@@ -111,7 +113,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Precision level support</summary>
 
 | मॉडल | Quantization | Mixed Precision |
@@ -131,10 +133,11 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | HeartMuLa | int8 optional | bf16 |
 | HiDream | int8/fp8/nf4 optional | bf16 |
 | Hunyuan Video | int8 optional | bf16 |
-| Ideogram 4 | fp8 default, nf4 optional | bf16 |
+| Ideogram 4.6 / 4.0 | 4.6: डिफ़ॉल्ट BF16, वैकल्पिक FP8 या NF4<br>4.0: स्पष्ट रूप से FP8 या NF4 चुनें | bf16 |
 | InfiniteTalk | int8 optional | bf16 |
 | Kandinsky 5.0 Image | int8 optional | bf16 |
 | Kandinsky 5.0 Video | int8 optional | bf16 |
+| Kandinsky 6.0 Video Pro | बिल्ट-इन INT8 ConvRot या डेंस वज़न | bf16 |
 | Kwai Kolors | not recommended | bf16 |
 | Krea2 | int8 optional | bf16 |
 | LongCat Image | int8/fp8 optional | bf16 |
@@ -162,7 +165,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Checkpointing granularity</summary>
 
 | मॉडल | Gradient Checkpoint | Interval | Segment Stride | Attention Offload |
@@ -182,10 +185,11 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | HeartMuLa | ✓ | ✗ | ✗ | ✗ |
 | HiDream | ✓ | ✓ | ✓ | ✗ |
 | Hunyuan Video | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | ✓ | ✓ | ✓ | ✗ |
+| Ideogram 4.6 / 4.0 | ✓ | ✓ | ✓ | ✗ |
 | InfiniteTalk | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | ✓ | ✓ | ✓ | ✓ CUDA |
 | Kwai Kolors | ✓ | ✗ | ✗ | ✗ |
 | Krea2 | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | ✓ | ✓ | ✓ | ✓ |
@@ -213,7 +217,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Flow, distillation, and alignment</summary>
 
 नीचे की हर `flow matching` row के लिए MixFlow post-training उपलब्ध है। [MixFlow guide](experimental/MIXFLOW.md) देखें।
@@ -235,10 +239,11 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | HeartMuLa | autoregressive next-token | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ |
 | HiDream | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hunyuan Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Ideogram 4 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Ideogram 4.6 / 4.0 | flow matching | ✓ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
 | InfiniteTalk | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Kandinsky 5.0 Video | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Kandinsky 6.0 Video Pro | flow matching | ✓ | ✓ (केवल बिना डिस्टिलेशन वाला Pro) | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | Kwai Kolors | epsilon | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | Krea2 | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | LongCat Image | flow matching | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -266,7 +271,7 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Text encoders and VAE types</summary>
 
 | मॉडल | Text Encoders | Text Encoder Params | VAE |
@@ -286,10 +291,11 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 | HeartMuLa | None | N/A | HeartCodec tokens |
 | HiDream | CLIP-L/14 + CLIP-G/14 + T5 XXL v1.1 + Llama | 123M + 694M + 11B + not specified | AutoencoderKL |
 | Hunyuan Video | Hunyuan LLM | not specified | Hunyuan Video 3D VAE |
-| Ideogram 4 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
+| Ideogram 4.6 / 4.0 | Qwen3-VL-8B-Instruct | 8B | Ideogram AutoEncoder |
 | InfiniteTalk | UMT5 + Wav2Vec2 | निर्दिष्ट नहीं + 95M | Wan VAE |
 | Kandinsky 5.0 Image | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Flux VAE (AutoencoderKL) |
 | Kandinsky 5.0 Video | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE |
+| Kandinsky 6.0 Video Pro | Qwen2.5-VL + CLIP-L/14 | 7B + 123M | Hunyuan Video VAE + MMAudio VAE |
 | Kwai Kolors | ChatGLM-6B | 6B | AutoencoderKL |
 | Krea2 | Qwen3VL | not specified | Qwen Image VAE |
 | LongCat Image | Qwen2.5-VL | 7B | AutoencoderKL |
@@ -317,9 +323,12 @@ WebUI के एनवायरनमेंट क्रिएटर और स�
 
 </details>
 
+Kandinsky 6 Video में Pro Distill, PiFlow का उपयोग करता है। बिना डिस्टिलेशन वाला Pro रियल CFG, AnyFlow और TwinFlow का समर्थन करता है। INT8 ConvRot फ़्लेवर केवल PEFT LoRA का समर्थन करते हैं।
+
 डैश (—) ऐसी एंट्री बताता है जिसकी पुष्टि नहीं हुई है।
 
-*✓ = supported, ✓* = supported लेकिन full-rank training के लिए आम तौर पर DeepSpeed/FSDP2 चाहिए, ✗ = not supported. Ref Inputs मौजूदा reference/edit/I2V conditioning paths को दिखाता है; `opt` optional और `req` edit/I2V flavour में required है.*
+*`✓` = supported, `✓*` = supported लेकिन full-rank training के लिए आम तौर पर DeepSpeed/FSDP2 चाहिए, `✗` = not supported. Ref Inputs मौजूदा reference/edit/I2V conditioning paths को दिखाता है; `opt` optional और `req` edit/I2V flavour में required है.*
+
 *TwinFlow native है जब `twinflow_enabled=true`; diffusion models को अभी भी `diff2flow_enabled=true` और `twinflow_allow_diff2flow=true` चाहिए। Self-Flow CREPA self-flow support है। Internal Guidance diffusion transformers पर auxiliary head उपयोग करता है। LayerSync alignment के लिए hidden states expose करने वाले backbones को दिखाता है। NextLat captured hidden states को auxiliary next-latent objective के लिए उपयोग करता है। XM Explorative Modeling support दिखाता है: diffusion models के लिए noise-candidate selection और autoregressive token models के लिए route selection।*
 
 ### तेज़ रास्ते: Z-Image Turbo और Flux Schnell

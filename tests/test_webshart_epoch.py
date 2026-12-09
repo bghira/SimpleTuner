@@ -3,14 +3,14 @@ import sqlite3
 import unittest
 from bisect import bisect_right
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from simpletuner.helpers.metadata.backends.webshart_epoch import (
     EpochSpec,
@@ -117,6 +117,22 @@ def _run_rank_owned_stream(rank, rendezvous):
                 if repeated.position != 4:
                     raise AssertionError("Auxiliary dataset restarted with stale peer availability")
             readers.stop.set()
+
+        readers = DistributedShardReaders.attach({"test": backend})
+        if rank == 1:
+
+            def fail():
+                raise OSError("truncated shard read")
+
+            with unittest.TestCase().assertRaisesRegex(OSError, "truncated shard read"):
+                readers.fetch(fail)
+        else:
+            with closing(opened()) as cursor, unittest.TestCase().assertRaises(RuntimeError) as peer:
+                readers.fetch(backend.sampler.shard_availability.can_fetch, cursor)
+            assert "Original traceback from rank 1" in str(peer.exception)
+            assert "OSError: truncated shard read" in str(peer.exception)
+            assert "in fail" in str(peer.exception)
+        readers.stop.set()
     finally:
         dist.destroy_process_group()
 
@@ -227,6 +243,14 @@ class WindowPrefillTests(unittest.TestCase):
 
 
 class WebshartEpochTests(unittest.TestCase):
+    def test_pass_seed_stride_is_part_of_the_initial_checkpoint_layout(self):
+        spec = EpochSpec("ds", "shard_local", 19, 1, 2, 1, 0, 1, 0, False, (1,))
+        self.assertNotIn("pass_seed_stride", spec.checkpoint_layout())
+        self.assertEqual(replace(spec, pass_seed_stride=100).checkpoint_layout()["pass_seed_stride"], 100)
+        for invalid in (0, -1, True, 1.5, 2**53):
+            with self.subTest(stride=invalid), self.assertRaisesRegex(ValueError, "pass seed stride"):
+                replace(spec, pass_seed_stride=invalid)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -300,6 +324,47 @@ class WebshartEpochTests(unittest.TestCase):
             self.assertEqual(prefill.leases, {9: 9})
             transport.acquire.assert_called_once_with(9)
 
+    def test_prefetched_shard_recovers_from_truncated_xet_range(self):
+        lease = object()
+        acquire = Mock(side_effect=[Exception("Xet download error: Truncated Xet multipart range"), lease])
+        transport = SimpleNamespace(
+            directory=self.path.parent, parallelism=1, budget=4, count=2, shard_size=lambda shard: 1, acquire=acquire
+        )
+        plan = BatchShardSchedule()
+        plan.add(0, [1])
+        with patch("time.sleep") as sleep, closing(AspectBatchPrefill(transport, 4)) as prefill:
+            prefill.prefetch_next_window(0, 1, 1)
+            wait([prefill.futures[1]])
+            prefill.advance(plan, 0, [1])
+            self.assertIs(prefill.leases[1], lease)
+        self.assertEqual(acquire.call_args_list, [call(1), call(1)])
+        sleep.assert_called_once_with(0.25)
+
+    def test_foreground_shard_acquisition_limits_retries_to_truncated_xet_ranges(self):
+        plan = BatchShardSchedule()
+        plan.add(0, [1])
+        for message, delays in (
+            ("Xet download error: Truncated Xet multipart range", [call(0.25), call(0.5)]),
+            ("Xet download error: Xet SHA-256 mismatch", []),
+        ):
+            with self.subTest(message=message):
+                error = Exception(message)
+                acquire = Mock(side_effect=error)
+                transport = SimpleNamespace(
+                    directory=self.path.parent, parallelism=1, shard_size=lambda shard: 1, acquire=acquire
+                )
+                with (
+                    patch("time.sleep") as sleep,
+                    closing(AspectBatchPrefill(transport, 4)) as prefill,
+                    patch.object(prefill, "_owns_cache_lock", return_value=False),
+                ):
+                    with self.assertRaises(Exception) as failure:
+                        prefill.advance(plan, 0, [1])
+                    self.assertIs(failure.exception, error)
+                    self.assertFalse(prefill.leases)
+                self.assertEqual(acquire.call_args_list, [call(1)] * (1 + len(delays)))
+                self.assertEqual(sleep.call_args_list, delays)
+
     def test_carried_window_prefill_includes_earlier_partitions_after_resume(self):
         for width in (1, 2):
             spec = replace(self.spec, policy="shard_local", sampling_order="sequential", pad=True)
@@ -319,6 +384,7 @@ class WebshartEpochTests(unittest.TestCase):
                     count=12,
                     shard_size=lambda shard: 1,
                     acquire=lambda shard: shard,
+                    acquire_with_reason=Mock(side_effect=lambda shard, reason: shard),
                     shard_at=int,
                 )
                 if lookahead is not None:
@@ -355,6 +421,8 @@ class WebshartEpochTests(unittest.TestCase):
                     if key == "rare":
                         rare.append(dependencies)
                 self.assertIn({0, 1, 2, 3}, rare)
+                acquisitions = cursor.prefill.transport.acquire_with_reason.call_args_list
+                self.assertIn(call(0, "carry_over"), acquisitions)
 
     def test_sparse_parquet_carry_preserves_batches_without_leasing_old_shards(self):
         spec = replace(self.spec, policy="shard_local", sampling_order="sequential", pad=True)

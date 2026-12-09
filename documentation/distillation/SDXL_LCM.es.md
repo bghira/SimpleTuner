@@ -41,7 +41,7 @@ Crea tu `config/config.json` para SDXL LCM:
 {
   "model_type": "lora",
   "model_family": "sdxl",
-  "output_dir": "/home/user/output/sdxl-lcm",
+  "output_dir": "output/sdxl-lcm",
   "pretrained_model_name_or_path": "stabilityai/stable-diffusion-xl-base-1.0",
 
   "distillation_method": "lcm",
@@ -175,7 +175,7 @@ Crea `multidatabackend.json` en tu directorio de salida:
 
 2. **Inicia el entrenamiento**:
    ```bash
-   bash train.sh
+   bash simpletuner/train.sh
    ```
 
 3. **Monitorea el progreso**:

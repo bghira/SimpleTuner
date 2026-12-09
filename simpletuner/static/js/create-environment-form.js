@@ -17,6 +17,7 @@
     console.info("[EnvForm] script loaded", { version: "2025-10-16" });
 
     function createEnvironmentFormComponent(options = {}) {
+        const handoff = global.SimpleTunerWizardHandoff || require('./wizard-handoff.js');
         return {
             options,
             loadingInitialData: false,
@@ -24,6 +25,7 @@
             error: "",
             newEnvironmentPathTouched: false,
             initialLoadDone: false,
+            environmentHandoffChoices: {},
             newEnvironment: {
                 name: "",
                 model_family: "",
@@ -95,6 +97,7 @@
                     example: "",
                 };
                 this.newEnvironmentPathTouched = false;
+                this.environmentHandoffChoices = {};
                 this.modelFlavours = [];
                 this.createNewDataloader = true;
                 this.selectedDataloaderPath = "";
@@ -347,6 +350,79 @@
                 if (this.exampleHasDataloader) {
                     this.applyExampleDataloaderSelection();
                 }
+            },
+
+            recordEnvironmentHandoffChoice(key) {
+                if (!key) return;
+                if (key === "model_family" || key === "example") {
+                    for (const dependentKey of ["description", "dataset", "dataset_config", "dataloader_path", "model_flavour", "example"]) {
+                        delete this.environmentHandoffChoices[dependentKey];
+                    }
+                }
+                if (key === "example") delete this.environmentHandoffChoices.model_type;
+                if (key === "model_type" || key === "example") delete this.environmentHandoffChoices.lora_type;
+                this.environmentHandoffChoices[key] = true;
+            },
+
+            sendOnboardingToAgent(steps, onboardingEdits) {
+                const chat = Alpine.store("agentChat");
+                if (chat.handoffFromWizard(this.buildOnboardingAgentHandoff(steps, onboardingEdits))) return true;
+                this.error = chat.pendingWizardHandoff
+                    ? "An agent handoff is already pending."
+                    : "Could not send setup selections to the agent.";
+                return false;
+            },
+
+            buildOnboardingAgentHandoff(steps, onboardingEdits = {}) {
+                const { newEnvironment: env, environmentHandoffChoices: selected } = this;
+                const completed = steps.filter(step => step.is_complete).map(step => step.title);
+                const choices = [];
+                const add = (label, value) => choices.push(handoff.setting(label, value));
+                add("environment name", sanitizeConfigName(env.name));
+                if (selected.model_family) add("model family", env.model_family);
+                if (!this.exampleLocked && selected.model_flavour) add("model variant", env.model_flavour || "default");
+                if (!this.exampleLocked && selected.model_type) add("training type", env.model_type);
+                if (!this.exampleLocked && selected.lora_type && env.model_type === "lora") add("LoRA type", env.lora_type);
+                if (selected.example) add("bootstrap from example", env.example || "start fresh");
+                if (selected.dataset || selected.dataset_config || selected.dataloader_path) {
+                    const datasetChoice = this.getDatasetChoice();
+                    add("dataset preference", {
+                        example: "use the demo dataset from the example",
+                        new: "create a new dataset configuration",
+                        existing: "reuse an existing dataset configuration",
+                    }[datasetChoice]);
+                    if (datasetChoice === "existing" && selected.dataset_config) {
+                        add("existing dataset configuration", this.dataloaderConfigs.find(
+                            config => config.path === this.selectedDataloaderPath
+                        )?.name);
+                        add("existing dataloader configuration file", handoff.safePath(this.selectedDataloaderPath));
+                    } else if (datasetChoice === "new" && selected.dataloader_path) {
+                        add("new dataloader configuration file", handoff.safePath(env.dataloader_path));
+                    }
+                }
+                for (const step of steps) {
+                    if (!step.is_complete || !onboardingEdits[step.id]) continue;
+                    if (step.input_type === "directory") {
+                        add(step.title, handoff.safePath(step.value));
+                    } else if (step.input_type === "accelerate_auto" && step.value) {
+                        const { mode, device_ids: deviceIds, manual_count: manualCount } = step.value;
+                        if (["auto", "manual", "disabled", "hardware"].includes(mode)) add("GPU launch strategy", mode);
+                        if (mode === "manual" && Number.isFinite(manualCount)) add("GPU process count", manualCount);
+                        if (mode === "manual" && Array.isArray(deviceIds)) {
+                            add("GPU device IDs", deviceIds.filter(Number.isInteger).join(", "));
+                        }
+                    }
+                }
+                if (selected.description) add("description", env.description);
+                return {
+                    source: "onboarding-environment",
+                    message: handoff.message([
+                        "Help me set up my first SimpleTuner training environment interactively.",
+                        "I am at the create environment step. I have not created it yet.",
+                        completed.length ? `Onboarding steps already completed: ${completed.join(", ")}.` : "",
+                    ], [["My selections:", choices]],
+                    "Ask me about what is still needed before creating the environment. Do not start training yet."),
+                };
             },
 
             getDatasetChoice() {

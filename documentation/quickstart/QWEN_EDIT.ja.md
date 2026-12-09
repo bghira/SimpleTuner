@@ -189,20 +189,10 @@ SimpleTuner には、トレーニングの安定性とパフォーマンスを�
 
 ## 4. トレーナーの実行
 
-最短のスモークテストは、サンプル preset を使うことです:
+学習設定を `config/config.json` に保存し、`data_backend_config` に前節のペアデータセット設定ファイルを指定します。`config/` があるディレクトリから実行します。
 
 ```bash
-simpletuner train example=qwen_image.edit-v1-lora
-# or
-simpletuner train example=qwen_image.edit-v2-lora
-```
-
-手動起動の場合:
-
-```bash
-simpletuner train \
-  --config config/config.json \
-  --data config/qwen_edit/multidatabackend.json
+simpletuner train
 ```
 
 ### ヒント

@@ -122,7 +122,9 @@ async def save_config(request: Request, _user: User = Depends(get_current_user))
     try:
         bundle = training_service.build_config_bundle(form_data, destination="save")
         if bundle.default_worker_ids:
-            resolve_worker_group(bundle.default_worker_ids, await _launch_workers(_user))
+            resolve_worker_group(
+                bundle.default_worker_ids, await _launch_workers(_user), allow_mixed_gpu_models=bundle.allow_mixed_gpu_models
+            )
         training_service.persist_config_bundle(bundle)
         return """
         <div class="text-success" x-data="{ show: true }" x-show="show" x-init="setTimeout(() => show = false, 3000)" x-transition.opacity.duration.500ms>
@@ -146,7 +148,7 @@ async def list_launch_workers(
             "id": worker.worker_id,
             "name": worker.name,
             "gpu": worker.gpu_info.get("name"),
-            "status": worker.status.value if is_worker_connected(worker.worker_id) else "offline",
+            "status": worker.scheduling_status.value if is_worker_connected(worker.worker_id) else "offline",
             "multinode_gpus": worker.multinode_gpus,
             "address": worker.distributed_address,
             "group_check": bool(worker.gpu_info.get("nccl_group_check")),
@@ -161,13 +163,15 @@ async def list_launch_workers(
     try:
         _, metadata = store.load_config(environment)
         ids = metadata.default_worker_ids
+        mixed_models = metadata.allow_mixed_gpu_models
     except FileNotFoundError:
-        ids = []
-    return {"workers": workers, "default_worker_ids": ids}
+        ids, mixed_models = [], False
+    return {"workers": workers, "default_worker_ids": ids, "allow_mixed_gpu_models": mixed_models}
 
 
 class WorkerGroupCheck(BaseModel):
     worker_ids: list[str] = Field(min_length=2)
+    allow_mixed_gpu_models: bool = False
     port: int = Field(default=29500, ge=1, le=65535)
 
 
@@ -176,7 +180,9 @@ async def check_worker_group(body: WorkerGroupCheck, user: User = Depends(get_cu
     from .queue import submit_worker_job
 
     try:
-        hosts = resolve_worker_group(body.worker_ids, await _launch_workers(user))
+        hosts = resolve_worker_group(
+            body.worker_ids, await _launch_workers(user), allow_mixed_gpu_models=body.allow_mixed_gpu_models
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if any(w.status.value != "idle" or w.current_job_id for w in hosts):
@@ -190,6 +196,7 @@ async def check_worker_group(body: WorkerGroupCheck, user: User = Depends(get_cu
         target_worker_id=body.worker_ids[0],
         target_worker_ids=body.worker_ids,
         group_check=True,
+        allow_mixed_gpu_models=body.allow_mixed_gpu_models,
     )
     if not result.success:
         raise HTTPException(503, result.error)
@@ -253,7 +260,9 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
         ids = [] if destination == "local" else destination.split(",")
     if ids:
         try:
-            selected = resolve_worker_group(ids, await _launch_workers(_user))
+            selected = resolve_worker_group(
+                ids, await _launch_workers(_user), allow_mixed_gpu_models=bundle.allow_mixed_gpu_models
+            )
         except ValueError as exc:
             return f'<div class="alert alert-danger">{escape(str(exc))}</div>'
 
@@ -285,7 +294,15 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
             config = {key.removeprefix("--"): value for key, value in bundle.complete_config.items()}
             # The local launcher injects a loopback webhook into the form snapshot.
             config["webhook_config"] = bundle.save_config.get("webhook_config", [])
-            result = await submit_selected_worker_job(bundle.active_config, config, bundle.store, _user, ids)
+            result = await submit_selected_worker_job(
+                bundle.active_config,
+                config,
+                bundle.store,
+                _user,
+                ids,
+                allow_mixed_gpu_models=bundle.allow_mixed_gpu_models,
+                saved_config_revision=bundle.saved_config_revision,
+            )
             if not result.success:
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
             state = "queued for" if result.status == "queued" else "submitted to"
@@ -298,6 +315,7 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
         result = training_service.start_training_job(
             bundle.complete_config,
             env_name=bundle.active_config,
+            saved_config_revision=bundle.saved_config_revision,
             user_id=_user.id,
             org_id=_user.org_id,
         )

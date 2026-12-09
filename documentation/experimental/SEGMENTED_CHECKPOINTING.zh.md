@@ -391,7 +391,7 @@ HunyuanVideo 在这个 training shape 下 activation 压力很高。Per-block �
 
 ### Ideogram 4.0
 
-示例：`ideogram/fp8/default/peft-lora`。分辨率：1024x1024。`fp8` flavour 使用 Ideogram 4 的原生 weight-only fp8 checkpoint（`base_model_precision=no_change`）；`bf16-upcast` 会设置 `ideogram_fp8_base_upcast=true`，在加载时把 base weights dequantize 成 bf16。请求任何其他 `base_model_precision`（例如 `int8-sdnq`）也会先 dequantize，让 quantizer 作用在真实 weights 上。
+以下测量使用先前的 Ideogram 4.0 示例。要选择相同模型，请设置 `model_family=ideogram` 和 `model_flavour=fp8`。分辨率：1024x1024。`fp8` flavour 使用 Ideogram 4 的原生 weight-only fp8 checkpoint（`base_model_precision=no_change`）；`bf16-upcast` 会设置 `ideogram_fp8_base_upcast=true`，在加载时把 base weights dequantize 成 bf16。请求任何其他 `base_model_precision`（例如 `int8-sdnq`）也会先 dequantize，让 quantizer 作用在真实 weights 上。
 
 此表早先的版本是在 Ideogram 尚未生效 `gradient_checkpointing_interval`、`gradient_checkpointing_segment_stride` 或 `gradient_checkpointing_backend`（它的自定义 loader 跳过了共享的接入），并且 `int8-sdnq` 尚未真正 quantize fp8 checkpoint 之前测得的 —— 所有 checkpointing 行实际上都在悄悄地对 fp8-native weights 做 full-layer torch checkpointing。下面的 H100 数字是修复后的；L40S 行等待重新测量。
 

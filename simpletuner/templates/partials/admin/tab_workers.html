@@ -4,9 +4,12 @@
     <div class="admin-toolbar">
         <div class="d-flex gap-2 align-items-center flex-wrap justify-content-between">
             <h5 class="mb-0"><i class="fas fa-server me-2"></i>GPU Workers</h5>
-            <button class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
-                <i class="fas fa-plus me-1"></i>Add Worker
-            </button>
+            <div class="d-flex gap-2">
+                {% include 'partials/admin/worker_network_tests.html' %}
+                <button class="btn btn-sm btn-primary" @click="showAddWorkerModal()">
+                    <i class="fas fa-plus me-1"></i>Add Worker
+                </button>
+            </div>
         </div>
     </div>
 
@@ -77,22 +80,23 @@
                     <th>GPU</th>
                     <th class="d-none d-md-table-cell">Type</th>
                     <th class="d-none d-lg-table-cell">Current Job</th>
-                    <th class="d-none d-lg-table-cell">Uptime</th>
+                    <th title="Time since the current command connection opened">Connection uptime</th>
+                    <th title="Time since the worker agent started">Worker uptime</th>
                     <th class="d-none d-lg-table-cell">Last Seen</th>
                     <th style="width: 150px;">Actions</th>
                 </tr>
             </thead>
             <tbody>
-                <template x-if="workersLoading">
+                <template x-if="workersLoading && workerUptimeLoadedAt === null">
                     <tr>
-                        <td colspan="8" class="text-center py-4">
+                        <td colspan="9" class="text-center py-4">
                             <i class="fas fa-spinner fa-spin me-2"></i>Loading workers...
                         </td>
                     </tr>
                 </template>
-                <template x-if="!workersLoading && workers.length === 0">
+                <template x-if="workerUptimeLoadedAt !== null && workers.length === 0">
                     <tr>
-                        <td colspan="8" class="text-center py-4 text-muted">
+                        <td colspan="9" class="text-center py-4 text-muted">
                             <i class="fas fa-server me-2"></i>No workers registered. Add a worker to get started.
                         </td>
                     </tr>
@@ -102,6 +106,7 @@
                         <td>
                             <div class="fw-medium" x-text="worker.name"></div>
                             <div class="text-muted small font-monospace" x-text="worker.worker_id.slice(0, 8)"></div>
+                            {% include 'partials/admin/worker_code_status.html' %}
                         </td>
                         <td>
                             <span class="badge" :class="getWorkerStatusBadgeClass(worker.status)" x-text="worker.status"></span>
@@ -126,8 +131,11 @@
                                 <span class="text-muted">-</span>
                             </template>
                         </td>
-                        <td class="d-none d-lg-table-cell text-muted small">
-                            <span x-text="formatWorkerUptime(worker)"></span>
+                        <td class="text-muted small">
+                            <span x-text="formatWorkerUptime(worker, worker.connection_uptime_seconds)"></span>
+                        </td>
+                        <td class="text-muted small">
+                            <span x-text="formatWorkerUptime(worker, worker.worker_uptime_seconds)"></span>
                         </td>
                         <td class="d-none d-lg-table-cell text-muted small">
                             <span x-text="formatWorkerTimeAgo(worker.last_heartbeat)"></span>
@@ -140,19 +148,19 @@
                                     <i class="fas fa-cog" aria-hidden="true"></i>
                                 </button>
                                 <button class="btn btn-outline-warning"
-                                        @click="drainWorker(worker)"
-                                        :disabled="worker.status === 'offline' || worker.status === 'draining'"
-                                        title="Drain (finish job, then stop)">
-                                    <i class="fas fa-pause"></i>
+                                        x-show="canConfigureWorker(worker)" @click="drainWorker(worker)"
+                                        :title="worker.status === 'draining' ? 'Resume scheduling' : 'Drain worker'"
+                                        :aria-label="(worker.status === 'draining' ? 'Resume scheduling on ' : 'Drain ') + worker.name">
+                                    <i class="fas" :class="worker.status === 'draining' ? 'fa-play' : 'fa-pause'" aria-hidden="true"></i>
                                 </button>
                                 <button class="btn btn-outline-info"
                                         @click="rotateWorkerToken(worker)"
                                         title="Rotate token">
                                     <i class="fas fa-key"></i>
                                 </button>
-                                <button class="btn btn-outline-danger"
+                                <button type="button" class="btn btn-outline-danger" aria-haspopup="dialog"
                                         @click="confirmDeleteWorker(worker)"
-                                        title="Remove worker">
+                                        title="Remove worker" :aria-label="'Remove ' + worker.name">
                                     <i class="fas fa-trash"></i>
                                 </button>
                             </div>

@@ -24,6 +24,7 @@ from simpletuner.helpers.models.flowmap import (
     validate_flowmap_deltatime_type,
 )
 from simpletuner.helpers.models.ideogram.constants import (
+    INPUT_IMAGE_LATENT_INDICATOR,
     LLM_TOKEN_INDICATOR,
     OUTPUT_IMAGE_INDICATOR,
     QWEN3_VL_ACTIVATION_LAYERS,
@@ -51,6 +52,7 @@ class Ideogram4Config:
     mrope_section: tuple[int, ...] = (24, 20, 20)
 
     norm_eps: float = 1e-5
+    ref_in_channels: int | None = None
 
 
 def _rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -86,12 +88,21 @@ class Ideogram4MRoPE(nn.Module):
         head_dim: int,
         base: int,
         mrope_section: tuple[int, ...],
+        keep_inv_freq_fp32: bool = False,
     ) -> None:
         super().__init__()
         self.base = base
         self.register_buffer("inv_freq", self.build_inv_freq(head_dim, base), persistent=False)
         self.mrope_section = tuple(mrope_section)
         self.head_dim = head_dim
+        self.keep_inv_freq_fp32 = keep_inv_freq_fp32
+
+    def _apply(self, fn, recurse=True):
+        inv_freq = self.inv_freq
+        super()._apply(fn, recurse)
+        if self.keep_inv_freq_fp32 and inv_freq.device.type != "meta" and self.inv_freq.dtype != torch.float32:
+            self.inv_freq = inv_freq.to(device=self.inv_freq.device)
+        return self
 
     def materialize_buffers(self, device: torch.device) -> None:
         self.register_buffer(
@@ -285,6 +296,7 @@ class Ideogram4Transformer(nn.Module, PeftAdapterMixin):
             "position_ids": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
             "segment_ids": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
             "indicator": ContextParallelInput(split_dim=1, expected_dims=2, split_output=False),
+            "ref_latents": ContextParallelInput(split_dim=1, expected_dims=3, split_output=False),
         },
         "final_layer": ContextParallelOutput(gather_dim=1, expected_dims=3),
     }
@@ -305,11 +317,15 @@ class Ideogram4Transformer(nn.Module, PeftAdapterMixin):
         self.adaln_proj = nn.Linear(config.emb_dim, config.adanln_dim, bias=True)
 
         self.embed_image_indicator = nn.Embedding(2, config.emb_dim)
+        if config.ref_in_channels is not None:
+            self.ref_latent_proj = nn.Linear(config.ref_in_channels, config.emb_dim, bias=True)
+            self.reference_latent_indicator = nn.Embedding(2, config.emb_dim)
 
         self.rotary_emb = Ideogram4MRoPE(
             head_dim=head_dim,
             base=config.rope_theta,
             mrope_section=config.mrope_section,
+            keep_inv_freq_fp32=config.ref_in_channels is not None,
         )
 
         self.layers = nn.ModuleList(
@@ -381,6 +397,7 @@ class Ideogram4Transformer(nn.Module, PeftAdapterMixin):
         position_ids: torch.Tensor,
         segment_ids: torch.Tensor,
         indicator: torch.Tensor,
+        ref_latents: torch.Tensor | None = None,
         r_timestep: torch.Tensor | None = None,
         hidden_states_buffer: dict | None = None,
     ) -> torch.Tensor:
@@ -397,6 +414,7 @@ class Ideogram4Transformer(nn.Module, PeftAdapterMixin):
           position_ids: (B, L, 3) (t, h, w) positions for MRoPE.
           segment_ids: (B, L) sample id within a packed batch.
           indicator: (B, L) per-token role: LLM_TOKEN_INDICATOR or OUTPUT_IMAGE_INDICATOR.
+          ref_latents: optional (B, L, ref_in_channels) clean reference latents for 4.6.
 
         Returns:
           (B, L, in_channels) velocity prediction in float32. Only the positions
@@ -457,9 +475,18 @@ class Ideogram4Transformer(nn.Module, PeftAdapterMixin):
             llm_features = self.llm_cond_proj(llm_features) * llm_token_mask
 
         h = x + llm_features
+        ref_mask = None
+        if self.config.ref_in_channels is not None:
+            ref_mask = indicator == INPUT_IMAGE_LATENT_INDICATOR
+            # Keep the projection in the training graph even for text-only batches.
+            if ref_latents is None:
+                ref_latents = x.new_zeros(1, 1, self.config.ref_in_channels)
+            h = h + self.ref_latent_proj(ref_latents.to(param_dtype)) * ref_mask.unsqueeze(-1)
 
         image_indicator_embedding = self.embed_image_indicator((indicator == OUTPUT_IMAGE_INDICATOR).to(torch.long))
         h = h + image_indicator_embedding
+        if ref_mask is not None:
+            h = h + self.reference_latent_indicator(ref_mask.long())
 
         cos, sin = self.rotary_emb(position_ids)
         cos = cos.to(h.dtype)

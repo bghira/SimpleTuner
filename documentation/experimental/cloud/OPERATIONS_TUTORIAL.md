@@ -15,7 +15,7 @@ The server makes outbound HTTPS connections to configured cloud providers. Each 
 
 | Source | Endpoint | Purpose |
 |--------|----------|---------|
-| Cloud provider infrastructure | `/api/webhooks/{provider}` | Job status updates |
+| Cloud provider infrastructure | `/api/webhooks/replicate/prediction` | Job status updates |
 | Cloud training job | `/api/cloud/storage/{bucket}/{key}` | Upload training outputs |
 | Monitoring systems | `/api/cloud/health`, `/api/cloud/metrics/prometheus` | Health and metrics |
 
@@ -37,7 +37,7 @@ For enhanced security, you can restrict webhook delivery to specific IP ranges. 
 
 ```bash
 # Set allowed IPs for a provider's webhooks
-curl -X PUT http://localhost:8080/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
     "webhook_allowed_ips": ["10.0.0.0/8", "192.168.0.0/16"]
@@ -109,7 +109,7 @@ export SIMPLETUNER_HTTP_TIMEOUT="60"
 
 ```python
 # Via API
-PUT /api/cloud/providers/{provider}
+PUT /api/cloud/providers/{provider}/config
 {
     "ssl_verify": true,
     "ssl_ca_bundle": "/etc/pki/tls/certs/corporate-ca.crt",
@@ -242,7 +242,7 @@ Quick-start templates for common use cases:
 <summary>Apply a template</summary>
 
 ```bash
-curl -X POST http://localhost:8080/api/cloud/metrics/config/templates/standard
+curl -X POST http://localhost:8080/api/cloud/metrics/config/apply-template/standard
 ```
 </details>
 
@@ -553,11 +553,12 @@ For cloud jobs to upload to your local server, you need:
 
 1. **Public HTTPS endpoint** - Cloud providers can't reach `localhost`
 2. **SSL certificate** - Most providers require HTTPS
-3. **Firewall access** - Allow inbound connections on your chosen port
 
 ### Option 1: Cloudflared Tunnel (Recommended)
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) provides a secure tunnel without opening firewall ports.
+
+In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
 
 <details>
 <summary>Setup instructions</summary>
@@ -604,12 +605,7 @@ sudo cloudflared service install
 
 **Configure SimpleTuner:**
 
-```bash
-# Set the public URL for S3 uploads
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com"
-```
-
-Or via the Cloud tab → Advanced Configuration → Public URL.
+Set **Public URL** under **Cloud → Configuration → Webhook** to the HTTPS origin.
 </details>
 
 ### Option 2: ngrok
@@ -645,9 +641,7 @@ ngrok http 8001
 
 **Configure SimpleTuner:**
 
-```bash
-export SIMPLETUNER_PUBLIC_URL="https://abc123.ngrok.io"
-```
+Set **Public URL** under **Cloud → Configuration → Webhook** to the HTTPS origin.
 
 **Note:** Free ngrok URLs change on each restart. For production, use a paid plan with reserved domains or Cloudflared.
 </details>
@@ -679,9 +673,7 @@ sudo apt install certbot
 sudo certbot certonly --standalone -d simpletuner.yourdomain.com
 
 # Configure SimpleTuner
-export SIMPLETUNER_SSL_CERT="/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem"
-export SIMPLETUNER_SSL_KEY="/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
-export SIMPLETUNER_PUBLIC_URL="https://simpletuner.yourdomain.com:8001"
+simpletuner server --ssl --port 8001 --ssl-cert "/etc/letsencrypt/live/simpletuner.yourdomain.com/fullchain.pem" --ssl-key "/etc/letsencrypt/live/simpletuner.yourdomain.com/privkey.pem"
 ```
 </details>
 
@@ -693,12 +685,10 @@ Configure the S3 endpoint behavior via provider settings:
 <summary>API configuration</summary>
 
 ```bash
-curl -X PUT http://localhost:8001/api/cloud/providers/{provider} \
+curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
   -H "Content-Type: application/json" \
   -d '{
-    "s3_endpoint_enabled": true,
-    "s3_public_url": "https://simpletuner.yourdomain.com",
-    "s3_output_path": "~/.simpletuner/outputs"
+    "webhook_url": "https://simpletuner.yourdomain.com"
   }'
 ```
 </details>

@@ -311,7 +311,7 @@ background:
 
 **Keycloak（OIDC）：**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8080/api/auth/external/providers \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{
     "name": "keycloak",
@@ -329,7 +329,7 @@ curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
 
 **LDAP / Active Directory：**
 ```bash
-curl -X POST http://localhost:8080/api/cloud/external-auth/providers \
+curl -X POST http://localhost:8080/api/auth/external/providers \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d '{
     "name": "corporate-ad",
@@ -400,14 +400,15 @@ SimpleTuner には API 資格情報の追跡、ローテーション、監査の
 ```python
 def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
-        f"http://localhost:8080/api/cloud/{provider}/submit",
+        "http://localhost:8080/api/cloud/jobs/submit",
+        params={"provider": provider},
         json=job_config,
-        headers={"Authorization": f"Bearer {TOKEN}"}
+        headers={"X-API-Key": TOKEN}
     )
     job_id = resp.json()["job_id"]
 
     while True:
-        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}")
+        status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
         state = status.json()["status"]
         if state in ("completed", "failed", "cancelled"):
             return status.json()
@@ -527,7 +528,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/<provider>/config \
   }'
 ```
 
-ステータス確認: `GET /api/cloud/metrics/cost-limit-status`
+ステータス確認: `GET /api/cloud/cost-limit/status`
 
 </details>
 
@@ -558,7 +559,7 @@ SimpleTuner はジョブ依存関係や、あるジョブの出力が次のジ�
 |---------|-------------|-----|
 | 組織とチーム | Administration → Orgs | `/api/orgs` |
 | クォータ | Administration → Quotas | `/api/orgs/{id}/quotas` |
-| OIDC/LDAP | Administration → Auth | `/api/cloud/external-auth/providers` |
+| OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | ユーザー | Administration → Users | `/api/users` |
 | 監査ログ | Sidebar → Audit Log | `/api/audit` |
 | キュー | Cloud タブ → Job Queue | `/api/queue/concurrency` |

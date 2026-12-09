@@ -13,6 +13,20 @@ HDiT+ は、テキストからピクセル空間で画像を生成するオー�
 - **Explorative Modeling（XM）。** 編集の実験では、同じ時刻で画像ごとに 2 つのノイズ候補を用意します。最小損失の候補を選び、各ループの損失にも同じ選択を使います。生成は Euler サンプリングのままです。[XM 論文](https://arxiv.org/abs/2607.27372) · [ガイド](../experimental/EXPLORATION_MODELING.md)
 - **最適化と編集。** µP 初期化、丸め誤差を補償する BF16 AdamW、EMA、リージョナルコンパイルを使います。編集用の構成は整列済みの RGB 参照をゼロ初期化の射影で追加します。`128px-edit-dca` は直近の層の更新を画像アテンションに混ぜます。[DeepCrossAttention](https://arxiv.org/abs/2502.06785)
 
+## デノイザ全体を単位とするエキスパート
+
+512px の MoE チェックポイントは、画像ごとに 10 個の独立した HDiT+ デノイザから 1 個を選びます。ルーターは `expert_sigma_boundaries` の 9 個のノイズレベルを初期境界とし、マスクを適用した SigLIP と UMT5 の埋め込みを使って、現在の区間またはその隣からエキスパートを選びます。学習時にはサンプルの 5% について、隣のエキスパートでも同じノイズ画像を処理し、再構成誤差を比較してルーターを学習させます。CFG の両方の評価で、正のプロンプトが選んだエキスパートを使います。
+
+このチェックポイントの `near_clean_probability` は 0.1 です。既定のフローサンプラーでは、全サンプルの 10% を最初の境界（σ = 0.25）より低い区間から一様に抽出します。以下の例で生の重みまたは EMA の重みを読み込めます。
+
+```python
+import torch
+from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
+
+repo = "SimpleTuner/hdit-plus-512px-moe-10e"
+denoiser = HDiTPlusTransformer2DModel.from_pretrained(repo, subfolder="transformer_ema", torch_dtype=torch.bfloat16)
+```
+
 ## モデル全体を学習する
 
 HDiT+ を含む SimpleTuner、KohakuFA-CuTe の近傍アテンションに対応する CUDA 環境、各ワーカーの Webshart 0.9.10 以降を使います。例はデノイザをゼロから初期化し、凍結したテキストエンコーダと DINOv2 を取得します。`256px` の構成を 512 px 相当の面積で学習します。`train_batch_size` とプロセス数を環境に合わせて調整してください。[インストール](../INSTALL.md) · [分散学習](../DISTRIBUTED.ja.md#webshart-cache-and-startup)

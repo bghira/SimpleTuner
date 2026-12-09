@@ -23,7 +23,7 @@ simpletuner server --mode trainer --kubeflow \
 
 O nome esperado do arquivo JSON e `config.json` e os nomes das chaves sao os mesmos dos `--argumentos` abaixo. O prefixo `--` nao e necessario no arquivo JSON, mas pode ser mantido.
 
-Procurando exemplos prontos? Veja os presets selecionados em [simpletuner/examples/README.md](/simpletuner/examples/README.md).
+Procurando exemplos prontos? Veja os presets selecionados em [simpletuner/examples/README.md](https://github.com/bghira/SimpleTuner/blob/main/simpletuner/examples/README.pt-BR.md).
 
 ### Script de configuracao facil (***RECOMENDADO***)
 
@@ -71,9 +71,19 @@ Para `moss_image`, a variante padrão `sft` carrega `OpenMOSS-Team/MOSS-Image-SF
 
 Escolha `model_flavour: "sft-edit"` ou `"base-edit"` para treinar com imagens de referência. Essas variantes partem do checkpoint SFT ou Base correspondente e aprendem o condicionamento por referência por meio do adaptador. Comece com `simpletuner/examples/moss_image/sft-edit/default/peft-lora` ou `moss_image/base-edit/default/peft-lora`; ambos usam um alvo por lote, treinamento na escala 512, REPA e validação pelo conjunto de dados.
 
+Para `ideogram`, a variante padrão é `4.6` (BF16). Use `4.6-fp8` ou `4.6-nf4` para carregar um checkpoint menor. As três variantes aceitam referências opcionais e `lora_format=comfyui`. O treinamento LoRA padrão carrega um assistente congelado. Use `disable_assistant_lora=true` para desativá-lo. As variantes explícitas `fp8` e `nf4` continuam selecionando o 4.0. [Ideogram 4.6 Dev](quickstart/IDEOGRAM4.pt-BR.md).
+
 ### `--hdit_coarse_loops`
 
 Use `hdit_coarse_loops: 2` para executar o estágio de baixa resolução duas vezes por passo com pesos compartilhados. Um modelo novo usa uma passagem. Omitir a opção preserva o valor do checkpoint. Com várias passagens, o gargalo usa autoatenção exclusiva entre tokens de imagem. O treinamento soma à perda final a média das perdas de fluxo das previsões RGB intermediárias. A amostragem decodifica apenas a última passagem. Passe `coarse_loops=1` ao pipeline para avaliar a saída da primeira passagem.
+
+### `--hdit_expert_routing`
+
+Em um checkpoint MoE de denoisers completos, `fixed` seleciona o especialista pelos limites de sigma salvos. Com o amostrador de fluxo padrão, cada réplica treina um especialista com todo o lote local. Cada imagem recebe seu próprio sigma dentro da faixa. As réplicas alternam entre estratos de probabilidade para preservar a mistura logit-normal deslocada, CosMap e de baixo ruído. Agendamentos explícitos mantêm sua amostragem. `learned` usa o roteador condicionado pelo texto e pelo tempo. Quando omitida, a opção usa o valor do checkpoint. O modo fixo ativa a detecção de parâmetros não utilizados no DDP.
+
+### `--hdit_cosmap_probability`
+
+Define a probabilidade de sortear um passo de tempo com CosMap para cada exemplo quando o HDiT+ usa a distribuição logit-normal padrão no treinamento. Use `0.01` para uma mistura de 1% ou `0` (padrão) para a amostragem original. Os dois componentes usam o deslocamento temporal do conjunto de dados e o deslocamento de fluxo configurado. O agendador de validação é configurado separadamente.
 
 ### `--lora_format`
 
@@ -236,7 +246,7 @@ Use `hdit_coarse_loops: 2` para executar o estágio de baixa resolução duas ve
 
 - **O que**: Armazena a saída raw completa do text encoder no cache de text embeds.
 - **Padrão**: `False`
-- **Por que**: O padrão permite layouts de cache compactos específicos do modelo. Por exemplo, o Ideogram 4 projeta sua pilha Qwen de 13 camadas pelas camadas congeladas `llm_cond_norm` e `llm_cond_proj` do transformer antes de gravar os arquivos de cache; essas camadas ficam congeladas tanto em LoRA quanto em treinamento full do transformer.
+- **Por que**: O padrão permite layouts de cache compactos específicos do modelo. Por exemplo, o Ideogram 4.0 projeta sua pilha Qwen de 13 camadas pelas camadas congeladas `llm_cond_norm` e `llm_cond_proj` do transformer antes de gravar os arquivos de cache; essas camadas ficam congeladas tanto em LoRA quanto em treinamento full do transformer.
 - **Quando usar**: Ative para depurar compatibilidade de cache, quando precisar explicitamente de features raw e não projetadas do text encoder, ou ao adaptar uma arquitetura estilo Ideogram para treinamento do zero em que a projeção de texto não seja um componente pretreinado fixo.
 
 ### `--text_cache_ondemand`
@@ -425,7 +435,7 @@ Use `hdit_coarse_loops: 2` para executar o estágio de baixa resolução duas ve
   - `torch-ffn`: checkpoint só do lado feed-forward em modelos com fronteira FFN limpa.
   - `unsloth`: checkpoint do bloco completo compatível e offload dos tensores salvos para CPU.
   - `unsloth-ffn`: checkpoint só do lado feed-forward e offload dos tensores salvos para CPU.
-- **Nota**: So funciona quando `--gradient_checkpointing` esta habilitado. As variantes `unsloth` requerem CUDA. As variantes FFN-only atualmente suportam Chroma, Flux, Krea 2, LTXVideo2, MageFlow, Wan e Z-Image, e falham explicitamente quando o modelo nao expoe esse escopo. Veja [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
+- **Nota**: So funciona quando `--gradient_checkpointing` esta habilitado. As variantes `unsloth` requerem CUDA. As variantes FFN-only atualmente suportam Chroma, Flux, Krea 2, Kandinsky 6 Video, LTXVideo2, MageFlow, Wan e Z-Image, e falham explicitamente quando o modelo nao expoe esse escopo. Veja [Unsloth-style checkpointing](experimental/UNSLOTH_CHECKPOINTING.md) para tradeoffs medidos.
 
 ### `--gradient_checkpointing_offload_attention`
 
@@ -685,6 +695,22 @@ Contas para download de dados. Lista JSON ordenada de contas usadas em rodízio 
 
 - **O que**: Se fornecido, seu modelo sera enviado para o [Huggingface Hub](https://huggingface.co) quando o treinamento terminar. Usar `--push_checkpoints_to_hub` tambem envia cada checkpoint intermediario.
 
+### `--push_checkpoints_to_hub`
+
+Envia os checkpoints intermediários ao mesmo repositório do Hugging Face durante o treinamento. Por padrão, cada envio atualiza a raiz do repositório e cria uma cópia em `checkpoint-<step>/`. Se `--push_to_hub` estiver ativado e esta opção estiver desativada, o modelo será enviado apenas ao fim do treinamento.
+
+### `--hub_checkpoint_root_only`
+
+Quando `--push_to_hub` e `--push_checkpoints_to_hub` estiverem ativados, habilite esta opção para atualizar apenas a raiz do repositório a cada checkpoint. Ela vem desativada por padrão. A opção não remove pastas de checkpoints que já existem no repositório remoto nem altera a retenção de checkpoints locais.
+
+```json
+{
+  "push_to_hub": true,
+  "push_checkpoints_to_hub": true,
+  "hub_checkpoint_root_only": true
+}
+```
+
 ### `--push_to_hub_background`
 
 - **O que**: Faz upload para o Hugging Face Hub em um worker de background para que envios de checkpoint nao pausem o loop de treinamento.
@@ -771,6 +797,10 @@ Isso e util para ferramentas de monitoramento que recebem webhooks de varios tre
   - `round-robin` - Usa um lote de cada conjunto ativo na ordem da configuração. O primeiro conjunto habilitado deve permanecer ativo e define a duração da época. Conjuntos menores se repetem conforme necessário. Use probabilidade 1 para habilitar um conjunto ou 0 para ignorá-lo. Grupos de sliders e decaimento de probabilidade não são aceitos.
   - `uniform` usa os pesos `probability` dos datasets ativos. Com pesos iguais, cada dataset tem a mesma chance por sorteio.
   - `auto-weighting` (padrão) multiplica `probability` pelo número de lotes de treino do dataset. Com `probability` igual, o dobro de lotes dá o dobro de peso. `disable_after_epoch_step` pode reduzir esse peso durante a época.
+
+### `--native_pass_seed_stride`
+
+Na amostragem nativa do Webshart com mistura `round-robin`, cada nova passagem por um conjunto de dados mais curto soma este inteiro positivo à semente de amostragem, módulo 2⁶⁴. O padrão é `1`. A primeira passagem usa a semente original. Mantenha o mesmo incremento ao retomar. Um `webshart.shuffle_seed` explícito continua determinando a ordem dos shards de forma independente.
 
 ### `--vae_enable_tiling`
 
@@ -2115,12 +2145,12 @@ JPEG XL requer o extra `simpletuner[jxl]` e um navegador compatível com `image/
 - **O que**: Qualidade de WebP, JPEG e JPEG XL, de 1 a 100.
 - **Padrao**: 90. Ignorado para PNG.
 
-## Variaveis de configuracao do ambiente
+## Variaveis de configuracao do ambiente { #environment-configuration-variables }
 
 As opcoes acima se aplicam em grande parte ao `config.json` — mas algumas entradas devem ser definidas no `config.env`.
 
 - `TRAINING_NUM_PROCESSES` deve ser definido para o numero de GPUs no sistema. Para a maioria dos casos, isso basta para habilitar treino DDP. Use `num_processes` no `config.json` se preferir nao usar `config.env`.
-- Na WebUI, **Hardware → Training GPUs (process count)** controla quantas GPUs um host usa. Ative **Use global defaults** para herdar a seleção local de UI Settings. Desative essa opção para definir a contagem do ambiente ou selecionar GPUs locais por ID. Grupos de workers determinam sua própria topologia. Um arquivo de configuração explícito do Accelerate tem prioridade.
+- Na WebUI, **Hardware → Training GPUs (process count)** controla quantas GPUs um host usa. Ative **Use global defaults** para herdar a seleção local de UI Settings. Desative essa opção para definir a contagem do ambiente ou selecionar GPUs locais por ID. Grupos de workers determinam sua própria topologia. Um arquivo de configuração explícito do Accelerate tem prioridade. Para usar modelos diferentes de GPU CUDA no mesmo grupo, ative [Allow mixed GPU models](experimental/server/WORKERS.pt-BR.md).
 - `TRAINING_DYNAMO_BACKEND` padrao e `no`, mas pode ser definido para qualquer backend suportado do torch.compile (ex.: `inductor`, `aot_eager`, `cudagraphs`) e combinado com `--dynamo_mode`, `--dynamo_fullgraph` ou `--dynamo_use_regional_compilation` para ajuste fino.
 - Defina `SIMPLETUNER_RANK_LOCAL_INDUCTOR_CACHE_ROOT` em cada host para dar a cada rank local seu próprio cache do TorchInductor em `rank-<LOCAL_RANK>`.
 - `SIMPLETUNER_LOG_LEVEL` padrao e `INFO`, mas pode ser definido para `DEBUG` para adicionar mais informacoes de issues no `debug.log`.
@@ -2160,3 +2190,13 @@ Assistant LoRA e AnyFlow elevam temporariamente o limite do cache de compilaçã
 ### `--minimax_h3_prompt_expander_url`
 
 Opcionalmente, defina `minimax_h3_prompt_expander_url` para um servidor compatível com OpenAI que hospede `MiniMaxAI/MiniMax-H3-Image-PE`. Os prompts oficiais de geração e edição expandem legendas positivas antes do cache, incluindo referências na edição. Para autenticação, use a variável `MINIMAX_H3_PROMPT_EXPANDER_API_KEY`. Deixe a URL vazia para manter as legendas originais. O treinamento LoRA de `h3_image` carrega automaticamente o assistente congelado de `SimpleTuner/minimax-h3-image-training-assistant` (`pytorch_lora_weights.safetensors`). Substitua-o com `assistant_lora_path` ou desative-o com `disable_assistant_lora=true`.
+
+## Comandos de reparo de workers
+
+Ao atualizar um worker de GPU supervisionado, selecione o branch de origin com `--branch` e fixe o SHA completo com `--expected-revision`. Na nova tentativa, exija esse SHA com `--require-revision`. Reutilize a mesma `--idempotency-key` para recuperar o ID da tentativa e use `--format json` em scripts.
+
+[`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+Em `simpletuner worker`, `--worker-token-file PATH` (ou `SIMPLETUNER_WORKER_TOKEN_FILE`) seleciona um arquivo privado de credenciais com permissão de escrita. No primeiro uso, o worker troca o ticket e substitui o arquivo. Consulte o [registro de workers](experimental/server/WORKERS.pt-BR.md#chat-enrollment).

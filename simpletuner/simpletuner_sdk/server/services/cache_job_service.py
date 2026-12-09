@@ -121,6 +121,7 @@ class _CacheArgsNamespace:
             "train_batch_size": 1,
             "gradient_accumulation_steps": 1,
             "data_backend_sampling": "uniform",
+            "native_pass_seed_stride": 1,
             "write_batch_size": 64,
             "read_batch_size": 25,
             "vae_batch_size": 4,

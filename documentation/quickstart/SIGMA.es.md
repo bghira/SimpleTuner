@@ -193,7 +193,7 @@ Sigue las instrucciones para iniciar sesión en ambos servicios.
 Desde el directorio SimpleTuner, solo tienes que ejecutar:
 
 ```bash
-bash train.sh
+bash simpletuner/train.sh
 ```
 
 Esto iniciará el caché en disco de los embeddings de texto y las salidas VAE.

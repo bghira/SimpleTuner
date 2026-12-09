@@ -17,6 +17,7 @@ from PIL import Image
 
 from simpletuner.helpers.configuration.template_vars import resolve_dataset_config_placeholders
 from simpletuner.helpers.data_backend.base import BaseDataBackend, ordered_sample_payloads
+from simpletuner.helpers.data_backend.config.image import WEBSHART_CACHE_KEYS
 from simpletuner.helpers.data_backend.dataset_types import get_arg_value
 from simpletuner.helpers.data_backend.source_inventory import SourceShard, SourceShardSample
 from simpletuner.helpers.image_manipulation.training_sample import TrainingSample
@@ -345,35 +346,49 @@ class DatasetRuntime:
     def read_page(self, *, bucket=None, offset=0, limit=50):
         return self.metadata_backend.read_page(bucket=bucket, offset=offset, limit=limit)
 
-    def occurrence_revision(self, args, *, include_timestep_offset=False):
+    def occurrence_revision(self, args, *, include_timestep_offset=False, include_webshart_cache=False):
         """Identify inputs that can change the caption, conditioning or transform for a scheduled sample."""
         from simpletuner.helpers.configuration.sanitization import make_public_config_serializable
 
-        def occurrence_config(config):
-            webshart = config.get("webshart")
-            if webshart and "repacked_cache_gb" in webshart:
-                config = {
-                    **config,
-                    "webshart": {key: value for key, value in webshart.items() if key != "repacked_cache_gb"},
-                }
-            if include_timestep_offset or "timestep_sampling_offset" not in config:
-                return config
-            # The model applies this offset after the dataloader yields the batch.
-            return {key: value for key, value in config.items() if key != "timestep_sampling_offset"}
+        # Both historical formats hashed cache settings. The oldest also hashed the timestep offset.
+        legacy_cache = include_webshart_cache or include_timestep_offset
+
+        def occurrence_config(dataset, config):
+            config = dict(config)
+            if not include_timestep_offset:
+                config.pop("timestep_sampling_offset", None)
+            if isinstance(webshart := config.get("webshart"), dict):
+                excluded = ("repacked_cache_gb",) if legacy_cache else WEBSHART_CACHE_KEYS
+                config["webshart"] = {key: value for key, value in webshart.items() if key not in excluded}
+                if not config["webshart"] and not legacy_cache:
+                    del config["webshart"]
+            if not legacy_cache and (
+                config.get("type") == "webshart" or getattr(dataset.data_backend, "type", None) == "webshart"
+            ):
+                # Webshart exposes its cache root as instance_data_dir and accepts top-level cache aliases.
+                for key in ("instance_data_dir", *WEBSHART_CACHE_KEYS):
+                    config.pop(key, None)
+            return config
 
         def describe_binding(dataset):
             description = dataset.describe()
-            return [dataset.id, description.source_revision, description.view_revision, occurrence_config(dataset.config)]
+            return [
+                dataset.id,
+                description.source_revision,
+                description.view_revision,
+                occurrence_config(dataset, dataset.config),
+            ]
 
         dataset_config = self.config
         webshart = dataset_config.get("webshart")
-        if self.uses_native_schedule and webshart is not None and "sampling_order" in webshart:
-            # The native checkpoint layout identifies sampling order separately.
+        if self.uses_native_schedule and webshart and ("sampling_order" in webshart or "window_shards" in webshart):
+            # The native cursor checks the sampling order and effective window width.
             webshart = dict(webshart)
-            webshart.pop("sampling_order")
+            webshart.pop("sampling_order", None)
+            webshart.pop("window_shards", None)
             dataset_config = {**dataset_config, "webshart": webshart}
         inputs = {
-            "dataset": occurrence_config(dataset_config),
+            "dataset": occurrence_config(self, dataset_config),
             "conditioning": [describe_binding(dataset) for dataset in self.conditioning_datasets],
             "audio": [describe_binding(dataset) for dataset in self.audio_datasets],
             "conditioning_sampling": getattr(args, "conditioning_multidataset_sampling", "combined"),

@@ -116,6 +116,42 @@ def register_model_fields(registry: "FieldRegistry") -> None:
         )
     )
 
+    registry._add_field(
+        ConfigField(
+            name="hdit_expert_routing",
+            arg_name="--hdit_expert_routing",
+            ui_label="Expert routing",
+            field_type=FieldType.SELECT,
+            tab="model",
+            section="model_config",
+            model_specific=["hdit_plus"],
+            choices=[{"value": "learned", "label": "Learned router"}, {"value": "fixed", "label": "Fixed sigma bands"}],
+            default_value=None,
+            help_text="Select the checkpoint's learned gate or train each data replica inside one fixed sigma band.",
+            documentation="OPTIONS.md#--hdit_expert_routing",
+        )
+    )
+
+    registry._add_field(
+        ConfigField(
+            name="hdit_cosmap_probability",
+            arg_name="--hdit_cosmap_probability",
+            ui_label="CosMap timestep probability",
+            field_type=FieldType.NUMBER,
+            tab="model",
+            section="model_config",
+            model_specific=["hdit_plus"],
+            default_value=0.0,
+            step=0.01,
+            validation_rules=[
+                ValidationRule(ValidationRuleType.MIN, value=0, message="Probability must be at least zero."),
+                ValidationRule(ValidationRuleType.MAX, value=1, message="Probability must be at most one."),
+            ],
+            help_text="Chance per training example of using a CosMap timestep in the default logit-normal schedule.",
+            documentation="OPTIONS.md#--hdit_cosmap_probability",
+        )
+    )
+
     # ControlNet toggle
     registry._add_field(
         ConfigField(
@@ -1024,6 +1060,7 @@ def register_model_fields(registry: "FieldRegistry") -> None:
                         "hidream",
                         "kandinsky5-image",
                         "kandinsky5-video",
+                        "kandinsky6_video",
                         "pixart",
                         "qwen_image",
                         "sana",
@@ -1045,6 +1082,7 @@ def register_model_fields(registry: "FieldRegistry") -> None:
                 "hidream",
                 "kandinsky5-image",
                 "kandinsky5-video",
+                "kandinsky6_video",
                 "pixart",
                 "qwen_image",
                 "sana",

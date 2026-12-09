@@ -442,7 +442,7 @@ simpletuner train
 
 **Opción 3 (Método heredado - aún funciona):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 Esto iniciará el caché a disco de text embeds y salidas del VAE.

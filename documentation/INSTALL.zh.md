@@ -226,7 +226,7 @@ CONFIG_BACKEND=json
 
 ### 描述（Captioning）
 
-SimpleTuner 提供了用于批量重命名文件的[描述脚本](/scripts/toolkit/README.md)。支持的描述格式：
+可以使用 [CaptionFlow](CAPTIONFLOW.zh.md) 生成描述。训练器支持以下描述来源。
 - 文件名作为描述（默认）
 - 使用 `--caption_strategy=textfile` 的文本文件
 - JSONL、CSV 或高级元数据文件

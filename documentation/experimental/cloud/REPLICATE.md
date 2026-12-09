@@ -22,7 +22,7 @@ Replicate is a cloud platform for running ML models. SimpleTuner uses Replicate'
 |-----------|-------------|-----------|
 | Training images | Replicate upload servers (GCP) | Deleted after job |
 | Training config | Replicate API | Stored with job metadata |
-| API token | Your environment only | Never stored by SimpleTuner |
+| API token | Server environment or the WebUI’s **Save & Connect** form | Tokens entered in the form are saved in the server’s secrets file |
 | Trained model | HuggingFace Hub, S3, or local | Your control |
 | Job logs | Replicate servers | 30 days |
 
@@ -78,9 +78,9 @@ Set spending limits in Cloud tab → Settings:
 
 ### Option 2: Local Download via Webhook
 
-1. Start a tunnel: `ngrok http 8080` or `cloudflared tunnel --url http://localhost:8080`
-2. Cloud tab → set **Webhook URL** to tunnel URL
-3. Models download to `~/.simpletuner/cloud_outputs/`
+In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
+
+Models download to `~/.simpletuner/cloud_outputs/`
 
 ### Option 3: External S3
 
@@ -97,33 +97,11 @@ SimpleTuner connects to these Replicate endpoints:
 | `api.replicate.com` | API calls (job submission, status) | Yes |
 | `*.replicate.delivery` | File uploads/downloads | Yes |
 | `www.replicatestatus.com` | Status page API | No (degrades gracefully) |
-| `api.replicate.com/v1/webhooks/default/secret` | Webhook signing secret | Only if signature validation enabled |
+| `api.replicate.com/v1/webhooks/default/secret` | Webhook signing secret | For signed prediction updates |
 
 ### Webhook Source IPs {#webhook-ips}
 
-Replicate webhooks originate from Google Cloud's `us-west1` region:
-
-| IP Range | Notes |
-|----------|-------|
-| `34.82.0.0/16` | Primary webhook source |
-| `35.185.0.0/16` | Secondary range |
-
-For the most current IP ranges:
-- Check [Replicate webhook documentation](https://replicate.com/docs/webhooks)
-- Or use [Google's published IP ranges](https://www.gstatic.com/ipranges/cloud.json) filtered for `us-west1`
-
-<details>
-<summary>IP allowlist configuration example</summary>
-
-```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
-  -H "Content-Type: application/json" \
-  -d '{
-    "webhook_allowed_ips": ["34.82.0.0/16", "35.185.0.0/16"]
-  }'
-```
-
-</details>
+The orchestrator verifies the signature on every prediction callback. If you also restrict source addresses, confirm the ranges for your deployment before enabling the allowlist. [Replicate](https://replicate.com/docs/topics/webhooks/verify-webhook)
 
 ### Firewall Rules {#firewall}
 
@@ -135,32 +113,15 @@ curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
 | `*.replicate.delivery` | 443 | File uploads/downloads |
 | `replicate.com` | 443 | Model metadata |
 
-<details>
-<summary>IP ranges for strict egress rules</summary>
-
-Replicate runs on Google Cloud. For strict firewall rules:
-
-```
-34.82.0.0/16
-34.83.0.0/16
-35.185.0.0/16 - 35.247.0.0/16  (all /16 blocks in this range)
-```
-
-**Simpler alternative:** Allow DNS-based egress to `*.replicate.com` and `*.replicate.delivery`.
-
-</details>
-
-**Inbound (Replicate → Your Server):**
-
-```
-Allow TCP from 34.82.0.0/16, 35.185.0.0/16 to your webhook port
-```
-
 ## Production Deployment
 
-Webhook endpoint: **`POST /api/webhooks/replicate`**
+In **Cloud → Configuration → Webhook**, select **Cloudflare Tunnel** to connect the orchestrator or reuse its connected hostname. Select **Use tunnel for Replicate** to save the public origin. If Cloudflare Access protects the hostname, allow machine requests to `/api/webhooks/replicate/prediction` and `/api/webhooks/replicate/probe`. The orchestrator verifies Replicate’s signature on prediction updates. The probe only tests reachability.
+
+Webhook endpoint: **`POST /api/webhooks/replicate/prediction`**
 
 Set your public URL (without path) in the Cloud tab. SimpleTuner appends the webhook path automatically.
+
+For a manually managed reverse proxy, forward the two callback paths above to your orchestrator. Keep the existing access controls on the WebUI and other API routes. When using local model delivery, also forward `PUT /api/cloud/storage/{bucket}/{key}` so the training job can upload with its job token.
 
 <details>
 <summary>nginx configuration</summary>
@@ -177,11 +138,7 @@ server {
     ssl_certificate     /etc/ssl/certs/training.crt;
     ssl_certificate_key /etc/ssl/private/training.key;
 
-    location /api/webhooks/ {
-        allow 34.82.0.0/16;
-        allow 35.185.0.0/16;
-        deny all;
-
+    location ~ ^/api/webhooks/replicate/(prediction|probe)$ {
         proxy_pass http://simpletuner;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -209,7 +166,7 @@ server {
 
 ```caddyfile
 training.yourcompany.com {
-    @webhook path /api/webhooks/*
+    @webhook path /api/webhooks/replicate/prediction /api/webhooks/replicate/probe
     handle @webhook {
         reverse_proxy localhost:8080
     }
@@ -234,12 +191,8 @@ services:
     image: simpletuner:latest
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.simpletuner.rule=Host(`training.yourcompany.com`)"
-      - "traefik.http.routers.simpletuner.tls=true"
       - "traefik.http.services.simpletuner.loadbalancer.server.port=8080"
-      - "traefik.http.middlewares.replicate-ips.ipwhitelist.sourcerange=34.82.0.0/16,35.185.0.0/16"
-      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && PathPrefix(`/api/webhooks`)"
-      - "traefik.http.routers.webhook.middlewares=replicate-ips"
+      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && (Path(`/api/webhooks/replicate/prediction`) || Path(`/api/webhooks/replicate/probe`))"
       - "traefik.http.routers.webhook.tls=true"
 ```
 
@@ -247,13 +200,7 @@ services:
 
 ## Webhook Events {#webhook-events}
 
-| Event | Description |
-|-------|-------------|
-| `start` | Job started running |
-| `logs` | Training log output |
-| `output` | Job produced output |
-| `completed` | Job finished successfully |
-| `failed` | Job failed with error |
+SimpleTuner requests `start` and `completed` for managed prediction callbacks. A `completed` delivery contains the final prediction status, which can be `succeeded`, `failed` or `canceled`. [Replicate](https://replicate.com/docs/topics/webhooks/setup-webhook)
 
 ## Troubleshooting {#troubleshooting}
 
@@ -278,7 +225,7 @@ services:
 **Webhook not receiving events**
 - Verify tunnel is running and accessible
 - Check webhook URL includes `https://`
-- Test manually: `curl -X POST https://your-url/api/webhooks/replicate -d '{}'`
+- Test manually: `curl -X POST https://your-url/api/webhooks/replicate/probe -d '{}'`
 
 **Connection issues through proxy**
 ```bash
@@ -299,7 +246,7 @@ env | grep -i proxy
 | `PUT /api/cloud/providers/replicate/token` | Save API token |
 | `DELETE /api/cloud/providers/replicate/token` | Delete API token |
 | `POST /api/cloud/jobs/submit` | Submit training job |
-| `POST /api/webhooks/replicate` | Webhook receiver |
+| `POST /api/webhooks/replicate/prediction` | Webhook receiver |
 
 ## Links
 

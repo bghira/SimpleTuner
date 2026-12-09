@@ -71,7 +71,7 @@ Optional VRAM savers:
 
 ### Start training (CLI)
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 Or launch the Web UI and submit a job with the same config.
 

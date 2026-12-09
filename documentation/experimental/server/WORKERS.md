@@ -44,7 +44,7 @@ Under **Check remote access**, **Check Access and routes** shows Cloudflare Acce
 
 ### 2. Create a Worker Token
 
-**Via Web UI:** Administration → Workers → Create Worker
+**Via Web UI:** GPU Workers → Add Worker → Create Worker
 
 **Via API:**
 
@@ -67,6 +67,14 @@ Response includes the token (shown only once):
   "token": "wt_xxxxxxxxxxxx",
   "connection_command": "simpletuner worker --orchestrator-url https://orchestrator.example.com:8001 --worker-token wt_xxxxxxxxxxxx"
 }
+```
+
+### Enrollment from agent chat { #chat-enrollment }
+
+Install a version with file enrollment on both hosts. Transfer the ticket as a private file (mode `0600`) into a writable directory on the worker. Use the dashboard’s reachable HTTPS address or an SSH tunnel to a loopback HTTP address. After registration, keep the file on the worker and restart with the same command. If an unused ticket expires, request a new one in chat.
+
+```bash
+simpletuner worker --orchestrator-url https://panel.example.com --worker-token-file ./worker.credential
 ```
 
 ### 3. Start the Worker
@@ -101,7 +109,7 @@ The worker will:
 
 ### 4. Submit Jobs to Workers
 
-**Via Web UI:** Configure your training, then click **Train in Cloud** → select **Worker** as target.
+In the trainer, select the environment and click **Run**. To override its saved placement, choose **Change workers for this run**, select the hosts in rank order and click **Run on selected workers**.
 
 **Via API:**
 
@@ -174,14 +182,14 @@ OPTIONS:
 The orchestrator monitors worker health:
 
 - **Heartbeat interval:** 30 seconds (worker → orchestrator)
-- **Timeout threshold:** 120 seconds without heartbeat → mark offline
+- **Timeout threshold:** 120 seconds without a heartbeat under normal conditions, or 20 minutes for a persistent worker running a job
 - **Health check loop:** Runs every 60 seconds on orchestrator
 
 ### Handling Failures
 
 **Worker goes offline during a job:**
 
-After an orchestrator suspend, workers have one heartbeat timeout to reconnect. If a single worker goes offline, its job can be requeued once by default. A returning worker still running that job can reclaim it while it is pending and still assigned to that worker. If a member of a managed multi-node group goes offline during training, the job fails and the remaining workers receive cancellation requests.
+The reconnect window starts from the last heartbeat, or from when the orchestrator wakes up or restarts if that is later. The job stays assigned during the window. An explicit training failure is still handled immediately. If a single worker goes offline, its job can be requeued once by default. A returning worker still running that job can reclaim it while it is pending and still assigned to that worker. If a member of a managed multi-node group goes offline during training, the job fails and the remaining workers receive cancellation requests.
 
 **Orchestrator restarts:**
 
@@ -227,9 +235,17 @@ The scheduler matches jobs to workers based on:
 
 To reuse a group, open **Hardware** for the environment. Dismiss the introduction if it is shown, then use **Multi-node setup**. Check the hosts, use **Move up** or **Move down** to set their ranks, review the dataset and shared output paths, then click **Save**. **Run** uses the saved hosts. **Change workers for this run** overrides them once. A busy group queues together. An unavailable rank must be reconnected or replaced. Local copies retain the group, while portable exports omit the worker IDs.
 
+To check datasets before training, select one or more workers in **Hardware → Multi-node setup** and click **Test datasets**. The check uses the saved environment configuration and tests each host in the displayed rank order. Save dataset edits before testing. The **Datasets → Test connection** button checks the dataset from the orchestrator.
+
+You can also run `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Add `--format json` for scripts. An unsuccessful or unavailable host result produces a nonzero exit status. The worker uses the managed dataset snapshot when present and reads its own dataset config otherwise. Checks cover source access and local cache permissions, including the nearest existing parent for a new cache directory. Remote cache write access may be unavailable to a read-only check. The probe does not start training or create local cache directories.
+
+Checks use the trainer’s dataset placeholders and default cache directories. For a distributed launch, each worker checks the paths for all its local GPU ranks. A group without a distributed launch topology can still check ordinary paths. Paths that need a distributed rank are reported as unavailable.
+
 With the selected workers idle, **Test group** runs a short NCCL all-reduce across the GPUs in the selection. The result lists each host by machine rank. The test uses the displayed rendezvous address and port and does not load a model.
 
-In **Run**, check hosts with the same CUDA GPU model in machine-rank order. The first checked host is rank 0. The job waits until every selected host is idle. Each host uses as many GPUs as the smallest host in the group. Training Progress lists the workers together in rank order.
+In **Run**, select hosts in machine-rank order. The first checked host is rank 0. The job waits until every selected host is idle. Each host uses as many GPUs as the smallest host in the group. Training Progress lists the workers together in rank order.
+
+By default, the workers must have the same GPU model. To combine CUDA models such as H100 and H200, select **Allow mixed GPU models**. Save the setting in **Hardware** for this environment, or select it in **Run** for one launch. Choose a per-GPU batch size that fits the smallest device and use **Test group** to check NCCL connectivity.
 
 Run an up-to-date worker agent on each host. The hosts must be able to reach each other and resolve rank 0’s hostname. Set `SIMPLETUNER_WORKER_ADDRESS` on a worker before starting its agent to advertise a reachable hostname or IP. Allow the configured `main_process_port` (default 29500) on rank 0 and the traffic required by your distributed backend. Dataset paths must work on every host. With node-local DDP output, rank 0 collects the complete checkpoint. Copy it to each node’s `output_dir` before resuming with the same topology. Sharded FSDP and DeepSpeed checkpoints require shared storage. [DDP / FSDP / DeepSpeed](../../DISTRIBUTED.md)
 
@@ -237,7 +253,18 @@ In **GPU Workers**, open **Configure Worker** on the host you plan to use as ran
 
 Under **Training GPU IDs**, select devices in the order you want the worker to use them. IDs refer to the CUDA devices visible to that agent. Clear all selections to restore worker defaults. A group uses the same process count on every host, taking the first assigned GPUs up to the smallest available count. When you select remote workers in **Hardware**, use **GPU Workers** to edit their assignments.
 
-In **Checkpoints**, select a run under **Remote Worker Checkpoints** to see checkpoint paths, sizes, and filenames in its worker-side output directory. Multi-node runs use rank 0. Browsing requires an up-to-date, connected lead agent and works after the run finishes as long as the worker retains the job configuration and output directory.
+In **Configure Worker**, use **GPU circuit breaker** to control the software breaker for future launches on that worker. The default is enabled with one hardware slowdown poll. Raise **Consecutive hardware slowdown polls** to require repeated `hw_slowdown` readings from the same GPU at five-second intervals. Power-brake faults, the ECC error threshold, and temperatures near shutdown can still trip the enabled breaker on the first reading. Use an updated worker agent.
+
+The **Remove worker** button checks which saved environments and active training jobs use the worker. If the worker has no assignments, tick the confirmation box. If the dialog lists an environment or job, review it and type **DELETE** in uppercase. Removing a worker can interrupt training. Update the worker selection in any listed environments before starting them again.
+
+The **Checkpoints** tab follows the active training environment automatically. For a remote run, its cards show checkpoints from the lead worker’s output directory (rank 0 for multi-node jobs). The tab uses the active run when available, or the most recent run that started in that environment. The lead agent must be connected. Finished remote runs can be browsed while the worker retains the job config and output directory.
+
+The Easy Mode and full-form resume selectors use the same checkpoint source as the **Checkpoints** tab. Select a worker or shared output directory that can access the checkpoint before starting training. Selecting a checkpoint does not copy its files. To browse a particular run, pass its `job_id` with `environment` to `GET /api/checkpoints`. For local and worker jobs, the inventory covers that job’s recorded output directory, which can be shared with other runs.
+
+The orchestrator saves the lead worker’s dataset configuration with credential fields and URL authentication removed. In **Job Queue**, select a finished worker job and open **Dataset configuration** to inspect its snapshot while the worker is offline. Older jobs without a snapshot can show the dataset configuration bundled at launch, when available. The dataset editor continues to use the local configuration after the run ends or when you enable a local copy.
+
+Worker metric history keeps up to 720 samples for each job’s latest assignment, preserving recent samples and thinning older ones. The orchestrator saves the first sample, saves updates at most every 30 seconds during training, and saves the remaining samples when the worker reports completion, failure, or cancellation. An unexpected server stop can lose the latest unsaved samples. The Metrics tab lists up to 100 worker runs with history. Job-specific history remains available until the job record is removed.
+
 
 ## Monitor another node in a distributed job
 
@@ -320,7 +347,39 @@ Request a drain for this worker.
 curl -s -X POST http://localhost:8001/api/admin/workers/w_abc123/drain
 ```
 
-The orchestrator records `DRAINING` and sends a `drain` event if the worker is connected. The current worker agent ignores this event and continues its current job. A later heartbeat can restore `BUSY` or `IDLE`. Once idle again, the worker can receive new jobs.
+Drain lets the current job finish and prevents new single-worker and group assignments. Scheduling stays paused across heartbeats, reconnects and orchestrator restarts. Use **Resume scheduling** in GPU Workers, or run the commands below. Resuming makes the host eligible when it is connected and idle.
+
+```bash
+simpletuner workers drain WORKER_ID
+simpletuner workers resume WORKER_ID
+```
+
+Use the worker IDs from the inventory. The order on the command line sets the machine ranks. A one-run selection leaves the environment’s saved group intact.
+
+```bash
+simpletuner workers list
+simpletuner workers configure WORKER_A --address gpu-a.internal --gpu-ids 0 1
+simpletuner workers test-group WORKER_A WORKER_B
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B --dry-run
+simpletuner jobs submit ENV --worker WORKER_A --worker WORKER_B
+```
+
+### Update a worker's source { #update-a-workers-source }
+
+On **GPU Workers**, clean checkouts with identical Git trees show **Up to date**, even if their commit IDs differ after a merge. **Needs update** means the worker reported an older commit with different contents or an older release, or its connection lacks checkpoint gallery support. Hover over the indicator to see what was compared. **Different build** can mean a newer or divergent checkout. If the worker is offline, the page shows its last report. When an update is needed, let the worker finish its current job, update the installation, and restart the worker. The indicator refreshes after it reconnects.
+
+On a persistent worker that you manage, set `SIMPLETUNER_WORKER_UPDATE_CHECKOUT` to its dedicated, clean Git checkout. Install SimpleTuner into the worker's Python environment with `python -m pip install -e .` from that checkout and launch the worker in persistent mode. Only opt in if you trust the orchestrator's worker administrators to choose code from the checkout's `origin`.
+
+An administrator with `admin.workers` can run:
+
+```bash
+simpletuner workers update WORKER_ID --branch BRANCH --expected-revision FULL_SHA
+simpletuner workers revision WORKER_ID
+```
+
+The update request drains the idle worker, verifies the exact tip of the named branch on `origin`, switches to a new local branch or fast-forwards the existing local branch to that commit, and replaces the worker process using the same Python invocation. It does not install dependencies. Dirty checkouts, branches with unique local commits or checked out in another worktree, and workers with active assignments are rejected. The worker stays drained on success or failure.
+
+Before resuming scheduling with `simpletuner workers resume WORKER_ID`, check that `revision` matches the expected SHA, `connected` is true, and `session_id` differs from the one returned by the update command. A Git checkout change alone is not proof the new process is running.
 
 ### Rotate Token
 
@@ -387,7 +446,7 @@ See [Audit Guide](AUDIT.md) for log access.
 
 ### Worker Goes Offline Unexpectedly
 
-**Heartbeat timeout (120s)**
+**Missed heartbeats**
 - Check network stability between worker and orchestrator
 - Look for resource exhaustion (CPU/memory) on worker
 
@@ -430,6 +489,7 @@ See [Audit Guide](AUDIT.md) for log access.
 | `/api/admin/workers/{id}` | PATCH | Set `gpu_ids` or `distributed_address_override` |
 | `/api/admin/workers/{id}` | DELETE | Remove worker |
 | `/api/admin/workers/{id}/drain` | POST | Drain worker |
+| `/api/admin/workers/{id}/resume` | POST | Resume worker scheduling |
 | `/api/admin/workers/{id}/token` | POST | Rotate token |
 
 ## See Also

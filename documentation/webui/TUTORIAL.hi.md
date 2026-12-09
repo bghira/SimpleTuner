@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## पहली बार सेटअप: admin अकाउंट बनाना
 
-पहली बार लॉन्च पर, SimpleTuner आपसे एक administrator अकाउंट बनाने को कहता है। WebUI खोलते ही आपको setup स्क्रीन दिखेगी जो पहला admin user बनाने के लिए कहती है।
+स्थानीय ट्रेनिंग एकल-उपयोगकर्ता मोड में चल सकती है। बहु-उपयोगकर्ता पहुँच या प्रबंधित Cloudflare Tunnel चालू करने के लिए **Manage Users** खोलें, पहला व्यवस्थापक खाता बनाएँ और साइन इन करें।
 
 अपना email, username, और एक सुरक्षित पासवर्ड दर्ज करें। इस अकाउंट में पूर्ण प्रशासनिक अधिकार होंगे।
 
@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 पेज लोड होने के बाद, आपके environment को सेटअप करने के लिए onboarding प्रश्न पूछे जाएंगे।
 
+**Create Your First Environment** चरण में आप **Set up with agent** चुन सकते हैं। यदि Agents बंद है, तो कोई इंस्टॉल किया हुआ कोडिंग टूल चुनकर उसे चालू करें। आपके चुने विकल्पों के साथ फ़्लोटिंग चैट खुलेगी और सेटअप पूरा करने के लिए एजेंट बाकी जानकारी पूछेगा।
+
 #### Configuration directory
 
 विशेष configuration मान `configs_dir` एक फ़ोल्डर की ओर इंगित करता है जिसमें आपकी सभी SimpleTuner configurations होती हैं, जिन्हें subdirectories में व्यवस्थित करने की सलाह है - **Web UI यह आपके लिए कर देगा**:
@@ -135,10 +137,11 @@ configs/
 
 यदि आप पहले बिना WebUI के SimpleTuner उपयोग कर रहे थे, तो आप अपने मौजूदा config/ फ़ोल्डर को पॉइंट कर सकते हैं और आपके सभी environments अपने आप discover हो जाएंगे।
 
-नए उपयोगकर्ताओं के लिए, configs और datasets का डिफ़ॉल्ट लोकेशन `~/.simpletuner/` होगा और सलाह है कि datasets को अधिक स्पेस वाली जगह पर ले जाएँ:
+#### आउटपुट डायरेक्टरी
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+वह डायरेक्टरी चुनें जहाँ SimpleTuner चेकपॉइंट और वैलिडेशन इमेज सहेजेगा। फिर **Save & Continue** चुनें।
 
+[![सेटअप विज़ार्ड में आउटपुट डायरेक्टरी](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### (Multi-)GPU चयन और कॉन्फ़िगरेशन
 
@@ -148,15 +151,15 @@ configs/
 
 यदि आपके पास कई GPUs हैं और आप सिर्फ दूसरे GPU का उपयोग करना चाहते हैं, तो आप यहाँ यह सेट कर सकते हैं।
 
-> **Multi-GPU उपयोगकर्ताओं के लिए नोट:** कई GPUs के साथ ट्रेनिंग करने पर आपके डेटासेट आकार की आवश्यकताएँ अनुपातिक रूप से बढ़ती हैं। प्रभावी बैच साइज़ `train_batch_size × num_gpus × gradient_accumulation_steps` होता है। यदि आपका डेटासेट इससे छोटा है, तो आपको या तो अपने डेटासेट कॉन्फ़िगरेशन में `repeats` बढ़ाना होगा या Advanced सेटिंग्स में `--allow_dataset_oversubscription` विकल्प सक्षम करना होगा। अधिक विवरण के लिए नीचे [बैच साइज़ सेक्शन](#multi-gpu-batch-size-considerations) देखें।
+कई GPU इस्तेमाल करते समय जाँचें कि डेटासेट [प्रभावी बैच साइज़](#multi-gpu-batch-size-considerations) के लिए पर्याप्त है।
 
 #### अपना पहला training environment बनाना
 
-यदि आपके `configs_dir` में कोई pre-existing configurations नहीं मिलीं, तो आपको **अपना पहला training environment** बनाने के लिए कहा जाएगा:
+यदि आपके `configs_dir` में कोई pre-existing configurations नहीं मिलीं, तो आपको **अपना पहला training environment** बनाने के लिए कहा जाएगा।
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+परिवेश को नाम दें और मॉडल परिवार व वेरिएंट चुनें। किसी मौजूदा उदाहरण से शुरुआत करने के लिए **Bootstrap From Example** चुनें। सहेजने के लिए **Create Environment** या चैट में आगे बढ़ने के लिए **Set up with agent** चुनें।
 
-**Bootstrap From Example** का उपयोग करके एक example config चुनकर शुरू करें, या यदि आप setup wizard उपयोग करना चाहते हैं तो एक वर्णनात्मक नाम दर्ज करके एक random environment बना लें।
+[![पहला परिवेश बनाने का फ़ॉर्म और एजेंट का विकल्प](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### Training environments के बीच स्विच करना
 
@@ -172,13 +175,13 @@ configs/
 
 मैंने एक व्यापक setup wizard बनाने पर काफी मेहनत की है, जो आपको सबसे महत्वपूर्ण सेटिंग्स को आसानी से कॉन्फ़िगर करने में मदद करेगा।
 
+किसी भी चरण में **Send to agent** चुनकर अपने चयन के साथ फ़्लोटिंग चैट में आगे बढ़ें। अगर कोई बातचीत या ड्राफ़्ट पहले से है, तो आप उसे रख सकते हैं या विज़ार्ड के लिए नई चैट शुरू कर सकते हैं।
+
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-ऊपरी बाएँ navigation मेनू में Wizard बटन आपको selection dialogue पर ले जाएगा:
+साइडबार में **Wizard** खोलें। **Model Family** में ट्रेनिंग के लिए आर्किटेक्चर चुनें। अगर उस परिवार में कई वेरिएंट हैं, तो अगले चरण में एक चुनें।
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-फिर सभी built-in model variants प्रस्तुत किए जाते हैं। हर variant आवश्यक सेटिंग्स जैसे Attention Masking या extended token limits पहले से सक्षम करता है।
+[![विज़ार्ड में मॉडल परिवारों की सूची](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### LoRA मॉडल विकल्प
 
@@ -192,14 +195,9 @@ Cosmos2, Sana, और PixArt जैसे छोटे मॉडल्स को
 
 #### Full-rank training
 
-Full-rank training की सलाह नहीं दी जाती, क्योंकि सामान्यतः यह LoRA/LyCORIS की तुलना में समान डेटासेट के लिए बहुत अधिक समय और संसाधन लेता है।
+**Full Model** चुनें, फिर **Acceleration Strategy** में **None**, **DeepSpeed** या **FSDP2** चुनें। विज़ार्ड उस विकल्प की सेटिंग दिखाएगा। अटेंशन कॉन्टेक्स्ट कई GPU में बाँटने के लिए **Context Parallel Size** को 1 से अधिक रखें।
 
-हालाँकि, यदि आप full checkpoint ट्रेन करना चाहते हैं, तो आप यहाँ DeepSpeed ZeRO stages कॉन्फ़िगर कर सकते हैं, जो Auraflow, Flux, और बड़े मॉडल्स के लिए आवश्यक होंगे।
-
-FSDP2 समर्थित है, लेकिन इस wizard में कॉन्फ़िगर नहीं किया जा सकता। यदि आप इसे उपयोग करना चाहते हैं तो DeepSpeed को disabled छोड़ दें और बाद में FSDP2 मैन्युअली कॉन्फ़िगर करें।
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
-
+[![पूरे मॉडल की ट्रेनिंग के लिए चुना गया FSDP2](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### आप कितने समय तक ट्रेन करना चाहते हैं?
 
@@ -217,65 +215,45 @@ FSDP2 समर्थित है, लेकिन इस wizard में क�
 
 #### Checkpoint frequency
 
-Training के दौरान आपका मॉडल समय-समय पर disk पर save होगा। अधिक checkpoints रखने के लिए अधिक disk space चाहिए।
+इस उदाहरण में हर 100 स्टेप पर एक चेकपॉइंट सहेजा जाता है और सबसे हाल के पाँच रखे जाते हैं। ट्रेनिंग जारी रखने के लिए सहेजे गए चेकपॉइंट से फिर शुरू करें।
 
-Checkpoints बाद में training resume करने देते हैं, बिना सभी steps दोबारा चलाए। कुछ checkpoints रखने से आप अपने मॉडल के कई versions test कर सकते हैं और जो सबसे अच्छा काम करे उसे रख सकते हैं।
-
-हर 10% पर checkpoint रखना recommended है, हालांकि यह इस बात पर निर्भर करता है कि आप कितने data पर train कर रहे हैं। छोटे dataset के साथ, overfitting से बचने की जांच के लिए आपको अक्सर checkpoint करना चाहिए।
-
-बहुत बड़े datasets में लंबे checkpoint intervals बेहतर होते हैं ताकि उन्हें disk पर लिखने में समय बर्बाद न हो।
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
+[![100 स्टेप का अंतराल और पाँच चेकपॉइंट रखने की सीमा](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
 #### Model validations
 
-यदि आप trainer को समय-समय पर इमेजेस जनरेट करवाना चाहते हैं, तो wizard के इस चरण पर एक single validation prompt कॉन्फ़िगर कर सकते हैं। wizard पूरा होने के बाद `Validations & Output` टैब में multiple prompt library कॉन्फ़िगर की जा सकती है।
+वैलिडेशन चालू करें, एक प्रॉम्प्ट लिखें और चुनें कि कितने ट्रेनिंग स्टेप के बाद नया सैंपल बनना चाहिए। कई प्रॉम्प्ट के लिए विज़ार्ड के बाद **Validations & Output** में प्रॉम्प्ट लाइब्रेरी जोड़ें।
 
-संदर्भ इमेज स्वीकार करने वाले मॉडलों के लिए एक ही लाइब्रेरी में टेक्स्ट प्रॉम्प्ट और संपादन निर्देश रख सकते हैं। संपादन वाली प्रविष्टि में वर्कर की फ़ाइल का पथ `image_path` में दें। सापेक्ष पथ लाइब्रेरी की डायरेक्टरी से शुरू होते हैं।
+वैलिडेशन के दौरान कॉन्फ़िगर किए गए raw webhook पर बीच की इमेज भेजने के लिए **Stream validation previews** चालू करें और सैंपलिंग स्टेप का अंतराल चुनें। समर्थित मॉडलों में HDiT+, DeepFloyd IF, Flux, SDXL और SD3 शामिल हैं।
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![वैलिडेशन प्रॉम्प्ट और प्रीव्यू का अंतराल](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-क्या आप validation को अपने स्वयं के script या सेवा में आउटसोर्स करना चाहते हैं? wizard के बाद validation टैब में **Validation Method** को `external-script` पर सेट करें और `--validation_external_script` दें। आप placeholders जैसे `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` और किसी भी `validation_*` config मान (जैसे `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`) के साथ training context पास कर सकते हैं। training को ब्लॉक किए बिना fire-and-forget के लिए `--validation_external_background` सक्षम करें।
+सैंपल वाले चेकपॉइंट के लिए **Checkpoints** खोलें, उसका स्टेप चुनें और **Validation Gallery** में थंबनेल पर क्लिक करके पूरी इमेज देखें।
 
-डिस्क पर checkpoint लिखते ही hook चाहिए? हर save के तुरंत बाद script चलाने के लिए `--post_checkpoint_script` उपयोग करें (uploads शुरू होने से पहले)। यह वही placeholders स्वीकार करता है, जहाँ `{remote_checkpoint_path}` खाली रहता है।
+[![वैलिडेशन गैलरी में पहाड़ी झील का सैंपल](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-यदि आप SimpleTuner की built-in publishing providers (या Hugging Face Hub uploads) बनाए रखना चाहते हैं लेकिन remote URL के साथ अपनी automation ट्रिगर करना चाहते हैं, तो `--post_upload_script` उपयोग करें। यह हर upload पर placeholders `{remote_checkpoint_path}`, `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` के साथ चलती है। SimpleTuner script output कैप्चर नहीं करता—अपने tracker अपडेट्स सीधे script से emit करें।
+बाहरी स्क्रिप्ट और चेकपॉइंट सहेजने या अपलोड करने पर चलने वाले हुक के लिए [विकल्प और उदाहरण](../OPTIONS.hi.md#-validation_external_script) देखें।
 
-उदाहरण hook:
+??? example "प्रॉम्प्ट लाइब्रेरी में रेफ़रेंस इमेज का इस्तेमाल"
 
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
+    संदर्भ इमेज स्वीकार करने वाले मॉडलों के लिए एक ही लाइब्रेरी में टेक्स्ट प्रॉम्प्ट और संपादन निर्देश रख सकते हैं। संपादन वाली प्रविष्टि में वर्कर की फ़ाइल का पथ `image_path` में दें। सापेक्ष पथ लाइब्रेरी की डायरेक्टरी से शुरू होते हैं।
 
-जहाँ `notify.sh` URL को आपके tracker web API पर पोस्ट करता है। आप इसे Slack, कस्टम dashboards, या किसी अन्य इंटीग्रेशन के लिए अनुकूलित कर सकते हैं।
-
-Working sample: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` `{remote_checkpoint_path}`, `{model_family}`, `{model_type}`, `{lora_type}`, और `{huggingface_path}` का उपयोग करके uploads के बाद Replicate inference ट्रिगर करना दिखाता है।
-
-Another sample: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` WaveSpeed API कॉल करता है और परिणाम के लिए पोल करता है, वही placeholders उपयोग करते हुए।
-
-Flux-focused sample: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` fal.ai Flux LoRA endpoint कॉल करता है; इसे `FAL_KEY` चाहिए और केवल तब चलता है जब `model_family` में `flux` शामिल हो।
-
-Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` किसी दूसरे GPU (डिफ़ॉल्ट `cuda:1`) पर Flux LoRA inference चलाता है और uploads के बिना भी उपयोग किया जा सकता है।
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### Training statistics लॉग करना
 
-यदि आप अपनी training statistics को किसी target API पर भेजना चाहते हैं, तो SimpleTuner कई विकल्प सपोर्ट करता है।
+मेट्रिक्स और वैलिडेशन आउटपुट को ट्रेनिंग की आउटपुट डायरेक्टरी में सहेजने के लिए **SimpleTuner (Local)** चुनें। इन्हें **Metrics → Training Runs** में देखें। आप कोई बाहरी ट्रैकर या **None** भी चुन सकते हैं।
+
+[![लॉगिंग के लिए चुना गया SimpleTuner (Local)](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 नोट: आपका कोई भी व्यक्तिगत डेटा, training logs, captions, या डेटा कभी भी SimpleTuner प्रोजेक्ट डेवलपर्स को नहीं भेजा जाता। आपके डेटा का नियंत्रण **आपके** हाथों में है।
 
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
-
 #### Dataset कॉन्फ़िगरेशन
 
-इस चरण पर, आप तय कर सकते हैं कि किसी मौजूदा dataset को रखना है या नया configuration बनाना है (बाकी को छुए बिना) Dataset Creation Wizard के माध्यम से, जो क्लिक करने पर दिखाई देगा।
+मौजूदा कॉन्फ़िगरेशन रखने के लिए **Keep existing datasets** चुनें। डेटासेट विज़ार्ड खोलने के लिए **Create new dataset** चुनें।
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-**Datasets** में वर्कर से लिया गया कॉन्फ़िग केवल पढ़ने के लिए होता है। संपादन के लिए **Pull locally** और फिर **Enable local copy** चुनें। स्कैन सर्वर के और ट्रेनिंग वर्कर के स्टोरेज क्रेडेंशियल इस्तेमाल करती है। बदलाव अगले रन पर लागू होते हैं। Cloudflare R2 के लिए साइन इन किया हुआ एडमिन **Browse Cloudflare R2 buckets** से क्षेत्र के अनुसार बकेट चुन सकता है।
 
 ##### Dataset Wizard
 
@@ -283,17 +261,15 @@ Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_g
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+डेटासेट का प्रकार और उसका स्टोरेज चुनें। ऑडियो समर्थित मॉडल के लिए **Audio Dataset** दिखता है। TAR या Parquet में इमेज शार्ड के लिए **webshart dataset** चुनें।
 
-लोकल dataset के लिए, आप **Browse directories** बटन का उपयोग करके dataset browser modal खोल सकते हैं।
+[![डेटासेट प्रकार और webshart सहित स्टोरेज विकल्प](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+साइन इन किए हुए एडमिन डेटासेट की स्टोरेज सेटिंग में **Browse Cloudflare R2 buckets** से संबंधित क्षेत्र का बकेट चुन सकते हैं।
 
-यदि आपने onboarding के दौरान datasets डायरेक्टरी सही सेट की है, तो आपको यहाँ अपनी चीज़ें दिखेंगी।
+स्थानीय डेटा के लिए **Browse directories** खोलें। खुला फ़ोल्डर लेने के लिए **Use Current** चुनें, या सबफ़ोल्डर पर क्लिक करके **Select: फ़ोल्डर-नाम** से पुष्टि करें। यहाँ **New Folder** और **Upload** भी उपलब्ध हैं।
 
-जिस डायरेक्टरी को जोड़ना है उस पर क्लिक करें, और फिर **Select Directory**।
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![स्थानीय फ़ोल्डर सूची में चुना गया portraits फ़ोल्डर](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 इसके बाद आप resolution values और cropping कॉन्फ़िगर करने के लिए guided होंगे।
 
@@ -311,15 +287,23 @@ Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_g
 - SimpleTuner को ZIP को उस फ़ोल्डर में extract करने दें (local backends के लिए आकार सीमित; बहुत बड़े archives अस्वीकार हो जाते हैं)।
 - नई अपलोड की गई फ़ोल्डर को तुरंत browser में चुनकर UI छोड़े बिना wizard जारी रखें।
 
+##### वर्कर का डेटासेट कॉन्फ़िगरेशन संपादित करना
+
+**Datasets** में वर्कर का नाम उसकी रीड-ओनली कॉन्फ़िगरेशन के साथ दिखता है। सर्वर पर उसकी कॉपी बनाने के लिए **Pull locally** चुनें।
+
+[![studio-gpu की रीड-ओनली कॉन्फ़िगरेशन और Pull locally बटन](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+**Enable local copy** चुनें, डेटासेट संपादित करें और सहेजें। ये बदलाव अगले रन में लागू होते हैं। स्कैन सर्वर के स्टोरेज क्रेडेंशियल इस्तेमाल करता है और रिमोट ट्रेनिंग वर्कर के।
+
+[![स्थानीय कॉपी उपलब्ध होने पर Enable local copy बटन](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
+
 #### Learning rate, batch size और optimiser
 
-Dataset wizard पूरा होने के बाद (या यदि आपने मौजूदा datasets रखने का विकल्प चुना), आपको optimiser/learning rate और batch size के लिए presets दिए जाएंगे।
+ऑप्टिमाइज़र, लर्निंग रेट, बैच साइज़ और ग्रेडिएंट अक्यूमुलेशन एक साथ सेट करने के लिए प्रीसेट चुनें। हर मान खुद सेट करने के लिए **Manual configuration** चुनें।
 
-ये केवल शुरुआती बिंदु हैं जो नए उपयोगकर्ताओं को अपनी शुरुआती ट्रेनिंग रन में बेहतर विकल्प चुनने में मदद करते हैं - अनुभवी उपयोगकर्ताओं के लिए **Manual configuration** चुनें।
+[![प्रीसेट में लर्निंग रेट, बैच साइज़ और ग्रेडिएंट अक्यूमुलेशन](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
-**नोट**: यदि आप बाद में DeepSpeed उपयोग करने की योजना बना रहे हैं, तो यहाँ optimiser की पसंद ज्यादा मायने नहीं रखती।
-
-##### Multi-GPU Batch Size विचार
+##### Multi-GPU Batch Size विचार { #multi-gpu-batch-size-considerations }
 
 कई GPUs के साथ ट्रेनिंग करते समय, आपका डेटासेट **effective batch size** को संभाल सके यह जरूरी है:
 
@@ -328,47 +312,68 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 यदि आपका डेटासेट इससे छोटा है, तो SimpleTuner एक error देगा और विशिष्ट मार्गदर्शन दिखाएगा। आप:
+
 - batch size घटा सकते हैं
 - अपने डेटासेट कॉन्फ़िगरेशन में `repeats` मान बढ़ा सकते हैं
 - Advanced settings में **Allow Dataset Oversubscription** सक्षम कर सकते हैं ताकि repeats स्वतः समायोजित हो जाएँ
 
 डेटासेट sizing पर अधिक जानकारी के लिए [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) देखें।
 
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
-
 #### Memory optimisation presets
 
-consumer हार्डवेयर पर सेटअप आसान बनाने के लिए, हर मॉडल के लिए light, balanced, या aggressive memory savings चुनने हेतु custom presets दिए गए हैं।
+**Model** खोलें। अगर Easy Mode दिख रहा है, तो पूरा फ़ॉर्म देखने के लिए उसे बंद करें। **Memory Optimisation** में **Load Presets** चुनें।
 
-**Training** टैब के **Memory Optimisation** सेक्शन में आपको **Load Presets** बटन मिलेगा:
+[![Model टैब की मेमोरी सेटिंग में Load Presets बटन](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+अपने मॉडल के लिए प्रीसेट चुनें, **Apply to Form** दबाएँ और फिर **Save** से परिवेश सहेजें।
 
-जिससे यह इंटरफ़ेस खुलता है:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![फ़ॉर्म पर लागू करने के लिए चुना गया Balanced ब्लॉक स्वैप प्रीसेट](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### Review और save
 
-यदि आप चुनी गई सभी values से खुश हैं, तो **Finish** पर क्लिक करें।
+सारांश जाँचें। कोई विकल्प बदलने के लिए **Edit** चुनें और सक्रिय परिवेश पर सेटिंग लागू करने के लिए **Finish** दबाएँ।
 
-इसके बाद आपका नया environment सक्रिय रूप से selected होगा और training के लिए तैयार रहेगा!
+[![विज़ार्ड का सारांश और Edit व Finish बटन](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-अधिकांश मामलों में यही सभी सेटिंग्स होंगी जिनकी आपको जरूरत होती है। आप अतिरिक्त datasets जोड़ सकते हैं या अन्य सेटिंग्स बदल सकते हैं।
+सहेजी गई कॉन्फ़िगरेशन प्रबंधित करने के लिए **Environments** खोलें। परिवेशों की सूची देखने के लिए परिचय बंद करें।
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![ट्रेनिंग परिवेश का परिचय और कॉन्फ़िगरेशन की श्रेणियाँ](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-**Environment** पेज पर आपको नया कॉन्फ़िगर किया हुआ training job दिखेगा, और configuration को download या duplicate करने के बटन होंगे, यदि आप इसे template की तरह उपयोग करना चाहते हैं।
+**Basic** टैब में पहले **Quick Start — Easy Mode** दिखता है। पूरा फ़ॉर्म देखने के लिए पैनल बंद करें। Default परिवेश की सेटिंग अपनाने के लिए **Use environment defaults** चालू करें।
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
+[![Basic टैब पर Quick Start पैनल](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-**नोट**: **Default** environment विशेष है, और इसे सामान्य training environment के रूप में उपयोग करने की सलाह नहीं है; इसकी settings को किसी भी environment में स्वचालित रूप से merge किया जा सकता है जो **Use environment defaults** विकल्प सक्षम करता है:
+### ट्रेनिंग रन की निगरानी
 
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+पेज के नीचे **Training Events** खोलें। वर्कर के लॉग आने पर **Worker** में उसका नाम चुनें। **Training Progress** को उसके शीर्षक में दिए तीर से समेट सकते हैं।
 
-**Training Events** में वर्कर के अनुसार लॉग फ़िल्टर करें या पूरी हुई वैलिडेशन इमेज गैलरी में खोलें। सर्वर बंद करते समय **Stop local jobs** डिफ़ॉल्ट रूप से चुना होता है और **Stop worker jobs** वैकल्पिक है। लोकल ट्रेनर चालू रखने और सर्वर रीस्टार्ट के बाद उनसे फिर जुड़ने के लिए **Stop local jobs** का चयन हटाएँ।
+[![वैलिडेशन के दौरान studio-gpu के फ़िल्टर किए गए इवेंट](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+सहेजी गई इमेज के लिए चेकपॉइंट की [वैलिडेशन गैलरी](#model-validations) खोलें। टर्मिनल में `simpletuner monitor JOB_ID` से जॉब के लॉग, वैलिडेशन आउटपुट और डेटासेट कॉन्फ़िगरेशन देखें।
+
+### सर्वर बंद करना
+
+कौन-से जॉब रुकेंगे यह देखने के लिए **Shutdown** चुनें। **Stop local jobs** पहले से चुना होता है। लोकल ट्रेनर चालू रखने और सर्वर रीस्टार्ट के बाद उनसे दोबारा जुड़ने के लिए इसे अनचेक करें। रिमोट ट्रेनिंग भी रोकनी हो तो **Stop worker jobs** चुनें और पुष्टि करें।
+
+## एजेंट { #notification-agents }
+
+- **कोडिंग टूल जोड़ें।** एडमिन के रूप में **Administration → Agents → Configuration** खोलें और **Set up an agent** चुनें। सर्वर पर इंस्टॉल किया हुआ टूल चुनें। अगर लॉगिन ज़रूरी है, तो उसी खाते से टूल में लॉगिन करें जिससे SimpleTuner चलता है। फिर **Continue → Enable agents** चुनें।
+
+![सेटअप विज़ार्ड में Codex चुना हुआ है और Continue बटन उपलब्ध है](screenshots/agents-setup.png)
+
+- **ट्रेनिंग के बारे में पूछें।** **Interact** खोलकर पूछें “अभी क्या ट्रेन हो रहा है?” या “सबसे हाल की वैलिडेशन इमेज देखो।” चुने हुए एनवायरनमेंट की जानकारी साझा करने के लिए **Provide extra info to agent** चालू रखें। दूसरे पेज पर काम करते समय रोबोट बटन से चैट खोल सकते हैं।
+
+![Interact चैट में मौजूदा ट्रेनिंग के बारे में सवाल भेजने के लिए तैयार है](screenshots/agents-interact.png)
+
+- **कोई काम अपने आप चलाएँ।** **Templates** में निर्देश देखें या नए निर्देश लिखें। डिफ़ॉल्ट रूप से अपने आप कोई रन शुरू नहीं होता। बिल्ट-इन रिपेयर टेम्पलेट चालू करने से पहले उसके निर्देश पढ़ें। वह फ़ाइलें बदल सकता है और पुल रिक्वेस्ट खोल सकता है।
+- **नतीजा देखें।** **Runs → View log** खोलकर देखें कि टूल ने उस जॉब के लिए क्या किया।
+
+टर्मिनल से चैट करने और टेम्पलेट प्रबंधित करने के लिए [एजेंट गाइड](AGENTS_GUIDE.hi.md) देखें।
 
 ## स्थानीय प्रशिक्षण मेट्रिक्स
 
-Logging platform में **SimpleTuner (Local)** चुनें और **Metrics → Training Runs** खोलें। Files, offline report, compression और API के लिए [स्थानीय मेट्रिक्स](LOCAL_METRICS.md) देखें।
+**Metrics → Training Runs** खोलें और सूची से अपना रन चुनें। इस उदाहरण का चार्ट दिखाता है कि 100 ट्रेनिंग स्टेप में `train_loss` कैसे बदला।
+
+[![Alpine lake LoRA रन और ग्लोबल स्टेप के अनुसार ट्रेनिंग लॉस](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+ऑफ़लाइन रिपोर्ट और मेट्रिक्स API के लिए [स्थानीय ट्रेनिंग मेट्रिक्स](LOCAL_METRICS.hi.md) देखें।

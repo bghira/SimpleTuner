@@ -149,20 +149,20 @@ services:
 </details>
 ## प्रमाणीकरण
 
-SimpleTuner मल्टी-यूज़र ऑथेंटिकेशन सपोर्ट करता है। पहली बार लॉन्च पर आपको एक admin अकाउंट बनाना होगा।
+स्थानीय ट्रेनिंग एकल-उपयोगकर्ता मोड में चल सकती है। बहु-उपयोगकर्ता पहुँच या प्रबंधित Cloudflare Tunnel चालू करने के लिए **Manage Users** खोलें, पहला व्यवस्थापक खाता बनाएँ और साइन इन करें।
 
 ### पहली बार सेटअप
 
 देखें कि सेटअप की जरूरत है या नहीं:
 
 ```bash
-curl -s http://localhost:8001/api/cloud/auth/setup/status | jq
+curl -s http://localhost:8001/api/auth/setup/status | jq
 ```
 
 अगर `needs_setup` `true` है, तो पहला admin बनाएं:
 
 ```bash
-curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
+curl -s -X POST http://localhost:8001/api/auth/setup/first-admin \
   -H 'Content-Type: application/json' \
   -d '{
     "email": "admin@example.com",
@@ -177,13 +177,13 @@ curl -s -X POST http://localhost:8001/api/cloud/auth/setup/first-admin \
 
 ```bash
 # Login first (stores session cookie)
-curl -s -X POST http://localhost:8001/api/cloud/auth/login \
+curl -s -X POST http://localhost:8001/api/auth/login \
   -H 'Content-Type: application/json' \
   -c cookies.txt \
   -d '{"username": "admin", "password": "your-secure-password"}'
 
 # Create an API key
-curl -s -X POST http://localhost:8001/api/cloud/auth/api-keys \
+curl -s -X POST http://localhost:8001/api/auth/api-keys \
   -H 'Content-Type: application/json' \
   -b cookies.txt \
   -d '{"name": "automation-key"}' | jq
@@ -896,7 +896,7 @@ Labels glob patterns सपोर्ट करते हैं (`*` किसी
 - `POST /api/configs/{name}/dataloader` – defaults चाहिए तो dataloader फ़ाइल regenerate करें
 - `GET /api/training/status` – high-level state, active `job_id`, और startup stage info
 - `GET /api/training/events?since_index=N` – incremental trainer log stream
-- `POST /api/training/checkpoints` – active job के output directory के checkpoints सूचीबद्ध करें
+- `GET /api/training/checkpoints` – active job के output directory के checkpoints सूचीबद्ध करें
 - `GET /api/system/status?include_allocation=true` – GPU allocation info सहित system metrics
 - `GET /api/queue/stats` – local GPU allocation सहित queue stats
 - `POST /api/queue/submit` – GPU-aware queuing के साथ local या worker job सबमिट करें

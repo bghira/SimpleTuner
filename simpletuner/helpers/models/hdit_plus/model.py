@@ -4,13 +4,16 @@ import math
 from functools import cached_property
 
 import torch
+from accelerate.utils import DistributedDataParallelKwargs, DistributedType
 from diffusers import FlowMatchEulerDiscreteScheduler
 from mup import set_base_shapes
 from transformers import GemmaTokenizer, SiglipTextModel, T5Tokenizer, UMT5EncoderModel
 
 from simpletuner.helpers.configuration.registry import ConfigRegistry, make_default_rule, make_override_rule
+from simpletuner.helpers.data_backend.runtime.context_parallel_sync import get_model_replica_data_info
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelTypes, PipelineTypes, PredictionTypes
 from simpletuner.helpers.models.hdit_plus.pipeline import HDiTPlusPipeline
+from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import (
     SIGLIP_LENGTH,
     SIGLIP_REPO,
@@ -22,6 +25,7 @@ from simpletuner.helpers.models.hdit_plus.text import (
 from simpletuner.helpers.models.hdit_plus.transformer import HDiTPlusTransformer2DModel
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.training.crepa import SpatialConvProjector
+from simpletuner.helpers.training.custom_schedule import apply_flow_schedule_shift
 
 TEXT_FIELDS = ("prompt_embeds", "attention_masks", "prompt_embeds_2", "attention_masks_2")
 PIPELINE_FIELDS = ("prompt_embeds", "prompt_attention_mask", "prompt_embeds_2", "prompt_attention_mask_2")
@@ -97,8 +101,27 @@ class HDiTPlus(ImageModelFoundation):
 
     def check_user_config(self):
         super().check_user_config()
+        if not 0 <= getattr(self.config, "hdit_cosmap_probability", 0.0) <= 1:
+            raise ValueError("hdit_cosmap_probability must be between 0 and 1.")
         if (loops := getattr(self.config, "hdit_coarse_loops", None)) is not None:
             self.MODEL_CLASS._validate_loops(loops)
+        checkpoint = self._checkpoint_config
+        if self._expert_routing == "fixed" and not checkpoint.get("expert_sigma_boundaries"):
+            raise ValueError("Fixed expert routing requires an HDiT+ checkpoint with sigma boundaries.")
+        # Resume can restore a fixed gate from a run initialized with a learned seed.
+        resume_moe = checkpoint.get("expert_sigma_boundaries") and getattr(self.config, "resume_from_checkpoint", None)
+        if (
+            (self._expert_routing == "fixed" or resume_moe)
+            and self.accelerator is not None
+            and self.accelerator.num_processes > 1
+        ):
+            if getattr(self.config, "find_unused_parameters", None) is False:
+                if self._expert_routing == "fixed":
+                    raise ValueError("Fixed HDiT+ routing requires DDP unused-parameter detection.")
+            else:
+                if self.accelerator.ddp_handler is None:
+                    self.accelerator.ddp_handler = DistributedDataParallelKwargs()
+                self.accelerator.ddp_handler.find_unused_parameters = True
         if self.config.model_type != "full" or getattr(self.config, "train_text_encoder", False):
             raise ValueError("HDiT+ uses full-denoiser training with frozen text encoders.")
         if getattr(self.config, "nextlat_enabled", False):
@@ -107,6 +130,63 @@ class HDiTPlus(ImageModelFoundation):
             raise ValueError("The HDiT+ prototype uses the standard RGB flow objective.")
         if getattr(self.config, "crepa_enabled", False) and not getattr(self.config, "irepa_enabled", False):
             raise ValueError("Select iREPA for HDiT+ external representation alignment.")
+
+    def before_accelerator_prepare(self):
+        if self.accelerator.distributed_type != DistributedType.MULTI_GPU or self._expert_routing != "fixed":
+            return
+        # Ranks can run different experts. One bucket per dtype lets each rank
+        # finish its local backward before NCCL waits on the other experts.
+        model = self.get_trained_component(unwrap_model=False)
+        gradient_bytes = sum(p.numel() * p.element_size() for p in model.parameters() if p.requires_grad)
+        self.accelerator.ddp_handler.bucket_cap_mb = max(1, math.ceil(gradient_bytes / (1 << 20)))
+
+    @property
+    def _expert_config(self):
+        return self.get_trained_component().config if getattr(self, "model", None) is not None else self._checkpoint_config
+
+    @property
+    def _expert_routing(self):
+        return getattr(self.config, "hdit_expert_routing", None) or self._expert_config.get("expert_routing", "learned")
+
+    def sample_default_flow_sigmas(self, batch: dict, state: dict) -> torch.Tensor:
+        probability = getattr(self.config, "hdit_cosmap_probability", 0.0)
+        cfg = self._expert_config
+        if self._expert_routing == "fixed":
+            cp, rank, _, _, replicas = get_model_replica_data_info(self.accelerator)
+            if not cp:
+                rank, replicas = self.accelerator.process_index, self.accelerator.num_processes
+            device = self.accelerator.device
+            half = torch.tensor(0.5, dtype=torch.float64, device="cpu")
+            shifted_half = apply_flow_schedule_shift(self.config, self.noise_schedule, half, batch["noise"])
+            return sample_expert_sigmas(
+                cfg["expert_sigma_boundaries"],
+                batch["latents"].shape[0],
+                device=device,
+                rank=rank,
+                replicas=replicas,
+                step=state.get("global_step", 0),
+                shift=(shifted_half / (1 - shifted_half)).item(),
+                scale=self.config.flow_sigmoid_scale,
+                offset=self._get_dataset_timestep_sampling_offset(batch),
+                cosmap=probability,
+                near_clean=cfg.get("near_clean_probability", 0.0),
+            )
+        sigmas = super().sample_default_flow_sigmas(batch, state)
+        if probability:
+            sigmas = self._mix_cosmap(batch, sigmas, probability)
+        if extra := cfg.get("near_clean_probability", 0):
+            near = torch.rand_like(sigmas) * cfg["expert_sigma_boundaries"][0]
+            sigmas = torch.where(torch.rand_like(sigmas) < extra, near, sigmas)
+        return sigmas
+
+    def _mix_cosmap(self, batch, sigmas, probability):
+        # The unshifted CosMap quantile has odds tan(pi * u / 2).
+        u = torch.rand_like(sigmas).clamp_min(torch.finfo(sigmas.dtype).eps / 2)
+        log_odds = torch.tan(u * (math.pi / 2)).log()
+        offset = self.config.flow_sigmoid_scale * self._get_dataset_timestep_sampling_offset(batch)
+        cosmap = torch.sigmoid(log_odds + offset)
+        cosmap = apply_flow_schedule_shift(self.config, self.noise_schedule, cosmap, batch["noise"])
+        return torch.where(torch.rand_like(sigmas) < probability, cosmap, sigmas)
 
     def setup_training_noise_schedule(self):
         self.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=self.config.flow_schedule_shift or 1.0)
@@ -132,6 +212,8 @@ class HDiTPlus(ImageModelFoundation):
                     args[key] = True
                     # Newly added edit parameters need their zero initialization on a real device.
                     args["low_cpu_mem_usage"] = False
+        if (routing := getattr(self.config, "hdit_expert_routing", None)) is not None:
+            args["expert_routing"] = routing
         if (loops := getattr(self.config, "hdit_coarse_loops", None)) is not None:
             args["coarse_loops"] = loops
         return args
@@ -169,7 +251,7 @@ class HDiTPlus(ImageModelFoundation):
         super()._init_crepa_regularizer()
         if self.crepa_regularizer is not None:
             crepa = self.crepa_regularizer
-            depth = len(self.get_trained_component().coarse)
+            depth = self.get_trained_component().config.coarse_depth
             if not 0 <= int(crepa.block_index) < depth:
                 raise ValueError(f"HDiT+ crepa_block_index must select one of the {depth} coarse blocks.")
             self._set_crepa_mup_shapes()
@@ -201,7 +283,7 @@ class HDiTPlus(ImageModelFoundation):
     @cached_property
     def _checkpoint_config(self):
         transformer_path = getattr(self.config, "pretrained_transformer_model_name_or_path", None)
-        path = transformer_path or self.config.pretrained_model_name_or_path
+        path = transformer_path or getattr(self.config, "pretrained_model_name_or_path", None)
         if path:
             subfolder = self.config.pretrained_transformer_subfolder if transformer_path else self.MODEL_SUBFOLDER
             return self.MODEL_CLASS.load_config(
@@ -303,6 +385,13 @@ class HDiTPlus(ImageModelFoundation):
         sigma = prepared_batch["sigmas"].reshape(image.shape[0], -1)[:, 0]
         states = self._new_hidden_state_buffer()
         supervise = self.model.training and torch.is_grad_enabled()
+        router_kwargs = {}
+        model_cfg = self.get_trained_component().config if supervise else None
+        if (
+            getattr(model_cfg, "expert_sigma_boundaries", None)
+            and getattr(model_cfg, "expert_routing", "learned") == "learned"
+        ):
+            router_kwargs["routing_target"] = prepared_batch["latents"]
         clean = self.model(
             image,
             sigma,
@@ -310,11 +399,16 @@ class HDiTPlus(ImageModelFoundation):
             hidden_states_buffer=states,
             reference=prepared_batch.get("conditioning_latents"),
             return_loop_predictions=supervise,
+            **router_kwargs,
         )
+        if router_kwargs:
+            clean, router_loss = clean
         output = {
             "model_prediction": self.MODEL_CLASS.velocity(image, clean[-1] if supervise else clean, sigma),
             "hidden_states_buffer": states,
         }
+        if router_kwargs:
+            output["hdit_router_loss"] = router_loss
         if supervise and len(clean) > 1:
             output["intermediate_predictions"] = tuple(self.MODEL_CLASS.velocity(image, pred, sigma) for pred in clean[:-1])
         if "xm_candidate_count" in prepared_batch:
@@ -323,6 +417,10 @@ class HDiTPlus(ImageModelFoundation):
 
     def loss_with_logs(self, prepared_batch, model_output, apply_conditioning_mask=True):
         loss, logs = super().loss_with_logs(prepared_batch, model_output, apply_conditioning_mask)
+        if "hdit_router_loss" in model_output:
+            router_loss = model_output["hdit_router_loss"]
+            loss = loss + 0.01 * router_loss
+            logs = {**(logs or {}), "hdit_router_loss": router_loss.detach()}
         # XM has selected the final prediction's winning noise draw for every exit.
         if intermediate := model_output.get("intermediate_predictions"):
             losses = [

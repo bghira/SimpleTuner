@@ -27,8 +27,18 @@ class RemoteAccessGate:
                 or (
                     method == "POST"
                     and (
-                        path in {"/api/workers/register", "/api/workers/heartbeat"}
-                        or re.fullmatch(r"/api/workers/job/[^/]+/(status|validation|datasets)", path)
+                        path
+                        in {
+                            "/api/webhooks/replicate/prediction",
+                            "/api/workers/register",
+                            "/api/workers/enroll",
+                            "/api/workers/heartbeat",
+                            "/api/workers/latency-result",
+                            "/api/workers/throughput-result",
+                            "/api/workers/dataset-preflight-result",
+                            "/api/workers/update-failed",
+                        }
+                        or re.fullmatch(r"/api/workers/job/[^/]+/(status|validation|datasets|checkpoints)", path)
                     )
                 )
                 or (method == "PUT" and path.startswith("/api/cloud/storage/"))
@@ -49,7 +59,10 @@ class RemoteAccessGate:
                         "/api/auth/external/oidc/callback-redirect",
                     }
                 )
-                or (method == "POST" and path in {"/api/auth/login", "/api/auth/external/ldap/login"})
+                or (
+                    method == "POST"
+                    and path in {"/api/auth/login", "/api/auth/external/ldap/login", "/api/webhooks/replicate/probe"}
+                )
             ):
                 return await self.app(scope, receive, send)
             request = Request(scope, receive)

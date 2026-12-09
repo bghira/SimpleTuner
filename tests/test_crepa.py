@@ -736,6 +736,17 @@ class CrepaModeTests(unittest.TestCase):
         # Should become (B=2, T=1, P=64, D=4)
         self.assertEqual(projected.shape, (2, 1, 64, 4))
 
+    def test_projector_uses_active_peft_copy_dtype(self):
+        from peft.utils.other import ModulesToSaveWrapper
+
+        reg = CrepaRegularizer(self._make_config(), SimpleNamespace(device=torch.device("cpu")), hidden_size=4)
+        reg.projector = ModulesToSaveWrapper(self._make_projector(), "default")
+        reg.projector.modules_to_save["default"].to(torch.bfloat16)
+        hidden = torch.randn(1, 2, 4)
+        self.assertEqual(reg._project_hidden_states(hidden).dtype, torch.bfloat16)
+        reg.projector.enable_adapters(False)
+        self.assertEqual(reg._project_hidden_states(hidden).dtype, torch.float32)
+
     def test_4d_input_unchanged_regardless_of_mode(self):
         """4D inputs should pass through unchanged in both modes."""
         config = self._make_config()
@@ -1074,13 +1085,14 @@ class CrepaModelFoundationTests(unittest.TestCase):
 
     def test_ema_teacher_context_swaps_and_restores_weights(self):
         component = torch.nn.Linear(2, 2)
+        component.bias.requires_grad_(False)
         original_weight = component.weight.detach().clone()
         original_bias = component.bias.detach().clone()
         args = SimpleNamespace(ema_update_interval=None, ema_device="cpu", ema_cpu_only=True)
         ema_model = EMAModel(
             args=args,
             accelerator=None,
-            parameters=component.parameters(),
+            parameters=[component.weight],
             decay=0.999,
             min_decay=0.999,
             update_after_step=-1,
@@ -1094,7 +1106,8 @@ class CrepaModelFoundationTests(unittest.TestCase):
 
         with foundation._ema_teacher_weights_context():
             self.assertTrue(torch.allclose(component.weight, torch.full_like(component.weight, 3.0)))
-            self.assertTrue(torch.allclose(component.bias, torch.full_like(component.bias, 3.0)))
+            torch.testing.assert_close(component.bias, original_bias)
+            self.assertEqual(len(ema_model.temp_stored_params), 1)
 
         torch.testing.assert_close(component.weight, original_weight)
         torch.testing.assert_close(component.bias, original_bias)

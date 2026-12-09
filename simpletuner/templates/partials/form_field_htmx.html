@@ -839,6 +839,10 @@
                 id="{{ field_id }}"
                 name="{{ field_name }}"
                 data-initial-value="{{ field_value }}"
+                {% if field_id == 'resume_from_checkpoint' %}
+                x-effect="const environment = $store.trainer.activeEnvironment;
+                          $nextTick(() => $store.trainer.updateResumeCheckpointField($el, environment))"
+                {% endif %}
                 {% if field.disabled %}disabled{% endif %}
                 data-debounce="300"
                 hx-post="/api/validate/{{ field_id }}"
@@ -864,6 +868,9 @@
                 {% endif %}
             {% endfor %}
         </select>
+        {% if field_id == 'resume_from_checkpoint' %}
+        <div class="form-text" role="status" data-checkpoint-list-status></div>
+        {% endif %}
 
     {% elif field_type == 'multi_select' %}
         <select class="form-select"

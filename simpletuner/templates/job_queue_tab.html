@@ -66,22 +66,32 @@
                     <button type="button"
                             class="filter-pill"
                             :class="{ 'active': typeFilter === 'all' }"
-                            @click="typeFilter = 'all'; loadJobs()">
+                            @click="setTypeFilter('all')">
                         All
                     </button>
                     <button type="button"
                             class="filter-pill"
                             :class="{ 'active': typeFilter === 'local' }"
-                            @click="typeFilter = 'local'; loadJobs()">
-                        <i class="fas fa-desktop me-1"></i>Local
+                            @click="setTypeFilter('local')">
+                        <i class="fas fa-server me-1"></i>Self-hosted
                     </button>
                     <button type="button"
                             class="filter-pill"
                             :class="{ 'active': typeFilter === 'cloud' }"
-                            @click="typeFilter = 'cloud'; loadJobs()">
+                            @click="setTypeFilter('cloud')">
                         <i class="fas fa-cloud me-1"></i>Cloud
                     </button>
                 </div>
+            </div>
+
+            <div class="filter-group" x-show="typeFilter === 'local'" x-transition>
+                <label class="filter-label" for="queue-execution-filter">Execution</label>
+                <select id="queue-execution-filter" class="form-select form-select-sm" x-model="providerFilter" @change="loadJobs()">
+                    <option value="">All self-hosted jobs</option>
+                    <option value="local">Local</option>
+                    <option value="worker">GPU worker</option>
+                    <option value="kubeflow">Kubeflow</option>
+                </select>
             </div>
 
             <!-- Provider Filter (shown when cloud is selected) -->
@@ -215,8 +225,8 @@
                                  @click="selectJob(job)">
                                 <div class="job-item-main">
                                     <!-- Type Icon -->
-                                    <div class="job-type-icon" :class="'job-type-' + job.job_type">
-                                        <i class="fas" :class="job.job_type === 'local' ? 'fa-desktop' : 'fa-cloud'"></i>
+                                    <div class="job-type-icon" :class="'job-type-' + job.job_type" :title="executionTarget(job).label">
+                                        <i class="fas" :class="executionTarget(job).icon"></i>
                                     </div>
 
                                     <!-- Job Info -->
@@ -238,9 +248,9 @@
 
                                 <!-- Status & Actions -->
                                 <div class="job-item-right">
-                                    <span class="status-badge" :class="'status-' + job.status">
+                                    <span class="status-badge" :class="'status-' + displayStatus(job.status)">
                                         <i class="fas me-1" :class="statusIcon(job.status)"></i>
-                                        <span x-text="job.status"></span>
+                                        <span x-text="displayStatus(job.status)"></span>
                                     </span>
                                     <template x-if="['worker', 'kubeflow'].includes(job.provider) && ['starting', 'running'].includes(job.status)">
                                         <button type="button" class="btn btn-sm btn-outline-danger"
@@ -278,7 +288,7 @@
                             <h6 class="mb-0">
                                 <i class="fas fa-info-circle me-2"></i>Job Details
                             </h6>
-                            <button type="button" class="btn-close btn-close-white btn-sm" @click="selectedJob = null"></button>
+                            <button type="button" class="btn-close btn-close-white btn-sm" @click="selectJob(null)"></button>
                         </div>
 
                         <div class="job-details-body">
@@ -288,17 +298,17 @@
                                 <code class="detail-value" x-text="selectedJob.job_id"></code>
                             </div>
                             <div class="detail-row">
-                                <span class="detail-label">Type</span>
+                                <span class="detail-label">Execution</span>
                                 <span class="detail-value">
-                                    <i class="fas me-1" :class="selectedJob.job_type === 'local' ? 'fa-desktop' : 'fa-cloud'"></i>
-                                    <span x-text="selectedJob.job_type === 'local' ? 'Local' : 'Cloud'"></span>
+                                    <i class="fas me-1" :class="executionTarget(selectedJob).icon"></i>
+                                    <span x-text="executionTarget(selectedJob).label"></span>
                                 </span>
                             </div>
                             <div class="detail-row">
                                 <span class="detail-label">Status</span>
-                                <span class="status-badge" :class="'status-' + selectedJob.status">
+                                <span class="status-badge" :class="'status-' + displayStatus(selectedJob.status)">
                                     <i class="fas me-1" :class="statusIcon(selectedJob.status)"></i>
-                                    <span x-text="selectedJob.status"></span>
+                                    <span x-text="displayStatus(selectedJob.status)"></span>
                                 </span>
                             </div>
                             <template x-if="selectedJob.provider">
@@ -359,6 +369,35 @@
                                         <i class="fas fa-exclamation-triangle me-1"></i>Error
                                     </div>
                                     <div class="error-message" x-text="selectedJob.error_message"></div>
+                                </div>
+                            </template>
+
+                            <template x-if="canDelete(selectedJob) && selectedJob.config_name
+                                            && ['worker', 'kubeflow'].includes(selectedJob.provider)
+                                            && !selectedJob.metadata?.group_check">
+                                <div class="detail-section">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            data-testid="view-job-dataset"
+                                            :aria-expanded="datasetHistory?.jobId === selectedJob.job_id"
+                                            @click="toggleDatasetHistory(selectedJob)">
+                                        <i class="fas fa-database me-1" aria-hidden="true"></i>Dataset configuration
+                                    </button>
+                                    <template x-if="datasetHistory?.jobId === selectedJob.job_id">
+                                        <div class="mt-2">
+                                            <div class="small text-muted" role="status" x-show="datasetHistory.loading">Loading dataset configuration…</div>
+                                            <div class="small text-warning" role="status" x-show="datasetHistory.error || datasetHistory.data?.error"
+                                                 x-text="datasetHistory.error || datasetHistory.data?.error"></div>
+                                            <template x-if="datasetHistory.data?.datasets">
+                                                <div>
+                                                    <div class="small text-muted" data-testid="job-dataset-source"
+                                                         x-text="datasetHistory.data.source === 'launch' ? 'Launch configuration · Read-only' : 'Saved worker snapshot · Read-only'"></div>
+                                                    <pre class="output-path mt-2 mb-0 overflow-auto" style="max-height: 20rem"
+                                                         data-testid="job-dataset-config"
+                                                         x-text="JSON.stringify(datasetHistory.data.datasets, null, 2)"></pre>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </template>
                                 </div>
                             </template>
 

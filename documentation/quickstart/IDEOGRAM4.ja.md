@@ -1,210 +1,216 @@
-# Ideogram 4 クイックスタート
+# Ideogram 4.6 Dev クイックスタート
 
-このガイドでは、SimpleTuner で Ideogram 4 LoRA を学習する方法を説明します。Ideogram 4 は約9Bパラメータの flow-matching 画像モデルで、文字表現、レイアウト、複雑なプロンプト追従に強いモデルです。公開チェックポイントは FP8 重みで配布されており、SimpleTuner でも FP8 をデフォルトとして使います。
+`model_family=ideogram` の既定は Ideogram 4.6 Dev です。モデルが読み込めることを確認するには、付属のテキストから画像を生成する LoRA から始めてください。編集を学習させる場合は、画像ペアの手順に進んでください。同じチェックポイントを使いますが、キャプションと検証入力は異なります。
 
-スターター設定:
+## 1. チェックポイントを選ぶ
 
-```bash
-simpletuner/examples/ideogram/fp8/default/peft-lora/config.json
-```
+| フレーバー | 公開ウェイト | 付属 LoRA プリセット |
+| --- | --- | --- |
+| `4.6` | [BF16](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) | `default`、`48g`、`80g` |
+| `4.6-fp8` | [FP8](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-fp8) | `24g`、`32g` |
+| `4.6-nf4` | [NF4](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-nf4) | スターターをコピーしてフレーバーを変更 |
 
-## ハードウェアと精度
+デバイスに合った手順で SimpleTuner をインストールしてください。Hugging Face で使うフレーバーへのアクセス条件に同意し、ウェイトを取得するマシンで `hf auth login` を実行します。[インストールガイド](../INSTALL.ja.md)
 
-推奨開始点:
+- 公開ウェイトを使うには `base_model_precision=no_change`、学習時は `mixed_precision=bf16` にします。FP8 や NF4 を別の量子化ツールで再量子化する必要はありません。
+- BF16 の Transformer ウェイトだけで約 18 GiB を使います。活性値、テキストエンコーダー、VAE、補助アダプター、検証には別途メモリが必要です。まずバッチサイズ 1 と勾配チェックポイントを使ってください。プリセットの VRAM 区分は目安であり、実測した最低要件ではありません。
+- CUDA でメモリが足りなければ、ネイティブ FP8、次に NF4 を試します。SimpleTuner の NF4 ローダーには CUDA と bitsandbytes が必要です。Apple Silicon では BF16 から始めてください。MPS では FP8 がロード時に逆量子化されるため、CUDA と同じ節約効果はありません。
+- 参照画像が増えるほどシーケンスが長くなります。最初は編集あたり参照 1 枚、1024 スケールで試し、VAE とテキストキャッシュ用のディスク容量も確保します。
 
-- **標準:** FP8 ベース重み、bf16 の LoRA 学習重み、rank 16-32。
-- **低VRAM:** ベースモデルに NF4 を使う。
-- **高VRAM:** 十分なVRAMがある場合は bf16-upcast 重み（`ideogram_fp8_base_upcast=true`）で量子化ロードを避ける。ロード時にネイティブFP8チェックポイントを学習dtypeへ逆量子化します（transformerは約18 GiB）。
+## 2. 動作する LoRA 設定から始める
 
-H100 80GB での実測値です。native FP8（`base_model_precision=fp8-torchao`、`quantize_via=pipeline`）、rank 32 LoRA、bf16 mixed precision、gradient checkpointing 有効、1024px square、validation 無効のトレーニングピーク:
+**WebUI。** `simpletuner server` を実行して `http://localhost:8001` を開き、Ideogram 4.6 の PEFT LoRA サンプルから環境を作ります。デバイスに合ったフレーバーを選んでください。編集を学習させるときは、同じ環境でデモデータを置き換え、検証を設定します。
 
-| Batch size | Peak VRAM |
-| --- | ---: |
-| 1 | 15,999 MiB / 15.6 GiB |
-| 2 | 20,095 MiB / 19.6 GiB |
-| 4 | 28,603 MiB / 27.9 GiB |
+**コマンドライン。** チェックアウトから BF16 スターターと共有データローダーをコピーします。デモでは Domokun を学習し、検証画像も生成します。
 
-Validation には別の生成ピークがあるため、`ideogram_validation=true` を使う場合は余裕を見てください。小さいGPUでは FP8 または NF4、rank 8-16、gradient checkpointing、offload から始めてください。Apple Silicon（MPS）でも Ideogram 4 を学習できます。FP8 チェックポイントは読み込み時に自動で bf16 へ逆量子化されます。メモリ削減には `base_model_precision=int8-sdnq` と `quantize_via=cpu` を指定してください（FP8/NF4 は CUDA 専用です）。
-
-### Torch compile
-
-`torch.compile` では、native FP8 重みに regional compilation を使う設定を推奨します:
-
-```json
-{
-  "dynamo_backend": "inductor",
-  "dynamo_use_regional_compilation": true
-}
-```
-
-通常の `dynamo_backend="inductor"` も動作しますが、モデル全体の初回 step コンパイルは遅くなります。現時点では Ideogram 4 LoRA で `dynamo_mode="reduce-overhead"` や `dynamo_fullgraph=true` は避けてください。PEFT LoRA レイヤーが 2 回目の compiled invocation で CUDA graph output reuse を踏むことがあります。
-
-## 設定
-
-設定と dataloader をコピーします:
+ほかのプリセットは `simpletuner examples list` で探せます。すでに `config/config.json` がある場合は、コピーする前に保存してください。
 
 ```bash
 mkdir -p config/examples/_shared
-cp simpletuner/examples/ideogram/fp8/default/peft-lora/config.json config/config.json
-cp simpletuner/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json config/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json
+cp simpletuner/examples/ideogram/4.6/default/peft-lora/config.json config/config.json
+cp simpletuner/examples/_shared/multidatabackend-ideogram46-dreambooth-1024px.json config/examples/_shared/
+simpletuner train
 ```
 
-重要な項目:
+サンプルは `model_type=lora`、`lora_type=standard`、ランク 32、`lora_format=comfyui` を使います。この形式は ComfyUI が期待する結合済みキーで書き出し、4.6 の全フレーバーに対応します。標準 PEFT LoRA 学習では [Ostris の凍結済み補助アダプター](https://huggingface.co/ostris/ideogram_4_training_adapter/blob/main/ideogram46_training_adapter_v1.safetensors) が既定で読み込まれ、検証では無効になります。読み込まない場合は `disable_assistant_lora=true`、別のアダプターには `assistant_lora_path` を指定します。
+
+**テキストから画像を生成する学習**では、データローダーを自分の画像フォルダーに向け、完成画像を説明するキャプションを書きます。`ideogram_auto_json=true` はプレーンテキストを生成用の形式に変換します。`validation_using_datasets` はオフにし、学習したい被写体やスタイルを確認する検証プロンプトを用意します。
+
+## 3. 編集データセットを用意する
+
+編集の 1 ペアには、モデルが見る**元画像**、生成するべき**編集後の画像**、変更内容を伝える**指示**が必要です。この例では元の商品写真を `before` に、ラベルを直した結果を `after` に置きます。指示は元画像に対するものですが、テキストファイルは `after` の結果画像の隣に置きます。
+
+SimpleTuner は元画像を条件付け用の参照としてエンコードし、別の出力で編集後のターゲットを予測するよう学習します。元画像からノイズ除去を始めたり、編集箇所の外側のピクセルを固定したりするわけではありません。
+
+```text
+label-edits/
+├── train/
+│   ├── after/
+│   │   ├── bottle-001.png
+│   │   ├── bottle-001.txt
+│   │   ├── bottle-002.png
+│   │   └── bottle-002.txt
+│   └── before/
+│       ├── bottle-001.png
+│       └── bottle-002.png
+└── validation/
+    ├── after/
+    │   ├── bottle-051.png
+    │   └── bottle-051.txt
+    └── before/
+        └── bottle-051.png
+```
+
+ファイル名と拡張子だけでなく、相対パスも一致させます。`after/bottle-001.png` に対応するのは `before/bottle-001.png` であり、`before/bottle-001.jpg` ではありません。サブフォルダーも同じ構成にします。未見の商品に編集を適用できるか確かめるには、検証用の商品を学習から外してください。
+
+### 厳密な参照と独立した参照を使い分ける
+
+| モード | SimpleTuner の処理 | 向いている用途 |
+| --- | --- | --- |
+| `reference_strict` | ターゲットのクロップとアスペクトバケットの情報を参照画像にも使う | 位置の揃ったレタッチ、色替え、ラベル修正、復元 |
+| `reference_loose` | ターゲットのクロップとは独立に参照画像を処理する | 構図が異なる被写体、商品、スタイルの参照 |
+
+厳密モードは、**もともと位置の揃った**ペアを揃えたままにします。撮影角度の違う 2 枚を位置合わせする機能ではありません。初回は寸法と構図を一致させ、クロップで編集箇所が見切れないことを確認します。以下の 1024 正方形の例なら寸法を揃えやすく、他のバケットでは**前処理後**の参照画像の各辺が 32 の倍数である必要があります。[条件付けデータセットの項目](../DATALOADER.ja.md#conditioning_type)
+
+### データローダーで編集前と編集後をつなぐ
+
+スターターの LoRA 設定を残し、次の設定を `config/config.json` に追加または上書きします。検証の指示は検証用データから取得するので、Domokun の `validation_prompt` は削除します。
 
 ```json
 {
-  "model_type": "lora",
-  "model_family": "ideogram",
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu",
-  "mixed_precision": "bf16",
-  "train_batch_size": 1,
-  "resolution": 1024,
-  "resolution_type": "pixel_area",
-  "gradient_checkpointing": true,
-  "ideogram_auto_json": true,
+  "data_backend_config": "config/multidatabackend.json",
+  "output_dir": "output/ideogram46-label-edits",
   "ideogram_validation": true,
-  "ideogram_schedule_mu": 0.0,
-  "ideogram_schedule_std": 1.5
+  "validation_using_datasets": true,
+  "eval_dataset_id": "validation-edits",
+  "num_eval_images": 4,
+  "validation_resolution": "1024x1024",
+  "validation_num_inference_steps": 12,
+  "validation_seed": 42
 }
 ```
 
-FP8 が最初の推奨です:
+次のブロックを `config/multidatabackend.json` に保存し、`/datasets/label-edits` をデータの絶対パスに置き換えます。**ターゲット**の `conditioning_data` は参照データセットの ID です。**参照側**の `source_dataset_id` はターゲットを指し、同じ分割からクロップとキャプションを取得できるようにします。参照側の `caption_strategy` は `null` のままにすると編集用キャプションが使われます。
+
+<details>
+<summary>検証用データを分けたデータローダーの全設定</summary>
+
+```json
+[
+  {
+    "id": "train-edits",
+    "type": "local",
+    "instance_data_dir": "/datasets/label-edits/train/after",
+    "caption_strategy": "textfile",
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop": true,
+    "crop_style": "center",
+    "crop_aspect": "square",
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/train/after",
+    "conditioning_data": [
+      "train-references"
+    ]
+  },
+  {
+    "id": "train-references",
+    "type": "local",
+    "dataset_type": "conditioning",
+    "conditioning_type": "reference_strict",
+    "source_dataset_id": "train-edits",
+    "instance_data_dir": "/datasets/label-edits/train/before",
+    "caption_strategy": null,
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/train/before"
+  },
+  {
+    "id": "validation-edits",
+    "type": "local",
+    "dataset_type": "eval",
+    "instance_data_dir": "/datasets/label-edits/validation/after",
+    "caption_strategy": "textfile",
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop": true,
+    "crop_style": "center",
+    "crop_aspect": "square",
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/validation/after",
+    "conditioning_data": [
+      "validation-references"
+    ]
+  },
+  {
+    "id": "validation-references",
+    "type": "local",
+    "dataset_type": "conditioning",
+    "conditioning_type": "reference_strict",
+    "source_dataset_id": "validation-edits",
+    "instance_data_dir": "/datasets/label-edits/validation/before",
+    "caption_strategy": null,
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/validation/before"
+  },
+  {
+    "id": "text-embeds",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "cache_dir": "cache/text/ideogram46/label-edits"
+  }
+]
+```
+
+</details>
+
+`eval` データセットは学習に使われません。Kontext とは異なり、ペアを使って検証するには `validation_using_datasets` をオンにします。`eval_dataset_id` には参照側ではなく検証用の**ターゲット** ID を指定します。接続だけを確認するなら一時的に `train-edits` を指定できますが、それでは汎化性能は測れません。
+
+### 編集の指示を書く
+
+`after/bottle-001.txt` に指示を 1 行で書きます。たとえば「最下行の『250 ml』を『330 ml』に変更する。フォント、行の位置、ラベルの絵柄、ボトルは変えない」と指示します。構造化するなら、変更する項目と残す項目を分けた JSON の `instruction_caption` を 1 行で保存します。4.6 は編集用キャプションをそのまま使います。[公式の編集キャプション形式](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/prompting.md#instruction-caption-schema)
+
+- **精密な編集。** 指示した変更と、影などその自然な影響だけが異なるペアを使います。片方だけをクロップしたり、露出を調整したり、再圧縮したりしないでください。
+- **複数の参照。** `conditioning_data` に ID を追加し、全画像が同時に必要なら `conditioning_multidataset_sampling=combined` を使います。編集元を先頭に置き、全フォルダーに対応画像を入れ、指示では番号で参照画像を指定します。構図が違う補助参照は `reference_loose` にし、combined モードの指示はターゲットに置きます。
+- **復元。** 鮮明な元画像しかないなら、事前に作った参照をリンクする**代わりに**、この設定を学習ターゲットに追加します。SimpleTuner が起動時にぼかした参照を作って保存し、鮮明な元画像がターゲットになります。「内容は変えずにぼけを除去する」などと指示し、検証には別のペアを用意します。[ほかの条件付けジェネレーター](../CONTROLNET.ja.md)
 
 ```json
 {
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu"
+  "conditioning": [
+    {
+      "type": "superresolution",
+      "blur_type": "gaussian",
+      "blur_radius": 3.0,
+      "add_noise": false
+    }
+  ]
 }
 ```
 
-低VRAMでは NF4 を使えます:
-
-```json
-{
-  "base_model_precision": "nf4-bnb",
-  "base_model_default_dtype": "bf16",
-  "quantize_via": "cpu"
-}
-```
-
-Apple Silicon（MPS）では、代わりに SDNQ int8 を使用してください：
-
-```json
-{
-  "base_model_precision": "int8-sdnq",
-  "quantize_via": "cpu"
-}
-```
-
-## Text Embed Cache
-
-Ideogram 4 の text encoder 出力は、13 層の Qwen hidden-state を連結したものです。デフォルトでは、SimpleTuner は text embed cache ファイルへ書き込む前に、transformer の凍結された `llm_cond_norm` と `llm_cond_proj` で raw features を投影します。これにより cache file は大幅に小さくなり、transformer が実際に消費する conditioning tensor を保持できます。
-
-この projection layer は LoRA と full transformer training の両方で凍結されます。text encoder training、標準以外の LoRA、または `llm_cond_norm` / `llm_cond_proj` を明示的に含む LoRA target では、SimpleTuner は raw text encoder output を cache に保持します。
-
-cache の大きなコストは保存された padding ではなく feature 幅です。text embed precompute は prompt ごとの実際の token 長で 1 ファイルを書きます。batch padding は後でメモリ上だけで行われます。raw 13-layer tensor は `13 * 4096 = 53,248` 個の float32 値/token、serialization overhead 前で約 0.203 MiB/token です。512-token caption は raw で約 104 MiB、projected bf16 cache では約 4.5 MiB になります。
-
-この経路を使って Ideogram に似たモデルを scratch から学習し、text projection が固定済み pretrained component ではない場合は、projected cache を無効化し、raw text embed storage がかなり大きくなる前提で計画してください。
-
-raw text encoder features が必要な場合、または cache 互換性をデバッグする場合だけ full cache を使ってください:
-
-```json
-{
-  "text_embed_full_cache": true
-}
-```
-
-これは Ideogram 4 の projected text embed cache 最適化を無効化し、13 層すべての text encoder output を保存します。
-
-## 検証
-
-Ideogram の検証は明示的に有効化するまで無効です:
-
-```json
-{
-  "ideogram_validation": true
-}
-```
-
-上流の Ideogram CFG 推論は、画像のみを処理する別の unconditional transformer を想定しています。`ideogram_validation=true` のみの場合、検証は negative prompt の embeds を conditional transformer に通して unconditional pass を近似するため、プロンプトと negative prompt の挙動を確認できます。
-
-プロキシではなく本物の非対称 CFG を実行するには、別の unconditional transformer を読み込みます:
-
-```json
-{
-  "ideogram_validation": true,
-  "ideogram_load_unconditional_transformer": true
-}
-```
-
-これは Ideogram 4 の凍結された画像専用 unconditional transformer を conditional と並行して読み込みます。検証はテキスト conditioning をゼロにした本物の unconditional pass を実行し、AnyFlow 蒸留は fused guidance のターゲットを negative prompt によるプロキシではなく本物の unconditional ブランチに対して計算します。FP8 チェックポイントでは約 10 GiB、`ideogram_fp8_base_upcast=true` で bf16 に逆量子化する場合は約 18 GiB の追加 VRAM を見込んでください。
-
-VRAM が足りない場合は `ideogram_uncond_ramtorch=true` を設定すると、unconditional transformer を RamTorch 経由で CPU RAM に保持し、forward pass ごとにレイヤーをアクセラレータへストリーミングします（生成速度と引き換えに VRAM を節約）。
-
-## Caption 形式
-
-Ideogram 4 では構造化 JSON caption が望ましいです。推奨フィールド:
-
-- `high_level_description`
-- `style_description`
-- `style_description.color_palette`、hex color を使う
-- `compositional_deconstruction.background`
-- `compositional_deconstruction.elements`
-- 任意の `bbox`、形式は `[x1, y1, x2, y2]`
-
-通常テキストと JSON caption が混在する場合は、次を有効のままにします:
-
-```json
-{
-  "ideogram_auto_json": true
-}
-```
-
-通常テキストは Ideogram JSON schema に包まれ、既存 JSON は正規化されて保持されます。ただし、構図、背景、要素、色まで書いた手動 JSON caption のほうが安定します。
-
-## Prompt upsampling
-
-任意で prompt upsampling を有効化できます:
-
-```json
-{
-  "ideogram_prompt_upsample": true,
-  "ideogram_prompt_enhancer_head_id": "diffusers/qwen3-vl-8b-instruct-lm-head"
-}
-```
-
-アップサンプラーは JSON 変換と埋め込みの前に、正の学習キャプションと検証プロンプトを書き直します。負のプロンプトと dropout の空キャプションは保持されます。展開した埋め込みは別にキャッシュされ、元のファイルも保持されます。
-
-## LoRA と LyCORIS
-
-標準 PEFT LoRA は attention projection を対象にします:
-
-```json
-{
-  "lora_type": "standard",
-  "lora_rank": 32
-}
-```
-
-LyCORIS/LoKr は Ideogram が公開している `Attention` と `FeedForward` モジュールクラスを対象にできます。full-matrix LoKr は非常に大きくなる場合があるため、素早い反復では標準 LoRA から始めてください。
-
-## Loss の目安
-
-Ideogram の loss は他のモデルより高く見えることがあります。`1.0` 付近またはそれ以上でも、モデルが壊れているとは限らず、検証画像の一貫性が失われるとは限りません。
-
-テストでは、step loss が約 `0.3-1.3` の範囲で揺れ、時々より高い spike が出ても、Ideogram は一貫した検証画像を生成しました。低い scalar loss だけを期待せず、検証画像、プロンプト追従、loss が継続的に発散していないかを見て判断してください。
-
-## 学習
+## 4. 学習を開始して検証結果を見る
 
 ```bash
 simpletuner train
 ```
 
-開発環境:
+初回は学習ステップに入る前にメタデータ、VAE 潜在表現、テキスト埋め込みを準備します。編集前と編集後、および学習用と検証用でキャッシュを分けてください。4.0 のキャッシュを使い回したり、4.6 で 4.0 の学習を再開したりしないでください。潜在表現の正規化が異なります。4.6 は Qwen の 13 層分の生の特徴量を保存し、512 トークンのキャプションはシリアライズ前で約 104 MiB になります。
 
-```bash
-CONFIG_BACKEND=json CONFIG_PATH=config/config.json .venv/bin/python simpletuner/train.py
-```
+SimpleTuner での 4.6 のサンプリングは CFG を使いません。検証は 12 ステップから始め、ネガティブプロンプト、4.0 のプロンプト拡張、無条件 Transformer は使いません。同じ検証ペア、シード、解像度でチェックポイントを比較し、参照、正解のターゲット、生成結果を並べます。指示した部分が変わったか、残すはずの部分が変質していないかを別々に確認してください。
+
+### 初回の学習後に調整すること
+
+最初はランク 32 とスターターの学習率を維持し、学習を延ばす前に早い段階のチェックポイントを保存して確認します。編集が弱いときは、まずペアの位置合わせとキャプションを見直します。後半のチェックポイントで編集が強くなっても無関係な部分まで描き直すなら、ランクや学習時間を増やす前に、同じ検証用商品で早い段階の結果と比較してください。
+
+### 推論時の Snapback
+
+SimpleTuner の検証ではモデルの生の出力を表示します。公式実装や ComfyUI の編集ワークフローは **Snapback** も使えます。デコードした画像と最初の参照を比較し、ほとんど変わっていない領域に元のピクセルを戻します。局所編集の繰り返しには便利ですが、微妙な色替えや全体にかけた弱いスタイル変更を打ち消すことがあります。まず無効にしてベースモデルと LoRA を比較し、その後で実運用と同じ条件を試します。[Snapback の公式説明](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/inference.md#keeping-unedited-pixels-exact-snapback)
+
+## 5. トラブルシューティング
+
+| 症状 | 最初に確認すること |
+| --- | --- |
+| 参照がない、またはテキストだけで生成したようになる | 相対パス、拡張子、`conditioning_data`、`source_dataset_id`、検証設定を確認します。 |
+| 被写体の位置や構図が変わる | 元のペアの位置と共有クロップを確認します。位置が合っているペアには厳密モードを使います。 |
+| 最初のステップ前にメモリ不足 | `offload_during_startup=true` を試します。学習中に不足するなら参照数や解像度を下げるか量子化版を選びます。 |
+| 細かい文字や小さな修正が消える | クロップ後と学習解像度で判別できるか確認し、Snapback を使わない出力と比較します。 |
+| 検証が実行されない | `ideogram_validation=true`、正の `validation_steps` を設定し、ログで取得した編集検証ペア数を確認します。 |
+
+## Ideogram 4.0
+
+4.0 を使い続けるには `model_flavour=fp8` または `model_flavour=nf4` を指定します。フレーバー未指定でも公式 4.0 リポジトリを指定すれば対応する旧版が選ばれます。カスタムの 4.0 チェックポイントではフレーバーを明示してください。4.0 はテキストから画像への生成専用で、投影済みのテキストキャッシュを使えます。4.6 の補助アダプターは読み込まれず、旧プロンプト拡張と非対称 CFG は 4.0 専用です。

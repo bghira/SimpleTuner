@@ -20,6 +20,10 @@
 
     [:octicons-arrow-right-24: Tutorial da Web UI](webui/TUTORIAL.md)
 
+    [:octicons-arrow-right-24: Monitorar trabalhos no terminal](JOB_QUEUE.pt-BR.md)
+
+    [:octicons-arrow-right-24: Agentes](webui/AGENTS_GUIDE.pt-BR.md)
+
 -   :material-chart-line:{ .lg .middle } __Métricas locais__
 
     ---
@@ -109,7 +113,7 @@
 | Tipo | Modelos |
 |------|--------|
 | **Imagem** | [HDiT+](quickstart/HDIT_PLUS.pt-BR.md), [MiniMax H3 Image](quickstart/MINIMAX_H3.md), Flux.1/2, [FLUX.3 Image Klein](quickstart/FLUX3_IMAGE.pt-BR.md), [MOSS-Image](quickstart/MOSS_IMAGE.pt-BR.md), SD3, SDXL, Chroma, Auraflow, PixArt, Sana, Lumina2, HiDream e mais |
-| **Vídeo** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, LongCat |
+| **Vídeo** | Wan, LTX Video, Hunyuan Video, Kandinsky 5, [Kandinsky 6](quickstart/KANDINSKY6_VIDEO.pt-BR.md), LongCat |
 | **Áudio** | ACE-Step |
 
 Veja [Guias de Modelos](quickstart/index.md) para documentação completa.

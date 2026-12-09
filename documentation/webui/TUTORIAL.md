@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## First-time setup: Creating an admin account
 
-On first launch, SimpleTuner requires you to create an administrator account. When you visit the WebUI for the first time, you'll see a setup screen prompting you to create the first admin user.
+Local training can use single-user mode. To enable multi-user access or a managed Cloudflare Tunnel, open **Manage Users**, create the first administrator and sign in.
 
 Enter your email, username, and a secure password. This account will have full administrative privileges.
 
@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 Once you have the page loaded, you'll be asked onboarding questions to set up your environment.
 
+When you reach **Create Your First Environment**, you can choose **Set up with agent**. If Agents are off, select an installed coding tool and enable it. A floating chat opens with your environment choices and the agent asks what it needs to finish setup.
+
 #### Configuration directory
 
 The special configuration value `configs_dir` is introduced to point to a folder that contains all of your SimpleTuner configurations, which are recommended to be sorted into subdirectories - **the Web UI will do this for you**:
@@ -135,10 +137,11 @@ configs/
 
 If you've been using SimpleTuner before without a WebUI, you can point to your existing config/ folder and all of your environments will be auto-discovered.
 
-For new users, the default location of your configs and datasets will `~/.simpletuner/` and it's recommended to move your datasets somewhere with more space:
+#### Output directory
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+Choose where SimpleTuner will write training outputs, including checkpoints and validation images. Select **Save & Continue**.
 
+[![Output directory in the setup wizard](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### (Multi-)GPU selection and configuration
 
@@ -148,15 +151,15 @@ After configuring the default paths, you'll reach a step where multi-GPU can be 
 
 If you've got multiple GPUs and would like to just use the second one, this is where you can do that.
 
-> **Note for multi-GPU users:** When training with multiple GPUs, your dataset size requirements increase proportionally. The effective batch size is calculated as `train_batch_size × num_gpus × gradient_accumulation_steps`. If your dataset is smaller than this value, you'll need to either increase the `repeats` setting in your dataset configuration or enable the `--allow_dataset_oversubscription` option in the Advanced settings. See the [batch size section](#multi-gpu-batch-size-considerations) below for more details.
+For multiple GPUs, check that your dataset can fill the [effective batch size](#multi-gpu-batch-size-considerations).
 
 #### Creating your first training environment
 
-If you did not have any pre-existing configurations found in your `configs_dir`, you'll be asked to create **your first training environment**:
+If you did not have any pre-existing configurations found in your `configs_dir`, you'll be asked to create **your first training environment**.
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+Name the environment and choose its model family and flavour. To start from a bundled configuration, use **Bootstrap From Example**. Select **Create Environment** to save it, or **Set up with agent** to continue in chat.
 
-Use **Bootstrap From Example** to select an example config to start from, or simply enter a descriptive name and create a random environment if you prefer to use a setup wizard instead.
+[![First environment form with example and agent options](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### Switching between training environments
 
@@ -172,13 +175,13 @@ Use **Manage Configs** to get to the `Environment` tab where a list of your envi
 
 I've worked hard to provide a comprehensive setup wizard that will help you configure some of the most important settings in a no-nonsense bootstrap to get started.
 
+At any step, choose **Send to agent** to continue in floating chat with your selections. If you already have a conversation or a draft, you can keep it or start a new chat for the wizard.
+
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-In the upper left navigation menu, the Wizard button will bring you to a selection dialogue:
+Open **Wizard** in the sidebar. In **Model Family**, choose the architecture you want to train. If the family has multiple variants, choose one in the next step.
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-And then all built-in model variants are offered. Each variant will pre-enable required settings like Attention Masking or extended token limits.
+[![Model family cards in the configuration wizard](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### LoRA model options
 
@@ -192,13 +195,9 @@ Some small models like Cosmos2, Sana, and PixArt, really do not like being quant
 
 #### Full-rank training
 
-Full-rank training is discouraged, as it generally takes a lot longer and costs more in resources than a LoRA/LyCORIS, for the same dataset.
+Select **Full Model**, then choose **None**, **DeepSpeed**, or **FSDP2** under **Acceleration Strategy**. The wizard shows the controls for your choice. To split the attention context across GPUs, set **Context Parallel Size** above 1.
 
-However, if you do wish to train a full checkpoint, you're able to configure DeepSpeed ZeRO stages here which will be required for larger models like Auraflow, Flux, and larger.
-
-FSDP2 is supported, but not configurable in this wizard. Simply leave DeepSpeed disabled and manually configure FSDP2 later if you wish to use it
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
+[![Full model training with FSDP2 selected](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### How long do you want to train for?
 
@@ -216,67 +215,45 @@ If you do select to publish your model, be mindful to select `Private repo` if y
 
 #### Checkpoint frequency
 
-When training, your model will be saved periodically to disk. Keeping more checkpoints requires greater disk space.
+This example saves a checkpoint every 100 steps and keeps the five newest checkpoints. Resume from a saved checkpoint to continue training.
 
-Checkpoints allow resuming training later without having to repeat all of the steps. Keeping a handful of checkpoints allows testing multiple versions of your model to keep the one that works the best for you.
-
-It's recommended to keep a checkpoint every 10% though it depends on how much data you're training on. With a small dataset, you'll want to checkpoint often to ensure you're not overfitting.
-
-Extremely large datasets will benefit from longer checkpoint intervals to avoid wasting time writing them to disk.
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
-
+[![Checkpoint interval set to 100 steps with a retention limit of five](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
 #### Model validations
 
-If you want the trainer to generate images periodically, you can configure a single validation prompt at this point of the wizard. Multiple prompt library can be configured inside the `Validations & Output` tab after the wizard is complete.
+Enable validations, enter a prompt, and choose how many training steps to wait between samples. For multiple prompts, add a prompt library in **Validations & Output** after the wizard.
 
-For models that accept reference images, a user prompt library can mix text prompts and edit instructions. Set `image_path` on an edit entry to a file on the worker. Relative paths start at the library directory.
+To send intermediate images to a configured raw webhook during validation, enable **Stream validation previews** and choose the sampling-step interval. Supported models include HDiT+, DeepFloyd IF, Flux, SDXL and SD3.
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![Validation prompt and intermediate preview interval](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-Want to outsource validation to your own script or service? Switch the **Validation Method** to `external-script` in the validation tab after the wizard and provide `--validation_external_script`. You can pass training context into the script with placeholders like `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}`, and any `validation_*` config value (e.g., `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`). Enable `--validation_external_background` to fire-and-forget without blocking training.
+When a checkpoint has saved samples, open **Checkpoints**, select its step, and click a thumbnail in **Validation Gallery** to see the image at full size.
 
-Need a hook the moment a checkpoint hits disk? Use `--post_checkpoint_script` to fire a script right after each save (before uploads begin). It accepts the same placeholders, with `{remote_checkpoint_path}` left empty.
+[![Validation Gallery with an alpine lake sample ready to open](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-If you want to keep SimpleTuner's built-in publishing providers (or Hugging Face Hub uploads) but still trigger your own automation with the remote URL, use `--post_upload_script` instead. It runs once per upload with placeholders `{remote_checkpoint_path}`, `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}`. SimpleTuner doesn't capture the script's output—emit any tracker updates directly from your script.
+For external scripts and checkpoint or upload hooks, see the [hook options and examples](../OPTIONS.md#-validation_external_script).
 
-Example hook:
+??? example "Using reference images in a prompt library"
 
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
+    For models that accept reference images, a user prompt library can mix text prompts and edit instructions. Set `image_path` on an edit entry to a file on the worker. Relative paths start at the library directory.
 
-Where `notify.sh` posts the URL to your tracker web API. Feel free to adapt to Slack, custom dashboards, or any other integration.
-
-Working sample: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` demonstrates using `{remote_checkpoint_path}`, `{model_family}`, `{model_type}`, `{lora_type}`, and `{huggingface_path}` to trigger a Replicate inference after uploads.
-
-Another sample: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` calls the WaveSpeed API and polls for the result, using the same placeholders.
-
-Flux-focused sample: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` calls the fal.ai Flux LoRA endpoint; it requires `FAL_KEY` and only runs when `model_family` includes `flux`.
-
-Local GPU sample: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` runs Flux LoRA inference on another GPU (defaults to `cuda:1`) and can be used even when no uploads occur.
-
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### Logging training statistics
 
-SimpleTuner has support for multiple target APIs if you wish to send your training statistics to one.
+Choose **SimpleTuner (Local)** to save metrics and validation media in the training output directory. Open **Metrics → Training Runs** to view them. You can also select an external tracker or **None**.
+
+[![Logging platform choices with SimpleTuner (Local) selected](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 Note: None of your personal data, training logs, captions, or data are **ever** sent to SimpleTuner project developers. Control of your data is in **your** hands.
 
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
-
 #### Dataset Configuration
 
-At this point, you can decide whether to keep any existing dataset, or create a new configuration (leaving any others untouched) through the Dataset Creation Wizard, which will appear upon clicking.
+Choose **Keep existing datasets** to continue with the current configuration, or **Create new dataset** to open the dataset wizard.
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-In **Datasets**, a configuration retrieved from a worker is read-only. Choose **Pull locally**, then **Enable local copy** to edit it. Scans use the server’s storage credentials and training uses the worker’s. Saved dataset changes take effect on the next run. For Cloudflare R2, signed-in administrators can use **Browse Cloudflare R2 buckets** to select a bucket in its jurisdiction.
 
 ##### Dataset Wizard
 
@@ -284,17 +261,15 @@ If you elected to create a new dataset, you'll see the following wizard, which w
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+Choose the dataset type and where the data is stored. **Audio Dataset** appears for audio-capable models. For TAR or Parquet image shards, choose **webshart dataset**.
 
-For a local dataset, you'll be able to use the **Browse directories** button to access a dataset browser modal.
+[![Dataset type and storage choices including webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+For Cloudflare R2, signed-in administrators can open **Browse Cloudflare R2 buckets** in the dataset’s storage settings to choose a bucket in its jurisdiction.
 
-If you've pointed the datasets directory correctly during onboarding, you'll see your stuff here.
+For local data, open **Browse directories**. Choose **Use Current** for the open folder, or click a child folder and confirm with **Select: folder-name**. **New Folder** and **Upload** are available here too.
 
-Click the directory you wish to add, and then **Select Directory**.
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![Local directory picker with portraits selected](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 After this, you'll be guided through configuring resolution values and cropping.
 
@@ -312,13 +287,21 @@ If your images and captions aren't on the box yet, the dataset wizard now includ
 - Let SimpleTuner extract the ZIP into that folder (sized for local backends; very large archives are rejected).
 - Immediately pick the freshly uploaded folder in the browser and continue the wizard without leaving the UI.
 
+##### Edit a worker’s dataset configuration
+
+In **Datasets**, the worker name identifies the read-only configuration. Choose **Pull locally** to copy it to the server.
+
+[![Read-only configuration from studio-gpu with the Pull locally button](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+Choose **Enable local copy**, edit the datasets, and save. The next run uses those changes. Scans use the server’s storage credentials. Remote training uses the worker’s.
+
+[![Local worker dataset copy available with Enable local copy](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
+
 #### Learning rate, batch size & optimiser
 
-Once you complete the dataset wizard (or if you elected to keep your existing datasets), you'll be offered presets for optimiser/learning rate and batch size.
+Choose a preset to set the optimizer, learning rate, batch size and gradient accumulation together. Choose **Manual configuration** to set the values yourself.
 
-These are just starting points that help newcomers make somewhat better choices for their first few training runs - for experienced users, use **Manual configuration** for complete control.
-
-**NOTE**: If you plan on using DeepSpeed later, the optimiser choice doesn't matter much here.
+[![Optimizer presets showing learning rate, batch size and gradient accumulation](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
 ##### Multi-GPU Batch Size Considerations
 
@@ -329,47 +312,68 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 If your dataset is smaller than this value, SimpleTuner will raise an error with specific guidance. You can:
+
 - Reduce the batch size
 - Increase the `repeats` value in your dataset configuration
 - Enable **Allow Dataset Oversubscription** in the Advanced settings to automatically adjust repeats
 
 See [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) for more details on dataset sizing.
 
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
-
 #### Memory optimisation presets
 
-For easier setup on consumer hardware, each model has custom presets included that allow selecting for light, balanced, or aggressive memory savings.
+Open **Model**. If Easy Mode is visible, dismiss it to see the full form. Under **Memory Optimisation**, choose **Load Presets**.
 
-On the **Training** tab's **Memory Optimisation** section, you'll find the **Load Presets** button:
+[![Load Presets in the Model tab’s Memory Optimisation section](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+Select a preset for your model, choose **Apply to Form**, then **Save** the environment.
 
-Which brings up this interface:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![Balanced block swap preset ready to apply to the form](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### Review & save
 
-If you're happy with all of your selected values, go ahead and **Finish** the wizard.
+Check the summary. Use **Edit** to revisit a choice, then **Finish** to apply the settings to the active environment.
 
-You'll then see your new environment actively selected and ready for training!
+[![Wizard summary with Edit and Finish controls](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-In most cases, these settings will be all you'll have needed to configure. You may want to add extra datasets or fiddle with other settings.
+Open **Environments** to manage saved configurations. Dismiss the introduction to see the environment list.
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![Training Environments introduction and configuration categories](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-On the **Environment** page, you'll see the newly-configured training job, and buttons to download or duplicate the configuration, if you wished to use it like a template.
+The **Basic** tab opens in **Quick Start — Easy Mode**. Dismiss that panel for the full form, including **Use environment defaults** to inherit settings from the Default environment.
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
+[![Quick Start panel on the Basic tab](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-**NOTE**: The **Default** environment is special, and not recommended for use as a general training environment; its settings can be automatically merged into any environment that enables the option to do so, **Use environment defaults**:
+### Monitor a training run
 
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+Expand **Training Events** at the bottom of the page. When worker logs arrive, choose a name under **Worker** to follow that machine. The **Training Progress** header has a chevron to collapse the progress card.
 
-In **Training Events**, filter logs by worker or open a completed validation image in the gallery. When shutting down the server, **Stop local jobs** is selected by default and **Stop worker jobs** is optional. Clear **Stop local jobs** to keep local trainers running and reattach to them after restarting the server.
+[![Training Events filtered to studio-gpu during validation](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+To inspect saved images, open the checkpoint’s [validation gallery](#model-validations). From a terminal, `simpletuner monitor JOB_ID` shows the job’s logs, validation outputs and dataset configuration.
+
+### Shut down the server
+
+Click **Shutdown** to review which jobs will stop. **Stop local jobs** is selected by default. Clear it to keep local trainers running and reconnect after restarting the server. Select **Stop worker jobs** if you also want to stop remote training, then confirm.
+
+## Agents { #notification-agents }
+
+- **Connect a coding tool.** As an administrator, open **Administration → Agents → Configuration** and select **Set up an agent**. Choose a tool installed on the server, sign in to it as the server user if required, then select **Continue → Enable agents**.
+
+![Agents setup wizard with Codex selected and the Continue button available](screenshots/agents-setup.png)
+
+- **Ask about your training.** Open **Interact** and try “What is training right now?” or “Review the latest validation images.” Keep **Provide extra info to agent** on to share context from the selected environment. The robot button opens chat while you work elsewhere.
+
+![Interact chat with a question about the current training run ready to send](screenshots/agents-interact.png)
+
+- **Automate a task.** Open **Templates** to review or create instructions. Automatic runs are off by default. Before enabling the built-in repair template, read its instructions. It can change files and open a pull request.
+- **Check the result.** Open **Runs → View log** to see what the tool did for a job.
+
+For terminal chat and template commands, see the [Agents guide](AGENTS_GUIDE.md).
 
 ## Local training metrics
 
-Choose **SimpleTuner (Local)** as the logging platform to record scalar charts and validation media in the output directory. Open **Metrics → Training Runs** to inspect them. See [Local training metrics](LOCAL_METRICS.md) for the file contract, offline report, compression options, and API.
+Open **Metrics → Training Runs** and choose your run from the dropdown. In this example, the chart shows how `train_loss` changed over 100 training steps.
+
+[![Alpine lake LoRA selected with training loss plotted against global step](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+See [Local training metrics](LOCAL_METRICS.md) for offline reports and the metrics API.

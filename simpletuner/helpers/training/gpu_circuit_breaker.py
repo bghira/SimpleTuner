@@ -5,18 +5,21 @@ This module provides:
 2. Circuit breaker that trips on CUDA errors or health warnings
 3. Webhook emission for orchestrator notification
 
-Zero-config: always enabled when GPUs are present.
+Enabled by default when GPUs are present.
 """
 
 from __future__ import annotations
 
 import atexit
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+
+from simpletuner.worker_protocol import GPU_CIRCUIT_BREAKER_ENABLED_ENV, GPU_SLOWDOWN_POLLS_ENV
 
 if TYPE_CHECKING:
     from simpletuner.helpers.webhooks.handler import WebhookHandler
@@ -92,12 +95,6 @@ THROTTLE_REASONS = {
     0x0000000000000100: "display_clocks_setting",
 }
 
-# Reasons that indicate potential hardware issues (fatal - opens circuit)
-CRITICAL_THROTTLE_REASONS = {
-    "hw_slowdown",
-    "hw_power_brake_slowdown",
-}
-
 # Reasons that indicate thermal throttling (warning only - does not open circuit)
 WARNING_THROTTLE_REASONS = {
     "hw_thermal_slowdown",
@@ -124,6 +121,9 @@ class GPUCircuitBreaker:
         poll_interval_seconds: float = 5.0,
         ecc_error_threshold: int = 10,
         cuda_failure_threshold: int = 1,
+        *,
+        enabled: bool = True,
+        hw_slowdown_polls: int = 1,
     ):
         """Initialize the GPU circuit breaker.
 
@@ -133,7 +133,13 @@ class GPUCircuitBreaker:
             poll_interval_seconds: How often to poll GPU health
             ecc_error_threshold: Number of ECC errors before opening circuit
             cuda_failure_threshold: Number of CUDA failures before opening circuit
+            enabled: Whether to monitor and trip the software breaker
+            hw_slowdown_polls: Consecutive hardware slowdown polls on one GPU before opening
         """
+        if hw_slowdown_polls < 1:
+            raise ValueError("Hardware slowdown polls must be at least 1")
+        self.enabled = enabled
+        self.hw_slowdown_polls = hw_slowdown_polls
         self.webhook_handler = webhook_handler
         self.job_id = job_id
         self.poll_interval = poll_interval_seconds
@@ -147,13 +153,17 @@ class GPUCircuitBreaker:
         self._nvml_initialized = False
         self._gpu_count = 0
         self._baseline_ecc_errors: Dict[int, int] = {}
+        self._slowdown_counts: dict[int, int] = {}
 
         # Track cumulative ECC errors per GPU (baseline established at start)
         # Track thermal warnings per GPU (non-fatal, for WebUI display)
         self._thermal_warnings: Dict[int, GPUHealthMetrics] = {}
         self._thermal_warning_lock = threading.Lock()
 
-        self._initialize_nvml()
+        if self.enabled:
+            self._initialize_nvml()
+        else:
+            logger.info("GPU circuit breaker disabled for this process")
 
     def _initialize_nvml(self) -> bool:
         """Initialize NVML for GPU monitoring."""
@@ -165,7 +175,11 @@ class GPUCircuitBreaker:
             pynvml.nvmlInit()
             self._nvml_initialized = True
             self._gpu_count = pynvml.nvmlDeviceGetCount()
-            logger.info(f"GPU circuit breaker initialized with {self._gpu_count} GPU(s)")
+            logger.info(
+                "GPU circuit breaker initialized for %s GPU(s) with a hardware slowdown threshold of %s consecutive polls",
+                self._gpu_count,
+                self.hw_slowdown_polls,
+            )
             # Establish baseline ECC error counts
             for i in range(self._gpu_count):
                 try:
@@ -350,11 +364,9 @@ class GPUCircuitBreaker:
             metrics.is_healthy = False
             metrics.fault_reason = f"Uncorrectable ECC errors detected: {new_ecc_errors} new errors"
 
-        # Check for critical throttling
-        critical_throttles = set(metrics.throttle_reasons) & CRITICAL_THROTTLE_REASONS
-        if critical_throttles:
+        if "hw_power_brake_slowdown" in metrics.throttle_reasons:
             metrics.is_healthy = False
-            metrics.fault_reason = f"Critical throttling detected: {', '.join(critical_throttles)}"
+            metrics.fault_reason = "Critical throttling detected: hw_power_brake_slowdown"
 
         # Check temperature approaching shutdown
         if metrics.temperature_celsius is not None and metrics.temperature_threshold_shutdown is not None:
@@ -368,6 +380,20 @@ class GPUCircuitBreaker:
 
         return metrics
 
+    def _poll_gpu_health(self, gpu_index: int) -> Optional[GPUHealthMetrics]:
+        metrics = self._get_gpu_metrics(gpu_index)
+        with self._lock:
+            if metrics is None or "hw_slowdown" not in metrics.throttle_reasons:
+                self._slowdown_counts.pop(gpu_index, None)
+                return metrics
+            count = self._slowdown_counts.get(gpu_index, 0) + 1
+            self._slowdown_counts[gpu_index] = count
+
+        if metrics.is_healthy and count >= self.hw_slowdown_polls:
+            metrics.is_healthy = False
+            metrics.fault_reason = "Critical throttling detected: hw_slowdown"
+        return metrics
+
     def _monitor_loop(self) -> None:
         """Background monitoring loop."""
         logger.debug("GPU health monitor started")
@@ -376,7 +402,7 @@ class GPUCircuitBreaker:
                 continue  # Already tripped, no need to monitor
 
             for gpu_index in range(self._gpu_count):
-                metrics = self._get_gpu_metrics(gpu_index)
+                metrics = self._poll_gpu_health(gpu_index)
                 if metrics is None:
                     continue
 
@@ -410,6 +436,7 @@ class GPUCircuitBreaker:
         if self._monitor_thread is not None and self._monitor_thread.is_alive():
             return
 
+        self._slowdown_counts.clear()
         self._stop_event.clear()
         self._monitor_thread = threading.Thread(target=self._monitor_loop, daemon=True, name="gpu-health-monitor")
         self._monitor_thread.start()
@@ -632,6 +659,8 @@ class GPUCircuitBreaker:
             error: The CUDA exception that occurred
             gpu_index: GPU index if known
         """
+        if not self.enabled:
+            return
         should_open = False
         with self._lock:
             self._state.failure_count += 1
@@ -664,7 +693,7 @@ class GPUCircuitBreaker:
             return True
 
         for gpu_index in range(self._gpu_count):
-            metrics = self._get_gpu_metrics(gpu_index)
+            metrics = self._poll_gpu_health(gpu_index)
             if metrics and not metrics.is_healthy:
                 self._open_circuit(
                     fault_type="health_check",
@@ -701,6 +730,8 @@ def get_gpu_circuit_breaker(
             _circuit_breaker = GPUCircuitBreaker(
                 webhook_handler=webhook_handler,
                 job_id=job_id,
+                enabled=os.environ.get(GPU_CIRCUIT_BREAKER_ENABLED_ENV) != "0",
+                hw_slowdown_polls=int(os.environ.get(GPU_SLOWDOWN_POLLS_ENV, "1")),
             )
         return _circuit_breaker
 

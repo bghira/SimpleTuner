@@ -185,6 +185,9 @@
     "ideogram": {
         "class_name": "Ideogram4",
         "flavour_choices": [
+            "4.6",
+            "4.6-fp8",
+            "4.6-nf4",
             "fp8",
             "nf4"
         ],
@@ -229,6 +232,18 @@
         ],
         "module_path": "simpletuner.helpers.models.kandinsky5_video.model",
         "name": "Kandinsky5-Video",
+        "prediction_type": "flow_matching"
+    },
+    "kandinsky6_video": {
+        "class_name": "Kandinsky6Video",
+        "flavour_choices": [
+            "pro-distill-5s-int8-convrot",
+            "pro-5s-int8-convrot",
+            "pro-5s",
+            "pro-distill-5s"
+        ],
+        "module_path": "simpletuner.helpers.models.kandinsky6_video.model",
+        "name": "Kandinsky 6 Video",
         "prediction_type": "flow_matching"
     },
     "kolors": {

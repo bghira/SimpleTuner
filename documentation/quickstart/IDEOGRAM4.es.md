@@ -1,210 +1,216 @@
-# Ideogram 4 Quickstart
+# Inicio rápido de Ideogram 4.6 Dev
 
-Esta guía cubre el entrenamiento LoRA de Ideogram 4 en SimpleTuner. Ideogram 4 es un modelo de imagen flow-matching de unos 9B parámetros, fuerte en tipografía, composición y prompts complejos. El checkpoint público se distribuye en FP8; SimpleTuner usa esa versión FP8 por defecto.
+Ideogram 4.6 Dev es el modelo predeterminado de `model_family=ideogram`. Si primero quieres comprobar que el modelo carga, prueba la LoRA de texto a imagen incluida. Si quieres aprender una edición, ve directamente al ejemplo de datos emparejados. El checkpoint es el mismo, pero cambian los textos y las entradas de validación.
 
-Configuración inicial:
+## 1. Elegir un checkpoint
 
-```bash
-simpletuner/examples/ideogram/fp8/default/peft-lora/config.json
-```
+| Variante | Pesos publicados | Configuraciones LoRA incluidas |
+| --- | --- | --- |
+| `4.6` | [BF16](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) | `default`, `48g`, `80g` |
+| `4.6-fp8` | [FP8](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-fp8) | `24g`, `32g` |
+| `4.6-nf4` | [NF4](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-nf4) | Copia la configuración inicial y cambia la variante |
 
-## Hardware y precisión
+Sigue la [guía de instalación](../INSTALL.es.md) para tu dispositivo. Solicita acceso al repositorio de Hugging Face de la variante elegida y ejecuta `hf auth login` en la máquina que descargará los pesos.
 
-Puntos de partida recomendados:
+- Mantén `base_model_precision=no_change` y `mixed_precision=bf16`. No hace falta volver a cuantizar los pesos FP8 o NF4 publicados.
+- Solo los pesos BF16 del transformer ocupan unos 18 GiB. También hace falta memoria para las activaciones, el codificador de texto, el VAE, el adaptador asistente y la validación. Empieza con lote 1 y gradient checkpointing. Los perfiles de VRAM son puntos de partida, no mínimos medidos.
+- Si tienes poca VRAM en CUDA, prueba primero FP8 nativo y luego NF4. El cargador NF4 de SimpleTuner necesita CUDA y bitsandbytes. En Apple Silicon, empieza con BF16. En MPS los pesos FP8 se descuantizan y no ofrecen el mismo ahorro que en CUDA.
+- Cada referencia alarga la secuencia. Empieza con una referencia y una resolución de 1024. Deja espacio en disco para las cachés del VAE y del texto.
 
-- **Predeterminado:** pesos base FP8, pesos LoRA entrenables en bf16, rank 16-32.
-- **Baja VRAM:** NF4 para el modelo base.
-- **Alta VRAM:** pesos bf16-upcast (`ideogram_fp8_base_upcast=true`) si tienes suficiente VRAM y quieres evitar la carga cuantizada. Esto decuantiza el checkpoint FP8 nativo al dtype de entrenamiento al cargar (transformer de ~18 GiB).
+## 2. Empezar con una configuración LoRA que funcione
 
-Medido en H100 80GB con FP8 nativo (`base_model_precision=fp8-torchao`, `quantize_via=pipeline`), LoRA rank 32, mixed precision bf16, gradient checkpointing activado, entrenamiento square 1024px y validación desactivada:
+**Interfaz web.** Ejecuta `simpletuner server`, abre `http://localhost:8001` y crea un entorno a partir del ejemplo PEFT LoRA de Ideogram 4.6. Elige la variante adecuada para tu dispositivo. Para entrenar ediciones tendrás que sustituir el conjunto de demostración y ajustar la validación en ese entorno.
 
-| Batch size | Pico de VRAM |
-| --- | ---: |
-| 1 | 15,999 MiB / 15.6 GiB |
-| 2 | 20,095 MiB / 19.6 GiB |
-| 4 | 28,603 MiB / 27.9 GiB |
+**Línea de comandos.** Desde el repositorio, copia el ejemplo BF16 y su dataloader compartido. La demostración entrena con Domokun y genera imágenes de validación.
 
-La validación tiene un pico de generación separado, así que deja margen adicional con `ideogram_validation=true`. En GPUs más pequeñas, empieza con FP8 o NF4, rank 8-16, gradient checkpointing y offload. Apple Silicon (MPS) es compatible con el entrenamiento de Ideogram 4: el checkpoint FP8 se descuantiza a bf16 al cargar. Para reducir memoria, usa `base_model_precision=int8-sdnq` junto con `quantize_via=cpu` (FP8/NF4 son solo para CUDA).
-
-### Torch compile
-
-Para `torch.compile`, prefiere regional compilation con pesos FP8 nativos:
-
-```json
-{
-  "dynamo_backend": "inductor",
-  "dynamo_use_regional_compilation": true
-}
-```
-
-`dynamo_backend="inductor"` puro también funciona, pero el compile del primer step del modelo completo es lento. Por ahora, evita `dynamo_mode="reduce-overhead"` y `dynamo_fullgraph=true` para Ideogram 4 LoRA; las capas PEFT LoRA pueden activar CUDA graph output reuse en la segunda invocación compilada.
-
-## Configuración
-
-Copia la configuración y el dataloader de ejemplo:
+Con `simpletuner examples list` puedes localizar las otras configuraciones. Si ya tienes un `config/config.json`, guárdalo antes de copiar el ejemplo.
 
 ```bash
 mkdir -p config/examples/_shared
-cp simpletuner/examples/ideogram/fp8/default/peft-lora/config.json config/config.json
-cp simpletuner/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json config/examples/_shared/multidatabackend-ideogram-dreambooth-1024px.json
+cp simpletuner/examples/ideogram/4.6/default/peft-lora/config.json config/config.json
+cp simpletuner/examples/_shared/multidatabackend-ideogram46-dreambooth-1024px.json config/examples/_shared/
+simpletuner train
 ```
 
-Campos importantes:
+Los ejemplos usan `model_type=lora`, `lora_type=standard`, rango 32 y `lora_format=comfyui`. El formato exporta las claves fusionadas que espera ComfyUI y funciona con las tres variantes 4.6. Las LoRA PEFT estándar también cargan por defecto el [asistente congelado de Ostris](https://huggingface.co/ostris/ideogram_4_training_adapter/blob/main/ideogram46_training_adapter_v1.safetensors). La validación lo deja desactivado. Usa `disable_assistant_lora=true` para omitirlo o `assistant_lora_path` para elegir otro.
+
+Para **texto a imagen**, apunta el dataloader a tus imágenes y escribe descripciones de la imagen completa. `ideogram_auto_json=true` convierte el texto simple al esquema de generación. Deja `validation_using_datasets` desactivado y prepara varios prompts de validación.
+
+## 3. Preparar los pares para edición
+
+Cada par tiene la **imagen original** que recibe el modelo, el **resultado editado** que debe producir y una **instrucción**. En este ejemplo, el envase original va en `before` y la etiqueta corregida, en `after`. El archivo de texto va junto al resultado en `after`, aunque la instrucción indique qué hacer con el original.
+
+SimpleTuner codifica el original como referencia y aprende a predecir el objetivo editado en una salida aparte. No parte de la imagen original para el denoising ni congela los píxeles fuera de la edición.
+
+```text
+label-edits/
+├── train/
+│   ├── after/
+│   │   ├── bottle-001.png
+│   │   ├── bottle-001.txt
+│   │   ├── bottle-002.png
+│   │   └── bottle-002.txt
+│   └── before/
+│       ├── bottle-001.png
+│       └── bottle-002.png
+└── validation/
+    ├── after/
+    │   ├── bottle-051.png
+    │   └── bottle-051.txt
+    └── before/
+        └── bottle-051.png
+```
+
+Los archivos de un par deben tener la misma ruta relativa, con el mismo nombre y la misma extensión. `after/bottle-001.png` se empareja con `before/bottle-001.png`, no con `before/bottle-001.jpg`. Reproduce también las subcarpetas. Reserva productos distintos para la validación si quieres medir si la edición generaliza.
+
+### Elegir referencias estrictas o independientes
+
+| Modo | Qué hace SimpleTuner | Cuándo usarlo |
+| --- | --- | --- |
+| `reference_strict` | Usa los metadatos de recorte y el bucket del objetivo para la referencia | Pares alineados para retoque, cambio de color, etiquetas o restauración |
+| `reference_loose` | Procesa la referencia independientemente del recorte del objetivo | Referencias de estilo, producto o sujeto con otro encuadre |
+
+El modo estricto mantiene alineado un par que **ya estaba alineado**. No registra dos fotos tomadas desde ángulos distintos. Para la primera prueba, usa las mismas dimensiones y el mismo encuadre en ambos archivos. Comprueba que el recorte no se lleva por delante el detalle que quieres editar. El ejemplo de 1024 × 1024 evita dimensiones incompatibles. Con otros buckets, cada lado de la referencia debe ser múltiplo de 32 **después** del preprocesado. [Campos de los datasets de condicionamiento](../DATALOADER.es.md#conditioning_type).
+
+### Configurar las carpetas en el dataloader
+
+Conserva los parámetros LoRA del ejemplo inicial e integra este bloque en `config/config.json`. Quita el `validation_prompt` de Domokun. Las instrucciones de validación vendrán del conjunto reservado.
 
 ```json
 {
-  "model_type": "lora",
-  "model_family": "ideogram",
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu",
-  "mixed_precision": "bf16",
-  "train_batch_size": 1,
-  "resolution": 1024,
-  "resolution_type": "pixel_area",
-  "gradient_checkpointing": true,
-  "ideogram_auto_json": true,
+  "data_backend_config": "config/multidatabackend.json",
+  "output_dir": "output/ideogram46-label-edits",
   "ideogram_validation": true,
-  "ideogram_schedule_mu": 0.0,
-  "ideogram_schedule_std": 1.5
+  "validation_using_datasets": true,
+  "eval_dataset_id": "validation-edits",
+  "num_eval_images": 4,
+  "validation_resolution": "1024x1024",
+  "validation_num_inference_steps": 12,
+  "validation_seed": 42
 }
 ```
 
-FP8 es la primera recomendación:
+Guarda lo siguiente en `config/multidatabackend.json` y sustituye `/datasets/label-edits` por la ruta absoluta a tus datos. `conditioning_data` identifica la referencia desde el **objetivo**. `source_dataset_id` apunta en sentido contrario para recuperar el recorte y el texto del objetivo correcto. Deja `caption_strategy` en `null` en las referencias para usar las instrucciones de edición.
+
+<details>
+<summary>Dataloader completo con un conjunto de validación separado</summary>
+
+```json
+[
+  {
+    "id": "train-edits",
+    "type": "local",
+    "instance_data_dir": "/datasets/label-edits/train/after",
+    "caption_strategy": "textfile",
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop": true,
+    "crop_style": "center",
+    "crop_aspect": "square",
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/train/after",
+    "conditioning_data": [
+      "train-references"
+    ]
+  },
+  {
+    "id": "train-references",
+    "type": "local",
+    "dataset_type": "conditioning",
+    "conditioning_type": "reference_strict",
+    "source_dataset_id": "train-edits",
+    "instance_data_dir": "/datasets/label-edits/train/before",
+    "caption_strategy": null,
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/train/before"
+  },
+  {
+    "id": "validation-edits",
+    "type": "local",
+    "dataset_type": "eval",
+    "instance_data_dir": "/datasets/label-edits/validation/after",
+    "caption_strategy": "textfile",
+    "resolution": 1024,
+    "resolution_type": "pixel_area",
+    "crop": true,
+    "crop_style": "center",
+    "crop_aspect": "square",
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/validation/after",
+    "conditioning_data": [
+      "validation-references"
+    ]
+  },
+  {
+    "id": "validation-references",
+    "type": "local",
+    "dataset_type": "conditioning",
+    "conditioning_type": "reference_strict",
+    "source_dataset_id": "validation-edits",
+    "instance_data_dir": "/datasets/label-edits/validation/before",
+    "caption_strategy": null,
+    "cache_dir_vae": "cache/vae/ideogram46/label-edits/validation/before"
+  },
+  {
+    "id": "text-embeds",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "cache_dir": "cache/text/ideogram46/label-edits"
+  }
+]
+```
+
+</details>
+
+El conjunto `eval` no se usa para entrenar. A diferencia de Kontext, aquí debes activar `validation_using_datasets` para validar con pares. En `eval_dataset_id` pon el ID de los **objetivos** de validación, no el de sus referencias. Para comprobar rápidamente el emparejamiento, puedes usar `train-edits` de forma provisional. Eso comprueba la conexión, no la generalización.
+
+### Escribir la instrucción
+
+Escribe una sola instrucción en una línea de `after/bottle-001.txt`. Por ejemplo, «Cambia la última línea de “250 ml” a “330 ml”. Conserva el tipo de letra, la posición, el diseño de la etiqueta y la botella». Si usas JSON, escribe el objeto `instruction_caption` en una sola línea y separa los cambios de lo que se debe conservar. 4.6 conserva las instrucciones de edición tal como las recibe. [Esquema oficial de instrucciones](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/prompting.md#instruction-caption-schema).
+
+- **Edición precisa.** Usa pares que solo difieran en lo que pide la instrucción y sus efectos naturales, como una sombra. Evita recortes, cambios de exposición o compresión que aparezcan en solo uno de los archivos.
+- **Varias referencias.** Incluye más IDs en `conditioning_data` y usa `conditioning_multidataset_sampling=combined` cuando deban verse juntas. Pon primero la imagen que vas a editar, usa archivos correspondientes en todas las carpetas y nombra cada referencia por su posición en la instrucción. Usa `reference_loose` para una referencia auxiliar con otro encuadre. En modo combinado, guarda las instrucciones en el objetivo.
+- **Restauración.** Si solo tienes originales nítidos, integra este bloque en el objetivo de entrenamiento **en lugar de** enlazar una referencia ya preparada. SimpleTuner crea y guarda las copias borrosas al arrancar. Los originales son los objetivos. Usa una instrucción como «Elimina el desenfoque sin cambiar el contenido». Conserva pares distintos para validar. [Otros generadores de condicionamiento](../CONTROLNET.es.md).
 
 ```json
 {
-  "model_flavour": "fp8",
-  "base_model_precision": "no_change",
-  "quantize_via": "cpu"
+  "conditioning": [
+    {
+      "type": "superresolution",
+      "blur_type": "gaussian",
+      "blur_radius": 3.0,
+      "add_noise": false
+    }
+  ]
 }
 ```
 
-Para poca VRAM, usa NF4:
-
-```json
-{
-  "base_model_precision": "nf4-bnb",
-  "base_model_default_dtype": "bf16",
-  "quantize_via": "cpu"
-}
-```
-
-En Apple Silicon (MPS), usa SDNQ int8 en su lugar:
-
-```json
-{
-  "base_model_precision": "int8-sdnq",
-  "quantize_via": "cpu"
-}
-```
-
-## Cache de text embeds
-
-La salida del text encoder de Ideogram 4 concatena 13 capas hidden-state de Qwen. Por defecto, SimpleTuner proyecta esas features raw con las capas congeladas `llm_cond_norm` y `llm_cond_proj` del transformer antes de escribir los archivos de cache de text embeds. Esto reduce mucho el tamaño del cache y conserva el tensor de conditioning que consume el transformer.
-
-Las capas de proyección están congeladas tanto en LoRA como en entrenamiento full del transformer. Para entrenamiento del text encoder, LoRA no estándar, o targets LoRA que incluyan explícitamente `llm_cond_norm` o `llm_cond_proj`, SimpleTuner mantiene la salida raw del text encoder en el cache.
-
-El coste grande del cache viene del ancho de las features, no de padding guardado. El precompute de text embeds escribe un archivo por prompt con la longitud real de tokens de ese prompt; el padding de batch ocurre después en memoria. El tensor raw de 13 capas tiene `13 * 4096 = 53,248` valores float32 por token, unos 0.203 MiB por token antes del overhead de serialización. Una caption de 512 tokens ocupa alrededor de 104 MiB en raw, mientras que el cache proyectado en bf16 ocupa unos 4.5 MiB.
-
-Si adaptas esta ruta para entrenar desde cero un modelo comparable estilo Ideogram y la proyección de texto no es un componente preentrenado fijo, desactiva el cache proyectado y planifica el almacenamiento mucho mayor de text embeds raw.
-
-Usa el cache completo solo si necesitas explícitamente las features raw del text encoder o estás depurando compatibilidad de cache:
-
-```json
-{
-  "text_embed_full_cache": true
-}
-```
-
-Esto desactiva la optimización de cache proyectado de Ideogram 4 y guarda la salida completa de 13 capas del text encoder.
-
-## Validación
-
-La validación de Ideogram está desactivada hasta que la habilites:
-
-```json
-{
-  "ideogram_validation": true
-}
-```
-
-La ruta CFG upstream de Ideogram espera un transformer unconditional separado que solo procesa imagen. Con `ideogram_validation=true` a solas, la validación aproxima el unconditional pass pasando los negative-prompt embeds por el transformer conditional, así que todavía puedes revisar prompts y negative prompts.
-
-Para ejecutar CFG asimétrico real en lugar del proxy, carga el transformer unconditional separado:
-
-```json
-{
-  "ideogram_validation": true,
-  "ideogram_load_unconditional_transformer": true
-}
-```
-
-Esto carga el transformer unconditional congelado (solo imagen) de Ideogram 4 junto al conditional. La validación ejecuta entonces el unconditional pass real con conditioning de texto en ceros, y la destilación AnyFlow calcula sus targets de fused guidance contra la rama unconditional real en lugar del proxy con negative prompts. Reserva unos 10 GiB extra de VRAM para el checkpoint FP8, o unos 18 GiB cuando `ideogram_fp8_base_upcast=true` lo decuantiza a bf16.
-
-Si no cabe, activa `ideogram_uncond_ramtorch=true` para mantener el transformer unconditional en RAM de CPU vía RamTorch y transmitir sus capas al acelerador en cada forward pass, sacrificando velocidad de generación por VRAM.
-
-## Formato de captions
-
-Ideogram 4 funciona mejor con captions JSON estructuradas. Campos recomendados:
-
-- `high_level_description`
-- `style_description`
-- `style_description.color_palette` con colores hex
-- `compositional_deconstruction.background`
-- `compositional_deconstruction.elements`
-- `bbox` opcional como `[x1, y1, x2, y2]`
-
-Si tu dataset mezcla texto normal y JSON, mantén:
-
-```json
-{
-  "ideogram_auto_json": true
-}
-```
-
-Los prompts de texto se envuelven en el schema JSON de Ideogram; las captions JSON existentes se normalizan y conservan. Las captions JSON escritas a mano siguen siendo mejores, especialmente si describen composición, fondo, elementos y colores.
-
-## Prompt upsampling
-
-Opcionalmente:
-
-```json
-{
-  "ideogram_prompt_upsample": true,
-  "ideogram_prompt_enhancer_head_id": "diffusers/qwen3-vl-8b-instruct-lm-head"
-}
-```
-
-El upsampler reescribe las descripciones positivas de entrenamiento y los prompts de validación antes de convertirlos a JSON y generar embeddings. Conserva los prompts negativos y captions vacías de dropout. Las cachés ampliadas se separan de las normales y se mantienen los archivos originales.
-
-## LoRA y LyCORIS
-
-El PEFT LoRA estándar apunta a projections de attention:
-
-```json
-{
-  "lora_type": "standard",
-  "lora_rank": 32
-}
-```
-
-LyCORIS/LoKr puede apuntar a las clases `Attention` y `FeedForward` expuestas por Ideogram. Full-matrix LoKr puede producir adaptadores enormes; usa LoRA estándar para iterar rápido.
-
-## Expectativa de loss
-
-El loss de Ideogram puede parecer alto comparado con otros modelos. Valores cerca o por encima de `1.0` no significan automáticamente que el modelo esté roto ni que las imágenes de validación sean incoherentes.
-
-En pruebas, Ideogram generó imágenes coherentes aunque el step loss fluctuara alrededor de `0.3-1.3`, con spikes ocasionales. Evalúa por coherencia de validación, fidelidad al prompt y si el loss explota, no por esperar un scalar muy bajo.
-
-## Entrenamiento
+## 4. Entrenar y revisar las muestras
 
 ```bash
 simpletuner train
 ```
 
-Checkout de desarrollo:
+La primera ejecución prepara los metadatos, las latentes del VAE y los embeddings de texto antes de entrenar. Separa las cachés del antes y el después y las de ambos conjuntos. No reutilices cachés de 4.0 ni reanudes un checkpoint de 4.0 con 4.6. La normalización cambia y 4.6 guarda las características Qwen sin proyectar de 13 capas. Un texto de 512 tokens ocupa unos 104 MiB antes de serializar.
 
-```bash
-CONFIG_BACKEND=json CONFIG_PATH=config/config.json .venv/bin/python simpletuner/train.py
-```
+SimpleTuner usa 4.6 sin CFG. Empieza con 12 pasos de validación y no uses prompts negativos, el ampliador de prompts de 4.0 ni su transformer incondicional. Compara checkpoints con los mismos pares, la misma semilla y la misma resolución. Mira juntos el original, el objetivo y el resultado. Comprueba tanto el cambio pedido como lo que se debía mantener.
+
+### Qué ajustar después de la primera prueba
+
+Para la primera comparación, conserva el rango 32 y la tasa de aprendizaje del ejemplo. Guarda y revisa un checkpoint temprano antes de alargar el entrenamiento. Si el cambio apenas se aplica, revisa primero la alineación y las instrucciones. Si un checkpoint tardío edita más pero redibuja partes que debían mantenerse, compáralo con uno anterior en los mismos productos reservados antes de subir el rango o entrenar más.
+
+### Snapback en inferencia
+
+La validación de SimpleTuner muestra la salida directa del modelo. La implementación oficial y el flujo de edición de ComfyUI pueden usar **Snapback**, que compara la salida decodificada con la primera referencia y recupera píxeles originales donde apenas hubo cambios. Ayuda en cadenas de ediciones locales, pero puede deshacer un cambio de color sutil o un retoque global suave. Compara la base y la LoRA sin Snapback primero y prueba después con él. [Comportamiento oficial de Snapback](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/inference.md#keeping-unedited-pixels-exact-snapback).
+
+## 5. Solución de problemas
+
+| Síntoma | Qué revisar primero |
+| --- | --- |
+| No hay referencia o la muestra parece texto a imagen | Comprueba rutas relativas, extensiones, `conditioning_data`, `source_dataset_id` y los dos ajustes de validación del ejemplo. |
+| La edición desplaza o reencuadra el sujeto | Revisa el alineamiento inicial y el recorte compartido. Usa referencias estrictas si el par ya está alineado. |
+| Falta memoria antes del primer paso | Prueba `offload_during_startup=true`. Para falta de memoria durante el entrenamiento, reduce las referencias, baja la resolución o usa pesos cuantizados. |
+| Desaparece un texto pequeño o un retoque fino | Comprueba que se ve después de recortar y redimensionar. Revisa la salida sin Snapback. |
+| No hay validación | Activa `ideogram_validation=true`, configura un intervalo positivo en `validation_steps` y revisa cuántos pares se han recogido. |
+
+## Ideogram 4.0
+
+Selecciona `model_flavour=fp8` o `model_flavour=nf4` para seguir usando 4.0. Si no indicas variante, un repositorio oficial de 4.0 también selecciona la correspondiente. Para un checkpoint de 4.0 personalizado, especifica la variante. 4.0 solo admite texto a imagen, puede usar la caché de texto proyectado y no carga el asistente de 4.6. El ampliador de prompts y la CFG asimétrica solo se aplican a 4.0.

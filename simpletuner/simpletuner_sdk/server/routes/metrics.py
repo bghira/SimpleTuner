@@ -54,7 +54,7 @@ def _call_training_metrics_service(func, *args, **kwargs):
 async def list_training_runs(
     user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """List local metrics and active worker runs."""
+    """List local metrics and recent worker runs with training history."""
     local = _call_training_metrics_service(TRAINING_METRICS_SERVICE.list_runs)
     runs = [*local["runs"], *await TRAINING_METRICS_SERVICE.list_worker_runs(user)]
     runs.sort(key=lambda run: run.get("updated_at") or "", reverse=True)

@@ -30,8 +30,9 @@ from simpletuner.simpletuner_sdk.server.routes.workers import (
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
-from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import get_job_repository
-from simpletuner.simpletuner_sdk.server.services.worker_repository import get_worker_repository
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository, get_job_repository
+from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository, get_worker_repository
 from tests.unittest_support import APITestCase, create_router_client, run_async
 
 
@@ -656,6 +657,59 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         self.client.close()
         super().tearDown()
 
+    def test_cuda_rank_reports_worker_visible_device_and_checkpoint_name(self):
+        import os
+        from types import SimpleNamespace
+
+        import torch
+
+        from simpletuner.helpers.training.run_observation import RankObservation
+
+        acc = SimpleNamespace(process_index=3, local_process_index=1, num_processes=4, device=torch.device("cuda:1"))
+        with (
+            patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "3,5"}),
+            patch.object(torch.cuda, "get_device_name", return_value="H200") as device_name,
+        ):
+            observation = RankObservation.observe(acc, "loaded", "artifacts/checkpoint-10", 10)
+        device_name.assert_called_once_with(1)
+        self.assertEqual(
+            (observation.visible_device, observation.gpu_model, observation.checkpoint), ("5", "H200", "checkpoint-10")
+        )
+
+    def test_secondary_worker_can_record_its_rank_without_updating_job_status(self):
+        job = UnifiedJob(
+            "job-456",
+            JobType.LOCAL,
+            "worker",
+            "running",
+            "example",
+            "2026-01-01",
+            metadata={"worker_id": "leader", "worker_ids": ["leader", self.worker.worker_id]},
+        )
+        jobs = Mock(get=AsyncMock(return_value=job))
+        route = "/api/workers/job/job-456/status"
+        headers = {"X-Worker-Token": self.token}
+        observation = {"rank": 1, "world_size": 2, "local_rank": 0, "device": "cuda:0", "resume": "fresh"}
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", return_value=self.worker),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=jobs,
+            ),
+        ):
+            result = self.client.post(route, json={"rank_observation": observation}, headers=headers)
+            self.assertEqual(result.status_code, 200, result.text)
+            job_id, worker_id, report = jobs.record_rank_observation.call_args.args
+            self.assertEqual((job_id, worker_id, report["rank"]), ("job-456", self.worker.worker_id, 1))
+            invalid = {**observation, "resume": "loaded"}
+            self.assertEqual(self.client.post(route, json={"rank_observation": invalid}, headers=headers).status_code, 422)
+            job.metadata["worker_ids"].remove(self.worker.worker_id)
+            self.assertEqual(
+                self.client.post(route, json={"rank_observation": observation}, headers=headers).status_code, 403
+            )
+        jobs.record_rank_observation.assert_called_once()
+        jobs.update.assert_not_called()
+
     def test_only_group_lead_publishes_idempotent_validation_events(self):
         from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
         from simpletuner.simpletuner_sdk.server.services.event_store import EventStore
@@ -732,6 +786,8 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
 
     @patch.dict(BaseSQLiteStore._instances, clear=True)
     def test_dataset_request_is_scoped_to_the_visible_job_and_its_lead(self):
+        from dataclasses import replace
+
         import httpx
 
         from simpletuner.simpletuner_sdk.server.routes.workers import dataset_config_workers
@@ -812,12 +868,35 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
 
             dataset_config_workers.discard("lead")
             await jobs.update(job.job_id, {"metadata": {"dataloader": [{"id": "bundled-images", "hf_token": "excluded"}]}})
-            self.assertEqual((await get_worker_dataset_config("remote", owner))["datasets"], [{"id": "bundled-images"}])
+            offline = await get_worker_dataset_config("remote", owner)
+            self.assertEqual(offline["datasets"], [{"id": "worker-images"}])
+            self.assertEqual(offline["source"], "snapshot")
+
+            await jobs.update(job.job_id, {"status": "completed"})
+            newer_job = replace(job, job_id="newer-job", started_at="2099-01-01T00:00:00+00:00")
+            await jobs.add(newer_job)
+            self.assertEqual((await get_worker_dataset_config("remote", owner))["job_id"], newer_job.job_id)
+            postmortem = await get_worker_dataset_config("remote", owner, job.job_id)
+            self.assertEqual(postmortem["status"], "completed")
+            self.assertEqual(postmortem["source"], "snapshot")
+            self.assertEqual(postmortem["datasets"], [{"id": "worker-images"}])
+            self.assertIsNone(await get_worker_dataset_config("remote", other_user, job.job_id))
+            self.assertIsNone(await get_worker_dataset_config("wrong-env", owner, job.job_id))
+
+            await jobs.delete(newer_job.job_id)
+            self.assertIsNone(await get_worker_dataset_config("remote", owner, active_only=True))
+            self.assertEqual((await get_worker_dataset_config("remote", owner))["job_id"], job.job_id)
+            await jobs.update(job.job_id, {"started_at": "2099-01-01T00:00:00+00:00"})
+            legacy = await get_worker_dataset_config("remote", owner)
+            self.assertEqual(legacy["datasets"], [{"id": "bundled-images"}])
+            self.assertEqual(legacy["source"], "launch")
 
         run_async(scenario())
 
     @patch.dict(BaseSQLiteStore._instances, clear=True)
-    def test_checkpoint_browsing_is_scoped_to_owned_runs_and_accepts_only_the_lead(self):
+    def test_environment_checkpoints_follow_visible_training_and_accept_only_the_lead(self):
+        from dataclasses import replace
+
         import httpx
 
         from simpletuner.simpletuner_sdk.server.routes.checkpoints import router as checkpoints_router
@@ -834,14 +913,14 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         self.enterContext(
             patch("simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", return_value=self.worker)
         )
-        for module in ("cloud.storage.job_repository", "worker_checkpoint_service"):
+        for module in ("cloud.storage.job_repository", "worker_checkpoint_service", "agents.validation_review"):
             self.enterContext(
                 patch(f"simpletuner.simpletuner_sdk.server.services.{module}.get_job_repository", return_value=jobs)
             )
-        self.enterContext(
+        local_list = self.enterContext(
             patch(
-                "simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service.get_worker_repository",
-                return_value=Mock(list_workers=AsyncMock(return_value=[])),
+                "simpletuner.simpletuner_sdk.server.routes.checkpoints.CHECKPOINTS_SERVICE.list_checkpoints",
+                return_value={"checkpoints": []},
             )
         )
         now = datetime.now(timezone.utc).isoformat()
@@ -861,24 +940,84 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             await jobs.add(job)
             transport = httpx.ASGITransport(app=self.client.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                list_path = "/api/checkpoints/worker-jobs"
-                path = f"{list_path}/{job.job_id}"
+                path = "/api/checkpoints?environment=remote"
+                exact = f"{path}&job_id={job.job_id}"
+                resume_path = "/api/checkpoints/for-resume?environment=remote"
                 user.id = 2
-                self.assertEqual((await client.get(list_path)).json(), {"jobs": []})
-                self.assertEqual((await client.get(path)).status_code, 404)
+                self.assertEqual((await client.get(exact)).status_code, 404)
+                self.assertEqual((await client.get(path)).json(), {"checkpoints": []})
+                local_list.assert_called_once_with("remote", "step-desc")
 
                 user.id = 1
-                [listed] = (await client.get(list_path)).json()["jobs"]
-                self.assertEqual(listed["job_id"], job.job_id)
-                self.assertEqual(listed["status"], "completed")
+                local = replace(job, job_id="local-run", provider="local", status="running", metadata={})
+                await jobs.add(local)
+                self.assertEqual((await client.get(path)).json(), {"checkpoints": []})
+                self.assertEqual((await client.get(exact)).status_code, 409)
+                self.assertEqual(
+                    (await client.get(f"/api/checkpoints?environment=wrong&job_id={job.job_id}")).status_code, 404
+                )
+                output_dir = directory / "recorded-output"
+                for name, size in (("checkpoint-3", 10), ("checkpoint-8", 2), ("checkpoint-9-tmp", 20)):
+                    checkpoint = output_dir / name
+                    checkpoint.mkdir(parents=True)
+                    (checkpoint / "adapter.safetensors").write_bytes(b"x" * size)
+                await jobs.update(local.job_id, {"metadata": {"runtime_config": {"--output_dir": str(output_dir)}}})
+                local_exact = f"{path}&job_id={local.job_id}&sort_by=size-desc"
+                inventory = (await client.get(local_exact)).json()
+                self.assertEqual(inventory["source"], "local")
+                self.assertEqual(inventory["scope"], "output-directory")
+                self.assertEqual(inventory["job_id"], local.job_id)
+                self.assertEqual(
+                    [checkpoint["name"] for checkpoint in inventory["checkpoints"]], ["checkpoint-3", "checkpoint-8"]
+                )
+                self.assertEqual([checkpoint["size_bytes"] for checkpoint in inventory["checkpoints"]], [10, 2])
+                assets = output_dir / "checkpoint-3" / "assets"
+                assets.mkdir()
+                (assets / "sample.png").write_bytes(b"0123456789")
+                gallery = "/api/checkpoints/checkpoint-3/assets?environment=remote"
+                local_page = (await client.get(f"{gallery}&job_id={local.job_id}")).json()
+                [image] = local_page["assets"]
+                self.assertEqual(image["mime"], "image/png")
+                partial = await client.get(image["url"], headers={"Range": "bytes=2-5"})
+                self.assertEqual(partial.status_code, 206)
+                self.assertEqual(partial.content, b"2345")
+                self.assertEqual(partial.headers["Content-Range"], "bytes 2-5/10")
+                user.id = 2
+                self.assertEqual((await client.get(image["url"])).status_code, 404)
+                user.id = 1
+                (output_dir / "checkpoint-500").touch()
+                (output_dir / "checkpoint-600").symlink_to(output_dir / "checkpoint-8", target_is_directory=True)
+                with patch("os.walk", side_effect=AssertionError("The names listing must not scan checkpoint files")):
+                    names = await client.get(f"{path}&job_id={local.job_id}&names_only=true")
+                self.assertEqual(
+                    names.json()["checkpoints"],
+                    [{"name": "checkpoint-8", "step": 8}, {"name": "checkpoint-3", "step": 3}],
+                )
+                self.assertEqual(local_list.call_count, 2)
+                user.id = 2
+                self.assertEqual((await client.get(local_exact)).status_code, 404)
+                user.id = 1
+                await jobs.add(replace(local, job_id="legacy", output_url=str(output_dir)))
+                self.assertEqual((await client.get(f"{path}&job_id=legacy")).json()["count"], 2)
+                await jobs.add(replace(local, job_id="cloud-run", job_type=JobType.CLOUD, provider="replicate"))
+                unavailable = await client.get(f"{path}&job_id=cloud-run")
+                self.assertEqual(unavailable.status_code, 409)
+                self.assertIn("unavailable", unavailable.json()["detail"])
+                await jobs.delete(local.job_id)
+                await jobs.delete("legacy")
                 self.assertIn("disconnected", (await client.get(path)).json()["detail"])
+                self.assertEqual((await client.get(resume_path)).status_code, 409)
 
                 self.enterContext(patch.dict(worker_streams, {"lead": asyncio.Queue()}))
                 self.assertIn("Update", (await client.get(path)).json()["detail"])
                 self.addCleanup(checkpoint_browsing_workers.discard, "lead")
                 checkpoint_browsing_workers.add("lead")
+                remote_gallery = f"/api/checkpoints/checkpoint-9/assets?environment=remote&job_id={job.job_id}"
+                legacy_gallery = await client.get(remote_gallery)
+                self.assertEqual(legacy_gallery.status_code, 409)
+                self.assertIn("Update", legacy_gallery.json()["detail"])
 
-                request = asyncio.create_task(client.get(path))
+                request = asyncio.create_task(client.get(exact))
                 event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
                 self.assertEqual(event["type"], "job_checkpoints")
                 self.assertEqual(event["job_id"], job.job_id)
@@ -895,7 +1034,7 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                         "file_count": 1,
                     }
                 ]
-                payload = {"request_id": event["request_id"], "checkpoints": checkpoints}
+                payload = {"request_id": event["request_id"], "checkpoints": [{**checkpoints[0], "size": 4}]}
                 headers = {"X-Worker-Token": self.token}
                 self.assertEqual((await client.post(route, json=payload, headers=headers)).status_code, 403)
                 with patch(
@@ -903,8 +1042,108 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                     return_value=Mock(worker_id="lead"),
                 ):
                     (await client.post(route, json=payload, headers=headers)).raise_for_status()
-                    self.assertEqual((await request).json(), {"checkpoints": checkpoints})
+                    listed = (await request).json()
+                    self.assertEqual(listed["source"], "worker")
+                    self.assertEqual(listed["job_id"], job.job_id)
+                    self.assertEqual(listed["checkpoints"], checkpoints)
                     self.assertEqual((await client.post(route, json=payload, headers=headers)).status_code, 404)
+
+                    worker_streams["lead"].checkpoint_gallery = True
+                    gallery_route = f"/api/workers/job/{job.job_id}/checkpoint-gallery"
+                    request = asyncio.create_task(client.get(f"{remote_gallery}&offset=4"))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertEqual(event["type"], "job_checkpoint_gallery")
+                    self.assertEqual(event["offset"], 4)
+                    self.assertEqual(event["checkpoint_name"], "checkpoint-9")
+                    result = {
+                        "request_id": event["request_id"],
+                        "page": {"assets": [{"name": "image-5.png", "mime": "image/png", "size": 5}], "next_offset": None},
+                    }
+                    (await client.post(gallery_route, json=result, headers=headers)).raise_for_status()
+                    [asset] = (await request).json()["assets"]
+                    request = asyncio.create_task(client.get(asset["url"]))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertEqual(event["name"], "image-5.png")
+                    self.assertEqual(event["offset"], 0)
+                    wrong = {"request_id": event["request_id"], "page": None}
+                    self.assertEqual((await client.post(gallery_route, json=wrong, headers=headers)).status_code, 404)
+                    result = {
+                        "request_id": event["request_id"],
+                        "chunk": {"data": "aW1hZ2U=", "mime": "image/png", "size": 5},
+                    }
+                    (await client.post(gallery_route, json=result, headers=headers)).raise_for_status()
+                    self.assertEqual((await request).content, b"image")
+                    import base64
+                    from io import BytesIO
+
+                    from PIL import Image
+
+                    from simpletuner.simpletuner_sdk.server.services.agents.validation_review import (
+                        validation_page,
+                        write_review_sheet,
+                    )
+
+                    action = {
+                        "type": "review_validation_images",
+                        "job_id": job.job_id,
+                        "checkpoint": "checkpoint-9",
+                        "offset": 4,
+                    }
+                    review = asyncio.create_task(validation_page(action, None, user))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertTrue(event["images_only"])
+                    self.assertEqual((event["checkpoint_name"], event["offset"]), ("checkpoint-9", 4))
+                    thumb = BytesIO()
+                    Image.new("RGB", (16, 16), "teal").save(thumb, format="JPEG")
+                    samples = [
+                        {
+                            "name": "image-5.png",
+                            "size": 123,
+                            "mime": "image/jpeg",
+                            "data": "data:image/jpeg;base64," + base64.b64encode(thumb.getvalue()).decode(),
+                        },
+                        {"name": "image-6.jxl", "size": 123, "mime": "image/jxl"},
+                    ]
+                    (
+                        await client.post(
+                            gallery_route,
+                            json={"request_id": event["request_id"], "page": {"assets": samples, "next_offset": None}},
+                            headers=headers,
+                        )
+                    ).raise_for_status()
+                    target = directory / "sheet.jpg"
+                    report = write_review_sheet(await review, target)
+                    self.assertIn("1. image-5.png", report)
+                    self.assertIn("Preview unavailable for: image-6.jxl", report)
+                    self.assertTrue(target.is_file())
+                    await jobs.update(job.job_id, {"started_at": "2026-01-01T00:00:00+00:00"})
+                    self.assertEqual((await client.get(asset["url"])).status_code, 409)
+                    await jobs.update(job.job_id, {"started_at": now})
+
+                    request = asyncio.create_task(client.get(f"{exact}&names_only=true"))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertTrue(event["names_only"])
+                    names = [{"name": "checkpoint-9", "step": 9}]
+                    response = {"request_id": event["request_id"], "checkpoints": names}
+                    (await client.post(route, json=response, headers=headers)).raise_for_status()
+                    self.assertEqual((await request).json()["checkpoints"], names)
+
+                    request = asyncio.create_task(client.get(resume_path))
+                    event = await asyncio.wait_for(worker_streams["lead"].get(), 2)
+                    self.assertTrue(event["names_only"])
+                    older_agent_entries = [
+                        payload["checkpoints"][0],
+                        {**payload["checkpoints"][0], "name": "checkpoint-10", "step": 10},
+                    ]
+                    response = {"request_id": event["request_id"], "checkpoints": older_agent_entries}
+                    (await client.post(route, json=response, headers=headers)).raise_for_status()
+                    self.assertEqual(
+                        (await request).json()["checkpoints"],
+                        [
+                            {"name": "checkpoint-10", "step": 10, "label": "checkpoint-10 (step 10)"},
+                            {"name": "checkpoint-9", "step": 9, "label": "checkpoint-9 (step 9)"},
+                        ],
+                    )
 
                 with patch("simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service._REQUEST_TIMEOUT", 0.01):
                     self.assertEqual((await client.get(path)).status_code, 504)
@@ -953,6 +1192,40 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         self.assertTrue(leader_queue.empty())
         stored = run_async(jobs.get(job.job_id))
         self.assertEqual((stored.status, stored.error_message), ("failed", "lost GPU"))
+
+    @patch.dict(BaseSQLiteStore._instances, clear=True)
+    def test_single_worker_cannot_overwrite_accepted_cancellation(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        jobs = JobRepository(directory / "jobs.db")
+        now = datetime.now(timezone.utc).isoformat()
+        job = UnifiedJob(
+            job_id="job-cancelled",
+            config_name="training",
+            job_type=JobType.LOCAL,
+            provider="worker",
+            status="running",
+            created_at=now,
+            metadata={"worker_id": self.worker.worker_id},
+        )
+        run_async(jobs.add(job))
+        run_async(jobs.update(job.job_id, {"status": "cancelled", "completed_at": now}))
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", return_value=self.worker),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=jobs,
+            ),
+        ):
+            for status in ("failed", "training", "completed"):
+                with self.subTest(status=status):
+                    response = self.client.post(
+                        f"/api/workers/job/{job.job_id}/status",
+                        json={"status": status},
+                        headers={"X-Worker-Token": self.token},
+                    )
+                    self.assertEqual(response.status_code, 409)
+                    stored = run_async(jobs.get(job.job_id))
+                    self.assertEqual((stored.status, stored.completed_at), ("cancelled", now))
 
     def test_update_job_status_success(self) -> None:
         """Test successful job status update."""
@@ -1162,17 +1435,77 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
             self.assertEqual(data["workers"][0]["worker_id"], "worker-1")
             self.assertEqual(data["workers"][1]["worker_id"], "worker-2")
 
+    def test_connection_age_resets_on_reconnect_and_legacy_agent_age_is_unknown(self):
+        from simpletuner.simpletuner_sdk.server.routes import workers as routes
+
+        worker = Worker("reconnect", "GPU", WorkerType.PERSISTENT, WorkerStatus.IDLE, "hash", 1)
+        repo = Mock(list_workers=AsyncMock(return_value=[worker]))
+        with (
+            patch.object(routes, "validate_worker_token", AsyncMock(return_value=worker)),
+            patch.object(routes, "time") as clock,
+            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
+            patch("simpletuner.simpletuner_sdk.server.services.worker_manager.get_worker_manager", return_value=None),
+            patch.dict(worker_streams),
+        ):
+            for started, reported, expected in [(100, 0, 5), (105, 5, 10), (110, None, None)]:
+                clock.monotonic.return_value = started
+                run_async(routes.worker_stream(worker.worker_id, "token", worker_uptime_seconds=reported))
+                clock.monotonic.return_value += 5
+                item = self.client.get("/api/admin/workers").json()["workers"][0]
+                self.assertEqual(item["connection_uptime_seconds"], 5)
+                self.assertEqual(item["worker_uptime_seconds"], expected)
+            worker_streams.pop(worker.worker_id)
+            offline = self.client.get("/api/admin/workers").json()["workers"][0]
+            self.assertIsNone(offline["connection_uptime_seconds"])
+            self.assertIsNone(offline["worker_uptime_seconds"])
+
     def test_list_workers_with_status_filter(self) -> None:
-        """Test listing workers with status filter - verifies it rejects uppercase."""
-        with patch("simpletuner.simpletuner_sdk.server.routes.workers.get_optional_user") as mock_user:
-            mock_user.return_value = self.admin_user
+        with patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository") as repo:
+            repo.return_value.list_workers = AsyncMock(return_value=[])
+            response = self.client.get("/api/admin/workers?status_filter=draining")
+            self.assertEqual(response.status_code, 200)
+            repo.return_value.list_workers.assert_awaited_once_with(status=WorkerStatus.DRAINING)
 
-            # The route code tries to uppercase the filter, but enum values are lowercase
-            # This is an implementation detail - the filter will fail validation
-            response = self.client.get("/api/admin/workers?status_filter=idle")
+    def test_worker_code_status_and_legacy_checkpoint_gallery(self):
+        from simpletuner.code_version import CodeVersion
+        from simpletuner.simpletuner_sdk.server.routes.workers import WorkerStream
 
-            # Expects 400 because route does status_filter.upper() but enum values are lowercase
-            self.assertEqual(response.status_code, 400)
+        workers = [
+            Worker("old-release", "GPU", WorkerType.PERSISTENT, WorkerStatus.IDLE, "hash", 1, package_version="4.0"),
+            Worker("no-gallery", "GPU", WorkerType.PERSISTENT, WorkerStatus.IDLE, "hash", 1),
+            Worker("gallery", "GPU", WorkerType.EPHEMERAL, WorkerStatus.IDLE, "hash", 1),
+            Worker("peer", "GPU", WorkerType.PEER, WorkerStatus.IDLE, "hash", 1),
+            Worker("offline", "GPU", WorkerType.PERSISTENT, WorkerStatus.OFFLINE, "hash", 1),
+            Worker("diagnostic-sha", "GPU", WorkerType.PERSISTENT, WorkerStatus.IDLE, "hash", 1, code_revision="a" * 40),
+        ]
+        repo = Mock(list_workers=AsyncMock(return_value=workers))
+        with (
+            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_code.get_code_version",
+                return_value=CodeVersion("5.0", source=True, revision="a" * 40, source_dirty=False),
+            ),
+            patch.dict(
+                worker_streams,
+                {
+                    "no-gallery": WorkerStream(None),
+                    "gallery": WorkerStream(None, checkpoint_gallery=True),
+                    "peer": WorkerStream(None),
+                },
+                clear=True,
+            ),
+        ):
+            response = self.client.get("/api/admin/workers")
+        self.assertEqual(response.status_code, 200)
+        result = response.json()["workers"]
+        self.assertEqual(
+            [item["code_status"] for item in result],
+            ["outdated", "outdated", "unknown", "unknown", "unknown", "current"],
+        )
+        self.assertEqual(result[0]["worker_code"], "4.0")
+        self.assertEqual(result[0]["orchestrator_code"], "5.0")
+        self.assertEqual(result[1]["worker_code"], "Checkpoint gallery unsupported")
+        self.assertIsNone(result[2]["worker_code"])
 
     def test_list_workers_invalid_status_filter(self) -> None:
         """Test listing workers with invalid status returns 400."""
@@ -1316,6 +1649,33 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         run_async(self.repo.create_worker(self.worker))
         self.url = "/api/admin/workers/node"
 
+    def test_registration_refreshes_code_indicator_without_granting_source_update_access(self):
+        from simpletuner.code_version import CodeVersion
+
+        def register(**report):
+            response = self.client.post(
+                "/api/workers/register",
+                headers={"X-Worker-Token": "node-token"},
+                json={"name": "node", "persistent": True, **report},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return self.client.get("/api/admin/workers").json()["workers"][0]
+
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.worker_code.get_code_version",
+            return_value=CodeVersion("5.1", source=False),
+        ):
+            self.assertEqual(register(package_version="5.0")["code_status"], "outdated")
+            self.assertEqual(register(package_version="5.1")["code_status"], "current")
+            self.assertEqual(register(package_version="5.1", code_revision="a" * 40)["code_status"], "unknown")
+            worker = run_async(self.repo.get_worker(self.worker.worker_id))
+            self.assertEqual(worker.code_revision, "a" * 40)
+            self.assertIsNone(worker.revision)
+            self.assertFalse(worker.update_enabled)
+            legacy = register()
+            self.assertEqual(legacy["code_status"], "unknown")
+            self.assertIsNone(legacy["worker_code"])
+
     def test_override_persists_on_agent_registration_and_clears_to_latest_report(self):
         def register(address):
             response = self.client.post(
@@ -1351,7 +1711,27 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         run_async(self.repo.update_worker("node", {"gpu_info": {}}))
         self.assertEqual(self.client.get("/api/admin/workers").json()["workers"][0]["gpu_ids"], [3, 1])
         response = self.client.patch(self.url, json={"gpu_ids": None})
-        self.assertEqual(response.json(), {"gpu_ids": None, "distributed_address_override": "leader"})
+        self.assertIsNone(response.json()["gpu_ids"])
+        self.assertEqual(response.json()["distributed_address_override"], "leader")
+
+    def test_gpu_breaker_settings_round_trip_and_partial_updates(self):
+        for changes in (
+            {"gpu_slowdown_polls": 0},
+            {"gpu_slowdown_polls": 1.5},
+            {"gpu_slowdown_polls": True},
+            {"gpu_circuit_breaker_enabled": "false"},
+            {"gpu_circuit_breaker_enabled": None},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.client.patch(self.url, json=changes).status_code, 422)
+        self.assertEqual(self.client.patch(self.url, json={"gpu_slowdown_polls": 3}).status_code, 200)
+        response = self.client.patch(self.url, json={"gpu_circuit_breaker_enabled": False})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["gpu_circuit_breaker_enabled"])
+        self.assertEqual(response.json()["gpu_slowdown_polls"], 3)
+        worker = self.client.get("/api/admin/workers").json()["workers"][0]
+        self.assertFalse(worker["gpu_circuit_breaker_enabled"])
+        self.assertEqual(worker["gpu_slowdown_polls"], 3)
 
     def test_invalid_address_permissions_and_unavailable_worker(self):
         for value in ("https://node", "node:1234", "node/path", "999.0.0.1", "a..b"):
@@ -1399,6 +1779,66 @@ class AdminDeleteWorkerTestCase(APITestCase, unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
         super().tearDown()
+
+    def test_reviewed_removal_rechecks_saved_environments_and_group_jobs(self) -> None:
+        url = "/api/admin/workers/worker-123"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(BaseSQLiteStore._instances, clear=True):
+            root = Path(tmp)
+            workers = WorkerRepository(root / "workers.db")
+            jobs = JobRepository(root / "jobs.db")
+            configs = ConfigStore(config_dir=root / "configs")
+            run_async(workers.create_worker(self.worker))
+            configs.save_trainer_config("training", {"model_family": "flux"})
+            configs.save_worker_defaults("training", ["lead", self.worker.worker_id])
+
+            with (
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                    return_value=workers,
+                ),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                    return_value=jobs,
+                ),
+                patch("simpletuner.simpletuner_sdk.server.services.training_service.get_config_store", return_value=configs),
+                patch("simpletuner.simpletuner_sdk.server.services.cloud.audit.audit_log", new_callable=AsyncMock),
+            ):
+                preview = self.client.get(f"{url}/removal-impact")
+                self.assertEqual(preview.status_code, 200, preview.text)
+                impact = preview.json()
+                self.assertEqual(impact["environments"], ["training"])
+                self.assertEqual(impact["active_jobs"], [])
+                self.assertEqual(
+                    self.client.request("DELETE", url, json={"impact": impact, "confirmation": "acknowledged"}).status_code,
+                    422,
+                )
+
+                job = UnifiedJob(
+                    job_id="group-job",
+                    job_type=JobType.LOCAL,
+                    provider="worker",
+                    status="running",
+                    config_name="training",
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                    metadata={"worker_id": "lead", "worker_ids": ["lead", self.worker.worker_id]},
+                )
+                run_async(jobs.add(job))
+
+                stale = self.client.request("DELETE", url, json={"impact": impact, "confirmation": "DELETE"})
+                self.assertEqual(stale.status_code, 409, stale.text)
+                self.assertIsNotNone(run_async(workers.get_worker(self.worker.worker_id)))
+
+                impact = self.client.get(f"{url}/removal-impact").json()
+                self.assertEqual(impact["active_jobs"], [{"job_id": "group-job", "environment": "training"}])
+                self.assertEqual(
+                    self.client.request("DELETE", url, json={"impact": impact, "confirmation": "delete"}).status_code,
+                    422,
+                )
+                removal = self.client.request("DELETE", url, json={"impact": impact, "confirmation": "DELETE"})
+                self.assertEqual(removal.status_code, 200, removal.text)
+                self.assertIsNone(run_async(workers.get_worker(self.worker.worker_id)))
+                training = next(config for config in configs.list_configs() if config["name"] == "training")
+                self.assertEqual(training["default_worker_ids"], ["lead", self.worker.worker_id])
 
     def test_delete_worker_success(self) -> None:
         """Test successful worker deletion."""
@@ -1541,7 +1981,8 @@ class AdminDrainWorkerTestCase(APITestCase, unittest.TestCase):
 
             mock_repo_instance = AsyncMock()
             mock_repo_instance.get_worker = AsyncMock(return_value=self.worker)
-            mock_repo_instance.update_worker = AsyncMock()
+            self.worker.drain_requested = True
+            mock_repo_instance.update_worker = AsyncMock(return_value=self.worker)
             mock_repo.return_value = mock_repo_instance
 
             mock_audit.return_value = AsyncMock()
@@ -1552,6 +1993,72 @@ class AdminDrainWorkerTestCase(APITestCase, unittest.TestCase):
             data = response.json()
             self.assertTrue(data["success"])
             self.assertEqual(data["status"], "draining")
+
+    @patch.dict(BaseSQLiteStore._instances, clear=True)
+    def test_draining_group_member_reconnects_and_requires_resume_after_completion(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        workers = WorkerRepository(directory / "workers.db")
+        jobs = JobRepository(directory / "jobs.db")
+        for symbol, replacement in (
+            ("worker_repository.get_worker_repository", workers),
+            ("cloud.storage.job_repository.get_job_repository", jobs),
+            ("worker_manager.get_worker_manager", None),
+        ):
+            self.enterContext(patch(f"simpletuner.simpletuner_sdk.server.services.{symbol}", return_value=replacement))
+        self.enterContext(
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.get_optional_user", return_value=self.admin_user)
+        )
+        self.enterContext(patch("simpletuner.simpletuner_sdk.server.services.cloud.audit.audit_log"))
+        ids = ["lead", "member"]
+        for worker_id in ids:
+            run_async(
+                workers.create_worker(
+                    Worker(worker_id, worker_id, WorkerType.PERSISTENT, WorkerStatus.IDLE, hash_token(worker_id), 1)
+                )
+            )
+        job = UnifiedJob(
+            job_id="group",
+            job_type=JobType.LOCAL,
+            provider="worker",
+            status="running",
+            created_at=datetime.now(timezone.utc).isoformat(),
+            config_name="distributed",
+            metadata={"worker_id": "lead", "worker_ids": ids, "worker_names": ids},
+        )
+        run_async(jobs.add(job))
+        self.assertTrue(run_async(workers.reserve_group(ids, job.job_id)))
+
+        def worker_post(worker_id, route, payload):
+            response = self.client.post(f"/api/workers/{route}", json=payload, headers={"X-Worker-Token": worker_id})
+            response.raise_for_status()
+            return response.json()
+
+        response = self.client.post("/api/admin/workers/member/drain")
+        response.raise_for_status()
+        self.assertEqual(response.json()["status"], "draining")
+        worker_post("member", "heartbeat", {"worker_id": "member", "status": "busy", "current_job_id": job.job_id})
+        registration = worker_post(
+            "member", "register", {"name": "member", "gpu_info": {}, "persistent": True, "current_job_id": job.job_id}
+        )
+        self.assertEqual(registration["resume_job"]["job_id"], job.job_id)
+        self.assertEqual(run_async(workers.get_worker("member")).scheduling_status, WorkerStatus.DRAINING)
+
+        for worker_id in ids:
+            worker_post(worker_id, "job/group/status", {"status": "completed"})
+        self.assertEqual(run_async(jobs.get(job.job_id)).status, "completed")
+        for worker_id in ids:
+            worker_post(worker_id, "heartbeat", {"worker_id": worker_id, "status": "idle"})
+            self.assertIsNone(run_async(workers.get_worker(worker_id)).current_job_id)
+        self.assertFalse(run_async(workers.reserve_group(ids, "next")))
+        self.assertIsNone(run_async(workers.get_worker("lead")).current_job_id)
+
+        response = self.client.post("/api/admin/workers/member/resume")
+        response.raise_for_status()
+        self.assertEqual(response.json()["status"], "idle")
+        self.assertTrue(run_async(workers.reserve_group(ids, "next")))
 
     def test_drain_worker_not_found(self) -> None:
         """Test draining non-existent worker returns 404."""

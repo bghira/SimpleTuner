@@ -774,6 +774,12 @@ class WebUIStateStore:
         self.save_onboarding(onboarding)
         return step_state
 
+    def get_agents_section(self, user_id: int) -> str:
+        return self._read_json(f"agents-navigation-{user_id}").get("section", "configuration")
+
+    def save_agents_section(self, user_id: int, section: str) -> None:
+        self._write_json(f"agents-navigation-{user_id}", {"section": section})
+
     def load_ui_state(self) -> Dict[str, Any]:
         """Load UI element states (collapsed sections, etc.)."""
         return self._read_json("ui_state")

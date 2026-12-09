@@ -20,6 +20,8 @@ from ..models.worker import WorkerType
 
 logger = logging.getLogger(__name__)
 
+ACTIVE_WORKER_RECONNECT_TIMEOUT = timedelta(minutes=20)
+
 
 class WorkerShutdownError(RuntimeError):
     """The requested worker jobs could not all be cancelled."""
@@ -30,6 +32,7 @@ async def cancel_worker_jobs_for_shutdown() -> None:
     from ..routes.workers import is_worker_connected, push_group_commands
     from .cloud.storage.job_repository import get_job_repository
     from .kubeflow_job_service import get_kubeflow_job_service
+    from .worker_groups import worker_processes_per_node
 
     repo = get_job_repository()
     jobs = await repo.list_active_training_jobs()
@@ -104,7 +107,7 @@ class WorkerManager:
         self._stop_event = asyncio.Event()
         self._dispatch_lock = asyncio.Lock()
         self._last_health_check: Optional[datetime] = None
-        self._heartbeat_grace_until: Optional[datetime] = None
+        self._health_checks_resumed_at: Optional[datetime] = None
 
     async def start(self):
         """Start the background health check loop."""
@@ -148,8 +151,8 @@ class WorkerManager:
         if self._last_health_check and now - self._last_health_check > max(
             self.heartbeat_timeout, timedelta(seconds=2 * self.check_interval)
         ):
-            self._heartbeat_grace_until = now + self.heartbeat_timeout
-            logger.warning("Health checks were paused. Allowing workers to reconnect until %s", self._heartbeat_grace_until)
+            self._health_checks_resumed_at = now
+            logger.warning("Health checks resumed after a pause. Allowing workers time to reconnect.")
         self._last_health_check = now
         workers = await self.worker_repository.list_workers()
 
@@ -178,11 +181,14 @@ class WorkerManager:
                 and self.remote_access.awaiting_reconnect(worker.worker_id, self.heartbeat_timeout.total_seconds())
             ):
                 return
-            if self._heartbeat_grace_until and now < self._heartbeat_grace_until:
-                return
             if worker.last_heartbeat:
-                time_since_heartbeat = now - worker.last_heartbeat
-                if time_since_heartbeat > self.heartbeat_timeout:
+                timeout = self.heartbeat_timeout
+                if worker.status == WorkerStatus.BUSY and worker.current_job_id and worker.persistent:
+                    timeout = max(timeout, ACTIVE_WORKER_RECONNECT_TIMEOUT)
+                last_seen = worker.last_heartbeat
+                if self._health_checks_resumed_at:
+                    last_seen = max(last_seen, self._health_checks_resumed_at)
+                if now - last_seen >= timeout:
                     await self._handle_worker_offline(worker)
 
         elif worker.status == WorkerStatus.OFFLINE:
@@ -342,21 +348,69 @@ class WorkerManager:
             **({"group_check": True} if metadata.get("group_check") else {}),
         }
 
-    async def _dispatch_group(self, job):
-        from ..routes.workers import is_worker_connected, push_group_commands
-
-        ids = job.metadata["target_worker_ids"]
+    async def _resolve_selected_workers(self, job, ids):
         from .cloud.auth.user_store import UserStore
         from .worker_groups import launch_inventory, resolve_worker_group
 
         user = await UserStore().get_user(job.user_id)
         inventory = await launch_inventory(user, include_offline=True, repository=self.worker_repository)
         try:
-            workers = resolve_worker_group(ids, inventory)
+            return resolve_worker_group(
+                ids, inventory, allow_mixed_gpu_models=job.metadata.get("allow_mixed_gpu_models") is True
+            )
         except ValueError as exc:
             await self.job_store.update_job(
                 job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
             )
+            return []
+
+    @staticmethod
+    def _launch_record(workers, *, topology=None, gpu_ids=None):
+        return {
+            "workers": [worker.worker_id for worker in workers],
+            "gpu_ids": gpu_ids,
+            **({"topology": topology} if topology is not None else {}),
+        }
+
+    async def _prepare_replay(self, job, workers, launch):
+        metadata = job.metadata or {}
+        if not metadata.get("parent_job_id"):
+            return True
+        recorded = metadata["replay_launch"]
+        if "topology" in launch and isinstance(recorded.get("topology"), dict):
+            # Rendezvous uses the leader's current address when its process reconnects.
+            topology = {**recorded["topology"], "master_addr": launch["topology"]["master_addr"]}
+            recorded = {**recorded, "topology": topology}
+        if recorded != launch:
+            await self.job_store.update_job(
+                job.job_id,
+                {"status": "failed", "error_message": "Original worker launch topology changed."},
+                expected_status="pending",
+            )
+            return False
+        required = metadata.get("required_worker_revision")
+        return all(
+            worker.gpu_info.get("worker_replay_protocol") == 1 and (not required or worker.revision == required)
+            for worker in workers
+        )
+
+    @staticmethod
+    def _replay_event(job, worker):
+        if not (job.metadata or {}).get("parent_job_id"):
+            return {}
+        return {
+            "expected_worker_revision": job.metadata.get("required_worker_revision") or worker.revision,
+            "replay_input": job.metadata["replay_inputs"][worker.worker_id],
+            "replay_output_nonce": job.metadata["replay_output_nonce"],
+        }
+
+    async def _dispatch_group(self, job):
+        from ..routes.workers import is_worker_connected, push_group_commands
+        from .worker_groups import worker_processes_per_node
+
+        ids = job.metadata["target_worker_ids"]
+        workers = await self._resolve_selected_workers(job, ids)
+        if not workers:
             return
         check = job.metadata.get("group_check")
         if check and not all(w.gpu_info.get("nccl_group_check") for w in workers):
@@ -365,6 +419,16 @@ class WorkerManager:
                 {"status": "failed", "error_message": "Update all workers to agents with NCCL support."},
                 expected_status="pending",
             )
+            return
+        topology = {
+            "nnodes": len(ids),
+            "nproc_per_node": worker_processes_per_node(workers),
+            "master_addr": workers[0].distributed_address,
+            "master_port": (job.metadata.get("config") or {}).get("main_process_port") or 29500,
+        }
+        gpu_ids = [worker.gpu_ids[: topology["nproc_per_node"]] if worker.gpu_ids else None for worker in workers]
+        launch = self._launch_record(workers, topology=topology, gpu_ids=gpu_ids)
+        if not await self._prepare_replay(job, workers, launch):
             return
         if not all(is_worker_connected(w.worker_id) for w in workers) or not await self.worker_repository.reserve_group(
             ids, job.job_id
@@ -384,23 +448,25 @@ class WorkerManager:
                 {
                     "status": "running",
                     "started_at": datetime.now(timezone.utc).isoformat(),
-                    "metadata": {"worker_id": ids[0], "worker_ids": ids, "worker_names": [w.name for w in workers]},
+                    "metadata": {
+                        "worker_id": ids[0],
+                        "worker_ids": ids,
+                        "worker_names": [w.name for w in workers],
+                        "worker_launch": launch,
+                        "launch_inputs": None,
+                    },
                 },
                 expected_status="pending",
             )
             if not claimed:
                 return
-            topology = {
-                "nnodes": len(ids),
-                "nproc_per_node": min(w.multinode_gpus for w in workers),
-                "master_addr": workers[0].distributed_address,
-                "master_port": event["config"].get("main_process_port") or 29500,
-            }
             delivered = push_group_commands(
                 {
                     worker.worker_id: {
                         **event,
-                        **({"gpu_ids": worker.gpu_ids[: topology["nproc_per_node"]]} if worker.gpu_ids else {}),
+                        **worker.gpu_breaker_options(),
+                        **({"gpu_ids": gpu_ids[rank]} if gpu_ids[rank] else {}),
+                        **self._replay_event(job, worker),
                         "distributed": {**topology, "node_rank": rank},
                     }
                     for rank, worker in enumerate(workers)
@@ -430,15 +496,11 @@ class WorkerManager:
         if worker_id := metadata.get("target_worker_id"):
             from ..models.worker import WorkerStatus
 
-            worker = await self.worker_repository.get_worker(worker_id)
-            if (
-                worker
-                and worker.worker_type != WorkerType.PEER
-                and worker.status == WorkerStatus.IDLE
-                and not worker.current_job_id
-                and not worker.is_job_bound
-            ):
-                return worker
+            workers = await self._resolve_selected_workers(job, [worker_id])
+            if workers:
+                (worker,) = workers
+                if worker.scheduling_status == WorkerStatus.IDLE and not worker.current_job_id:
+                    return worker
             return None
 
         from simpletuner.helpers.data_backend.hub_credentials import config_names
@@ -506,6 +568,7 @@ class WorkerManager:
         from datetime import datetime, timezone
 
         event = await self._submit_event(job)
+        event.update(worker.gpu_breaker_options())
 
         if worker.gpu_ids:
             try:
@@ -517,31 +580,44 @@ class WorkerManager:
                 return False
             event["gpu_ids"] = worker.gpu_ids
 
+        launch = self._launch_record([worker], gpu_ids=[event.get("gpu_ids")])
+        if not await self._prepare_replay(job, [worker], launch):
+            return False
+        event.update(self._replay_event(job, worker))
+
         # Update job with worker assignment in metadata for status check validation
         updated_metadata = dict(job.metadata or {})
-        updated_metadata["worker_id"] = worker.worker_id
-        claimed = await self.job_store.update_job(
-            job.job_id,
-            {
-                "status": "running",
-                "started_at": datetime.now(timezone.utc).isoformat(),
-                "metadata": updated_metadata,
-            },
-            expected_status=job.status,
-        )
+        updated_metadata.update(worker_id=worker.worker_id, worker_launch=launch, launch_inputs=None)
+        if not preserve_binding and not await self.worker_repository.reserve_group([worker.worker_id], job.job_id):
+            return False
+        claimed = False
+        try:
+            claimed = await self.job_store.update_job(
+                job.job_id,
+                {
+                    "status": "running",
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                    "metadata": updated_metadata,
+                },
+                expected_status=job.status,
+            )
+        finally:
+            if not claimed and not preserve_binding:
+                await self.worker_repository.update_worker(
+                    worker.worker_id, {"status": WorkerStatus.IDLE, "current_job_id": None}, expected_job_id=job.job_id
+                )
 
         if not claimed:
             return False
 
-        await self.worker_repository.update_worker(
-            worker.worker_id,
-            {
-                "status": WorkerStatus.BUSY,
-                "current_job_id": job.job_id,
-            },
-        )
-
-        success = await push_to_worker(worker.worker_id, event)
+        assigned_worker = worker
+        if preserve_binding:
+            assigned_worker = await self.worker_repository.update_worker(
+                worker.worker_id,
+                {"status": WorkerStatus.BUSY, "current_job_id": job.job_id},
+                expected_job_id=worker.current_job_id,
+            )
+        success = assigned_worker is not None and await push_to_worker(worker.worker_id, event)
 
         if success:
             logger.info(f"Dispatched job {job.job_id} to worker {worker.worker_id}")
@@ -554,6 +630,7 @@ class WorkerManager:
                 "status": WorkerStatus.CONNECTING if preserve_binding else WorkerStatus.IDLE,
                 "current_job_id": worker.current_job_id if preserve_binding else None,
             },
+            expected_job_id=job.job_id,
         )
 
         # Bound jobs remain attached to their provisioned Worker so only the
@@ -580,25 +657,26 @@ class WorkerManager:
         workers = await self.worker_repository.list_workers()
 
         for worker in workers:
-            if worker.status in (WorkerStatus.IDLE, WorkerStatus.BUSY):
+            if not worker.is_job_bound and worker.status in (WorkerStatus.IDLE, WorkerStatus.BUSY):
                 if worker.current_job_id:
                     assigned = await self.job_store.get_job(worker.current_job_id)
                     if (
                         assigned
-                        and not assigned.is_terminal
+                        and assigned.status in {"running", "starting", "training"}
                         and (
                             worker.worker_id == (assigned.metadata or {}).get("worker_id")
                             or worker.worker_id in ((assigned.metadata or {}).get("worker_ids") or [])
                         )
                     ):
-                        # Give all hosts a heartbeat interval to reconnect after an orchestrator restart.
+                        # Start the reconnect timeout from the orchestrator restart.
                         await self.worker_repository.update_worker(
                             worker.worker_id, {"last_heartbeat": datetime.now(timezone.utc)}
                         )
                         continue
                 await self.worker_repository.update_worker(
                     worker.worker_id,
-                    {"status": WorkerStatus.OFFLINE},
+                    {"status": WorkerStatus.OFFLINE, "current_job_id": None},
+                    expected_job_id=worker.current_job_id,
                 )
 
         try:

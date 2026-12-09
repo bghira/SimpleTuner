@@ -53,7 +53,7 @@ pip install 'simpletuner[cuda]' --extra-index-url https://download.pytorch.org/w
 pip install 'simpletuner[cuda13]' --extra-index-url https://download.pytorch.org/whl/cu132
 ```
 
-Para instalación manual o configuración de desarrollo, consulta la [documentación de instalación](/documentation/INSTALL.md).
+Para instalación manual o configuración de desarrollo, consulta la [documentación de instalación](../INSTALL.es.md).
 #### SageAttention 2
 
 Si deseas usar SageAttention 2, se deben seguir algunos pasos.
@@ -118,7 +118,7 @@ Copia `config/config.json.example` a `config/config.json`:
 cp config/config.json.example config/config.json
 ```
 
-Los usuarios multi-GPU pueden consultar [este documento](/documentation/OPTIONS.md#environment-configuration-variables) para información sobre cómo configurar el número de GPU a usar.
+Los usuarios multi-GPU pueden consultar [este documento](../OPTIONS.es.md#environment-configuration-variables) para información sobre cómo configurar el número de GPU a usar.
 
 Tu configuración al final se verá como la mía:
 
@@ -211,7 +211,7 @@ Para movimiento más suave y menos deriva de identidad en Wan S2V:
 
 SimpleTuner incluye funciones experimentales que pueden mejorar significativamente la estabilidad y el rendimiento del entrenamiento.
 
-*   **[Scheduled Sampling (Rollout)](/documentation/experimental/SCHEDULED_SAMPLING.md):** reduce el sesgo de exposición y mejora la calidad de salida al permitir que el modelo genere sus propias entradas durante el entrenamiento.
+*   **[Scheduled Sampling (Rollout)](../experimental/SCHEDULED_SAMPLING.es.md):** reduce el sesgo de exposición y mejora la calidad de salida al permitir que el modelo genere sus propias entradas durante el entrenamiento.
 
 > Estas funciones aumentan la sobrecarga computacional del entrenamiento.
 
@@ -221,7 +221,7 @@ SimpleTuner incluye funciones experimentales que pueden mejorar significativamen
 
 > **Experimental**: TREAD es una función implementada recientemente. Aunque funciona, aún se están explorando configuraciones óptimas.
 
-[TREAD](/documentation/TREAD.md) (paper) significa **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion. Es un método que puede acelerar el entrenamiento de Wan S2V al enrutar inteligentemente tokens a través de las capas del transformer. La aceleración es proporcional a cuántos tokens se eliminan.
+[TREAD](../TREAD.es.md) (paper) significa **T**oken **R**outing for **E**fficient **A**rchitecture-agnostic **D**iffusion. Es un método que puede acelerar el entrenamiento de Wan S2V al enrutar inteligentemente tokens a través de las capas del transformer. La aceleración es proporcional a cuántos tokens se eliminan.
 
 #### Configuración rápida
 
@@ -267,7 +267,7 @@ Esta configuración hará lo siguiente:
 - **Para entrenamiento LoRA**: Podrías ver pequeñas ralentizaciones; experimenta con distintas configuraciones
 - **Mayor resolución = mejor aceleración**: Más beneficioso en 1024px y superiores
 
-Para opciones de configuración y solución de problemas detalladas, consulta la [documentación completa de TREAD](/documentation/TREAD.md).
+Para opciones de configuración y solución de problemas detalladas, consulta la [documentación completa de TREAD](../TREAD.es.md).
 
 
 #### Prompts de validación
@@ -306,7 +306,7 @@ Esto no debe habilitarse para el entrenamiento de modelos de video, por el momen
 
 # Pérdida de evaluación estable
 
-Si deseas usar pérdida MSE estable para puntuar el rendimiento del modelo, consulta [este documento](/documentation/evaluation/EVAL_LOSS.md) para información sobre cómo configurar e interpretar la pérdida de evaluación.
+Si deseas usar pérdida MSE estable para puntuar el rendimiento del modelo, consulta [este documento](../evaluation/EVAL_LOSS.es.md) para información sobre cómo configurar e interpretar la pérdida de evaluación.
 
 #### Vistas previas de validación
 
@@ -625,12 +625,12 @@ simpletuner train
 
 **Opción 3 (Método heredado - aún funciona):**
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 Esto iniciará el cacheo en disco de los embeddings de texto y las salidas de VAE.
 
-Para más información, consulta los documentos de [dataloader](/documentation/DATALOADER.md) y [tutorial](/documentation/TUTORIAL.md).
+Para más información, consulta los documentos de [dataloader](../DATALOADER.es.md) y [tutorial](../TUTORIAL.es.md).
 
 ## Notas y consejos de solución de problemas
 

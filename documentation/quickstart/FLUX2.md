@@ -361,7 +361,7 @@ simpletuner train
 Or via script:
 
 ```bash
-./train.sh
+bash simpletuner/train.sh
 ```
 
 ## Validation Prompts

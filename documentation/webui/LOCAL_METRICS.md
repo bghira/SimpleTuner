@@ -10,7 +10,7 @@ SimpleTuner can record training metrics without an external tracking service. Se
 
 Use comma-separated values such as `report_to=simpletuner,wandb` to enable the local tracker alongside an external tracker. The tracker is model-independent and receives the same scalar calls used by the other Accelerate trackers.
 
-**Training Runs** also shows progress reported by active workers, including jobs using `report_to: none`. Select the worker job to chart the reported loss, learning rate, or throughput. The server keeps recent samples at five-second resolution when available and samples older progress more sparsely as the run grows. History starts again after a server restart. Offline reports, validation media, and timestep distributions remain available through the saved environment output.
+**Training Runs** also shows progress reported by active workers, including jobs using `report_to: none`. Select the worker job to chart the reported loss, learning rate, or throughput. The server keeps recent samples at five-second resolution when available and samples older progress more sparsely as the run grows. Saved samples remain available after a server restart. Offline reports, validation media, and timestep distributions remain available through the saved environment output.
 
 ## Output contract
 
@@ -39,6 +39,10 @@ Open **Metrics**, then **Training Runs**. Runs are discovered from saved WebUI e
 - timestep distribution over global step
 - validation galleries grouped by prompt for each training step
 - a link to the offline report
+
+**Training timings** shows the latest recorded wall-clock step time, average and rolling step rates, sample rate, and ETA where available. Each value shows its sampled step. Local runs use the SimpleTuner tracker. Multi-node runs report from rank 0, not from individual GPUs. The panel uses existing telemetry and does not enable a profiler.
+
+For remote Webshart datasets with a source shard cache and a Webshart build supporting retrieval statistics, expand **Dataset runtime** below the timings. The rank-zero reporter shows session cache hits, misses and evictions, fill time by reason, and recent shards with their total downloads. A **carry over** reason comes from the aspect-bucket scheduler. A cache miss may be served by a range read without downloading the whole shard.
 
 In **System**, use **Machine** to select the orchestrator or a worker you can view. Updated workers report GPU readings, CPU usage, and RAM usage with their heartbeats. The GPU chart history is scoped to that machine. The page labels stale readings and shows when a worker has yet to send a sample.
 

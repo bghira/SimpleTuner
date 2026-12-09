@@ -17,6 +17,7 @@ from simpletuner.helpers.data_backend.config.validators import (
     validate_webshart_sampling_order,
     validate_webshart_sampling_policy,
     validate_webshart_shuffle_seed,
+    validate_webshart_window_shards,
 )
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
 from simpletuner.helpers.data_backend.runtime.schedule import dataset_is_active
@@ -190,6 +191,7 @@ def compute_validations(
                 ("sampling_policy", validate_webshart_sampling_policy),
                 ("sampling_order", validate_webshart_sampling_order),
                 ("shuffle_seed", validate_webshart_shuffle_seed),
+                ("window_shards", validate_webshart_window_shards),
             ):
                 try:
                     validate(settings)
@@ -514,6 +516,13 @@ def compute_validations(
             if not field.required or (online_text_encoding and field.id == "cache_dir"):
                 continue
             value = dataset.get(field.id)
+            if field.id not in dataset and (backend_type, field.id) in {
+                ("huggingface", "dataset_name"),
+                ("webshart", "source"),
+            }:
+                backend_options = dataset.get(backend_type)
+                if isinstance(backend_options, dict):
+                    value = backend_options.get(field.id)
             if value is None:
                 validations.append(
                     ValidationMessage(

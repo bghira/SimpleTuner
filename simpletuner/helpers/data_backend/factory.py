@@ -61,6 +61,7 @@ from simpletuner.helpers.configuration.template_vars import resolve_dataset_conf
 from simpletuner.helpers.data_backend.aws import S3DataBackend
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.bucket_report import BucketReport
+from simpletuner.helpers.data_backend.cache_paths import cache_only_directory, default_vae_cache_dir
 from simpletuner.helpers.data_backend.caption_dataset import CaptionDataset
 from simpletuner.helpers.data_backend.caption_sampler import CaptionSampler
 from simpletuner.helpers.data_backend.csv_url_list import CSVDataBackend
@@ -107,7 +108,7 @@ from simpletuner.helpers.training.state_tracker import StateTracker
 from .builders import build_backend_from_config, create_backend_builder
 from .builders.base import create_metadata_provider
 from .config import ImageBackendConfig, ImageEmbedBackendConfig, TextEmbedBackendConfig, create_backend_config
-from .config.image import local_instance_data_dir
+from .config.image import WEBSHART_CACHE_KEYS, local_instance_data_dir
 from .config.relationships import resolve_dataset_relationships
 
 logger = logging.getLogger("DataBackendFactory")
@@ -194,14 +195,6 @@ def configure_model_data_signals(model, data_backend_config: List[Dict[str, Any]
         has_grounding=has_grounding,
         has_conditioning=has_conditioning,
     )
-
-
-def default_vae_cache_dir(args, dataset_id, dataset_type):
-    """Keep each dataset's default latent store in its own media namespace."""
-    output_dir = _get_arg_value(args, "output_dir") or os.path.join(os.getcwd(), ".simpletuner_output")
-    model_family = _get_arg_value(args, "model_family") or "unknown_model"
-    media = ("audio",) if ensure_dataset_type(dataset_type) is DatasetType.AUDIO else ()
-    return os.path.join(str(output_dir), "cache", *media, "vae", model_family, dataset_id)
 
 
 def _is_primary_training_backend(backend: Dict[str, Any]) -> bool:
@@ -469,16 +462,11 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
             "metadata_revision",
             "manifest",
             "columns",
-            "cache_dir",
-            "metadata_cache_dir",
-            "shard_cache_dir",
-            "shard_cache_gb",
-            "repacked_cache_gb",
+            *WEBSHART_CACHE_KEYS,
             "sampling_policy",
             "sampling_order",
+            "window_shards",
             "shuffle_seed",
-            "parallel_downloads",
-            "buffer_size",
             "max_file_size",
             "caption_key",
             "optimize_captions",
@@ -1152,7 +1140,7 @@ def build_text_embed_store(backend, args, accelerator):
     if kind not in {"local", "memory", "aws"}:
         raise ValueError(f"Unknown data backend type: {kind}")
     store = create_backend_builder(kind, accelerator, args).build(config)
-    directory = backend.get("cache_dir", args.cache_dir_text)
+    directory = cache_only_directory(backend, args, DatasetType.TEXT_EMBEDS)
     if kind == "memory":
         directory = store.mount_path
     elif kind == "aws":
@@ -1722,7 +1710,7 @@ class FactoryRegistry:
         matching conditioning-image-embed backends when none were supplied explicitly.
         """
         model_family = str(getattr(self.args, "model_family", "") or "")
-        if model_family.lower() not in ["wan", "kandinsky5-video", "kandinsky5_video", "hunyuanvideo"]:
+        if model_family.lower() not in ["wan", "kandinsky5-video", "kandinsky5_video", "kandinsky6_video", "hunyuanvideo"]:
             return data_backend_config
 
         auto_embed_configs: List[Dict[str, Any]] = []
@@ -1776,6 +1764,9 @@ class FactoryRegistry:
                 backend["conditioning"] = conditioning_entries
             else:
                 backend["conditioning"] = [new_conditioning_entry]
+
+            if model_family.lower() == "kandinsky6_video":
+                continue  # Kandinsky 6 conditions on VAE latents and has no vision-embedding cache.
 
             target_conditioning_id = f"{source_id}_conditioning_i2v_first_frame"
             embed_backend_id_base = f"{target_conditioning_id}_embeds"
@@ -1892,10 +1883,11 @@ class FactoryRegistry:
                 "source_dataset_id": source_id,
                 "cache_dir_vae": audio_vae_cache,
                 "probability": 0.0,
+                "disable_validation": True,
                 "audio": {
                     "source_from_video": True,
                     "allow_zero_audio": audio_config.get("allow_zero_audio", False),
-                    "sample_rate": audio_config.get("sample_rate", 16000),
+                    "sample_rate": audio_config.get("sample_rate", getattr(self.model, "DEFAULT_AUDIO_SAMPLE_RATE", 16000)),
                     "channels": channels,
                     "bucket_strategy": "duration",
                     "duration_interval": audio_config.get("duration_interval", 3.0),
@@ -2226,7 +2218,7 @@ class FactoryRegistry:
             store, directory = build_text_embed_store(backend, self.args, self.accelerator)
             init_backend.update(data_backend=store, cache_dir=directory)
             if backend["type"] in {"local", "memory"}:
-                text_embed_cache_dir_paths.append(backend.get("cache_dir", self.args.cache_dir_text))
+                text_embed_cache_dir_paths.append(cache_only_directory(backend, self.args, DatasetType.TEXT_EMBEDS))
 
             preserve_data_backend_cache = backend.get("preserve_data_backend_cache", False)
             if not preserve_data_backend_cache and self.accelerator.is_local_main_process:
@@ -2411,7 +2403,7 @@ class FactoryRegistry:
             init_backend["cache_dir"] = (
                 init_backend["data_backend"].mount_path
                 if backend["type"] == "memory"
-                else backend.get("cache_dir", self.args.cache_dir_vae)
+                else cache_only_directory(backend, self.args, DatasetType.IMAGE_EMBEDS)
             )
             if backend.get("vae_cache_clear_each_epoch", False):
                 init_backend["clear_cache_each_epoch"] = True
@@ -2461,7 +2453,7 @@ class FactoryRegistry:
             else:
                 raise ValueError(f"Unknown data backend type: {backend['type']}")
 
-            init_backend["cache_dir"] = backend.get("cache_dir", self.args.cache_dir_vae)
+            init_backend["cache_dir"] = cache_only_directory(backend, self.args, DatasetType.CONDITIONING_IMAGE_EMBEDS)
             preserve_data_backend_cache = backend.get("preserve_data_backend_cache", False)
             if not preserve_data_backend_cache and self.accelerator.is_local_main_process:
                 StateTracker.delete_cache_files(
@@ -2497,10 +2489,7 @@ class FactoryRegistry:
             builder = create_backend_builder(backend["type"], self.accelerator, self.args)
             init_backend["data_backend"] = builder.build(config)
 
-            cache_dir = backend.get("cache_dir")
-            if not cache_dir:
-                base_cache = getattr(self.args, "cache_dir", os.path.join(os.getcwd(), "cache"))
-                cache_dir = os.path.join(base_cache, "distillation", init_backend["id"])
+            cache_dir = cache_only_directory(backend, self.args, DatasetType.DISTILLATION_CACHE)
             init_backend["cache_dir"] = cache_dir
             init_backend["distillation_type"] = backend.get(
                 "distillation_type", init_backend["config"].get("distillation_type", "generic")
@@ -2582,7 +2571,7 @@ class FactoryRegistry:
             self.configure_text_embed_backends(data_backend_config)
         vae_cache_dir_paths = []
         text_embed_cache_dir_paths = [
-            backend.get("cache_dir", self.args.cache_dir_text)
+            cache_only_directory(backend, self.args, DatasetType.TEXT_EMBEDS)
             for backend in data_backend_config
             if _backend_dataset_type(backend) is DatasetType.TEXT_EMBEDS
         ]
@@ -3051,6 +3040,8 @@ class FactoryRegistry:
             "end_epoch",
             "end_step",
         )
+        if backend.get("type") == "webshart":
+            runtime_mutable_keys += ("instance_data_dir",)
         excluded_keys = [
             "probability",
             "ignore_epochs",
@@ -3080,10 +3071,11 @@ class FactoryRegistry:
             if backend.get("type") == "webshart" and isinstance(prev_config.get("webshart"), dict):
                 saved_native = prev_config["webshart"]
                 active_native = init_backend["config"].get("webshart") or {}
-                if active_native.get("sampling_policy"):
-                    saved_native["sampling_policy"] = active_native["sampling_policy"]
-                else:
-                    saved_native.pop("sampling_policy", None)
+                for key in ("sampling_policy", *WEBSHART_CACHE_KEYS):
+                    if key in active_native:
+                        saved_native[key] = active_native[key]
+                    else:
+                        saved_native.pop(key, None)
             for key, _ in prev_config.items():
                 logger.debug(f"Checking config key: {key}")
                 if key not in excluded_keys and not should_skip_public_config_key(key):

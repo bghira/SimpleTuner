@@ -1,0 +1,18 @@
+<form class="notifications-card mb-3" @submit.prevent="saveLauncherPreferences()">
+    <div class="notifications-card-header"><h5 class="mb-0">Chat launcher</h5></div>
+    <fieldset class="notifications-card-body" :disabled="!!pending">
+        <p class="text-muted">These settings apply to all administrators. Until an agent tool is ready, the launcher opens Configuration so you can set one up.</p>
+        <div class="form-check form-switch mb-3">
+            <input id="agents-launcher-visible" type="checkbox" class="form-check-input" x-model="launcherPreferences.visible">
+            <label for="agents-launcher-visible" class="form-check-label">Show the chat launcher</label>
+        </div>
+        <div class="mb-3">
+            <label for="agents-launcher-destination" class="form-label">Open chat in</label>
+            <select id="agents-launcher-destination" class="form-select" x-model="launcherPreferences.destination">
+                <option value="floating">Floating chat</option>
+                <option value="interact">Agents → Interact</option>
+            </select>
+        </div>
+        <button id="agents-launcher-save" type="submit" class="btn btn-primary" :disabled="!launcherPreferencesDirty">Save launcher preferences</button>
+    </fieldset>
+</form>

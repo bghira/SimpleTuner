@@ -41,6 +41,8 @@ Aqui está o exemplo mais básico de um arquivo de configuração do dataloader,
 ]
 ```
 
+Use **Dataset Plan** em `simpletuner config [CONFIG_FILE]` para adicionar, editar ou remover datasets. Salve o plano e use **Review & Save** para gravar a referência `data_backend_config` na configuração do modelo. Os caminhos relativos do plano são interpretados a partir do diretório de trabalho.
+
 ## Opções de configuração
 
 ### `id`
@@ -922,7 +924,7 @@ Se muitos arquivos estão sendo filtrados como `too_small`:
 2. Para `resolution_type=pixel`, `minimum_image_size` é o comprimento mínimo da borda mais curta
 3. Para `resolution_type=area` ou `pixel_area`, `minimum_image_size` é a área total mínima
 
-Veja a seção [Solução de Problemas](#solucionando-problemas-de-datasets-filtrados) abaixo para mais detalhes.
+Veja a seção [Solução de Problemas](DATALOADER.md#troubleshooting-filtered-datasets) abaixo para mais detalhes.
 
 ### `slider_strength`
 
@@ -946,6 +948,14 @@ Veja a seção [Solução de Problemas](#solucionando-problemas-de-datasets-filt
 - **Valores:** `true` | `false`
 - **Descrição:** Quando habilitado em um dataset, latentes VAE ausentes são codificados durante o treinamento e gravados no cache VAE desse dataset, em vez de serem pré-computados na inicialização.
 - **Nota:** A opção global `--vae_cache_ondemand` ainda se aplica a todos os datasets. Use esta opção de dataset quando a opção global estiver falsa e apenas datasets selecionados devam codificar latentes VAE sob demanda.
+
+### `disable_validation`
+
+Defina `disable_validation: true` para excluir este dataset como fonte de amostras de validação e continuar usando-o no treinamento.
+
+### `compress_cache`
+
+Use `compress_cache: true` para comprimir o cache em disco deste dataset, ou `false` para desativar a compressão. Omita a chave para herdar `--compress_disk_cache`.
 
 ### `vae_cache_disable`
 
@@ -1327,7 +1337,7 @@ Como em outras configurações de dataloader:
 - Atualizar a caption de uma amostra entre execuções de treinamento vai armazenar o novo embed em cache, mas não remover o antigo (órfão).
 - Quando uma imagem não existe em um dataset, seu nome de arquivo será usado como sua caption e um erro será emitido.
 
-## Cache local com dataset na nuvem
+## Cache local com dataset na nuvem { #local-cache-with-cloud-dataset }
 
 Para maximizar o uso de armazenamento local NVMe caro, talvez você queira armazenar apenas os arquivos de imagem (png, jpg) em um bucket S3 e usar o armazenamento local para fazer cache dos mapas de recursos extraídos do(s) text encoder(s) e do VAE (se aplicável).
 
@@ -1381,7 +1391,9 @@ Neste exemplo de configuração:
 
 **Nota:** O dataset `image_embeds` não tem opções para definir caminhos de dados. Eles são configurados via `cache_dir_vae` no backend de imagem.
 
-### Suporte a Hugging Face Datasets
+### Suporte a Hugging Face Datasets { #hugging-face-datasets-support }
+
+Defina `video_column` para datasets de vídeo ou `audio_column` para datasets de áudio se o Hub usar outro nome de coluna. Os valores padrão são `video` e `audio`, respectivamente. As chaves também são aceitas no objeto `huggingface`.
 
 O SimpleTuner agora suporta carregar datasets diretamente do Hugging Face Hub sem baixar o dataset inteiro localmente. Esse recurso experimental é ideal para:
 
@@ -1452,6 +1464,7 @@ Datasets Webshart carregam shards tar no estilo WebDataset pelo pacote `webshart
 - Para Parquet no Hub, use `webshart.revision` para o commit da origem e `webshart.metadata_revision` para o commit do índice. Ambos aceitam o SHA completo de 40 caracteres. Se o índice fixar a origem, omita a revisão de origem ou informe a mesma.
 - Para Parquet do Hub com imagens em colunas binárias planas, `webshart.repacked_cache_gb` define o espaço adicional em GiB. O Webshart verifica as cópias com páginas pequenas e as armazena em `.repacked` no cache de shards. O padrão é 0 (desativado). Ative o cache de origem e instale uma versão compatível do Webshart e o PyArrow. Leituras esparsas podem usar a revisão original do Hub.
 - A pré-busca sequencial por proporção acompanha o amostrador na janela atual e, por padrão, em mais uma janela, dentro do limite de disco de `shard_cache_gb`. Um único processo por cache compartilhado faz até `parallel_downloads` downloads simultâneos. Ao retomar o treinamento, ele começa na janela restaurada e libera para remoção os shards já consumidos. Ao retomar o treinamento, use `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` para ajustar separadamente as transferências simultâneas em segundo plano. Defina `SIMPLETUNER_WEBSHART_PREFILL_GIB` para limitar a pré-busca separadamente da capacidade do disco (requer uma versão do Webshart que aceite `sequential_prefill(max_bytes=...)`). A janela atual ainda é pré-carregada quando cabe no cache em disco. Com `0`, somente essa janela é pré-carregada.
+- Ao retomar o treinamento, você pode alterar os diretórios de cache do Webshart, os limites de espaço em disco, `parallel_downloads` e `buffer_size`. Se mover o cache de um dataset preparado, disponibilize o índice de amostras e a geometria originais no novo local. Para usar um checkpoint anterior à exclusão dessas configurações da assinatura do amostrador, retome uma vez com as configurações originais e salve um novo checkpoint antes de alterá-las.
 - Para ajustar a capacidade em disco de datasets Webshart específicos em um worker, defina `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB` com um objeto JSON como `{"photos": 96}`. Os valores são limites positivos em GiB por ID de dataset. O ajuste é aplicado na inicialização do worker e preserva a configuração do dataset e o checkpoint do amostrador.
 - No nível de log DEBUG, os tempos dos lotes nativos mostram o bucket de proporção, o número de shards físicos e o tempo de seleção, leitura de imagens, montagem de registros e preparação do condicionamento. Com a pré-busca por proporção ativa, o tempo da aquisição de shards em primeiro plano faz parte da seleção e também é registrado separadamente. Ele pode incluir acesso ao cache local.
 - `webshart.metadata_cache_dir` armazena o catálogo de shards e o índice do manifesto de captura. O padrão é `metadata_cache` dentro de `webshart.cache_dir`.
@@ -1465,6 +1478,7 @@ Datasets Webshart carregam shards tar no estilo WebDataset pelo pacote `webshart
 - Defina um ou ambos os limites no campo `filter_func` do conjunto de dados, por exemplo `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`. Ao preparar os grupos, o Webshart lê do índice as frações `white_fraction` e `black_fraction`, entre 0 e 1. Uma imagem é aceita quando cada medida solicitada existe e é menor ou igual ao limite. Medidas ausentes ou inválidas excluem a imagem apenas quando o limite correspondente está definido. Omita ambos os limites para incluir imagens ainda não analisadas.
 - O Webshart Parquet também aceita `caption_exclude_substrings` e `max_p_watermark` em `filter_func`. O primeiro exclui linhas quando alguma legenda contém uma das frases, sem diferenciar maiúsculas e minúsculas. Use o segundo somente em fontes com uma coluna numérica `p_watermark`. Valores ausentes ou inválidos são excluídos. O filtro é aplicado na preparação do cache de texto ou na abertura de cada janela de shards durante o treinamento online. `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - Com `shard_local` e `webshart.shuffle_seed`, cada rank percorre os shards em sua própria ordem e usa linhas distintas. Um grupo com menos linhas que ranks não participa naquele shard. A pré-busca segue a mesma ordem em um subdiretório por rank.
+- `webshart.window_shards` define quantos shards consecutivos formam uma janela para agrupar amostras por proporção de imagem. Com `shard_local`, o padrão é 4. Janelas maiores podem preencher mais grupos, mas exigem a leitura de mais metadados no início. `rank_shard_local` e o uso explícito de `webshart.shuffle_seed` exigem largura 1. Mantenha a largura efetiva ao retomar o treinamento.
 - Datasets de imagens TAR e Parquet sem índice preparado podem formar buckets ao abrir cada janela de shards. Use `shard_local` ou `rank_shard_local`, mistura `uniform` ou `round-robin` e codificação de texto e latentes sob demanda (ou um modelo no espaço de pixels). Buckets incompletos passam para a janela seguinte. A ponderação automática, a preparação offline do cache e a validação com o dataset exigem um índice.
 - Um dataset Parquet de edição pode ler uma imagem `reference_strict` da mesma linha física que a imagem alvo. As duas entradas devem compartilhar origem, metadados, subpasta, manifesto e revisões. Ative `delete_problematic_images` no alvo e codifique texto e latentes sob demanda nas duas entradas. A varredura de erros e outros recursos que exigem uma visão completa usam um índice.
 - Treinos com épocas estritas (inclusive `max_train_steps=0` com `num_train_epochs`) também podem preparar janelas quando o catálogo informa a contagem de linhas físicas. Essa contagem define um limite superior para o agendamento da taxa de aprendizado e o indicador de progresso. Filtros e grupos de proporção incompletos podem encurtar a época. A amostragem por shard descarta lotes incompletos e termina quando os lotes disponíveis se esgotam.

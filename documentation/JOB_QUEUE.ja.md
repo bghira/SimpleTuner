@@ -14,6 +14,22 @@
 
 API では `GET /api/cloud/jobs/clearable-ids` で対象 ID を取得し、選択した1～200件の ID を JSON 配列として `POST /api/cloud/jobs/clear-history` に渡せます。一部のみ成功する場合があるため、応答の `cleared` と `error` の両方を確認してください。
 
+## ターミナルモニター
+
+`simpletuner monitor` でジョブを一覧表示し、`simpletuner monitor JOB_ID` で特定のジョブを開きます。上下矢印でジョブを選択し、Tab で概要、ログ、チェックポイント、検証、データセットを切り替え、Page Up と Page Down でスクロールします。Q で終了します。キューの更新中やジョブの終了後も、選択したジョブ ID を保持します。
+
+ログは端末の幅で折り返されます。**Validation** で D を押し、添付ファイルの番号を入力して Enter を押すと、現在のディレクトリに保存できます。Esc で入力をキャンセルします。
+
+**Datasets** ペインには、選択したワーカーまたは Kubeflow ジョブのデータセット設定が認証情報を除いた読み取り専用の状態で表示されます。実行中のワーカー、保存済みスナップショット、起動時の設定のいずれが出所かを確認できます。保存済みスナップショットはワーカーの切断後も参照できます。
+
+概要には、サーバーが受信したキュー内の位置、準備段階、進捗、損失、スループット、GPU メトリクスを表示します。操作が可能な場合は、C でチェックポイントを要求し、V で検証を要求します。選択したジョブを停止するには S を押してから Y で確定します。チェックポイントと検証の要求は、次の勾配同期時に実行されます。
+
+スクリプトでは `simpletuner jobs checkpoint JOB_ID`、`simpletuner jobs validate JOB_ID`、`simpletuner jobs stop JOB_ID` を使います。チェックポイントや検証の要求が正常に受け付けられると、サーバーはその要求をキューに入れます。ジョブが終了するまでログを追跡するには、`simpletuner jobs logs JOB_ID --follow` または `simpletuner cloud jobs logs JOB_ID --follow` を実行します。
+
+モニターは、`SIMPLETUNER_HOST`、`SIMPLETUNER_PORT`、`SIMPLETUNER_API_KEY` など、他の CLI コマンドと同じサーバー設定を使います。リモート HTTPS サーバーに接続するには、コマンドの前に `--ssl` を指定します。
+
+WebUI のジョブキューで **Self-hosted** を選ぶと、**Execution** で Local、GPU worker、Kubeflow に絞り込めます。選択したジョブの詳細には実行先が表示されます。
+
 ## キューの状態
 
 Cloud タブのアクションバーで **キューアイコン** をクリックするとキューパネルが開きます。表示される内容:
@@ -483,7 +499,7 @@ GET /api/queue/stats
 既存の同時実行エンドポイントで、ローカルジョブと GPU 使用数を制御できます:
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 
@@ -583,6 +599,17 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 ```
 
 </details>
+
+
+### 失敗したワーカージョブを再実行する
+
+ジョブの所有者、または送信権限を持つサーバー管理者は、失敗またはキャンセルされたワーカージョブを ID で再実行できます。再実行は新しい ID を持ち、`parent_job_id` で元のジョブを参照します。記録された設定を使い、同じワーカーを同じランク順で起動し、元の出力先と同じ親ディレクトリに新しいディレクトリを作ります。完全な Git リビジョンを指定すると、すべてのワーカーがそのリビジョンをロードするまで配信されません。同じ冪等キーを再利用すると、新規ジョブを作らずに同じ再実行を取得できます。
+
+```bash
+simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
+```
+
+再実行ではデータセットの**設定**を検証しますが、データ自体は検証しません。明示的に指定されたローカルチェックポイントは元のディレクトリから読み込まれ、各ワーカーに残っている必要があります。ファイル内容は検証されません。`latest`、曖昧なチェックポイント、外部への公開設定、起動記録の欠落があるジョブは再実行できません。
 
 ### ワーカー選択
 

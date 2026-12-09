@@ -5,12 +5,11 @@ Handles submit, list, cancel, delete, retry, logs, get, and status commands.
 """
 
 import json
-import sys
-import time
 from typing import Any, Dict, Optional
 
 from ..common import format_cost, format_duration
 from .api import cloud_api_request, format_job_status
+from .job_control import cancel_job, show_job_logs
 
 
 def cmd_cloud_submit(args) -> int:
@@ -265,7 +264,7 @@ def cmd_cloud_cancel(args) -> int:
 
     print(f"Cancelling job {job_id}...")
 
-    result = cloud_api_request("POST", f"/api/cloud/jobs/{job_id}/cancel")
+    result = cancel_job(job_id)
 
     if result.get("success"):
         print(f"Job {job_id} cancelled successfully.")
@@ -361,62 +360,7 @@ def cmd_cloud_logs(args) -> int:
         print("Usage: simpletuner cloud logs <job_id>")
         return 1
 
-    if follow:
-        return _cloud_logs_follow(job_id)
-
-    result = cloud_api_request("GET", f"/api/cloud/jobs/{job_id}/logs")
-
-    logs = result.get("logs", "")
-
-    if not logs:
-        print("No logs available for this job.")
-        return 0
-
-    print(logs)
-    return 0
-
-
-def _cloud_logs_follow(job_id: str) -> int:
-    """Follow job logs in real-time by polling."""
-    print(f"Following logs for job {job_id}... (Ctrl+C to stop)")
-    print("-" * 60)
-
-    last_log_length = 0
-    terminal_states = {"completed", "failed", "cancelled"}
-
-    try:
-        while True:
-            job_result = cloud_api_request("GET", f"/api/cloud/jobs/{job_id}")
-            job = job_result.get("job", {})
-
-            if not job:
-                print(f"\nError: Job {job_id} not found.")
-                return 1
-
-            log_result = cloud_api_request("GET", f"/api/cloud/jobs/{job_id}/logs")
-            logs = log_result.get("logs", "")
-
-            if len(logs) > last_log_length:
-                new_content = logs[last_log_length:]
-                sys.stdout.write(new_content)
-                sys.stdout.flush()
-                last_log_length = len(logs)
-
-            status = job.get("status", "")
-            if status in terminal_states:
-                print(f"\n\n--- Job {status} ---")
-                break
-
-            time.sleep(2)
-
-    except KeyboardInterrupt:
-        print("\n\nStopped following logs.")
-        return 0
-    except Exception as e:
-        print(f"\nError following logs: {e}")
-        return 1
-
-    return 0
+    return show_job_logs(job_id, follow)
 
 
 def cmd_cloud_get(args) -> int:

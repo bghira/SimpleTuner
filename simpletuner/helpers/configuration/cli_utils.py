@@ -45,6 +45,10 @@ def _is_falsey(value: object) -> bool:
 _LEGACY_ARG_HANDLERS: dict[str, Callable[[object, list[str], dict[str, object]], bool]] = {}
 
 
+def normalize_model_family(value: str) -> str:
+    return (value or "").strip().lower()
+
+
 def normalize_lr_scheduler_value(value: object, warmup_steps: object | None = None) -> object:
     if not isinstance(value, str):
         return value
@@ -165,7 +169,11 @@ def _handle_legacy_checkpointing_steps(value: object, cli_args: list[str], extra
 
 
 def mapping_to_cli_args(
-    mapping: Mapping[str, object], *, transform: TransformFunc = None, extras: Optional[dict[str, object]] = None
+    mapping: Mapping[str, object],
+    *,
+    transform: TransformFunc = None,
+    extras: Optional[dict[str, object]] = None,
+    environment: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Convert a mapping into CLI style arguments.
 
@@ -200,7 +208,7 @@ def mapping_to_cli_args(
             if field is not None and getattr(field, "arg_name", "NOT_NONE") is None:
                 continue
 
-        resolved_value = resolve_value_placeholders(raw_value)
+        resolved_value = resolve_value_placeholders(raw_value, environment=environment)
         value = transform(key, resolved_value) if transform else resolved_value
 
         canonical_key = key.lstrip("-") if isinstance(key, str) else key

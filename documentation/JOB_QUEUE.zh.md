@@ -14,6 +14,22 @@
 
 API 客户端可用 `GET /api/cloud/jobs/clearable-ids` 列出匹配的 ID，再将选定的 1 至 200 个 ID 作为 JSON 数组提交到 `POST /api/cloud/jobs/clear-history`。批次可能部分成功，请同时检查响应中的 `cleared` 和 `error`。
 
+## 终端监控
+
+运行 `simpletuner monitor` 浏览任务，或运行 `simpletuner monitor JOB_ID` 打开指定任务。按上、下方向键选择任务，按 Tab 切换概览、日志、检查点、验证和数据集，按 Page Up 和 Page Down 滚动，按 Q 退出。队列刷新及任务结束后，监控界面会保留选中的任务 ID。
+
+日志按终端宽度自动换行。在 **Validation** 面板按 D，输入附件旁边的编号，再按 Enter 即可将附件保存到当前目录。按 Esc 取消选择。
+
+**Datasets** 面板显示所选 Worker 或 Kubeflow 作业的只读数据集配置，凭据已移除。面板会标明来源是 Worker 实时配置、保存的快照还是启动配置。Worker 断开连接后仍可查看保存的快照。
+
+服务器收到相关数据后，概览会显示队列位置、准备阶段、训练进度、损失、吞吐量和 GPU 指标。操作可用时，按 C 请求保存检查点，按 V 请求验证，或按 S 后再按 Y 确认停止选中的任务。检查点和验证请求会在下一次梯度同步时执行。
+
+在脚本中可以使用 `simpletuner jobs checkpoint JOB_ID`、`simpletuner jobs validate JOB_ID` 或 `simpletuner jobs stop JOB_ID`。检查点或验证请求成功表示服务器已将请求加入队列。使用 `simpletuner jobs logs JOB_ID --follow` 或 `simpletuner cloud jobs logs JOB_ID --follow` 持续查看日志，直到任务结束。
+
+监控界面与其他 CLI 命令使用相同的服务器设置，包括 `SIMPLETUNER_HOST`、`SIMPLETUNER_PORT` 和 `SIMPLETUNER_API_KEY`。连接远程 HTTPS 服务器时，请在命令前添加 `--ssl`。
+
+在 WebUI 的作业队列中选择 **Self-hosted**，再使用 **Execution** 按 Local、GPU worker 或 Kubeflow 筛选。所选作业的详情中会显示执行位置。
+
 ## 队列状态
 
 在 Cloud 标签页操作栏点击 **队列图标** 可打开队列面板，包含：
@@ -483,7 +499,7 @@ GET /api/queue/stats
 通过已有并发端点控制本地任务与 GPU 使用上限：
 
 ```
-GET /api/queue/concurrency
+GET /api/queue/stats
 POST /api/queue/concurrency
 ```
 
@@ -583,6 +599,17 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 ```
 
 </details>
+
+
+### 重放失败的工作节点任务
+
+任务所有者或有提交权限的服务器管理员可以按 ID 重试失败或取消的工作节点任务。重试会创建新任务 ID，并使用 `parent_job_id` 引用原任务。它使用已记录的配置，按原有 rank 顺序使用同一组工作节点，并将结果写入新的同级输出目录。如果提供完整的 Git 提交哈希，所有工作节点必须加载该版本后才能派发任务。重复使用同一个幂等键会返回同一次重试，而不会创建新任务。
+
+```bash
+simpletuner jobs retry wjob-123 --idempotency-key retry-wjob-123 --format json
+```
+
+重放会验证数据集**配置**，但不验证底层数据。指定的本地检查点从原目录读取，且必须仍存在于每个工作节点。不会验证检查点文件的内容。使用 `latest`、检查点不明确、配置了外部发布或缺少启动记录的任务不能重放。
 
 ### 工作节点选择
 

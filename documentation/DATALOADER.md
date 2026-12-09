@@ -41,6 +41,8 @@ Here is the most basic example of a dataloader configuration file, as `multidata
 ]
 ```
 
+Use **Dataset Plan** in `simpletuner config [CONFIG_FILE]` to add, edit, or remove datasets. Save the dataset plan, then use **Review & Save** to write its `data_backend_config` reference to the model configuration. Relative dataset plan paths are interpreted from the working directory.
+
 ## Configuration Options
 
 ### `id`
@@ -949,6 +951,14 @@ See the [Troubleshooting](#troubleshooting-filtered-datasets) section below for 
 - **Description:** When enabled on a dataset, missing VAE latents are encoded during training and written to that dataset's VAE cache instead of being precomputed at startup.
 - **Note:** The global `--vae_cache_ondemand` option still applies to every dataset. Use this dataset option when the global option is false and only selected datasets should encode VAE latents on demand.
 
+### `disable_validation`
+
+Set `disable_validation: true` to exclude this dataset as a source of validation samples while continuing to use it for training.
+
+### `compress_cache`
+
+Use `compress_cache: true` to compress this dataset's disk cache, or `false` to disable compression for it. Omit the key to inherit `--compress_disk_cache`.
+
 ### `vae_cache_disable`
 
 - **Values:** `true` | `false`
@@ -1438,6 +1448,8 @@ In this example configuration:
 
 ### Hugging Face Datasets Support
 
+Set `video_column` for video datasets or `audio_column` for audio datasets if the Hub uses a different column name. Defaults are `video` and `audio` respectively. The keys are also accepted inside the `huggingface` object.
+
 SimpleTuner now supports loading datasets directly from Hugging Face Hub without downloading the entire dataset locally. This experimental feature is ideal for:
 
 - Large-scale datasets hosted on Hugging Face
@@ -1507,6 +1519,7 @@ Webshart datasets load WebDataset-style tar shards through the `webshart` packag
 - For Hub Parquet, set `webshart.revision` to the source commit and `webshart.metadata_revision` to the companion index commit. Both accept a full 40-character SHA. When the index pins the source, the source setting is optional and must agree if supplied.
 - For Hub Parquet shards with flat binary image columns, set `webshart.repacked_cache_gb` to an additional disk budget in GiB. Webshart verifies and caches small-page copies under `.repacked` inside the shard cache. The default is 0 (off). Enable the source shard cache and install Webshart with repacked cache support and PyArrow. Cold scattered reads can still use the original Hub revision.
 - Sequential aspect-bucket prefetch follows the sampler through the current shard window and, by default, one future window, within the disk budget of `shard_cache_gb`. One worker per shared cache uses up to `parallel_downloads` concurrent downloads. It starts at the restored window on resume and releases consumed shards for eviction. Set `SIMPLETUNER_WEBSHART_PREFILL_DOWNLOADS` to tune background download concurrency independently when resuming an existing run. Set `SIMPLETUNER_WEBSHART_PREFILL_GIB` to bound read-ahead separately from disk capacity (requires a Webshart build that accepts `sequential_prefill(max_bytes=...)`). The current window is still prefetched if it fits the disk cache. A value of `0` limits prefetch to the current window.
+- You can change Webshart cache directories, disk budgets, `parallel_downloads`, and `buffer_size` when resuming training. If you move a prepared dataset’s cache, make its original membership and geometry available at the new location. For checkpoints written before cache settings were excluded from the sampler fingerprint, resume once with the original settings and save a new checkpoint before tuning them.
 - To adjust disk capacity for individual Webshart datasets on a worker, set `SIMPLETUNER_WEBSHART_SHARD_CACHE_GIB` to a JSON object such as `{"photos": 96}`. Values are positive GiB limits keyed by dataset ID. The override is applied on worker startup without changing the dataset configuration or its sampler checkpoint.
 - At DEBUG log level, native batch timings show the aspect bucket, physical shard count, and time spent selecting the batch, reading images, assembling records, and preparing conditioning inputs. When aspect prefetch is active, foreground lease time is included in selection time and is reported separately. Lease time includes local cache access and may include waiting for a download.
 - `webshart.metadata_cache_dir` stores the shard catalogue and capture manifest index. It defaults to `metadata_cache` under `webshart.cache_dir`.
@@ -1520,6 +1533,7 @@ Webshart datasets load WebDataset-style tar shards through the `webshart` packag
 - Set either or both limits in the dataset’s top-level `filter_func`, for example `"filter_func": {"max_white_fraction": 0.98, "max_black_fraction": 0.95}`. Webshart reads `white_fraction` and `black_fraction` from the index during bucket preparation. Values range from 0 to 1. A sample passes when every configured measurement exists and is at or below its limit. A missing or invalid measurement is skipped only if its limit is set. Omit both limits to include unscanned images.
 - Webshart Parquet also accepts `caption_exclude_substrings` and `max_p_watermark` in `filter_func`. The former rejects a row if any caption contains a listed phrase (case-insensitive). Set the latter only on sources with a numeric `p_watermark` column. Missing or invalid scores are excluded. Cached text uses filtered membership during preparation. Online shard-local training applies the same rules as each shard window opens. `"filter_func": {"caption_exclude_substrings": ["watermark", "stock photo"]}`
 - With `shard_local`, set `webshart.shuffle_seed` to give each data rank an independent physical shard order each epoch. Ranks take disjoint strided rows within each shard and bucket. Shard buckets smaller than the rank count are ineligible in this mode. Repeats and padding use rank-owned rows. A remote cache uses a separate rank subdirectory and the same order for prefill.
+- `webshart.window_shards` sets how many adjacent shards form one aspect-bucketing window. With `shard_local`, the default is 4. Larger windows can fill more buckets at the cost of reading more metadata up front. `rank_shard_local` and an explicit `webshart.shuffle_seed` require a width of 1. Keep the effective width when resuming.
 - Cold TAR and Parquet image datasets can prepare aspect buckets as each shard window opens. Use `shard_local` or `rank_shard_local`, `uniform` or `round-robin` dataset mixing, and on-demand text and latents (or a pixel-space model). Partial buckets carry into the next window. Automatic weighting, offline cache preparation, and dataset-based validation require indexed membership.
 - A Parquet edit dataset can stream one `reference_strict` conditioning image from the same physical row as its target. Both entries must use the same source, metadata, subfolder, manifest and revision pins. Enable `delete_problematic_images` on the target and use on-demand text and latents for both entries. Scanning for errors or another feature requiring a complete view selects indexed preparation.
 - Strict epoch runs (including `max_train_steps=0` with `num_train_epochs`) can also prepare windows when the shard catalogue publishes a physical row count. That count sets an upper bound for the learning-rate schedule and progress display. Filtering and incomplete aspect buckets can shorten an epoch. Shard-local streaming drops incomplete batches and ends when the available batches are exhausted.

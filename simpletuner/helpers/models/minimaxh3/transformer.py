@@ -1708,7 +1708,7 @@ class MiniMaxH3Transformer3DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
                 tensor = checkpoint.get_tensor(raw_key)
                 tensor = _convert_minimax_h3_native_swiglu_to_diffusers(key, tensor)
                 if tensor.dtype in _COMFY_FP8_DTYPES:
-                    from simpletuner.helpers.models.z_image.quantized_loading import _decode_comfy_quant
+                    from simpletuner.helpers.models.convrot import _decode_comfy_quant
 
                     scale_key = f"{raw_key}_scale"
                     if scale_key not in checkpoint_keys:
@@ -1752,7 +1752,7 @@ class MiniMaxH3Transformer3DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
                     continue
 
                 if tensor.dtype in {torch.int8}:
-                    from simpletuner.helpers.models.z_image.quantized_loading import _decode_comfy_quant
+                    from simpletuner.helpers.models.convrot import _decode_comfy_quant
 
                     scale_key = f"{raw_key}_scale"
                     if scale_key not in checkpoint_keys:
@@ -1875,7 +1875,7 @@ class MiniMaxH3Transformer3DModel(ModelMixin, ConfigMixin, AttentionMixin, PeftA
 
         hadamard_group_sizes: set[int] = set()
         if quantized_weights:
-            from simpletuner.helpers.models.z_image.quantized_loading import _wrap_convrot_linear
+            from simpletuner.helpers.models.convrot import _wrap_convrot_linear
 
             for weight_key, (
                 weight,

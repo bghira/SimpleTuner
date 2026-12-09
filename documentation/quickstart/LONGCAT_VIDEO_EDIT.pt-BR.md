@@ -109,7 +109,7 @@ Exemplo de `multidatabackend.json`:
 
 Após o config e o dataloader estarem definidos:
 ```bash
-simpletuner train --config config/config.json
+simpletuner train
 ```
 Garanta que os frames de condicionamento estejam presentes nos dados de treino para que o pipeline consiga construir latentes de condicionamento.
 

@@ -87,7 +87,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 
 ## Configuración inicial: crear una cuenta admin
 
-En el primer inicio, SimpleTuner requiere que crees una cuenta de administrador. Cuando visites el WebUI por primera vez, verás una pantalla de configuración que te pedirá crear el primer usuario admin.
+El entrenamiento local puede usar el modo de usuario único. Para habilitar el acceso multiusuario o un túnel de Cloudflare administrado, abre **Manage Users**, crea la primera cuenta de administrador e inicia sesión.
 
 Ingresa tu correo, nombre de usuario y una contraseña segura. Esta cuenta tendrá privilegios administrativos completos.
 
@@ -117,6 +117,8 @@ curl -s http://localhost:8080/api/training/status \
 
 Una vez que cargues la página, se te harán preguntas de onboarding para configurar tu entorno.
 
+Al llegar a **Create Your First Environment**, puedes elegir **Set up with agent**. Si Agents está desactivado, selecciona una herramienta de programación instalada y actívala. Se abrirá un chat flotante con las opciones del entorno y el agente te preguntará lo que falte para terminar.
+
 #### Directorio de configuración
 
 Se introduce el valor de configuración especial `configs_dir` para apuntar a una carpeta que contiene todas tus configuraciones de SimpleTuner, que se recomienda ordenar en subdirectorios: **el Web UI lo hará por ti**:
@@ -135,10 +137,11 @@ configs/
 
 Si antes usabas SimpleTuner sin WebUI, puedes apuntar a tu carpeta config/ existente y todos tus entornos se auto-descubrirán.
 
-Para usuarios nuevos, la ubicación predeterminada de tus configs y datasets será `~/.simpletuner/` y se recomienda mover tus datasets a un lugar con más espacio:
+#### Directorio de salida
 
-<img width="429" height="640" alt="image" src="https://github.com/user-attachments/assets/c5b3ab53-654e-4a9b-8e2d-7951f11619ef" />
+Elige dónde guardará SimpleTuner los resultados del entrenamiento, incluidos los checkpoints y las imágenes de validación. Pulsa **Save & Continue**.
 
+[![Directorio de salida en el asistente](screenshots/onboarding-output.png)](screenshots/onboarding-output.png)
 
 #### Selección y configuración de (multi-)GPU
 
@@ -148,15 +151,15 @@ Después de configurar las rutas predeterminadas, llegarás a un paso donde se p
 
 Si tienes varias GPUs y quieres usar solo la segunda, aquí es donde puedes hacerlo.
 
-> **Nota para usuarios multi-GPU:** Al entrenar con múltiples GPUs, los requisitos de tamaño del dataset aumentan proporcionalmente. El tamaño de batch efectivo se calcula como `train_batch_size × num_gpus × gradient_accumulation_steps`. Si tu dataset es más pequeño que este valor, tendrás que aumentar el ajuste `repeats` en la configuración del dataset o habilitar la opción `--allow_dataset_oversubscription` en la configuración avanzada. Consulta la [sección de tamaño de batch](#consideraciones-de-tamaño-de-batch-multi-gpu) más abajo para más detalles.
+Si usas varias GPU, comprueba que el dataset cubra el [tamaño de lote efectivo](#multi-gpu-batch-size-considerations).
 
 #### Crear tu primer entorno de entrenamiento
 
-Si no se encontraron configuraciones previas en tu `configs_dir`, se te pedirá crear **tu primer entorno de entrenamiento**:
+Si no se encontraron configuraciones previas en tu `configs_dir`, se te pedirá crear **tu primer entorno de entrenamiento**.
 
-<img width="500" height="640" alt="image" src="https://github.com/user-attachments/assets/2110287a-16fd-4f87-893b-86d2a555a10f" />
+Dale un nombre al entorno y elige la familia y la variante del modelo. **Bootstrap From Example** permite partir de una configuración incluida. Pulsa **Create Environment** para guardar o **Set up with agent** para continuar en el chat.
 
-Usa **Bootstrap From Example** para seleccionar un ejemplo de configuración como base, o simplemente ingresa un nombre descriptivo y crea un entorno aleatorio si prefieres usar un asistente de configuración.
+[![Formulario del primer entorno con opciones de ejemplo y agente](screenshots/onboarding-first-environment.png)](screenshots/onboarding-first-environment.png)
 
 ### Cambiar entre entornos de entrenamiento
 
@@ -172,13 +175,13 @@ Usa **Manage Configs** para ir a la pestaña `Environment`, donde encontrarás u
 
 He trabajado para ofrecer un asistente de configuración completo que te ayudará a configurar algunos de los ajustes más importantes con un arranque directo y sin rodeos.
 
+En cualquier paso, elige **Send to agent** para continuar en el chat flotante con las opciones que has seleccionado. Si ya tienes una conversación o un borrador, puedes conservarlo o iniciar otro chat para el asistente de configuración.
+
 <img width="470" height="358" alt="image" src="https://github.com/user-attachments/assets/e4bf1a4e-716c-4101-b753-e9e24bb42d8a" />
 
-En el menú de navegación superior izquierdo, el botón Wizard te llevará a un diálogo de selección:
+Abre **Wizard** en la barra lateral. En **Model Family**, elige la arquitectura que vas a entrenar. Si la familia tiene varias variantes, elige una en el siguiente paso.
 
-<img width="448" height="440" alt="image" src="https://github.com/user-attachments/assets/68324fa8-3ca9-45b1-b947-1e7738fd1d8c" />
-
-Luego se ofrecen todas las variantes de modelos integradas. Cada variante prehabilitará ajustes necesarios como Attention Masking o límites de tokens extendidos.
+[![Tarjetas de familias de modelos en el asistente](screenshots/wizard-model-family.png)](screenshots/wizard-model-family.png)
 
 #### Opciones de modelo LoRA
 
@@ -192,14 +195,9 @@ Algunos modelos pequeños como Cosmos2, Sana y PixArt no se llevan bien con la c
 
 #### Entrenamiento full-rank
 
-Se desaconseja el entrenamiento full-rank, ya que generalmente tarda más y cuesta más recursos que un LoRA/LyCORIS con el mismo dataset.
+Selecciona **Full Model** y elige **None**, **DeepSpeed** o **FSDP2** en **Acceleration Strategy**. El asistente muestra los ajustes correspondientes. Para repartir el contexto de atención entre varias GPU, usa un valor mayor que 1 en **Context Parallel Size**.
 
-Sin embargo, si deseas entrenar un checkpoint completo, puedes configurar aquí las etapas DeepSpeed ZeRO, que serán necesarias para modelos más grandes como Auraflow, Flux y otros más grandes.
-
-FSDP2 es compatible, pero no configurable en este asistente. Simplemente deja DeepSpeed deshabilitado y configura FSDP2 manualmente después si deseas usarlo.
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/88438f1c-b0a2-4249-afd0-7878aa1abada" />
-
+[![Entrenamiento del modelo completo con FSDP2](screenshots/full-rank-strategy.png)](screenshots/full-rank-strategy.png)
 
 #### ¿Cuánto tiempo deseas entrenar?
 
@@ -217,65 +215,45 @@ Si seleccionas publicar tu modelo, recuerda elegir `Private repo` si no quieres 
 
 #### Frecuencia de checkpoints
 
-Durante el entrenamiento, tu modelo se guardará periódicamente en disco. Conservar más checkpoints requiere más espacio en disco.
+En este ejemplo se guarda un checkpoint cada 100 pasos y se conservan los cinco más recientes. Puedes reanudar el entrenamiento desde un checkpoint guardado.
 
-Los checkpoints permiten reanudar el entrenamiento más adelante sin repetir todos los pasos. Conservar varios checkpoints te permite probar distintas versiones del modelo y quedarte con la que mejor funcione.
-
-Se recomienda guardar un checkpoint cada 10%, aunque depende de la cantidad de datos con la que entrenes. Con un dataset pequeño, conviene guardar con frecuencia para asegurarte de no estar sobreajustando.
-
-Los datasets extremadamente grandes se benefician de intervalos de checkpoint más largos para evitar perder tiempo escribiéndolos en disco.
-
-<img width="508" height="485" alt="image" src="https://github.com/user-attachments/assets/c7b1cd0b-a1b9-47ec-87f9-1ecac2e0841a" />
+[![Intervalo de 100 pasos y límite de cinco checkpoints](screenshots/checkpoint-frequency.png)](screenshots/checkpoint-frequency.png)
 
 #### Validaciones del modelo
 
-Si quieres que el trainer genere imágenes periódicamente, puedes configurar un único prompt de validación en este punto del asistente. Una biblioteca de prompts múltiples se puede configurar en la pestaña `Validations & Output` después de completar el asistente.
+Activa las validaciones, escribe un prompt y elige cuántos pasos de entrenamiento deben pasar entre muestras. Para usar varios prompts, añade una biblioteca en **Validations & Output** al terminar el asistente.
 
-En los modelos que aceptan imágenes de referencia, una biblioteca puede combinar indicaciones de texto e instrucciones de edición. El campo `image_path` de cada edición apunta a un archivo del worker. Las rutas relativas parten del directorio de la biblioteca.
+Para enviar imágenes intermedias a un webhook de tipo raw durante la validación, activa **Stream validation previews** y elige el intervalo en pasos de muestreo. Entre los modelos compatibles están HDiT+, DeepFloyd IF, Flux, SDXL y SD3.
 
-```json
-{"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
-```
+[![Prompt de validación e intervalo entre vistas previas](screenshots/wizard-validation.png)](screenshots/wizard-validation.png)
 
-¿Quieres externalizar la validación a tu propio script o servicio? Cambia el **Validation Method** a `external-script` en la pestaña de validación después del asistente y proporciona `--validation_external_script`. Puedes pasar contexto de entrenamiento al script con placeholders como `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}` y cualquier valor de configuración `validation_*` (p. ej., `validation_num_inference_steps`, `validation_guidance`, `validation_noise_scheduler`). Habilita `--validation_external_background` para lanzar el script sin bloquear el entrenamiento.
+Si un checkpoint tiene muestras guardadas, abre **Checkpoints**, selecciona el paso y pulsa una miniatura en **Validation Gallery** para verla a tamaño completo.
 
-¿Necesitas un hook en el momento en que un checkpoint se guarda en disco? Usa `--post_checkpoint_script` para ejecutar un script justo después de cada guardado (antes de que comiencen las subidas). Acepta los mismos placeholders, dejando `{remote_checkpoint_path}` vacío.
+[![Galería de validación con una muestra de un lago alpino](screenshots/checkpoint-gallery.png)](screenshots/checkpoint-gallery.png)
 
-Si quieres mantener los proveedores de publicación integrados de SimpleTuner (o subidas a Hugging Face Hub) pero aún disparar tu propia automatización con la URL remota, usa `--post_upload_script` en su lugar. Se ejecuta una vez por subida con placeholders `{remote_checkpoint_path}`, `{local_checkpoint_path}`, `{global_step}`, `{tracker_run_name}`, `{tracker_project_name}`, `{model_family}`, `{huggingface_path}`. SimpleTuner no captura la salida del script: emite cualquier actualización del tracker directamente desde tu script.
+Para scripts externos y acciones al guardar o subir un checkpoint, consulta las [opciones y ejemplos](../OPTIONS.es.md#-validation_external_script).
 
-Ejemplo de hook:
+??? example "Usar imágenes de referencia en una biblioteca de prompts"
 
-```bash
---post_upload_script='/opt/hooks/notify.sh {remote_checkpoint_path} {tracker_project_name} {tracker_run_name}'
-```
+    En los modelos que aceptan imágenes de referencia, una biblioteca puede combinar indicaciones de texto e instrucciones de edición. El campo `image_path` de cada edición apunta a un archivo del worker. Las rutas relativas parten del directorio de la biblioteca.
 
-Donde `notify.sh` publica la URL en tu API web de seguimiento. Siéntete libre de adaptar a Slack, dashboards personalizados o cualquier otra integración.
-
-Ejemplo funcional: `simpletuner/examples/_shared/external-validation/replicate_post_upload.py` demuestra el uso de `{remote_checkpoint_path}`, `{model_family}`, `{model_type}`, `{lora_type}` y `{huggingface_path}` para activar una inferencia de Replicate después de las subidas.
-
-Otro ejemplo: `simpletuner/examples/_shared/external-validation/wavespeed_post_upload.py` llama la API de WaveSpeed y hace polling del resultado usando los mismos placeholders.
-
-Ejemplo enfocado en Flux: `simpletuner/examples/_shared/external-validation/fal_post_upload.py` llama el endpoint de Flux LoRA en fal.ai; requiere `FAL_KEY` y solo se ejecuta cuando `model_family` incluye `flux`.
-
-Ejemplo de GPU local: `simpletuner/examples/_shared/external-validation/use_second_gpu.py` ejecuta inferencia de Flux LoRA en otra GPU (por defecto `cuda:1`) y puede usarse incluso cuando no ocurren subidas.
-
-<img width="508" height="600" alt="image" src="https://github.com/user-attachments/assets/e699ba57-526b-4f60-9e8c-0ba410761c9f" />
+    ```json
+    {"landscape": "A snowy hill", "restyle": {"prompt": "Paint this in watercolor", "image_path": "images/hill.png"}}
+    ```
 
 #### Registro de estadísticas de entrenamiento
 
-SimpleTuner admite múltiples APIs destino si deseas enviar tus estadísticas de entrenamiento a una.
+Elige **SimpleTuner (Local)** para guardar las métricas y las muestras de validación en el directorio de salida. Puedes verlas en **Metrics → Training Runs**. También puedes elegir un servicio externo o **None**.
+
+[![Opciones de registro con SimpleTuner (Local) seleccionado](screenshots/wizard-logging.png)](screenshots/wizard-logging.png)
 
 Nota: Ninguno de tus datos personales, logs de entrenamiento, captions o datos se envía **jamás** a los desarrolladores del proyecto SimpleTuner. El control de tus datos está en **tus** manos.
 
-<img width="508" height="438" alt="image" src="https://github.com/user-attachments/assets/0f8d15c5-456f-4637-af7e-c2f5f31cb968" />
-
 #### Configuración de datasets
 
-En este punto, puedes decidir si conservar algún dataset existente o crear una nueva configuración (dejando las demás intactas) mediante el Asistente de Creación de Datasets, que aparecerá al hacer clic.
+Elige **Keep existing datasets** para conservar la configuración actual o **Create new dataset** para abrir el asistente de datasets.
 
 <img width="508" height="290" alt="image" src="https://github.com/user-attachments/assets/b5a7f883-e180-4662-b84c-fff609c6b1df" />
-
-En **Datasets**, la configuración obtenida de un worker es de solo lectura. Para editarla, selecciona **Pull locally** y después **Enable local copy**. Los escaneos usan las credenciales del servidor y el entrenamiento usa las del worker. Los cambios se aplican en la próxima ejecución. En Cloudflare R2, un administrador autenticado puede seleccionar un bucket por jurisdicción con **Browse Cloudflare R2 buckets**.
 
 ##### Asistente de datasets
 
@@ -283,17 +261,15 @@ Si elegiste crear un nuevo dataset, verás el siguiente asistente, que te guiar�
 
 <img width="508" height="332" alt="image" src="https://github.com/user-attachments/assets/c523930b-563e-4b5d-b104-8e7ce4658b2c" />
 
-<img width="508" height="508" alt="image" src="https://github.com/user-attachments/assets/c263f58e-fd85-437e-811a-967b94e309fd" />
+Elige el tipo de dataset y dónde se almacenan los datos. **Audio Dataset** aparece en modelos compatibles con audio. Para fragmentos de imágenes en TAR o Parquet, elige **webshart dataset**.
 
-Para un dataset local, podrás usar el botón **Browse directories** para acceder a un modal de navegador de datasets.
+[![Tipos de dataset y opciones de almacenamiento, incluido webshart](screenshots/dataset-type.png)](screenshots/dataset-type.png)
 
-<img width="396" height="576" alt="image" src="https://github.com/user-attachments/assets/14c51685-3559-4d16-be59-ed4b0959ca32" />
+En los ajustes de almacenamiento del dataset, los administradores autenticados pueden usar **Browse Cloudflare R2 buckets** para elegir un bucket de la jurisdicción correspondiente.
 
-Si configuraste correctamente el directorio de datasets durante el onboarding, verás tu contenido aquí.
+Para datos locales, abre **Browse directories**. Usa **Use Current** para la carpeta abierta o haz clic en una subcarpeta y confirma con **Select: nombre**. Aquí también puedes usar **New Folder** y **Upload**.
 
-Haz clic en el directorio que deseas agregar y luego en **Select Directory**.
-
-<img width="454" height="356" alt="image" src="https://github.com/user-attachments/assets/1d482655-158a-4e3f-93b7-ef158396813c" />
+[![Selector de directorio local con la carpeta portraits seleccionada](screenshots/dataset-directory.png)](screenshots/dataset-directory.png)
 
 Después de esto, se te guiará para configurar valores de resolución y recorte.
 
@@ -311,15 +287,23 @@ Si tus imágenes y captions aún no están en la máquina, el asistente de datas
 - Dejar que SimpleTuner extraiga el ZIP en esa carpeta (dimensionado para backends locales; archivos muy grandes son rechazados).
 - Seleccionar de inmediato la carpeta recién cargada en el navegador y continuar el asistente sin salir de la UI.
 
+##### Editar la configuración de datos de un worker
+
+En **Datasets**, el nombre del worker identifica la configuración de solo lectura. Pulsa **Pull locally** para copiarla al servidor.
+
+[![Configuración de solo lectura de studio-gpu con el botón Pull locally](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
+
+Pulsa **Enable local copy**, edita los datasets y guarda. Los cambios se aplican al siguiente entrenamiento. Los escaneos usan las credenciales del servidor y el entrenamiento remoto usa las del worker.
+
+[![Copia local disponible con el botón Enable local copy](screenshots/worker-dataset-enable.png)](screenshots/worker-dataset-enable.png)
+
 #### Tasa de aprendizaje, tamaño de batch y optimizador
 
-Una vez que completes el asistente de datasets (o si decides conservar tus datasets existentes), se te ofrecerán presets para optimizador/tasa de aprendizaje y tamaño de batch.
+Elige un ajuste predefinido para configurar a la vez el optimizador, la tasa de aprendizaje, el tamaño de lote y la acumulación de gradientes. Con **Manual configuration** puedes fijar cada valor.
 
-Estos son solo puntos de partida que ayudan a los nuevos usuarios a tomar mejores decisiones en sus primeras ejecuciones. Para usuarios experimentados, usa **Manual configuration** para control total.
+[![Ajustes predefinidos con tasa de aprendizaje, tamaño de lote y acumulación de gradientes](screenshots/optimizer-presets.png)](screenshots/optimizer-presets.png)
 
-**NOTA**: Si planeas usar DeepSpeed más adelante, la elección del optimizador no importa demasiado aquí.
-
-##### Consideraciones de tamaño de batch multi-GPU
+##### Consideraciones de tamaño de batch multi-GPU { #multi-gpu-batch-size-considerations }
 
 Al entrenar con múltiples GPUs, ten en cuenta que tu dataset debe soportar el **tamaño de batch efectivo**:
 
@@ -328,47 +312,68 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 ```
 
 Si tu dataset es más pequeño que este valor, SimpleTuner lanzará un error con guía específica. Puedes:
+
 - Reducir el tamaño de batch
 - Aumentar el valor `repeats` en la configuración del dataset
 - Habilitar **Allow Dataset Oversubscription** en la configuración avanzada para ajustar automáticamente los repeats
 
 Consulta [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing) para más detalles sobre el dimensionamiento de datasets.
 
-<img width="1118" height="1015" alt="image" src="https://github.com/user-attachments/assets/25d5650d-e77b-42fe-b749-06c0ec92b1e2" />
-
 #### Presets de optimización de memoria
 
-Para una configuración más fácil en hardware de consumo, cada modelo incluye presets personalizados que permiten seleccionar ahorro de memoria ligero, balanceado o agresivo.
+Abre **Model**. Si ves el modo fácil, ciérralo para ver el formulario completo. En **Memory Optimisation**, pulsa **Load Presets**.
 
-En la sección **Memory Optimisation** de la pestaña **Training**, encontrarás el botón **Load Presets**:
+[![Botón Load Presets en la sección de memoria de Model](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/804e84f6-7eb8-493e-95d2-a89d930bafa5" />
+Selecciona un ajuste predefinido para tu modelo, pulsa **Apply to Form** y guarda el entorno con **Save**.
 
-Que abre esta interfaz:
-
-<img width="1048" height="940" alt="image" src="https://github.com/user-attachments/assets/775aaee5-c3c0-4659-bbea-ebb39e3eb098" />
-
+[![Ajuste Balanced de intercambio de bloques listo para aplicar](screenshots/memory-presets.png)](screenshots/memory-presets.png)
 
 #### Revisar y guardar
 
-Si estás conforme con todos los valores seleccionados, haz clic en **Finish** para terminar el asistente.
+Revisa el resumen. Usa **Edit** para cambiar una opción y **Finish** para aplicar los ajustes al entorno activo.
 
-Luego verás tu nuevo entorno seleccionado activamente y listo para entrenar.
+[![Resumen del asistente con los controles Edit y Finish](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-En la mayoría de los casos, estos ajustes serán todo lo que necesitas configurar. Puede que quieras agregar datasets extra o ajustar otros parámetros.
+Abre **Environments** para gestionar las configuraciones guardadas. Cierra la introducción para ver la lista de entornos.
 
-<img width="1096" height="1403" alt="image" src="https://github.com/user-attachments/assets/29fd0bb3-aab2-4455-9612-583ed949ce64" />
+[![Introducción a los entornos y categorías de configuración](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-En la página **Environment**, verás el trabajo de entrenamiento recién configurado y botones para descargar o duplicar la configuración si deseas usarla como plantilla.
+La pestaña **Basic** se abre en **Quick Start — Easy Mode**. Cierra ese panel para ver el formulario completo. Allí puedes activar **Use environment defaults** para heredar los ajustes del entorno Default.
 
-<img width="1881" height="874" alt="image" src="https://github.com/user-attachments/assets/33c0cafa-3fd8-40ee-b6fa-3704b6e698da" />
+[![Panel de inicio rápido en la pestaña Basic](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
-**NOTA**: El entorno **Default** es especial y no se recomienda usarlo como entorno de entrenamiento general; su configuración puede combinarse automáticamente en cualquier entorno que habilite la opción **Use environment defaults**:
+### Supervisar un entrenamiento
 
-<img width="1521" height="991" alt="image" src="https://github.com/user-attachments/assets/9d18b0c1-608e-4ab2-be14-65b98907ec69" />
+Despliega **Training Events** al pie de la página. Cuando lleguen registros de workers, elige un nombre en **Worker** para seguir esa máquina. Puedes plegar **Training Progress** con la flecha de su cabecera.
 
-En **Training Events**, filtra los logs por worker o abre una imagen de validación terminada en la galería. Al apagar el servidor, **Stop local jobs** está marcado por defecto y **Stop worker jobs** es opcional. Desmarca **Stop local jobs** para que los entrenamientos locales continúen y el servidor vuelva a conectarse al reiniciar.
+[![Eventos de validación filtrados por el worker studio-gpu](screenshots/training-events-worker.png)](screenshots/training-events-worker.png)
+
+Para ver las imágenes guardadas, abre la [galería de validación](#validaciones-del-modelo) del checkpoint. En la terminal, `simpletuner monitor JOB_ID` muestra los registros, las validaciones y la configuración del dataset de ese trabajo.
+
+### Apagar el servidor
+
+Pulsa **Shutdown** para revisar qué trabajos se detendrán. **Stop local jobs** está marcado por defecto. Desmárcalo para que los entrenamientos locales continúen y el servidor se reconecte al reiniciar. Para detener también los entrenamientos remotos, marca **Stop worker jobs** antes de confirmar.
+
+## Agentes { #notification-agents }
+
+- **Conecta una herramienta de programación.** Como administrador, abre **Administration → Agents → Configuration** y selecciona **Set up an agent**. Elige una herramienta instalada en el servidor, inicia sesión en ella con la cuenta que ejecuta SimpleTuner si es necesario y pulsa **Continue → Enable agents**.
+
+![Asistente de configuración con Codex seleccionado y el botón Continue disponible](screenshots/agents-setup.png)
+
+- **Consulta tu entrenamiento.** Abre **Interact** y pregunta «¿Qué se está entrenando ahora?» o «Revisa las últimas imágenes de validación». Deja activado **Provide extra info to agent** para compartir el contexto del entorno seleccionado. El botón con el robot abre el chat desde otras páginas.
+
+![Chat de Interact con una pregunta sobre el entrenamiento actual lista para enviar](screenshots/agents-interact.png)
+
+- **Automatiza una tarea.** En **Templates** puedes revisar o crear instrucciones. Las ejecuciones automáticas están desactivadas por defecto. Antes de activar la plantilla de reparación, revisa sus instrucciones: puede modificar archivos y abrir un pull request.
+- **Comprueba el resultado.** Abre **Runs → View log** para ver qué hizo la herramienta en ese trabajo.
+
+Para usar el chat y gestionar plantillas desde la terminal, consulta la [guía de Agents](AGENTS_GUIDE.es.md).
 
 ## Métricas locales de entrenamiento
 
-Elige **SimpleTuner (Local)** como plataforma de logging y abre **Metrics → Training Runs**. Consulta [Métricas locales](LOCAL_METRICS.md) para conocer los archivos, el informe offline, la compresión y la API.
+Abre **Metrics → Training Runs** y selecciona el entrenamiento en la lista. En este ejemplo, la gráfica muestra cómo cambió `train_loss` a lo largo de 100 pasos.
+
+[![Entrenamiento Alpine lake LoRA seleccionado y pérdida por paso global](screenshots/metrics-training-run.png)](screenshots/metrics-training-run.png)
+
+Consulta [Métricas locales de entrenamiento](LOCAL_METRICS.es.md) para obtener información sobre los informes sin conexión y la API de métricas.

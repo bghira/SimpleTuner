@@ -2,6 +2,7 @@ import asyncio
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -65,6 +66,69 @@ class TestWorkerRepository(unittest.TestCase):
         self.assertEqual(result.gpu_info, self.test_worker.gpu_info)
         self.assertEqual(result.provider, self.test_worker.provider)
         self.assertEqual(result.labels, self.test_worker.labels)
+
+    def test_drain_survives_two_host_reservation_completion_and_restart(self):
+        async def exercise():
+            worker = self.test_worker
+            partner = replace(worker, worker_id="partner", token_hash=WorkerRepository.hash_token("partner-token"))
+            ids = [worker.worker_id, partner.worker_id]
+            await self.repo.create_worker(worker)
+            await self.repo.create_worker(partner)
+            self.assertTrue(await self.repo.reserve_group(ids, "first"))
+            await self.repo.update_worker(worker.worker_id, {"drain_requested": True})
+            busy = await self.repo.update_worker(worker.worker_id, {"status": WorkerStatus.BUSY})
+            self.assertEqual(busy.current_job_id, "first")
+            self.assertEqual(busy.scheduling_status, WorkerStatus.DRAINING)
+            for worker_id in ids:
+                await self.repo.update_worker(
+                    worker_id, {"status": WorkerStatus.IDLE, "current_job_id": None}, expected_job_id="first"
+                )
+
+            BaseSQLiteStore._instances.clear()
+            repo = WorkerRepository()
+            self.assertEqual((await repo.get_worker(worker.worker_id)).scheduling_status, WorkerStatus.DRAINING)
+            self.assertEqual((await repo.get_idle_worker_for_job()).worker_id, partner.worker_id)
+            self.assertFalse(await repo.reserve_group(ids, "next"))
+            self.assertIsNone((await repo.get_worker(partner.worker_id)).current_job_id)
+            await repo.update_worker(worker.worker_id, {"drain_requested": False})
+            self.assertTrue(await repo.reserve_group(ids, "next"))
+            for worker_id in ids:
+                self.assertEqual((await repo.get_worker(worker_id)).current_job_id, "next")
+
+        asyncio.run(exercise())
+
+    def test_legacy_drain_migration_preserves_running_and_kubeflow_workers(self):
+        async def exercise():
+            worker = replace(self.test_worker, status=WorkerStatus.DRAINING, current_job_id="active")
+            idle = replace(worker, worker_id="idle", token_hash="idle-token", current_job_id=None)
+            kubeflow = replace(
+                worker,
+                worker_id="kubeflow",
+                token_hash="kubeflow-token",
+                worker_type=WorkerType.EPHEMERAL,
+                provider="kubeflow",
+            )
+            for row in (worker, idle, kubeflow):
+                await self.repo.create_worker(row)
+            with self.repo.transaction() as conn:
+                for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update"):
+                    conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
+                conn.execute("UPDATE schema_version SET version = 5")
+            self.repo._init_schema()
+
+            active = await self.repo.get_worker(worker.worker_id)
+            self.assertEqual(active.status, WorkerStatus.BUSY)
+            self.assertEqual(active.current_job_id, "active")
+            self.assertTrue(active.drain_requested)
+            idle = await self.repo.get_worker(idle.worker_id)
+            self.assertEqual(idle.status, WorkerStatus.OFFLINE)
+            self.assertTrue(idle.drain_requested)
+            kubeflow = await self.repo.get_worker(kubeflow.worker_id)
+            self.assertEqual(kubeflow.status, WorkerStatus.DRAINING)
+            self.assertTrue(kubeflow.is_job_bound)
+            self.assertFalse(kubeflow.drain_requested)
+
+        asyncio.run(exercise())
 
     def test_create_worker_duplicate_id(self) -> None:
         """Test creating a worker with duplicate ID raises error."""
@@ -373,6 +437,14 @@ class TestWorkerRepository(unittest.TestCase):
 
         worker = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertIsNone(worker)
+
+    def test_delete_worker_only_when_assignment_matches(self) -> None:
+        worker_id = self.test_worker.worker_id
+        asyncio.run(self.repo.create_worker(self.test_worker))
+        asyncio.run(self.repo.update_worker(worker_id, {"current_job_id": "new-job"}))
+
+        self.assertFalse(asyncio.run(self.repo.delete_worker(worker_id, expected_job_id=None)))
+        self.assertTrue(asyncio.run(self.repo.delete_worker(worker_id, expected_job_id="new-job")))
 
     def test_delete_worker_not_found(self) -> None:
         """Test deleting a non-existent worker returns False."""
@@ -810,14 +882,18 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 5)
+            self.assertEqual(version["version"], 9)
         finally:
             conn.close()
 
     def test_worker_system_sample_round_trips_and_v2_database_migrates(self) -> None:
         asyncio.run(self.repo.create_worker(self.test_worker))
         with self.repo.transaction() as conn:
+            for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update"):
+                conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_ids")
+            conn.execute("ALTER TABLE workers DROP COLUMN gpu_circuit_breaker_enabled")
+            conn.execute("ALTER TABLE workers DROP COLUMN gpu_slowdown_polls")
             conn.execute("ALTER TABLE workers DROP COLUMN system_sample")
             conn.execute("ALTER TABLE workers DROP COLUMN distributed_address_override")
             conn.execute("UPDATE schema_version SET version = 2")
@@ -826,12 +902,42 @@ class TestWorkerRepository(unittest.TestCase):
         updated = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertIsNone(updated.distributed_address_override)
         self.assertIsNone(updated.gpu_ids)
+        self.assertTrue(updated.gpu_circuit_breaker_enabled)
+        self.assertEqual(updated.gpu_slowdown_polls, 1)
         self.assertIsNone(updated.system_sample)
         snapshot = {"sampled_at": datetime.now(timezone.utc).isoformat(), "metrics": {"system/cpu_percent": 20.0}}
         asyncio.run(self.repo.update_worker(self.test_worker.worker_id, {"system_sample": snapshot}))
         updated = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
         self.assertEqual(updated.system_sample, snapshot)
         self.assertNotIn("system_sample", updated.to_dict())
+
+    def test_worker_package_version_migrates_and_round_trips(self) -> None:
+        worker = self.test_worker
+        asyncio.run(self.repo.create_worker(worker))
+        with self.repo.transaction() as conn:
+            conn.execute("ALTER TABLE workers DROP COLUMN package_version")
+            conn.execute("ALTER TABLE workers DROP COLUMN code_revision")
+            conn.execute("UPDATE schema_version SET version = 8")
+        self.repo._init_schema()
+        self.assertIsNone(asyncio.run(self.repo.get_worker(worker.worker_id)).package_version)
+        asyncio.run(self.repo.update_worker(worker.worker_id, {"package_version": "5.0.1", "code_revision": "a" * 40}))
+        stored = asyncio.run(self.repo.get_worker(worker.worker_id))
+        reported = Worker.from_dict({**stored.to_dict(), "token_hash": stored.token_hash})
+        self.assertEqual(reported.package_version, "5.0.1")
+        self.assertEqual(reported.code_revision, "a" * 40)
+        self.assertIsNone(reported.revision)
+
+    def test_worker_breaker_migration_resumes_after_adding_enabled_column(self) -> None:
+        asyncio.run(self.repo.create_worker(self.test_worker))
+        with self.repo.transaction() as conn:
+            conn.execute("ALTER TABLE workers DROP COLUMN gpu_slowdown_polls")
+            conn.execute("UPDATE workers SET gpu_circuit_breaker_enabled = 0")
+            conn.execute("UPDATE schema_version SET version = 7")
+        self.repo._init_schema()
+
+        worker = asyncio.run(self.repo.get_worker(self.test_worker.worker_id))
+        self.assertFalse(worker.gpu_circuit_breaker_enabled)
+        self.assertEqual(worker.gpu_slowdown_polls, 1)
 
     def test_created_at_ordering(self) -> None:
         """Test that list_workers returns workers ordered by created_at descending."""

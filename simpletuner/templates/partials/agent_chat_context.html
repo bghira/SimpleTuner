@@ -1,0 +1,10 @@
+{% macro context_option(chat_id) %}
+    <div>
+        <label class="form-check mb-0">
+            <input type="checkbox" class="form-check-input" :checked="chat.provideInfo" aria-describedby="{{ chat_id }}-context-help"
+                   @change="$store.agentChat.setContext($event.target.checked)">
+            Provide extra info to agent
+        </label>
+        <div id="{{ chat_id }}-context-help" class="form-text">Share the active environment, changed setting names, and dataset details. The agent can look up individual saved settings and preview proposed changes.</div>
+    </div>
+{% endmacro %}

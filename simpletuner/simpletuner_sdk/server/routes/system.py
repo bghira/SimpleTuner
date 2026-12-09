@@ -325,13 +325,20 @@ async def clear_deepspeed_offload(
 
 @router.post("/shutdown")
 async def shutdown_simpletuner(
-    background_tasks: BackgroundTasks, options: ShutdownOptions | None = None, user: User = Depends(get_current_user)
+    request: Request,
+    background_tasks: BackgroundTasks,
+    options: ShutdownOptions | None = None,
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Schedule a graceful shutdown of the SimpleTuner process."""
     global _SHUTDOWN_IN_PROGRESS
     if _SHUTDOWN_IN_PROGRESS:
         return {"status": "shutting_down", "message": "Shutdown already in progress."}
 
+    if "simpletuner_agent_run" in request.scope:
+        if options and (options.stop_worker_jobs or options.stop_local_jobs):
+            raise HTTPException(403, "Agent shutdown must preserve active training jobs")
+        options = ShutdownOptions(stop_local_jobs=False, stop_worker_jobs=False)
     options = options or ShutdownOptions()
     if options.stop_worker_jobs and not user.has_permission("job.cancel.all"):
         raise HTTPException(

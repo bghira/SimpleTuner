@@ -37,7 +37,7 @@ def infer_internal_guidance_output_features(model: nn.Module) -> int:
     if config is None:
         raise ValueError("Internal Guidance requires a transformer config with channel and patch dimensions.")
 
-    in_channels = _config_value(config, "in_channels")
+    in_channels = _config_value(config, "in_channels") or _config_value(config, "in_visual_dim")
     out_channels = _config_value(config, "out_channels")
     patch_latent_dim = _config_value(config, "patch_latent_dim")
     if patch_latent_dim is not None:
@@ -337,7 +337,11 @@ class InternalGuidanceRegularizer:
                     "capture it."
                 )
             final_prediction, output_kind = self._extract_prediction(model_output)
-            guided = self.guided_prediction(final_prediction, hidden_states, self.model.config, scale)
+            guide_native_layout = getattr(self.model, "apply_internal_guidance", None)
+            if guide_native_layout is None:
+                guided = self.guided_prediction(final_prediction, hidden_states, self.model.config, scale)
+            else:
+                guided = guide_native_layout(final_prediction, hidden_states, self, scale, kwargs)
             return self._replace_prediction(model_output, guided, output_kind)
 
         self.model.forward = guided_forward

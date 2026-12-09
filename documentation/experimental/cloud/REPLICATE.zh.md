@@ -22,7 +22,7 @@ Replicate 是用于运行机器学习模型的云平台。SimpleTuner 使用 Rep
 |-----------|-------------|-----------|
 | 训练图像 | Replicate 上传服务器（GCP） | 任务完成后删除 |
 | 训练配置 | Replicate API | 随任务元数据存储 |
-| API Token | 仅保存在你的环境中 | SimpleTuner 从不存储 |
+| API Token | 服务器环境变量或 WebUI 的 **Save & Connect** 表单 | 通过表单输入的令牌保存在服务器的密钥文件中 |
 | 训练模型 | HuggingFace Hub、S3 或本地 | 由你控制 |
 | 任务日志 | Replicate 服务器 | 30 天 |
 
@@ -78,9 +78,9 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### 选项 2：通过 Webhook 本地下载
 
-1. 启动隧道：`ngrok http 8080` 或 `cloudflared tunnel --url http://localhost:8080`
-2. Cloud 选项卡 → 设置 **Webhook URL** 为隧道 URL
-3. 模型下载到 `~/.simpletuner/cloud_outputs/`
+在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
+
+模型下载到 `~/.simpletuner/cloud_outputs/`
 
 ### 选项 3：外部 S3
 
@@ -97,33 +97,11 @@ SimpleTuner 会连接这些 Replicate 端点：
 | `api.replicate.com` | API 调用（任务提交、状态） | 是 |
 | `*.replicate.delivery` | 文件上传/下载 | 是 |
 | `www.replicatestatus.com` | 状态页 API | 否（会优雅降级） |
-| `api.replicate.com/v1/webhooks/default/secret` | Webhook 签名密钥 | 仅在启用签名校验时需要 |
+| `api.replicate.com/v1/webhooks/default/secret` | Webhook 签名密钥 | 用于签名的预测更新 |
 
 ### Webhook 源 IP {#webhook-ips}
 
-Replicate 的 Webhook 来自 Google Cloud 的 `us-west1` 区域：
-
-| IP 段 | 说明 |
-|----------|-------|
-| `34.82.0.0/16` | 主要 Webhook 来源 |
-| `35.185.0.0/16` | 次要范围 |
-
-最新 IP 段请参考：
-- [Replicate Webhook 文档](https://replicate.com/docs/webhooks)
-- 或 [Google 公布的 IP 段](https://www.gstatic.com/ipranges/cloud.json)，筛选 `us-west1`
-
-<details>
-<summary>IP 允许列表配置示例</summary>
-
-```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
-  -H "Content-Type: application/json" \
-  -d '{
-    "webhook_allowed_ips": ["34.82.0.0/16", "35.185.0.0/16"]
-  }'
-```
-
-</details>
+编排器会验证每次预测回调的签名。如需同时限制来源地址，请先确认部署所用的地址范围，再启用白名单。 [Replicate](https://replicate.com/docs/topics/webhooks/verify-webhook)
 
 ### 防火墙规则 {#firewall}
 
@@ -135,32 +113,15 @@ curl -X PUT http://localhost:8080/api/cloud/providers/replicate \
 | `*.replicate.delivery` | 443 | 文件上传/下载 |
 | `replicate.com` | 443 | 模型元数据 |
 
-<details>
-<summary>严格出站规则的 IP 段</summary>
-
-Replicate 运行在 Google Cloud 上。若需要严格的防火墙规则：
-
-```
-34.82.0.0/16
-34.83.0.0/16
-35.185.0.0/16 - 35.247.0.0/16  (该范围内所有 /16 段)
-```
-
-**更简单的替代方案：** 允许基于 DNS 的出站到 `*.replicate.com` 和 `*.replicate.delivery`。
-
-</details>
-
-**入站（Replicate → 你的服务器）：**
-
-```
-允许来自 34.82.0.0/16、35.185.0.0/16 到 webhook 端口的 TCP
-```
-
 ## 生产部署
 
-Webhook 端点：**`POST /api/webhooks/replicate`**
+在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接编排器或复用已连接的隧道。选择 **Use tunnel for Replicate** 保存公网地址。如果该域名受 Cloudflare Access 保护，请允许机器访问 `/api/webhooks/replicate/prediction` 和 `/api/webhooks/replicate/probe`。编排器会验证预测状态更新的 Replicate 签名。探测端点仅用于检查连通性。
+
+Webhook 端点：**`POST /api/webhooks/replicate/prediction`**
 
 在 Cloud 选项卡中设置你的公网 URL（不含路径）。SimpleTuner 会自动追加 webhook 路径。
+
+手动管理反向代理时，请将上述两个回调路径转发到编排器，并保留 WebUI 与其他 API 路由的访问控制。如需将模型传回本地，还须转发 `PUT /api/cloud/storage/{bucket}/{key}`，让训练作业使用自己的令牌上传结果。
 
 <details>
 <summary>nginx 配置</summary>
@@ -177,11 +138,7 @@ server {
     ssl_certificate     /etc/ssl/certs/training.crt;
     ssl_certificate_key /etc/ssl/private/training.key;
 
-    location /api/webhooks/ {
-        allow 34.82.0.0/16;
-        allow 35.185.0.0/16;
-        deny all;
-
+    location ~ ^/api/webhooks/replicate/(prediction|probe)$ {
         proxy_pass http://simpletuner;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -209,7 +166,7 @@ server {
 
 ```caddyfile
 training.yourcompany.com {
-    @webhook path /api/webhooks/*
+    @webhook path /api/webhooks/replicate/prediction /api/webhooks/replicate/probe
     handle @webhook {
         reverse_proxy localhost:8080
     }
@@ -234,12 +191,8 @@ services:
     image: simpletuner:latest
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.simpletuner.rule=Host(`training.yourcompany.com`)"
-      - "traefik.http.routers.simpletuner.tls=true"
       - "traefik.http.services.simpletuner.loadbalancer.server.port=8080"
-      - "traefik.http.middlewares.replicate-ips.ipwhitelist.sourcerange=34.82.0.0/16,35.185.0.0/16"
-      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && PathPrefix(`/api/webhooks`)"
-      - "traefik.http.routers.webhook.middlewares=replicate-ips"
+      - "traefik.http.routers.webhook.rule=Host(`training.yourcompany.com`) && (Path(`/api/webhooks/replicate/prediction`) || Path(`/api/webhooks/replicate/probe`))"
       - "traefik.http.routers.webhook.tls=true"
 ```
 
@@ -247,13 +200,7 @@ services:
 
 ## Webhook 事件 {#webhook-events}
 
-| 事件 | 描述 |
-|-------|-------------|
-| `start` | 任务开始运行 |
-| `logs` | 训练日志输出 |
-| `output` | 任务产生输出 |
-| `completed` | 任务成功完成 |
-| `failed` | 任务失败并返回错误 |
+SimpleTuner 为托管预测回调订阅 `start` 和 `completed`。`completed` 回调包含最终状态，即 `succeeded`、`failed` 或 `canceled`。 [Replicate](https://replicate.com/docs/topics/webhooks/setup-webhook)
 
 ## 故障排查 {#troubleshooting}
 
@@ -278,7 +225,7 @@ services:
 **Webhook 未收到事件**
 - 确认隧道运行且可访问
 - 检查 webhook URL 是否包含 `https://`
-- 手动测试：`curl -X POST https://your-url/api/webhooks/replicate -d '{}'`
+- 手动测试：`curl -X POST https://your-url/api/webhooks/replicate/probe -d '{}'`
 
 **通过代理连接异常**
 ```bash
@@ -299,7 +246,7 @@ env | grep -i proxy
 | `PUT /api/cloud/providers/replicate/token` | 保存 API token |
 | `DELETE /api/cloud/providers/replicate/token` | 删除 API token |
 | `POST /api/cloud/jobs/submit` | 提交训练任务 |
-| `POST /api/webhooks/replicate` | Webhook 接收端 |
+| `POST /api/webhooks/replicate/prediction` | Webhook 接收端 |
 
 ## 链接
 
