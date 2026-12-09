@@ -10,7 +10,7 @@ from torch.testing import assert_close
 from simpletuner.diff2flow.bridge import DiffusionToFlowBridge
 from simpletuner.helpers.models.common import ModelFoundation, PredictionTypes
 from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan, build_rollout_schedule
-from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
+from simpletuner.helpers.scheduled_sampling.rollout import _slice_batch_for_index, apply_scheduled_sampling_rollout
 from simpletuner.helpers.scheduled_sampling.skrample_adapter import make_sampler, make_sigma_schedule_from_ddpm
 
 
@@ -53,6 +53,20 @@ class _DummyFlowModel:
 
 
 class ScheduledSamplingRolloutTests(unittest.TestCase):
+    def test_nested_conditioning_latents_follow_batched_references_flag(self):
+        references = [torch.tensor([[1], [2]]), torch.tensor([[3, 4], [5, 6]])]
+        batch = {"model_inputs": {"video": {"conditioning_latents": references}}}
+        device = torch.device("cpu")
+
+        sliced = _slice_batch_for_index(batch, 1, device, batched_references=True)
+        nested = sliced["model_inputs"]["video"]["conditioning_latents"]
+        self.assertEqual(len(nested), len(references))
+        for result, reference in zip(nested, references):
+            assert_close(result, reference[1:2])
+
+        unsliced = _slice_batch_for_index(batch, 1, device)
+        self.assertIs(unsliced["model_inputs"]["video"]["conditioning_latents"], references)
+
     def test_diff2flow_bridge_matches_flow_target(self):
         scheduler = DDPMScheduler(num_train_timesteps=8)
         bridge = DiffusionToFlowBridge(alphas_cumprod=scheduler.alphas_cumprod)

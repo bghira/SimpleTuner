@@ -27,8 +27,7 @@ def _slice_batch_for_index(
             else:
                 sliced[key] = value.to(device=device)
         elif isinstance(value, dict):
-            # Recursively slice dict values
-            sliced[key] = _slice_batch_for_index(value, idx, device)
+            sliced[key] = _slice_batch_for_index(value, idx, device, batched_references=batched_references)
         elif batched_references and key == "conditioning_latents" and isinstance(value, list):
             sliced[key] = [reference[idx : idx + 1].to(device=device) for reference in value]
         else:
