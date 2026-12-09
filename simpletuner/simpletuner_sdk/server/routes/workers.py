@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 import shlex
 import time
@@ -18,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Dict, Literal, Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import (
     AwareDatetime,
@@ -486,6 +487,23 @@ async def _check_peer_binding(worker, reported_job_id: str | None) -> None:
         )
         await push_to_worker(worker.worker_id, {"type": "shutdown", "reason": "Peer job ended"})
         raise HTTPException(status_code=410, detail="Peer job ended")
+
+
+@router.post("/enroll")
+async def exchange_enrollment(
+    response: Response,
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+    claim: str = Header(..., alias="X-Worker-Claim"),
+):
+    from ..services.worker_repository import get_worker_repository
+
+    if not re.fullmatch(r"st_enroll_[A-Za-z0-9_-]{43}", x_worker_token) or not re.fullmatch(r"[0-9a-f]{64}", claim):
+        raise HTTPException(401, "Invalid worker enrollment")
+    token = await asyncio.to_thread(get_worker_repository().exchange_enrollment, x_worker_token, claim)
+    if token is None:
+        raise HTTPException(401, "Worker enrollment expired or already claimed")
+    response.headers["Cache-Control"] = "no-store"
+    return {"worker_token": token}
 
 
 @router.post("/register", response_model=WorkerRegistrationResponse)

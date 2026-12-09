@@ -2222,3 +2222,7 @@ Optionally set `minimax_h3_prompt_expander_url` to an OpenAI-compatible server h
 For a supervised GPU worker, select the origin branch with `--branch` and pin its full Git SHA with `--expected-revision`. A job retry can require that SHA with `--require-revision`. Reuse the same `--idempotency-key` to recover the same retry job ID, and select `--format json` for scripts.
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+For `simpletuner worker`, `--worker-token-file PATH` (or `SIMPLETUNER_WORKER_TOKEN_FILE`) selects a writable private credential file. On first use the worker exchanges its enrollment ticket and replaces the file. See [worker enrollment](experimental/server/WORKERS.md#chat-enrollment).

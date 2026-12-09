@@ -1064,6 +1064,7 @@ def _add_worker_parser(subparsers):
 Environment variables:
   SIMPLETUNER_ORCHESTRATOR_URL  Orchestrator URL
   SIMPLETUNER_WORKER_TOKEN      Worker authentication token
+  SIMPLETUNER_WORKER_TOKEN_FILE Private enrollment or credential file
   SIMPLETUNER_WORKER_NAME       Worker name (defaults to hostname)
   SIMPLETUNER_WORKER_PERSISTENT Set to "true" for persistent worker
 """,
@@ -1074,6 +1075,7 @@ Environment variables:
         "--orchestrator-url",
         help="URL of the orchestrator panel",
     )
+    worker_parser.add_argument("--worker-token-file", help="Private enrollment file or saved worker credential")
     worker_parser.add_argument(
         "--worker-token",
         help="Worker authentication token",

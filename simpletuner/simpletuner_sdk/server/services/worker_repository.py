@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
+import secrets
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +73,13 @@ class WorkerRepository(BaseSQLiteStore):
                     gpu_slowdown_polls INTEGER NOT NULL DEFAULT 1
                 )
             """
+            )
+
+            cursor.execute(
+                """CREATE TABLE IF NOT EXISTS worker_enrollments (
+                    ticket_hash TEXT PRIMARY KEY, worker_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                    user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0
+                )"""
             )
 
             # Create indexes for common queries
@@ -159,6 +169,52 @@ class WorkerRepository(BaseSQLiteStore):
             for column in ("package_version", "code_revision"):
                 if column not in columns:
                     cursor.execute(f"ALTER TABLE workers ADD COLUMN {column} TEXT")
+
+    def issue_enrollment(self, name: str, user_id: int) -> tuple[str, str]:
+        """Issue a ten-minute ticket. Unused tickets never appear in the worker inventory."""
+        ticket = "st_enroll_" + secrets.token_urlsafe(32)
+        worker_id = "worker-" + secrets.token_urlsafe(8)
+        now = int(time.time())
+        with self.transaction() as db:
+            db.execute("DELETE FROM worker_enrollments WHERE expires_at <= ?", (now,))
+            db.execute(
+                "INSERT INTO worker_enrollments(ticket_hash, worker_id, name, user_id, expires_at) VALUES (?, ?, ?, ?, ?)",
+                (self.hash_token(ticket), worker_id, name, user_id, now + 600),
+            )
+        return worker_id, ticket
+
+    def exchange_enrollment(self, ticket: str, claim: str) -> str | None:
+        """Only the first worker can redeem or retry, including after a lost response."""
+        token = hmac.digest(ticket.encode(), claim.encode(), "sha256").hex()
+        token_hash = self.hash_token(token)
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            grant = db.execute(
+                "SELECT * FROM worker_enrollments WHERE ticket_hash = ? AND expires_at > ?",
+                (self.hash_token(ticket), int(time.time())),
+            ).fetchone()
+            if grant is None:
+                return None
+            if grant["claimed"]:
+                worker = db.execute(
+                    "SELECT token_hash FROM workers WHERE worker_id = ? AND connected_at IS NULL", (grant["worker_id"],)
+                ).fetchone()
+                return token if worker and hmac.compare_digest(worker["token_hash"], token_hash) else None
+            db.execute(
+                """INSERT INTO workers(worker_id, name, worker_type, status, token_hash, user_id, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    grant["worker_id"],
+                    grant["name"],
+                    WorkerType.EPHEMERAL.value,
+                    WorkerStatus.CONNECTING.value,
+                    token_hash,
+                    grant["user_id"],
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            db.execute("UPDATE worker_enrollments SET claimed = 1 WHERE worker_id = ?", (grant["worker_id"],))
+        return token
 
     async def create_worker(self, worker: Worker) -> Worker:
         """Create a new worker.

@@ -31,6 +31,7 @@ class RemoteAccessGate:
                         in {
                             "/api/webhooks/replicate/prediction",
                             "/api/workers/register",
+                            "/api/workers/enroll",
                             "/api/workers/heartbeat",
                             "/api/workers/latency-result",
                             "/api/workers/throughput-result",

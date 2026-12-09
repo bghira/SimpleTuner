@@ -69,6 +69,14 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 }
 ```
 
+### エージェントチャットからの登録 { #chat-enrollment }
+
+両方のホストにファイル登録対応版をインストールします。チケットはワーカー上の書き込み可能なディレクトリに非公開ファイル（モード `0600`）として転送します。ダッシュボードには到達可能な HTTPS アドレス、または SSH トンネル経由のループバック HTTP アドレスで接続します。登録後もファイルを保持し、再起動時は同じコマンドを使用します。未使用のチケットが期限切れになった場合はチャットで再発行を依頼してください。
+
+```bash
+simpletuner worker --orchestrator-url https://panel.example.com --worker-token-file ./worker.credential
+```
+
 ### 3. ワーカーを起動
 
 GPU マシン側で実行：

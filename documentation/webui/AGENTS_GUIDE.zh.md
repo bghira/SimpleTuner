@@ -2,6 +2,8 @@
 
 SimpleTuner Agents 在 SimpleTuner 服务器上运行编程助手。用 **Interact** 提问、准备配置或在对话中排查问题。用 **Runs** 将可复用的提示词模板应用到指定训练任务，可手动运行，也可由事件触发。对话 ID 与自主运行 ID 不同。
 
+在 **Agents → Interact** 中请求部署并注册一个 GPU 工作节点，并指出已配置的指令目录中的部署脚本。聊天需要工作节点管理权限。智能体会将有效期为十分钟的注册文件传到目标主机。工作节点直接向编排器换取自己的凭据，聊天中会显示连接状态和检测到的 GPU。 [通过智能体聊天注册](../experimental/server/WORKERS.zh.md#chat-enrollment).
+
 ## 设置 CLI { #setup }
 
 如果服务器还未运行，启动 `simpletuner server`。在服务器上安装所选的编程工具 CLI，并用运行 SimpleTuner 的账户登录。例如，已安装并登录 Codex 时：

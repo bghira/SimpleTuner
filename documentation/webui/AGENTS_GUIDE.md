@@ -2,6 +2,8 @@
 
 SimpleTuner Agents runs a coding assistant on the SimpleTuner server. Use **Interact** to ask questions, prepare configurations, or work through a problem in chat. Use **Runs** to apply a reusable prompt template to a specific training job, either manually or when an event triggers it. A chat session ID and an autonomous run ID are different.
 
+In **Agents → Interact**, ask to deploy and enroll one GPU worker. Point the agent to a provisioning wrapper in a configured instruction directory. The chat needs worker administration permission. The agent transfers a ten-minute enrollment file to the host. The worker exchanges it directly for its own credential, and the chat reports the dashboard connection and detected GPUs. [Enrollment from agent chat](../experimental/server/WORKERS.md#chat-enrollment).
+
 ## Set up the CLI { #setup }
 
 Start `simpletuner server` if it isn't already running. Install your chosen coding CLI on the server and sign into it as the account that runs SimpleTuner. For example, with Codex already installed and signed in:

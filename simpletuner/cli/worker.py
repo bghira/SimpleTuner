@@ -110,10 +110,6 @@ def cmd_workers(args) -> int:
 
 def cmd_worker(args: argparse.Namespace) -> int:
     """Handle worker command - connect to orchestrator as a worker agent."""
-    orchestrator_url = getattr(args, "orchestrator_url", None)
-    worker_token = getattr(args, "worker_token", None)
-    name = getattr(args, "name", None)
-    persistent = getattr(args, "persistent", False)
     verbose = getattr(args, "verbose", False)
 
     # Build namespace for worker agent
@@ -129,17 +125,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
     try:
         from simpletuner.worker_agent import WorkerAgent, WorkerConfig
 
-        # Get config from args or environment
-        if orchestrator_url and worker_token:
-            config = WorkerConfig(
-                orchestrator_url=orchestrator_url.rstrip("/"),
-                worker_token=worker_token,
-                name=name or __import__("socket").gethostname(),
-                persistent=persistent,
-            )
-        else:
-            config = WorkerConfig.from_env()
-
+        config = WorkerConfig.from_args(args)
         agent = WorkerAgent(config)
         asyncio.run(agent.run())
         return 0

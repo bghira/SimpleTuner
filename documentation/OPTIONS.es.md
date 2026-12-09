@@ -2199,3 +2199,7 @@ Opcionalmente, configura `minimax_h3_prompt_expander_url` con un servidor compat
 Para actualizar un worker de GPU supervisado, selecciona la rama de origin con `--branch` y fija el SHA completo con `--expected-revision`. Al reintentar el trabajo, exige ese SHA con `--require-revision`. Reutiliza la misma `--idempotency-key` para recuperar el ID del reintento y usa `--format json` en scripts.
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
+
+### `simpletuner worker --worker-token-file`
+
+En `simpletuner worker`, `--worker-token-file PATH` (o `SIMPLETUNER_WORKER_TOKEN_FILE`) selecciona un archivo privado con permiso de escritura. En el primer uso, el worker canjea el ticket y reemplaza el archivo. Consulta el [registro de workers](experimental/server/WORKERS.es.md#chat-enrollment).

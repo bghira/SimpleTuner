@@ -69,6 +69,14 @@ curl -s -X POST http://localhost:8001/api/admin/workers \
 }
 ```
 
+### 通过智能体聊天注册 { #chat-enrollment }
+
+两台主机都要安装支持文件注册的版本。将票据作为私有文件（权限 `0600`）传到工作节点的可写目录。使用可访问的面板 HTTPS 地址，或通过 SSH 隧道连接到回环 HTTP 地址。注册后将文件保留在工作节点上，重启时使用相同命令。未使用的票据过期后可在聊天中重新申请。
+
+```bash
+simpletuner worker --orchestrator-url https://panel.example.com --worker-token-file ./worker.credential
+```
+
 ### 3. 启动 Worker
 
 在 GPU 机器上执行：
