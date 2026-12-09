@@ -636,8 +636,6 @@ class HuggingfaceService:
 
                 try:
                     # Count files for initial message
-                    from pathlib import Path
-
                     upload_path_obj = Path(upload_path)
                     file_count = sum(
                         1
