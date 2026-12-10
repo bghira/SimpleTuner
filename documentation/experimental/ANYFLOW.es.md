@@ -131,3 +131,25 @@ de entrenamiento no relacionado consume el RNG global de Torch. No vuelve bit-es
 El entrenamiento forward añade `anyflow_forward_loss`, valores de timestep e intervalo, y fracciones globales de rama.
 El entrenamiento on-policy también añade `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma` y
 `anyflow_rollout_steps`.
+
+## AnyFlow 2 · Destilación de trayectorias con descripciones
+
+AnyFlow 2 entrena una LoRA PEFT estándar con descripciones y ruido generado. Selecciona `anyflow2` para Wan 2.1 de texto a vídeo bidireccional o para el entrenamiento experimental de imágenes con Anima. La proyección de salida produce velocidades para varios intervalos. El generador aprende las tangentes del profesor e incorpora el ajuste de distribuciones tras el calentamiento.
+
+Cada lote contiene descripciones distintas para el generador y el adaptador que estima la distribución generada. Configura el tamaño del lote por optimizador y vincula una caché de embeddings al conjunto de descripciones. Al reanudar, conserva los datos, la topología, la acumulación y los intervalos.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+El entrenamiento admite un dispositivo, réplicas de datos en paralelo y FSDP2 con la secuencia completa de parches en cada proceso. Para una copia local del modelo, usa `model_card_base_model` para guardar el identificador público del Hub en los metadatos.

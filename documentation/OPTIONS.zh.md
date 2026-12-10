@@ -2186,6 +2186,10 @@ python -m simpletuner.train --help
 
 </details>
 
+### `--distillation_method=anyflow2`
+
+AnyFlow 2 使用文本描述和生成的噪声训练标准 PEFT LoRA。对双向 Wan 2.1 文生视频或实验性 Anima 图像训练，请选择 `anyflow2`。输出头可计算多个区间的速度。生成器学习教师的切线速度，并在预热结束后加入分布匹配。 [AnyFlow 2](experimental/ANYFLOW.zh.md).
+
 ### `--distillation_method=assistant_lora`
 
 选择 `--distillation_method=assistant_lora`，使用字幕数据集和禁用适配器后新生成的基础模型输出训练正向辅助适配器。目前支持 Qwen Image 2.1。`distillation_config.assistant_lora` 接受 `num_inference_steps`（40）、`resolutions`（`[[1024, 1024]]`，宽在前、高在后，均为 32 的倍数）和 `seed`（42）。需要预缓存文本嵌入，不缓存终态潜变量。参见 [Qwen 指南](quickstart/QWEN_IMAGE_2-1.zh.md)。

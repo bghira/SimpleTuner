@@ -242,6 +242,7 @@ from diffusers.utils.import_utils import is_xformers_available
 from peft.utils import get_peft_model_state_dict
 from tqdm.auto import tqdm
 
+from simpletuner.helpers.models.anyflow2 import uses_wan_reference_precision
 from simpletuner.helpers.models.common import ImageModelFoundation, ModelFoundation, VideoModelFoundation
 from simpletuner.helpers.training.ema import EMAModel
 
@@ -3392,16 +3393,6 @@ class Trainer:
         logger.info("GLIGEN layers injected into model")
         self.accelerator.wait_for_everyone()
 
-    def init_distillation_adapter_modules(self):
-        """Create distillation-owned model modules before PEFT chooses its targets."""
-        method = getattr(self.config, "distillation_method", None)
-        if method is None:
-            return
-
-        from simpletuner.helpers.distillation.factory import DistillerFactory
-
-        DistillerFactory.prepare_model_for_adapter(method, self.model, vars(self.config))
-
     def init_trainable_peft_adapter(self):
         if "lora" not in self.config.model_type:
             return
@@ -3658,7 +3649,7 @@ class Trainer:
             config=vars(self.config),
         )
 
-    def init_distillation(self):
+    def init_distillation(self, *, inference_only=False):
         """Initialize distillation using the factory pattern."""
         from simpletuner.helpers.distillation.factory import DistillerFactory
 
@@ -3687,8 +3678,13 @@ class Trainer:
             )
 
             if self.distiller:
+                if not inference_only:
+                    self.distiller.initialize_training()
                 logger.info(f"Successfully initialized {self.config.distillation_method.upper()} distiller")
-                self.distillation_artifacts = run_distillation_cache_generation(self.distiller, self._distillation_caches)
+                if not inference_only:
+                    self.distillation_artifacts = run_distillation_cache_generation(
+                        self.distiller, self._distillation_caches
+                    )
         except Exception as e:
             logger.error(f"Failed to initialize distillation: {e}")
             raise
@@ -5470,6 +5466,8 @@ class Trainer:
         lr_scheduler = self.init_lr_scheduler()
         self.init_hooks(datasets=self._registered_training_datasets())
         self.init_prepare_models(lr_scheduler=lr_scheduler)
+        if getattr(self, "distiller", None) is not None:
+            self.distiller.prepare_optimizers_after_wrap()
         self.init_ema_model()
         if self.model_hooks is not None:
             self.model_hooks.ema_model = self.ema_model
@@ -5616,7 +5614,10 @@ class Trainer:
             target_device = destination
 
         move_dtype = (
-            None if getattr(self.config, "adapter_model_precision", "no_change") == "fp32" else self.config.weight_dtype
+            None
+            if getattr(self.config, "adapter_model_precision", "no_change") == "fp32"
+            or uses_wan_reference_precision(self.config)
+            else self.config.weight_dtype
         )
         musubi_block_swap_active = getattr(self.config, "musubi_blocks_to_swap", 0) or 0 > 0
         ramtorch_enabled = getattr(self.config, "ramtorch", False)
@@ -5633,8 +5634,12 @@ class Trainer:
                 and not pipeline_base_quantization
             )
             if should_move_trained_component:
+                precision = self.config.base_model_precision if self.config.is_quantized else (move_dtype or "loaded")
                 logger.info(
-                    f"Moving the {str(self.model.get_trained_component().__class__)} to {target_device} in {self.config.weight_dtype if not self.config.is_quantized else self.config.base_model_precision} precision."
+                    "Moving %s to %s in %s precision.",
+                    type(self.model.get_trained_component()).__name__,
+                    target_device,
+                    precision,
                 )
                 if self.config.is_quantized:
                     self.model.get_trained_component(unwrap_model=False).to(target_device)
@@ -6203,7 +6208,13 @@ class Trainer:
 
         return model_pred
 
-    def _compute_model_prediction_loss(self, prepared_batch: dict) -> tuple[torch.Tensor, dict, torch.Tensor, dict, dict]:
+    def _compute_model_prediction_loss(
+        self, prepared_batch: dict
+    ) -> tuple[torch.Tensor, dict, torch.Tensor | None, dict | None, dict]:
+        distiller = getattr(self, "distiller", None)
+        if distiller is not None and getattr(type(distiller), "compute_training_objective", None) is not None:
+            loss, logs = distiller.compute_training_objective(prepared_batch)
+            return loss, {}, None, None, logs
         model_pred = self.model_predict(
             prepared_batch=prepared_batch,
         )
@@ -7431,7 +7442,9 @@ class Trainer:
                             getattr(self, "distiller", None) is not None
                             and self.accelerator.sync_gradients  # run once per global step
                         ):
-                            self.distiller.discriminator_step(prepared_batch=prepared_batch)
+                            fake_logs = self.distiller.discriminator_step(prepared_batch=prepared_batch)
+                            if isinstance(fake_logs, dict):
+                                distill_logs.update(fake_logs)
                             self.distiller.post_training_step(self.model, step)
                     if self.config.model_type == "lora" and strength != 1:
                         with torch.no_grad():
@@ -7922,6 +7935,8 @@ class Trainer:
                     self.model.save_lora_weights(
                         **final_lora_save_kwargs,
                     )
+                    if getattr(self.config, "distillation_method", None) == "anyflow2":
+                        self.model_hooks._apply_modelspec_metadata_to_lora(self.config.output_dir)
                     del final_lora_save_kwargs
                     reclaim_memory()
                 elif "lora" in self.config.model_type and "lycoris" == self.config.lora_type.lower():

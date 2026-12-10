@@ -428,6 +428,7 @@ def register_logging_fields(registry: "FieldRegistry") -> None:
                 {"value": "perflow", "label": "PerFlow"},
                 {"value": "flow_dpo", "label": "Flow-DPO"},
                 {"value": "anyflow", "label": "AnyFlow"},
+                {"value": "anyflow2", "label": "AnyFlow 2"},
                 {"value": "assistant_lora", "label": "Assistant LoRA"},
                 {"value": "h3_drift", "label": "H3 Drift"},
                 {"value": "self_transcendence", "label": "Self-Transcendence"},
@@ -435,7 +436,7 @@ def register_logging_fields(registry: "FieldRegistry") -> None:
             help_text="Method for model distillation",
             tooltip=(
                 "Select the distillation approach to use when converting models "
-                "(LCM, DCM, DMD, PerFlow, Flow-DPO, AnyFlow, Assistant LoRA, H3 Drift, or Self-Transcendence). "
+                "(LCM, DCM, DMD, PerFlow, Flow-DPO, AnyFlow, AnyFlow 2, Assistant LoRA, H3 Drift, or Self-Transcendence). "
                 "Distillation cannot be combined with text encoder training."
             ),
             importance=ImportanceLevel.ADVANCED,

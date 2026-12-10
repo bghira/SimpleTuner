@@ -105,3 +105,18 @@ conversion matching Wan base transformer और AnyFlow transformer load कर�
 - public NVIDIA AnyFlow model license noncommercial है; derived adapters publish करने से पहले upstream model card देखें।
 - AnyFlow validation registered FlowMap-capable pipelines के लिए distiller scheduler hook से wired है। custom या external validation paths को model component में `r_timestep` या `timestep_r` pass करना होगा।
 - on-policy stage अभी standard PEFT LoRA मांगता है, ताकि उसका discriminator frozen base transformer share कर सके।
+
+## AnyFlow 2 · केवल कैप्शन से ट्रैजेक्टरी डिस्टिलेशन
+
+Wan की संदर्भ सेटिंग में वैश्विक बैच 16, शिक्षक गाइडेंस 5 और इन्फ़रेंस के चार चरणों पर गाइडेंस 1 है। जारी किए गए EMA चेकपॉइंट को बदलें और परिणामी फ़ाइल को मूल 14B मॉडल के साथ `init_lora` में दें। Anima अपने मूल वज़न से शुरू करता है।
+
+```bash
+python scripts/convert_anyflow2_wan.py AnyFlow2-Wan2.1-T2V-14B-4step.pt wan-anyflow2.safetensors
+```
+
+अपने मॉडल परिवार का कैप्शन-आधारित उदाहरण चुनें। निर्यातित अडैप्टर में आधार फलनों की संख्या, समय शिफ़्ट और अंतिम चरण का स्केल दर्ज होता है।
+
+- `wan/t2v-480p-14b-2.1/default/anyflow2.peft-lora`
+- `anima/base-v1.0/default/anyflow2.peft-lora`
+
+कॉपी की गई `dataloader.json` फ़ाइल का पथ `data_backend_config` में दें और उसमें `instance_data_dir` को अपने कैप्शन फ़ोल्डर पर सेट करें। साथ दिए गए चार JSONL प्रॉम्प्ट सेटअप की जाँच के लिए हैं। Wan का उदाहरण हर डेटा-पैरेलल रैंक पर हर भूमिका के लिए एक नमूना लेता है। संदर्भ का वैश्विक बैच आकार 16 पाने के लिए 16 रैंक चलाएँ या स्थानीय बैच आकार और ग्रेडिएंट संचय बदलें। दोनों ऑप्टिमाइज़र अलग-अलग बैच इस्तेमाल करते हैं।

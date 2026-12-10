@@ -19,6 +19,7 @@ from simpletuner.helpers.acceleration import (
     get_sdnq_presets,
     get_torchao_presets,
 )
+from simpletuner.helpers.models.anyflow2 import WAN_BLOCK_TARGETS
 from simpletuner.helpers.models.common import (
     ModelTypes,
     PipelineConditioningImageEmbedder,
@@ -343,6 +344,8 @@ class Wan(VideoModelFoundation):
         manual_targets = self._get_peft_lora_target_modules()
         if manual_targets:
             return manual_targets
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            return [*WAN_BLOCK_TARGETS, "proj_out.basis_proj"]
         if not self._configured_anyflow() or str(getattr(self.config, "lora_type", "standard")).lower() != "standard":
             return super().get_lora_target_layers()
 
@@ -1411,6 +1414,10 @@ class Wan(VideoModelFoundation):
         }
         wan_transformer_kwargs = self.update_model_predict_kwargs(prepared_batch, wan_transformer_kwargs)
 
+        if "anyflow2_intervals" in prepared_batch:
+            wan_transformer_kwargs["anyflow2_intervals"] = prepared_batch["anyflow2_intervals"]
+        if "skip_layers" in prepared_batch:
+            wan_transformer_kwargs["skip_layers"] = prepared_batch["skip_layers"]
         capture_hidden = bool(crepa and crepa.wants_hidden_states() and capture_block_index is not None)
         if capture_hidden:
             wan_transformer_kwargs["output_hidden_states"] = True

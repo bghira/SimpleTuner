@@ -105,3 +105,18 @@ conversion は matching Wan base transformer と AnyFlow transformer を読み�
 - public NVIDIA AnyFlow model license は noncommercial です。derived adapters を公開する前に upstream model card を確認してください。
 - AnyFlow validation は registered FlowMap-capable pipelines 向けに distiller scheduler hook で接続されています。custom/external validation path では `r_timestep` または `timestep_r` を model component に渡す必要があります。
 - on-policy stage は現在、その discriminator が凍結 base transformer を共有できるように、標準 PEFT LoRA を必要とします。
+
+## AnyFlow 2 · キャプションを使った軌道蒸留
+
+Wan の参照設定はグローバルバッチ 16、教師のガイダンス 5、推論はガイダンス 1 で 4 ステップです。公開 EMA を変換し、元の 14B モデルに `init_lora` で読み込みます。Anima では Anima 自身の重みから学習します。
+
+```bash
+python scripts/convert_anyflow2_wan.py AnyFlow2-Wan2.1-T2V-14B-4step.pt wan-anyflow2.safetensors
+```
+
+モデルに対応するキャプション用設定例を使用してください。エクスポートしたアダプターには基底数、シフト、最終ステップのスケールが保存されます。
+
+- `wan/t2v-480p-14b-2.1/default/anyflow2.peft-lora`
+- `anima/base-v1.0/default/anyflow2.peft-lora`
+
+コピーした `dataloader.json` を `data_backend_config` に指定し、その `instance_data_dir` にキャプションのディレクトリを設定します。同梱の JSONL 4 件は動作確認用です。Wan の設定は各データ並列ランクで各役割に 1 件を使用します。参照設定のグローバルバッチサイズ 16 を得るには、16 ランクで実行するか、ランクごとのバッチサイズと勾配累積回数を調整してください。各オプティマイザは独立したバッチを使用します。

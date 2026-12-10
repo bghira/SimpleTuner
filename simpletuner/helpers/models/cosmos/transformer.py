@@ -32,6 +32,7 @@ from diffusers.models.modeling_utils import ModelMixin
 from diffusers.models.normalization import RMSNorm
 from diffusers.utils import USE_PEFT_BACKEND, is_torchvision_available, logging, scale_lora_layers, unscale_lora_layers
 
+from simpletuner.helpers.models.anyflow2 import install_anyflow2_head
 from simpletuner.helpers.models.flowmap import (
     blend_flowmap_embeddings,
     clone_flowmap_embedder,
@@ -695,6 +696,9 @@ class CosmosTransformer3DModel(PatchableModule, ModelMixin, ConfigMixin, FromOri
         self._tread_router = None
         self._tread_routes = None
 
+    def enable_anyflow2_head(self, num_horizon_basis, shift):
+        install_anyflow2_head(self, num_horizon_basis, shift)
+
     def enable_flowmap_time_conditioning(self, gate_value: float = 0.25, deltatime_type: str = "r") -> None:
         self.time_embed.enable_flowmap_time_conditioning(gate_value=gate_value, deltatime_type=deltatime_type)
         register_flowmap_config(self, gate_value, deltatime_type)
@@ -724,6 +728,7 @@ class CosmosTransformer3DModel(PatchableModule, ModelMixin, ConfigMixin, FromOri
         return_dict: bool = True,
         hidden_states_buffer: Optional[dict] = None,
         r_timestep: Optional[torch.Tensor] = None,
+        anyflow2_intervals: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         if joint_attention_kwargs is not None:
             joint_attention_kwargs = joint_attention_kwargs.copy()
@@ -941,13 +946,20 @@ class CosmosTransformer3DModel(PatchableModule, ModelMixin, ConfigMixin, FromOri
 
         # 6. Output norm & projection & unpatchify
         hidden_states = self.norm_out(hidden_states, embedded_timestep, temb)
-        hidden_states = self.proj_out(hidden_states)
+        if anyflow2_intervals is None:
+            hidden_states = self.proj_out(hidden_states)
+        else:
+            single_interval = anyflow2_intervals.ndim == 3
+            intervals = anyflow2_intervals.unsqueeze(2) if single_interval else anyflow2_intervals
+            hidden_states = self.proj_out(hidden_states, intervals).flatten(0, 1)
         hidden_states = hidden_states.unflatten(2, (p_h, p_w, p_t, -1))
         hidden_states = hidden_states.unflatten(1, (post_patch_num_frames, post_patch_height, post_patch_width))
         # NOTE: The permutation order here is not the inverse operation of what happens when patching as usually expected.
         # It might be a source of confusion to the reader, but this is correct
         hidden_states = hidden_states.permute(0, 7, 1, 6, 2, 4, 3, 5)
         hidden_states = hidden_states.flatten(6, 7).flatten(4, 5).flatten(2, 3)
+        if anyflow2_intervals is not None and not single_interval:
+            hidden_states = hidden_states.unflatten(0, (batch_size, -1))
 
         if USE_PEFT_BACKEND:
             # remove `lora_scale` from each PEFT layer

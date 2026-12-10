@@ -131,3 +131,25 @@ bit-estável.
 O treinamento forward adiciona `anyflow_forward_loss`, valores de timestep e intervalo, e frações globais de ramificação.
 O treinamento on-policy também adiciona `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma` e
 `anyflow_rollout_steps`.
+
+## AnyFlow 2 · Destilação de trajetórias com legendas
+
+O AnyFlow 2 treina uma LoRA PEFT padrão com legendas e ruído gerado. Selecione `anyflow2` para Wan 2.1 bidirecional de texto para vídeo ou para o treinamento experimental de imagens com Anima. A projeção de saída fornece velocidades para vários intervalos. O gerador aprende as tangentes do professor e incorpora a correspondência de distribuições após o aquecimento.
+
+Cada lote contém legendas separadas para o gerador e o adaptador que estima a distribuição gerada. Defina o tamanho do lote por otimizador e associe um cache de embeddings ao conjunto de legendas. Para retomar um checkpoint, preserve dados, topologia, acumulação e intervalos.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+O treinamento aceita um dispositivo, réplicas com paralelismo de dados e FSDP2 com a sequência completa de patches em cada processo. Para uma cópia local do modelo, use `model_card_base_model` para gravar o ID público do Hub nos metadados.

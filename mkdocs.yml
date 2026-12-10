@@ -373,7 +373,7 @@ nav:
       - FlexAttention: attention/FLEX.md
       - Sliding Window (SLA): attention/SLA.md
     - Experimental:
-      - AnyFlow: experimental/ANYFLOW.md
+      - AnyFlow / AnyFlow 2: experimental/ANYFLOW.md
       - ConvRot / Hadamard SDNQ: experimental/CONVROT.md
       - DiffusionBlocks: experimental/DIFFUSION_BLOCKS.md
       - Diff2Flow: experimental/DIFF2FLOW.md

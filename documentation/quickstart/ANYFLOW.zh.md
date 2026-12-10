@@ -105,3 +105,18 @@ LyCORIS/LoCon 可使用 `scripts/extract_lycoris_adapter.py`，参数相同并�
 - NVIDIA AnyFlow 公开模型 license 是 noncommercial；发布 derived adapters 前请检查 upstream model card。
 - AnyFlow validation 已通过 distiller scheduler hook 为已注册的 FlowMap-capable pipeline 接入。自定义或 external validation path 仍需把 `r_timestep` 或 `timestep_r` 传入 model component。
 - on-policy 阶段目前需要标准 PEFT LoRA，这样它的 discriminator 才能共享冻结的 base transformer。
+
+## AnyFlow 2 · 仅使用文本描述的轨迹蒸馏
+
+Wan 参考配置使用全局批大小 16、教师引导系数 5；推理使用 4 步，引导系数为 1。先转换发布的 EMA 检查点，再通过 `init_lora` 加载到原始 14B 基座。Anima 从自身的原始权重开始训练。
+
+```bash
+python scripts/convert_anyflow2_wan.py AnyFlow2-Wan2.1-T2V-14B-4step.pt wan-anyflow2.safetensors
+```
+
+使用对应模型的文本描述训练示例。导出的适配器保存基函数个数、时间偏移和最后一步的缩放系数。
+
+- `wan/t2v-480p-14b-2.1/default/anyflow2.peft-lora`
+- `anima/base-v1.0/default/anyflow2.peft-lora`
+
+将 `data_backend_config` 指向复制的 `dataloader.json`，并将其中的 `instance_data_dir` 设为文本描述目录。附带的四条 JSONL 提示词用于检查配置。Wan 示例在每个数据并行进程中为每个角色使用一个样本。要达到参考配置的全局批大小 16，可以使用 16 个进程，也可以按硬件调整每个进程的批大小和梯度累积步数。两个优化器各自使用独立批次。

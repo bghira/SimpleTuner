@@ -20,6 +20,8 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 from transformers import AutoTokenizer, Qwen3Config, Qwen3Model
 
+from simpletuner.helpers.distillation.anyflow2.scheduler import AnyFlow2EulerScheduler
+
 from .constants import (
     ANIMA_VAE_CONFIG,
     DTYPE_MAP,
@@ -50,9 +52,9 @@ _VAE_SOURCE = f"{_ANIMA_REPO}::vae/diffusion_pytorch_model.safetensors"
 
 def coerce_anima_scheduler(
     scheduler: FlowMatchEulerDiscreteScheduler,
-) -> AnimaFlowMatchEulerDiscreteScheduler:
+) -> AnimaFlowMatchEulerDiscreteScheduler | AnyFlow2EulerScheduler:
     """Upgrade a plain ``FlowMatchEulerDiscreteScheduler`` to an Anima-aware one."""
-    if isinstance(scheduler, AnimaFlowMatchEulerDiscreteScheduler):
+    if isinstance(scheduler, (AnimaFlowMatchEulerDiscreteScheduler, AnyFlow2EulerScheduler)):
         return scheduler
     if isinstance(scheduler, FlowMatchEulerDiscreteScheduler):
         return AnimaFlowMatchEulerDiscreteScheduler.from_config(scheduler.config)

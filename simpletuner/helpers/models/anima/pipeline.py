@@ -16,6 +16,8 @@ from diffusers import AutoencoderKLQwenImage, DiffusionPipeline, FlowMatchEulerD
 from PIL import Image
 from transformers import PreTrainedModel
 
+from simpletuner.helpers.distillation.anyflow2.scheduler import AnyFlow2EulerScheduler
+
 from .constants import FORGE_BETA_ALPHA, FORGE_BETA_BETA
 from .generator_utils import _normalize_generator, _resolve_noise_runtime
 from .image_processing import (
@@ -799,7 +801,17 @@ class AnimaPipeline(DiffusionPipeline, AnimaLoraLoaderMixin):
             - ``eta`` and ``s_noise`` are ignored for ``flowmatch_euler`` and ``euler``.
             - ``beta_alpha`` and ``beta_beta`` are used only for ``sigma_schedule='beta'``.
         """
-        sampling_config: AnimaSamplingConfig = self.scheduler.get_sampling_config()
+        if isinstance(self.scheduler, AnyFlow2EulerScheduler):
+            sampling_config = AnimaSamplingConfig(
+                sampler="flowmatch_euler",
+                sigma_schedule="uniform",
+                beta_alpha=FORGE_BETA_ALPHA,
+                beta_beta=FORGE_BETA_BETA,
+                eta=0,
+                s_noise=0,
+            )
+        else:
+            sampling_config = self.scheduler.get_sampling_config()
         sampler = sampling_config.sampler
         sigma_schedule = sampling_config.sigma_schedule
         beta_alpha = sampling_config.beta_alpha

@@ -1,0 +1,70 @@
+{
+  "model_family": "wan",
+  "model_flavour": "t2v-480p-14b-2.1",
+  "model_type": "lora",
+  "lora_type": "standard",
+  "pretrained_model_name_or_path": "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+  "base_model_precision": "no_change",
+  "mixed_precision": "bf16",
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128,
+      "shift": 10.0,
+      "final_step_size_scale": 0.3,
+      "rollout_step_choices": [
+        4
+      ],
+      "data_free_latent_shape": [
+        16,
+        21,
+        60,
+        104
+      ],
+      "regression_mirror_raw": true,
+      "guidance_scale": 5.0,
+      "teacher_guidance_skip_layers": [
+        12
+      ],
+      "trajectory_loss_weight": 1.0,
+      "distribution_loss_weight": 1.0,
+      "dm_warmup_iters": 200,
+      "discriminator_lr": 5e-05,
+      "negative_prompt": "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, 最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, 画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, 杂乱的背景, 三条腿, 背景人很多, 倒着走"
+    }
+  },
+  "data_backend_config": "config/examples/wan/t2v-480p-14b-2.1/default/anyflow2.peft-lora/dataloader.json",
+  "lora_rank": 256,
+  "lora_alpha": 256,
+  "learning_rate": 5e-05,
+  "optimizer": "torch-adamw",
+  "optimizer_beta1": 0.9,
+  "optimizer_beta2": 0.95,
+  "optimizer_config": "weight_decay=0.0,eps=1e-8",
+  "lr_scheduler": "constant",
+  "lr_warmup_steps": 0,
+  "train_batch_size": 1,
+  "gradient_accumulation_steps": 1,
+  "gradient_checkpointing": true,
+  "caption_dropout_probability": 0,
+  "seed": 42,
+  "max_train_steps": 1000,
+  "num_train_epochs": 0,
+  "max_grad_norm": 10,
+  "use_ema": true,
+  "ema_update_interval": 1,
+  "ema_validation": "ema_only",
+  "output_dir": "output/wan-anyflow2",
+  "checkpoint_step_interval": 20,
+  "checkpoints_total_limit": 3,
+  "disable_benchmark": true,
+  "resolution": 480,
+  "resolution_type": "pixel_area",
+  "validation_prompt": "A fishing boat crosses a still lake at dawn.",
+  "validation_guidance": 1.0,
+  "validation_resolution": "832x480",
+  "validation_num_inference_steps": 4,
+  "validation_step_interval": 100,
+  "push_to_hub": false,
+  "validation_num_video_frames": 81
+}

@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional, Union
 
 # Ensure registry-backed distillers (like self_forcing) register themselves on import.
 import simpletuner.helpers.distillation.anyflow  # noqa: F401
+import simpletuner.helpers.distillation.anyflow2.distiller  # noqa: F401
 import simpletuner.helpers.distillation.assistant_lora  # noqa: F401
 import simpletuner.helpers.distillation.flow_dpo  # noqa: F401
 import simpletuner.helpers.distillation.h3_drift  # noqa: F401
@@ -26,6 +27,7 @@ class DistillationMethod(Enum):
     PERFLOW = "perflow"
     FLOW_DPO = "flow_dpo"
     ANYFLOW = "anyflow"
+    ANYFLOW2 = "anyflow2"
     ASSISTANT_LORA = "assistant_lora"
     H3_DRIFT = "h3_drift"
     SELF_FORCING = "self_forcing"
@@ -190,7 +192,7 @@ class DistillerFactory:
                 },
                 student_model=student_model,
             )
-        elif method in {DistillationMethod.ANYFLOW, DistillationMethod.ASSISTANT_LORA}:
+        elif method in {DistillationMethod.ANYFLOW, DistillationMethod.ANYFLOW2, DistillationMethod.ASSISTANT_LORA}:
             return DistillerFactory._create_registered_distiller(
                 registry_key=method.value,
                 teacher_model=teacher_model,

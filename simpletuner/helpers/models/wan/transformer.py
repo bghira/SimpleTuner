@@ -31,8 +31,11 @@ from diffusers.models.embeddings import PixArtAlphaTextProjection, TimestepEmbed
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from diffusers.models.modeling_utils import ModelMixin
 from diffusers.models.normalization import FP32LayerNorm
+from diffusers.models.transformers.transformer_wan import WanAttnProcessor
+from diffusers.models.transformers.transformer_wan import WanRotaryPosEmbed as ReferenceWanRotaryPosEmbed
 from diffusers.utils import USE_PEFT_BACKEND, logging, scale_lora_layers, unscale_lora_layers
 
+from simpletuner.helpers.models.anyflow2 import AnyFlow2CurvatureHead, install_anyflow2_head
 from simpletuner.helpers.models.flowmap import blend_flowmap_embeddings, register_flowmap_config
 from simpletuner.helpers.musubi_block_swap import MusubiBlockSwapManager
 from simpletuner.helpers.training.gradient_checkpointing_interval import checkpoint_sequential_state
@@ -473,6 +476,7 @@ class WanTransformerBlock(nn.Module):
         self.scale_shift_table = nn.Parameter(torch.randn(1, 6, dim) / dim**0.5)
         self._parameter_dtype = self.attn1.to_q.weight.dtype
         self._parameter_device = self.attn1.to_q.weight.device
+        self.anyflow2_precision = False
         self._chunk_enabled = False
         self._chunk_auto = False
         self._chunk_size: Optional[int] = None
@@ -542,9 +546,12 @@ class WanTransformerBlock(nn.Module):
     ) -> torch.Tensor:
         if audio_hidden_states is not None:
             raise ValueError(f"{self.__class__.__name__} does not support audio conditioning.")
-        self._ensure_module_dtype(hidden_states.device, hidden_states.dtype)
-
-        temb = temb.to(device=self.scale_shift_table.device, dtype=self.scale_shift_table.dtype, non_blocking=True)
+        if self.anyflow2_precision:
+            modulation_dtype = torch.float32
+        else:
+            self._ensure_module_dtype(hidden_states.device, hidden_states.dtype)
+            modulation_dtype = self.scale_shift_table.dtype
+        temb = temb.to(device=self.scale_shift_table.device, dtype=modulation_dtype, non_blocking=True)
         if temb.ndim == 3:
             modulation = self.scale_shift_table + temb
             chunk_dim = 1
@@ -564,14 +571,14 @@ class WanTransformerBlock(nn.Module):
             c_gate_msa = c_gate_msa.squeeze(2)
 
         # 1. Self-attention
-        norm_hidden_states = self.norm1(hidden_states)
-        norm_hidden_states = norm_hidden_states * (1 + scale_msa) + shift_msa
+        norm_hidden_states = self.norm1(hidden_states.to(modulation_dtype))
+        norm_hidden_states = (norm_hidden_states * (1 + scale_msa) + shift_msa).type_as(hidden_states)
         with activation_offload_context(offload_attention, label=f"{self.__class__.__qualname__}:attention"):
             attn_output = self.attn1(hidden_states=norm_hidden_states, rotary_emb=rotary_emb)
-        hidden_states = hidden_states + attn_output * gate_msa
+        hidden_states = (hidden_states + attn_output * gate_msa).type_as(hidden_states)
 
         # 2. Cross-attention
-        norm_hidden_states = self.norm2(hidden_states)
+        norm_hidden_states = self.norm2(hidden_states.to(modulation_dtype)).type_as(hidden_states)
         with activation_offload_context(offload_attention, label=f"{self.__class__.__qualname__}:attention"):
             attn_output = self.attn2(
                 hidden_states=norm_hidden_states,
@@ -580,8 +587,8 @@ class WanTransformerBlock(nn.Module):
         hidden_states = hidden_states + attn_output
 
         # 3. Feed-forward
-        norm_hidden_states = self.norm3(hidden_states)
-        norm_hidden_states = norm_hidden_states * (1 + c_scale_msa) + c_shift_msa
+        norm_hidden_states = self.norm3(hidden_states.to(modulation_dtype))
+        norm_hidden_states = (norm_hidden_states * (1 + c_scale_msa) + c_shift_msa).type_as(hidden_states)
         if checkpoint_ffn:
             if checkpoint_fn is None:
                 raise ValueError("checkpoint_fn is required when checkpoint_ffn=True")
@@ -592,7 +599,7 @@ class WanTransformerBlock(nn.Module):
             )
         else:
             ff_output = self._run_feed_forward(norm_hidden_states)
-        hidden_states = hidden_states + ff_output * c_gate_msa
+        hidden_states = (hidden_states + ff_output * c_gate_msa).type_as(hidden_states)
 
         return hidden_states
 
@@ -843,6 +850,27 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
                 deltatime_type=deltatime_type,
             )
 
+    def enable_anyflow2_head(self, num_horizon_basis, shift):
+        installed = isinstance(self.proj_out, AnyFlow2CurvatureHead)
+        install_anyflow2_head(self, num_horizon_basis, shift)
+        if installed:
+            return
+        # Released Wan weights use the Diffusers rotary kernel and torch RMSNorm.
+        self.rope = ReferenceWanRotaryPosEmbed(
+            self.config.attention_head_dim, self.config.patch_size, self.config.rope_max_seq_len
+        ).to(self.proj_out.native_proj.weight.device)
+        for block in self.blocks:
+            block.anyflow2_precision = True
+            processor = WanAttnProcessor()
+            processor._attention_backend = block.attn1.processor._attention_backend
+            block.attn1.set_processor(processor)
+            for attention in (block.attn1, block.attn2):
+                for name in ("norm_q", "norm_k"):
+                    norm = getattr(attention, name)
+                    reference_norm = nn.RMSNorm(norm.weight.shape, eps=norm.eps, device="meta")
+                    reference_norm.weight = norm.weight
+                    setattr(attention, name, reference_norm)
+
     def enable_flowmap_time_conditioning(self, gate_value: float = 0.25, deltatime_type: str = "r") -> None:
         self.condition_embedder.enable_flowmap_time_conditioning(gate_value=gate_value, deltatime_type=deltatime_type)
         register_flowmap_config(self, gate_value, deltatime_type)
@@ -885,8 +913,10 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
             block.set_chunk_feed_forward(chunk_size, dim)
 
     @staticmethod
-    def _route_rope(rope: torch.Tensor, info: MaskInfo) -> torch.Tensor:
+    def _route_rope(rope, info: MaskInfo):
         """Gather rotary positions in the same order as the routed video tokens."""
+        if isinstance(rope, tuple):
+            return tuple(torch.take_along_dim(freq, info.ids_keep[:, :, None, None], dim=1) for freq in rope)
         return torch.take_along_dim(rope, info.ids_keep[:, None, :, None], dim=2)
 
     def forward(
@@ -906,6 +936,7 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
         hidden_state_layer: Optional[int] = None,
         hidden_states_buffer: Optional[dict] = None,
         grounding_kwargs: Optional[Dict[str, Any]] = None,
+        anyflow2_intervals: Optional[torch.Tensor] = None,
     ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
         if attention_kwargs is not None:
             attention_kwargs = attention_kwargs.copy()
@@ -957,6 +988,9 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
                     f"{r_timestep.shape[1]}, but the latent token sequence length is {token_sequence_length}."
                 )
 
+        framewise_time = isinstance(self.proj_out, AnyFlow2CurvatureHead) and timestep.ndim == 1
+        if framewise_time:
+            timestep = timestep[:, None].expand(-1, post_patch_num_frames)
         temb, timestep_proj, encoder_hidden_states, encoder_hidden_states_image = self.condition_embedder(
             timestep,
             encoder_hidden_states,
@@ -964,6 +998,9 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
             timestep_sign=timestep_sign,
             r_timestep=r_timestep,
         )
+        if framewise_time:
+            # The reference embeds one time per frame. Uniform times share the resulting modulation.
+            temb, timestep_proj = temb[:, 0], timestep_proj[:, 0]
         timestep_proj = timestep_proj.unflatten(-1, (6, -1))
 
         if encoder_hidden_states_image is not None:
@@ -1212,10 +1249,15 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
         scale = scale.to(hidden_states.device)
 
         hidden_states = (self.norm_out(hidden_states.float()) * (1 + scale) + shift).type_as(hidden_states)
-        hidden_states = self.proj_out(hidden_states)
+        if anyflow2_intervals is None:
+            hidden_states = self.proj_out(hidden_states)
+        else:
+            single_interval = anyflow2_intervals.ndim == 3
+            intervals = anyflow2_intervals.unsqueeze(2) if single_interval else anyflow2_intervals
+            hidden_states = self.proj_out(hidden_states, intervals).flatten(0, 1)
 
         hidden_states = hidden_states.reshape(
-            batch_size,
+            hidden_states.shape[0],
             post_patch_num_frames,
             post_patch_height,
             post_patch_width,
@@ -1226,6 +1268,8 @@ class WanTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOrigi
         )
         hidden_states = hidden_states.permute(0, 7, 1, 4, 2, 5, 3, 6)
         output = hidden_states.flatten(6, 7).flatten(4, 5).flatten(2, 3)
+        if anyflow2_intervals is not None and not single_interval:
+            output = output.unflatten(0, (batch_size, -1))
 
         if USE_PEFT_BACKEND:
             unscale_lora_layers(self, lora_scale)

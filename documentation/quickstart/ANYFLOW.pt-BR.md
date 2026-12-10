@@ -105,3 +105,18 @@ Isso e aproximado e depende do rank. O target padrao corresponde aos defaults PE
 - A licenca publica dos modelos NVIDIA AnyFlow e noncommercial; confira a model card upstream antes de publicar adapters derivados.
 - A validacao AnyFlow esta conectada pelo hook de scheduler do distiller para pipelines FlowMap-capable registradas. Caminhos custom ou external de validacao ainda precisam passar `r_timestep` ou `timestep_r` ao componente do modelo.
 - A etapa on-policy atualmente requer LoRA PEFT padrão para que seu discriminador possa compartilhar o transformer base congelado.
+
+## AnyFlow 2 · Destilação de trajetórias com legendas
+
+A receita Wan usa lote global de 16, orientação do professor 5 e quatro passos de inferência com orientação 1. Converta o checkpoint EMA publicado e use o arquivo como `init_lora` com a base 14B original. O exemplo Anima começa com os pesos nativos.
+
+```bash
+python scripts/convert_anyflow2_wan.py AnyFlow2-Wan2.1-T2V-14B-4step.pt wan-anyflow2.safetensors
+```
+
+Use o exemplo da família de modelos. Os adaptadores exportados armazenam o número de bases, o deslocamento e a escala do último passo.
+
+- `wan/t2v-480p-14b-2.1/default/anyflow2.peft-lora`
+- `anima/base-v1.0/default/anyflow2.peft-lora`
+
+Aponte `data_backend_config` para o `dataloader.json` copiado e defina `instance_data_dir` como o diretório das legendas. Os quatro prompts em JSONL servem para testar a configuração. O exemplo de Wan usa uma amostra por função e por processo. Para o lote global de referência de 16, use 16 processos de paralelismo de dados ou ajuste o lote local e a acumulação. Cada otimizador consome seu próprio lote.

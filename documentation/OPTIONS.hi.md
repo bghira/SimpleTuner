@@ -2181,6 +2181,10 @@ python -m simpletuner.train --help
 
 </details>
 
+### `--distillation_method=anyflow2`
+
+AnyFlow 2 कैप्शन और उत्पन्न नॉइज़ से एक मानक PEFT LoRA को प्रशिक्षित करता है। द्विदिश Wan 2.1 टेक्स्ट-टू-वीडियो या Anima के प्रायोगिक इमेज प्रशिक्षण के लिए `anyflow2` चुनें। आउटपुट हेड कई समय अंतरालों के वेग देता है। जनरेटर शिक्षक के स्पर्शरेखीय वेग सीखता है और वॉर्मअप के बाद वितरण मिलान जोड़ता है। [AnyFlow 2](experimental/ANYFLOW.hi.md).
+
 ### `--distillation_method=assistant_lora`
 
 `--distillation_method=assistant_lora` कैप्शन डेटासेट से, अडैप्टर बंद रखकर हर बार बनाए गए बेस मॉडल आउटपुट पर सकारात्मक सहायक अडैप्टर प्रशिक्षित करता है। प्रारंभिक समर्थन Qwen Image 2.1 के लिए है। `distillation_config.assistant_lora` में `num_inference_steps` (40), `resolutions` (`[[1024, 1024]]`, पहले चौड़ाई फिर ऊँचाई, 32 के गुणज) और `seed` (42) हैं। टेक्स्ट एम्बेडिंग पहले कैश होनी चाहिए; अंतिम लेटेंट कैश नहीं होते। [Qwen गाइड](quickstart/QWEN_IMAGE_2-1.hi.md) देखें।

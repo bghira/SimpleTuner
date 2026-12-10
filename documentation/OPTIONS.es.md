@@ -2184,6 +2184,10 @@ python -m simpletuner.train --help
 
 </details>
 
+### `--distillation_method=anyflow2`
+
+AnyFlow 2 entrena una LoRA PEFT estándar con descripciones y ruido generado. Selecciona `anyflow2` para Wan 2.1 de texto a vídeo bidireccional o para el entrenamiento experimental de imágenes con Anima. La proyección de salida produce velocidades para varios intervalos. El generador aprende las tangentes del profesor e incorpora el ajuste de distribuciones tras el calentamiento. [AnyFlow 2](experimental/ANYFLOW.es.md).
+
 ### `--distillation_method=assistant_lora`
 
 `--distillation_method=assistant_lora` entrena un adaptador auxiliar positivo con generaciones nuevas del modelo base, desactivando el adaptador y usando datasets de descripciones. El soporte inicial es Qwen Image 2.1. `distillation_config.assistant_lora` acepta `num_inference_steps` (40), `resolutions` (`[[1024, 1024]]`, ancho y alto, múltiplos de 32) y `seed` (42). Requiere embeddings de texto precalculados; no almacena latentes finales. Consulta la [guía de Qwen](quickstart/QWEN_IMAGE_2-1.es.md).

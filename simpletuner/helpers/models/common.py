@@ -37,6 +37,7 @@ except ImportError:
 from simpletuner.diff2flow import DiffusionToFlowBridge
 from simpletuner.helpers.assistant_lora import build_adapter_stack, set_adapter_stack
 from simpletuner.helpers.data_backend.runtime.context_parallel_sync import resolve_distributed_batch_layout
+from simpletuner.helpers.models.anyflow2 import uses_wan_reference_precision
 from simpletuner.helpers.models.foundation_mixins import (
     AudioTransformMixin,
     PipelineSupportMixin,
@@ -49,7 +50,7 @@ from simpletuner.helpers.models.prompt_upsampling import ImagePromptUpsamplingMi
 from simpletuner.helpers.models.tae import load_tae_decoder
 from simpletuner.helpers.models.xm_mixin import ExplorativeModelingMixin
 from simpletuner.helpers.scheduled_sampling import build_rollout_schedule
-from simpletuner.helpers.training.adapter import load_lora_weights
+from simpletuner.helpers.training.adapter import load_lora_weights, set_lora_alpha
 from simpletuner.helpers.training.crepa import CrepaFeatureSource, CrepaMode, CrepaRegularizer, UrepaRegularizer
 from simpletuner.helpers.training.custom_schedule import (
     apply_flow_schedule_shift,
@@ -1009,11 +1010,15 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         return combined
 
     def _prepare_init_lora_state_dict(self, state_dict: dict, metadata: Optional[dict] = None) -> dict:
-        del metadata
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            from simpletuner.helpers.models.anyflow2 import normalize_adapter_weights
+
+            return normalize_adapter_weights(state_dict, metadata)
         return state_dict
 
-    def _load_init_lora_state_dict(self) -> dict | None:
-        init_lora_path = getattr(self.config, "init_lora", None)
+    def _load_init_lora_state_dict(self, init_lora_path: str | None = None) -> dict | None:
+        if init_lora_path is None:
+            init_lora_path = getattr(self.config, "init_lora", None)
         if not init_lora_path or not isinstance(init_lora_path, str) or not os.path.isfile(init_lora_path):
             return None
 
@@ -1125,6 +1130,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 state_dict=init_lora_state_dict,
             )
 
+        if getattr(self.config, "distillation_method", None) == "anyflow2" and (addkeys or misskeys):
+            raise ValueError(f"AnyFlow 2 adapter target mismatch: unexpected={addkeys}, missing={misskeys}")
         return addkeys, misskeys
 
     def enable_chunked_feed_forward(self, *, chunk_size: Optional[int] = None, chunk_dim: int = 0) -> None:
@@ -1862,25 +1869,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             if name not in alpha_map:
                 continue
 
-            try:
-                alpha_value = alpha_map[name]
-                if torch.is_tensor(alpha_value):
-                    alpha_value = alpha_value.detach().float().cpu().item()
-                alpha_value = float(alpha_value)
-            except Exception:
-                continue
-
-            layer.lora_alpha[adapter_name] = alpha_value
-            if adapter_name in getattr(layer, "r", {}) and layer.r[adapter_name]:
-                try:
-                    scaling = (
-                        alpha_value / math.sqrt(layer.r[adapter_name])
-                        if getattr(layer, "use_rslora", False)
-                        else alpha_value / layer.r[adapter_name]
-                    )
-                    layer.scaling[adapter_name] = scaling
-                except Exception:
-                    continue
+            set_lora_alpha(layer, adapter_name, alpha_map[name])
 
     def _collect_wrapped_component_classes(self, component):
         classes = set()
@@ -1952,7 +1941,13 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         pipeline_cls = self.PIPELINE_CLASSES[PipelineTypes.TEXT2IMG]
         load_kwargs_hook = getattr(self, "_lora_state_dict_load_kwargs", None)
         lora_load_kwargs = load_kwargs_hook() if callable(load_kwargs_hook) else {}
-        lora_state = pipeline_cls.lora_state_dict(input_dir, **lora_load_kwargs)
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            from simpletuner.helpers.training.save_hooks import LORA_SAFETENSORS_FILENAME
+
+            denoiser = self.unwrap_model(denoiser)
+            lora_state = self._load_init_lora_state_dict(os.path.join(input_dir, LORA_SAFETENSORS_FILENAME))
+        else:
+            lora_state = pipeline_cls.lora_state_dict(input_dir, **lora_load_kwargs)
         network_alphas = None
         adapter_metadata = None
 
@@ -3584,7 +3579,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             )
         if move_to_device and self.model is not None and not self._ramtorch_enabled():
             # Skip device move when ramtorch is enabled - ramtorch keeps weights on CPU
-            self.model.to(self.accelerator.device, dtype=self.config.weight_dtype)
+            move_dtype = None if uses_wan_reference_precision(self.config) else self.config.weight_dtype
+            self.model.to(self.accelerator.device, dtype=move_dtype)
 
         self.configure_chunked_feed_forward()
 

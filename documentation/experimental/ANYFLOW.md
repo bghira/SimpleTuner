@@ -174,3 +174,25 @@ Forward training adds `anyflow_forward_loss`, `anyflow_fuse_guidance_scale`, tim
 branch fractions. On-policy
 training also adds `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma`, and
 `anyflow_rollout_steps` and `anyflow_rollout_grad_timestep`.
+
+## AnyFlow 2 · Caption-only trajectory distillation
+
+AnyFlow 2 trains a standard PEFT LoRA from captions and generated noise. Select `anyflow2` for bidirectional Wan 2.1 text-to-video or experimental Anima image training. The student reads several velocities from a continuous-horizon output head. The generator learns teacher tangents and adds distribution matching after warmup.
+
+Each sampler batch supplies separate prompts for the generator and fake-score adapter. Set the batch size per optimizer. Supply prompt records in the caption backend and bind a text embedding cache. Preserve the dataset, topology, accumulation and rollout settings when resuming a full checkpoint.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+Training supports one device, data-parallel replicas, and FSDP2 with a complete patch sequence on each rank. For a local mirror, set `model_card_base_model` to the public Hub ID to record the base in exported adapter metadata.

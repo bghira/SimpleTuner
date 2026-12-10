@@ -1,0 +1,19 @@
+[
+  {
+    "id": "text",
+    "type": "local",
+    "dataset_type": "text_embeds",
+    "default": true,
+    "cache_dir": "cache/anima-anyflow2/text"
+  },
+  {
+    "id": "prompts",
+    "type": "local",
+    "dataset_type": "caption",
+    "instance_data_dir": "config/examples/anima/base-v1.0/default/anyflow2.peft-lora/captions",
+    "caption_file_extensions": [
+      "jsonl"
+    ],
+    "text_embeds": "text"
+  }
+]
