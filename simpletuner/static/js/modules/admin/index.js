@@ -520,7 +520,7 @@ window.adminPanelComponent = function() {
                 if (response.ok) {
                     const data = await response.json();
                     if (data.success) {
-                        // Setup complete, mark as no longer needing setup
+                        Alpine.store('cloudAuth').completeFirstAdminSetup(data.user);
                         this.setupState.needsSetup = false;
                         if (window.showToast) {
                             window.showToast('Admin account created successfully!', 'success');

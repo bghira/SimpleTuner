@@ -9665,6 +9665,73 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_tunnel_setup_unlocks_after_first_admin_without_reload(self):
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            self._trainer_page(driver).navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const fetchFromServer = window.fetch.bind(window);
+                window.fetch = async (url, options = {}) => {
+                    const user = window.createdAdmin;
+                    if (url === '/api/users/meta/auth-status') return Response.json({in_use: !!user, user_count: 1});
+                    if (url === '/api/auth/setup/status') {
+                        return Response.json({needs_setup: !user, has_admin: !!user, user_count: 1});
+                    }
+                    if (url === '/api/auth/setup/first-admin' && options.method === 'POST') {
+                        const {username, email} = JSON.parse(options.body);
+                        window.createdAdmin = {id: 1, username, email, is_admin: true};
+                        return Response.json({success: true, user: window.createdAdmin});
+                    }
+                    if (url === '/api/users/me' && user) return Response.json(user);
+                    if (url === '/api/auth/check' && user) {
+                        return Response.json({authenticated: true, user_id: user.id, username: user.username, is_admin: true});
+                    }
+                    if (url === '/api/system/remote-access') {
+                        return Response.json({installed: true, enabled: false, phase: 'disabled', hostname: 'train.example.net'});
+                    }
+                    return fetchFromServer(url, options);
+                };
+                """
+            )
+            driver.execute_async_script("Alpine.store('cloudAuth').loadAuthStatus().then(arguments[0])")
+
+            def click(locator):
+                button = wait.until(EC.element_to_be_clickable(locator))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+
+            def open_tunnel():
+                click((By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']"))
+                self._show_configured_cloud_dashboard(driver)
+                click((By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']"))
+                click((By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]"))
+                click((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']"))
+                return wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))
+
+            notice = (By.CSS_SELECTOR, "#replicate-tunnel-dialog a[href='#users']")
+            connect = (By.XPATH, ".//button[normalize-space()='Connect tunnel']")
+            dialog = open_tunnel()
+            self.assertFalse(dialog.find_element(*connect).is_enabled())
+            click(notice)
+            for field, value in (
+                ("setup-email", "admin@example.net"),
+                ("setup-username", "tunnel-admin"),
+                ("setup-password", "test-password-123"),
+                ("setup-confirm-password", "test-password-123"),
+            ):
+                wait.until(EC.visibility_of_element_located((By.ID, field))).send_keys(value)
+            click((By.CSS_SELECTOR, "#admin-tab-content .cloud-first-run-setup button[type='submit']"))
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, "#admin-tab-content .cloud-first-run-setup")))
+
+            dialog = open_tunnel()
+            self.assertEqual(driver.execute_script("return window.createdAdmin?.username"), "tunnel-admin")
+            self.assertFalse(driver.find_element(*notice).is_displayed(), "First-admin prompt should clear after setup")
+            self.assertTrue(dialog.find_element(*connect).is_enabled())
+
+        self.for_each_browser("tunnel_setup_after_first_admin", scenario)
+
     def test_use_managed_tunnel_from_replicate_sidebar(self):
         self.with_sample_environment()
 
