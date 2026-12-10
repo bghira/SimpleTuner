@@ -9399,10 +9399,19 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
                     config_name: 'Review training ' + (index + 1),
                     estimated_cost: 0,
                     user_id: 1,
+                    status: 'blocked',
+                    requires_approval: true,
                 }));
+                const active = {job_id: 'active', config_name: 'Active training', user_id: 1, status: 'running',
+                                requires_approval: true, estimated_cost: 0};
+                const completed = {job_id: 'done', config_name: 'Completed training', user_id: 1, status: 'completed',
+                                   requires_approval: false, estimated_cost: 0};
+                let includeBlocked = true;
+                window.clearFixtureApprovals = () => { includeBlocked = false; };
                 window.fetch = (url, options) => {
                     if (url.startsWith('/api/queue?status=blocked')) {
-                        return Promise.resolve(Response.json({entries}));
+                        const result = includeBlocked ? [...entries, active, completed] : [active, completed];
+                        return Promise.resolve(Response.json({entries: result}));
                     }
                     return original(url, options);
                 };
@@ -9437,12 +9446,23 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             page.click_element(*action)
             section = wait.until(EC.visibility_of_element_located(blocked))
             self.assertIn("Review training 1", section.text)
+            self.assertNotIn("Active training", section.text)
+            self.assertNotIn("Completed training", section.text)
             self.assertTrue(section.find_element(By.CSS_SELECTOR, "[title='Approve this job']").is_displayed())
             wait.until(lambda d: d.switch_to.active_element == section.find_element(By.TAG_NAME, "h6"))
             self.assertEqual(driver.current_url, cloud_url)
             self.assertEqual(len(driver.window_handles), 1)
             page.click_element(*action)
             self.assertTrue(section.is_displayed())
+            driver.execute_async_script(
+                """
+                window.clearFixtureApprovals();
+                const comp = Alpine.$data(document.getElementById('cloud-tab-content'));
+                Promise.all([comp.loadPendingApprovals(), comp.loadQueueBlockedJobs()]).then(arguments[0]);
+                """
+            )
+            wait.until(EC.invisibility_of_element_located(action))
+            wait.until(EC.invisibility_of_element_located(blocked))
 
         self.for_each_browser("cloud_pending_approvals", scenario)
 

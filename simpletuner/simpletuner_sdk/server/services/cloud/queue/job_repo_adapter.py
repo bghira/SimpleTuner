@@ -15,6 +15,8 @@ from .models import QueueEntry, QueuePriority, QueueStatus
 
 logger = logging.getLogger(__name__)
 
+_APPROVAL_WAIT_STATUSES = (CloudJobStatus.PENDING.value, CloudJobStatus.QUEUED.value)
+
 
 def _job_to_queue_entry(job: UnifiedJob) -> QueueEntry:
     """Convert a UnifiedJob to a QueueEntry for backwards compatibility."""
@@ -29,6 +31,10 @@ def _job_to_queue_entry(job: UnifiedJob) -> QueueEntry:
         CloudJobStatus.CANCELLED.value: QueueStatus.CANCELLED,
     }
 
+    status = status_map.get(job.status, QueueStatus.PENDING)
+    if job.status in _APPROVAL_WAIT_STATUSES and job.requires_approval:
+        status = QueueStatus.BLOCKED
+
     return QueueEntry(
         id=hash(job.job_id) & 0x7FFFFFFF,  # Generate pseudo-ID from job_id
         job_id=job.job_id,
@@ -37,7 +43,7 @@ def _job_to_queue_entry(job: UnifiedJob) -> QueueEntry:
         config_name=job.config_name,
         priority=QueuePriority.NORMAL,  # Default
         priority_override=job.priority_override,
-        status=status_map.get(job.status, QueueStatus.PENDING),
+        status=status,
         queued_at=job.queued_at or job.created_at,
         started_at=job.started_at,
         completed_at=job.completed_at,
@@ -96,23 +102,25 @@ class JobRepoQueueAdapter:
         include_completed: bool = False,
     ) -> List[QueueEntry]:
         """List queue entries with optional filtering."""
-        # Map queue status to job status
-        status_filter = None
-        if status:
-            status_map = {
-                QueueStatus.PENDING: CloudJobStatus.QUEUED.value,
-                QueueStatus.RUNNING: CloudJobStatus.RUNNING.value,
-                QueueStatus.COMPLETED: CloudJobStatus.COMPLETED.value,
-                QueueStatus.FAILED: CloudJobStatus.FAILED.value,
-                QueueStatus.CANCELLED: CloudJobStatus.CANCELLED.value,
-            }
-            status_filter = status_map.get(status)
+        status_filter: str | tuple[str, ...] | None = None
+        requires_approval = None
+        if status == QueueStatus.BLOCKED:
+            status_filter = _APPROVAL_WAIT_STATUSES
+            requires_approval = True
+        elif status == QueueStatus.PENDING:
+            status_filter = CloudJobStatus.QUEUED.value
+            requires_approval = False
+        elif status == QueueStatus.READY:
+            return []  # The job store does not persist a separate ready status.
+        elif status is not None:
+            status_filter = status.value
 
         jobs = await self._job_repo.list(
             limit=limit,
             offset=offset,
             status=status_filter,
             user_id=user_id,
+            requires_approval=requires_approval,
         )
         return [_job_to_queue_entry(j) for j in jobs]
 

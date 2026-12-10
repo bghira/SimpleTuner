@@ -78,7 +78,7 @@ window.cloudQueueMethods = {
             const response = await fetch('/api/queue?status=blocked&limit=20');
             if (response.ok) {
                 const data = await response.json();
-                this.queueBlockedJobs = data.entries || [];
+                this.queueBlockedJobs = (data.entries || []).filter(job => job.status === 'blocked' && job.requires_approval);
             }
         } catch (error) {
             console.error('Failed to load blocked jobs:', error);

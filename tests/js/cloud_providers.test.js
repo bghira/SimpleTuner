@@ -563,7 +563,10 @@ describe('cloudProviderMethods', () => {
 
         test('counts blocked queue entries', async () => {
             const mockEntries = [
-                { id: 1 }, { id: 2 }, { id: 3 },
+                { id: 1, status: 'blocked', requires_approval: true },
+                { id: 2, status: 'running', requires_approval: true },
+                { id: 3, status: 'completed', requires_approval: false },
+                { id: 4, status: 'blocked', requires_approval: false },
             ];
 
             fetch.mockImplementationOnce(() => Promise.resolve({
@@ -579,7 +582,7 @@ describe('cloudProviderMethods', () => {
 
             await window.cloudProviderMethods.loadPendingApprovals.call(context);
 
-            expect(context.pendingApprovals.count).toBe(3);
+            expect(context.pendingApprovals.count).toBe(1);
             expect(context.pendingApprovals.lastLoaded).toBeInstanceOf(Date);
         });
 

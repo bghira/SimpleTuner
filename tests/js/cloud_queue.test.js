@@ -211,7 +211,10 @@ describe('cloudQueueMethods', () => {
         test('fetches blocked jobs from API', async () => {
             const mockData = {
                 entries: [
-                    { job_id: 'job-1', status: 'blocked' },
+                    { job_id: 'job-1', status: 'blocked', requires_approval: true },
+                    { job_id: 'active', status: 'running', requires_approval: true },
+                    { job_id: 'finished', status: 'completed', requires_approval: false },
+                    { job_id: 'not-awaiting', status: 'blocked', requires_approval: false },
                 ],
             };
 
@@ -223,7 +226,7 @@ describe('cloudQueueMethods', () => {
             await context.loadQueueBlockedJobs();
 
             expect(fetch).toHaveBeenCalledWith('/api/queue?status=blocked&limit=20');
-            expect(context.queueBlockedJobs).toHaveLength(1);
+            expect(context.queueBlockedJobs.map(job => job.job_id)).toEqual(['job-1']);
         });
     });
 
