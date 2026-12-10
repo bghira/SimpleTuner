@@ -9330,6 +9330,66 @@ class CloudUploadProgressTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_upload_progress_uses_webhooks_endpoint", scenario)
 
 
+class CloudRealtimeIndicatorTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_realtime_status_has_one_label_and_a_padded_square_icon(self) -> None:
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 10)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            self._show_configured_cloud_dashboard(driver)
+
+            badge = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".sse-status-indicator")))
+            driver.execute_script("window.SSEManager?.disconnect();")
+
+            def show_status(status, message):
+                driver.execute_script(
+                    "window.updateConnectionStatus(arguments[0], arguments[1]);",
+                    status,
+                    message,
+                )
+
+            show_status("connected", "Connected")
+            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Connected")
+            self.assertEqual(badge.accessible_name, "Real-time updates: Connected")
+            self.assertIn("text-bg-success", badge.get_attribute("class").split())
+            self.assertTrue(badge.find_element(By.CLASS_NAME, "fa-plug").is_displayed())
+
+            for width in (1280, 710):
+                driver.set_window_size(width, 900)
+                metrics = driver.execute_script(
+                    """
+                    const badge = arguments[0];
+                    const box = badge.getBoundingClientRect();
+                    const icon = badge.querySelector('i').getBoundingClientRect();
+                    return {
+                        width: box.width, height: box.height,
+                        radius: parseFloat(getComputedStyle(badge).borderTopLeftRadius),
+                        top: icon.top - box.top, bottom: box.bottom - icon.bottom,
+                    };
+                    """,
+                    badge,
+                )
+                self.assertAlmostEqual(metrics["width"], metrics["height"], delta=1)
+                self.assertGreater(metrics["radius"], 0)
+                self.assertLess(metrics["radius"], metrics["height"] / 2)
+                self.assertGreaterEqual(min(metrics["top"], metrics["bottom"]), 4)
+
+            show_status("reconnecting", "Reconnecting in 5s...")
+            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Reconnecting in 5s...")
+            self.assertIn("text-bg-warning", badge.get_attribute("class").split())
+            show_status("disconnected", "")
+            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Disconnected")
+            self.assertIn("text-bg-danger", badge.get_attribute("class").split())
+
+        self.for_each_browser("cloud_realtime_indicator", scenario)
+
+
 class CloudHardwareProfileSubmitTestCase(_TrainerPageMixin, WebUITestCase):
     """Test Replicate hardware profile modal persistence and submission."""
 
