@@ -6,8 +6,6 @@
 
 window.cloudConnectionStateFactory = function() {
     return {
-        currentUser: null,
-        hasAdminAccess: false,
         pollingStatus: {
             active: false,
             preference: null,

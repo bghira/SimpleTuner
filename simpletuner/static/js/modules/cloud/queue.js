@@ -9,12 +9,27 @@ window.cloudQueueMethods = {
     // moved to index.js final return object to avoid spread evaluation issues
 
     toggleQueuePanel() {
-        this.showQueuePanel = !this.showQueuePanel;
         if (this.showQueuePanel) {
-            this.refreshQueueStats();
-            this.loadQueuePendingJobs();
-            this.loadQueueBlockedJobs();
+            this.showQueuePanel = false;
+        } else {
+            this.openQueuePanel();
         }
+    },
+
+    openQueuePanel() {
+        this.showQueuePanel = true;
+        this.refreshQueueStats();
+        this.loadQueuePendingJobs();
+        return this.loadQueueBlockedJobs();
+    },
+
+    async openPendingApprovals() {
+        await this.openQueuePanel();
+        this.$nextTick(() => requestAnimationFrame(() => {
+            if (this.showQueuePanel && this.visibleBlockedJobs.length) {
+                this.$refs.queueApprovalsHeading.focus();
+            }
+        }));
     },
 
     async refreshQueueStats() {

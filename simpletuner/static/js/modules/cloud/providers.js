@@ -193,7 +193,6 @@ window.cloudProviderMethods = {
                 this.tokenInput = '';
                 await this.loadProviders();
                 await this.validateApiKey();
-                await this.loadCurrentUser();
                 if (window.showToast) {
                     window.showToast('Replicate API token saved successfully', 'success');
                 }
@@ -236,19 +235,6 @@ window.cloudProviderMethods = {
             if (window.showToast) {
                 window.showToast('Failed to remove token', 'error');
             }
-        }
-    },
-
-    async loadCurrentUser() {
-        try {
-            const response = await fetch('/api/users/me');
-            if (response.ok) {
-                const data = await response.json();
-                this.currentUser = data.user;
-                this.hasAdminAccess = data.user?.is_admin || false;
-            }
-        } catch (error) {
-            console.warn('Failed to load current user:', error);
         }
     },
 

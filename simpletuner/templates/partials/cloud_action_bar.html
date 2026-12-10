@@ -96,18 +96,20 @@
                 <i class="fas fa-sync" :class="{ 'fa-spin': jobsLoading }"></i>
             </button>
 
-            <!-- Pending approvals badge (admin only) -->
+            <!-- Pending approvals shortcut -->
             <template x-if="pendingApprovals.count > 0">
-                <a href="/api/approvals/requests?pending_only=true"
-                   target="_blank"
-                   class="btn btn-outline-warning btn-sm position-relative"
-                   title="Pending approval requests">
-                    <i class="fas fa-user-clock"></i>
-                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-warning text-dark"
-                          style="font-size: 0.6rem;">
-                        <span x-text="pendingApprovals.count"></span>
-                    </span>
-                </a>
+                <button type="button"
+                        class="btn btn-outline-warning btn-sm d-inline-flex align-items-center gap-1"
+                        @click="openPendingApprovals()"
+                        aria-controls="cloud-job-queue"
+                        :aria-expanded="showQueuePanel"
+                        :aria-label="pendingApprovals.count + ' pending approval requests'"
+                        title="Pending approval requests">
+                    <i class="fas fa-user-clock" aria-hidden="true"></i>
+                    <span class="badge rounded-pill bg-warning text-dark"
+                          aria-hidden="true"
+                          x-text="pendingApprovals.count"></span>
+                </button>
             </template>
 
             <!-- SSE Connection Status -->

@@ -9248,6 +9248,73 @@ class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("save_and_reload_replicate_credential", scenario)
 
 
+class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_pending_approvals_badge_opens_the_blocked_jobs_in_place(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 15)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const entries = Array.from({length: 12}, (_, index) => ({
+                    job_id: 'blocked-' + index,
+                    config_name: 'Review training ' + (index + 1),
+                    estimated_cost: 0,
+                    user_id: 1,
+                }));
+                window.fetch = (url, options) => {
+                    if (url.startsWith('/api/queue?status=blocked')) {
+                        return Promise.resolve(Response.json({entries}));
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            self._show_configured_cloud_dashboard(driver)
+            action = (By.CSS_SELECTOR, '.cloud-action-bar [title="Pending approval requests"]')
+            button = wait.until(EC.element_to_be_clickable(action))
+            self.assertEqual(button.find_element(By.CLASS_NAME, "badge").text, "12")
+
+            for width in (1280, 710):
+                driver.set_window_size(width, 900)
+                self.assertTrue(
+                    driver.execute_script(
+                        """
+                        const button = arguments[0].getBoundingClientRect();
+                        const badge = arguments[0].querySelector('.badge').getBoundingClientRect();
+                        return badge.width > 0 && badge.height > 0
+                            && badge.top >= button.top && badge.bottom <= button.bottom
+                            && badge.left >= button.left && badge.right <= button.right;
+                        """,
+                        button,
+                    ),
+                    f"The badge extends outside its button at {width}px",
+                )
+
+            driver.set_window_size(1280, 900)
+            blocked = (By.CSS_SELECTOR, ".cloud-queue-panel .queue-blocked-section")
+            self.assertFalse(driver.find_element(*blocked).is_displayed())
+            cloud_url = driver.current_url
+            page.click_element(*action)
+            section = wait.until(EC.visibility_of_element_located(blocked))
+            self.assertIn("Review training 1", section.text)
+            self.assertTrue(section.find_element(By.CSS_SELECTOR, "[title='Approve this job']").is_displayed())
+            wait.until(lambda d: d.switch_to.active_element == section.find_element(By.TAG_NAME, "h6"))
+            self.assertEqual(driver.current_url, cloud_url)
+            self.assertEqual(len(driver.window_handles), 1)
+            page.click_element(*action)
+            self.assertTrue(section.is_displayed())
+
+        self.for_each_browser("cloud_pending_approvals", scenario)
+
+
 class CloudUploadProgressTestCase(_TrainerPageMixin, WebUITestCase):
     """Test cloud upload progress wiring for SSE updates."""
 
