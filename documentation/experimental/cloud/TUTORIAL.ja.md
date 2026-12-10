@@ -24,7 +24,7 @@
 プロバイダーの設定ができたら、次の手順を実行します。
 
 1. `http://localhost:8001` を開き **Cloud** タブへ
-2. **Settings**（歯車）→ **Validate** で資格情報を確認
+2. **Configuration**（歯車）を開き、**API Key** カードで接続状態を確認
 3. Model/Training/Dataloader タブで学習を構成
 4. **Train in Cloud** をクリック
 5. アップロード概要を確認して **Submit**
@@ -93,6 +93,8 @@ HuggingFace アカウントへ直接プッシュします。
 - **Webhook URL**（ローカル配信用）
 - **コスト制限**（支出の暴走防止）
 - **ハードウェア情報**（GPU 種類、時間単価）
+
+**Billing**（$）ボタンを押すと、Replicate の請求ページが新しいタブで開きます。**Configuration** サイドバーの本のアイコンからドキュメントを開けます。
 
 ## API ワークフロー
 

@@ -9178,6 +9178,59 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("remote_access_wizard", scenario)
 
 
+class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_configuration_and_billing_are_direct_actions(self) -> None:
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 10)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            self._show_configured_cloud_dashboard(driver)
+
+            toolbar = driver.find_element(By.CLASS_NAME, "cloud-action-bar")
+            gear = toolbar.find_element(By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']")
+            billing = toolbar.find_element(By.CSS_SELECTOR, "a[title='Billing']")
+            self.assertEqual(gear.accessible_name, "Configuration")
+            self.assertTrue(gear.find_element(By.CLASS_NAME, "fa-cog").is_displayed())
+            self.assertTrue(billing.find_element(By.CLASS_NAME, "fa-dollar-sign").is_displayed())
+            self.assertEqual(billing.get_attribute("href"), "https://replicate.com/account/billing")
+            self.assertEqual(billing.get_attribute("target"), "_blank")
+
+            driver.set_window_size(390, 900)
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    const bounds = arguments[0].getBoundingClientRect();
+                    return [arguments[1], arguments[2]].every(button => {
+                        const box = button.getBoundingClientRect();
+                        return box.left >= bounds.left && box.right <= Math.min(bounds.right, window.innerWidth);
+                    });
+                    """,
+                    toolbar,
+                    gear,
+                    billing,
+                ),
+                "Both actions should fit inside the toolbar on a narrow screen",
+            )
+            driver.set_window_size(1280, 900)
+
+            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
+            gear.click()
+            panel = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
+            self.assertEqual(gear.get_attribute("aria-expanded"), "true")
+            self.assertTrue(panel.find_element(By.CSS_SELECTOR, "a[title='Documentation']").is_displayed())
+            panel.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
+            wait.until(EC.invisibility_of_element(panel))
+            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
+
+        self.for_each_browser("cloud_toolbar_actions", scenario)
+
+
 class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
     """Ensure the Cloud tab default matches UI Settings."""
 
@@ -9216,8 +9269,7 @@ class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
         page = self._trainer_page(driver)
         page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
         self._show_configured_cloud_dashboard(driver)
-        page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
-        page.click_element(By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
+        page.click_element(By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']")
         return WebDriverWait(driver, 10).until(
             EC.element_to_be_clickable(
                 (By.CSS_SELECTOR, ".cloud-credentials button[aria-controls='cloud-credentials-body']")
@@ -9866,8 +9918,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
             def open_tunnel():
                 click((By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']"))
                 self._show_configured_cloud_dashboard(driver)
-                click((By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']"))
-                click((By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]"))
+                click((By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']"))
                 click((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']"))
                 return wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))
 
@@ -9934,14 +9985,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
                 button.click()
 
-            click(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']"))))
-            click(
-                wait.until(
-                    EC.element_to_be_clickable(
-                        (By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
-                    )
-                )
-            )
+            click(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']"))))
             launch = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']")))
             click(launch)
             dialog = wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))
