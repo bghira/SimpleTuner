@@ -35,6 +35,11 @@
     margin-right: var(--agent-docked-width, 0px);
 }
 
+/* The account dropdown is confined to the top bar's stacking context. */
+.dashboard-wrapper:has(.agent-launcher-window[data-docked="true"]) .topbar:has(.user-profile-dropdown > .dropdown-menu.show) {
+    z-index: 1041;
+}
+
 .dashboard-wrapper:has(.agent-launcher-window[data-open="true"]) .event-dock-shell.agent-launcher-manual-menu {
     z-index: 1045;
 }
