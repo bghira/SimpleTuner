@@ -263,15 +263,23 @@ class ReplicateCogClient(CloudTrainerService):
             return self._version
         return await self.get_latest_version(model_id or self._model)
 
-    async def validate_credentials(self, user_id: Optional[int] = None) -> Dict[str, Any]:
+    async def validate_credentials(
+        self, user_id: Optional[int] = None, *, credential_name: str = "api_token"
+    ) -> Dict[str, Any]:
         """Validate credentials and return user info or error.
 
         Args:
             user_id: Optional user ID for per-user credential validation
+            credential_name: Saved key to check. Only api_token can use the shared token.
         """
-        token = await self.get_token_for_user(user_id)
-        if not token:
-            return {"error": "REPLICATE_API_TOKEN not set"}
+        if credential_name == "api_token":
+            token = await self.get_token_for_user(user_id)
+            if not token:
+                return {"error": "REPLICATE_API_TOKEN not set"}
+        else:
+            token = await _get_credential_resolver().get_credential("replicate", credential_name, user_id=user_id)
+            if not token:
+                return {"error": "Saved Replicate credential unavailable"}
 
         try:
             client = await self._get_http_client()
@@ -282,8 +290,7 @@ class ReplicateCogClient(CloudTrainerService):
             response.raise_for_status()
             account = response.json()
 
-            # Include token source in response
-            token_source = await self.get_token_source(user_id)
+            token_source = await self.get_token_source(user_id) if credential_name == "api_token" else "user"
 
             return {
                 "valid": True,

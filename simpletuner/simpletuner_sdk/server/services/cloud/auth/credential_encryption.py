@@ -18,6 +18,8 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+CIPHERTEXT_PREFIX = "fernet:v1:"
+
 # Lazy-loaded encryption components
 _fernet: Optional["Fernet"] = None  # noqa: F821
 _key_path: Optional[Path] = None
@@ -100,25 +102,27 @@ def _get_fernet() -> "Fernet":  # noqa: F821
     return _fernet
 
 
-def encrypt_credential(plaintext: str) -> str:
+def encrypt_credential(plaintext: str, *, tagged: bool = False) -> str:
     """Encrypt a credential string.
 
     Args:
         plaintext: The credential value to encrypt
+        tagged: Identify ciphertext in stores that also contain legacy plaintext
 
     Returns:
-        Base64-encoded encrypted value
+        Base64-encoded encrypted value with an optional format prefix
     """
     fernet = _get_fernet()
     encrypted = fernet.encrypt(plaintext.encode("utf-8"))
-    return base64.urlsafe_b64encode(encrypted).decode("ascii")
+    encoded = base64.urlsafe_b64encode(encrypted).decode("ascii")
+    return CIPHERTEXT_PREFIX + encoded if tagged else encoded
 
 
 def decrypt_credential(ciphertext: str) -> str:
     """Decrypt a credential string.
 
     Args:
-        ciphertext: Base64-encoded encrypted value
+        ciphertext: Versioned, base64-encoded encrypted value
 
     Returns:
         Decrypted plaintext value
@@ -128,7 +132,7 @@ def decrypt_credential(ciphertext: str) -> str:
     """
     fernet = _get_fernet()
     try:
-        encrypted = base64.urlsafe_b64decode(ciphertext.encode("ascii"))
+        encrypted = base64.urlsafe_b64decode(ciphertext.removeprefix(CIPHERTEXT_PREFIX).encode("ascii"))
         decrypted = fernet.decrypt(encrypted)
         return decrypted.decode("utf-8")
     except Exception as exc:

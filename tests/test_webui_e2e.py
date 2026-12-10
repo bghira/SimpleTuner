@@ -9172,6 +9172,45 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_cloud_tab_visible_when_default_setting_omitted", scenario)
 
 
+class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_save_and_reload_replicate_credential(self):
+        self.with_sample_environment()
+        name = "test_cloud_save"
+        self.addCleanup(requests.delete, f"{self.base_url}/api/users/me/credentials/replicate/{name}", timeout=5)
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 10)
+            card = "[x-data='myCredentialsComponent()']"
+
+            def open_credentials():
+                page.navigate_to_trainer()
+                self.dismiss_onboarding(driver)
+                page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+                self._show_configured_cloud_dashboard(driver)
+                page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
+                page.click_element(
+                    By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]"
+                )
+                page.click_element(By.CSS_SELECTOR, card + " .cloud-card-header")
+
+            open_credentials()
+            provider = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, card + " select")))
+            Select(provider).select_by_value("replicate")
+            driver.find_element(By.CSS_SELECTOR, card + " input[type=text]").send_keys(name)
+            driver.find_element(By.CSS_SELECTOR, card + " input[type=password]").send_keys("dummy-replicate-token")
+            page.click_element(By.CSS_SELECTOR, card + " button.btn-primary")
+            row = (By.XPATH, f"//div[@x-data='myCredentialsComponent()']//code[text()='{name}']/..")
+            wait.until(EC.visibility_of_element_located(row))
+            open_credentials()
+            saved = wait.until(EC.visibility_of_element_located(row))
+            self.assertEqual(saved.find_element(By.CSS_SELECTOR, ".badge").text, "replicate")
+
+        self.for_each_browser("save_and_reload_replicate_credential", scenario)
+
+
 class CloudUploadProgressTestCase(_TrainerPageMixin, WebUITestCase):
     """Test cloud upload progress wiring for SSE updates."""
 

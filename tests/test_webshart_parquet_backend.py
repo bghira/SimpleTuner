@@ -1749,19 +1749,24 @@ class TestWebshartParquetBackend(unittest.TestCase):
             discover.return_value.enable_repacked_cache.assert_called_with(cache / ".repacked", 32)
 
     def test_remote_shard_cache_bounds_retained_readers(self):
-        import webshart
+        from webshart import discover_dataset
+
+        def discover_fixture(source, **options):
+            return discover_dataset(str(self.source) if source == "s3://capture" else source, **options)
 
         for source, limit, readers in ((str(self.source), 25, 8), ("s3://capture", 25, 1), ("s3://capture", 0, 8)):
             with (
                 self.subTest(source=source, limit=limit),
-                patch.object(webshart, "discover_dataset", return_value=self.backend.dataset) as discover,
+                patch("webshart.discover_dataset", side_effect=discover_fixture) as discover,
             ):
                 backend = WebshartDataBackend(
                     None, "capture", source, format="parquet", cache_dir=str(self.root / "cache"), shard_cache_gb=limit
                 )
-                self.assertEqual(discover.call_args.kwargs["metadata_cache_size"], readers)
-                backend.open_refresh_source()
-                self.assertEqual(discover.call_args.kwargs["metadata_cache_size"], readers)
+                fresh = backend.open_refresh_source()
+                self.assertIsNot(fresh.dataset, backend.dataset)
+                self.assertEqual(
+                    [call.kwargs["metadata_cache_size"] for call in discover.call_args_list], [readers, readers]
+                )
 
     def test_capture_catalogue_uses_the_configured_metadata_cache(self):
         if not getattr(type(self.backend.dataset), "supports_catalogue_cache", False):
