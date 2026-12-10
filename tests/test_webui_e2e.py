@@ -11054,6 +11054,13 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                             sessionStorage.agentsHistoryRequested = 'true';
                             return Response.json({runs: [run], unread_failure});
                         }
+                        if (path === '/api/agents/runs/acknowledge-all' && options.method === 'POST') {
+                            if (!sessionStorage.agentsBulkAllowed) {
+                                return Response.json({detail: 'Could not mark failures as read'}, {status: 503});
+                            }
+                            sessionStorage.agentsAcknowledgement = 'bulk';
+                            return Response.json({acknowledged: 2, unread_failure: null});
+                        }
                         if (path === '/api/agents/runs/' + run.id) {
                             if (!sessionStorage.agentsOpenAllowed) {
                                 return Response.json({detail: 'Details unavailable'}, {status: 503});
@@ -11136,6 +11143,29 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 )
                 self.assertFalse(driver.find_element(*warning).is_displayed())
                 self.assertFalse(driver.find_element(*tab_badge).is_displayed())
+
+                driver.execute_script("delete sessionStorage.agentsAcknowledgement")
+                click("Refresh")
+                click("Mark all read")
+                wait.until(
+                    EC.text_to_be_present_in_element(
+                        (By.CSS_SELECTOR, "#agents-tab-content .alert-danger"), "Could not mark failures as read"
+                    )
+                )
+                self.assertTrue(driver.find_element(*warning).is_displayed())
+                driver.execute_script("sessionStorage.agentsBulkAllowed = 'true'")
+                click("Mark all read")
+                wait.until(
+                    EC.text_to_be_present_in_element(
+                        (By.CSS_SELECTOR, "#agents-tab-content .alert-success"), "Marked 2 failures as read."
+                    )
+                )
+                wait.until(EC.invisibility_of_element_located(warning))
+                self.assertFalse(driver.find_element(*badge).is_displayed())
+                self.assertFalse(driver.find_element(*tab_badge).is_displayed())
+                self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
+                click("Refresh")
+                self.assertEqual(driver.execute_script("return sessionStorage.agentsAcknowledgement"), "bulk")
             finally:
                 driver.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", script)
 
