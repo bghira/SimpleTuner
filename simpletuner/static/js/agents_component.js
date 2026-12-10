@@ -1,6 +1,7 @@
 const agentSections = ['interact', 'runs', 'configuration', 'templates'];
 let agentNavigationWrite = Promise.resolve();
 const agentLogBatchSize = 200;
+const agentRunPageSize = 10;
 
 document.addEventListener('alpine:init', () => {
     let scope = null;
@@ -226,9 +227,8 @@ window.agentsComponent = function() {
         runs: [],
         hasCompletedRuns: false,
         viewingArchive: false,
-        archivePage: 0,
+        historyPage: 0,
         hasMoreRuns: false,
-        get historyQuery() { return this.viewingArchive ? `?archived=true&page=${this.archivePage}` : ''; },
         get unreadFailure() { return this.$store.agentRunStatus.unreadFailure; },
         editor: null,
         deletingTemplate: null,
@@ -471,12 +471,11 @@ window.agentsComponent = function() {
 
         async loadAgents() {
             await this.work('Loading agent settings…', async () => {
-                const [config, templates, runs] = await Promise.all([
-                    this.request('/config'), this.request('/templates'), this.request('/runs' + this.historyQuery),
+                const [config, templates] = await Promise.all([
+                    this.request('/config'), this.request('/templates'), this.fetchRunPage(),
                 ]);
                 this.applyConfig(config);
                 this.templates = templates.templates;
-                this.applyRuns(runs);
                 await agentNavigationWrite;
                 const response = await fetch('/api/webui/ui-state/agents');
                 if (!response.ok) throw new Error('Could not load your Agents tab preference.');
@@ -540,14 +539,23 @@ window.agentsComponent = function() {
         async submitRun() {
             await this.work('Submitting agent run…', async () => {
                 const run = await this.request('/runs', 'POST', this.runForm);
-                this.viewingArchive = false;
+                await this.fetchRunPage(false, 0);
                 this.showRun(run);
-                this.applyRuns(await this.request('/runs' + this.historyQuery));
                 this.notice = 'Agent run submitted.';
             });
         },
 
-        applyRuns(data) {
+        async fetchRunPage(archived = this.viewingArchive, page = this.historyPage) {
+            const query = new URLSearchParams({ page_size: agentRunPageSize, page });
+            if (archived) query.set('archived', 'true');
+            const data = await this.request('/runs?' + query);
+            if (page > 0 && !data.runs.length) return this.fetchRunPage(archived, 0);
+            this.applyRuns(data, archived, page);
+        },
+
+        applyRuns(data, archived, page) {
+            this.viewingArchive = archived;
+            this.historyPage = page;
             this.runs = data.runs;
             this.hasCompletedRuns = data.has_completed;
             this.hasMoreRuns = data.has_more;
@@ -558,14 +566,14 @@ window.agentsComponent = function() {
             await this.work('Loading run details…', async () => {
                 const path = `/runs/${encodeURIComponent(id)}`;
                 const run = await this.request(path);
-                this.viewingArchive = run.history_state === 'archived';
+                const archived = run.history_state === 'archived';
                 this.showRun(run);
                 await this.$nextTick();
                 if (this.agentSection !== 'runs' || !this.$refs.runDetails?.getClientRects().length) return;
                 if (run.failure_version && !run.acknowledged_at) {
                     await this.request(path + '/acknowledge', 'POST', { version: run.failure_version });
                 }
-                this.applyRuns(await this.request('/runs' + this.historyQuery));
+                await this.fetchRunPage(archived, archived === this.viewingArchive ? this.historyPage : 0);
             });
         },
 
@@ -629,20 +637,18 @@ window.agentsComponent = function() {
 
         async loadRunHistory(archived, page = 0) {
             await this.work('Loading run history…', async () => {
-                const data = await this.request(archived ? `/runs?archived=true&page=${page}` : '/runs');
-                this.viewingArchive = archived;
-                this.archivePage = page;
+                await this.fetchRunPage(archived, page);
                 this.selectedRun = null;
                 this.runLog = newAgentLog();
-                this.applyRuns(data);
             });
         },
 
         async archiveCompletedRuns(runId) {
             await this.work('Archiving completed runs…', async () => {
-                const query = runId ? `?run_id=${encodeURIComponent(runId)}` : '';
-                const data = await this.request('/runs/archive-completed' + query, 'POST');
-                this.applyRuns(data);
+                const query = new URLSearchParams({ page_size: agentRunPageSize });
+                if (runId) query.set('run_id', runId);
+                const data = await this.request('/runs/archive-completed?' + query, 'POST');
+                this.applyRuns(data, false, 0);
                 await this.refreshSelectedRun();
                 this.notice = data.archived === 1 ? 'Archived 1 completed run.' : `Archived ${data.archived} completed runs.`;
             });
@@ -652,9 +658,10 @@ window.agentsComponent = function() {
             const scope = this.viewingArchive ? 'archived runs' : 'completed runs in run history';
             if (!window.confirm(`Clear all ${scope} and permanently delete their session logs and saved output?`)) return;
             await this.work('Clearing completed runs…', async () => {
-                const data = await this.request(this.viewingArchive ? '/runs/clear-completed?archived=true' : '/runs/clear-completed', 'POST');
-                this.archivePage = 0;
-                this.applyRuns(data);
+                const query = new URLSearchParams({ page_size: agentRunPageSize });
+                if (this.viewingArchive) query.set('archived', 'true');
+                const data = await this.request('/runs/clear-completed?' + query, 'POST');
+                this.applyRuns(data, this.viewingArchive, 0);
                 await this.refreshSelectedRun();
                 this.notice = data.cleared === 1 ? 'Cleared 1 completed run.' : `Cleared ${data.cleared} completed runs.`;
             });
@@ -673,7 +680,7 @@ window.agentsComponent = function() {
 
         async refreshRuns() {
             await this.work('Refreshing agent runs…', async () => {
-                this.applyRuns(await this.request('/runs' + this.historyQuery));
+                await this.fetchRunPage();
                 await this.refreshSelectedRun();
             });
         },

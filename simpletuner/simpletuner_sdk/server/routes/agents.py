@@ -264,13 +264,16 @@ def training_jobs(environment: str, auth=Depends(agent_admin), store: AgentStore
     return {"jobs": store.training_jobs(environment, owner)}
 
 
+RunPageSize = Annotated[int, Query(ge=1, le=100)]
+
+
 @router.get("/runs")
 def runs(
     store: AgentStore = Depends(store_for_request),
     archived: bool = False,
     page: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+    page_size: RunPageSize = 100,
 ):
-    page_size = 100
     history = store.runs(archived=archived, limit=page_size + 1, offset=page * page_size)
     return {
         "runs": history[:page_size],
@@ -281,15 +284,19 @@ def runs(
 
 
 @router.post("/runs/archive-completed")
-def archive_completed_runs(store: AgentStore = Depends(store_for_request), run_id: str | None = None):
+def archive_completed_runs(
+    store: AgentStore = Depends(store_for_request), run_id: str | None = None, page_size: RunPageSize = 100
+):
     archived = store.archive_completed_runs(run_id)
-    return {"archived": archived, **runs(store)}
+    return {"archived": archived, **runs(store, page_size=page_size)}
 
 
 @router.post("/runs/clear-completed")
-def clear_completed_runs(store: AgentStore = Depends(store_for_request), archived: bool = False):
+def clear_completed_runs(
+    store: AgentStore = Depends(store_for_request), archived: bool = False, page_size: RunPageSize = 100
+):
     cleared = store.clear_completed_runs(archived=archived)
-    return {"cleared": cleared, **runs(store, archived)}
+    return {"cleared": cleared, **runs(store, archived, page_size=page_size)}
 
 
 @router.get("/runs/unread-failure")
