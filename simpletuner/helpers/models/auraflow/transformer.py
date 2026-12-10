@@ -374,6 +374,8 @@ class AuraFlowTransformer2DModel(PatchableModule, ModelMixin, ConfigMixin, PeftA
         pos_embed_max_size (`int`, defaults to 4096): Maximum positions to embed from the image latents.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _no_split_modules = [
         "AuraFlowJointTransformerBlock",
         "AuraFlowSingleTransformerBlock",

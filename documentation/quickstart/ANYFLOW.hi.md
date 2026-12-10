@@ -106,7 +106,24 @@ conversion matching Wan base transformer और AnyFlow transformer load कर�
 - AnyFlow validation registered FlowMap-capable pipelines के लिए distiller scheduler hook से wired है। custom या external validation paths को model component में `r_timestep` या `timestep_r` pass करना होगा।
 - on-policy stage अभी standard PEFT LoRA मांगता है, ताकि उसका discriminator frozen base transformer share कर सके।
 
-## AnyFlow 2 · केवल कैप्शन से ट्रैजेक्टरी डिस्टिलेशन
+## AnyFlow 2 · ट्रैजेक्टरी डिस्टिलेशन
+
+अपने मॉडल और वेरिएंट के लिए काम करने वाली छवि, वीडियो या ऑडियो कॉन्फ़िगरेशन से शुरू करें। `distillation_method=anyflow2` सेट करें और v1 के `stage` तथा `deltatime_type` विकल्प हटाएँ। संदर्भ छवियों, एडिट मास्क, कीफ़्रेम और वाणी या संगीत की कंडीशनिंग के साथ मूल डेटालोडर बनाए रखें। इन मॉडलों के लिए `data_free_latent_shape` छोड़ दें।
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "validation_guidance": 1.0,
+  "validation_num_inference_steps": 4,
+  "distillation_config": {
+    "anyflow2": {"rollout_step_choices": [4], "guidance_scale": 1.0}
+  }
+}
+```
+
+SimpleTuner वैलिडेशन इंटरवल हेड को अपने आप सक्रिय करता है। प्रशिक्षित हेड और शेड्यूलर वाले नेटिव पाइपलाइन को सीधे चलाते समय उसकी कॉल को `with pipe.scheduler.prediction_context():` के अंदर रखें।
+
+### Wan T2V / Anima
 
 Wan की संदर्भ सेटिंग में वैश्विक बैच 16, शिक्षक गाइडेंस 5 और इन्फ़रेंस के चार चरणों पर गाइडेंस 1 है। जारी किए गए EMA चेकपॉइंट को बदलें और परिणामी फ़ाइल को मूल 14B मॉडल के साथ `init_lora` में दें। Anima अपने मूल वज़न से शुरू करता है।
 

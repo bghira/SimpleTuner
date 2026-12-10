@@ -106,7 +106,24 @@ LyCORIS/LoCon 可使用 `scripts/extract_lycoris_adapter.py`，参数相同并�
 - AnyFlow validation 已通过 distiller scheduler hook 为已注册的 FlowMap-capable pipeline 接入。自定义或 external validation path 仍需把 `r_timestep` 或 `timestep_r` 传入 model component。
 - on-policy 阶段目前需要标准 PEFT LoRA，这样它的 discriminator 才能共享冻结的 base transformer。
 
-## AnyFlow 2 · 仅使用文本描述的轨迹蒸馏
+## AnyFlow 2 · 轨迹蒸馏
+
+从适用于当前模型和变体的图像、视频或音频训练配置开始。设置 `distillation_method=anyflow2`，移除 v1 的 `stage` 和 `deltatime_type`。保留原生数据加载器以及参考图像、编辑掩码、关键帧、语音或音乐条件。这些模型无需设置 `data_free_latent_shape`。
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "validation_guidance": 1.0,
+  "validation_num_inference_steps": 4,
+  "distillation_config": {
+    "anyflow2": {"rollout_step_choices": [4], "guidance_scale": 1.0}
+  }
+}
+```
+
+SimpleTuner 验证会自动启用区间预测头。直接调用已安装训练好的预测头和调度器的原生管道时，请在 `with pipe.scheduler.prediction_context():` 中执行管道调用。
+
+### Wan T2V / Anima
 
 Wan 参考配置使用全局批大小 16、教师引导系数 5；推理使用 4 步，引导系数为 1。先转换发布的 EMA 检查点，再通过 `init_lora` 加载到原始 14B 基座。Anima 从自身的原始权重开始训练。
 

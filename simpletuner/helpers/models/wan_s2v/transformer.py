@@ -929,6 +929,8 @@ class WanS2VTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin, FromOr
     Wav2Vec2 features and optional pose conditioning.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _no_split_modules = ["WanS2VTransformerBlock"]
     _keep_in_fp32_modules = ["time_embedder", "scale_shift_table", "norm1", "norm2", "norm3", "causal_audio_encoder"]

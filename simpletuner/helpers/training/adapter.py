@@ -152,7 +152,7 @@ def load_lora_weights(dictionary, filename, loraKey="default", use_dora=False, s
         lora_layers = {
             (prefix + "." + strip_compile_wrapper(x)): y
             for (x, y) in model.named_modules()
-            if isinstance(y, peft.tuners.lora.layer.Linear)
+            if isinstance(y, peft.tuners.lora.layer.LoraLayer) and loraKey in y.lora_A and loraKey in y.lora_B
         }
         model_state = {strip_compile_wrapper(key): value for key, value in model.state_dict().items()}
         sidecar_prefix = f"{prefix}."

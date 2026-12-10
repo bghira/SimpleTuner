@@ -47,6 +47,7 @@ from diffusers.utils.torch_utils import randn_tensor
 from huggingface_hub.utils import validate_hf_hub_args
 from transformers import T5EncoderModel, T5Tokenizer
 
+from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
 from simpletuner.helpers.models.pixart.controlnet import (
     PixArtSigmaControlNetAdapterModel,
     PixArtSigmaControlNetTransformerModel,
@@ -2754,7 +2755,7 @@ class PixArtSigmaControlNetPipeline(DiffusionPipeline, PixArtSigmaControlNetLora
                     noise_pred = noise_pred.chunk(2, dim=1)[0]
 
                 # compute previous image: x_t -> x_t-1
-                if num_inference_steps == 1:
+                if num_inference_steps == 1 and not isinstance(self.scheduler, NativeAnyFlow2EulerScheduler):
                     # For DMD one step sampling
                     latents = self.scheduler.step(noise_pred, t, latents, **extra_step_kwargs).pred_original_sample
                 else:

@@ -16,6 +16,10 @@ MINIMAX_H3_IMAGE_SIGMAS = (
 )
 
 
+def pdd_head_for_sigma(sigma):
+    return min(5, min(range(7), key=lambda index: abs(MINIMAX_H3_IMAGE_SIGMAS[index] - sigma)))
+
+
 class MiniMaxH3ImageScheduler(MiniMaxH3Scheduler):
     def set_timesteps(self, num_inference_steps=None, device=None, sigmas=None):
         steps = 6 if num_inference_steps is None else num_inference_steps
@@ -31,8 +35,5 @@ class MiniMaxH3ImageScheduler(MiniMaxH3Scheduler):
             positions = torch.linspace(0, 6, steps + 1, dtype=torch.float64)
             lower = positions.floor().long().clamp(max=5)
             sigmas = torch.lerp(grid[lower], grid[lower + 1], positions - lower).float()
-        self.pdd_step_indices = [
-            min(5, min(range(7), key=lambda index: abs(MINIMAX_H3_IMAGE_SIGMAS[index] - sigma)))
-            for sigma in sigmas[:-1].tolist()
-        ]
+        self.pdd_step_indices = [pdd_head_for_sigma(sigma) for sigma in sigmas[:-1].tolist()]
         return super().set_timesteps(device=device, sigmas=sigmas)

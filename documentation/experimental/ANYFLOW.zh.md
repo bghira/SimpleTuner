@@ -127,9 +127,15 @@ backward 达到 bit-stable。
 Forward 训练会添加 `anyflow_forward_loss`、timestep 和 interval 值，以及全局分支比例。On-policy 训练还会添加
 `anyflow_dmd_loss`、`anyflow_dmd_gradient_norm`、`anyflow_dmd_sigma` 和 `anyflow_rollout_steps`。
 
-## AnyFlow 2 · 仅使用文本描述的轨迹蒸馏
+## AnyFlow 2 · 轨迹蒸馏
 
-AnyFlow 2 使用文本描述和生成的噪声训练标准 PEFT LoRA。对双向 Wan 2.1 文生视频或实验性 Anima 图像训练，请选择 `anyflow2`。输出头可计算多个区间的速度。生成器学习教师的切线速度，并在预热结束后加入分布匹配。
+AnyFlow 2 可在支持 AnyFlow v1 时间区间的流匹配模型上训练标准 PEFT LoRA。双向 Wan 文生视频模型和 Anima 还支持仅含文本描述的数据集。
+
+从适用于当前模型和变体的图像、视频或音频训练配置开始。设置 `distillation_method=anyflow2`，移除 v1 的 `stage` 和 `deltatime_type`。保留原生数据加载器以及参考图像、编辑掩码、关键帧、语音或音乐条件。这些模型无需设置 `data_free_latent_shape`。
+
+原生训练从每个批次读取潜变量形状和条件。两个优化器共享条件，独立采样轨迹。训练时每次区间查询执行一次前向计算。引导系数为 1 时，验证的每个欧拉步执行一次前向计算。每批使用一种目标模态。
+
+### Wan T2V / Anima
 
 每个采样批次分别为生成器和估计生成分布的适配器提供提示词。按每个优化器设置批大小，并为文本描述数据集绑定文本嵌入缓存。恢复检查点时需保留数据集、并行拓扑、梯度累积和轨迹步数设置。
 

@@ -1954,7 +1954,7 @@ class ACEStep(AudioModelFoundation):
         return prepared_batch
 
     def _model_predict_single(self, prepared_batch: dict) -> Dict[str, object]:
-        transformer = self.get_trained_component()
+        transformer = self.get_trained_component(unwrap_model=False)
         if transformer is None:
             raise ValueError("ACE-Step transformer has not been loaded before model_predict was invoked.")
 

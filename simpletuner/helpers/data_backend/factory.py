@@ -1503,17 +1503,7 @@ class FactoryRegistry:
         evaluation: Optional[RequirementEvaluation],
     ) -> bool:
         """Return True when generator-style distillers explicitly relax image/video requirements."""
-        if evaluation is None:
-            return False
-
-        profile = evaluation.profile
-        if not profile.is_data_generator:
-            return False
-
-        return not any(
-            profile.requires_dataset_type(dataset_type)
-            for dataset_type in (DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO)
-        )
+        return evaluation is not None and evaluation.profile.allows_training_without_primary_dataset
 
     def _caption_batches_supported(self) -> bool:
         """

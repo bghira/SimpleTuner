@@ -2186,7 +2186,7 @@ python -m simpletuner.train --help
 
 ### `--distillation_method=anyflow2`
 
-AnyFlow 2 はキャプションと生成したノイズから標準 PEFT LoRA を学習します。双方向 Wan 2.1 の動画生成、または実験的な Anima の画像学習には `anyflow2` を指定します。出力ヘッドで複数の区間の速度を求め、教師の接線速度を学習し、ウォームアップ後に分布マッチングを加えます。 [AnyFlow 2](experimental/ANYFLOW.ja.md).
+AnyFlow 2 は AnyFlow v1 の時間区間に対応するフローマッチングモデルで標準の PEFT LoRA を学習します。双方向 Wan の動画生成モデルと Anima はキャプションのみのデータセットにも対応します。 [AnyFlow 2](experimental/ANYFLOW.ja.md).
 
 ### `--distillation_method=assistant_lora`
 

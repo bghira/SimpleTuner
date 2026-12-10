@@ -32,7 +32,7 @@ from diffusers.video_processor import VideoProcessor
 from PIL import Image
 from transformers import AutoTokenizer, CLIPImageProcessor, CLIPVisionModel, UMT5EncoderModel
 
-from simpletuner.helpers.distillation.anyflow2.scheduler import AnyFlow2EulerScheduler
+from simpletuner.helpers.distillation.anyflow2.scheduler import AnyFlow2EulerScheduler, NativeAnyFlow2EulerScheduler
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -652,7 +652,9 @@ class WanPipeline(DiffusionPipeline, WanLoraLoaderMixin):
                 timestep = t.expand(latents.shape[0])
                 self._current_timestep = t
                 interval_kwargs = {}
-                if isinstance(self.scheduler, AnyFlow2EulerScheduler):
+                if isinstance(self.scheduler, AnyFlow2EulerScheduler) and not isinstance(
+                    self.scheduler, NativeAnyFlow2EulerScheduler
+                ):
                     interval_kwargs["anyflow2_intervals"] = self.scheduler.model_interval(i, latents.shape[0])
 
                 if self.do_classifier_free_guidance:

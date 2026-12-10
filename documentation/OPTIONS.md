@@ -2209,7 +2209,7 @@ python -m simpletuner.train --help
 
 ### `--distillation_method=anyflow2`
 
-AnyFlow 2 trains a standard PEFT LoRA from captions and generated noise. Select `anyflow2` for bidirectional Wan 2.1 text-to-video or experimental Anima image training. The student reads several velocities from a continuous-horizon output head. The generator learns teacher tangents and adds distribution matching after warmup. [AnyFlow 2](experimental/ANYFLOW.md).
+AnyFlow 2 trains a standard PEFT LoRA on flow-matching models with AnyFlow v1 interval support. Bidirectional Wan text-to-video and Anima also accept caption-only datasets. [AnyFlow 2](experimental/ANYFLOW.md).
 
 ### `--distillation_method=assistant_lora`
 

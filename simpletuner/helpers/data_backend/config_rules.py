@@ -210,14 +210,7 @@ def _resolve_distiller_profile(config: dict) -> DistillerRequirementProfile:
 
 
 def _relaxes_training_requirement(profile: DistillerRequirementProfile) -> bool:
-    if not profile:
-        return False
-    if not profile.is_data_generator:
-        return False
-    return not any(
-        profile.requires_dataset_type(dataset_type)
-        for dataset_type in (DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO)
-    )
+    return bool(profile and profile.allows_training_without_primary_dataset)
 
 
 # Register dataloader rules when module is imported

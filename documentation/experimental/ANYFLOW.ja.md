@@ -129,9 +129,15 @@ Torch RNG を消費しても AnyFlow sample は安定します。CUDA attention 
 Forward training は `anyflow_forward_loss`、timestep と interval の値、global branch fraction を追加します。On-policy training
 ではさらに `anyflow_dmd_loss`、`anyflow_dmd_gradient_norm`、`anyflow_dmd_sigma`、`anyflow_rollout_steps` が追加されます。
 
-## AnyFlow 2 · キャプションを使った軌道蒸留
+## AnyFlow 2 · 軌道蒸留
 
-AnyFlow 2 はキャプションと生成したノイズから標準 PEFT LoRA を学習します。双方向 Wan 2.1 の動画生成、または実験的な Anima の画像学習には `anyflow2` を指定します。出力ヘッドで複数の区間の速度を求め、教師の接線速度を学習し、ウォームアップ後に分布マッチングを加えます。
+AnyFlow 2 は AnyFlow v1 の時間区間に対応するフローマッチングモデルで標準の PEFT LoRA を学習します。双方向 Wan の動画生成モデルと Anima はキャプションのみのデータセットにも対応します。
+
+対象のモデルとバリアントで動作する画像・動画・音声用の設定から始めます。`distillation_method=anyflow2` を指定し、v1 の `stage` と `deltatime_type` を削除します。参照画像、編集マスク、キーフレーム、音声や音楽の条件を含む既存のデータローダーを使用します。これらのモデルでは `data_free_latent_shape` を省略します。
+
+潜在表現の形状と条件はバッチから取得します。2 つのオプティマイザーは条件を共有し、軌道を独立にサンプリングします。学習では区間ごとに順伝播を実行します。ガイダンス 1 の検証ではオイラー法の各ステップで順伝播を 1 回実行します。バッチごとに生成対象のモダリティを 1 種類にしてください。
+
+### Wan T2V / Anima
 
 各バッチには生成器と生成分布を推定するアダプター用の別々のプロンプトが含まれます。バッチサイズはオプティマイザーごとに指定し、キャプションデータセットにテキスト埋め込みキャッシュを割り当てます。再開時はデータ、並列構成、勾配累積、ロールアウト設定を維持してください。
 

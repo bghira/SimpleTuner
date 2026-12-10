@@ -14,9 +14,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""AnyFlow 2 continuous-horizon readout shared by Wan and Anima."""
+"""AnyFlow 2 continuous-horizon readout for flow-matching models."""
 
 import math
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import torch
 from torch import nn
@@ -35,12 +38,19 @@ WAN_BLOCK_TARGETS = (
 )
 
 
+def uses_wan_t2v_readout(config):
+    return getattr(config, "model_family", None) == "wan" and getattr(config, "model_flavour", "t2v-480p-1.3b-2.1") in {
+        "t2v-480p-1.3b-2.1",
+        "t2v-480p-14b-2.1",
+    }
+
+
 def uses_wan_reference_precision(config):
     # The released model keeps its time embedding, modulation, norms, and rotary tables in FP32.
-    return getattr(config, "model_family", None) == "wan" and getattr(config, "distillation_method", None) == "anyflow2"
+    return uses_wan_t2v_readout(config) and getattr(config, "distillation_method", None) == "anyflow2"
 
 
-class AnyFlow2CurvatureHead(nn.Module):
+class _HorizonBasis(nn.Module):
     def __init__(self, projection: nn.Linear, num_horizon_basis: int, shift: float):
         super().__init__()
         if not isinstance(projection, nn.Linear):
@@ -58,9 +68,9 @@ class AnyFlow2CurvatureHead(nn.Module):
             dtype=projection.weight.dtype,
         )
         with torch.no_grad():
-            self.basis_proj.weight.copy_(projection.weight.repeat(num_horizon_basis, 1))
+            self.basis_proj.weight.unflatten(0, (num_horizon_basis, -1)).copy_(projection.weight)
             if projection.bias is not None:
-                self.basis_proj.bias.copy_(projection.bias.repeat(num_horizon_basis))
+                self.basis_proj.bias.view(num_horizon_basis, -1).copy_(projection.bias)
         self.basis_proj.requires_grad_(False)
 
     def _horizon_weights(self, value: torch.Tensor):
@@ -122,6 +132,8 @@ class AnyFlow2CurvatureHead(nn.Module):
         avg_coeffs = (rising + falling) / safe_delta[..., None]
         return torch.where((interval < 1e-6)[..., None], point_coeffs.double(), avg_coeffs).float().to(device)
 
+
+class AnyFlow2CurvatureHead(_HorizonBasis):
     def forward(self, hidden_states, intervals=None):
         """Read [batch, frame, query, (start, end)] shifted sigmas."""
         if intervals is None:
@@ -146,25 +158,145 @@ def install_anyflow2_head(model, num_horizon_basis, shift):
     model.proj_out = AnyFlow2CurvatureHead(model.proj_out, num_horizon_basis, shift)
 
 
-def normalize_adapter_weights(weights, metadata):
+# A native prediction may pack rows from several modalities, unpatchify them, or
+# select a per-step output head. Apply the interval before those family-owned operations.
+_NATIVE_INTERVAL = ContextVar("anyflow2_native_interval", default=None)
+
+
+@contextmanager
+def native_interval(interval):
+    token = _NATIVE_INTERVAL.set(interval)
+    try:
+        yield
+    finally:
+        _NATIVE_INTERVAL.reset(token)
+
+
+class NativeIntervalProjection(_HorizonBasis):
+    """Project one shared interval across all rows, including packed and spatial layouts."""
+
+    def __init__(self, projection, count, shift):
+        conv = isinstance(projection, nn.Conv2d)
+        if conv:
+            if projection.groups != 1 or projection.padding_mode != "zeros":
+                raise ValueError("AnyFlow 2 requires an ungrouped, zero-padded convolutional readout.")
+            dense = nn.Linear(
+                projection.weight[0].numel(),
+                projection.out_channels,
+                bias=projection.bias is not None,
+                device=projection.weight.device,
+                dtype=projection.weight.dtype,
+            )
+            with torch.no_grad():
+                dense.weight.copy_(projection.weight.flatten(1))
+                if projection.bias is not None:
+                    dense.bias.copy_(projection.bias)
+        else:
+            dense = projection
+        super().__init__(dense, count, shift)
+        self.native_proj = projection.requires_grad_(False)
+
+    @property
+    def weight(self):
+        return self.native_proj.weight
+
+    @property
+    def out_features(self):
+        return self.native_proj.out_channels if isinstance(self.native_proj, nn.Conv2d) else self.native_proj.out_features
+
+    @property
+    def bias(self):
+        return self.native_proj.bias
+
+    def forward(self, inputs):
+        interval = _NATIVE_INTERVAL.get()
+        if interval is None:
+            return self.native_proj(inputs)
+        if callable(interval):
+            interval = interval()
+        weights = self.interval_coefficients(*interval.unbind(-1))
+        if isinstance(self.native_proj, nn.Conv2d):
+            conv = self.native_proj
+            patches = torch.nn.functional.unfold(inputs, conv.kernel_size, conv.dilation, conv.padding, conv.stride)
+            values = self.basis_proj(patches.transpose(1, 2))
+            out = values.unflatten(-1, (self.num_horizon_basis, -1)).transpose(-2, -1) @ weights.to(values)
+            height = (
+                inputs.size(2) + 2 * conv.padding[0] - conv.dilation[0] * (conv.kernel_size[0] - 1) - 1
+            ) // conv.stride[0] + 1
+            return out.transpose(1, 2).unflatten(-1, (height, -1))
+        values = self.basis_proj(inputs)
+        return values.unflatten(-1, (self.num_horizon_basis, -1)).transpose(-2, -1) @ weights.to(values)
+
+
+def install_native_projections(component, count, shift):
+    paths = component.ANYFLOW2_OUTPUT_PROJECTIONS
+    # Each wildcard denotes one patch-size or PDD head, excluding its internal PEFT modules.
+    pattern = re.compile("|".join(re.escape(path).replace(r"\*", "[^.]+") for path in paths))
+    names = [name for name, _ in component.named_modules() if pattern.fullmatch(name)]
+    if not names:
+        raise ValueError(f"{type(component).__name__} has no matching AnyFlow 2 output projection in {paths}.")
+    for name in names:
+        projection = component.get_submodule(name)
+        if isinstance(projection, NativeIntervalProjection):
+            if (projection.num_horizon_basis, projection.shift) != (count, shift):
+                raise ValueError("AnyFlow 2 projection already installed with different basis settings.")
+        else:
+            component.set_submodule(name, NativeIntervalProjection(projection, count, shift))
+
+
+def native_adapter_targets(component, targets):
+    heads = {n for n, m in component.named_modules() if isinstance(m, NativeIntervalProjection)}
+    if not heads:
+        return targets
+    if (
+        isinstance(targets, (tuple, list, set))
+        and "all-linear" not in targets
+        and not any(head == target or head.endswith("." + target) for head in heads for target in targets)
+    ):
+        return sorted(set(targets) | {head + ".basis_proj" for head in heads})
+
+    def matches(name, module):
+        if targets == "all-linear" or (isinstance(targets, (list, tuple, set)) and "all-linear" in targets):
+            return isinstance(module, nn.Linear)
+        if isinstance(targets, str):
+            return re.fullmatch(targets, name)
+        return any(name == t or name.endswith("." + t) for t in targets)
+
+    names = [
+        name
+        for name, module in component.named_modules()
+        if matches(name, module) and name not in heads and not any(name.startswith(head + ".") for head in heads)
+    ]
+    return names + [name + ".basis_proj" for name in sorted(heads)]
+
+
+def normalize_adapter_weights(weights, metadata, prefix="transformer", component=None):
     """Restore the PEFT tensor names and per-layer scales used by the portable adapter."""
     from peft.utils.other import get_pattern_key
 
     from simpletuner.helpers.training.lora_format import collect_lora_alphas, collect_lora_ranks
 
+    unet_names = {}
+    if any(key.startswith("lora_unet_") for key in weights):
+        unet_names = {"lora_unet_" + name.replace(".", "_"): name for name, _ in component.named_modules()}
+
     normalized = {}
     for key, tensor in weights.items():
+        if key.startswith("lora_unet_"):
+            encoded, suffix = key.split(".", 1)
+            suffix = {"lora_down.weight": "lora_A.weight", "lora_up.weight": "lora_B.weight"}.get(suffix, suffix)
+            key = f"{prefix}.{unet_names[encoded]}.{suffix}"
         if key.startswith("diffusion_model."):
-            key = "transformer." + key.removeprefix("diffusion_model.")
+            key = prefix + "." + key.removeprefix("diffusion_model.")
         key = key.replace(".lora.down.weight", ".lora_A.weight").replace(".lora.up.weight", ".lora_B.weight")
         normalized[key] = tensor
 
     metadata = metadata or {}
-    alpha = metadata.get("transformer.lora_alpha")
-    pattern = metadata.get("transformer.alpha_pattern") or {}
-    explicit = collect_lora_alphas(normalized, prefix_to_strip="transformer.")
-    for name in collect_lora_ranks(normalized, prefix_to_strip="transformer."):
+    alpha = metadata.get(f"{prefix}.lora_alpha")
+    pattern = metadata.get(f"{prefix}.alpha_pattern") or {}
+    explicit = collect_lora_alphas(normalized, prefix_to_strip=prefix + ".")
+    for name in collect_lora_ranks(normalized, prefix_to_strip=prefix + "."):
         value = pattern.get(get_pattern_key(pattern.keys(), name), alpha)
         if value is not None and name not in explicit:
-            normalized[f"transformer.{name}.alpha"] = torch.tensor(float(value))
+            normalized[f"{prefix}.{name}.alpha"] = torch.tensor(float(value))
     return normalized

@@ -1,4 +1,4 @@
-"""Caption-only distributional trajectory regression for bidirectional flow models."""
+"""Distributional trajectory regression for flow-matching models."""
 
 import copy
 import json
@@ -6,6 +6,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
+import numpy as np
 import torch
 from accelerate.utils import DistributedType
 from diffusers.utils.torch_utils import is_compiled_module
@@ -13,13 +14,22 @@ from safetensors import safe_open
 from torch.distributed.tensor import DTensor, distribute_tensor
 from torch.nn import functional as F
 from torch.nn.parallel import DistributedDataParallel
+from torch.utils._pytree import tree_map
 
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
+from simpletuner.helpers.distillation.anyflow.distiller import AnyFlowDistiller
 from simpletuner.helpers.distillation.common import DistillationBase
 from simpletuner.helpers.distillation.registry import DistillationRegistry
+from simpletuner.helpers.models.anyflow2 import (
+    NativeIntervalProjection,
+    install_native_projections,
+    native_interval,
+    uses_wan_t2v_readout,
+)
+from simpletuner.helpers.training.grounding.types import GroundingBatch
 from simpletuner.helpers.training.state_tracker import StateTracker
 
-from .scheduler import AnyFlow2EulerScheduler, raw_schedule, shift_time
+from .scheduler import AnyFlow2EulerScheduler, NativeAnyFlow2EulerScheduler, raw_schedule, shift_time
 
 
 def _positive_integer(value):
@@ -30,7 +40,7 @@ def basis_settings(options, family):
     count = options.get("num_horizon_basis", 128)
     if not _positive_integer(count):
         raise ValueError("num_horizon_basis must be a positive integer.")
-    return count, float(options.get("shift", 3.0 if family == "anima" else 10.0))
+    return count, float(options.get("shift", {"wan": 10.0, "anima": 3.0, "minimaxh3": 12.0}.get(family, 1.0)))
 
 
 def expand_time(value, latent):
@@ -43,10 +53,10 @@ def query_intervals(*pairs):
 
 class RolloutState(NamedTuple):
     latents: torch.Tensor
-    conditioning: dict[str, torch.Tensor]
+    conditioning: dict
     raw_start: torch.Tensor
     raw_end: torch.Tensor
-    key: tuple[str, int, str | None, int]
+    key: tuple[str, int, str | None, int | tuple[int, ...]]
     index: int
 
 
@@ -54,12 +64,14 @@ class AnyFlow2Distiller(DistillationBase):
     fake_adapter = "anyflow2_fake"
 
     @classmethod
+    def training_batch_requirements(cls, config):
+        return {"unconditional_text_embeddings"} if config.get("guidance_scale", 1.0) > 1 else set()
+
+    @classmethod
     def prepare_model_for_adapter(cls, model, config):
         family = model.config.model_family
-        if family not in ("wan", "anima") or model.config.model_type != "lora" or model.config.lora_type != "standard":
-            raise ValueError("AnyFlow 2 supports bidirectional Wan T2V and Anima with standard PEFT LoRA.")
-        if family == "wan" and (model._is_i2v_like_flavour() or model._wan_stage_info() is not None):
-            raise ValueError("AnyFlow 2 Wan requires a single-stage T2V transformer.")
+        if model.config.model_type != "lora" or model.config.lora_type != "standard":
+            raise ValueError("AnyFlow 2 requires standard PEFT LoRA.")
         if getattr(model.accelerator, "distributed_type", None) == DistributedType.DEEPSPEED:
             raise ValueError("AnyFlow 2 uses two independent optimizers and does not support a DeepSpeed optimizer engine.")
         if (getattr(model.config, "context_parallel_size", None) or 1) > 1:
@@ -72,6 +84,8 @@ class AnyFlow2Distiller(DistillationBase):
         if init_lora and Path(init_lora).is_file():
             with safe_open(init_lora, framework="pt", device="cpu") as handle:
                 saved = json.loads((handle.metadata() or {}).get("anyflow2", "null"))
+            if saved and saved.get("flavour") and saved["flavour"] != getattr(model.config, "model_flavour", None):
+                raise ValueError("init_lora requires the model flavour recorded in the AnyFlow 2 adapter.")
             if saved is None or saved.get("version") != 1 or saved.get("family") != family:
                 raise ValueError("init_lora requires an AnyFlow 2 adapter for the configured family.")
             config = dict(config)
@@ -82,41 +96,65 @@ class AnyFlow2Distiller(DistillationBase):
             configured = getattr(model.config, "distillation_config", None) or {}
             model.config.distillation_config = {**(configured if "anyflow2" in configured else {}), "anyflow2": config}
         component = model.get_trained_component()
-        component.enable_anyflow2_head(*basis_settings(config, family))
+        settings = basis_settings(config, family)
+        if family == "anima" or uses_wan_t2v_readout(model.config):
+            component.enable_anyflow2_head(*settings)
+        else:
+            if not model.PREDICTION_TYPE.is_flow_prediction or not getattr(component, "ANYFLOW2_OUTPUT_PROJECTIONS", None):
+                raise ValueError("AnyFlow 2 requires a flow-matching component with a registered output projection.")
+            install_native_projections(component, *settings)
 
     def __init__(self, teacher_model, student_model=None, *, noise_scheduler, config):
         super().__init__(teacher_model, student_model, config)
         self.family = self.config["model_family"]
         self.bases, self.shift = basis_settings(config, self.family)
-        self.scale = noise_scheduler.config.num_train_timesteps
+        self.scale = getattr(noise_scheduler.config, "num_train_timesteps", 1000)
         self.final_step = float(config.get("final_step_size_scale", 0.3))
         self.steps = tuple(config.get("rollout_step_choices", [4]))
         if not self.steps or not all(_positive_integer(n) for n in self.steps):
             raise ValueError("rollout_step_choices must contain positive integers.")
-        self.shape = tuple(
-            config.get("data_free_latent_shape", [16, 128, 128] if self.family == "anima" else [16, 21, 60, 104])
-        )
         component = teacher_model.get_trained_component()
         backbone = component.core if self.family == "anima" else component
-        patch = tuple(backbone.config.patch_size)
-        if (
-            len(self.shape) != (3 if self.family == "anima" else 4)
-            or not all(_positive_integer(n) for n in self.shape)
-            or self.shape[0] != backbone.config.in_channels
-            or any(n % p for n, p in zip(self.shape[1:], patch[-(len(self.shape) - 1) :]))
-        ):
-            raise ValueError("data_free_latent_shape must match the model channels and patch geometry.")
-        self.guidance = float(config.get("guidance_scale", 5.0 if self.family == "wan" else 3.0))
-        self.skip = tuple(config.get("teacher_guidance_skip_layers", [12] if self.family == "wan" else []) or ())
+        self.native = any(isinstance(module, NativeIntervalProjection) for module in component.modules())
+        self.shape = None
+        if self.native and config.get("data_free_latent_shape"):
+            raise ValueError(
+                "Native AnyFlow 2 batches take their latent shape from the dataset. Remove data_free_latent_shape."
+            )
+        if not self.native:
+            self.shape = tuple(
+                config.get("data_free_latent_shape", [16, 128, 128] if self.family == "anima" else [16, 21, 60, 104])
+            )
+            patch = tuple(backbone.config.patch_size)
+            if (
+                len(self.shape) != (3 if self.family == "anima" else 4)
+                or not all(_positive_integer(n) for n in self.shape)
+                or self.shape[0] != backbone.config.in_channels
+                or any(n % p for n, p in zip(self.shape[1:], patch[-(len(self.shape) - 1) :]))
+            ):
+                raise ValueError("data_free_latent_shape must match the model channels and patch geometry.")
+        self.guidance = float(config.get("guidance_scale", 1.0 if self.native else (5.0 if self.family == "wan" else 3.0)))
+        self.skip = tuple(
+            config.get("teacher_guidance_skip_layers", [12] if self.family == "wan" and not self.native else []) or ()
+        )
         if self.skip and self.family != "wan":
             raise ValueError("teacher_guidance_skip_layers is implemented for Wan.")
         self.mirror = bool(config.get("regression_mirror_raw", True))
         self.trajectory_weight = float(config.get("trajectory_loss_weight", 1.0))
         self.distribution_weight = float(config.get("distribution_loss_weight", 1.0))
         self.warmup = int(config.get("dm_warmup_iters", 200))
-        self.student_adapter = next(iter(component.peft_config))
-        if self.student_adapter not in getattr(backbone.proj_out.basis_proj, "lora_A", {}):
-            raise ValueError("AnyFlow 2 PEFT targets must include proj_out.basis_proj.")
+        heads = (
+            [m for m in component.modules() if isinstance(m, NativeIntervalProjection)]
+            if self.native
+            else [backbone.proj_out]
+        )
+        # A family can already have a frozen training-assistant adapter on the backbone.
+        student_names = list(getattr(heads[0].basis_proj, "lora_A", {}))
+        if len(student_names) != 1:
+            raise ValueError("AnyFlow 2 requires one student adapter on its output head before optimizer setup.")
+        self.student_adapter = student_names[0]
+        if any(self.student_adapter not in getattr(head.basis_proj, "lora_A", {}) for head in heads):
+            raise ValueError("AnyFlow 2 PEFT targets must include each output head's basis_proj.")
         self.optimizer = None
         self.carries = {}
         self.pending_fake = []
@@ -146,7 +184,59 @@ class AnyFlow2Distiller(DistillationBase):
         )
 
     def consumes_caption_batches(self):
-        return True
+        return not self.native
+
+    @staticmethod
+    def _native_condition(batch):
+        AnyFlowDistiller._validate_video_batch(batch)
+        shape = tuple(batch["latents"].shape)
+        # Rebuild the noisy sample at each query. Keep all family-owned conditioning,
+        # including masks, reference latents, lyrics, keyframes, and packed layout metadata.
+        consumed = {
+            "latent_batch",
+            "noise",
+            "input_noise",
+            "noisy_latents",
+            "flow_target",
+            "target",
+            "sigmas",
+            "timesteps",
+            "dataset_continuation",
+            "latent_metadata",
+            "filepaths",
+        }
+        inputs = {key: value for key, value in batch.items() if key not in consumed}
+        if isinstance(inputs.get("grounding_batch"), GroundingBatch):
+            inputs["grounding_batch"] = vars(inputs["grounding_batch"])
+
+        # Samplers can return NumPy scalars in prompt and conditioning metadata.
+        # Keep rollout checkpoints readable with the tensor-only loader.
+        def checkpoint_value(value):
+            if isinstance(value, np.generic):
+                return value.item()
+            if isinstance(value, np.ndarray):
+                return value.tolist()
+            return value
+
+        inputs = tree_map(checkpoint_value, inputs)
+        return {"model_inputs": inputs, "shape": shape}
+
+    def prepare_batch(self, batch, model, state):
+        condition = self._native_condition(batch)
+        backend = batch["data_backend_id"]
+        negative = {}
+        if not self.native and self.guidance > 1:
+            cache = StateTracker.get_dataset(backend).text_embed_cache
+            negative = self._conditioning(cache, [self.config.get("negative_prompt", "")], negative=True)
+        rollout = self._rollout("student", condition, backend)
+        return dict(
+            batch,
+            generator_state=rollout,
+            fake_condition=condition,
+            negative=negative,
+            global_step=state["global_step"],
+            timesteps=model.flow_matching_timesteps_from_sigmas(shift_time(rollout.raw_start, self.shift)),
+        )
 
     def _conditioning(self, cache, prompts, negative=False):
         # Single-record Wan cache entries may omit the batch axis.
@@ -171,6 +261,10 @@ class AnyFlow2Distiller(DistillationBase):
             raise ValueError("AnyFlow 2 requires paired generator and fake-score caption batches.")
         size = len(captions) // 2
         cache = StateTracker.get_dataset(caption_batch["data_backend_id"]).text_embed_cache
+        if self.native:
+            raise ValueError(
+                "This AnyFlow 2 family requires an image, video, or audio dataset with its native conditioning."
+            )
         negative = (
             self._conditioning(cache, [self.config.get("negative_prompt", "")], negative=True) if self.guidance > 1 else {}
         )
@@ -188,6 +282,10 @@ class AnyFlow2Distiller(DistillationBase):
         }
 
     def get_scheduler(self, scheduler=None):
+        if self.native:
+            return NativeAnyFlow2EulerScheduler(
+                self.scale, self.shift, self.final_step, data_time=self.family in {"minimaxh3", "minimaxmusic", "omnigen"}
+            )
         return AnyFlow2EulerScheduler(self.scale, self.shift, self.final_step)
 
     def supports_special_scheduler_validation(self):
@@ -220,20 +318,27 @@ class AnyFlow2Distiller(DistillationBase):
         return self.generators[role]
 
     def _rollout(self, role, condition, backend_id=None):
-        embeds = condition["encoder_hidden_states"]
+        if "model_inputs" in condition:
+            shape = condition["shape"]
+            device = self.teacher_model.accelerator.device
+        else:
+            embeds = condition["encoder_hidden_states"]
+            shape = (embeds.shape[0], *self.shape)
+            device = embeds.device
         rng = self._rng(role)
-        idx = torch.randint(len(self.steps), (), device=embeds.device, generator=rng)
+        idx = torch.randint(len(self.steps), (), device=device, generator=rng)
         if torch.distributed.is_initialized():
             torch.distributed.broadcast(idx, src=0)
         n = self.steps[int(idx)]
-        key = (role, n, backend_id, embeds.shape[0])
+        batch_size = shape[0]
+        key = (role, n, backend_id, shape if "model_inputs" in condition else batch_size)
         carry = self.carries.get(key)
         # Earlier checkpoints stored one carry per role and step count.
         legacy = self.carries.get((role, n))
-        if carry is None and legacy is not None and legacy[0].shape[0] == embeds.shape[0]:
+        if carry is None and legacy is not None and tuple(legacy[0].shape) == shape:
             carry = self.carries.pop((role, n))
         if carry is None:
-            x = torch.randn((embeds.shape[0], *self.shape), device=embeds.device, generator=rng, dtype=torch.float32)
+            x = torch.randn(shape, device=device, generator=rng, dtype=torch.float32)
             i = 0
         else:
             x, condition, i = carry
@@ -241,13 +346,44 @@ class AnyFlow2Distiller(DistillationBase):
         return RolloutState(x, condition, times[i].expand(x.shape[0]), times[i + 1].expand(x.shape[0]), key, i)
 
     def _predict(self, x, sigma, cond, intervals=None, skip=None):
+        model = self.teacher_model
+        inputs = cond.get("model_inputs", cond)
         batch = dict(
-            cond, latents=x, noisy_latents=x, timesteps=self.teacher_model.flow_matching_timesteps_from_sigmas(sigma)
+            inputs,
+            latents=inputs.get("latents", x),
+            noisy_latents=x.to(inputs["latents"].dtype) if self.native else x,
+            timesteps=model.flow_matching_timesteps_from_sigmas(sigma),
+            sigmas=expand_time(sigma, x),
         )
-        if intervals is not None:
-            batch["anyflow2_intervals"] = intervals
+        if isinstance(batch.get("grounding_batch"), dict):
+            batch["grounding_batch"] = GroundingBatch(**batch["grounding_batch"])
         if skip:
             batch["skip_layers"] = skip
+        if self.native:
+            if "h3_pdd_step_index" in inputs:
+                from simpletuner.helpers.models.minimaxh3.image import pdd_head_for_sigma
+
+                batch["h3_pdd_step_index"] = pdd_head_for_sigma(float(sigma[0]))
+
+            def predict():
+                velocity = model.prediction_to_noiseward_flow(model.model_predict(dict(batch))["model_prediction"])
+                if self.family == "flux2" and x.shape[1] == 32 and velocity.shape[1] == 128:
+                    velocity = model._unpatchify_latents(velocity)
+                if x.ndim == 5 and x.shape[2] == 1 and velocity.ndim == 4:
+                    velocity = velocity.unsqueeze(2)
+                if velocity.shape != x.shape:
+                    raise ValueError(f"AnyFlow 2 expected velocity shape {tuple(x.shape)}, got {tuple(velocity.shape)}.")
+                return velocity
+
+            if intervals is None:
+                return predict().float()
+            predictions = []
+            for interval in intervals[0, 0].unbind(0):
+                with native_interval(interval):
+                    predictions.append(predict())
+            return torch.stack(predictions, dim=1).float()
+        if intervals is not None:
+            batch["anyflow2_intervals"] = intervals
         return self.teacher_model.model_predict(batch)["model_prediction"].float()
 
     @torch.no_grad()
@@ -255,13 +391,18 @@ class AnyFlow2Distiller(DistillationBase):
         with self._role("teacher"):
             v = self._predict(x, sigma, cond)
             if self.guidance > 1:
-                uncond = {k: v.expand(x.shape[0], *v.shape[1:]) for k, v in negative.items()}
+                if self.native:
+                    uncond = dict(cond, model_inputs=AnyFlowDistiller._unconditional_batch(cond["model_inputs"]))
+                else:
+                    uncond = {k: v.expand(x.shape[0], *v.shape[1:]) for k, v in negative.items()}
                 other = self._predict(x, sigma, uncond, skip=skip)
                 v = other + self.guidance * (v - other)
         return v
 
     def _sample_between(self, t, r, role):
-        u = torch.rand(t.shape, device=t.device, generator=self._rng(role))
+        # Packed family heads can flatten several samples and modalities into one row sequence.
+        shape = (1,) if self.native else t.shape
+        u = torch.rand(shape, device=t.device, generator=self._rng(role))
         return (r + u * (t - r)).clamp(torch.nextafter(r, t), torch.nextafter(t, r))
 
     def _curve(self, state, mirror):
@@ -358,9 +499,15 @@ class AnyFlow2Distiller(DistillationBase):
                 total_loss += loss.detach().item()
         params = list(self.fake_params.values())
         if isinstance(wrapped, DistributedDataParallel):
-            for param in params:
-                torch.distributed.all_reduce(param.grad, group=wrapped.process_group)
-                param.grad.div_(torch.distributed.get_world_size(wrapped.process_group))
+            group = wrapped.process_group
+            used = torch.tensor([p.grad is not None for p in params], device=params[0].device, dtype=torch.int32)
+            torch.distributed.all_reduce(used, group=group)
+            for param, active in zip(params, used.tolist()):
+                if active:
+                    if param.grad is None:
+                        param.grad = torch.zeros_like(param)
+                    torch.distributed.all_reduce(param.grad, group=group)
+                    param.grad.div_(torch.distributed.get_world_size(group))
         torch.nn.utils.clip_grad_norm_(params, self.config.get("discriminator_grad_clip", 10.0), error_if_nonfinite=True)
         self.optimizer.step()
         self.optimizer.zero_grad(set_to_none=True)
@@ -376,6 +523,7 @@ class AnyFlow2Distiller(DistillationBase):
             mesh_layout = (tuple(mesh.shape), tuple(mesh.flatten().tolist()), tuple(map(str, parameter.placements)))
         return {
             "family": self.family,
+            **({"flavour": getattr(self.teacher_model.config, "model_flavour", None)} if self.native else {}),
             "latent_shape": self.shape,
             "rollout_steps": self.steps,
             "shift": self.shift,
@@ -439,7 +587,7 @@ class AnyFlow2Distiller(DistillationBase):
         path = Path(ckpt_dir)
         rollout = torch.load(path / f"anyflow2_rollout_{acc.process_index}.pt", weights_only=True, map_location=acc.device)
         expected = self._identity()
-        changed = [key for key, value in expected.items() if rollout["identity"][key] != value]
+        changed = [key for key, value in expected.items() if rollout["identity"].get(key) != value]
         if changed:
             raise ValueError(f"AnyFlow 2 rollout configuration differs from checkpoint for {', '.join(changed)}.")
         self.pending_fake = rollout.get("pending_fake", [])
@@ -479,6 +627,6 @@ DistillationRegistry.register(
     "anyflow2",
     AnyFlow2Distiller,
     requires_distillation_cache=False,
-    data_requirements=[DatasetType.CAPTION],
+    data_requirements=[[DatasetType.CAPTION, DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO]],
     is_data_generator=True,
 )

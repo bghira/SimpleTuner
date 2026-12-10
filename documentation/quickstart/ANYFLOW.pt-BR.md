@@ -106,7 +106,24 @@ Isso e aproximado e depende do rank. O target padrao corresponde aos defaults PE
 - A validacao AnyFlow esta conectada pelo hook de scheduler do distiller para pipelines FlowMap-capable registradas. Caminhos custom ou external de validacao ainda precisam passar `r_timestep` ou `timestep_r` ao componente do modelo.
 - A etapa on-policy atualmente requer LoRA PEFT padrão para que seu discriminador possa compartilhar o transformer base congelado.
 
-## AnyFlow 2 · Destilação de trajetórias com legendas
+## AnyFlow 2 · Destilação de trajetórias
+
+Parta de uma configuração de imagem, vídeo ou áudio que funcione com seu modelo e variante. Selecione `distillation_method=anyflow2` e remova as opções `stage` e `deltatime_type` da v1. Mantenha o carregador de dados nativo com as imagens de referência, máscaras de edição, quadros-chave e condições de fala ou música. Omita `data_free_latent_shape` nesses modelos.
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "validation_guidance": 1.0,
+  "validation_num_inference_steps": 4,
+  "distillation_config": {
+    "anyflow2": {"rollout_step_choices": [4], "guidance_scale": 1.0}
+  }
+}
+```
+
+A validação do SimpleTuner ativa automaticamente a cabeça de intervalo. Ao chamar diretamente um pipeline nativo com a cabeça treinada e o agendador instalados, execute a chamada dentro de `with pipe.scheduler.prediction_context():`.
+
+### Wan T2V / Anima
 
 A receita Wan usa lote global de 16, orientação do professor 5 e quatro passos de inferência com orientação 1. Converta o checkpoint EMA publicado e use o arquivo como `init_lora` com a base 14B original. O exemplo Anima começa com os pesos nativos.
 

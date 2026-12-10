@@ -1053,6 +1053,8 @@ class LongCatVideoTransformer3DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
     The 3D DiT-style transformer used by LongCat-Video.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("final_layer.linear",)
+
     _supports_gradient_checkpointing = True
     _supports_attention_activation_offload = True
     _cp_plan = {

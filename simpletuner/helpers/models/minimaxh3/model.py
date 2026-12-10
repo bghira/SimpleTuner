@@ -719,6 +719,8 @@ class MiniMaxH3(VideoModelFoundation):
         return self.processor
 
     def _h3_lora_component_name(self) -> str:
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            return self.MODEL_TYPE.value
         return "transformer_ref" if getattr(self.config, "model_flavour", None) == "ref2va" else "transformer"
 
     def _h3_transformer_uses_gate_first_swiglu(self) -> bool:

@@ -351,6 +351,8 @@ class OmniGenTransformer2DModel(ModelMixin, ConfigMixin):
             The activation function to use for the timestep embeddings.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _no_split_modules = ["OmniGenBlock"]
     _skip_layerwise_casting_patterns = ["patch_embedding", "embed_tokens", "norm"]

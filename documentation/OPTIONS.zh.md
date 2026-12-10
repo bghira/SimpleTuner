@@ -2188,7 +2188,7 @@ python -m simpletuner.train --help
 
 ### `--distillation_method=anyflow2`
 
-AnyFlow 2 使用文本描述和生成的噪声训练标准 PEFT LoRA。对双向 Wan 2.1 文生视频或实验性 Anima 图像训练，请选择 `anyflow2`。输出头可计算多个区间的速度。生成器学习教师的切线速度，并在预热结束后加入分布匹配。 [AnyFlow 2](experimental/ANYFLOW.zh.md).
+AnyFlow 2 可在支持 AnyFlow v1 时间区间的流匹配模型上训练标准 PEFT LoRA。双向 Wan 文生视频模型和 Anima 还支持仅含文本描述的数据集。 [AnyFlow 2](experimental/ANYFLOW.zh.md).
 
 ### `--distillation_method=assistant_lora`
 

@@ -2425,7 +2425,7 @@ class MiniMaxMusic(AudioModelFoundation):
     def model_predict(self, prepared_batch: dict) -> Dict[str, object]:
         if self._train_language_model:
             return self._lm_predict(prepared_batch)
-        transformer = self.get_trained_component()
+        transformer = self.model
         if transformer is None:
             raise ValueError("MiniMax Music 3 transformer has not been loaded before model_predict was invoked.")
         noisy_latents = prepared_batch["noisy_latents"].to(self.accelerator.device, dtype=self.config.weight_dtype)
