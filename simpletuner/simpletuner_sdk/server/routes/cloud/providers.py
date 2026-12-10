@@ -8,10 +8,13 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
+from ...services.cloud.auth import get_optional_user
+from ...services.cloud.auth.models import User
 from ...services.cloud.base import CloudJobStatus
+from ...services.cloud.credential_resolver import get_credential_resolver
 from ...services.cloud.factory import ProviderFactory
 from ...services.cloud.replicate_client import managed_replicate_webhook
 from ...services.cloud.secrets import get_secrets_manager
@@ -40,11 +43,11 @@ WEBHOOK_CHECK_MODEL = "simpletuner/webhook-check"
 
 
 @router.get("/providers", response_model=ProvidersListResponse)
-async def list_providers() -> ProvidersListResponse:
+async def list_providers(user: User | None = Depends(get_optional_user)) -> ProvidersListResponse:
     """List available cloud providers."""
     from ...services.cloud.provider_registry import get_enriched_providers
 
-    providers = await get_enriched_providers()
+    providers = await get_enriched_providers(user.id if user else None)
     return ProvidersListResponse(providers=providers)
 
 
@@ -392,7 +395,9 @@ async def test_webhook_connection(provider: str) -> WebhookTestResponse:
 
 
 @router.post("/providers/{provider}/test-webhook-external", response_model=ExternalWebhookTestResponse)
-async def test_webhook_external(provider: str) -> ExternalWebhookTestResponse:
+async def test_webhook_external(
+    provider: str, user: User | None = Depends(get_optional_user)
+) -> ExternalWebhookTestResponse:
     """Test webhook reachability from Replicate's infrastructure."""
     from ...services.cloud.http_client import get_async_client
 
@@ -412,11 +417,9 @@ async def test_webhook_external(provider: str) -> ExternalWebhookTestResponse:
             success=False, message="No webhook URL configured", error="Configure a webhook URL in provider settings first"
         )
 
-    api_token = get_secrets_manager().get_replicate_token()
+    api_token = await get_credential_resolver().get_replicate_token(user.id if user else None)
     if not api_token:
-        return ExternalWebhookTestResponse(
-            success=False, message="No API token", error="REPLICATE_API_TOKEN environment variable not set"
-        )
+        return ExternalWebhookTestResponse(success=False, message="No API token", error="No Replicate credential configured")
 
     try:
         webhook_check_model = config.get("webhook_check_model", WEBHOOK_CHECK_MODEL)
@@ -534,16 +537,11 @@ async def test_webhook_external(provider: str) -> ExternalWebhookTestResponse:
 
 
 @router.get("/providers/replicate/validate", response_model=ValidateResponse)
-async def validate_replicate_key() -> ValidateResponse:
-    """Check if REPLICATE_API_TOKEN is set and valid."""
-    api_token = get_secrets_manager().get_replicate_token()
-
-    if not api_token:
-        return ValidateResponse(valid=False, error="REPLICATE_API_TOKEN environment variable not set")
-
+async def validate_replicate_key(user: User | None = Depends(get_optional_user)) -> ValidateResponse:
+    """Validate the caller's effective Replicate credential."""
     try:
         client = ProviderFactory.get_provider("replicate")
-        user_info = await client.validate_credentials()
+        user_info = await client.validate_credentials(user_id=user.id if user else None)
 
         if user_info.get("error"):
             return ValidateResponse(valid=False, error=user_info.get("error"))
@@ -691,12 +689,13 @@ async def delete_simpletuner_io_token() -> SaveTokenResponse:
 
 @router.get("/providers/replicate/versions", response_model=ModelVersionsResponse)
 async def list_replicate_versions(
-    model_id: Optional[str] = Query(None, description="Model ID (owner/model). Defaults to configured model.")
+    model_id: Optional[str] = Query(None, description="Model ID (owner/model). Defaults to configured model."),
+    user: User | None = Depends(get_optional_user),
 ) -> ModelVersionsResponse:
     """List available versions for a Replicate model, sorted newest first."""
-    api_token = get_secrets_manager().get_replicate_token()
+    api_token = await get_credential_resolver().get_replicate_token(user.id if user else None)
     if not api_token:
-        return ModelVersionsResponse(error="REPLICATE_API_TOKEN not set")
+        return ModelVersionsResponse(error="No Replicate credential configured")
 
     from ...services.cloud.replicate_client import ReplicateCogClient
 
@@ -706,7 +705,7 @@ async def list_replicate_versions(
         version_override = provider_config.get("version_override")
 
         client = ReplicateCogClient()
-        versions = await client.list_model_versions(model_id)
+        versions = await client.list_model_versions(model_id, api_token=api_token)
 
         return ModelVersionsResponse(
             versions=[ModelVersionInfo(**v) for v in versions],
@@ -720,16 +719,16 @@ async def list_replicate_versions(
 
 
 @router.get("/providers/replicate/billing")
-async def get_replicate_billing() -> Dict[str, Any]:
+async def get_replicate_billing(user: User | None = Depends(get_optional_user)) -> Dict[str, Any]:
     """Get Replicate billing/credit information."""
-    api_token = get_secrets_manager().get_replicate_token()
+    api_token = await get_credential_resolver().get_replicate_token(user.id if user else None)
 
     if not api_token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="REPLICATE_API_TOKEN not set")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No Replicate credential configured")
 
     try:
         client = ProviderFactory.get_provider("replicate")
-        return await client.get_billing_info()
+        return await client.get_billing_info(api_token=api_token)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Error fetching billing info: {exc}")
 

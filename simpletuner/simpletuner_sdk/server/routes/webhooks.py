@@ -24,6 +24,7 @@ from ..services.cloud import CloudJobStatus
 from ..services.cloud.auth.middleware import get_current_user
 from ..services.cloud.auth.models import User
 from ..services.cloud.cache import TTLCache
+from ..services.cloud.credential_resolver import get_replicate_job_auth
 from ..services.cloud.replicate_client import ReplicateCogClient
 from ..services.cloud.secrets import get_secrets_manager
 from .cloud._shared import ReplicateWebhookPayload, check_ip_allowlist, emit_cloud_event, get_client_ip, get_job_store
@@ -37,16 +38,15 @@ router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 _webhook_secret_cache: TTLCache[str] = TTLCache(default_ttl=300.0)
 
 
-async def _get_webhook_signing_secret() -> Optional[str]:
-    """Fetch and cache the webhook signing secret from Replicate."""
-    cached = _webhook_secret_cache.get("signing_secret")
-    if cached is not None:
-        return cached
-
-    secrets = get_secrets_manager()
-    api_token = secrets.get_replicate_token()
+async def _get_webhook_signing_secret(*, api_token: str | None = None) -> Optional[str]:
+    """Fetch the webhook signing secret for the account that submitted the prediction."""
+    api_token = api_token or get_secrets_manager().get_replicate_token()
     if not api_token:
         return None
+    cache_key = hashlib.sha256(api_token.encode()).hexdigest()
+    cached = _webhook_secret_cache.get(cache_key)
+    if cached is not None:
+        return cached
 
     try:
         from ..services.cloud.http_client import get_async_client
@@ -60,7 +60,7 @@ async def _get_webhook_signing_secret() -> Optional[str]:
                 data = response.json()
                 secret = data.get("key")
                 if secret:
-                    _webhook_secret_cache.set("signing_secret", secret)
+                    _webhook_secret_cache.set(cache_key, secret)
                 return secret
             else:
                 logger.warning("Failed to fetch webhook signing secret: %s", response.status_code)
@@ -136,28 +136,32 @@ async def replicate_prediction(request: Request):
     headers = [request.headers.get(key) for key in ("webhook-id", "webhook-timestamp", "webhook-signature")]
     if not all(headers):
         raise HTTPException(401, "A signed Replicate prediction is required")
-    secret = await _get_webhook_signing_secret()
-    if not secret:
-        raise HTTPException(503, "Replicate signing key unavailable")
     body = await request.body()
-    if not _verify_webhook_signature(body, *headers, secret):
-        raise HTTPException(401, "Invalid webhook signature")
-
     try:
         event = json.loads(body)
     except (UnicodeDecodeError, ValueError) as exc:
         raise HTTPException(400, "Invalid prediction") from exc
     if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
         raise HTTPException(400, "Expected a prediction ID")
-    if event.get("status") not in ("starting", "processing", "succeeded", "failed", "canceled", "aborted"):
-        raise HTTPException(400, "Invalid prediction status")
     prediction_id = event["id"]
     job = await store.get_job(prediction_id)
     if not job or job.provider != "replicate":
         job = await store.find_job_by_external_id(prediction_id, provider="replicate")
+    # Use the unsigned prediction ID only to find the matching signing account.
+    try:
+        auth = await get_replicate_job_auth(job) if job else {}
+    except RuntimeError:
+        raise HTTPException(503, "Replicate signing key unavailable") from None
+    secret = await _get_webhook_signing_secret(**auth)
+    if not secret:
+        raise HTTPException(503, "Replicate signing key unavailable")
+    if not _verify_webhook_signature(body, *headers, secret):
+        raise HTTPException(401, "Invalid webhook signature")
     if not job:
         # Delivery can race with recording the prediction ID after submission.
         raise HTTPException(503, "Prediction has not been registered")
+    if event.get("status") not in ("starting", "processing", "succeeded", "failed", "canceled", "aborted"):
+        raise HTTPException(400, "Invalid prediction status")
 
     state = CloudJobStatus.from_external(event["status"]).value
     if (

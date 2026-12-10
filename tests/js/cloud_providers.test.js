@@ -47,6 +47,7 @@ describe('cloudProviderMethods', () => {
             versionsLoading: false,
             versionsError: null,
             apiKeyState: {
+                requestId: 0,
                 loading: false,
                 valid: false,
                 error: null,
@@ -106,19 +107,16 @@ describe('cloudProviderMethods', () => {
             expect(context.providers).toEqual(mockProviders);
         });
 
-        test('calls loadProviderConfig after loading', async () => {
+        test('loads provider configuration and validates the effective key', async () => {
             fetch.mockResolvedValueOnce({
                 ok: true,
                 json: () => Promise.resolve({ providers: [] }),
             });
 
-            // Use the real loadProviderConfig for this test
-            const realLoadProviderConfig = window.cloudProviderMethods.loadProviderConfig;
-            context.loadProviderConfig = jest.fn();
-
             await window.cloudProviderMethods.loadProviders.call(context);
 
             expect(context.loadProviderConfig).toHaveBeenCalled();
+            expect(context.validateApiKey).toHaveBeenCalled();
         });
 
         test('handles API error gracefully', async () => {
@@ -376,51 +374,50 @@ describe('cloudProviderMethods', () => {
     });
 
     describe('validateApiKey', () => {
-        test('returns early if already loading', async () => {
-            context.apiKeyState.loading = true;
+        test('keeps the newest validation result if a credential changes during validation', async () => {
+            let resolveOld;
+            fetch.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+            const validate = window.cloudProviderMethods.validateApiKey.bind(context);
+            const oldRequest = validate();
+            expect(context.apiKeyState.loading).toBe(true);
 
-            await window.cloudProviderMethods.validateApiKey.call(context);
+            const userInfo = { username: 'testuser', token_source: 'user', credential_name: 'replacement-key' };
+            fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ valid: true, user_info: userInfo }) });
+            await validate();
+            resolveOld({ ok: true, json: async () => ({ valid: false, error: 'Missing key' }) });
+            await oldRequest;
 
-            expect(fetch).not.toHaveBeenCalled();
+            expect(context.apiKeyState.loading).toBe(false);
+            expect(context.apiKeyState.valid).toBe(true);
+            expect(context.apiKeyState.userInfo).toEqual(userInfo);
         });
 
-        test('sets valid to false if provider not configured', async () => {
+        test('uses the validation response even when the provider list reports unconfigured', async () => {
             context.getActiveProvider = jest.fn(() => ({ configured: false }));
+            fetch.mockResolvedValueOnce({
+                ok: true,
+                json: async () => ({ valid: false, error: 'Save a Replicate credential' }),
+            });
 
             await window.cloudProviderMethods.validateApiKey.call(context);
 
+            expect(fetch).toHaveBeenCalledWith('/api/cloud/providers/replicate/validate');
             expect(context.apiKeyState.valid).toBe(false);
-            expect(fetch).not.toHaveBeenCalled();
+            expect(context.apiKeyState.error).toBe('Save a Replicate credential');
         });
 
-        test('validates API key and stores result', async () => {
-            fetch.mockImplementationOnce(() => Promise.resolve({
-                ok: true,
-                json: () => Promise.resolve({ valid: true, username: 'testuser' }),
-            }));
-
-            context.apiKeyState = {
-                loading: false,
-                valid: false,
-                error: null,
-                userInfo: null,
-            };
+        test('validates API key and stores the account details', async () => {
+            const userInfo = { username: 'testuser', token_source: 'user', credential_name: 'studio-key' };
+            fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ valid: true, user_info: userInfo }) });
 
             await window.cloudProviderMethods.validateApiKey.call(context);
 
             expect(context.apiKeyState.valid).toBe(true);
-            expect(context.apiKeyState.userInfo).toBe('testuser');
+            expect(context.apiKeyState.userInfo).toEqual(userInfo);
         });
 
         test('sets error on validation failure', async () => {
-            fetch.mockImplementationOnce(() => Promise.resolve({ ok: false }));
-
-            context.apiKeyState = {
-                loading: false,
-                valid: false,
-                error: null,
-                userInfo: null,
-            };
+            fetch.mockResolvedValueOnce({ ok: false });
 
             await window.cloudProviderMethods.validateApiKey.call(context);
 
@@ -429,14 +426,7 @@ describe('cloudProviderMethods', () => {
         });
 
         test('handles network error', async () => {
-            fetch.mockImplementationOnce(() => Promise.reject(new Error('Network error')));
-
-            context.apiKeyState = {
-                loading: false,
-                valid: false,
-                error: null,
-                userInfo: null,
-            };
+            fetch.mockRejectedValueOnce(new Error('Network error'));
 
             await window.cloudProviderMethods.validateApiKey.call(context);
 

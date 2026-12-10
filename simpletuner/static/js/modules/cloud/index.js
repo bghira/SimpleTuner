@@ -51,7 +51,6 @@ if (!window.cloudDashboardComponent) {
              */
             _loadCoreData() {
                 this.loadProviders();
-                this.validateApiKey();
                 this.loadJobs();
                 this.loadMetrics();
             },
