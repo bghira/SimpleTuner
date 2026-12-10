@@ -543,7 +543,16 @@ class WebshartMetadataBackend(MetadataBackend):
     def _window_shard_revision(self, index):
         if self.data_backend.format == "parquet":
             return self.data_backend.dataset.source_revision_for_shard(index)
-        metadata = self.data_backend.loader.get_metadata(index)
+        for attempt in range(3):
+            try:
+                metadata = self.data_backend.loader.get_metadata(index)
+                break
+            except Exception as exc:
+                if attempt == 2 or not str(exc).startswith("HTTP request error: error sending request for url ("):
+                    raise
+                delay = 0.5 * 2**attempt
+                logger.warning("Transport error reading Webshart shard %d metadata; retrying in %.1fs", index, delay)
+                time.sleep(delay)
         return sha256(json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     def _training_window_rows(self, indices, pins, captions):
