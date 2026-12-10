@@ -255,12 +255,20 @@ document.addEventListener('alpine:init', () => {
             try {
                 const response = await fetch('/api/users/me');
                 if (response.ok) {
-                    this.currentUser = await response.json();
+                    const user = await response.json();
+                    if (!this.loaded) this.currentUser = user;
                 }
             } catch (error) {
                 // Auth not configured or user not logged in - that's fine
             }
             this.loaded = true;
+        },
+        completeFirstAdminSetup(user) {
+            this.currentUser = user;
+            this.loaded = true;
+            this.authStatus.checked = true;
+            this.authStatus.inUse = true;
+            this.authStatus.userCount = 1;
         },
         async submitLogin() {
             if (!this.loginForm.username || !this.loginForm.password) {
