@@ -810,6 +810,8 @@ class AgentTest(unittest.TestCase):
             ),
         ):
             path = "/api/agents/runs"
+            for size in (0, 101):
+                self.assertEqual(client.get(path, params={"page_size": size}).status_code, 422)
             history = client.get(path).json()
             self.assertTrue(history["has_completed"])
             self.assertNotIn(completed, [row["id"] for row in history["runs"]])
@@ -848,7 +850,16 @@ class AgentTest(unittest.TestCase):
                    VALUES (?, 'job-repair', 'original', 'manual', 'completed', '{}')""",
                 [(str(i),) for i in range(101)],
             )
-        self.assertEqual(archive_completed_runs(self.store, run_id="0")["archived"], 1)
+        first = runs(self.store, page_size=10)
+        self.assertTrue(first["has_more"])
+        self.assertEqual([r["id"] for r in first["runs"]], [str(i) for i in range(100, 90, -1)])
+        last = runs(self.store, page=10, page_size=10)
+        self.assertFalse(last["has_more"])
+        self.assertEqual([r["id"] for r in last["runs"]], ["0"])
+        result = archive_completed_runs(self.store, run_id="0", page_size=10)
+        self.assertEqual(result["archived"], 1)
+        self.assertEqual(result["runs"], first["runs"])
+        self.assertFalse(runs(self.store, page=9, page_size=10)["has_more"])
         self.assertEqual([r["id"] for r in self.store.runs(archived=True)], ["0"])
         self.assertEqual(archive_completed_runs(self.store)["archived"], 100)
         first = runs(self.store, archived=True)

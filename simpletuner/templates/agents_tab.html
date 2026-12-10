@@ -432,7 +432,7 @@
                     </div>
                     <div class="notifications-card-body">
                         <p class="text-muted" x-show="!runs.length" x-text="viewingArchive ? 'No archived runs.' : 'No runs in history.'"></p>
-                        <ul class="list-group list-group-flush mb-3">
+                        <ul class="list-group list-group-flush mb-3" aria-label="Agent runs">
                             <template x-for="run in runs" :key="run.id">
                                 <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                                     <div class="text-break">
@@ -456,12 +456,13 @@
                                 </li>
                             </template>
                         </ul>
-                        <div class="d-flex gap-2 mb-3" x-show="viewingArchive && (archivePage > 0 || hasMoreRuns)">
-                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !archivePage"
-                                    @click="loadRunHistory(true, archivePage - 1)">Newer archived runs</button>
+                        <nav class="d-flex flex-wrap gap-2 align-items-center mb-3" aria-label="Run history pages" x-show.important="historyPage > 0 || hasMoreRuns">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !historyPage"
+                                    @click="loadRunHistory(viewingArchive, historyPage - 1)">Newer runs</button>
+                            <span aria-live="polite" x-text="'Page ' + (historyPage + 1)"></span>
                             <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !hasMoreRuns"
-                                    @click="loadRunHistory(true, archivePage + 1)">Older archived runs</button>
-                        </div>
+                                    @click="loadRunHistory(viewingArchive, historyPage + 1)">Older runs</button>
+                        </nav>
                         <template x-if="selectedRun">
                             <section class="border rounded p-3 text-break" aria-labelledby="agents-selected-run" x-ref="runDetails">
                                 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">

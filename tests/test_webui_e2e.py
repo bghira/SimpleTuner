@@ -10607,15 +10607,21 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                             if (body?.job_id === 'unknown') return Response.json({ detail: 'Training job not found' }, { status: 404 });
                             const scope = url.searchParams.has('archived') ? 'archived' : 'current';
                             const visibleRuns = () => store.runs.filter(run => (run.history_state || 'current') === scope);
+                            const history = () => {
+                                const all = visibleRuns();
+                                const size = Number(url.searchParams.get('page_size') || 100);
+                                const start = Number(url.searchParams.get('page') || 0) * size;
+                                return {
+                                    runs: all.slice(start, start + size), has_more: all.length > start + size,
+                                    has_completed: all.some(run => run.status === 'completed'),
+                                };
+                            };
                             if (['archive-completed', 'clear-completed'].includes(id) && method === 'POST') {
                                 const state = id === 'archive-completed' ? 'archived' : 'cleared';
                                 const selected = url.searchParams.get('run_id');
                                 const completed = visibleRuns().filter(run => run.status === 'completed' && (!selected || run.id === selected));
                                 completed.forEach(run => { run.history_state = state; });
-                                result = {
-                                    runs: visibleRuns(), has_completed: visibleRuns().some(run => run.status === 'completed'),
-                                    [state]: completed.length,
-                                };
+                                result = { ...history(), [state]: completed.length };
                             } else if (method === 'POST') {
                                 result = {
                                     ...body, config_name: 'default', id: 'manual-' + (store.runs.length + 1), status: 'completed', event: 'manual',
@@ -10625,9 +10631,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                 };
                                 store.runs.unshift(result);
                             } else {
-                                result = id ? store.runs.find(run => run.id === id) : {
-                                    runs: visibleRuns(), has_completed: visibleRuns().some(run => run.status === 'completed'),
-                                };
+                                result = id ? store.runs.find(run => run.id === id) : history();
                             }
                         }
                         sessionStorage.setItem('agentsTest', JSON.stringify(store));
@@ -11010,6 +11014,55 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         wait.until(EC.alert_is_present()).accept()
         status("Cleared 1 completed run.")
         wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No runs in history.']")))
+
+        pager = driver.find_element(By.CSS_SELECTOR, f"{root} nav[aria-label='Run history pages']")
+        self.assertFalse(pager.is_displayed())
+        driver.execute_script(
+            """
+            const store = JSON.parse(sessionStorage.agentsTest);
+            store.runs = ['current', 'archived'].flatMap(scope =>
+                Array.from({length: 12}, (_, i) => ({
+                    ...store.runs[0], history_state: scope, id: scope + i, template_name: scope + i,
+                }))
+            );
+            sessionStorage.agentsTest = JSON.stringify(store);
+            """
+        )
+
+        def assert_page(scope, number):
+            expected = [f"{scope}{i}" for i in (range(10) if number == 1 else range(10, 12))]
+            names = f"{root} ul[aria-label='Agent runs'] li strong"
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Array.from(document.querySelectorAll(arguments[0]), el => el.innerText)", names
+                )
+                == expected
+            )
+            wait.until(lambda _: f"Page {number}" in pager.text)
+            newer, older = pager.find_elements(By.TAG_NAME, "button")
+            wait.until(lambda _: newer.is_enabled() == (number == 2) and older.is_enabled() == (number == 1))
+
+        click_button("Refresh")
+        for scope in ("current", "archived"):
+            assert_page(scope, 1)
+            click_button("Older runs")
+            assert_page(scope, 2)
+            click_button("Refresh")
+            assert_page(scope, 2)
+            click_button("Newer runs")
+            assert_page(scope, 1)
+            click_button("Older runs")
+            click_button("View archive" if scope == "current" else "Back to run history")
+        assert_page("current", 1)
+        click_button("Older runs")
+        assert_page("current", 2)
+        driver.execute_script(
+            "const store = JSON.parse(sessionStorage.agentsTest); store.runs = store.runs.slice(0, 10);"
+            "sessionStorage.agentsTest = JSON.stringify(store);"
+        )
+        click_button("Refresh")
+        wait.until(EC.invisibility_of_element(pager))
+        self.assertEqual(driver.find_element(By.CSS_SELECTOR, f"{root} ul[aria-label='Agent runs'] strong").text, "current0")
 
         template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
         self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")
