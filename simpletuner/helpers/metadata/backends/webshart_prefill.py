@@ -178,7 +178,7 @@ class AspectBatchPrefill:
                 used += size
                 selected[shard] = None
             if initial and self.lock.is_locked:
-                logger.info(
+                logger.debug(
                     "Prefilling %d scheduled Webshart shards from batch %d (%d of %d bytes).",
                     len(selected),
                     step,
