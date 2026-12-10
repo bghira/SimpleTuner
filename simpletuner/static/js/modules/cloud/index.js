@@ -737,6 +737,12 @@ if (!window.cloudDashboardComponent) {
                 if (label && cost) return `${label} (${cost})`;
                 return label || cost || 'N/A';
             },
+            get currentUser() {
+                return this.$store.cloudAuth.currentUser;
+            },
+            get hasAdminAccess() {
+                return this.$store.cloudAuth.shouldShowAdminTab;
+            },
             // From queue.js - queue getters
             get visiblePendingJobs() {
                 if (this.hasAdminAccess) {

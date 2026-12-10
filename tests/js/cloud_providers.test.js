@@ -57,8 +57,6 @@ describe('cloudProviderMethods', () => {
             tokenSaving: false,
             tokenError: null,
             tokenSuccess: false,
-            currentUser: null,
-            hasAdminAccess: false,
             publishingStatus: {
                 loading: false,
             },
@@ -73,7 +71,6 @@ describe('cloudProviderMethods', () => {
             loadCostLimitStatus: jest.fn(),
             loadProviders: jest.fn(),
             validateApiKey: jest.fn(),
-            loadCurrentUser: jest.fn(),
         };
     });
 
@@ -450,7 +447,6 @@ describe('cloudProviderMethods', () => {
             fetch.mockResolvedValueOnce({ ok: true });
             context.loadProviders = jest.fn();
             context.validateApiKey = jest.fn();
-            context.loadCurrentUser = jest.fn();
 
             await window.cloudProviderMethods.saveReplicateToken.call(context);
 
@@ -466,7 +462,6 @@ describe('cloudProviderMethods', () => {
             fetch.mockResolvedValueOnce({ ok: true });
             context.loadProviders = jest.fn();
             context.validateApiKey = jest.fn();
-            context.loadCurrentUser = jest.fn();
 
             await window.cloudProviderMethods.saveReplicateToken.call(context);
 
@@ -524,41 +519,6 @@ describe('cloudProviderMethods', () => {
 
             expect(context.apiKeyState.valid).toBe(false);
             expect(context.apiKeyState.userInfo).toBeNull();
-        });
-    });
-
-    describe('loadCurrentUser', () => {
-        test('fetches and stores user info', async () => {
-            fetch.mockImplementationOnce(() => Promise.resolve({
-                ok: true,
-                json: () => Promise.resolve({
-                    user: { id: 'user-1', name: 'Test User', is_admin: true },
-                }),
-            }));
-
-            context.currentUser = null;
-            context.hasAdminAccess = false;
-
-            await window.cloudProviderMethods.loadCurrentUser.call(context);
-
-            expect(context.currentUser).toEqual({ id: 'user-1', name: 'Test User', is_admin: true });
-            expect(context.hasAdminAccess).toBe(true);
-        });
-
-        test('sets hasAdminAccess based on is_admin', async () => {
-            fetch.mockImplementationOnce(() => Promise.resolve({
-                ok: true,
-                json: () => Promise.resolve({
-                    user: { id: 'user-1', is_admin: false },
-                }),
-            }));
-
-            context.currentUser = null;
-            context.hasAdminAccess = true;
-
-            await window.cloudProviderMethods.loadCurrentUser.call(context);
-
-            expect(context.hasAdminAccess).toBe(false);
         });
     });
 
