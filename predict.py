@@ -3,7 +3,11 @@
 import json
 import os
 import pathlib
+import signal
+import subprocess
 import sys
+import tempfile
+from contextlib import suppress
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
@@ -93,6 +97,60 @@ class Predictor(BasePredictor):
             token=token,
         )
 
+    @staticmethod
+    def _run_worker(orchestrator_url: str, token: str, name: str | None, address: str | None) -> str:
+        from simpletuner.worker_protocol import normalize_worker_address
+
+        parsed = urlparse(orchestrator_url)
+        if (
+            parsed.scheme not in {"https", "http"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("worker_orchestrator_url must be an HTTP(S) endpoint without credentials or query parameters.")
+        address = normalize_worker_address(address)
+        env = os.environ.copy()
+        for key in (
+            "SIMPLETUNER_WORKER_TOKEN_FILE",
+            "SIMPLETUNER_WORKER_UPDATE_CHECKOUT",
+            "SIMPLETUNER_WORKER_PERSISTENT",
+            "SIMPLETUNER_WORKER_NAME",
+            "SIMPLETUNER_WORKER_ADDRESS",
+        ):
+            env.pop(key, None)
+        env["SIMPLETUNER_ORCHESTRATOR_URL"] = orchestrator_url.rstrip("/")
+        env["SIMPLETUNER_WORKER_TOKEN"] = token
+        if name:
+            env["SIMPLETUNER_WORKER_NAME"] = name
+        if address:
+            env["SIMPLETUNER_WORKER_ADDRESS"] = address
+        source = _PINNED_SIMPLETUNER_ROOT if _PINNED_SIMPLETUNER_ROOT.is_dir() else pathlib.Path(__file__).resolve().parent
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(source), env.get("PYTHONPATH"))))
+        with tempfile.TemporaryDirectory(prefix="simpletuner-cog-worker-") as directory:
+            process = subprocess.Popen(
+                [sys.executable, "-m", "simpletuner.worker_agent"],
+                env=env,
+                cwd=directory,
+                start_new_session=True,
+            )
+            try:
+                exit_code = process.wait()
+            except BaseException:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                raise
+        if exit_code != 0:
+            raise RuntimeError(f"SimpleTuner worker process exited with code {exit_code}.")
+        return "SimpleTuner worker stopped."
+
     def predict(
         self,
         images: Optional[Path] = Input(
@@ -156,12 +214,53 @@ class Predictor(BasePredictor):
             description="LyCORIS config: either a JSON string or path to lycoris_config.json. Required when lora_type is 'lycoris'.",
             default=None,
         ),
+        worker_orchestrator_url: Optional[str] = Input(
+            description="Start this prediction as an ephemeral worker connected to this orchestrator URL.",
+            default=None,
+        ),
+        worker_token: Optional[Secret] = Input(
+            description="Private SimpleTuner enrollment credential for this worker prediction.",
+            default=None,
+        ),
+        worker_name: Optional[str] = Input(
+            description="Optional worker name shown in the orchestrator.",
+            default=None,
+        ),
+        worker_address: Optional[str] = Input(
+            description="Optional hostname or private IP peers can reach for distributed training.",
+            default=None,
+        ),
         return_logs: bool = Input(
             description="Print the tail of debug.log to Cog output.",
             default=True,
         ),
     ) -> str:
         """Launch a SimpleTuner training job and return the output location."""
+
+        if any(value is not None for value in (worker_orchestrator_url, worker_token, worker_name, worker_address)):
+            if not worker_orchestrator_url or worker_token is None or not worker_token.get_secret_value():
+                raise ValueError("Worker predictions require both worker_orchestrator_url and worker_token.")
+            if any(
+                value is not None
+                for value in (
+                    images,
+                    config_json,
+                    dataloader_json,
+                    max_train_steps,
+                    s3_bucket,
+                    s3_region,
+                    s3_endpoint_url,
+                    s3_base_path,
+                    s3_public_base_url,
+                    s3_access_key,
+                    s3_secret_key,
+                    hub_model_id,
+                    hf_token,
+                    lycoris_config,
+                )
+            ):
+                raise ValueError("Worker predictions get their training configuration from the orchestrator.")
+            return self._run_worker(worker_orchestrator_url, worker_token.get_secret_value(), worker_name, worker_address)
 
         token_value = hf_token.get_secret_value() if hf_token else None
         dataset_archive = pathlib.Path(images) if images else None
