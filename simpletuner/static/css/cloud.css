@@ -50,6 +50,114 @@
     padding: 0.5rem 0.75rem;
 }
 
+/* Credentials in the settings sidebar */
+.cloud-card-header.cloud-credentials__header {
+    padding: 0;
+}
+
+.cloud-credentials__toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.75rem;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+}
+
+.cloud-credentials__toggle:hover {
+    background: var(--glass-border);
+}
+
+.cloud-credentials__toggle:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
+}
+
+.cloud-credentials__chevron {
+    margin-inline-start: auto;
+}
+
+.cloud-card-body.cloud-credentials__body {
+    padding: 0.75rem;
+}
+
+.cloud-credentials__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.cloud-credentials__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.5rem;
+    padding-block: 0.625rem;
+}
+
+.cloud-credentials__row + .cloud-credentials__row,
+.cloud-credentials__form {
+    border-block-start: 1px solid var(--glass-border);
+}
+
+.cloud-credentials__name {
+    display: block;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.cloud-credentials__meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    margin-top: 0.25rem;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+
+.cloud-credentials__provider {
+    max-width: 100%;
+    background: var(--glass-border);
+    color: inherit;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.cloud-credentials__actions {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.cloud-credentials__actions .btn {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0 !important;
+}
+
+.cloud-credentials__form {
+    display: grid;
+    gap: 0.625rem;
+    padding-top: 0.75rem;
+}
+
+.cloud-credentials__fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: 0.625rem;
+}
+
+.cloud-credentials__form .btn {
+    justify-self: start;
+    padding: 0.375rem 0.75rem !important;
+}
+
 /* Main content layout */
 .cloud-main-content {
     margin-bottom: 0;
