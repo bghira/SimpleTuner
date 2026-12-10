@@ -11038,7 +11038,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 )
                 == expected
             )
-            self.assertIn(f"Page {number}", pager.text)
+            wait.until(lambda _: f"Page {number}" in pager.text)
             newer, older = pager.find_elements(By.TAG_NAME, "button")
             wait.until(lambda _: newer.is_enabled() == (number == 2) and older.is_enabled() == (number == 1))
 
