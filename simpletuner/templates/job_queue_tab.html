@@ -339,10 +339,16 @@
                                     <span class="detail-value" x-text="formatDateTime(selectedJob.completed_at)"></span>
                                 </div>
                             </template>
-                            <template x-if="selectedJob.duration_seconds">
+                            <template x-if="selectedJob.duration_seconds != null">
                                 <div class="detail-row">
                                     <span class="detail-label">Duration</span>
                                     <span class="detail-value" x-text="formatDuration(selectedJob.duration_seconds)"></span>
+                                </div>
+                            </template>
+                            <template x-if="elapsedBeforeStart != null">
+                                <div class="detail-row">
+                                    <span class="detail-label">Elapsed since creation</span>
+                                    <span class="detail-value" x-text="formatDuration(elapsedBeforeStart)"></span>
                                 </div>
                             </template>
                             <template x-if="selectedJob.cost_usd !== null && selectedJob.cost_usd !== undefined">

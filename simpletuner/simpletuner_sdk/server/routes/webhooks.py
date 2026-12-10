@@ -149,7 +149,7 @@ async def replicate_prediction(request: Request):
         raise HTTPException(400, "Invalid prediction") from exc
     if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
         raise HTTPException(400, "Expected a prediction ID")
-    if event.get("status") not in ("starting", "processing", "succeeded", "failed", "canceled"):
+    if event.get("status") not in ("starting", "processing", "succeeded", "failed", "canceled", "aborted"):
         raise HTTPException(400, "Invalid prediction status")
     prediction_id = event["id"]
     job = await store.get_job(prediction_id)
@@ -167,12 +167,14 @@ async def replicate_prediction(request: Request):
     ):
         return {"status": "received"}
     updates = {"status": state}
+    if "started_at" in event or event["status"] == "aborted":
+        updates["started_at"] = event.get("started_at")
     if state in CloudJobStatus.terminal_values():
         updates["completed_at"] = event.get("completed_at") or datetime.now(timezone.utc).isoformat()
         if output_url := ReplicateCogClient.prediction_output_url(event):
             updates["output_url"] = output_url
-    if state == "failed" and event.get("error"):
-        updates["error_message"] = str(event["error"])
+    if error := ReplicateCogClient.prediction_error(event):
+        updates["error_message"] = str(error)
     if not await store.update_job(job.job_id, updates, expected_status=job.status):
         raise HTTPException(503, "Prediction status changed during delivery")
 

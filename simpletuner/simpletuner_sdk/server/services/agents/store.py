@@ -113,11 +113,13 @@ class AgentStore(BaseSQLiteStore):
                 ("initial", "INSERT", state_event),
                 ("transition", "UPDATE OF status", state_event),
             ):
+                db.execute(f"DROP TRIGGER IF EXISTS agent_job_{name}")
                 changed = "AND OLD.status != NEW.status" if name == "transition" else ""
                 db.execute(
                     f"""
-                    CREATE TRIGGER IF NOT EXISTS agent_job_{name} AFTER {operation} ON jobs
+                    CREATE TRIGGER agent_job_{name} AFTER {operation} ON jobs
                     WHEN (SELECT json_extract(data,'$.enabled') FROM agent_config WHERE id=1)
+                        AND NOT COALESCE(json_extract(NEW.metadata, '$.imported'), 0)
                         AND json_extract(NEW.metadata,'$.parent_job_id') IS NULL {changed}
                     BEGIN
                         INSERT OR IGNORE INTO agent_signals(template_id,job_id,event,series)
@@ -130,6 +132,14 @@ class AgentStore(BaseSQLiteStore):
                     END
                 """
                 )
+
+            # Retire automatic work queued by older account imports, preserving run history.
+            imported = "SELECT job_id FROM jobs WHERE json_extract(metadata, '$.imported')=1"
+            db.execute(f"UPDATE agent_signals SET processed=1 WHERE processed=0 AND job_id IN ({imported})")
+            db.execute(
+                f"""UPDATE agent_runs SET status='cancelled' WHERE event!='manual'
+                    AND status='queued' AND job_id IN ({imported})"""
+            )
 
     def config(self):
         with self.transaction() as db:

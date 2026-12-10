@@ -338,9 +338,16 @@ window.jobQueueManager = function jobQueueManager() {
             return window.UIHelpers?.formatDateTime(dateStr, { fallback: dateStr }) || dateStr;
         },
 
+        get elapsedBeforeStart() {
+            const job = this.selectedJob;
+            if (job?.provider !== 'replicate' || job.started_at || !job.created_at || !job.completed_at) return null;
+            const elapsed = (Date.parse(job.completed_at) - Date.parse(job.created_at)) / 1000;
+            return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
+        },
+
         // Format duration in seconds to human readable
         formatDuration(seconds) {
-            if (!seconds || seconds < 0) return '';
+            if (seconds == null || seconds < 0) return '';
 
             const hours = Math.floor(seconds / 3600);
             const minutes = Math.floor((seconds % 3600) / 60);

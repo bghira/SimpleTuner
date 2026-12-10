@@ -7182,6 +7182,43 @@ class JobQueueHeroTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def test_aborted_prediction_shows_elapsed_time(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        with patch.dict(JobRepository._instances, clear=True):
+            repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        job = UnifiedJob(
+            "deadline-prediction",
+            JobType.CLOUD,
+            "replicate",
+            "cancelled",
+            None,
+            "2026-01-01T00:00:00Z",
+            completed_at="2026-01-01T00:14:59Z",
+        )
+        asyncio.run(repo.add(job))
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            row = wait.until(
+                EC.element_to_be_clickable((By.XPATH, "//*[contains(@class,'job-queue-item')][contains(.,'deadline')]"))
+            )
+            self.dismiss_onboarding(driver)
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", row)
+            row.click()
+            elapsed = wait.until(
+                EC.visibility_of_element_located((By.XPATH, "//*[text()='Elapsed since creation']/following-sibling::span"))
+            )
+            self.assertEqual(elapsed.text, "14m 59s")
+            self.assertFalse(driver.find_elements(By.XPATH, "//*[@id='job-queue-tab-content']//*[text()='Duration']"))
+
+        self.for_each_browser("aborted_prediction_elapsed", scenario)
+
     def test_dismissal_and_restore_survive_reload(self):
         queue_selector = "#job-queue-tab-content"
         hero = (By.CSS_SELECTOR, f"{queue_selector} .hero-cta")

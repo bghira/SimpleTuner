@@ -274,83 +274,11 @@ class BackgroundTaskManager:
 
     async def _sync_active_jobs(self) -> int:
         """Sync status of active cloud jobs. Returns count synced."""
-        from ..cloud import CloudJobStatus, JobType
         from .async_job_store import AsyncJobStore
-        from .factory import ProviderFactory
-        from .job_sync import _get_external_job_id
+        from .job_sync import sync_active_job_statuses
 
         store = await AsyncJobStore.get_instance()
-
-        active_statuses = {
-            CloudJobStatus.PENDING.value,
-            CloudJobStatus.UPLOADING.value,
-            CloudJobStatus.QUEUED.value,
-            CloudJobStatus.RUNNING.value,
-        }
-
-        all_jobs = await store.list_jobs(limit=100)
-        active_cloud_jobs = [j for j in all_jobs if j.job_type == JobType.CLOUD and j.status in active_statuses]
-
-        if not active_cloud_jobs:
-            return 0
-
-        synced = 0
-        jobs_by_provider = {}
-        for job in active_cloud_jobs:
-            if job.provider:
-                jobs_by_provider.setdefault(job.provider, []).append(job)
-
-        for provider_name, jobs in jobs_by_provider.items():
-            try:
-                client = ProviderFactory.get_provider(provider_name)
-                for job in jobs:
-                    # Skip jobs without valid external IDs (e.g., test jobs)
-                    external_id = _get_external_job_id(job)
-                    if not external_id:
-                        logger.debug("Skipping sync for job %s - no valid external ID", job.job_id)
-                        continue
-
-                    try:
-                        cloud_status = await client.get_job_status(external_id)
-                        new_status = cloud_status.status.value
-                        old_status = job.status
-
-                        await store.update_job(
-                            job.job_id,
-                            {
-                                "status": new_status,
-                                "started_at": cloud_status.started_at,
-                                "completed_at": cloud_status.completed_at,
-                                "cost_usd": cloud_status.cost_usd,
-                                "error_message": cloud_status.error_message,
-                            },
-                        )
-                        synced += 1
-
-                        # Update queue on terminal status changes
-                        if new_status != old_status:
-                            await self._update_queue_on_status_change(
-                                job.job_id,
-                                new_status,
-                                cloud_status.error_message,
-                                cloud_status.cost_usd,
-                            )
-
-                        # Emit SSE event if status changed
-                        if cloud_status.status.value != job.status:
-                            await self._emit_status_change(job.job_id, cloud_status.status.value)
-
-                    except Exception as exc:
-                        logger.debug("Failed to sync job %s: %s", job.job_id, exc)
-            except ValueError:
-                logger.warning("Unknown provider: %s", provider_name)
-            except Exception as exc:
-                logger.error("Failed to sync jobs for provider %s: %s", provider_name, exc)
-
-        if synced > 0:
-            logger.debug("Synced %d active jobs", synced)
-
-        return synced
+        return await sync_active_job_statuses(store, self._emit_status_change)
 
     async def _emit_status_change(self, job_id: str, new_status: str) -> None:
         """Emit SSE event for job status change."""
@@ -367,41 +295,6 @@ class BackgroundTaskManager:
             )
         except Exception:
             pass  # SSE is optional
-
-    async def _update_queue_on_status_change(
-        self,
-        job_id: str,
-        new_status: str,
-        error_message: Optional[str],
-        cost_usd: Optional[float],
-    ) -> None:
-        """Update queue entry when job status changes.
-
-        This keeps the queue in sync with job status from the provider.
-        """
-        from ..cloud import CloudJobStatus
-
-        terminal_statuses = {
-            CloudJobStatus.COMPLETED.value,
-            CloudJobStatus.FAILED.value,
-            CloudJobStatus.CANCELLED.value,
-        }
-
-        if new_status not in terminal_statuses:
-            return
-
-        try:
-            from .queue import get_dispatcher
-
-            dispatcher = get_dispatcher()
-
-            if new_status == CloudJobStatus.COMPLETED.value:
-                await dispatcher.on_job_completed(job_id, cost_usd)
-            elif new_status in (CloudJobStatus.FAILED.value, CloudJobStatus.CANCELLED.value):
-                await dispatcher.on_job_failed(job_id, error_message or "Job failed")
-
-        except Exception as exc:
-            logger.debug("Failed to update queue on status change: %s", exc)
 
     async def _approval_expiration_loop(self, interval_seconds: int) -> None:
         """Background loop for expiring pending approvals."""

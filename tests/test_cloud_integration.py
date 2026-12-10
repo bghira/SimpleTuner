@@ -49,6 +49,88 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         BaseSQLiteStore._instances.clear()
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
+    async def test_imported_prediction_is_history_through_poll_and_resync(self):
+        from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, AgentTemplate
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ABORTED_REASON, ReplicateCogClient
+
+        agents = AgentStore(self.store._db_path)
+        agents.save_config(AgentConfig(enabled=True))
+        agents.save_template(
+            AgentTemplate(
+                name="inspect", prompt="inspect", enabled=True, events=["job.queued", "job.failed", "job.cancelled"]
+            )
+        )
+        prediction = {"id": "prediction", "status": "starting", "created_at": "2026-01-01T00:00:00Z", "model": "trainer"}
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        http = AsyncMock()
+        client._get_http_client = AsyncMock(return_value=http)
+        http.get.return_value = MagicMock()
+        self.enterContext(patch.object(job_sync.ProviderFactory, "get_provider", return_value=client))
+
+        http.get.return_value.json.return_value = {"results": [prediction]}
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (1, 0))
+        self.assertEqual(await self.store._jobs.list_pending_by_priority(), [])
+        self.assertIsNone(agents.next_run())
+
+        prediction.update(status="aborted", started_at=None, completed_at="2026-01-01T00:14:59Z")
+        http.get.return_value.json.return_value = prediction
+        on_change = AsyncMock()
+        self.assertEqual(await job_sync.sync_active_job_statuses(self.store, on_change), 1)
+        on_change.assert_awaited_once_with("prediction", "cancelled")
+        self.assertEqual(await client.get_job_logs("prediction"), ABORTED_REASON)
+
+        # Older schedulers could record a start even after provider completion.
+        await self.store.update_job("prediction", {"status": "running", "started_at": "2026-01-02T00:00:00Z"})
+        http.get.return_value.json.return_value = {
+            "results": [prediction, {**prediction, "id": "other", "status": "failed"}]
+        }
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (1, 1))
+        job = await self.store.get_job("prediction")
+        self.assertEqual(job.completed_at, prediction["completed_at"])
+        self.assertEqual((job.status, job.error_message, job.attempt), ("cancelled", ABORTED_REASON, 1))
+        self.assertIsNone(job.started_at)
+        self.assertIsNone(job.duration_seconds)
+        self.assertIsNone(agents.next_run())
+        http.post.assert_not_awaited()
+
+    async def test_managed_replicate_submission_posts_once_and_waits_for_provider(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud import background_tasks, circuit_breaker, job_submission
+        from simpletuner.simpletuner_sdk.server.services.cloud.queue import JobRepoQueueAdapter, QueueScheduler
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import REPLICATE_API_BASE, ReplicateCogClient
+
+        client = ReplicateCogClient()
+        client.get_token_for_user = AsyncMock(return_value="fixture")
+        client.get_effective_version = AsyncMock(return_value="trainer:revision")
+        http = AsyncMock()
+        response = MagicMock()
+        response.json.return_value = {"id": "new-prediction", "status": "starting"}
+        http.post.return_value = response
+        client._get_http_client = AsyncMock(return_value=http)
+        service = job_submission.JobSubmissionService(self.store)
+        service._build_snapshot_metadata = AsyncMock(return_value={})
+        scheduler = QueueScheduler(JobRepoQueueAdapter(self.store._jobs))
+        dispatch = AsyncMock()
+        scheduler.set_dispatch_callback(dispatch)
+        with (
+            patch.object(job_submission.ProviderFactory, "get_provider", return_value=client),
+            patch.object(background_tasks, "get_queue_scheduler", return_value=scheduler),
+            patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
+        ):
+            result = await service.submit(job_submission.SubmissionContext(config={}, dataloader_config=[]))
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(result.job_id, "new-prediction")
+        self.assertEqual(await scheduler.process_queue(), (0, []))
+        dispatch.assert_not_awaited()
+        http.post.assert_awaited_once()
+        self.assertEqual(http.post.await_args.args, (f"{REPLICATE_API_BASE}/predictions",))
+        job = await self.store.get_job(result.job_id)
+        self.assertEqual((job.status, job.attempt, job.started_at), ("queued", 1, None))
+        self.assertEqual(job.metadata["prediction_id"], result.job_id)
+        self.assertNotIn("imported", job.metadata)
+
     async def test_full_job_lifecycle_success(self) -> None:
         """Test complete job lifecycle: pending -> uploading -> running -> completed."""
         # 1. Create job in pending state

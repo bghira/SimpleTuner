@@ -83,6 +83,33 @@ class AgentTest(unittest.TestCase):
         self.assertIsNone(restarted.next_run())
         self.assertEqual(len(restarted.runs()), 1)
 
+    def test_upgrade_retires_automatic_repairs_for_legacy_imports(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        template = AgentTemplate(name="repair", prompt="inspect", enabled=True, events=["job.failed"])
+        self.store.save_template(template, "job-repair")
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE schema_version SET version=8")
+            for job_id, extra in (("imported", {}), ("managed", {"hardware_profile": "h100"})):
+                db.execute(
+                    """INSERT INTO jobs(job_id,job_type,provider,status,created_at,metadata)
+                       VALUES(?, 'cloud','replicate','failed','now',?)""",
+                    (job_id, json.dumps(dict(prediction_id=job_id, model="trainer", **extra))),
+                )
+        queued = self.store.next_run()
+        self.assertEqual(self.store.run(queued)["job_id"], "imported")
+        manual = self.store.manual("job-repair", "imported")["id"]
+
+        path = self.jobs.get_database_path()
+        JobRepository.reset_instance()
+        AgentStore.reset_instance()
+        JobRepository(path)
+        store = AgentStore(path)
+        self.assertEqual(store.run(queued)["status"], "cancelled")
+        self.assertEqual(store.run(manual)["status"], "queued")
+        eligible = store.next_run()
+        self.assertEqual(store.run(eligible)["job_id"], "managed")
+        self.assertEqual(store.claim(eligible, "first")["attempt"], 1)
+
     def test_template_edits_preserve_streaks_and_stop_queued_automatic_runs(self):
         self.store.save_config(AgentConfig(enabled=True))
         template = AgentTemplate(name="Before", prompt="inspect {job_id}", enabled=True, threshold=2, events=["job.failed"])

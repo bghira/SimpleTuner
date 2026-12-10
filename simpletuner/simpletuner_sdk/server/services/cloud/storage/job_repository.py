@@ -20,8 +20,8 @@ from .base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-# v8: Store independent tails for each worker assigned to a job
-SCHEMA_VERSION = 8
+# v9: Identify previously imported Replicate account history
+SCHEMA_VERSION = 9
 
 
 class JobRepository(BaseSQLiteStore):
@@ -289,6 +289,17 @@ class JobRepository(BaseSQLiteStore):
                 """
             )
             cursor.execute("DROP TABLE old_worker_job_logs")
+
+        if from_version < 9 <= to_version:
+            # The account importer stored exactly the prediction ID and model.
+            cursor.execute(
+                """UPDATE jobs SET metadata=json_set(metadata, '$.imported', 1)
+                   WHERE job_type='cloud' AND provider='replicate' AND user_id IS NULL
+                     AND config_name IS NULL AND queued_at IS NULL
+                     AND json_extract(metadata, '$.prediction_id')=job_id
+                     AND json_type(metadata, '$.model') IS NOT NULL
+                     AND (SELECT COUNT(*) FROM json_each(jobs.metadata))=2"""
+            )
 
     async def add(self, job: UnifiedJob) -> bool:
         """Add a new job to the repository.
@@ -1395,7 +1406,7 @@ class JobRepository(BaseSQLiteStore):
         return await loop.run_in_executor(None, _count)
 
     async def list_pending_by_priority(self, limit: int = 50) -> List[UnifiedJob]:
-        """List pending cloud jobs by priority for scheduling."""
+        """List dispatchable cloud jobs. Replicate submissions are already scheduled by the provider."""
         loop = asyncio.get_running_loop()
 
         def _list():
@@ -1407,6 +1418,8 @@ class JobRepository(BaseSQLiteStore):
                     SELECT * FROM jobs
                     WHERE status IN ('pending', 'queued')
                       AND job_type != 'local'
+                      AND COALESCE(provider, '') != 'replicate'
+                      AND completed_at IS NULL
                     ORDER BY priority DESC, queued_at ASC
                     LIMIT ?
                     """,
