@@ -12,7 +12,22 @@
     <input class="form-control mb-2" id="{{ remote_id | default('remote-access') }}-hostname" type="text" placeholder="training.example.com" x-model.trim="hostname">
     <label for="{{ remote_id | default('remote-access') }}-token" class="form-label">Cloudflare provisioning token</label>
     <input class="form-control" id="{{ remote_id | default('remote-access') }}-token" type="password" autocomplete="off" x-model="token">
-    <p class="form-text"><a href="https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&amp;permissionGroupKeys=%5B%7B%22key%22%3A%22c07321b023e944ff818fec44d8203567%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%224755a26eedb94da69e1066d98aa820be%22%2C%22type%22%3A%22edit%22%7D%5D&amp;name=SimpleTuner+Tunnel" target="_blank" rel="noopener noreferrer">Create a scoped token</a> for the account and DNS zone that own this hostname. Reconnecting the same hostname uses the saved connector token.</p>
+    {# Cloudflare account permission-group IDs for provisioning and the optional checks below. #}
+    {% set tunnel_token_permissions = [
+        {"key": "c07321b023e944ff818fec44d8203567", "type": "edit"},
+        {"key": "4755a26eedb94da69e1066d98aa820be", "type": "edit"},
+        {"key": "dc1beb502339482da2515d6e146ca1ac", "type": "read"},
+        {"key": "2dd44e425a914fb98f8d1ddbbcd66915", "type": "read"},
+        {"key": "a7a233f9604845c787d4c8c39ac09c21", "type": "read"},
+        {"key": "7cf72faf220841aabcfdfab81c43c4f6", "type": "read"},
+        {"key": "96163bd1b0784f62b3e44ed8c2ab1eb6", "type": "edit"},
+    ] %}
+    <p class="form-text">
+        <a href="https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&amp;permissionGroupKeys={{ tunnel_token_permissions | tojson | urlencode }}&amp;name=SimpleTuner+Tunnel"
+           target="_blank" rel="noopener noreferrer">Create a scoped token</a> for the account and DNS zone that own this hostname.
+        The link also preselects permissions for the optional checks. Cloudflare requires Logs Edit even to list Logpush jobs.
+        Remove it if you don't need that check. Reconnecting the same hostname uses the saved connector token.
+    </p>
     <button type="button" class="btn btn-sm btn-outline-secondary mb-2" :disabled="busy || !token || !$store.cloudAuth.authStatus.inUse" @click="inspect()">Find zones and check access</button>
     <div class="mb-2" x-show="zones.length">
         <label class="form-label" for="{{ remote_id | default('remote-access') }}-zone">DNS zone</label>

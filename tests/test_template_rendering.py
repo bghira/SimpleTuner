@@ -1,8 +1,11 @@
 """Unit tests for Jinja2 template rendering using unittest."""
 
+import json
 import re
 import unittest
+from html import unescape
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -247,6 +250,28 @@ class TemplateRenderingTests(unittest.TestCase):
         self.assertIn('x-data="optimizerPresetsComponent()"', rendered)
         self.assertIn("optimizer-preset-options", rendered)
         self.assertIn("applySelectedPreset", rendered)
+
+    def test_cloudflare_scoped_token_presets_provisioning_and_diagnostic_permissions(self):
+        rendered = self.env.get_template("components/remote_access.html").render()
+        link = re.search(r'<a href="([^"]+)"[^>]*>Create a scoped token</a>', rendered)
+        self.assertIsNotNone(link)
+        url = urlsplit(unescape(link[1]))
+        params = parse_qs(url.query)
+        self.assertEqual((url.scheme, url.netloc), ("https", "dash.cloudflare.com"))
+        self.assertEqual(params["to"], ["/:account/api-tokens"])
+        self.assertCountEqual(
+            json.loads(params["permissionGroupKeys"][0]),
+            [
+                {"key": "c07321b023e944ff818fec44d8203567", "type": "edit"},  # Cloudflare Tunnel
+                {"key": "4755a26eedb94da69e1066d98aa820be", "type": "edit"},  # DNS
+                {"key": "dc1beb502339482da2515d6e146ca1ac", "type": "read"},  # R2 metadata
+                {"key": "2dd44e425a914fb98f8d1ddbbcd66915", "type": "read"},  # Access apps
+                {"key": "a7a233f9604845c787d4c8c39ac09c21", "type": "read"},  # Account SSL / mTLS
+                {"key": "7cf72faf220841aabcfdfab81c43c4f6", "type": "read"},  # Billing
+                {"key": "96163bd1b0784f62b3e44ed8c2ab1eb6", "type": "edit"},  # Account Logs
+            ],
+        )
+        self.assertIn("Cloudflare requires Logs Edit even to list Logpush jobs.", rendered)
 
     def test_dataloader_caption_strategy_lists_filename_option(self):
         template_dir = Path(__file__).parent.parent / "simpletuner" / "templates"
