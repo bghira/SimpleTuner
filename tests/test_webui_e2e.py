@@ -11031,12 +11031,16 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
         def assert_page(scope, number):
             expected = [f"{scope}{i}" for i in (range(10) if number == 1 else range(10, 12))]
-            names = (By.CSS_SELECTOR, f"{root} ul[aria-label='Agent runs'] li strong")
-            wait.until(lambda _: [e.text for e in driver.find_elements(*names)] == expected)
+            names = f"{root} ul[aria-label='Agent runs'] li strong"
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Array.from(document.querySelectorAll(arguments[0]), el => el.innerText)", names
+                )
+                == expected
+            )
             self.assertIn(f"Page {number}", pager.text)
             newer, older = pager.find_elements(By.TAG_NAME, "button")
-            self.assertEqual(newer.is_enabled(), number == 2)
-            self.assertEqual(older.is_enabled(), number == 1)
+            wait.until(lambda _: newer.is_enabled() == (number == 2) and older.is_enabled() == (number == 1))
 
         click_button("Refresh")
         for scope in ("current", "archived"):
