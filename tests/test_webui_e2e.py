@@ -12384,6 +12384,76 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
 
         self.for_each_browser("scroll_to_latest_agent_message", scenario)
 
+    def test_account_menu_is_clickable_over_docked_agent_chat(self):
+        import sys
+
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig
+
+        self._prepare_browser_state()
+        self._set_launcher_preferences()
+        config_url = f"{self.base_url}/api/agents/config"
+        response = requests.get(config_url, timeout=10)
+        response.raise_for_status()
+        config = response.json()
+        saved = {key: config[key] for key in AgentConfig.model_fields}
+        self.addCleanup(lambda: requests.put(config_url, json=saved, timeout=10).raise_for_status())
+        requests.put(
+            config_url,
+            json={**saved, "enabled": True, "backend": "custom", "binary": sys.executable, "arguments": '"{template}"'},
+            timeout=10,
+        ).raise_for_status()
+
+        def scenario(driver, _):
+            wait = WebDriverWait(driver, 15)
+            driver.set_window_size(1440, 1000)
+            driver.get(f"{self.base_url}/web/trainer#basic")
+            wait.until(
+                lambda browser: browser.execute_script(
+                    "const auth = window.Alpine?.store('cloudAuth'); return auth?.isReady && auth.loaded;"
+                )
+            )
+            driver.execute_script(
+                """
+                const auth = Alpine.store('cloudAuth');
+                auth.currentUser = {...auth.currentUser, display_name: 'Test operator', is_admin: true};
+                auth.authStatus.inUse = true;
+                """
+            )
+
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-button"))).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "agent-launcher-dock"))).click()
+            panel = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, '#agent-launcher-window[data-docked="true"]'))
+            )
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '.user-profile-dropdown [title="Account menu"]'))
+            ).click()
+            profile = wait.until(
+                EC.visibility_of_element_located(
+                    (By.CSS_SELECTOR, '.user-profile-dropdown .dropdown-menu.show [data-bs-target="#userProfileModal"]')
+                )
+            )
+            overlap, topmost = driver.execute_script(
+                """
+                const [profile, panel] = arguments;
+                const item = profile.getBoundingClientRect();
+                const chat = panel.getBoundingClientRect();
+                const x = item.x + item.width / 2, y = item.y + item.height / 2;
+                return [
+                    chat.left < x && x < chat.right && chat.top < y && y < chat.bottom,
+                    profile.contains(document.elementFromPoint(x, y)),
+                ];
+                """,
+                profile,
+                panel,
+            )
+            self.assertTrue(overlap, "The profile menu item should overlap the docked chat in this test")
+            self.assertTrue(topmost, "The docked chat covers the profile menu item")
+            profile.click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#userProfileModal.show")))
+
+        self.for_each_browser("account_menu_over_docked_agent_chat", scenario)
+
     def test_floating_chat_geometry_and_conversation_handoff(self):
         import shlex
         import sys
