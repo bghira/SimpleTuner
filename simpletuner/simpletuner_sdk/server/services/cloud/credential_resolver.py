@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Optional
 
+from .auth.credential_encryption import CIPHERTEXT_PREFIX, decrypt_credential
+
 if TYPE_CHECKING:
     from .auth.user_store import UserStore
 
@@ -116,6 +118,8 @@ class CredentialResolver:
                     credential_name=credential_name,
                 )
                 if user_cred:
+                    if user_cred.startswith(CIPHERTEXT_PREFIX):
+                        user_cred = decrypt_credential(user_cred)
                     logger.debug("Using user-specific %s/%s credential for user %d", provider, credential_name, user_id)
                     # Update last_used timestamp
                     await user_store.mark_credential_used(user_id, provider, credential_name)
