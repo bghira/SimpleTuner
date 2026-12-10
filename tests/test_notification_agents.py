@@ -749,6 +749,52 @@ class AgentTest(unittest.TestCase):
         AgentStore.reset_instance()
         self.assertIsNone(AgentStore(self.store.get_database_path()).unread_failure())
 
+    def test_clear_completed_runs_keeps_other_statuses_and_attempt_history(self):
+        self.job("original")
+        self.store.save_config(AgentConfig(enabled=True))
+        completed = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(completed, "first")
+        self.store.append_log(completed, "work finished")
+        self.store.progress(completed, "success", "completed")
+        # Push the completed run beyond the 100 entries returned by the history endpoint.
+        statuses = ["queued", "running", "waiting", "failed", "cancelled"] + ["queued"] * 95
+        with self.store.transaction() as db:
+            db.executemany(
+                """INSERT INTO agent_runs(id, template_id, job_id, event, status, template)
+                   VALUES (?, 'job-repair', 'original', 'manual', ?, '{}')""",
+                [(str(i), status) for i, status in enumerate(statuses)],
+            )
+
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        admin = User(id=7, email="admin@example.com", username="admin", is_admin=True)
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=admin, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            path = "/api/agents/runs"
+            history = client.get(path).json()
+            self.assertTrue(history["has_completed"])
+            self.assertNotIn(completed, [row["id"] for row in history["runs"]])
+            result = client.post(path + "/clear-completed").json()
+            self.assertEqual(result["cleared"], 1)
+            self.assertFalse(result["has_completed"])
+            self.assertEqual(result["runs"], history["runs"])
+            self.assertEqual(client.post(path + "/clear-completed").json()["cleared"], 0)
+            self.assertEqual(client.get(f"{path}/{completed}/log").json()["text"], "work finished")
+        attempt, _ = self.store.preview_job_context("original", "example", None)
+        self.assertEqual(attempt, 2)
+        self.assertTrue(self.store.progress("1", "later", "completed"))
+        AgentStore.reset_instance()
+        reopened = AgentStore(self.store.get_database_path())
+        self.assertTrue(reopened.has_completed_runs())
+        self.assertEqual(reopened.clear_completed_runs(), 1)
+        self.assertEqual({r["id"] for r in reopened.runs()}, {str(i) for i in range(100)} - {"1"})
+
     def test_legacy_runs_get_attempts_without_fabricating_outcomes(self):
         self.store.save_config(AgentConfig(enabled=True))
         self.job("original")

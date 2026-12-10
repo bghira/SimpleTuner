@@ -10568,7 +10568,12 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                 });
                             }
                             if (body?.job_id === 'unknown') return Response.json({ detail: 'Training job not found' }, { status: 404 });
-                            if (method === 'POST') {
+                            const visibleRuns = () => store.runs.filter(run => !run.history_cleared);
+                            if (id === 'clear-completed' && method === 'POST') {
+                                const completed = visibleRuns().filter(run => run.status === 'completed');
+                                completed.forEach(run => { run.history_cleared = true; });
+                                result = {runs: visibleRuns(), has_completed: false, cleared: completed.length};
+                            } else if (method === 'POST') {
                                 result = {
                                     ...body, config_name: 'default', id: 'manual-1', status: 'completed', event: 'manual',
                                     template_name: store.templates.find(t => t.id === body.template_id).name,
@@ -10577,7 +10582,9 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                 };
                                 store.runs.unshift(result);
                             } else {
-                                result = id ? store.runs.find(run => run.id === id) : { runs: store.runs };
+                                result = id ? store.runs.find(run => run.id === id) : {
+                                    runs: visibleRuns(), has_completed: visibleRuns().some(run => run.status === 'completed'),
+                                };
                             }
                         }
                         sessionStorage.setItem('agentsTest', JSON.stringify(store));
@@ -10931,6 +10938,13 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             self.assertLessEqual(cards[0]["bottom"], cards[1]["top"])
         finally:
             driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+
+        click_button("Clear completed runs")
+        status("Cleared 1 completed run.")
+        self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
+        self.assertFalse(driver.find_element(By.XPATH, "//button[normalize-space()='Clear completed runs']").is_enabled())
+        click_button("Refresh")
+        wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No runs in history.']")))
 
         template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
         self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")

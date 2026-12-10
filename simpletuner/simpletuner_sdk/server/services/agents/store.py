@@ -76,6 +76,7 @@ class AgentStore(BaseSQLiteStore):
                 ("failure_version", "TEXT"),
                 ("acknowledged_at", "REAL"),
                 ("runner_pid", "INTEGER"),
+                ("history_cleared", "INTEGER NOT NULL DEFAULT 0"),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE agent_runs ADD COLUMN {name} {kind}")
@@ -323,7 +324,25 @@ class AgentStore(BaseSQLiteStore):
 
     def runs(self):
         with self.transaction() as db:
-            return [dict(row) for row in db.execute(f"SELECT {RUN_SUMMARY} FROM agent_runs ORDER BY rowid DESC LIMIT 100")]
+            return [
+                dict(row)
+                for row in db.execute(
+                    f"SELECT {RUN_SUMMARY} FROM agent_runs WHERE history_cleared=0 ORDER BY rowid DESC LIMIT 100"
+                )
+            ]
+
+    def has_completed_runs(self):
+        with self.transaction() as db:
+            return (
+                db.execute("SELECT 1 FROM agent_runs WHERE status='completed' AND history_cleared=0 LIMIT 1").fetchone()
+                is not None
+            )
+
+    def clear_completed_runs(self):
+        with self.transaction() as db:
+            return db.execute(
+                "UPDATE agent_runs SET history_cleared=1 WHERE status='completed' AND history_cleared=0"
+            ).rowcount
 
     def unread_failure(self):
         with self.transaction() as db:
@@ -359,7 +378,7 @@ class AgentStore(BaseSQLiteStore):
         with self.transaction() as db:
             db.execute("BEGIN")
             row = db.execute(
-                f"SELECT {RUN_SUMMARY},output,outcome,acknowledged_at FROM agent_runs WHERE id=?",
+                f"SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,history_cleared FROM agent_runs WHERE id=?",
                 (run_id,),
             ).fetchone()
             if not row:

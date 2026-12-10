@@ -266,7 +266,13 @@ def training_jobs(environment: str, auth=Depends(agent_admin), store: AgentStore
 
 @router.get("/runs")
 def runs(store: AgentStore = Depends(store_for_request)):
-    return {"runs": store.runs(), "unread_failure": store.unread_failure()}
+    return {"runs": store.runs(), "unread_failure": store.unread_failure(), "has_completed": store.has_completed_runs()}
+
+
+@router.post("/runs/clear-completed")
+def clear_completed_runs(store: AgentStore = Depends(store_for_request)):
+    cleared = store.clear_completed_runs()
+    return {"cleared": cleared, **runs(store)}
 
 
 @router.get("/runs/unread-failure")

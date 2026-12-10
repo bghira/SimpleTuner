@@ -420,10 +420,14 @@
                 <div class="notifications-card">
                     <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
                         <h5 class="mb-0">Run history</h5>
-                        <button type="button" class="btn btn-sm btn-outline-primary" @click="refreshRuns()" :disabled="!!pending">Refresh</button>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @click="clearCompletedRuns()"
+                                    :disabled="!!pending || !hasCompletedRuns">Clear completed runs</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" @click="refreshRuns()" :disabled="!!pending">Refresh</button>
+                        </div>
                     </div>
                     <div class="notifications-card-body">
-                        <p class="text-muted" x-show="!runs.length">No agent runs yet.</p>
+                        <p class="text-muted" x-show="!runs.length">No runs in history.</p>
                         <ul class="list-group list-group-flush mb-3">
                             <template x-for="run in runs" :key="run.id">
                                 <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">

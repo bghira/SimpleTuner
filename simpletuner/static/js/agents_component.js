@@ -224,6 +224,7 @@ window.agentsComponent = function() {
         variables: [],
         templates: [],
         runs: [],
+        hasCompletedRuns: false,
         get unreadFailure() { return this.$store.agentRunStatus.unreadFailure; },
         editor: null,
         deletingTemplate: null,
@@ -542,6 +543,7 @@ window.agentsComponent = function() {
 
         applyRuns(data) {
             this.runs = data.runs;
+            this.hasCompletedRuns = data.has_completed;
             this.$store.agentRunStatus.setUnreadFailure(data.unread_failure);
         },
 
@@ -617,12 +619,30 @@ window.agentsComponent = function() {
             return agentLogEntries({text: this.selectedRun?.output, status: this.selectedRun?.status});
         },
 
+        async clearCompletedRuns() {
+            await this.work('Clearing completed runs…', async () => {
+                const data = await this.request('/runs/clear-completed', 'POST');
+                this.applyRuns(data);
+                await this.refreshSelectedRun();
+                this.notice = data.cleared === 1 ? 'Cleared 1 completed run.' : `Cleared ${data.cleared} completed runs.`;
+            });
+        },
+
+        async refreshSelectedRun() {
+            if (!this.selectedRun) return;
+            const run = await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`);
+            if (run.history_cleared) {
+                this.selectedRun = null;
+                this.runLog = newAgentLog();
+            } else {
+                this.showRun(run);
+            }
+        },
+
         async refreshRuns() {
             await this.work('Refreshing agent runs…', async () => {
                 this.applyRuns(await this.request('/runs'));
-                if (this.selectedRun) {
-                    this.showRun(await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`));
-                }
+                await this.refreshSelectedRun();
             });
         },
     };
