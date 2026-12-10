@@ -9384,6 +9384,12 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
     def test_pending_approvals_badge_opens_the_blocked_jobs_in_place(self):
+        self._verify_approvals_shortcut(older_queue_script=False)
+
+    def test_pending_approvals_badge_works_with_an_older_queue_script(self):
+        self._verify_approvals_shortcut(older_queue_script=True)
+
+    def _verify_approvals_shortcut(self, *, older_queue_script):
         self.with_sample_environment()
 
         def scenario(driver, _browser):
@@ -9408,6 +9414,22 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
                 };
                 """
             )
+            if older_queue_script:
+                driver.execute_script(
+                    """
+                    const methods = window.cloudQueueMethods;
+                    delete methods.openPendingApprovals;
+                    delete methods.openQueuePanel;
+                    methods.toggleQueuePanel = function() {
+                        this.showQueuePanel = !this.showQueuePanel;
+                        if (this.showQueuePanel) {
+                            this.refreshQueueStats();
+                            this.loadQueuePendingJobs();
+                            this.loadQueueBlockedJobs();
+                        }
+                    };
+                    """
+                )
             page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
             self._show_configured_cloud_dashboard(driver)
             action = (By.CSS_SELECTOR, '.cloud-action-bar [title="Pending approval requests"]')
@@ -9438,7 +9460,8 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             section = wait.until(EC.visibility_of_element_located(blocked))
             self.assertIn("Review training 1", section.text)
             self.assertTrue(section.find_element(By.CSS_SELECTOR, "[title='Approve this job']").is_displayed())
-            wait.until(lambda d: d.switch_to.active_element == section.find_element(By.TAG_NAME, "h6"))
+            if not older_queue_script:
+                wait.until(lambda d: d.switch_to.active_element == section.find_element(By.TAG_NAME, "h6"))
             self.assertEqual(driver.current_url, cloud_url)
             self.assertEqual(len(driver.window_handles), 1)
             page.click_element(*action)
