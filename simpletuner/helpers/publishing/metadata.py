@@ -136,6 +136,8 @@ def _validation_scheduler_label(model, args) -> str:
     distillation_method = getattr(distillation_method, "value", distillation_method)
     inner_distillation_method = getattr(args, "inner_distillation_method", None)
     inner_distillation_method = getattr(inner_distillation_method, "value", inner_distillation_method)
+    if distillation_method == "anyflow2":
+        return "AnyFlow2EulerScheduler"
     if distillation_method == "anyflow" or (distillation_method == "h3_drift" and inner_distillation_method == "anyflow"):
         return f"AnyFlowValidationScheduler ({scheduler_name})"
     return str(scheduler_name)
@@ -383,6 +385,35 @@ model_output.save("output.png", format="PNG")
 
 def code_example(args, repo_id: str = None, model=None, base_model: str = None):
     """Return a string with the code example."""
+    if getattr(args, "distillation_method", None) == "anyflow2":
+        from simpletuner.helpers.distillation.anyflow2.distiller import basis_settings
+
+        base = _model_card_base_model(args, base_model)
+        configured = getattr(args, "distillation_config", None) or {}
+        options = configured.get("anyflow2", configured)
+        count, shift = basis_settings(options, args.model_family)
+        settings = {
+            "pretrained_model_name_or_path": base,
+            "distillation_method": "anyflow2",
+            "distillation_config": {
+                "anyflow2": {
+                    "num_horizon_basis": count,
+                    "shift": shift,
+                    "final_step_size_scale": options.get("final_step_size_scale", 0.3),
+                }
+            },
+            "init_lora": "anyflow2-adapter/pytorch_lora_weights.safetensors",
+            "init_lora_step": 0,
+            "validation_num_inference_steps": 4,
+            "validation_guidance": 1.0,
+        }
+        return (
+            "Load this adapter with the matching Wan or Anima AnyFlow 2 preset in SimpleTuner. "
+            "SimpleTuner reads the continuous-horizon head settings from the adapter and installs its interval Euler scheduler.\n\n"
+            f"```sh\nhf download {repo_id or 'your-org/your-adapter'} pytorch_lora_weights.safetensors "
+            "--local-dir anyflow2-adapter\n```\n\n"
+            f"```json\n{json.dumps(settings, indent=2)}\n```"
+        )
     # Check if model provides custom code example
     if model and hasattr(model, "custom_model_card_code_example"):
         custom_example = model.custom_model_card_code_example(repo_id)

@@ -128,3 +128,25 @@ Torch RNG を消費しても AnyFlow sample は安定します。CUDA attention 
 
 Forward training は `anyflow_forward_loss`、timestep と interval の値、global branch fraction を追加します。On-policy training
 ではさらに `anyflow_dmd_loss`、`anyflow_dmd_gradient_norm`、`anyflow_dmd_sigma`、`anyflow_rollout_steps` が追加されます。
+
+## AnyFlow 2 · キャプションを使った軌道蒸留
+
+AnyFlow 2 はキャプションと生成したノイズから標準 PEFT LoRA を学習します。双方向 Wan 2.1 の動画生成、または実験的な Anima の画像学習には `anyflow2` を指定します。出力ヘッドで複数の区間の速度を求め、教師の接線速度を学習し、ウォームアップ後に分布マッチングを加えます。
+
+各バッチには生成器と生成分布を推定するアダプター用の別々のプロンプトが含まれます。バッチサイズはオプティマイザーごとに指定し、キャプションデータセットにテキスト埋め込みキャッシュを割り当てます。再開時はデータ、並列構成、勾配累積、ロールアウト設定を維持してください。
+
+```json
+{
+  "distillation_method": "anyflow2",
+  "distillation_config": {
+    "anyflow2": {
+      "num_horizon_basis": 128, "shift": 10.0, "final_step_size_scale": 0.3,
+      "rollout_step_choices": [4], "data_free_latent_shape": [16, 21, 60, 104],
+      "regression_mirror_raw": true, "guidance_scale": 5.0, "teacher_guidance_skip_layers": [12],
+      "trajectory_loss_weight": 1.0, "distribution_loss_weight": 1.0, "dm_warmup_iters": 200
+    }
+  }
+}
+```
+
+単一デバイス、データ並列、各ランクがパッチ列全体を扱う FSDP2 に対応します。ローカルのベースモデルを使う場合は、公開 Hub ID を `model_card_base_model` に指定すると、アダプターのメタデータに記録されます。

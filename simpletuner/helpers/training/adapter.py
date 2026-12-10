@@ -22,14 +22,17 @@ def _alpha_value(value):
     return float(value)
 
 
-def _set_lora_alpha(layer, adapter_name: str, alpha) -> None:
+def set_lora_alpha(layer, adapter_name: str, alpha) -> None:
     alpha = _alpha_value(alpha)
     layer.lora_alpha[adapter_name] = alpha
     rank_map = getattr(layer, "r", {})
     rank = rank_map.get(adapter_name) if isinstance(rank_map, dict) else rank_map
     if not rank:
         return
-    scaling = alpha / math.sqrt(rank) if getattr(layer, "use_rslora", False) else alpha / rank
+    use_rslora = getattr(layer, "use_rslora", False)
+    if isinstance(use_rslora, dict):
+        use_rslora = use_rslora.get(adapter_name, False)
+    scaling = alpha / math.sqrt(rank) if use_rslora else alpha / rank
     layer.scaling[adapter_name] = scaling
 
 
@@ -207,7 +210,7 @@ def load_lora_weights(dictionary, filename, loraKey="default", use_dora=False, s
             kk = k.replace(".lora_alpha", "").replace(".alpha", "")
             if kk in lora_layers:
                 explicit_alpha_keys = True
-                _set_lora_alpha(lora_layers[kk], loraKey, v)
+                set_lora_alpha(lora_layers[kk], loraKey, v)
         elif ".lora_magnitude_vector" in k:
             kk = k.replace(".lora_magnitude_vector.weight", "")
             if kk in lora_layers:
@@ -218,5 +221,5 @@ def load_lora_weights(dictionary, filename, loraKey="default", use_dora=False, s
     if not explicit_alpha_keys and len(set(loaded_ranks.values())) > 1:
         for kk, rank in loaded_ranks.items():
             if kk in lora_layers:
-                _set_lora_alpha(lora_layers[kk], loraKey, rank)
+                set_lora_alpha(lora_layers[kk], loraKey, rank)
     return (additional_keys, missing_keys)

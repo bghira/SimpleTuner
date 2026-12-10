@@ -3324,6 +3324,9 @@ class FactoryRegistry:
             resolve_dataset_train_batch_size(backend, self.args, DatasetType.CAPTION),
         )
 
+        if getattr(self.args, "distillation_method", None) == "anyflow2":
+            # One acknowledged sampler batch contains independent captions for both optimizers.
+            batch_size *= 2
         init_backend["train_dataset"] = CaptionDataset(
             id=init_backend["id"],
             metadata_backend=init_backend["metadata_backend"],
@@ -3852,11 +3855,12 @@ class FactoryRegistry:
             {**init_backend["config"], "dataset_type": DatasetType.CAPTION},
         )
         StateTracker.own_dataset_resource(runtime)
-        if getattr(self.args, "distillation_method", None) == "assistant_lora":
+        method = getattr(self.args, "distillation_method", None)
+        if method in {"assistant_lora", "anyflow2"}:
             self._assign_text_embed_cache(backend, init_backend)
             cache = init_backend["text_embed_cache"]
             if cache.text_cache_ondemand:
-                raise ValueError("assistant_lora requires precomputed caption embeddings (text_cache_ondemand=false).")
+                raise ValueError(f"{method} requires precomputed caption embeddings (text_cache_ondemand=false).")
             captions = runtime.iter_accepted_captions(
                 worker=self.accelerator.process_index,
                 workers=self.accelerator.num_processes,
@@ -3865,6 +3869,16 @@ class FactoryRegistry:
                 ({"prompt": caption} for caption in captions),
                 batch_size=max(cache.read_batch_size, cache.text_encoder_batch_size),
             )
+            if method == "anyflow2":
+                config = self.args.distillation_config or {}
+                options = config.get("anyflow2", config)
+                cache.compute_embeddings_for_prompts(
+                    [options.get("negative_prompt", "")],
+                    is_negative_prompt=True,
+                    return_concat=False,
+                    load_from_cache=False,
+                    split_between_processes=False,
+                )
         self._create_caption_dataloader(backend, init_backend)
         runtime.training_dataset = init_backend["train_dataset"]
         runtime.training_dataloader = init_backend["train_dataloader"]

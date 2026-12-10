@@ -83,6 +83,12 @@ class DistillationBase:
         # Store custom schedulers needed for specific distillation methods
         self.custom_schedulers = {}
 
+    def initialize_training(self):
+        """Install any training-only modules before distributed wrapping."""
+
+    def prepare_optimizers_after_wrap(self):
+        """Bind auxiliary optimizers to the distributed model parameters."""
+
     def requires_distillation_cache(self) -> bool:
         """Return True if this distiller expects a distillation cache to be available."""
         return False

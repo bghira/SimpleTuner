@@ -442,6 +442,7 @@ class AnimaTransformerModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
                 r_timestep=r_timestep,
                 encoder_hidden_states=encoder_hidden_states,
                 padding_mask=padding_mask,
+                **({"anyflow2_intervals": kwargs["anyflow2_intervals"]} if "anyflow2_intervals" in kwargs else {}),
                 return_dict=False,
             )[0]
         finally:
@@ -451,6 +452,9 @@ class AnimaTransformerModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         if not return_dict:
             return (sample,)
         return Transformer2DModelOutput(sample=sample)
+
+    def enable_anyflow2_head(self, num_horizon_basis, shift):
+        self.core.enable_anyflow2_head(num_horizon_basis, shift)
 
     def enable_flowmap_time_conditioning(self, gate_value: float = 0.25, deltatime_type: str = "r") -> None:
         self.core.enable_flowmap_time_conditioning(gate_value=gate_value, deltatime_type=deltatime_type)

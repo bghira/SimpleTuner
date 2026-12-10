@@ -2184,6 +2184,10 @@ python -m simpletuner.train --help
 
 </details>
 
+### `--distillation_method=anyflow2`
+
+AnyFlow 2 はキャプションと生成したノイズから標準 PEFT LoRA を学習します。双方向 Wan 2.1 の動画生成、または実験的な Anima の画像学習には `anyflow2` を指定します。出力ヘッドで複数の区間の速度を求め、教師の接線速度を学習し、ウォームアップ後に分布マッチングを加えます。 [AnyFlow 2](experimental/ANYFLOW.ja.md).
+
 ### `--distillation_method=assistant_lora`
 
 `--distillation_method=assistant_lora` は、キャプションからアダプター無効状態で毎回生成したベースモデル出力で正方向の補助アダプターを学習します。初期対応は Qwen Image 2.1 です。`distillation_config.assistant_lora` は `num_inference_steps`（40）、`resolutions`（`[[1024, 1024]]`、幅・高さの順で 32 の倍数）、`seed`（42）を指定できます。テキスト埋め込みの事前キャッシュが必要で、最終潜在変数はキャッシュしません。[Qwen ガイド](quickstart/QWEN_IMAGE_2-1.ja.md)を参照してください。

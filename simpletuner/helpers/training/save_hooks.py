@@ -597,6 +597,24 @@ class SaveHookManager:
             "global_step": str(int(StateTracker.get_global_step() or 0)),
         }
 
+        if getattr(self.args, "distillation_method", None) == "anyflow2":
+            from simpletuner.helpers.distillation.anyflow2.distiller import basis_settings
+            from simpletuner.helpers.publishing.metadata import _model_card_base_model
+
+            configured = self.args.distillation_config or {}
+            options = configured.get("anyflow2", configured)
+            count, shift = basis_settings(options, self.args.model_family)
+            base = _model_card_base_model(self.args)
+            metadata["anyflow2"] = json.dumps(
+                {
+                    "version": 1,
+                    "family": self.args.model_family,
+                    "num_horizon_basis": count,
+                    "shift": shift,
+                    "final_step_size_scale": options.get("final_step_size_scale", 0.3),
+                    "base": None if base == f"{self.args.model_family}/unknown-model" else base,
+                }
+            )
         architecture = self._derive_modelspec_architecture()
         if architecture:
             metadata["modelspec.architecture"] = architecture
@@ -638,6 +656,8 @@ class SaveHookManager:
             save_file(tensors, target_path, metadata=normalized_metadata)
             return True
         except Exception as exc:
+            if "anyflow2" in metadata:
+                raise RuntimeError("Could not write the required AnyFlow 2 adapter metadata.") from exc
             logger.warning("Failed to apply modelspec metadata to %s: %s", target_path, exc)
             return False
 

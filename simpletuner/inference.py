@@ -93,7 +93,23 @@ class CheckpointInferenceRuntime:
                 "__skip_config_fallback__": True,
             }
         )
+        anyflow2 = config.get("--distillation_method", config.get("distillation_method")) == "anyflow2"
+        if anyflow2:
+            config["--init_lora_step"] = 0
         trainer = Trainer(config=config, job_id=self.job_id, exit_on_error=True)
+        if anyflow2:
+            from simpletuner.helpers.training.save_hooks import LORA_SAFETENSORS_FILENAME
+
+            # Use the checkpoint's architecture metadata and PEFT rank pattern.
+            checkpoint_dir = Path(trainer.config.output_dir) / self.checkpoint_name
+            sample_ema = trainer.config.use_ema and trainer.config.ema_validation in ("ema_only", "comparison")
+            adapter_dir = checkpoint_dir / "ema" if sample_ema else checkpoint_dir
+            adapter_path = adapter_dir / LORA_SAFETENSORS_FILENAME
+            if not adapter_path.is_file():
+                raise FileNotFoundError(f"Missing AnyFlow 2 inference adapter: {adapter_path}")
+            trainer.config.init_lora = str(adapter_path)
+            trainer.config.init_lora_ema = None
+            trainer.config.use_ema = sample_ema and trainer.config.ema_validation == "comparison"
         self.trainer = trainer
         trainer.config.should_abort = abort_callback
         trainer._external_abort_checker = abort_callback
@@ -112,14 +128,18 @@ class CheckpointInferenceRuntime:
         trainer.init_distillation_adapter_modules()
         trainer.init_trainable_peft_adapter()
         trainer.init_ema_model()
+        if anyflow2 and trainer.config.use_ema:
+            # EMA shadows captured the EMA export. Restore the raw student for comparison.
+            trainer.model.load_lora_weights([trainer.model.get_trained_component()], checkpoint_dir)
         trainer.init_precision(ema_only=True)
         trainer.move_models(destination="accelerator")
-        trainer.init_distillation()
+        trainer.init_distillation(inference_only=True)
         trainer.init_hooks()
         trainer.prepare_model_for_inference()
 
         checkpoint_path = Path(trainer.config.output_dir) / self.checkpoint_name
-        trainer.accelerator.load_state(str(checkpoint_path))
+        if not anyflow2:
+            trainer.accelerator.load_state(str(checkpoint_path))
         AttentionBackendController.on_load_checkpoint(str(checkpoint_path))
         if trainer.distiller is not None:
             trainer.distiller.on_load_checkpoint(str(checkpoint_path))
