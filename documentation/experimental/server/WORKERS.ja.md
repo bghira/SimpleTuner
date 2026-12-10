@@ -38,6 +38,8 @@ simpletuner server --host 0.0.0.0 --port 8001 --ssl
 
 **公開ホスト名を使う場合。** **Manage Users** で管理者アカウントを作成してログインします。Remote Access から Homebrew または APT で `cloudflared` をインストールするか、手動インストールのリンクを開きます。**GPU Workers → Remote access** で Cloudflare のプロビジョニングトークンを入力し、**Find zones and check access** を選択します。DNS ゾーンを選び、未使用のホスト名を入力して接続します。トークンの対象を該当アカウントとゾーンに限定し、Cloudflare Tunnel Edit と DNS Edit を付与します。コネクタートークンは暗号化して保存されます。プロビジョニングトークンの保存は任意です。
 
+**Create a scoped token** のリンクは、R2 バケット、Access アプリケーション、mTLS 証明書、アカウントのサブスクリプション、Logpush ジョブを一覧表示するためのオプション権限も事前選択します。Cloudflare では Logpush ジョブの一覧表示だけでも Logs Edit が必要です。この確認が不要なら、トークンを作成するときにこの権限を外してください。
+
 接続後は、スマートフォンで公開 WebUI を開いたり、新しいワーカーの登録コマンドをコピーしたりできます。この URL で WebUI とイベントストリームを含むワーカー API にアクセスできます。分散学習には引き続き GPU ホスト間のネットワークを使用します。切断するとローカルのコネクターが停止し、トンネルと DNS レコードは再接続用に残ります。
 
 **Check remote access** の **Check Access and routes** で、ブラウザーログインとワーカーストリームへの Cloudflare Access の適用状況を確認できます。**Run connector diagnostics** でトンネルとローカルの接続先を診断します。
