@@ -236,7 +236,7 @@
                             <label for="agents-log-retention" class="form-label">Training jobs with retained agent logs</label>
                             <input id="agents-log-retention" type="number" class="form-control"
                                    x-model.number="config.log_retention_jobs" min="1" max="1000" required>
-                            <div class="form-text">Keep session logs for the most recent distinct jobs on which an agent ran. The default is 20.</div>
+                            <div class="form-text">Keep session logs for the most recent distinct jobs (default 20). Archived logs are kept until cleared.</div>
                         </div>
                         <button type="submit" class="btn btn-primary">Save settings</button>
                     </fieldset>
@@ -419,11 +419,19 @@
             <div class="col-lg-7">
                 <div class="notifications-card">
                     <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
-                        <h5 class="mb-0">Run history</h5>
-                        <button type="button" class="btn btn-sm btn-outline-primary" @click="refreshRuns()" :disabled="!!pending">Refresh</button>
+                        <h5 class="mb-0" x-text="viewingArchive ? 'Archived runs' : 'Run history'"></h5>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-primary" @click="loadRunHistory(!viewingArchive)" :disabled="!!pending"
+                                    x-text="viewingArchive ? 'Back to run history' : 'View archive'"></button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" x-show="!viewingArchive"
+                                    @click="archiveCompletedRuns()" :disabled="!!pending || !hasCompletedRuns">Archive completed runs</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" @click="clearCompletedRuns()"
+                                    :disabled="!!pending || !hasCompletedRuns" x-text="viewingArchive ? 'Clear archived runs' : 'Clear completed runs'"></button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" @click="refreshRuns()" :disabled="!!pending">Refresh</button>
+                        </div>
                     </div>
                     <div class="notifications-card-body">
-                        <p class="text-muted" x-show="!runs.length">No agent runs yet.</p>
+                        <p class="text-muted" x-show="!runs.length" x-text="viewingArchive ? 'No archived runs.' : 'No runs in history.'"></p>
                         <ul class="list-group list-group-flush mb-3">
                             <template x-for="run in runs" :key="run.id">
                                 <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">
@@ -441,10 +449,19 @@
                                         <button type="button" class="btn btn-sm btn-outline-primary" aria-haspopup="dialog"
                                                 aria-controls="agents-session-log"
                                                 @click="openLog(run, $event.currentTarget)">View log</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                x-show="!viewingArchive && run.status === 'completed'"
+                                                @click="archiveCompletedRuns(run.id)" :disabled="!!pending">Archive</button>
                                     </div>
                                 </li>
                             </template>
                         </ul>
+                        <div class="d-flex gap-2 mb-3" x-show="viewingArchive && (archivePage > 0 || hasMoreRuns)">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !archivePage"
+                                    @click="loadRunHistory(true, archivePage - 1)">Newer archived runs</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !hasMoreRuns"
+                                    @click="loadRunHistory(true, archivePage + 1)">Older archived runs</button>
+                        </div>
                         <template x-if="selectedRun">
                             <section class="border rounded p-3 text-break" aria-labelledby="agents-selected-run" x-ref="runDetails">
                                 <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">

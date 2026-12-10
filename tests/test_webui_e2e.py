@@ -10605,16 +10605,29 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                 });
                             }
                             if (body?.job_id === 'unknown') return Response.json({ detail: 'Training job not found' }, { status: 404 });
-                            if (method === 'POST') {
+                            const scope = url.searchParams.has('archived') ? 'archived' : 'current';
+                            const visibleRuns = () => store.runs.filter(run => (run.history_state || 'current') === scope);
+                            if (['archive-completed', 'clear-completed'].includes(id) && method === 'POST') {
+                                const state = id === 'archive-completed' ? 'archived' : 'cleared';
+                                const selected = url.searchParams.get('run_id');
+                                const completed = visibleRuns().filter(run => run.status === 'completed' && (!selected || run.id === selected));
+                                completed.forEach(run => { run.history_state = state; });
                                 result = {
-                                    ...body, config_name: 'default', id: 'manual-1', status: 'completed', event: 'manual',
+                                    runs: visibleRuns(), has_completed: visibleRuns().some(run => run.status === 'completed'),
+                                    [state]: completed.length,
+                                };
+                            } else if (method === 'POST') {
+                                result = {
+                                    ...body, config_name: 'default', id: 'manual-' + (store.runs.length + 1), status: 'completed', event: 'manual',
                                     template_name: store.templates.find(t => t.id === body.template_id).name,
                                     created_at: '2026-01-01T10:00:00Z', output: '<script>literal agent output</script>',
                                     retry_job_id: 'verification-job-2',
                                 };
                                 store.runs.unshift(result);
                             } else {
-                                result = id ? store.runs.find(run => run.id === id) : { runs: store.runs };
+                                result = id ? store.runs.find(run => run.id === id) : {
+                                    runs: visibleRuns(), has_completed: visibleRuns().some(run => run.status === 'completed'),
+                                };
                             }
                         }
                         sessionStorage.setItem('agentsTest', JSON.stringify(store));
@@ -10968,6 +10981,35 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             self.assertLessEqual(cards[0]["bottom"], cards[1]["top"])
         finally:
             driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+
+        click_button("Archive")
+        status("Archived 1 completed run.")
+        self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
+        self.assertFalse(driver.find_element(By.XPATH, "//button[normalize-space()='Clear completed runs']").is_enabled())
+        click_button("View archive")
+        click_button("View run")
+        wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
+        driver.execute_script("delete sessionStorage.agentLogState")
+        click_button("View log")
+        wait.until(EC.text_to_be_present_in_element(log_events, "Fixture assistant message"))
+        click_button("Close log", "agents-session-log")
+        click_button("Clear archived runs")
+        wait.until(EC.alert_is_present()).dismiss()
+        self.assertTrue(driver.find_element(By.ID, "agents-selected-run").is_displayed())
+        click_button("Clear archived runs")
+        wait.until(EC.alert_is_present()).accept()
+        status("Cleared 1 completed run.")
+        self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
+        wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No archived runs.']")))
+        click_button("Back to run history")
+        wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No runs in history.']")))
+
+        click_button("Run agent")
+        status("Agent run submitted.")
+        click_button("Clear completed runs")
+        wait.until(EC.alert_is_present()).accept()
+        status("Cleared 1 completed run.")
+        wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No runs in history.']")))
 
         template_link = driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']")
         self.assertEqual(template_link.get_dom_attribute("href"), f"{self.base_url}/web/trainer?agents=templates#agents")
