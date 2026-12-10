@@ -131,6 +131,85 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.metadata["prediction_id"], result.job_id)
         self.assertNotIn("imported", job.metadata)
 
+    async def test_named_credential_is_used_for_upload_submission_and_followups(self) -> None:
+        import httpx
+
+        from simpletuner.simpletuner_sdk.server.services.cloud import (
+            circuit_breaker,
+            cloud_upload_service,
+            credential_resolver,
+            job_logs,
+            job_submission,
+            job_sync,
+        )
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        archive = self.config_dir / "dataset.zip"
+        archive.write_bytes(b"fixture archive")
+        owner = 17
+        token = "fixture-owner-token"
+        resolver = AsyncMock()
+        resolver.resolve_replicate_credential.return_value = credential_resolver.ReplicateCredential(token, "training")
+        resolver.get_credential.return_value = token
+        provider = ReplicateCogClient()
+        calls = []
+
+        def rep(request):
+            self.assertEqual(request.headers["authorization"], f"Bearer {token}")
+            method, path = request.method, request.url.path
+            calls.append((method, path))
+            if path == "/v1/files":
+                return httpx.Response(201, json={"urls": {"get": "https://example.com/dataset"}})
+            if path.endswith("/versions"):
+                return httpx.Response(200, json={"results": [{"id": "version", "created_at": "2026-01-01T00:00:00Z"}]})
+            if path == "/v1/predictions":
+                self.assertEqual(json.loads(request.content)["input"]["images"], "https://example.com/dataset")
+                return httpx.Response(201, json={"id": "owner-prediction", "status": "starting"})
+            if path == "/v1/predictions/owner-prediction":
+                return httpx.Response(200, json={"id": "owner-prediction", "status": "processing", "logs": "Running"})
+            self.fail(f"Unexpected Replicate request {method} {path}")
+
+        async def upload_only(service, *_args, **_kwargs):
+            return await service._backend.upload_archive(str(archive))
+
+        service = job_submission.JobSubmissionService(self.store)
+        service._build_snapshot_metadata = AsyncMock(return_value={})
+        service._enqueue_job = AsyncMock()
+        ctx = job_submission.SubmissionContext(config={}, dataloader_config=[], user_id=owner)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(rep)) as http:
+            with (
+                patch.object(job_submission.ProviderFactory, "get_provider", return_value=provider),
+                patch.object(provider, "_get_http_client", return_value=http),
+                patch.object(credential_resolver, "get_credential_resolver", return_value=resolver),
+                patch.object(job_submission, "get_credential_resolver", return_value=resolver),
+                patch.object(cloud_upload_service.ReplicateUploadBackend, "_get_http_client", return_value=http),
+                patch.object(cloud_upload_service.CloudUploadService, "has_local_data", return_value=True),
+                patch.object(cloud_upload_service.CloudUploadService, "package_and_upload", new=upload_only),
+                patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
+            ):
+                result = await service.submit(ctx)
+                self.assertTrue(result.success, result.error)
+                job = await self.store.get_job(result.job_id)
+                self.assertEqual(job.user_id, owner)
+                self.assertEqual(job.metadata["replicate_credential_name"], "training")
+                self.assertNotIn(token, str(job.metadata))
+                self.assertEqual(await job_logs._fetch_cloud_logs(job), "Running")
+                self.assertEqual(await job_sync.sync_active_job_statuses(self.store), 1)
+                resolver.get_credential.assert_awaited_with("replicate", "training", owner)
+                resolver.get_credential.return_value = None
+                with self.assertRaisesRegex(RuntimeError, "no longer available"):
+                    await credential_resolver.get_replicate_job_auth(job)
+        self.assertEqual(
+            calls,
+            [
+                ("POST", "/v1/files"),
+                ("GET", "/v1/models/simpletuner/advanced-trainer-h100/versions"),
+                ("POST", "/v1/predictions"),
+                ("GET", "/v1/predictions/owner-prediction"),
+                ("GET", "/v1/predictions/owner-prediction"),
+            ],
+        )
+
     async def test_full_job_lifecycle_success(self) -> None:
         """Test complete job lifecycle: pending -> uploading -> running -> completed."""
         # 1. Create job in pending state

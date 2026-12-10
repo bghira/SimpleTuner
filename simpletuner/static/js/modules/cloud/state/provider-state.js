@@ -16,6 +16,7 @@ window.cloudProviderStateFactory = function() {
         tokenError: null,
         tokenSuccess: false,
         apiKeyState: {
+            requestId: 0,
             loading: false,
             valid: null,
             userInfo: null,

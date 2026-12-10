@@ -2180,6 +2180,73 @@ class TestCredentialAuditEvents(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("replacement-token", credentials[0].model_dump_json())
             self.assertNotIn(stored, credentials[0].model_dump_json())
 
+    async def test_replicate_uses_one_named_credential_without_sharing_it(self) -> None:
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        owner = await self.store.create_user("owner@example.com", "owner", password="example-pass")
+        other = await self.store.create_user("other@example.com", "other", password="example-pass")
+        resolver = CredentialResolver(self.store)
+        secrets = MagicMock()
+        secrets.get.return_value = None
+
+        with patch.object(resolver, "_get_secrets_manager", return_value=secrets):
+            await self.store.set_provider_credential(owner.id, "replicate", "my-training-key", "fixture-only-token")
+            self.assertEqual(await resolver.get_replicate_token(owner.id), "fixture-only-token")
+            self.assertIsNone(await resolver.get_replicate_token(other.id))
+            self.assertIsNone(await resolver.get_replicate_token())
+            await self.store.set_provider_credential(owner.id, "replicate", "other-account", "fixture-other-token")
+            self.assertIsNone(await resolver.get_replicate_token(owner.id))
+            await self.store.set_provider_credential(owner.id, "replicate", "api_token", "fixture-default-token")
+            self.assertEqual(await resolver.get_replicate_token(owner.id), "fixture-default-token")
+
+    async def test_replicate_settings_use_a_signed_in_users_saved_key(self) -> None:
+        import httpx
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud import _shared, providers
+        from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver, replicate_client
+
+        owner = await self.store.create_user("owner@example.com", "owner", password="example-pass")
+        other = await self.store.create_user("other@example.com", "other", password="example-pass")
+        await self.store.set_provider_credential(owner.id, "replicate", "my-training-key", "fixture-owner-token")
+        resolver = credential_resolver.CredentialResolver(self.store)
+        resolver._secrets = MagicMock()
+        resolver._secrets.get.return_value = None
+        resolver._secrets.get_replicate_token.return_value = None
+        store = AsyncMock()
+        store.get_provider_config.return_value = {}
+        client = replicate_client.ReplicateCogClient()
+        authenticated = []
+
+        def account(request):
+            self.assertEqual(request.url.path, "/v1/account")
+            authenticated.append(request.headers["authorization"])
+            return httpx.Response(200, json={"username": "fixture-account"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(account)) as http:
+            with (
+                patch.object(credential_resolver, "get_credential_resolver", return_value=resolver),
+                patch.object(replicate_client, "_get_credential_resolver", return_value=resolver),
+                patch.object(providers.ProviderFactory, "get_provider", return_value=client),
+                patch.object(client, "_get_http_client", return_value=http),
+                patch.object(_shared, "get_job_store", return_value=store),
+                patch.object(providers, "get_secrets_manager", return_value=resolver._secrets),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.cloud.secrets.get_secrets_manager",
+                    return_value=resolver._secrets,
+                ),
+            ):
+                owner_providers = await providers.list_providers(owner)
+                other_providers = await providers.list_providers(other)
+                self.assertTrue(next(item for item in owner_providers.providers if item["id"] == "replicate")["configured"])
+                self.assertFalse(next(item for item in other_providers.providers if item["id"] == "replicate")["configured"])
+                status = await providers.validate_replicate_key(owner)
+                self.assertTrue(status.valid)
+                self.assertEqual(status.user_info["credential_name"], "my-training-key")
+                self.assertEqual(status.user_info["token_source"], "user")
+                self.assertNotIn("fixture-owner-token", status.model_dump_json())
+                self.assertFalse((await providers.validate_replicate_key(other)).valid)
+        self.assertEqual(authenticated, ["Bearer fixture-owner-token"])
+
     async def test_validate_selected_replicate_credential(self) -> None:
         import httpx
 

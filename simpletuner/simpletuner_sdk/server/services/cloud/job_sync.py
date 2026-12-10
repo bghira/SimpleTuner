@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from .base import CloudJobStatus, JobType, UnifiedJob
+from .credential_resolver import get_replicate_job_auth
 from .factory import ProviderFactory
 
 if TYPE_CHECKING:
@@ -150,7 +151,7 @@ async def sync_active_job_statuses(
                     continue
 
                 try:
-                    cloud_status = await client.get_job_status(external_id)
+                    cloud_status = await client.get_job_status(external_id, **(await get_replicate_job_auth(job)))
                     updated = await store.update_job(
                         job.job_id,
                         {

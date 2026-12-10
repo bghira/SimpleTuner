@@ -9328,6 +9328,87 @@ class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("save_and_reload_replicate_credential", scenario)
 
 
+class ReplicateSavedCredentialsTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_saved_replicate_token_updates_sidebar_in_place(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 15)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                let credential = 'studio-key';
+                window.fetch = async (url, options = {}) => {
+                    const action = options.method || 'GET';
+                    if (url === '/api/cloud/providers') {
+                        return Response.json({providers: [{id: 'replicate', name: 'Replicate', configured: !!credential}]});
+                    }
+                    if (url === '/api/cloud/providers/replicate/validate') {
+                        return Response.json({
+                            valid: !!credential,
+                            user_info: credential ? {username: 'fixture-account', token_source: 'user', credential_name: credential} : null,
+                        });
+                    }
+                    if (url === '/api/users/me/credentials') {
+                        if (action === 'POST') {
+                            credential = JSON.parse(options.body).credential_name;
+                            return Response.json({success: true});
+                        }
+                        return Response.json(credential ? [{id: 1, provider: 'replicate', credential_name: credential}] : []);
+                    }
+                    if (url.includes('/api/users/me/credentials/replicate/') && action === 'DELETE') {
+                        credential = null;
+                        return Response.json({success: true});
+                    }
+                    if (url === '/api/cloud/providers/replicate/token' && action === 'DELETE') {
+                        throw new Error('The saved credential must not delete the shared token');
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            wait.until(
+                lambda d: d.execute_script(
+                    "const el = document.querySelector('#cloud-tab-content');"
+                    "const comp = el && window.Alpine?.$data(el);"
+                    "return comp && !comp.providersLoading && comp.getActiveProvider?.()?.configured;"
+                )
+            )
+            driver.execute_script(
+                "window.Alpine.$data(document.querySelector('#cloud-tab-content')).onboarding = "
+                "{data_understood: true, results_understood: true, cost_understood: true};"
+            )
+            page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
+            page.click_element(By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
+            card = (By.ID, "replicate-api-key-status")
+            wait.until(EC.text_to_be_present_in_element(card, "studio-key"))
+            self.assertIn("Connected", driver.find_element(*card).text)
+            self.assertIn("fixture-account", driver.find_element(*card).text)
+            self.assertFalse(driver.find_element(*card).find_element(By.CSS_SELECTOR, "[title='Disconnect']").is_displayed())
+
+            credentials = ".cloud-credentials"
+            page.click_element(By.CSS_SELECTOR, credentials + " button[aria-controls='cloud-credentials-body']")
+            page.click_element(By.CSS_SELECTOR, credentials + " [title^='Delete']")
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element(card, "Not Configured"))
+
+            select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, credentials + " select")))
+            Select(select).select_by_value("replicate")
+            driver.find_element(By.CSS_SELECTOR, credentials + " input[type=text]").send_keys("replacement-key")
+            driver.find_element(By.CSS_SELECTOR, credentials + " input[type=password]").send_keys("fixture-token")
+            page.click_element(By.CSS_SELECTOR, credentials + " button.btn-primary")
+            wait.until(EC.text_to_be_present_in_element(card, "replacement-key"))
+            self.assertIn("Connected", driver.find_element(*card).text)
+
+        self.for_each_browser("saved_replicate_token_sidebar", scenario)
+
+
 class CloudUploadProgressTestCase(_TrainerPageMixin, WebUITestCase):
     """Test cloud upload progress wiring for SSE updates."""
 

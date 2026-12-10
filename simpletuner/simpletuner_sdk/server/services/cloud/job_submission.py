@@ -14,11 +14,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from .base import CloudJobStatus, JobType, UnifiedJob
+from .credential_resolver import get_credential_resolver
 from .factory import ProviderFactory
 
 if TYPE_CHECKING:
     from .async_job_store import AsyncJobStore
     from .base import CloudJobInfo
+    from .cloud_upload_service import CloudUploadService
 
 logger = logging.getLogger(__name__)
 
@@ -130,15 +132,21 @@ class JobSubmissionService:
         upload_id = ctx.upload_id or str(uuid.uuid4())
         ctx.upload_id = upload_id
         upload_job_id: Optional[str] = None
-        from .cloud_upload_service import CloudUploadService
+        from .cloud_upload_service import CloudUploadService, ReplicateUploadBackend
 
-        upload_service = CloudUploadService()
+        credential = None
+        if ctx.provider == "replicate" and ctx.user_id is not None:
+            credential = await get_credential_resolver().resolve_replicate_credential(ctx.user_id)
+            if not credential:
+                return SubmissionResult(success=False, error="No effective Replicate credential. Check My API Credentials.")
+        backend = ReplicateUploadBackend(api_token=credential.token) if credential else None
+        upload_service = CloudUploadService(backend=backend)
         if upload_service.has_local_data(ctx.dataloader_config):
             upload_job_id = upload_id
             await self._create_upload_job(ctx, upload_job_id, snapshot_metadata)
 
         # Handle data upload if needed
-        upload_result = await self._handle_data_upload(ctx, upload_id, progress_callback, upload_job_id)
+        upload_result = await self._handle_data_upload(ctx, upload_service, upload_id, progress_callback, upload_job_id)
         if upload_result.error:
             return SubmissionResult(success=False, error=upload_result.error)
         data_url = upload_result.data_url
@@ -178,6 +186,7 @@ class JobSubmissionService:
                 hub_model_id=hub_model_id,
                 lycoris_config=lycoris_config_data,
                 hardware_profile=ctx.hardware_profile,
+                **({"credential": credential} if credential else {}),
             )
             if circuit:
                 await circuit.record_success()
@@ -243,6 +252,7 @@ class JobSubmissionService:
     async def _handle_data_upload(
         self,
         ctx: SubmissionContext,
+        upload_service: CloudUploadService,
         upload_id: str,
         progress_callback: Optional[Callable[[str, int, int, str], None]] = None,
         upload_job_id: Optional[str] = None,
@@ -257,9 +267,6 @@ class JobSubmissionService:
         Returns:
             _UploadResult with upload status, URL, or error
         """
-        from .cloud_upload_service import CloudUploadService
-
-        upload_service = CloudUploadService()
 
         if not upload_service.has_local_data(ctx.dataloader_config):
             return _UploadResult(uploaded=False, data_url=None)

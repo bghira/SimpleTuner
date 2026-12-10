@@ -14,6 +14,7 @@ import httpx
 from simpletuner.cog_config import cog_training_config
 
 from .base import CloudJobInfo, CloudJobStatus, CloudTrainerService
+from .credential_resolver import ReplicateCredential
 from .replicate_profiles import (
     DEFAULT_REPLICATE_HARDWARE_PROFILE,
     get_replicate_hardware_profile,
@@ -189,23 +190,6 @@ class ReplicateCogClient(CloudTrainerService):
         resolver = _get_credential_resolver()
         return await resolver.get_replicate_token(user_id)
 
-    async def get_token_source(self, user_id: Optional[int] = None) -> Optional[str]:
-        """Determine where the token would come from.
-
-        Args:
-            user_id: Optional user ID
-
-        Returns:
-            "user", "global", or None if no token available
-        """
-        resolver = _get_credential_resolver()
-        return await resolver.get_credential_source(
-            provider="replicate",
-            credential_name="api_token",
-            user_id=user_id,
-            global_key="REPLICATE_API_TOKEN",
-        )
-
     @property
     def provider_name(self) -> str:
         return "replicate"
@@ -239,7 +223,7 @@ class ReplicateCogClient(CloudTrainerService):
             self._http_client = httpx.AsyncClient(timeout=60.0)
         return self._http_client
 
-    async def get_latest_version(self, model_id: Optional[str] = None) -> str:
+    async def get_latest_version(self, model_id: Optional[str] = None, *, api_token: str | None = None) -> str:
         """
         Get the latest version for a model.
 
@@ -252,60 +236,60 @@ class ReplicateCogClient(CloudTrainerService):
         Raises:
             ValueError: If no versions are available
         """
-        versions = await self.list_model_versions(model_id or self._model)
+        versions = await self.list_model_versions(
+            model_id or self._model, **({"api_token": api_token} if api_token is not None else {})
+        )
         if not versions:
             raise ValueError(f"No versions available for model {model_id or self._model}")
         # versions are sorted newest first
         return versions[0]["full_version"]
 
-    async def get_effective_version(self, model_id: Optional[str] = None) -> str:
+    async def get_effective_version(self, model_id: Optional[str] = None, *, api_token: str | None = None) -> str:
         """Get the version to use - either the override or fetch latest."""
         if self._version:
             return self._version
-        return await self.get_latest_version(model_id or self._model)
+        return await self.get_latest_version(
+            model_id or self._model, **({"api_token": api_token} if api_token is not None else {})
+        )
 
     async def validate_credentials(
-        self, user_id: Optional[int] = None, *, credential_name: str = "api_token"
+        self, user_id: Optional[int] = None, *, credential_name: str | None = None
     ) -> Dict[str, Any]:
         """Validate credentials and return user info or error.
 
         Args:
             user_id: Optional user ID for per-user credential validation
-            credential_name: Saved key to check. Only api_token can use the shared token.
+            credential_name: Explicit saved key to check, or None to use the effective key.
         """
-        if credential_name == "api_token":
-            token = await self.get_token_for_user(user_id)
-            if not token:
-                return {"error": "REPLICATE_API_TOKEN not set"}
-        else:
-            token = await _get_credential_resolver().get_credential("replicate", credential_name, user_id=user_id)
-            if not token:
+        credential = await _get_credential_resolver().resolve_replicate_credential(user_id, credential_name=credential_name)
+        if not credential:
+            if credential_name is not None:
                 return {"error": "Saved Replicate credential unavailable"}
+            return {"error": "Save a Replicate credential. If you have several, name the one to use api_token."}
 
         try:
             client = await self._get_http_client()
             response = await client.get(
                 f"{REPLICATE_API_BASE}/account",
-                headers=self._get_headers(token),
+                headers=self._get_headers(credential.token),
             )
             response.raise_for_status()
             account = response.json()
-
-            token_source = await self.get_token_source(user_id) if credential_name == "api_token" else "user"
 
             return {
                 "valid": True,
                 "username": account.get("username"),
                 "name": account.get("name"),
                 "github_url": account.get("github_url"),
-                "token_source": token_source,
+                "token_source": credential.source,
+                "credential_name": credential.name,
             }
         except httpx.HTTPStatusError as exc:
-            logger.warning("Failed to validate Replicate credentials: %s", exc)
-            return {"error": f"HTTP {exc.response.status_code}: {exc.response.text}"}
-        except Exception as exc:
-            logger.warning("Failed to validate Replicate credentials: %s", exc)
-            return {"error": str(exc)}
+            logger.warning("Replicate credential validation failed with HTTP %s", exc.response.status_code)
+            return {"error": f"Replicate could not validate the API key (HTTP {exc.response.status_code})."}
+        except httpx.HTTPError:
+            logger.warning("Could not reach Replicate to validate the API key")
+            return {"error": "Could not reach Replicate to validate the API key."}
 
     async def list_jobs(self, limit: int = 50) -> List[CloudJobInfo]:
         """List recent predictions from Replicate."""
@@ -374,6 +358,8 @@ class ReplicateCogClient(CloudTrainerService):
         user_id: Optional[int] = None,
         lycoris_config: Optional[Dict[str, Any]] = None,
         hardware_profile: Optional[str] = None,
+        *,
+        credential: ReplicateCredential | None = None,
     ) -> CloudJobInfo:
         """Submit a new training job to Replicate.
 
@@ -388,8 +374,12 @@ class ReplicateCogClient(CloudTrainerService):
             lycoris_config: Optional LyCORIS configuration dict
             hardware_profile: SimpleTuner Replicate hardware profile/model to submit to
         """
-        # Get effective token for this user
-        token = await self.get_token_for_user(user_id)
+        if credential is None and user_id is not None:
+            credential = await _get_credential_resolver().resolve_replicate_credential(user_id)
+        if credential is not None:
+            token = credential.token
+        else:
+            token = await self.get_token_for_user() if user_id is None else None
         if not token:
             raise ValueError("REPLICATE_API_TOKEN not set (neither user nor global)")
 
@@ -399,7 +389,9 @@ class ReplicateCogClient(CloudTrainerService):
             profile = get_replicate_hardware_profile(hardware_profile or self._hardware_profile)
 
             # Get effective version (override or fetch latest)
-            effective_version = await self.get_effective_version(profile.model)
+            effective_version = await self.get_effective_version(
+                profile.model, **({"api_token": token} if credential else {})
+            )
             logger.info("Using Replicate model version: %s", effective_version)
 
             # Prepare input for the Cog predictor
@@ -455,6 +447,11 @@ class ReplicateCogClient(CloudTrainerService):
                     "webhook_url": webhook_url,
                     "hardware_profile": profile.id,
                     "model": profile.model,
+                    **(
+                        {"replicate_credential_name": credential.name}
+                        if credential is not None and credential.name is not None
+                        else {}
+                    ),
                 },
             )
         except httpx.HTTPStatusError as exc:
@@ -464,16 +461,17 @@ class ReplicateCogClient(CloudTrainerService):
             logger.error("Failed to submit Replicate job: %s", exc)
             raise
 
-    async def cancel_job(self, job_id: str) -> bool:
+    async def cancel_job(self, job_id: str, *, api_token: str | None = None) -> bool:
         """Cancel a running prediction."""
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             return False
 
         try:
             client = await self._get_http_client()
             response = await client.post(
                 f"{REPLICATE_API_BASE}/predictions/{job_id}/cancel",
-                headers=self._get_headers(),
+                headers=self._get_headers(token),
             )
             response.raise_for_status()
             return True
@@ -488,16 +486,17 @@ class ReplicateCogClient(CloudTrainerService):
             logger.warning("Failed to cancel Replicate job %s: %s", job_id, exc)
             return False
 
-    async def get_job_logs(self, job_id: str) -> str:
+    async def get_job_logs(self, job_id: str, *, api_token: str | None = None) -> str:
         """Fetch logs for a prediction."""
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             return "(No API token configured)"
 
         try:
             client = await self._get_http_client()
             response = await client.get(
                 f"{REPLICATE_API_BASE}/predictions/{job_id}",
-                headers=self._get_headers(),
+                headers=self._get_headers(token),
             )
             response.raise_for_status()
             prediction = response.json()
@@ -518,16 +517,17 @@ class ReplicateCogClient(CloudTrainerService):
             logger.warning("Failed to fetch logs for job %s: %s", job_id, exc)
             return f"(Error fetching logs: {exc})"
 
-    async def get_job_status(self, job_id: str) -> CloudJobInfo:
+    async def get_job_status(self, job_id: str, *, api_token: str | None = None) -> CloudJobInfo:
         """Get current status of a prediction."""
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             raise ValueError("REPLICATE_API_TOKEN not set")
 
         try:
             client = await self._get_http_client()
             response = await client.get(
                 f"{REPLICATE_API_BASE}/predictions/{job_id}",
-                headers=self._get_headers(),
+                headers=self._get_headers(token),
             )
             response.raise_for_status()
             prediction = response.json()
@@ -562,14 +562,14 @@ class ReplicateCogClient(CloudTrainerService):
             logger.error("Failed to get status for job %s: %s", job_id, exc)
             raise
 
-    async def get_billing_info(self) -> Dict[str, Any]:
+    async def get_billing_info(self, *, api_token: str | None = None) -> Dict[str, Any]:
         """
         Get billing/hardware information for Replicate.
 
         Note: Credit balance is not available via Replicate's public API.
         Use the Replicate dashboard to check your balance.
         """
-        if not self._token:
+        if not (api_token or self._token):
             return {
                 "balance": None,
                 "error": "No API token configured",
@@ -583,7 +583,9 @@ class ReplicateCogClient(CloudTrainerService):
             "default_hardware": "gpu-l40s",
         }
 
-    async def list_model_versions(self, model_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    async def list_model_versions(
+        self, model_id: Optional[str] = None, *, api_token: str | None = None
+    ) -> List[Dict[str, Any]]:
         """
         List available versions for a model.
 
@@ -593,7 +595,8 @@ class ReplicateCogClient(CloudTrainerService):
         Returns:
             List of version info dicts sorted by created_at descending (newest first).
         """
-        if not self._token:
+        token = api_token or self._token
+        if not token:
             return []
 
         # Use provided model_id, or extract from version override, or use default model
@@ -613,7 +616,7 @@ class ReplicateCogClient(CloudTrainerService):
 
             response = await client.get(
                 f"{REPLICATE_API_BASE}/models/{model_id}/versions",
-                headers=self._get_headers(),
+                headers=self._get_headers(token),
             )
             response.raise_for_status()
             data = response.json()

@@ -16,6 +16,8 @@ Replicate es una plataforma en la nube para ejecutar modelos de ML. SimpleTuner 
    ```
 3. Abre la Web UI → pestaña Cloud → haz clic en **Validate** para verificar
 
+Para usar una clave personal, guárdala con el proveedor **Replicate** en **Cloud → Replicate → Settings → My API Credentials**. Si solo hay una clave activa, se usa automáticamente con cualquier nombre. Si tienes varias claves de Replicate, llama `api_token` a la que quieras usar. Si no hay una clave personal seleccionada, SimpleTuner puede seguir usando el token compartido del servidor.
+
 ## Flujo de datos
 
 | Tipo de datos | Destino | Retención |

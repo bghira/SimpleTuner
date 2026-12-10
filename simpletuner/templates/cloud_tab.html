@@ -11,6 +11,7 @@
      data-tab-name="cloud"
      x-data='cloudDashboardComponent({{ cloud_ctx | tojson | safe }})'
      x-init="init()"
+     @replicate-credentials-changed="loadProviders()"
      @beforeunload.window="destroy()">
 
 
