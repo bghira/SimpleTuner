@@ -16,6 +16,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from ..services.cloud.audit import AuditEventType, audit_log
 from ..services.cloud.auth import UserStore, require_permission
+from ..services.cloud.auth.credential_encryption import encrypt_credential
 from ..services.cloud.auth.middleware import invalidate_single_user_mode
 from ..services.cloud.auth.models import AuthProvider, User
 
@@ -1315,7 +1316,7 @@ async def set_my_credential(
             user_id=user.id,
             provider=data.provider,
             credential_name=data.credential_name,
-            value=data.value,
+            credential_value=encrypt_credential(data.value, tagged=True),
             description=data.description,
         )
 
@@ -1443,7 +1444,7 @@ async def set_user_credential(
             user_id=user_id,
             provider=data.provider,
             credential_name=data.credential_name,
-            value=data.value,
+            credential_value=encrypt_credential(data.value, tagged=True),
             description=data.description,
         )
 

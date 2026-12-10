@@ -56,7 +56,7 @@ from .stores import (
 logger = logging.getLogger(__name__)
 
 # Schema version for user tables
-USER_SCHEMA_VERSION = 7
+USER_SCHEMA_VERSION = 8
 
 
 class UserStore:
@@ -222,8 +222,8 @@ class UserStore:
         if from_version < 5 <= to_version:
             self._ensure_org_id_column(cursor)
 
-        # v6 -> v7: Ensure provider_credentials has all required columns
-        if from_version < 7 <= to_version:
+        # v7 added credential metadata and v8 added the optional description.
+        if from_version < 8 <= to_version:
             self._ensure_provider_credentials_columns(cursor)
 
     def _ensure_org_id_column(self, cursor) -> None:
@@ -253,6 +253,7 @@ class UserStore:
 
         required_columns = {
             "credential_value": "TEXT NOT NULL DEFAULT ''",
+            "description": "TEXT",
             "created_at": "TEXT NOT NULL DEFAULT ''",
             "updated_at": "TEXT",
             "last_used_at": "TEXT",
@@ -842,9 +843,10 @@ class UserStore:
         provider: str,
         credential_name: str,
         credential_value: str,
+        description: Optional[str] = None,
     ) -> int:
         """Set or update a provider credential for a user."""
-        return await self._credentials.set(user_id, provider, credential_name, credential_value)
+        return await self._credentials.set(user_id, provider, credential_name, credential_value, description)
 
     async def get_provider_credential(
         self,
