@@ -26,6 +26,7 @@ from ...services.cloud import CloudJobStatus, JobType, UnifiedJob
 from ...services.cloud.auth import get_current_user, get_optional_user, require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.commands import CommandContext, SubmitJobCommand
+from ...services.cloud.credential_resolver import get_replicate_job_auth
 from ...services.cloud.exceptions import PermissionDeniedError
 from ...services.cloud.external_ids import get_external_job_id
 from ...services.cloud.factory import ProviderFactory
@@ -440,7 +441,7 @@ async def cancel_job(
                 return {"success": True, "job_id": job_id, "status": CloudJobStatus.CANCELLED.value}
 
             client = ProviderFactory.get_provider(job.provider)
-            success = await client.cancel_job(external_id)
+            success = await client.cancel_job(external_id, **(await get_replicate_job_auth(job)))
             if not success:
                 raise ProviderError(job.provider, f"Failed to cancel job {job_id}")
         except ValueError:

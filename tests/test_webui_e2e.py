@@ -9178,6 +9178,59 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("remote_access_wizard", scenario)
 
 
+class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_configuration_and_billing_are_direct_actions(self) -> None:
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 10)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            self._show_configured_cloud_dashboard(driver)
+
+            toolbar = driver.find_element(By.CLASS_NAME, "cloud-action-bar")
+            gear = toolbar.find_element(By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']")
+            billing = toolbar.find_element(By.CSS_SELECTOR, "a[title='Billing']")
+            self.assertEqual(gear.accessible_name, "Configuration")
+            self.assertTrue(gear.find_element(By.CLASS_NAME, "fa-cog").is_displayed())
+            self.assertTrue(billing.find_element(By.CLASS_NAME, "fa-dollar-sign").is_displayed())
+            self.assertEqual(billing.get_attribute("href"), "https://replicate.com/account/billing")
+            self.assertEqual(billing.get_attribute("target"), "_blank")
+
+            driver.set_window_size(390, 900)
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    const bounds = arguments[0].getBoundingClientRect();
+                    return [arguments[1], arguments[2]].every(button => {
+                        const box = button.getBoundingClientRect();
+                        return box.left >= bounds.left && box.right <= Math.min(bounds.right, window.innerWidth);
+                    });
+                    """,
+                    toolbar,
+                    gear,
+                    billing,
+                ),
+                "Both actions should fit inside the toolbar on a narrow screen",
+            )
+            driver.set_window_size(1280, 900)
+
+            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
+            gear.click()
+            panel = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
+            self.assertEqual(gear.get_attribute("aria-expanded"), "true")
+            self.assertTrue(panel.find_element(By.CSS_SELECTOR, "a[title='Documentation']").is_displayed())
+            panel.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
+            wait.until(EC.invisibility_of_element(panel))
+            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
+
+        self.for_each_browser("cloud_toolbar_actions", scenario)
+
+
 class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
     """Ensure the Cloud tab default matches UI Settings."""
 
@@ -9212,6 +9265,93 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
 class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def _open_credentials_settings(self, driver):
+        page = self._trainer_page(driver)
+        page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+        self._show_configured_cloud_dashboard(driver)
+        page.click_element(By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']")
+        return WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable(
+                (By.CSS_SELECTOR, ".cloud-credentials button[aria-controls='cloud-credentials-body']")
+            )
+        )
+
+    def test_narrow_credentials_sidebar_layout_and_supported_actions(self):
+        self.with_sample_environment()
+        long_name = "training_" + "x" * 55
+
+        def scenario(driver, _browser):
+            driver.set_window_size(1440, 960)
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const credentials = [
+                    {id: 1, provider: 'cloudflare_tunnel', credential_name: 'api_token'},
+                    {id: 2, provider: 'cloudflare_tunnel', credential_name: 'connector'},
+                    {id: 3, provider: 'replicate', credential_name: arguments[0], last_used_at: new Date().toISOString()},
+                ];
+                window.fetch = async (url, options = {}) => {
+                    if (url === '/api/users/me/credentials') return Response.json(credentials);
+                    if (url === '/api/users/me/credentials/validate') {
+                        window.validatedCredential = JSON.parse(options.body);
+                        return Response.json({valid: true});
+                    }
+                    return original(url, options);
+                };
+                """,
+                long_name,
+            )
+            toggle = self._open_credentials_settings(driver)
+            wait = WebDriverWait(driver, 10)
+            header_padding = driver.execute_script(
+                "const s = getComputedStyle(arguments[0]); return [parseFloat(s.paddingTop), parseFloat(s.paddingBottom)];",
+                toggle,
+            )
+            self.assertGreaterEqual(min(header_padding), 10, "The credentials header should have vertical padding")
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+            toggle.send_keys(Keys.ENTER)
+            wait.until(lambda _driver: toggle.get_attribute("aria-expanded") == "true")
+            rows = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, ".cloud-credentials li")))
+            self.assertEqual(len(rows), 3)
+            for row in rows[:2]:
+                self.assertEqual(row.find_element(By.CLASS_NAME, "badge").text, "Cloudflare Tunnel")
+                self.assertFalse(row.find_elements(By.CSS_SELECTOR, "button[aria-label^='Validate ']"))
+
+            replicate = rows[-1]
+            self.assertEqual(replicate.find_element(By.TAG_NAME, "code").text.replace("\n", ""), long_name)
+            self.assertEqual(replicate.find_element(By.TAG_NAME, "time").text, "just now")
+            provider = driver.find_element(By.ID, "cloud-credential-provider")
+            name = driver.find_element(By.ID, "cloud-credential-name")
+            value = driver.find_element(By.ID, "cloud-credential-value")
+            self.assertEqual([field.accessible_name for field in (provider, name, value)], ["Provider", "Name", "Value"])
+            self.assertGreaterEqual(min(provider.size["width"], name.size["width"]), 130)
+            self.assertGreater(value.size["width"], provider.size["width"])
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    const code = arguments[0].querySelector('code');
+                    const body = arguments[0].closest('#cloud-credentials-body');
+                    return code.scrollWidth <= code.clientWidth && body.scrollWidth <= body.clientWidth;
+                    """,
+                    replicate,
+                ),
+                "Long credential names should wrap without overflowing the sidebar",
+            )
+            validate = replicate.find_element(By.CSS_SELECTOR, "button[aria-label^='Validate ']")
+            validate.click()
+            wait.until(lambda d: d.execute_script("return !!window.validatedCredential"))
+            self.assertEqual(
+                driver.execute_script("return window.validatedCredential"),
+                {"provider": "replicate", "credential_name": long_name},
+            )
+            toggle.send_keys(Keys.SPACE)
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-credentials-body")))
+
+        self.for_each_browser("narrow_credentials_sidebar", scenario)
+
     def test_save_and_reload_replicate_credential(self):
         self.with_sample_environment()
         name = "test_cloud_save"
@@ -9220,30 +9360,22 @@ class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
         def scenario(driver, _browser):
             page = self._trainer_page(driver)
             wait = WebDriverWait(driver, 10)
-            card = "[x-data='myCredentialsComponent()']"
 
             def open_credentials():
                 page.navigate_to_trainer()
                 self.dismiss_onboarding(driver)
-                page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
-                self._show_configured_cloud_dashboard(driver)
-                page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
-                page.click_element(
-                    By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]"
-                )
-                page.click_element(By.CSS_SELECTOR, card + " .cloud-card-header")
+                self._open_credentials_settings(driver).click()
 
             open_credentials()
-            provider = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, card + " select")))
+            provider = wait.until(EC.element_to_be_clickable((By.ID, "cloud-credential-provider")))
             Select(provider).select_by_value("replicate")
-            driver.find_element(By.CSS_SELECTOR, card + " input[type=text]").send_keys(name)
-            driver.find_element(By.CSS_SELECTOR, card + " input[type=password]").send_keys("dummy-replicate-token")
-            page.click_element(By.CSS_SELECTOR, card + " button.btn-primary")
-            row = (By.XPATH, f"//div[@x-data='myCredentialsComponent()']//code[text()='{name}']/..")
+            driver.find_element(By.ID, "cloud-credential-name").send_keys(name)
+            driver.find_element(By.ID, "cloud-credential-value").send_keys("dummy-replicate-token", Keys.ENTER)
+            row = (By.XPATH, f"//li[contains(@class,'cloud-credentials__row')][.//code[text()='{name}']]")
             wait.until(EC.visibility_of_element_located(row))
             open_credentials()
             saved = wait.until(EC.visibility_of_element_located(row))
-            self.assertEqual(saved.find_element(By.CSS_SELECTOR, ".badge").text, "replicate")
+            self.assertEqual(saved.find_element(By.CLASS_NAME, "badge").text, "Replicate")
 
         self.for_each_browser("save_and_reload_replicate_credential", scenario)
 
@@ -9313,6 +9445,87 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertTrue(section.is_displayed())
 
         self.for_each_browser("cloud_pending_approvals", scenario)
+
+
+class ReplicateSavedCredentialsTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_saved_replicate_token_updates_sidebar_in_place(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 15)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                let credential = 'studio-key';
+                window.fetch = async (url, options = {}) => {
+                    const action = options.method || 'GET';
+                    if (url === '/api/cloud/providers') {
+                        return Response.json({providers: [{id: 'replicate', name: 'Replicate', configured: !!credential}]});
+                    }
+                    if (url === '/api/cloud/providers/replicate/validate') {
+                        return Response.json({
+                            valid: !!credential,
+                            user_info: credential ? {username: 'fixture-account', token_source: 'user', credential_name: credential} : null,
+                        });
+                    }
+                    if (url === '/api/users/me/credentials') {
+                        if (action === 'POST') {
+                            credential = JSON.parse(options.body).credential_name;
+                            return Response.json({success: true});
+                        }
+                        return Response.json(credential ? [{id: 1, provider: 'replicate', credential_name: credential}] : []);
+                    }
+                    if (url.includes('/api/users/me/credentials/replicate/') && action === 'DELETE') {
+                        credential = null;
+                        return Response.json({success: true});
+                    }
+                    if (url === '/api/cloud/providers/replicate/token' && action === 'DELETE') {
+                        throw new Error('The saved credential must not delete the shared token');
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            wait.until(
+                lambda d: d.execute_script(
+                    "const el = document.querySelector('#cloud-tab-content');"
+                    "const comp = el && window.Alpine?.$data(el);"
+                    "return comp && !comp.providersLoading && comp.getActiveProvider?.()?.configured;"
+                )
+            )
+            driver.execute_script(
+                "window.Alpine.$data(document.querySelector('#cloud-tab-content')).onboarding = "
+                "{data_understood: true, results_understood: true, cost_understood: true};"
+            )
+            page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
+            page.click_element(By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
+            card = (By.ID, "replicate-api-key-status")
+            wait.until(EC.text_to_be_present_in_element(card, "studio-key"))
+            self.assertIn("Connected", driver.find_element(*card).text)
+            self.assertIn("fixture-account", driver.find_element(*card).text)
+            self.assertFalse(driver.find_element(*card).find_element(By.CSS_SELECTOR, "[title='Disconnect']").is_displayed())
+
+            credentials = ".cloud-credentials"
+            page.click_element(By.CSS_SELECTOR, credentials + " button[aria-controls='cloud-credentials-body']")
+            page.click_element(By.CSS_SELECTOR, credentials + " [title^='Delete']")
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element(card, "Not Configured"))
+
+            select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, credentials + " select")))
+            Select(select).select_by_value("replicate")
+            driver.find_element(By.CSS_SELECTOR, credentials + " input[type=text]").send_keys("replacement-key")
+            driver.find_element(By.CSS_SELECTOR, credentials + " input[type=password]").send_keys("fixture-token")
+            page.click_element(By.CSS_SELECTOR, credentials + " button.btn-primary")
+            wait.until(EC.text_to_be_present_in_element(card, "replacement-key"))
+            self.assertIn("Connected", driver.find_element(*card).text)
+
+        self.for_each_browser("saved_replicate_token_sidebar", scenario)
 
 
 class CloudUploadProgressTestCase(_TrainerPageMixin, WebUITestCase):
@@ -9395,6 +9608,66 @@ class CloudUploadProgressTestCase(_TrainerPageMixin, WebUITestCase):
             )
 
         self.for_each_browser("test_upload_progress_uses_webhooks_endpoint", scenario)
+
+
+class CloudRealtimeIndicatorTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_realtime_status_has_one_label_and_a_padded_square_icon(self) -> None:
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 10)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            self._show_configured_cloud_dashboard(driver)
+
+            badge = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".sse-status-indicator")))
+            driver.execute_script("window.SSEManager?.disconnect();")
+
+            def show_status(status, message):
+                driver.execute_script(
+                    "window.updateConnectionStatus(arguments[0], arguments[1]);",
+                    status,
+                    message,
+                )
+
+            show_status("connected", "Connected")
+            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Connected")
+            self.assertEqual(badge.accessible_name, "Real-time updates: Connected")
+            self.assertIn("text-bg-success", badge.get_attribute("class").split())
+            self.assertTrue(badge.find_element(By.CLASS_NAME, "fa-plug").is_displayed())
+
+            for width in (1280, 710):
+                driver.set_window_size(width, 900)
+                metrics = driver.execute_script(
+                    """
+                    const badge = arguments[0];
+                    const box = badge.getBoundingClientRect();
+                    const icon = badge.querySelector('i').getBoundingClientRect();
+                    return {
+                        width: box.width, height: box.height,
+                        radius: parseFloat(getComputedStyle(badge).borderTopLeftRadius),
+                        top: icon.top - box.top, bottom: box.bottom - icon.bottom,
+                    };
+                    """,
+                    badge,
+                )
+                self.assertAlmostEqual(metrics["width"], metrics["height"], delta=1)
+                self.assertGreater(metrics["radius"], 0)
+                self.assertLess(metrics["radius"], metrics["height"] / 2)
+                self.assertGreaterEqual(min(metrics["top"], metrics["bottom"]), 4)
+
+            show_status("reconnecting", "Reconnecting in 5s...")
+            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Reconnecting in 5s...")
+            self.assertIn("text-bg-warning", badge.get_attribute("class").split())
+            show_status("disconnected", "")
+            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Disconnected")
+            self.assertIn("text-bg-danger", badge.get_attribute("class").split())
+
+        self.for_each_browser("cloud_realtime_indicator", scenario)
 
 
 class CloudHardwareProfileSubmitTestCase(_TrainerPageMixin, WebUITestCase):
@@ -9772,8 +10045,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
             def open_tunnel():
                 click((By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']"))
                 self._show_configured_cloud_dashboard(driver)
-                click((By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']"))
-                click((By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]"))
+                click((By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']"))
                 click((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']"))
                 return wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))
 
@@ -9840,14 +10112,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
                 button.click()
 
-            click(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']"))))
-            click(
-                wait.until(
-                    EC.element_to_be_clickable(
-                        (By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
-                    )
-                )
-            )
+            click(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']"))))
             launch = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']")))
             click(launch)
             dialog = wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))

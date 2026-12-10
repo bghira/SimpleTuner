@@ -24,7 +24,7 @@ Provider setup पूरा करने के बाद यहाँ लौट
 Provider कॉन्फ़िगर होने के बाद:
 
 1. `http://localhost:8001` खोलें और **Cloud** tab पर जाएँ
-2. **Settings** (gear icon) → **Validate** में credentials verify करें
+2. **Configuration** (gear icon) खोलें और **API Key** कार्ड में कनेक्शन की स्थिति देखें
 3. Model/Training/Dataloader tabs में training कॉन्फ़िगर करें
 4. **Train in Cloud** क्लिक करें
 5. Upload summary समीक्षा करें और **Submit** क्लिक करें
@@ -93,6 +93,8 @@ Gear icon पर क्लिक करके देखें:
 - Local model delivery के लिए **Webhook URL**
 - runaway खर्च से बचने के लिए **Cost limits**
 - **Hardware info** (GPU type, cost per hour)
+
+Replicate की बिलिंग नए टैब में खोलने के लिए अलग **Billing** ($) बटन का इस्तेमाल करें। **Configuration** साइडबार में किताब का आइकन दस्तावेज़ खोलता है।
 
 ## API Workflow
 

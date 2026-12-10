@@ -24,7 +24,7 @@
 配置好提供方后：
 
 1. 打开 `http://localhost:8001`，进入 **Cloud** 选项卡
-2. 在 **Settings**（齿轮图标）中点击 **Validate** 验证凭据
+2. 打开 **Configuration**（齿轮图标），在 **API Key** 卡片中查看连接状态
 3. 在 Model/Training/Dataloader 选项卡配置训练
 4. 点击 **Train in Cloud**
 5. 查看上传摘要后点击 **Submit**
@@ -93,6 +93,8 @@
 - **Webhook URL**（本地模型交付）
 - **成本上限**（避免超额支出）
 - **硬件信息**（GPU 类型、小时费用）
+
+点击单独的 **Billing**（$）按钮可在新标签页中打开 Replicate 账单。点击 **Configuration** 侧栏中的书本图标可打开文档。
 
 ## API 流程
 

@@ -19,6 +19,7 @@ from simpletuner.helpers.utils.log_text import strip_ansi
 from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
 
 from .base import JobType
+from .credential_resolver import get_replicate_job_auth
 from .external_ids import get_external_job_id
 from .factory import ProviderFactory
 
@@ -174,7 +175,7 @@ async def _fetch_cloud_logs(job: "UnifiedJob") -> str:
         external_id = get_external_job_id(job)
         if not external_id:
             return "(Job has not reached the provider yet)"
-        return await client.get_job_logs(external_id)
+        return await client.get_job_logs(external_id, **(await get_replicate_job_auth(job)))
     except ValueError:
         return f"(Unknown provider: {job.provider})"
     except Exception as exc:
@@ -329,7 +330,7 @@ async def get_inline_progress(job: "UnifiedJob") -> InlineProgress:
             external_id = get_external_job_id(job)
             if not external_id:
                 return result
-            logs = await client.get_job_logs(external_id)
+            logs = await client.get_job_logs(external_id, **(await get_replicate_job_auth(job)))
             if logs:
                 lines = logs.strip().split("\n")
                 if lines:

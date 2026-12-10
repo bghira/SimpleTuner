@@ -18,6 +18,7 @@ window.cloudProviderMethods = {
         } finally {
             this.providersLoading = false;
             this.loadProviderConfig();
+            await this.validateApiKey();
         }
     },
 
@@ -141,33 +142,26 @@ window.cloudProviderMethods = {
     },
 
     async validateApiKey() {
-        if (this.apiKeyState.loading) return;
-
-        const provider = this.getActiveProvider();
-        if (!provider?.configured) {
-            this.apiKeyState.valid = false;
-            return;
-        }
-
+        const requestId = ++this.apiKeyState.requestId;
         this.apiKeyState.loading = true;
         this.apiKeyState.error = null;
+        this.apiKeyState.userInfo = null;
 
         try {
             const response = await fetch('/api/cloud/providers/replicate/validate');
-            if (response.ok) {
-                const data = await response.json();
-                this.apiKeyState.valid = data.valid;
-                this.apiKeyState.userInfo = data.username || null;
-            } else {
-                this.apiKeyState.valid = false;
-                this.apiKeyState.error = 'API key validation failed';
-            }
+            const data = response.ok ? await response.json() : null;
+            if (requestId !== this.apiKeyState.requestId) return;
+            this.apiKeyState.valid = data?.valid === true;
+            this.apiKeyState.userInfo = data?.user_info || null;
+            this.apiKeyState.error = data?.error || (response.ok ? null : 'API key validation failed');
         } catch (error) {
-            this.apiKeyState.valid = false;
-            this.apiKeyState.error = 'Network error';
+            if (requestId === this.apiKeyState.requestId) {
+                this.apiKeyState.valid = false;
+                this.apiKeyState.error = 'Network error';
+            }
             console.error('Failed to validate API key:', error);
         } finally {
-            this.apiKeyState.loading = false;
+            if (requestId === this.apiKeyState.requestId) this.apiKeyState.loading = false;
         }
     },
 

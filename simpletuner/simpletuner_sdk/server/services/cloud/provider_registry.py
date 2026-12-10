@@ -84,7 +84,7 @@ def is_valid_provider(provider_id: str) -> bool:
     return provider_id in PROVIDER_DEFINITIONS
 
 
-async def get_enriched_providers() -> List[Dict[str, Any]]:
+async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, Any]]:
     """Get all providers with dynamic runtime data.
 
     This enriches the static definitions with:
@@ -93,6 +93,7 @@ async def get_enriched_providers() -> List[Dict[str, Any]]:
     - Hardware info and costs
     """
     from ...routes.cloud._shared import get_job_store
+    from .credential_resolver import get_credential_resolver
     from .replicate_client import (
         DEFAULT_HARDWARE_INFO,
         DEFAULT_MODEL,
@@ -151,7 +152,10 @@ async def get_enriched_providers() -> List[Dict[str, Any]]:
                     "version": version_override,
                     "hardware": l40s_info.get("name", definition.default_hardware),
                     "cost_per_hour": round(cost_per_hour, 2),
-                    "configured": bool(get_secrets_manager().get_replicate_token()),
+                    "configured": (
+                        await get_credential_resolver().get_replicate_credential_name(user_id) is not None
+                        or bool(get_secrets_manager().get_replicate_token())
+                    ),
                     "hardware_profile": default_profile.id,
                     "hardware_profiles": profile_options,
                 }

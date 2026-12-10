@@ -51,7 +51,6 @@ if (!window.cloudDashboardComponent) {
              */
             _loadCoreData() {
                 this.loadProviders();
-                this.validateApiKey();
                 this.loadJobs();
                 this.loadMetrics();
             },
@@ -635,6 +634,11 @@ if (!window.cloudDashboardComponent) {
                 return this.jobs.filter(j => j.status === 'running').length;
             },
             // Getters that were in coreMethods - moved here to avoid spread evaluation
+            get sseStatusLabel() {
+                const status = this.sseConnection?.status || 'unknown';
+                const message = this.sseConnection?.message?.trim() || status[0].toUpperCase() + status.slice(1);
+                return 'Real-time updates: ' + message;
+            },
             get sseStatusColor() {
                 if (!this.sseConnection) return 'secondary';
                 const statusColors = {

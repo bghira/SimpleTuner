@@ -16,6 +16,8 @@ Replicate 是用于运行机器学习模型的云平台。SimpleTuner 使用 Rep
    ```
 3. 打开 Web UI → Cloud 选项卡 → 点击 **Validate** 验证
 
+要使用个人密钥，请在 **Cloud → Replicate → Settings → My API Credentials** 中选择 **Replicate** 提供商并保存密钥。如果只有一个有效密钥，SimpleTuner 会自动使用它，无论其名称是什么。如果有多个 Replicate 密钥，请将要使用的密钥命名为 `api_token`。没有选定个人密钥时，SimpleTuner 仍可使用服务器的共享令牌。
+
 ## 数据流向
 
 | 数据类型 | 目的地 | 保留时间 |

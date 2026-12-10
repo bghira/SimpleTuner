@@ -1,6 +1,6 @@
 <!-- partials/cloud_action_bar.html - Primary action bar -->
 <div class="cloud-action-bar">
-    <div class="d-flex justify-content-between align-items-center">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <!-- Primary Action (left) -->
         <div class="d-flex align-items-center gap-2">
             <button type="button"
@@ -36,7 +36,7 @@
         </div>
 
         <!-- Utility Actions (right) -->
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex align-items-center flex-wrap gap-2">
             <!-- Show checklist button (when hidden) -->
             <button type="button"
                     class="btn btn-outline-info btn-sm"
@@ -113,52 +113,32 @@
             </template>
 
             <!-- SSE Connection Status -->
-            <div class="sse-status-indicator"
-                 x-show="sseConnection"
-                 :title="'Real-time updates: ' + (sseConnection?.status || 'unknown') + (sseConnection?.message ? ' - ' + sseConnection.message : '')">
-                <span class="badge rounded-pill d-flex align-items-center gap-1"
-                      :class="{
-                          'bg-success': sseConnection?.status === 'connected',
-                          'bg-danger': sseConnection?.status === 'disconnected',
-                          'bg-warning text-dark': sseConnection?.status === 'reconnecting',
-                          'bg-info': sseConnection?.status === 'connecting',
-                          'bg-secondary': !sseConnection || !['connected', 'disconnected', 'reconnecting', 'connecting'].includes(sseConnection.status)
-                      }"
-                      style="font-size: 0.65rem; padding: 0.25rem 0.5rem;">
-                    <i class="fas" :class="sseStatusIcon" style="font-size: 0.6rem;"></i>
-                    <span class="d-none d-md-inline" x-text="sseConnection?.status === 'connected' ? 'Live' : (sseConnection?.status || 'unknown')"></span>
-                </span>
-            </div>
+            <span class="sse-status-indicator"
+                  role="img"
+                  x-show="sseConnection"
+                  :title="sseStatusLabel"
+                  :aria-label="sseStatusLabel"
+                  :class="'text-bg-' + sseStatusColor">
+                <i class="fas" :class="sseStatusIcon" aria-hidden="true"></i>
+            </span>
 
-            <!-- Settings dropdown -->
-            <div class="dropdown">
-                <button type="button"
-                        class="btn btn-outline-secondary btn-sm"
-                        data-bs-toggle="dropdown"
-                        aria-expanded="false"
-                        title="Settings">
-                    <i class="fas fa-cog"></i>
-                </button>
-                <ul class="dropdown-menu dropdown-menu-end dropdown-menu-dark">
-                    <li>
-                        <button class="dropdown-item" type="button"
-                                @click="showSettingsPanel = !showSettingsPanel">
-                            <i class="fas fa-sliders-h me-2"></i>Configuration
-                        </button>
-                    </li>
-                    <li>
-                        <a class="dropdown-item" href="https://replicate.com/account/billing" target="_blank">
-                            <i class="fas fa-wallet me-2"></i>Billing
-                        </a>
-                    </li>
-                    <li><hr class="dropdown-divider"></li>
-                    <li>
-                        <a class="dropdown-item doc-link" href="{{ docs_url('experimental/cloud/REPLICATE.md') }}" target="_blank">
-                            <i class="fas fa-book me-2"></i>Documentation
-                        </a>
-                    </li>
-                </ul>
-            </div>
+            <button type="button"
+                    class="btn btn-outline-secondary btn-sm"
+                    @click="showSettingsPanel = !showSettingsPanel"
+                    aria-controls="cloud-settings-panel"
+                    :aria-expanded="showSettingsPanel"
+                    aria-label="Configuration"
+                    title="Configuration">
+                <i class="fas fa-cog fa-fw" aria-hidden="true"></i>
+            </button>
+            <a class="btn btn-outline-secondary btn-sm"
+               href="https://replicate.com/account/billing"
+               target="_blank"
+               rel="noopener noreferrer"
+               aria-label="Replicate Billing (opens in a new tab)"
+               title="Billing">
+                <i class="fas fa-dollar-sign fa-fw" aria-hidden="true"></i>
+            </a>
         </div>
     </div>
 </div>

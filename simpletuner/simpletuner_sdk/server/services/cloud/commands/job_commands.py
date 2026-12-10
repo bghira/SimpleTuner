@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from ..credential_resolver import get_replicate_job_auth
 from .base import Command, CommandContext, CommandResult
 
 if TYPE_CHECKING:
@@ -433,7 +434,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
                 external_id = get_external_job_id(job)
                 if external_id:
                     client = ProviderFactory.get_provider(job.provider)
-                    await client.cancel_job(external_id)
+                    await client.cancel_job(external_id, **(await get_replicate_job_auth(job)))
 
             await ctx.job_store.update_job(
                 self._created_job_id,
@@ -545,7 +546,7 @@ class CancelJobCommand(Command[CancelJobData]):
                     )
 
                 client = ProviderFactory.get_provider(job.provider)
-                success = await client.cancel_job(external_id)
+                success = await client.cancel_job(external_id, **(await get_replicate_job_auth(job)))
                 if not success:
                     return CommandResult(
                         success=False,

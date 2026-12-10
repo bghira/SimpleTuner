@@ -16,6 +16,8 @@ Replicate ML models चलाने के लिए एक cloud प्ले�
    ```
 3. Web UI → Cloud tab → **Validate** क्लिक करें
 
+निजी कुंजी इस्तेमाल करने के लिए उसे **Cloud → Replicate → Settings → My API Credentials** में **Replicate** प्रदाता के साथ सहेजें। सिर्फ़ एक सक्रिय कुंजी हो तो उसका नाम चाहे जो हो, वह अपने आप चुनी जाती है। कई Replicate कुंजियाँ हों तो जिस कुंजी का इस्तेमाल करना है, उसका नाम `api_token` रखें। कोई निजी कुंजी न चुनी गई हो, तो SimpleTuner साझा सर्वर टोकन का इस्तेमाल कर सकता है।
+
 ## Data Flow
 
 | Data Type | Destination | Retention |

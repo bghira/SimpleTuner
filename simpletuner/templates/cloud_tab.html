@@ -11,6 +11,7 @@
      data-tab-name="cloud"
      x-data='cloudDashboardComponent({{ cloud_ctx | tojson | safe }})'
      x-init="init()"
+     @replicate-credentials-changed="loadProviders()"
      @beforeunload.window="destroy()">
 
 
@@ -79,7 +80,7 @@
     </div>
 
     <!-- Settings Panel (slide-out) -->
-    <div class="cloud-settings-panel"
+    <div id="cloud-settings-panel" class="cloud-settings-panel"
          :class="{ 'open': showSettingsPanel }"
          x-show="showSettingsPanel"
          x-transition:enter="transition ease-out duration-200"
@@ -90,8 +91,19 @@
          x-transition:leave-end="transform translate-x-full"
          x-cloak>
         <div class="settings-panel-header">
-            <h5 class="mb-0"><i class="fas fa-cog me-2"></i>Settings</h5>
-            <button type="button" class="btn-close btn-close-white" @click="showSettingsPanel = false"></button>
+            <h5 class="mb-0"><i class="fas fa-cog me-2" aria-hidden="true"></i>Configuration</h5>
+            <div class="d-flex align-items-center gap-3">
+                <a class="btn btn-outline-secondary btn-sm doc-link"
+                   href="{{ docs_url('experimental/cloud/REPLICATE.md') }}"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   aria-label="Replicate documentation (opens in a new tab)"
+                   title="Documentation">
+                    <i class="fas fa-book" aria-hidden="true"></i>
+                </a>
+                <button type="button" class="btn-close btn-close-white"
+                        @click="showSettingsPanel = false" aria-label="Close configuration"></button>
+            </div>
         </div>
         <div class="settings-panel-body">
             <!-- API Key Section -->

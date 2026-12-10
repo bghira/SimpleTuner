@@ -33,7 +33,7 @@ class ReplicateTunnelTests(unittest.TestCase):
         )
         self.store = AsyncMock()
         self.store.get_provider_config.return_value = {"webhook_require_signature": False}
-        self.job = SimpleNamespace(provider="replicate", status="running", job_id="tracking-id")
+        self.job = SimpleNamespace(provider="replicate", status="running", job_id="tracking-id", user_id=17, metadata={})
         self.store.get_job.return_value = None
         self.store.find_job_by_external_id.return_value = self.job
         self.enterContext(patch.object(webhooks, "get_job_store", return_value=self.store))
@@ -82,6 +82,20 @@ class ReplicateTunnelTests(unittest.TestCase):
         self.job.status = "completed"
         self.assertEqual(self.send().status_code, 200)
         self.assertEqual(self.send("starting").status_code, 200)
+        self.store.update_job.assert_awaited_once()
+
+    def test_named_credential_webhook_checks_the_job_owners_signing_key(self):
+        self.job.metadata["replicate_credential_name"] = "training"
+        owner_signing_key = b"owner-signing-key"
+        self.secret.return_value = base64.b64encode(owner_signing_key).decode()
+        with patch.object(
+            webhooks, "get_replicate_job_auth", new=AsyncMock(return_value={"api_token": "owner-token"})
+        ) as auth:
+            self.assertEqual(self.send().status_code, 401)
+            self.store.update_job.assert_not_awaited()
+            self.assertEqual(self.send(key=owner_signing_key).status_code, 200)
+        auth.assert_awaited_with(self.job)
+        self.secret.assert_awaited_with(api_token="owner-token")
         self.store.update_job.assert_awaited_once()
 
     def test_signed_aborted_delivery_closes_prediction_without_a_start(self):

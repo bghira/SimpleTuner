@@ -24,7 +24,7 @@ Tras completar la configuración del proveedor, vuelve aquí para enviar trabajo
 Con tu proveedor configurado:
 
 1. Abre `http://localhost:8001` y ve a la pestaña **Cloud**
-2. Verifica tus credenciales en **Settings** (icono de engranaje) → **Validate**
+2. Abre **Configuration** (icono de engranaje) y comprueba la conexión en la tarjeta **API Key**
 3. Configura tu entrenamiento en las pestañas Model/Training/Dataloader
 4. Haz clic en **Train in Cloud**
 5. Revisa el resumen de carga y haz clic en **Submit**
@@ -91,6 +91,8 @@ Haz clic en el icono de engranaje para acceder a:
 - **Webhook URL** para entrega local de modelos
 - **Límites de costos** para evitar gastos excesivos
 - **Información de hardware** (tipo de GPU, costo por hora)
+
+Usa el botón **Billing** ($) para abrir la facturación de Replicate en otra pestaña. El icono del libro en el panel **Configuration** abre la documentación.
 
 ## Flujo de trabajo de API
 
