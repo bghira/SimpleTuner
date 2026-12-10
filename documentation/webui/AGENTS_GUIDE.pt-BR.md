@@ -114,6 +114,6 @@ Para configurar o agente e conversar, consulte [Agentes no tutorial da WebUI](TU
 
 - **Imagens de validação.** Use um modelo que aceite imagens. Depois das quatro primeiras, peça a próxima página. Para consultar um checkpoint remoto, mantenha o worker principal conectado.
 - **Espera por eventos.** Peça ao agente para aguardar um checkpoint ou uma validação de um job específico. Reabra o chat para ver o resultado. Cancelar a espera mantém o treinamento em andamento.
-- **Histórico.** Abra **Runs → View log** para ver a saída da ferramenta. Abrir os detalhes de uma execução com falha marca a atualização como vista para todos os administradores. O histórico e o arquivo mostram até 10 execuções por página, da mais recente à mais antiga.
+- **Histórico.** Abra **Runs → View log** para ver a saída da ferramenta. Abrir os detalhes de uma execução com falha marca a atualização como vista para todos os administradores. O histórico e o arquivo mostram até 10 execuções por página, da mais recente à mais antiga. **Clear history** remove as execuções concluídas e com falha do histórico atual e exclui permanentemente os logs de sessão e a saída salva dessas execuções.
 - **Tempo de espera do chat.** Cada atualização da ferramenta reinicia o prazo de 90 segundos de inatividade.
 - **Falhas não lidas.** Em **Runs**, selecione **Mark all read** para marcar todas as falhas pendentes como lidas para todos os administradores.

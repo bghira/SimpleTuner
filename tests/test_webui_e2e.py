@@ -10614,14 +10614,16 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                 return {
                                     runs: all.slice(start, start + size), has_more: all.length > start + size,
                                     has_completed: all.some(run => run.status === 'completed'),
+                                    can_clear_history: all.some(run => ['completed', 'failed'].includes(run.status)),
                                 };
                             };
-                            if (['archive-completed', 'clear-completed'].includes(id) && method === 'POST') {
+                            if (['archive-completed', 'clear-completed', 'clear-history'].includes(id) && method === 'POST') {
                                 const state = id === 'archive-completed' ? 'archived' : 'cleared';
                                 const selected = url.searchParams.get('run_id');
-                                const completed = visibleRuns().filter(run => run.status === 'completed' && (!selected || run.id === selected));
-                                completed.forEach(run => { run.history_state = state; });
-                                result = { ...history(), [state]: completed.length };
+                                const statuses = id === 'clear-history' ? ['completed', 'failed'] : ['completed'];
+                                const matches = visibleRuns().filter(run => statuses.includes(run.status) && (!selected || run.id === selected));
+                                matches.forEach(run => { run.history_state = state; });
+                                result = { ...history(), [state]: matches.length };
                             } else if (method === 'POST') {
                                 result = {
                                     ...body, config_name: 'default', id: 'manual-' + (store.runs.length + 1), status: 'completed', event: 'manual',
@@ -10989,7 +10991,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         click_button("Archive")
         status("Archived 1 completed run.")
         self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
-        self.assertFalse(driver.find_element(By.XPATH, "//button[normalize-space()='Clear completed runs']").is_enabled())
+        self.assertFalse(driver.find_element(By.XPATH, "//button[normalize-space()='Clear history']").is_enabled())
         click_button("View archive")
         click_button("View run")
         wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
@@ -11002,7 +11004,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertTrue(driver.find_element(By.ID, "agents-selected-run").is_displayed())
         click_button("Clear archived runs")
         wait.until(EC.alert_is_present()).accept()
-        status("Cleared 1 completed run.")
+        status("Cleared 1 run.")
         self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
         wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No archived runs.']")))
         click_button("Back to run history")
@@ -11010,9 +11012,21 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
 
         click_button("Run agent")
         status("Agent run submitted.")
-        click_button("Clear completed runs")
+        driver.execute_script(
+            "const store = JSON.parse(sessionStorage.agentsTest); store.runs[0].status = 'failed';"
+            "sessionStorage.agentsTest = JSON.stringify(store);"
+        )
+        click_button("Refresh")
+        archive_button = (By.XPATH, "//button[normalize-space()='Archive completed runs']")
+        wait.until(lambda d: not d.find_element(*archive_button).is_enabled())
+        click_button("Clear history")
+        confirmation = wait.until(EC.alert_is_present())
+        self.assertIn("completed and failed runs", confirmation.text)
+        confirmation.dismiss()
+        wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
+        click_button("Clear history")
         wait.until(EC.alert_is_present()).accept()
-        status("Cleared 1 completed run.")
+        status("Cleared 1 run.")
         wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No runs in history.']")))
 
         pager = driver.find_element(By.CSS_SELECTOR, f"{root} nav[aria-label='Run history pages']")

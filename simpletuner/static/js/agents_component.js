@@ -226,6 +226,7 @@ window.agentsComponent = function() {
         templates: [],
         runs: [],
         hasCompletedRuns: false,
+        canClearHistory: false,
         viewingArchive: false,
         historyPage: 0,
         hasMoreRuns: false,
@@ -558,6 +559,7 @@ window.agentsComponent = function() {
             this.historyPage = page;
             this.runs = data.runs;
             this.hasCompletedRuns = data.has_completed;
+            this.canClearHistory = data.can_clear_history;
             this.hasMoreRuns = data.has_more;
             this.$store.agentRunStatus.setUnreadFailure(data.unread_failure);
         },
@@ -662,16 +664,17 @@ window.agentsComponent = function() {
             });
         },
 
-        async clearCompletedRuns() {
-            const scope = this.viewingArchive ? 'archived runs' : 'completed runs in run history';
+        async clearHistory() {
+            const scope = this.viewingArchive ? 'archived runs' : 'completed and failed runs in run history';
             if (!window.confirm(`Clear all ${scope} and permanently delete their session logs and saved output?`)) return;
-            await this.work('Clearing completed runs…', async () => {
+            await this.work('Clearing run history…', async () => {
                 const query = new URLSearchParams({ page_size: agentRunPageSize });
+                const path = this.viewingArchive ? '/runs/clear-completed' : '/runs/clear-history';
                 if (this.viewingArchive) query.set('archived', 'true');
-                const data = await this.request('/runs/clear-completed?' + query, 'POST');
+                const data = await this.request(path + '?' + query, 'POST');
                 this.applyRuns(data, this.viewingArchive, 0);
                 await this.refreshSelectedRun();
-                this.notice = data.cleared === 1 ? 'Cleared 1 completed run.' : `Cleared ${data.cleared} completed runs.`;
+                this.notice = data.cleared === 1 ? 'Cleared 1 run.' : `Cleared ${data.cleared} runs.`;
             });
         },
 

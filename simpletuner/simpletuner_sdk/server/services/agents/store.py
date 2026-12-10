@@ -346,11 +346,11 @@ class AgentStore(BaseSQLiteStore):
                 )
             ]
 
-    def has_completed_runs(self):
+    def has_current_runs(self, status):
         with self.transaction() as db:
             return (
                 db.execute(
-                    "SELECT 1 FROM agent_runs WHERE status='completed' AND history_state='current' LIMIT 1"
+                    "SELECT 1 FROM agent_runs WHERE status=? AND history_state='current' LIMIT 1", (status,)
                 ).fetchone()
                 is not None
             )
@@ -362,18 +362,18 @@ class AgentStore(BaseSQLiteStore):
                 return db.execute(query).rowcount
             return db.execute(query + " AND id=?", (run_id,)).rowcount
 
-    def clear_completed_runs(self, *, archived=False):
+    def clear_run_history(self, *, archived=False, include_failed=True):
+        status_filter = "status IN ('completed','failed')" if include_failed else "status='completed'"
+        eligible = f"history_state=? AND {status_filter}"
         state = "archived" if archived else "current"
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
-                """DELETE FROM agent_log_sessions WHERE run_id IN
-                   (SELECT id FROM agent_runs WHERE status='completed' AND history_state=?)""",
+                f"DELETE FROM agent_log_sessions WHERE run_id IN (SELECT id FROM agent_runs WHERE {eligible})",
                 (state,),
             )
             return db.execute(
-                """UPDATE agent_runs SET history_state='cleared',output=''
-                   WHERE status='completed' AND history_state=?""",
+                f"UPDATE agent_runs SET history_state='cleared',output='',failure_version=NULL WHERE {eligible}",
                 (state,),
             ).rowcount
 
