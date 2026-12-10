@@ -1367,11 +1367,11 @@ async def validate_my_credential(
     Requires api.access permission.
     Currently supports: replicate
     """
-    if data.provider == "replicate" and data.credential_name == "api_token":
+    if data.provider == "replicate":
         from ..services.cloud.replicate_client import ReplicateCogClient
 
         client = ReplicateCogClient()
-        result = await client.validate_credentials(user_id=user.id)
+        result = await client.validate_credentials(user_id=user.id, credential_name=data.credential_name)
 
         if result.get("valid"):
             return {
