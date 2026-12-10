@@ -809,7 +809,7 @@ class AgentTest(unittest.TestCase):
             self.store.progress(queued, "", "failed", outcome=Outcome.runner_failure(queued, "New failure"))
             self.assertEqual(client.get(path + "/unread-failure").json()["unread_failure"]["id"], queued)
 
-    def test_clear_completed_runs_keeps_other_statuses_and_attempt_history(self):
+    def test_clear_history_respects_run_status_archive_and_attempt_history(self):
         self.job("original")
         self.job("archive-job")
         self.store.save_config(AgentConfig(enabled=True, log_retention_jobs=1))
@@ -822,7 +822,11 @@ class AgentTest(unittest.TestCase):
         self.store.claim(completed, "first")
         self.store.append_log(completed, "work finished")
         self.store.progress(completed, "success", "completed")
-        # Push the completed run beyond the 100 entries returned by the history endpoint.
+        failed = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(failed, "failed")
+        self.store.append_log(failed, "failure log")
+        self.store.progress(failed, "failure output", "failed", outcome=Outcome.runner_failure(failed, "Agent failed"))
+        # Push both finished runs beyond the first history page.
         statuses = ["queued", "running", "waiting", "failed", "cancelled"] + ["queued"] * 95
         with self.store.transaction() as db:
             db.executemany(
@@ -862,17 +866,30 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(client.get(f"{path}/{archived}/log").json()["text"], "archived log")
             self.assertEqual(client.get(f"{path}/{archived}").json()["output"], "archived preview")
             self.assertEqual(client.post(path + "/archive-completed").json()["archived"], 0)
+            self.assertTrue(result["can_clear_history"])
+            self.assertEqual(result["unread_failure"]["id"], failed)
+            self.assertNotIn(failed, [row["id"] for row in result["runs"]])
+            with self.store.transaction() as db:
+                db.execute("UPDATE agent_runs SET status='completed' WHERE id='0'")
+            cleared = client.post(path + "/clear-history", params={"page_size": 10}).json()
+            self.assertEqual(cleared["cleared"], 3)
+            self.assertEqual(len(cleared["runs"]), 10)
+            self.assertFalse(cleared["can_clear_history"])
+            self.assertIsNone(cleared["unread_failure"])
+            self.assertEqual(client.get(f"{path}/{failed}/log").status_code, 404)
+            self.assertEqual(client.get(f"{path}/{failed}").json()["output"], "")
+            self.assertEqual(client.get(f"{path}/{archived}/log").json()["text"], "archived log")
             self.assertTrue(self.store.progress("1", "later", "completed"))
             self.assertEqual(client.post(path + "/clear-completed?archived=true").json()["cleared"], 1)
             self.assertEqual(client.get(f"{path}/{archived}/log").status_code, 404)
             self.assertEqual(client.get(path + "?archived=true").json()["runs"], [])
         attempt, _ = self.store.preview_job_context("original", "example", None)
-        self.assertEqual(attempt, 2)
+        self.assertEqual(attempt, 3)
         AgentStore.reset_instance()
         reopened = AgentStore(self.store.get_database_path())
-        self.assertTrue(reopened.has_completed_runs())
-        self.assertEqual(reopened.clear_completed_runs(), 1)
-        self.assertEqual({r["id"] for r in reopened.runs()}, {str(i) for i in range(100)} - {"1"})
+        self.assertTrue(reopened.has_current_runs("completed"))
+        self.assertEqual(reopened.clear_run_history(), 1)
+        self.assertEqual({r["id"] for r in reopened.runs()}, {str(i) for i in range(100)} - {"0", "1", "3"})
 
     def test_archive_lists_older_runs_and_respects_the_clear_scope(self):
         from simpletuner.simpletuner_sdk.server.routes.agents import archive_completed_runs, runs
@@ -901,8 +918,8 @@ class AgentTest(unittest.TestCase):
         last = runs(self.store, archived=True, page=1)
         self.assertFalse(last["has_more"])
         self.assertEqual([row["id"] for row in last["runs"]], ["0"])
-        self.assertEqual(self.store.clear_completed_runs(), 0)
-        self.assertEqual(self.store.clear_completed_runs(archived=True), 101)
+        self.assertEqual(self.store.clear_run_history(), 0)
+        self.assertEqual(self.store.clear_run_history(archived=True), 101)
 
     def test_previously_hidden_runs_migrate_to_archive_with_their_log(self):
         self.job("original")

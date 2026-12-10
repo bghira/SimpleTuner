@@ -428,8 +428,8 @@
                                     x-text="viewingArchive ? 'Back to run history' : 'View archive'"></button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" x-show="!viewingArchive"
                                     @click="archiveCompletedRuns()" :disabled="!!pending || !hasCompletedRuns">Archive completed runs</button>
-                            <button type="button" class="btn btn-sm btn-outline-danger" @click="clearCompletedRuns()"
-                                    :disabled="!!pending || !hasCompletedRuns" x-text="viewingArchive ? 'Clear archived runs' : 'Clear completed runs'"></button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" @click="clearHistory()"
+                                    :disabled="!!pending || !canClearHistory" x-text="viewingArchive ? 'Clear archived runs' : 'Clear history'"></button>
                             <button type="button" class="btn btn-sm btn-outline-primary" @click="refreshRuns()" :disabled="!!pending">Refresh</button>
                         </div>
                     </div>

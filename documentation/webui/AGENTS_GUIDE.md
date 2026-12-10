@@ -115,6 +115,6 @@ For setup and chat, see [Agents in the WebUI tutorial](TUTORIAL.md#notification-
 
 - **Validation images.** Use an image-capable model. Ask for the next page after the first four images. To browse a remote checkpoint, keep the lead worker connected.
 - **Event waits.** Ask the agent to wait for a checkpoint or validation on a specific job. Reopen the chat to see the result. Cancelling the wait leaves training running.
-- **Run history.** Open **Runs → View log** for tool output. Opening a failed run’s details marks that update as seen for all administrators. Run history and the archive each show up to 10 runs per page, newest first.
+- **Run history.** Open **Runs → View log** for tool output. Opening a failed run’s details marks that update as seen for all administrators. Run history and the archive each show up to 10 runs per page, newest first. **Clear history** removes completed and failed runs from the current history and permanently deletes their session logs and saved output.
 - **Chat timeout.** Each update from the coding tool restarts the 90-second idle timer.
 - **Unread failures.** In **Runs**, select **Mark all read** to acknowledge all current failures for every administrator.

@@ -275,11 +275,13 @@ def runs(
     page_size: RunPageSize = 100,
 ):
     history = store.runs(archived=archived, limit=page_size + 1, offset=page * page_size)
+    has_completed = bool(history) if archived else store.has_current_runs("completed")
     return {
         "runs": history[:page_size],
         "has_more": len(history) > page_size,
         "unread_failure": store.unread_failure(),
-        "has_completed": bool(history) if archived else store.has_completed_runs(),
+        "has_completed": has_completed,
+        "can_clear_history": has_completed or (not archived and store.has_current_runs("failed")),
     }
 
 
@@ -295,8 +297,14 @@ def archive_completed_runs(
 def clear_completed_runs(
     store: AgentStore = Depends(store_for_request), archived: bool = False, page_size: RunPageSize = 100
 ):
-    cleared = store.clear_completed_runs(archived=archived)
+    cleared = store.clear_run_history(archived=archived, include_failed=False)
     return {"cleared": cleared, **runs(store, archived, page_size=page_size)}
+
+
+@router.post("/runs/clear-history")
+def clear_history(store: AgentStore = Depends(store_for_request), page_size: RunPageSize = 100):
+    cleared = store.clear_run_history()
+    return {"cleared": cleared, **runs(store, page_size=page_size)}
 
 
 @router.get("/runs/unread-failure")
