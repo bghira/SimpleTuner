@@ -9212,6 +9212,94 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
 class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def _open_credentials_settings(self, driver):
+        page = self._trainer_page(driver)
+        page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+        self._show_configured_cloud_dashboard(driver)
+        page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
+        page.click_element(By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
+        return WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable(
+                (By.CSS_SELECTOR, ".cloud-credentials button[aria-controls='cloud-credentials-body']")
+            )
+        )
+
+    def test_narrow_credentials_sidebar_layout_and_supported_actions(self):
+        self.with_sample_environment()
+        long_name = "training_" + "x" * 55
+
+        def scenario(driver, _browser):
+            driver.set_window_size(1440, 960)
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const credentials = [
+                    {id: 1, provider: 'cloudflare_tunnel', credential_name: 'api_token'},
+                    {id: 2, provider: 'cloudflare_tunnel', credential_name: 'connector'},
+                    {id: 3, provider: 'replicate', credential_name: arguments[0], last_used_at: new Date().toISOString()},
+                ];
+                window.fetch = async (url, options = {}) => {
+                    if (url === '/api/users/me/credentials') return Response.json(credentials);
+                    if (url === '/api/users/me/credentials/validate') {
+                        window.validatedCredential = JSON.parse(options.body);
+                        return Response.json({valid: true});
+                    }
+                    return original(url, options);
+                };
+                """,
+                long_name,
+            )
+            toggle = self._open_credentials_settings(driver)
+            wait = WebDriverWait(driver, 10)
+            header_padding = driver.execute_script(
+                "const s = getComputedStyle(arguments[0]); return [parseFloat(s.paddingTop), parseFloat(s.paddingBottom)];",
+                toggle,
+            )
+            self.assertGreaterEqual(min(header_padding), 10, "The credentials header should have vertical padding")
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+            toggle.send_keys(Keys.ENTER)
+            wait.until(lambda _driver: toggle.get_attribute("aria-expanded") == "true")
+            rows = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, ".cloud-credentials li")))
+            self.assertEqual(len(rows), 3)
+            for row in rows[:2]:
+                self.assertEqual(row.find_element(By.CLASS_NAME, "badge").text, "Cloudflare Tunnel")
+                self.assertFalse(row.find_elements(By.CSS_SELECTOR, "button[aria-label^='Validate ']"))
+
+            replicate = rows[-1]
+            self.assertEqual(replicate.find_element(By.TAG_NAME, "code").text.replace("\n", ""), long_name)
+            self.assertEqual(replicate.find_element(By.TAG_NAME, "time").text, "just now")
+            provider = driver.find_element(By.ID, "cloud-credential-provider")
+            name = driver.find_element(By.ID, "cloud-credential-name")
+            value = driver.find_element(By.ID, "cloud-credential-value")
+            self.assertEqual([field.accessible_name for field in (provider, name, value)], ["Provider", "Name", "Value"])
+            self.assertGreaterEqual(min(provider.size["width"], name.size["width"]), 130)
+            self.assertGreater(value.size["width"], provider.size["width"])
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    const code = arguments[0].querySelector('code');
+                    const body = arguments[0].closest('#cloud-credentials-body');
+                    return code.scrollWidth <= code.clientWidth && body.scrollWidth <= body.clientWidth;
+                    """,
+                    replicate,
+                ),
+                "Long credential names should wrap without overflowing the sidebar",
+            )
+            validate = replicate.find_element(By.CSS_SELECTOR, "button[aria-label^='Validate ']")
+            validate.click()
+            wait.until(lambda d: d.execute_script("return !!window.validatedCredential"))
+            self.assertEqual(
+                driver.execute_script("return window.validatedCredential"),
+                {"provider": "replicate", "credential_name": long_name},
+            )
+            toggle.send_keys(Keys.SPACE)
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-credentials-body")))
+
+        self.for_each_browser("narrow_credentials_sidebar", scenario)
+
     def test_save_and_reload_replicate_credential(self):
         self.with_sample_environment()
         name = "test_cloud_save"
@@ -9220,30 +9308,22 @@ class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
         def scenario(driver, _browser):
             page = self._trainer_page(driver)
             wait = WebDriverWait(driver, 10)
-            card = "[x-data='myCredentialsComponent()']"
 
             def open_credentials():
                 page.navigate_to_trainer()
                 self.dismiss_onboarding(driver)
-                page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
-                self._show_configured_cloud_dashboard(driver)
-                page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
-                page.click_element(
-                    By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]"
-                )
-                page.click_element(By.CSS_SELECTOR, card + " .cloud-card-header")
+                self._open_credentials_settings(driver).click()
 
             open_credentials()
-            provider = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, card + " select")))
+            provider = wait.until(EC.element_to_be_clickable((By.ID, "cloud-credential-provider")))
             Select(provider).select_by_value("replicate")
-            driver.find_element(By.CSS_SELECTOR, card + " input[type=text]").send_keys(name)
-            driver.find_element(By.CSS_SELECTOR, card + " input[type=password]").send_keys("dummy-replicate-token")
-            page.click_element(By.CSS_SELECTOR, card + " button.btn-primary")
-            row = (By.XPATH, f"//div[@x-data='myCredentialsComponent()']//code[text()='{name}']/..")
+            driver.find_element(By.ID, "cloud-credential-name").send_keys(name)
+            driver.find_element(By.ID, "cloud-credential-value").send_keys("dummy-replicate-token", Keys.ENTER)
+            row = (By.XPATH, f"//li[contains(@class,'cloud-credentials__row')][.//code[text()='{name}']]")
             wait.until(EC.visibility_of_element_located(row))
             open_credentials()
             saved = wait.until(EC.visibility_of_element_located(row))
-            self.assertEqual(saved.find_element(By.CSS_SELECTOR, ".badge").text, "replicate")
+            self.assertEqual(saved.find_element(By.CLASS_NAME, "badge").text, "Replicate")
 
         self.for_each_browser("save_and_reload_replicate_credential", scenario)
 
