@@ -76,10 +76,14 @@ class AgentStore(BaseSQLiteStore):
                 ("failure_version", "TEXT"),
                 ("acknowledged_at", "REAL"),
                 ("runner_pid", "INTEGER"),
-                ("history_cleared", "INTEGER NOT NULL DEFAULT 0"),
+                ("history_state", "TEXT NOT NULL DEFAULT 'current'"),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE agent_runs ADD COLUMN {name} {kind}")
+            if "history_cleared" in columns and "history_state" not in columns:
+                db.execute("UPDATE agent_runs SET history_state='archived' WHERE history_cleared=1")
+                db.execute("ALTER TABLE agent_runs DROP COLUMN history_cleared")
+            db.execute("CREATE INDEX IF NOT EXISTS agent_run_history ON agent_runs(history_state)")
             db.execute("CREATE INDEX IF NOT EXISTS agent_run_job_attempt ON agent_runs(job_id,attempt)")
             db.execute(
                 """CREATE INDEX IF NOT EXISTS agent_run_unread ON agent_runs(touched)
@@ -322,26 +326,45 @@ class AgentStore(BaseSQLiteStore):
             if row:
                 return (row["id"], row["touched"]) if with_selection else row["id"]
 
-    def runs(self):
+    def runs(self, *, archived=False, limit=100, offset=0):
         with self.transaction() as db:
             return [
                 dict(row)
                 for row in db.execute(
-                    f"SELECT {RUN_SUMMARY} FROM agent_runs WHERE history_cleared=0 ORDER BY rowid DESC LIMIT 100"
+                    f"SELECT {RUN_SUMMARY} FROM agent_runs WHERE history_state=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                    ("archived" if archived else "current", limit, offset),
                 )
             ]
 
     def has_completed_runs(self):
         with self.transaction() as db:
             return (
-                db.execute("SELECT 1 FROM agent_runs WHERE status='completed' AND history_cleared=0 LIMIT 1").fetchone()
+                db.execute(
+                    "SELECT 1 FROM agent_runs WHERE status='completed' AND history_state='current' LIMIT 1"
+                ).fetchone()
                 is not None
             )
 
-    def clear_completed_runs(self):
+    def archive_completed_runs(self, run_id=None):
+        query = "UPDATE agent_runs SET history_state='archived' WHERE status='completed' AND history_state='current'"
         with self.transaction() as db:
+            if run_id is None:
+                return db.execute(query).rowcount
+            return db.execute(query + " AND id=?", (run_id,)).rowcount
+
+    def clear_completed_runs(self, *, archived=False):
+        state = "archived" if archived else "current"
+        with self.transaction() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """DELETE FROM agent_log_sessions WHERE run_id IN
+                   (SELECT id FROM agent_runs WHERE status='completed' AND history_state=?)""",
+                (state,),
+            )
             return db.execute(
-                "UPDATE agent_runs SET history_cleared=1 WHERE status='completed' AND history_cleared=0"
+                """UPDATE agent_runs SET history_state='cleared',output=''
+                   WHERE status='completed' AND history_state=?""",
+                (state,),
             ).rowcount
 
     def unread_failure(self):
@@ -378,7 +401,7 @@ class AgentStore(BaseSQLiteStore):
         with self.transaction() as db:
             db.execute("BEGIN")
             row = db.execute(
-                f"SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,history_cleared FROM agent_runs WHERE id=?",
+                f"SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,history_state FROM agent_runs WHERE id=?",
                 (run_id,),
             ).fetchone()
             if not row:
@@ -443,10 +466,11 @@ class AgentStore(BaseSQLiteStore):
     def _prune_logs(db, retention):
         expired = db.execute(
             """UPDATE agent_log_sessions SET expired=1 WHERE expired=0
-               AND run_id NOT IN (SELECT id FROM agent_runs WHERE status IN ('waiting','running'))
+               AND run_id NOT IN (SELECT id FROM agent_runs WHERE status IN ('waiting','running') OR history_state='archived')
                AND job_id NOT IN (
-                   SELECT job_id FROM agent_log_sessions WHERE expired=0
-                   GROUP BY job_id ORDER BY MAX(rowid) DESC LIMIT ?
+                   SELECT s.job_id FROM agent_log_sessions s JOIN agent_runs r ON r.id=s.run_id
+                   WHERE s.expired=0 AND r.history_state='current'
+                   GROUP BY s.job_id ORDER BY MAX(s.rowid) DESC LIMIT ?
                ) RETURNING run_id""",
             (retention,),
         )
@@ -466,7 +490,7 @@ class AgentStore(BaseSQLiteStore):
             db.execute("BEGIN")
             row = db.execute(
                 """SELECT r.status,s.expired FROM agent_runs r LEFT JOIN agent_log_sessions s ON s.run_id=r.id
-                   WHERE r.id=?""",
+                   WHERE r.id=? AND r.history_state!='cleared'""",
                 (run_id,),
             ).fetchone()
             if not row:

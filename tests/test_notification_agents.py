@@ -751,7 +751,13 @@ class AgentTest(unittest.TestCase):
 
     def test_clear_completed_runs_keeps_other_statuses_and_attempt_history(self):
         self.job("original")
-        self.store.save_config(AgentConfig(enabled=True))
+        self.job("archive-job")
+        self.store.save_config(AgentConfig(enabled=True, log_retention_jobs=1))
+        archived = self.store.manual("job-repair", "archive-job")["id"]
+        self.store.claim(archived, "archive")
+        self.store.append_log(archived, "archived log")
+        self.store.progress(archived, "archived preview", "completed")
+        self.assertEqual(self.store.archive_completed_runs(), 1)
         completed = self.store.manual("job-repair", "original")["id"]
         self.store.claim(completed, "first")
         self.store.append_log(completed, "work finished")
@@ -785,15 +791,65 @@ class AgentTest(unittest.TestCase):
             self.assertFalse(result["has_completed"])
             self.assertEqual(result["runs"], history["runs"])
             self.assertEqual(client.post(path + "/clear-completed").json()["cleared"], 0)
-            self.assertEqual(client.get(f"{path}/{completed}/log").json()["text"], "work finished")
+            self.assertEqual(client.get(f"{path}/{completed}/log").status_code, 404)
+            self.assertEqual(client.get(f"{path}/{completed}").json()["output"], "")
+            self.store.append_log(completed, "late log")
+            with self.store.transaction() as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM agent_log_chunks WHERE run_id=?", (completed,)).fetchone())
+            self.assertEqual([r["id"] for r in client.get(path + "?archived=true").json()["runs"]], [archived])
+            self.assertEqual(client.get(f"{path}/{archived}/log").json()["text"], "archived log")
+            self.assertEqual(client.get(f"{path}/{archived}").json()["output"], "archived preview")
+            self.assertEqual(client.post(path + "/archive-completed").json()["archived"], 0)
+            self.assertTrue(self.store.progress("1", "later", "completed"))
+            self.assertEqual(client.post(path + "/clear-completed?archived=true").json()["cleared"], 1)
+            self.assertEqual(client.get(f"{path}/{archived}/log").status_code, 404)
+            self.assertEqual(client.get(path + "?archived=true").json()["runs"], [])
         attempt, _ = self.store.preview_job_context("original", "example", None)
         self.assertEqual(attempt, 2)
-        self.assertTrue(self.store.progress("1", "later", "completed"))
         AgentStore.reset_instance()
         reopened = AgentStore(self.store.get_database_path())
         self.assertTrue(reopened.has_completed_runs())
         self.assertEqual(reopened.clear_completed_runs(), 1)
         self.assertEqual({r["id"] for r in reopened.runs()}, {str(i) for i in range(100)} - {"1"})
+
+    def test_archive_lists_older_runs_and_respects_the_clear_scope(self):
+        from simpletuner.simpletuner_sdk.server.routes.agents import archive_completed_runs, runs
+
+        with self.store.transaction() as db:
+            db.executemany(
+                """INSERT INTO agent_runs(id, template_id, job_id, event, status, template)
+                   VALUES (?, 'job-repair', 'original', 'manual', 'completed', '{}')""",
+                [(str(i),) for i in range(101)],
+            )
+        self.assertEqual(archive_completed_runs(self.store, run_id="0")["archived"], 1)
+        self.assertEqual([r["id"] for r in self.store.runs(archived=True)], ["0"])
+        self.assertEqual(archive_completed_runs(self.store)["archived"], 100)
+        first = runs(self.store, archived=True)
+        self.assertTrue(first["has_more"])
+        self.assertEqual(len(first["runs"]), 100)
+        last = runs(self.store, archived=True, page=1)
+        self.assertFalse(last["has_more"])
+        self.assertEqual([row["id"] for row in last["runs"]], ["0"])
+        self.assertEqual(self.store.clear_completed_runs(), 0)
+        self.assertEqual(self.store.clear_completed_runs(archived=True), 101)
+
+    def test_previously_hidden_runs_migrate_to_archive_with_their_log(self):
+        self.job("original")
+        self.store.save_config(AgentConfig(enabled=True))
+        run_id = self.store.manual("job-repair", "original")["id"]
+        self.store.claim(run_id, "test-token")
+        self.store.append_log(run_id, "saved session")
+        self.store.progress(run_id, "done", "completed")
+        with self.store.transaction() as db:
+            db.execute("DROP INDEX agent_run_history")
+            db.execute("ALTER TABLE agent_runs DROP COLUMN history_state")
+            db.execute("ALTER TABLE agent_runs ADD COLUMN history_cleared INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE agent_runs SET history_cleared=1 WHERE id=?", (run_id,))
+        AgentStore.reset_instance()
+        store = AgentStore(self.store.get_database_path())
+        self.assertEqual(store.runs(), [])
+        self.assertEqual([r["id"] for r in store.runs(archived=True)], [run_id])
+        self.assertEqual(store.session_log(run_id, 0, 10)["text"], "saved session")
 
     def test_legacy_runs_get_attempts_without_fabricating_outcomes(self):
         self.store.save_config(AgentConfig(enabled=True))
