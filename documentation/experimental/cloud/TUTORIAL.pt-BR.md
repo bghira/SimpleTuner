@@ -24,7 +24,7 @@ Apos concluir o setup do provedor, volte aqui para enviar jobs.
 Com seu provedor configurado:
 
 1. Abra `http://localhost:8001` e va para a aba **Cloud**
-2. Verifique suas credenciais em **Settings** (icone de engrenagem) → **Validate**
+2. Abra **Configuration** (ícone de engrenagem) e verifique a conexão no cartão **API Key**
 3. Configure seu treinamento nas abas Model/Training/Dataloader
 4. Clique em **Train in Cloud**
 5. Revise o resumo de upload e clique em **Submit**
@@ -93,6 +93,8 @@ Clique no icone de engrenagem para acessar:
 - **Webhook URL** para entrega local do modelo
 - **Limites de custo** para evitar gastos descontrolados
 - **Info de hardware** (tipo de GPU, custo por hora)
+
+Use o botão **Billing** ($) para abrir o faturamento da Replicate em uma nova aba. O ícone de livro na barra lateral **Configuration** abre a documentação.
 
 ## Fluxo da API
 

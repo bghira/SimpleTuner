@@ -24,7 +24,7 @@ After completing provider setup, return here to submit jobs.
 With your provider configured:
 
 1. Open `http://localhost:8001` and go to the **Cloud** tab
-2. Verify your credentials in **Settings** (gear icon) → **Validate**
+2. Open **Configuration** (gear icon) and check your connection in the **API Key** card
 3. Configure your training in the Model/Training/Dataloader tabs
 4. Click **Train in Cloud**
 5. Review the upload summary and click **Submit**
@@ -93,6 +93,8 @@ Click the gear icon to access:
 - **Webhook URL** for local model delivery
 - **Cost limits** to prevent runaway spending
 - **Hardware info** (GPU type, cost per hour)
+
+Use the separate **Billing** ($) button to open Replicate billing in a new tab. The book icon in the **Configuration** sidebar opens the documentation.
 
 ## API Workflow
 
