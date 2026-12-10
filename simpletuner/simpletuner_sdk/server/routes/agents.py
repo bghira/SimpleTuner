@@ -305,6 +305,12 @@ def unread_failure(response: Response, store: AgentStore = Depends(store_for_req
     return {"unread_failure": store.unread_failure()}
 
 
+@router.post("/runs/acknowledge-all")
+def acknowledge_all_runs(store: AgentStore = Depends(store_for_request)):
+    count = store.acknowledge_all_failures()
+    return {"acknowledged": count, "unread_failure": store.unread_failure()}
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: str, store: AgentStore = Depends(store_for_request)):
     try:

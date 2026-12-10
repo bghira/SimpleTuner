@@ -386,6 +386,14 @@ class AgentStore(BaseSQLiteStore):
             ).fetchone()
             return dict(row) if row else None
 
+    def acknowledge_all_failures(self):
+        with self.transaction() as db:
+            return db.execute(
+                """UPDATE agent_runs SET acknowledged_at=?
+                   WHERE failure_version IS NOT NULL AND acknowledged_at IS NULL""",
+                (time.time(),),
+            ).rowcount
+
     def acknowledge(self, run_id, version):
         with self.transaction() as db:
             db.execute("BEGIN IMMEDIATE")

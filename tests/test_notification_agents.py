@@ -776,6 +776,39 @@ class AgentTest(unittest.TestCase):
         AgentStore.reset_instance()
         self.assertIsNone(AgentStore(self.store.get_database_path()).unread_failure())
 
+    def test_mark_all_read_includes_failures_beyond_the_history_page(self):
+        queued = "c" * 32
+        with self.store.transaction() as db:
+            db.executemany(
+                """INSERT INTO agent_runs(id, template_id, job_id, event, status, template, failure_version, acknowledged_at)
+                   VALUES (?, 'job-repair', 'original', 'manual', ?, '{}', ?, ?)""",
+                [(str(i), "failed", f"{i:032x}", None) for i in range(101)]
+                + [("seen", "failed", "f" * 32, 1.0), (queued, "queued", None, None)],
+            )
+        app = FastAPI()
+        app.state.agent_store = self.store
+        app.include_router(router)
+        user = User(id=7, email="admin@example.com", username="admin", is_admin=True)
+        path = "/api/agents/runs"
+        with (
+            TestClient(app) as client,
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.agents.get_auth_context",
+                return_value=AuthContext(user=user, is_authenticated=True, session_id="fixture"),
+            ),
+        ):
+            self.assertTrue(client.get(path).json()["has_more"])
+            for count in (101, 0):
+                response = client.post(path + "/acknowledge-all")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"acknowledged": count, "unread_failure": None})
+            self.assertEqual(self.store.run("seen")["acknowledged_at"], 1.0)
+            self.assertIsNone(self.store.run(queued)["acknowledged_at"])
+            self.assertIsNotNone(self.store.run("0")["acknowledged_at"])
+            self.store.claim(queued, TOKEN_PREFIX + queued)
+            self.store.progress(queued, "", "failed", outcome=Outcome.runner_failure(queued, "New failure"))
+            self.assertEqual(client.get(path + "/unread-failure").json()["unread_failure"]["id"], queued)
+
     def test_clear_completed_runs_keeps_other_statuses_and_attempt_history(self):
         self.job("original")
         self.job("archive-job")

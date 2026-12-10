@@ -367,6 +367,9 @@
                     </div>
                     <button type="button" class="btn btn-sm btn-outline-warning" :disabled="!!pending"
                             @click="openRun(unreadFailure.id)">View failed run</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending"
+                            title="Mark all unread agent failures as read for all administrators"
+                            @click="markAllRead()">Mark all read</button>
                 </div>
             </div>
             <div class="col-lg-5">

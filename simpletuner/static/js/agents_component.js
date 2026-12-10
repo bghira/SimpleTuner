@@ -562,6 +562,14 @@ window.agentsComponent = function() {
             this.$store.agentRunStatus.setUnreadFailure(data.unread_failure);
         },
 
+        async markAllRead() {
+            await this.work('Marking agent failures as read…', async () => {
+                const { acknowledged, unread_failure } = await this.request('/runs/acknowledge-all', 'POST');
+                this.$store.agentRunStatus.setUnreadFailure(unread_failure);
+                this.notice = acknowledged === 1 ? 'Marked 1 failure as read.' : `Marked ${acknowledged} failures as read.`;
+            });
+        },
+
         async openRun(id) {
             await this.work('Loading run details…', async () => {
                 const path = `/runs/${encodeURIComponent(id)}`;
