@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 # Replicate API base URL
 REPLICATE_API_BASE = "https://api.replicate.com/v1"
+ABORTED_REASON = "Replicate aborted the prediction before training started."
 
 
 def managed_replicate_webhook(url: str, *, probe: bool = False) -> Optional[str]:
@@ -350,6 +351,7 @@ class ReplicateCogClient(CloudTrainerService):
                         completed_at=self._format_datetime(completed_at),
                         cost_usd=cost,
                         hardware_type="L40S (48GB)",
+                        error_message=self.prediction_error(pred),
                         logs_url=pred.get("logs"),
                         output_url=self.prediction_output_url(pred),
                         metadata={"prediction_id": pred["id"], "model": model_name},
@@ -509,6 +511,8 @@ class ReplicateCogClient(CloudTrainerService):
             if output and isinstance(output, str):
                 return output
 
+            if prediction.get("status") == "aborted":
+                return ABORTED_REASON
             return "(No logs available)"
         except Exception as exc:
             logger.warning("Failed to fetch logs for job %s: %s", job_id, exc)
@@ -540,10 +544,6 @@ class ReplicateCogClient(CloudTrainerService):
                 predict_time = metrics["predict_time"]
                 cost = predict_time * DEFAULT_HARDWARE_INFO["gpu-l40s"]["cost_per_second"]
 
-            error_msg = None
-            if status == CloudJobStatus.FAILED:
-                error_msg = prediction.get("error")
-
             return CloudJobInfo(
                 job_id=prediction["id"],
                 provider="replicate",
@@ -555,7 +555,7 @@ class ReplicateCogClient(CloudTrainerService):
                 hardware_type="L40S (48GB)",
                 logs_url=prediction.get("logs"),
                 output_url=self.prediction_output_url(prediction),
-                error_message=error_msg,
+                error_message=self.prediction_error(prediction),
                 metadata={"prediction_id": prediction["id"]},
             )
         except Exception as exc:
@@ -659,6 +659,12 @@ class ReplicateCogClient(CloudTrainerService):
         if hasattr(dt, "isoformat"):
             return dt.isoformat()
         return str(dt)
+
+    @staticmethod
+    def prediction_error(prediction: Dict[str, Any]) -> Optional[str]:
+        if prediction.get("status") == "aborted":
+            return prediction.get("error") or ABORTED_REASON
+        return prediction.get("error") if prediction.get("status") == "failed" else None
 
     @staticmethod
     def prediction_output_url(prediction: Dict[str, Any]) -> Optional[str]:

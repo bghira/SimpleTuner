@@ -457,7 +457,7 @@
                                     <dt>Outcome</dt><dd class="text-capitalize" x-text="selectedRun.outcome?.status || selectedRun.status"></dd>
                                     <dt x-show="selectedRun.outcome">Summary</dt>
                                     <dd x-show="selectedRun.outcome" x-text="selectedRun.outcome?.summary"></dd>
-                                    <dt x-show="selectedRun.attempt">Agent attempt</dt>
+                                    <dt x-show="selectedRun.attempt">Agent attempt for this training job</dt>
                                     <dd x-show="selectedRun.attempt" x-text="selectedRun.attempt"></dd>
                                     <dt x-show="selectedRun.outcome?.original_failure_passed != null">Passed the original failure</dt>
                                     <dd x-show="selectedRun.outcome?.original_failure_passed != null"

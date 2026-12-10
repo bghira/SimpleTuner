@@ -84,6 +84,16 @@ class ReplicateTunnelTests(unittest.TestCase):
         self.assertEqual(self.send("starting").status_code, 200)
         self.store.update_job.assert_awaited_once()
 
+    def test_signed_aborted_delivery_closes_prediction_without_a_start(self):
+        self.assertEqual(self.send("aborted").status_code, 200)
+        updates = self.store.update_job.await_args.args[1]
+        self.assertEqual(updates["status"], "cancelled")
+        self.assertIsNone(updates["started_at"])
+        self.assertIn("before training started", updates["error_message"])
+        self.job.status = "cancelled"
+        self.assertEqual(self.send("processing").status_code, 200)
+        self.store.update_job.assert_awaited_once()
+
     def test_signed_update_waits_for_registration_and_ignores_other_providers(self):
         self.store.get_job.return_value = SimpleNamespace(provider="local")
         self.store.find_job_by_external_id.return_value = None

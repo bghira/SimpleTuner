@@ -6,6 +6,7 @@ Handles syncing job status between local store and cloud providers.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from .base import CloudJobStatus, JobType, UnifiedJob
@@ -39,19 +40,25 @@ async def sync_replicate_jobs(store: "AsyncJobStore") -> tuple[int, int]:
 
             if existing is None:
                 unified = UnifiedJob.from_cloud_job(cloud_job)
+                unified.metadata = {**unified.metadata, "imported": True}
                 await store.add_job(unified)
                 new_count += 1
             else:
-                await store.update_job(
+                if existing.is_terminal and not CloudJobStatus.is_terminal(cloud_job.status):
+                    continue
+                updated = await store.update_job(
                     existing.job_id,
                     {
                         "status": cloud_job.status.value,
                         "cost_usd": cloud_job.cost_usd,
+                        "started_at": cloud_job.started_at,
+                        "error_message": cloud_job.error_message,
                         "completed_at": cloud_job.completed_at,
                         "metadata": {"prediction_id": cloud_job.job_id},
                     },
+                    expected_status=existing.status,
                 )
-                updated_count += 1
+                updated_count += int(updated)
 
         return new_count, updated_count
     except Exception as exc:
@@ -103,7 +110,9 @@ def _get_external_job_id(job: "UnifiedJob") -> str | None:
     return None
 
 
-async def sync_active_job_statuses(store: "AsyncJobStore") -> int:
+async def sync_active_job_statuses(
+    store: "AsyncJobStore", on_status_change: Callable[[str, str], Awaitable[None]] | None = None
+) -> int:
     """Sync status of active cloud jobs from their providers.
 
     Args:
@@ -142,7 +151,7 @@ async def sync_active_job_statuses(store: "AsyncJobStore") -> int:
 
                 try:
                     cloud_status = await client.get_job_status(external_id)
-                    await store.update_job(
+                    updated = await store.update_job(
                         job.job_id,
                         {
                             "status": cloud_status.status.value,
@@ -151,8 +160,12 @@ async def sync_active_job_statuses(store: "AsyncJobStore") -> int:
                             "cost_usd": cloud_status.cost_usd,
                             "error_message": cloud_status.error_message,
                         },
+                        expected_status=job.status,
                     )
-                    updated_count += 1
+                    if updated:
+                        updated_count += 1
+                        if on_status_change and job.status != cloud_status.status.value:
+                            await on_status_change(job.job_id, cloud_status.status.value)
                 except Exception as exc:
                     logger.error("Failed to sync job %s from %s: %s", job.job_id, provider_name, exc, exc_info=True)
         except ValueError:

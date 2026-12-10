@@ -54,6 +54,7 @@ class CloudJobStatus(str, Enum):
             # American vs British spelling
             "canceled": cls.CANCELLED,
             # Replicate-specific
+            "aborted": cls.CANCELLED,
             "starting": cls.QUEUED,
             "processing": cls.RUNNING,
             "succeeded": cls.COMPLETED,
@@ -203,7 +204,7 @@ class UnifiedJob:
         try:
             start = datetime.fromisoformat(self.started_at.replace("Z", "+00:00"))
             end = datetime.fromisoformat(end_time_str.replace("Z", "+00:00"))
-            return (end - start).total_seconds()
+            return (end - start).total_seconds() if end >= start else None
         except (ValueError, TypeError):
             return None
 
