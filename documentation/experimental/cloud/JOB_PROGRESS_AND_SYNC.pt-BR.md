@@ -151,7 +151,7 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 O dashboard Cloud inclui um botao de sync para descobrir jobs orfaos:
 
-1. Clique no botao **Sync** na barra de ferramentas da lista de jobs
+1. Clique no botao **Sync Jobs** na barra de ferramentas da lista de jobs
 2. O botao mostra um spinner de carregamento durante o sync
 3. Em sucesso, um toast mostra: *"Discovered N jobs from Replicate"*
 4. A lista de jobs e as metricas do dashboard sao atualizadas automaticamente

@@ -43,9 +43,9 @@ class _TrainerPageMixin:
         driver.execute_script(
             """
             const comp = window.Alpine.$data(document.querySelector('#cloud-tab-content'));
-            comp.providers = [{ id: 'replicate', name: 'Replicate', configured: true }];
-            comp.isActiveProviderConfigured = () => true;
-            comp.getActiveProvider = () => ({ id: 'replicate', name: 'Replicate', configured: true });
+            comp.providers = comp.providers.map(provider =>
+                provider.id === 'replicate' ? { ...provider, configured: true } : provider
+            );
             comp.activeProvider = 'replicate';
             comp.onboarding = {
                 data_understood: true,
@@ -9316,13 +9316,22 @@ class TrainerValidationToastTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("validation_toast", scenario)
 
 
-class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
+class _CloudProviderPageMixin(_TrainerPageMixin):
+    def setUp(self):
+        super().setUp()
+        self.with_sample_environment()
+        state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
+        state.raise_for_status()
+        steps = {step["id"]: {"completed_version": step["version"]} for step in state.json()["onboarding"]["steps"]}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+
+
+class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
-    def test_configuration_and_billing_are_direct_actions(self) -> None:
-        self.with_sample_environment()
+    def test_providers_share_the_toolbar_and_configuration_drawer(self) -> None:
 
-        def scenario(driver, _browser):
+        def scenario(driver, browser):
             page = self._trainer_page(driver)
             wait = WebDriverWait(driver, 10)
             page.navigate_to_trainer()
@@ -9330,41 +9339,69 @@ class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
             page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
             self._show_configured_cloud_dashboard(driver)
 
-            toolbar = driver.find_element(By.CSS_SELECTOR, ".cloud-dashboard .cloud-action-bar")
-            gear = toolbar.find_element(By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']")
+            toolbar = driver.find_element(By.CSS_SELECTOR, ".cloud-action-bar")
+            self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, ".cloud-action-bar")), 1)
+            settings = toolbar.find_element(By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']")
             billing = toolbar.find_element(By.CSS_SELECTOR, "a[title='Billing']")
-            self.assertEqual(gear.accessible_name, "Configuration")
-            self.assertTrue(gear.find_element(By.CLASS_NAME, "fa-cog").is_displayed())
-            self.assertTrue(billing.find_element(By.CLASS_NAME, "fa-dollar-sign").is_displayed())
-            self.assertEqual(billing.get_attribute("href"), "https://replicate.com/account/billing")
-            self.assertEqual(billing.get_attribute("target"), "_blank")
-
-            driver.set_window_size(390, 900)
-            self.assertTrue(
-                driver.execute_script(
-                    """
-                    const bounds = arguments[0].getBoundingClientRect();
-                    return [arguments[1], arguments[2]].every(button => {
-                        const box = button.getBoundingClientRect();
-                        return box.left >= bounds.left && box.right <= Math.min(bounds.right, window.innerWidth);
-                    });
-                    """,
-                    toolbar,
-                    gear,
-                    billing,
-                ),
-                "Both actions should fit inside the toolbar on a narrow screen",
-            )
-            driver.set_window_size(1280, 900)
-
-            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
-            gear.click()
-            panel = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
-            self.assertEqual(gear.get_attribute("aria-expanded"), "true")
-            self.assertTrue(panel.find_element(By.CSS_SELECTOR, "a[title='Documentation']").is_displayed())
-            panel.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
-            wait.until(EC.invisibility_of_element(panel))
-            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
+            panel = driver.find_element(By.ID, "cloud-settings-panel")
+            for provider, billing_url, settings_id in (
+                ("replicate", "https://replicate.com/account/billing", "replicate-api-key-status"),
+                ("vast", "https://cloud.vast.ai/billing/", "vast-config-key"),
+            ):
+                page.click_element(By.CSS_SELECTOR, f"[data-provider-tab='{provider}']")
+                controls = [el for el in toolbar.find_elements(By.CSS_SELECTOR, "button, a") if el.is_displayed()]
+                labels = ["Submit Job", "Validate Configuration", "Job Queue", "Configuration", "Billing"]
+                self.assertEqual([el.text for el in controls], labels)
+                self.assertEqual(billing.get_attribute("href"), billing_url)
+                self.assertEqual(billing.get_attribute("target"), "_blank")
+                for width in (390, 710, 1280):
+                    if browser == "chrome":
+                        driver.execute_cdp_cmd(
+                            "Emulation.setDeviceMetricsOverride",
+                            {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": True},
+                        )
+                    else:
+                        driver.set_window_size(width, 900)
+                    wait.until(lambda _d: [el.text for el in controls] == labels)
+                    self.assertTrue(
+                        driver.execute_script(
+                            """
+                            const toolbar = arguments[0].getBoundingClientRect();
+                            return arguments[1].every(el => {
+                                const r = el.getBoundingClientRect();
+                                return r.left >= toolbar.left && r.right <= Math.min(toolbar.right, innerWidth);
+                            });
+                            """,
+                            toolbar,
+                            controls,
+                        ),
+                        f"{provider} toolbar overflow at {width}px",
+                    )
+                if browser == "chrome":
+                    driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+                self.assertEqual(settings.get_attribute("aria-expanded"), "false")
+                settings.click()
+                wait.until(EC.visibility_of_element_located((By.ID, settings_id)))
+                self.assertEqual(settings.get_attribute("aria-expanded"), "true")
+                self.assertTrue(driver.execute_script("return arguments[0].matches(':modal')", panel))
+                other_settings = "replicate-api-key-status" if provider == "vast" else "vast-config-key"
+                self.assertFalse(panel.find_element(By.ID, other_settings).is_displayed())
+                guide = panel.find_element(By.CSS_SELECTOR, "a[title='Documentation']")
+                self.assertTrue(guide.is_displayed())
+                self.assertIn("browse-vastai-gpus" if provider == "vast" else "/REPLICATE/", guide.get_attribute("href"))
+                if provider == "vast":
+                    driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+                else:
+                    panel.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
+                wait.until(EC.invisibility_of_element(panel))
+                wait.until(lambda _d: settings.get_attribute("aria-expanded") == "false")
+                self.assertEqual(driver.switch_to.active_element, settings)
+                if provider == "replicate":
+                    toolbar.find_element(By.CLASS_NAME, "cloud-submit-btn").click()
+                    wizard = wait.until(EC.visibility_of_element_located((By.ID, "cloud-pre-submit")))
+                    self.assertFalse(driver.find_element(By.ID, "training-launch-picker-vast").is_displayed())
+                    wizard.find_element(By.CSS_SELECTOR, "[aria-label='Close submit dialog']").click()
+                    wait.until(EC.invisibility_of_element(wizard))
 
         self.for_each_browser("cloud_toolbar_actions", scenario)
 
@@ -9400,11 +9437,10 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_cloud_tab_visible_when_default_setting_omitted", scenario)
 
 
-class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
+class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
     def test_direct_cloud_load_search_and_provider_switch(self):
-        self.with_sample_environment()
 
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
@@ -9416,6 +9452,10 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
             wait.until(EC.element_to_be_clickable(vast))
             self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
             self.assertFalse(driver.find_element(*panel).is_displayed())
+            toolbar = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-action-bar")))
+            submit_job = toolbar.find_element(By.CLASS_NAME, "cloud-submit-btn")
+            self.assertFalse(submit_job.is_enabled())
+            self.assertEqual(submit_job.get_attribute("aria-controls"), "cloud-pre-submit")
             driver.execute_script(
                 """
                 const original = window.fetch.bind(window);
@@ -9436,22 +9476,19 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
             driver.find_element(*vast).click()
             wait.until(EC.visibility_of_element_located(panel))
             self.assertEqual(driver.find_element(*vast).get_attribute("aria-pressed"), "true")
+            self.assertTrue(submit_job.is_enabled())
+            self.assertEqual(submit_job.get_attribute("aria-controls"), "training-launch-picker-vast")
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
-            driver.set_window_size(390, 900)
-            self.assertTrue(
-                driver.execute_script(
-                    """
-                    return [...document.querySelectorAll('#cloud-vast-marketplace header button, #cloud-vast-marketplace header a')]
-                        .every(element => {
-                            const bounds = element.getBoundingClientRect();
-                            return bounds.left >= 0 && bounds.right <= window.innerWidth;
-                        });
-                    """
-                )
-            )
-            driver.set_window_size(1280, 900)
+            setup = driver.find_element(By.XPATH, "//button[normalize-space()='Set Up a Worker']")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", setup)
+            setup.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "vast-config-key")))
+            close = (By.CSS_SELECTOR, "button[aria-label='Close configuration']")
+            driver.find_element(*close).click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-settings-panel")))
+            self.assertEqual(driver.switch_to.active_element, setup)
             find_gpus = driver.find_element(
                 By.XPATH, "//*[@id='cloud-vast-marketplace']//button[normalize-space()='Find GPUs']"
             )
@@ -9489,23 +9526,25 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script("return window.vastSearches[1]"),
                 {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
             )
-            configuration = (By.CSS_SELECTOR, "button[aria-controls='cloud-vast-configuration']")
+            configuration = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
             driver.find_element(*configuration).click()
             wait.until(EC.visibility_of_element_located((By.ID, "vast-config-key")))
             self.assertEqual(driver.find_element(*configuration).get_attribute("aria-expanded"), "true")
-            self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
+            driver.find_element(*close).click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-settings-panel")))
+            self.assertTrue(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
+            self.assertEqual(driver.find_element(By.ID, "cloud-vast-hours").get_property("value"), "12")
 
         self.for_each_browser("vast_cloud_marketplace", scenario)
 
     def test_toolbar_submits_to_the_selected_worker_and_opens_the_queue(self):
-        self.with_sample_environment()
 
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
             self.dismiss_onboarding(driver)
             wait = WebDriverWait(driver, 15)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
-            submit = (By.CSS_SELECTOR, "#cloud-vast-marketplace .cloud-submit-btn")
+            submit = (By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn")
             picker = (By.ID, "training-launch-picker-vast")
             wait.until(EC.element_to_be_clickable(submit)).click()
             dialog = wait.until(EC.visibility_of_element_located(picker))
@@ -9540,7 +9579,7 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
                 connection.raise_for_status()
                 wait.until(EC.element_to_be_clickable(submit)).click()
                 dialog = wait.until(EC.visibility_of_element_located(picker))
-                self.assertIn(name, dialog.text)
+                wait.until(EC.text_to_be_present_in_element(picker, name))
                 self.assertNotIn("This machine", dialog.text)
                 dialog.find_element(By.CSS_SELECTOR, ".worker-group-list input[type='checkbox']").click()
                 run = (
@@ -9555,8 +9594,10 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
                 job.raise_for_status()
                 self.assertEqual(job.json()["job"]["metadata"]["worker_id"], worker["worker_id"])
 
-                queue = (By.XPATH, "//*[@id='cloud-vast-marketplace']//button[normalize-space()='Job Queue']")
+                queue = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-job-queue']")
                 wait.until(EC.element_to_be_clickable(queue)).click()
+                history = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-job-queue a[href='#job_queue']")))
+                history.click()
                 queue_panel = (By.ID, "job-queue-tab-content")
                 wait.until(EC.visibility_of_element_located(queue_panel))
                 self.assertEqual(driver.execute_script("return location.hash"), "#job_queue")
@@ -9567,7 +9608,6 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("vast_cloud_training_and_queue", scenario)
 
     def test_volume_lifecycle_requires_confirmation_and_filters_gpu_by_volume(self):
-        self.with_sample_environment()
 
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
@@ -9631,8 +9671,12 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
                 button.click()
 
             click("Volumes")
-            wait.until(EC.visibility_of_element_located((By.ID, "vast-volume-key"))).send_keys("fake-test-key")
-            click("Save key")
+            click("Configure API Key")
+            drawer = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
+            drawer.find_element(By.ID, "vast-config-key").send_keys("fake-test-key")
+            drawer.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-settings-panel"), "Vast.ai API key saved."))
+            drawer.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
             click("New Volume")
             wait.until(EC.element_to_be_clickable((By.ID, "vast-volume-name"))).send_keys("training")
             click("Find volume offers")

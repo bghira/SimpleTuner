@@ -1,14 +1,14 @@
 <!-- partials/cloud_pre_submit_modal.html - Pre-submit wizard modal -->
-<div class="modal fade cloud-submit-modal"
+<div id="cloud-pre-submit" class="modal fade cloud-submit-modal"
      :class="{ 'show d-block': preSubmitModal.open }"
-     tabindex="-1"
+     tabindex="-1" role="dialog" aria-labelledby="cloud-submit-heading"
      x-show="preSubmitModal.open"
      @keydown.escape="closePreSubmitModal()">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down">
         <div class="modal-content bg-dark">
             <!-- Header -->
             <div class="modal-header border-secondary py-2">
-                <h5 class="modal-title d-flex align-items-center">
+                <h5 id="cloud-submit-heading" class="modal-title d-flex align-items-center">
                     <i class="fas fa-cloud-upload-alt me-2"></i>
                     <span x-text="quickSubmitMode ? 'Quick Submit' : 'Submit to Cloud'"></span>
                 </h5>
@@ -22,7 +22,7 @@
                         <span class="wizard-step" :class="{ 'active': wizardIsFinalStep(preSubmitModal.wizardStep) }" x-text="wizardTotalSteps"></span>
                     </div>
                 </div>
-                <button type="button" class="btn-close btn-close-white" style="padding: 0.75rem;" @click="closePreSubmitModal()"></button>
+                <button type="button" class="btn-close btn-close-white" style="padding: 0.75rem;" @click="closePreSubmitModal()" aria-label="Close submit dialog"></button>
             </div>
 
             <div class="modal-body p-3 p-sm-4">

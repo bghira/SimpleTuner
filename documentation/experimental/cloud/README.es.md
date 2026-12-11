@@ -20,7 +20,7 @@ El sistema de entrenamiento en la nube ofrece:
 
 Abre **Cloud → Vast.ai → Find GPUs** y elige el número de GPU, la VRAM mínima por GPU y la duración mínima del alquiler. La búsqueda muestra hosts verificados bajo demanda compatibles con la imagen oficial de worker con CUDA 13.2. El precio estimado por hora corresponde a la instancia completa con 60 GB de disco, y la ventana indica cuánto tiempo está disponible el host.
 
-Puedes consultar las ofertas sin clave de API. Alquila la GPU en la consola de Vast.ai y sigue [la guía de Docker](../../DOCKER.es.md) para conectarla desde **Configuration → GPU Workers**. Usa **Submit Job** para elegir el worker para el entorno activo. **Job Queue** muestra el progreso, los registros y los archivos devueltos.
+Puedes consultar las ofertas sin clave de API. Alquila la GPU en la consola de Vast.ai y sigue [la guía de Docker](../../DOCKER.es.md) para conectarla desde **Configuration → GPU Workers**. Usa **Submit Job** para elegir el worker para el entorno activo. **Job Queue → View All Jobs** muestra el progreso, los registros y los archivos devueltos.
 
 Abre **Volumes** en la pestaña Vast.ai para listar, alquilar o eliminar volúmenes. SimpleTuner usa `VAST_API_KEY` si está configurada en el servidor. De lo contrario, usa la clave personal guardada en la pestaña Vast.ai. **Find GPUs on this host** limita la búsqueda a la misma máquina física. Al alquilar la GPU, vincula el volumen en Vast.ai y móntalo en `/workspace` para conservar el espacio de trabajo y la caché. Eliminar la instancia no detiene el cobro del volumen.
 

@@ -1,41 +1,48 @@
 <!-- partials/cloud_job_list.html - Training jobs list -->
 <div class="cloud-card">
     <div class="cloud-card-header">
-        <div class="d-flex justify-content-between align-items-center">
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
             <h6 class="mb-0">
                 <i class="fas fa-list me-2"></i>Jobs
                 <span class="badge bg-secondary ms-2" x-show="jobs.length > 0" x-text="jobs.length"></span>
             </h6>
-            <!-- Sort and filter buttons (compact) -->
-            <div class="d-flex gap-1">
-            <button type="button"
-                    class="btn btn-sm btn-outline-secondary"
-                    @click="jobsSortOrder = jobsSortOrder === 'desc' ? 'asc' : 'desc'"
-                    :title="jobsSortOrder === 'desc' ? 'Newest first (click for oldest)' : 'Oldest first (click for newest)'"
-                    x-show="jobs.length > 1"
-                    style="padding: 0.15rem 0.4rem; font-size: 0.7rem;">
-                <i class="fas" :class="jobsSortOrder === 'desc' ? 'fa-sort-amount-down' : 'fa-sort-amount-up'"></i>
-            </button>
-            <button type="button"
-                    class="btn btn-sm"
-                    :class="statusFilter === 'running' ? 'btn-info' : 'btn-outline-info'"
-                    @click="statusFilter = statusFilter === 'running' ? null : 'running'"
-                    title="Filter running jobs"
-                    x-show="runningCount > 0"
-                    style="padding: 0.15rem 0.4rem; font-size: 0.7rem;">
-                <i class="fas fa-play"></i>
-                <span class="ms-1" x-text="runningCount"></span>
-            </button>
-            <button type="button"
-                    class="btn btn-sm"
-                    :class="statusFilter === 'failed' ? 'btn-danger' : 'btn-outline-danger'"
-                    @click="statusFilter = statusFilter === 'failed' ? null : 'failed'"
-                    title="Filter failed jobs"
-                    x-show="failedCount > 0"
-                    style="padding: 0.15rem 0.4rem; font-size: 0.7rem;">
-                <i class="fas fa-exclamation-circle"></i>
-                <span class="ms-1" x-text="failedCount"></span>
-            </button>
+            <div class="d-flex flex-wrap align-items-center gap-1">
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="syncJobs()"
+                        :disabled="syncing || !isActiveProviderConfigured()" title="Discover jobs from Replicate">
+                    <i class="fas fa-cloud-download-alt me-1" :class="{ 'fa-spin': syncing }" aria-hidden="true"></i>Sync Jobs
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="loadJobs(); loadMetrics()"
+                        :disabled="jobsLoading">
+                    <i class="fas fa-sync me-1" :class="{ 'fa-spin': jobsLoading }" aria-hidden="true"></i>Refresh Jobs
+                </button>
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary"
+                        @click="jobsSortOrder = jobsSortOrder === 'desc' ? 'asc' : 'desc'"
+                        :title="jobsSortOrder === 'desc' ? 'Newest first (click for oldest)' : 'Oldest first (click for newest)'"
+                        x-show="jobs.length > 1"
+                        style="padding: 0.15rem 0.4rem; font-size: 0.7rem;">
+                    <i class="fas" :class="jobsSortOrder === 'desc' ? 'fa-sort-amount-down' : 'fa-sort-amount-up'"></i>
+                </button>
+                <button type="button"
+                        class="btn btn-sm"
+                        :class="statusFilter === 'running' ? 'btn-info' : 'btn-outline-info'"
+                        @click="statusFilter = statusFilter === 'running' ? null : 'running'"
+                        title="Filter running jobs"
+                        x-show="runningCount > 0"
+                        style="padding: 0.15rem 0.4rem; font-size: 0.7rem;">
+                    <i class="fas fa-play"></i>
+                    <span class="ms-1" x-text="runningCount"></span>
+                </button>
+                <button type="button"
+                        class="btn btn-sm"
+                        :class="statusFilter === 'failed' ? 'btn-danger' : 'btn-outline-danger'"
+                        @click="statusFilter = statusFilter === 'failed' ? null : 'failed'"
+                        title="Filter failed jobs"
+                        x-show="failedCount > 0"
+                        style="padding: 0.15rem 0.4rem; font-size: 0.7rem;">
+                    <i class="fas fa-exclamation-circle"></i>
+                    <span class="ms-1" x-text="failedCount"></span>
+                </button>
             </div>
         </div>
     </div>

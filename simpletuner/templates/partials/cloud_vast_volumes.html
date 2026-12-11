@@ -14,7 +14,10 @@
         </p>
         <div x-show="volumeNeedsKey">
             <p class="small">Connect your Vast.ai account to view or rent volumes.</p>
-            {{ vast_credentials('vast-volume-key') }}
+            <button type="button" class="btn btn-outline-secondary btn-sm"
+                    aria-haspopup="dialog" aria-controls="cloud-settings-panel" @click="showSettingsPanel = true">
+                Configure API Key
+            </button>
         </div>
         <p class="small text-muted" x-show="volumeBusy" role="status">Contacting Vast.ai…</p>
         <p class="alert alert-warning py-2" x-show="volumeError" x-text="volumeError" role="alert"></p>

@@ -1,0 +1,32 @@
+<section class="cloud-card mb-3">
+    <div class="cloud-card-header">
+        <h3 class="h6 mb-0"><i class="fas fa-key me-2" aria-hidden="true"></i>Vast.ai API Key</h3>
+    </div>
+    <div class="cloud-card-body">
+        <p class="small text-muted">Volume management uses the server’s <code>VAST_API_KEY</code> when set, or your saved key.</p>
+        <form @submit.prevent="saveVolumeKey()">
+            <label class="form-label small" for="vast-config-key">Personal API key</label>
+            <input id="vast-config-key" class="form-control form-control-sm mb-2" type="password" required
+                   autocomplete="off" x-model="volumeKey" :disabled="volumeBusy">
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                <button class="btn btn-primary btn-sm" type="submit" :disabled="!volumeKey.trim() || volumeBusy">Save key</button>
+                <a class="small" href="https://console.vast.ai/manage-keys/" target="_blank" rel="noopener noreferrer">Manage API keys on Vast.ai</a>
+            </div>
+        </form>
+        <p class="text-danger small mt-2 mb-0" x-show="volumeError" x-text="volumeError" role="alert"></p>
+        <p class="text-success small mt-2 mb-0" x-show="volumeMessage" x-text="volumeMessage" role="status"></p>
+    </div>
+</section>
+<section class="cloud-card mb-3">
+    <div class="cloud-card-header">
+        <h3 class="h6 mb-0"><i class="fas fa-server me-2" aria-hidden="true"></i>GPU Worker</h3>
+    </div>
+    <div class="cloud-card-body">
+        <p class="small text-muted">Rent a GPU with the SimpleTuner Docker image. Register it in GPU Workers to make it available under Submit Job.</p>
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm"
+                    @click="$store.trainer.activateTab('workers')">GPU Workers</button>
+            <a class="small doc-link" href="{{ docs_url('DOCKER.md') }}" target="_blank" rel="noopener noreferrer">Worker Setup Guide</a>
+        </div>
+    </div>
+</section>

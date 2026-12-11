@@ -1,9 +1,17 @@
 {% from 'partials/hero_cta.html' import hero_cta %}
-{% from 'partials/cloud_vast_credentials.html' import vast_credentials %}
 
 <section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
-         x-data="cloudVastMarketplace()" x-cloak aria-labelledby="cloud-vast-heading">
-    {% include 'partials/cloud_vast_header.html' %}
+         x-cloak aria-label="Vast.ai marketplace">
+    <nav class="d-flex gap-2 mb-3" aria-label="Vast.ai resources">
+        {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('volumes', 'Volumes', 'database')] %}
+            <button type="button" class="btn btn-sm"
+                    :class="vastPanel === '{{ panel }}' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-expanded="vastPanel === '{{ panel }}'" aria-controls="cloud-vast-{{ panel }}"
+                    @click="openVastPanel('{{ panel }}')">
+                <i class="fas fa-{{ icon }} me-1" aria-hidden="true"></i>{{ label }}
+            </button>
+        {% endfor %}
+    </nav>
 
     {{ hero_cta(
         theme='indigo',
@@ -13,7 +21,7 @@
         show_condition="!vastPanel",
         show_dismiss=false,
         cta_primary={'label': 'Find GPUs', 'icon': 'fa-search', 'action': "openVastPanel('offers')"},
-        cta_secondary={'label': 'Set Up a Worker', 'action': "openVastPanel('configuration')"}
+        cta_secondary={'label': 'Set Up a Worker', 'action': "showSettingsPanel = true"}
     ) }}
 
     <section class="cloud-card" id="cloud-vast-offers" x-show="vastPanel === 'offers'"
@@ -96,33 +104,4 @@
 
     {% include 'partials/cloud_vast_volumes.html' %}
 
-    <section class="cloud-card" id="cloud-vast-configuration" x-show="vastPanel === 'configuration'"
-             aria-labelledby="cloud-vast-configuration-heading">
-        <div class="cloud-card-header">
-            <h3 class="h6 mb-0" id="cloud-vast-configuration-heading" tabindex="-1">Configuration</h3>
-        </div>
-        <div class="cloud-card-body">
-            <div class="row g-4">
-                <div class="col-md">
-                    <h4 class="h6">GPU worker</h4>
-                    <p class="small text-muted">Rent a GPU on Vast.ai using the SimpleTuner Docker image, then register it in GPU Workers to submit jobs here.</p>
-                    <div class="d-flex flex-wrap gap-2">
-                        <button type="button" class="btn btn-primary btn-sm"
-                                @click="$store.trainer.activateTab('workers')">GPU Workers</button>
-                        <a class="btn btn-outline-secondary btn-sm doc-link" href="{{ docs_url('DOCKER.md') }}"
-                           target="_blank" rel="noopener noreferrer">
-                            <i class="fas fa-book me-1" aria-hidden="true"></i>Worker Setup Guide
-                        </a>
-                    </div>
-                </div>
-                <div class="col-md">
-                    <h4 class="h6">Vast.ai credentials</h4>
-                    <p class="small text-muted">The server's <code>VAST_API_KEY</code> takes precedence over your saved key for volume management.</p>
-                    {{ vast_credentials('vast-config-key') }}
-                    <p class="text-danger small mb-0" x-show="volumeError" x-text="volumeError" role="alert"></p>
-                    <p class="text-success small mb-0" x-show="volumeMessage" x-text="volumeMessage" role="status"></p>
-                </div>
-            </div>
-        </div>
-    </section>
 </section>

@@ -595,6 +595,10 @@ if (!window.cloudDashboardComponent) {
             ...(window.cloudUtilityMethods || {}),
             ...(window.cloudJobNotificationMethods || {}),
             ...(window.cloudS3ConfigMethods || {}),
+            get selectedProviderTab() {
+                return this.providers.find(provider => provider.id === (this.workerMarketplace || this.activeProvider));
+            },
+
             // Computed properties from utilities module
             get activeJobs() {
                 return this.jobs.filter(j => ['pending', 'uploading', 'queued', 'running'].includes(j.status));

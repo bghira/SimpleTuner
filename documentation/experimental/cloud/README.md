@@ -20,7 +20,7 @@ The cloud training system provides:
 
 Open **Cloud → Vast.ai → Find GPUs** and choose a GPU count, minimum VRAM per GPU, and minimum rental window. The search lists verified on-demand hosts that match the official CUDA 13.2 worker image. The hourly estimate covers the whole instance with 60 GB of disk, and the rental window shows how long the host is currently available.
 
-Browse offers without an API key. Rent the GPU in the Vast.ai console and follow the [Docker guide](../../DOCKER.md) to connect it through **Configuration → GPU Workers**. Use **Submit Job** to choose the connected worker for the active environment. **Job Queue** shows progress, logs, and returned outputs.
+Browse offers without an API key. Rent the GPU in the Vast.ai console and follow the [Docker guide](../../DOCKER.md) to connect it through **Configuration → GPU Workers**. Use **Submit Job** to choose the connected worker for the active environment. **Job Queue → View All Jobs** shows progress, logs, and returned outputs.
 
 ### Keep data between workers
 

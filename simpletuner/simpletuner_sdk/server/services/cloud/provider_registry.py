@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from ...utils.docs import docs_url
+
 
 @dataclass
 class ProviderDefinition:
@@ -28,6 +30,8 @@ class ProviderDefinition:
     hardware: Optional[str] = None
     cost_per_hour: Optional[float] = None
     configured: bool = False
+    billing_url: str | None = None
+    guide_path: str | None = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API response."""
@@ -42,6 +46,8 @@ class ProviderDefinition:
             "configured": self.configured,
             "coming_soon": self.coming_soon,
             "supports_job_submission": self.supports_job_submission,
+            "billing_url": self.billing_url,
+            "guide_url": docs_url(self.guide_path) if self.guide_path else None,
         }
 
 
@@ -54,12 +60,16 @@ PROVIDER_DEFINITIONS: Dict[str, ProviderDefinition] = {
         coming_soon=False,
         default_hardware="L40S (48GB)",
         default_hardware_id="gpu-l40s",
+        billing_url="https://replicate.com/account/billing",
+        guide_path="experimental/cloud/REPLICATE.md",
     ),
     "vast": ProviderDefinition(
         id="vast",
         name="Vast.ai",
         description="Find on-demand GPUs for SimpleTuner workers",
         supports_job_submission=False,
+        billing_url="https://cloud.vast.ai/billing/",
+        guide_path="experimental/cloud/#browse-vastai-gpus",
     ),
     "simpletuner_io": ProviderDefinition(
         id="simpletuner_io",
