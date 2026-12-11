@@ -85,11 +85,15 @@
                     <tr x-show="selectedOfferId === offer.id" :id="'vast-details-' + offer.id">
                         <td colspan="6" class="vast-offer-details text-start">
                             <div class="vast-detail-content">
-                                <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
-                                    <strong x-text="offer.cells.host"></strong>
-                                    <span x-text="offer.cells.machine"></span>
-                                    <span x-text="'Offer #' + offer.id"></span>
-                                    <span x-text="offer.country"></span>
+                                <div class="vast-detail-header">
+                                    <div class="d-flex flex-wrap align-items-baseline gap-3">
+                                        <strong x-text="offer.cells.host"></strong>
+                                        <span x-text="offer.country"></span>
+                                    </div>
+                                    <div class="d-flex flex-wrap column-gap-3 row-gap-1 text-muted">
+                                        <span x-text="offer.cells.machine"></span>
+                                        <span x-text="'Offer #' + offer.id"></span>
+                                    </div>
                                 </div>
                                 <dl class="vast-costs">
                                     <div><dt>Rental window</dt><dd x-text="offer.cells.duration_seconds"></dd></div>
@@ -98,17 +102,19 @@
                                     <div><dt>Disk / GiB / month</dt><dd x-text="offer.cells.storage"></dd></div>
                                     <div><dt>Available disk</dt><dd x-text="offer.disk_space_gb == null ? '—' : Math.floor(offer.disk_space_gb) + ' GB'"></dd></div>
                                 </dl>
-                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                <div class="vast-detail-actions">
                                     <button type="button" class="btn btn-primary btn-sm" x-show="settings?.can_register"
                                             @click="setupWorker(offer)">Register GPU worker</button>
-                                    <form class="d-flex flex-wrap gap-1" @submit.prevent="updateHosts('hosts/' + offer.host_id + '/pool', 'PUT', {pool: poolName.trim()})">
-                                        <input class="form-control form-control-sm w-auto" aria-label="Pool name" placeholder="New or existing pool"
+                                    <form class="d-flex gap-2" @submit.prevent="updateHosts('hosts/' + offer.host_id + '/pool', 'PUT', {pool: poolName.trim()})">
+                                        <input class="form-control form-control-sm" aria-label="Pool name" placeholder="New or existing pool"
                                                list="vast-pool-names" required maxlength="64" x-model="poolName" @input.stop @change.stop>
                                         <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap flex-shrink-0"
                                                 :disabled="hostBusy || !poolName.trim()">Add to pool</button>
                                     </form>
                                     <button type="button" class="btn btn-sm btn-outline-danger"
-                                            @click="banId = offer.host_id; banNote = ''; openVastPanel('hosts'); $nextTick(() => $refs.banNote.focus())">Ban host…</button>
+                                            @click="banId = offer.host_id; banNote = ''; openVastPanel('hosts'); $nextTick(() => $refs.banNote.focus())">
+                                        <i class="fas fa-ban" aria-hidden="true"></i>Ban host…
+                                    </button>
                                 </div>
                                 <template x-for="pool in Object.keys(preferences.pools).filter(name => preferences.pools[name].includes(offer.host_id))" :key="pool">
                                     <button class="btn btn-link btn-sm" type="button" :disabled="hostBusy"

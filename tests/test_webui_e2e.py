@@ -10066,6 +10066,21 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             driver.execute_script("arguments[0].requestSubmit()", form)
             click(".vast-offer button")
             pool = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".vast-offer-details input")))
+            details = driver.find_element(By.CSS_SELECTOR, ".vast-selected .vast-detail-content")
+            metrics = [el.rect for el in details.find_elements(By.CSS_SELECTOR, ".vast-costs > div")]
+            self.assertEqual(len(metrics), 5)
+            self.assertEqual(len({m["y"] for m in metrics}), 1)
+            self.assertGreater(metrics[-1]["x"] - details.rect["x"], details.rect["width"] * 0.75)
+
+            results = driver.find_element(By.CSS_SELECTOR, ".vast-results")
+            driver.execute_script("arguments[0].style.width = '338px'", results)
+            register = details.find_element(By.CSS_SELECTOR, ".btn-primary")
+            ban = details.find_element(By.CSS_SELECTOR, ".btn-outline-danger")
+            wait.until(lambda _driver: abs(register.rect["y"] - ban.rect["y"]) <= 2, "Host actions should share a row")
+            self.assertGreater(pool.rect["y"], register.rect["y"])
+            self.assertLessEqual(pool.rect["x"] + pool.rect["width"], results.rect["x"] + results.rect["width"])
+            driver.execute_script("arguments[0].style.removeProperty('width')", results)
+
             pool.send_keys("fast", Keys.ENTER)
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-host-pool"), "fast"))
             Select(driver.find_element(By.ID, "vast-host-pool")).select_by_visible_text("fast")
