@@ -451,6 +451,9 @@ class UserStore:
         """
         return await self._api_keys.delete(key_id, user_id)
 
+    async def clear_revoked_api_keys(self, user_id: int) -> int:
+        return await self._api_keys.clear_revoked(user_id)
+
     async def cleanup_expired_api_keys(self) -> int:
         """Remove expired API keys."""
         return await self._api_keys.cleanup_expired()
