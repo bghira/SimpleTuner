@@ -495,6 +495,11 @@ class WorkerLogsTestCase(_TrainingWorkerFixture, WebUITestCase):
     MAX_BROWSERS = 1
 
     def test_open_logs_for_reporting_and_offline_workers(self):
+        self.seed_defaults()
+        state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
+        state.raise_for_status()
+        steps = {step["id"]: {"completed_version": step["version"]} for step in state.json()["onboarding"]["steps"]}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
         job_id = "worker-log-view"
         self.register_job(job_id, "Reporting GPU", "H200")
         logs = "Starting trainer\n<sample>ready</sample>"
@@ -510,8 +515,6 @@ class WorkerLogsTestCase(_TrainingWorkerFixture, WebUITestCase):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")
             wait = WebDriverWait(driver, 15)
-            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, 'button[title="View logs"]')))
-            self.dismiss_onboarding(driver)
             for name, status, text in (
                 ("Reporting GPU", f"Submitted logs · {job_id}", logs),
                 ("Offline GPU", "No logs available for this worker.", ""),
@@ -521,7 +524,7 @@ class WorkerLogsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 ).click()
                 dialog = wait.until(EC.visibility_of_element_located((By.ID, "worker-logs-dialog")))
                 wait.until(lambda _: dialog.find_element(By.CSS_SELECTOR, '[role="status"]').text == status)
-                self.assertEqual(dialog.find_element(By.TAG_NAME, "pre").text, text)
+                wait.until(lambda _: dialog.find_element(By.TAG_NAME, "pre").text == text)
                 self.assertEqual(dialog.find_element(By.TAG_NAME, "h5").text, f"Logs for {name}")
                 dialog.find_element(By.TAG_NAME, "button").click()
                 wait.until(EC.invisibility_of_element_located((By.ID, "worker-logs-dialog")))
