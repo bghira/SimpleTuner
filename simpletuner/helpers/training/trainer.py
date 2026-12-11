@@ -6132,6 +6132,9 @@ class Trainer:
         if self._cleanup_invoked:
             return
         self._cleanup_invoked = True
+        if self.runtime_config.channel is not None:
+            self.runtime_config.channel.close()
+            self.runtime_config.channel = None
 
         if getattr(self, "webhook_handler", None) is not None:
             self.webhook_handler.close_worker_telemetry()
@@ -7006,6 +7009,9 @@ class Trainer:
         self.timesteps_buffer.extend((self.state["global_step"], timestep) for timestep in timesteps.tolist())
 
     def train(self):
+        from simpletuner.helpers.training.runtime_config.journal import connect_controller
+
+        connect_controller(self.runtime_config)
         self.init_trackers()
         self._train_initial_msg()
         self.mark_optimizer_train()

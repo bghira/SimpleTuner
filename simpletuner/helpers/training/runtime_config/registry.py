@@ -36,7 +36,7 @@ class Interval:
         return int(current) if current not in (None, "", "None", 0) else None
 
     def describe(self, trainer):
-        return {"value": self.read(trainer), "type": "integer", "minimum": 1, "alias": self.alias}
+        return {"value": self.read(trainer), "type": "integer", "constraint": ">= 1", "alias": self.alias}
 
     def prepare(self, trainer, value):
         if type(value) is not int or value < 1:

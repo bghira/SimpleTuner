@@ -485,6 +485,10 @@ def _add_jobs_parser(subparsers):
         help="Skip confirmation prompt for bulk cancel",
     )
 
+    from . import runtime_config
+
+    runtime_config.add_parser(jobs_subparsers)
+
     for command, action in (("checkpoint", "a checkpoint"), ("validate", "validation")):
         action_parser = jobs_subparsers.add_parser(command, help=f"Queue {action} for an active training job")
         action_parser.add_argument("job_id", help="Job ID to control")

@@ -20,6 +20,10 @@ def cmd_jobs(args) -> int:
         return _jobs_list(args)
     elif jobs_action == "submit":
         return _jobs_submit(args)
+    elif jobs_action == "config":
+        from . import runtime_config
+
+        return runtime_config.run(args)
     elif jobs_action in {"checkpoint", "validate"}:
         return cmd_manual_action(args)
     elif jobs_action in {"cancel", "stop"}:

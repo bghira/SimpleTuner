@@ -30,6 +30,30 @@ API क्लाइंट `GET /api/cloud/jobs/clearable-ids` से मेल �
 
 WebUI की जॉब कतार में **Self-hosted** चुनें और **Execution** से Local, GPU worker या Kubeflow के अनुसार फ़िल्टर करें। चुनी गई जॉब दिखाती है कि वह कहाँ चलती है।
 
+## प्रशिक्षण के दौरान सेटिंग बदलें
+
+सर्वर पर चल रहे जॉब की आईडी दें। केवल `list` में दिखाई गई सेटिंग बदल सकती हैं। ट्रेनर सभी मानों की जाँच करके उन्हें एक साथ सिंक्रनाइज़ किए गए चरण पर लागू करता है। चेकपॉइंट और वैलिडेशन के अंतराल की गणना कुल चरण या एपॉक संख्या से होती है। सहेजा गया परिवेश नहीं बदलता। चेकपॉइंट में बदलाव सहेजे जाते हैं।
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+जाँचने के लिए `--dry-run`, कतार में डालने के लिए `--no-wait` या प्रतीक्षा के सेकंड तय करने के लिए `--timeout 60` इस्तेमाल करें। परिणाम अज्ञात हो तो `history --request-id ID` देखें। स्क्रिप्ट के लिए `--format json` इस्तेमाल करें।
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## Queue Status
 
 Cloud टैब action bar में **queue icon** पर क्लिक करके queue panel खोलें। पैनल दिखाता है:

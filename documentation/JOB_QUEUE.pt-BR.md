@@ -30,6 +30,30 @@ O monitor usa as mesmas configurações de servidor dos outros comandos da CLI, 
 
 Na fila de trabalhos da WebUI, selecione **Self-hosted** e use **Execution** para filtrar por Local, GPU worker ou Kubeflow. Os detalhes do trabalho selecionado mostram onde ele é executado.
 
+## Alterar ajustes durante o treinamento
+
+Use o ID de um trabalho em execução gerenciado pelo servidor. Só é possível alterar as opções de `list`. O treinador valida os valores e os aplica juntos em um passo sincronizado. Os intervalos usam números absolutos de passo ou época. O ambiente salvo permanece intacto. Os checkpoints preservam as alterações.
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+Use `--dry-run` para validar, `--no-wait` para enfileirar ou `--timeout 60` para limitar a espera em segundos. Se o resultado for desconhecido, consulte `history --request-id ID`. Use `--format json` em scripts.
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## Status da fila
 
 Acesse o painel da fila clicando no **icone de fila** na barra de acoes da aba Cloud. O painel mostra:

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
 from simpletuner.simpletuner_sdk import process_keeper
 from simpletuner.simpletuner_sdk.api_state import APIState
-from simpletuner.simpletuner_sdk.server.services import training_service
+from simpletuner.simpletuner_sdk.server.services import runtime_config_service, training_service
 from simpletuner.simpletuner_sdk.server.services.callback_service import get_default_callback_service
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user, get_current_user_ws
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
@@ -440,6 +440,37 @@ async def _manual_targets(user: User) -> list[dict]:
             }
         )
     return targets
+
+
+@router.get("/jobs/{job_id}/runtime-config")
+async def runtime_settings(job_id: str, user: User = Depends(get_current_user)):
+    with await runtime_config_service.open_journal(job_id, user, active=True) as journal:
+        try:
+            return journal.snapshot()
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+
+@router.patch("/jobs/{job_id}/runtime-config", status_code=202)
+async def update_runtime_settings(
+    job_id: str, patch: runtime_config_service.RuntimePatch, user: User = Depends(get_current_user)
+):
+    return await runtime_config_service.submit(job_id, patch, user)
+
+
+@router.get("/jobs/{job_id}/runtime-config/changes")
+async def runtime_history(job_id: str, user: User = Depends(get_current_user)):
+    with await runtime_config_service.open_journal(job_id, user) as journal:
+        return journal.history()
+
+
+@router.get("/jobs/{job_id}/runtime-config/changes/{request_id}")
+async def runtime_change(job_id: str, request_id: str, user: User = Depends(get_current_user)):
+    with await runtime_config_service.open_journal(job_id, user) as journal:
+        result = journal.lookup(request_id)
+    if not result:
+        raise HTTPException(404, "Runtime request not found")
+    return result
 
 
 @router.get("/control-targets")
