@@ -27,6 +27,19 @@ class _TrainerPageMixin:
     def _trainer_page(self, driver):
         return TrainerPage(driver, base_url=self.base_url)
 
+    def _wait_for_cloud_toolbar_row(self, driver, toolbar, width):
+        WebDriverWait(driver, 5).until(
+            lambda d: d.execute_script(
+                """
+                const rects = [...arguments[0].querySelectorAll('button, a')]
+                    .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
+                return Math.max(...rects.map(r => r.top)) < Math.min(...rects.map(r => r.bottom));
+                """,
+                toolbar,
+            ),
+            f"Cloud toolbar wrapped at {width}px",
+        )
+
     def _show_configured_cloud_dashboard(self, driver, *, load_jobs: bool = False) -> list[str]:
         WebDriverWait(driver, 10).until(
             lambda d: d.execute_script(
@@ -3087,7 +3100,7 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
 
         self.for_each_browser("config_menu_beside_sidebar", scenario)
 
-    def test_event_dock_labels_follow_the_sidebar_breakpoint(self):
+    def test_event_dock_labels_fit_beside_the_sidebar(self):
         def scenario(driver, _browser):
             driver.set_window_size(1024, 900)
             driver.get(f"{self.base_url}/web")
@@ -3109,10 +3122,14 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
             actions = toolbar.find_elements(By.CSS_SELECTOR, ".manual-action > button")
             stats = toolbar.find_elements(By.CLASS_NAME, "sysstat-item")
             title = toolbar.find_element(By.XPATH, ".//span[text()='Training Events']")
-            for width in (1024, 600, 1025):
+            for width, compact in ((600, True), (1024, True), (1025, True), (1040, True), (1280, True), (1600, False)):
                 with self.subTest(width=width):
                     driver.set_window_size(width, 900)
-                    compact = width <= 1024
+                    self.assertLessEqual(toolbar.get_property("scrollWidth"), toolbar.get_property("clientWidth"))
+                    if width >= 1024:
+                        readings = [item.rect for item in stats]
+                        self.assertLess(max(r["y"] for r in readings) - min(r["y"] for r in readings), 3)
+                        self.assertLessEqual(max(r["x"] + r["width"] for r in readings), actions[0].rect["x"])
                     self.assertEqual(title.is_displayed(), not compact)
                     labels = ["Checkpoint", "Generate"] if compact else ["Trigger Checkpoint", "Trigger Validation"]
                     self.assertEqual([button.text for button in actions], labels)
@@ -9511,7 +9528,7 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 self.assertEqual([el.text for el in controls], labels)
                 self.assertEqual(billing.get_attribute("href"), billing_url)
                 self.assertEqual(billing.get_attribute("target"), "_blank")
-                for width in (390, 710, 1280):
+                for width in (390, 710, 1024, 1025, 1040, 1280):
                     if browser == "chrome":
                         driver.execute_cdp_cmd(
                             "Emulation.setDeviceMetricsOverride",
@@ -9520,6 +9537,8 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
                     else:
                         driver.set_window_size(width, 900)
                     wait.until(lambda _d: [el.text for el in controls] == labels)
+                    if width >= 1024:
+                        self._wait_for_cloud_toolbar_row(driver, toolbar, width)
                     self.assertTrue(
                         driver.execute_script(
                             """
@@ -10074,8 +10093,11 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             button = wait.until(EC.element_to_be_clickable(action))
             self.assertEqual(button.find_element(By.CLASS_NAME, "badge").text, "12")
 
-            for width in (1280, 710):
+            toolbar = driver.find_element(By.CLASS_NAME, "cloud-action-bar")
+            for width in (1280, 1025, 710):
                 driver.set_window_size(width, 900)
+                if width >= 1025:
+                    self._wait_for_cloud_toolbar_row(driver, toolbar, width)
                 self.assertTrue(
                     driver.execute_script(
                         """

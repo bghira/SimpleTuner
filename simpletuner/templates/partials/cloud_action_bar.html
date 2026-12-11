@@ -32,9 +32,10 @@
 
     <nav class="cloud-action-links" aria-label="Training utilities">
         <button type="button" class="btn btn-sm btn-outline-secondary" id="cloud-validate-btn"
+                aria-label="Validate Configuration" title="Validate Configuration"
                 hx-post="/api/training/validate" hx-include="#trainer-form" hx-target="#validation-results"
                 hx-swap="innerHTML" hx-disabled-elt="this">
-            <i class="fas fa-check me-1" aria-hidden="true"></i>Validate Configuration
+            <i class="fas fa-check me-1" aria-hidden="true"></i><span>Validate<span class="cloud-action-detail"> Configuration</span></span>
         </button>
         <button type="button" class="btn btn-sm"
                 :class="showQueuePanel ? 'btn-primary' : 'btn-outline-secondary'"
@@ -44,11 +45,11 @@
                   x-text="queueStats.queue_depth"></span>
         </button>
         <template x-if="pendingApprovals.count > 0">
-            <button type="button" class="btn btn-sm btn-outline-warning"
+            <button type="button" class="btn btn-sm btn-outline-warning cloud-approvals-btn"
                     @click="if (!showQueuePanel) toggleQueuePanel(true); else $refs.queueApprovalsHeading.focus()"
                     aria-controls="cloud-job-queue" :aria-expanded="showQueuePanel"
                     :aria-label="pendingApprovals.count + ' pending approval requests'" title="Pending approval requests">
-                <i class="fas fa-user-clock me-1" aria-hidden="true"></i>Pending Approvals
+                <i class="fas fa-user-clock me-1" aria-hidden="true"></i><span class="cloud-action-detail">Pending Approvals</span>
                 <span class="badge rounded-pill bg-warning text-dark" x-text="pendingApprovals.count"></span>
             </button>
         </template>
