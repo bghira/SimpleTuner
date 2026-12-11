@@ -316,6 +316,8 @@ window.cloudVastMarketplace = function() {
         numGpus: 1,
         minVram: 24,
         minHours: 6,
+        minDownloadMbps: null,
+        minUploadMbps: null,
         downloadTiB: 0,
         uploadTiB: 0,
         offers: [],
@@ -600,6 +602,8 @@ window.cloudVastMarketplace = function() {
                 min_vram_gb: this.minVram,
                 min_hours: this.minHours,
             };
+            if (this.minDownloadMbps) this.searchFilters.min_download_mbps = this.minDownloadMbps;
+            if (this.minUploadMbps) this.searchFilters.min_upload_mbps = this.minUploadMbps;
             if (this.volumeId) this.searchFilters.volume_id = this.volumeId;
             if (this.hostPool) this.searchFilters.pool = this.hostPool;
             const params = new URLSearchParams(this.searchFilters);

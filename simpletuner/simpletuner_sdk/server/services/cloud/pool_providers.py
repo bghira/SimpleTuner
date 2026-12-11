@@ -32,6 +32,8 @@ class VastPoolProvider:
             num_gpus=requirements.num_gpus,
             min_vram_gb=requirements.min_vram_gb,
             min_hours=requirements.min_hours,
+            min_download_mbps=requirements.min_download_mbps,
+            min_upload_mbps=requirements.min_upload_mbps,
             host_ids=list(map(int, targets)),
         )
         quotes = []
@@ -115,7 +117,8 @@ class ReplicatePoolProvider:
         return result
 
     async def quotes(self, targets: list[str], requirements: Requirements):
-        if requirements.min_hours > 6:
+        # Replicate profiles do not advertise network speeds.
+        if requirements.min_hours > 6 or requirements.min_download_mbps or requirements.min_upload_mbps:
             return []
         rates = await get_hardware_info_async(get_job_store())
         quotes = []

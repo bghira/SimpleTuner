@@ -9961,7 +9961,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                         return Response.json({worker_id:'test', instance_id:99, deployment:window.vastWorker.deployment});
                     }
                     if (typeof url === 'string' && url.startsWith(root + 'offers?')) {
-                        window.offerPool = new URL(url, location.href).searchParams.get('pool');
+                        window.offerFilters = Object.fromEntries(new URL(url, location.href).searchParams);
                         return Response.json({offers:[{id: 12, host_id: 31, machine_id: 123, storage_usd_per_gb_month: 0.12,
                             gpu_name:'RTX 4090', num_gpus:1, vram_mib:24474, geolocation:'Oregon, US', usd_per_hour:0.3,
                             duration_seconds:86400, download_mbps:3000, upload_mbps:1500}]});
@@ -9991,8 +9991,17 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             pool.send_keys("fast", Keys.ENTER)
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-host-pool"), "fast"))
             Select(driver.find_element(By.ID, "vast-host-pool")).select_by_visible_text("fast")
+            driver.find_element(By.ID, "cloud-vast-min-download").send_keys("1250.5")
+            driver.find_element(By.ID, "cloud-vast-min-upload").send_keys("600")
             driver.execute_script("arguments[0].requestSubmit()", form)
-            wait.until(lambda d: d.execute_script("return window.offerPool === 'fast'"))
+            wait.until(lambda d: d.execute_script("return window.offerFilters.pool === 'fast'"))
+            filters = driver.execute_script("return window.offerFilters")
+            self.assertEqual((filters["min_download_mbps"], filters["min_upload_mbps"]), ("1250.5", "600"))
+            click("#vast-deploy-pool")
+            for name, speed in (("download", "1250.5"), ("upload", "600")):
+                field = wait.until(EC.element_to_be_clickable((By.ID, f"pool-min_{name}_mbps")))
+                wait.until(lambda _driver: field.get_property("value") == speed)
+            click("[aria-label='Close worker pools']")
             click(".vast-offer button")
             click(".vast-offer-details .btn-primary")
             self.assertIsNone(driver.execute_script("return window.vastWorker"))
@@ -10001,6 +10010,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
             self.assertEqual((body["deployment"], body["pool"], body["host_id"]), ("stopped", "fast", 31))
+            self.assertEqual((body["min_download_mbps"], body["min_upload_mbps"]), (1250.5, 600))
             connection = (By.CSS_SELECTOR, ".vast-worker-dialog [role=status]")
             wait.until(EC.text_to_be_present_in_element(connection, "Worker offline"))
             click(".vast-worker-dialog button")

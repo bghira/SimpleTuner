@@ -43,7 +43,7 @@
                     <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
                             @click="clearVolumeFilter()">Clear volume filter</button>
                 </p>
-                <div class="col-sm">
+                <div class="col-6 col-lg-3">
                     <label class="form-label" for="cloud-vast-gpus">GPUs</label>
                     <select class="form-select" id="cloud-vast-gpus" x-model.number="numGpus" :disabled="loading">
                         <option value="1">1 GPU</option>
@@ -52,7 +52,7 @@
                         <option value="8">8 GPUs</option>
                     </select>
                 </div>
-                <div class="col-sm">
+                <div class="col-6 col-lg-3">
                     <label class="form-label" for="cloud-vast-vram">VRAM per GPU</label>
                     <select class="form-select" id="cloud-vast-vram" x-model.number="minVram" :disabled="loading">
                         <option value="12">12 GB or more</option>
@@ -61,12 +61,12 @@
                         <option value="80">80 GB or more</option>
                     </select>
                 </div>
-                <div class="col-sm">
+                <div class="col-6 col-lg-3">
                     <label class="form-label" for="cloud-vast-hours">Minimum rental hours</label>
                     <input class="form-control" type="number" id="cloud-vast-hours" min="1" step="1" required
                            x-model.number="minHours" :disabled="loading">
                 </div>
-                <div class="col-sm">
+                <div class="col-6 col-lg-3">
                     <label class="form-label" for="vast-host-pool">Host pool</label>
                     <select class="form-select" id="vast-host-pool" x-model="hostPool" :disabled="loading">
                         <option value="">All allowed hosts</option>
@@ -75,7 +75,14 @@
                         </template>
                     </select>
                 </div>
-                <div class="col-sm-auto">
+                {% for direction, label in [('download', 'Download'), ('upload', 'Upload')] %}
+                    <div class="col-6 col-lg-3">
+                        <label class="form-label" for="cloud-vast-min-{{ direction }}">Min {{ label|lower }} (Mbps)</label>
+                        <input class="form-control" id="cloud-vast-min-{{ direction }}" type="number" min="0" step="any"
+                               placeholder="Any" x-model.number="min{{ label }}Mbps" :disabled="loading" @input.stop @change.stop>
+                    </div>
+                {% endfor %}
+                <div class="col-lg-auto">
                     <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
                 </div>
             </form>
@@ -99,11 +106,13 @@
             <p x-show="loading" role="status" class="small text-muted">Searching for offers…</p>
             <p x-show="error && !loading" x-text="error" role="alert" class="alert alert-warning"></p>
             <p x-show="searched && !loading && !error && !offers.length" role="status" class="small text-muted">
-                No offers match these filters. Try fewer GPUs, less VRAM, or a shorter rental window.
+                No offers match these filters. Try lowering the GPU, rental time or network requirements.
             </p>
             <div class="d-flex flex-wrap gap-2 align-items-center mb-3" x-show.important="searched && !loading">
-                <button type="button" class="btn btn-sm btn-primary" x-show="settings?.can_register && searchFilters?.pool && !volumeId"
-                        @click="$dispatch('open-worker-pools', {pool: searchFilters.pool, filters: {num_gpus: searchFilters.num_gpus, min_vram_gb: searchFilters.min_vram_gb, min_hours: searchFilters.min_hours, download_tib: downloadTiB, upload_tib: uploadTiB}})">Deploy from pool</button>
+                <button type="button" class="btn btn-sm btn-primary" id="vast-deploy-pool"
+                        x-show="settings?.can_register && searchFilters?.pool && !volumeId"
+                        @click="$dispatch('open-worker-pools', {pool: searchFilters.pool,
+                            filters: {...searchFilters, download_tib: downloadTiB ?? 0, upload_tib: uploadTiB ?? 0}})">Deploy from pool</button>
                 <span class="small text-muted me-auto" x-show="offers.length">Select an offer for costs, host details and worker setup.</span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="$store.trainer.activateTab('workers')">GPU Workers</button>
             </div>

@@ -59,13 +59,24 @@
             </section>
             <section x-show="page === 'deploy'">
                 <div class="row g-2 mb-3" @input="preview = null">
-                    {% for key, label, minimum, step in [('num_gpus','GPUs',1,1), ('min_vram_gb','VRAM per GPU (GB)',1,1), ('min_hours','Min. hours',1,1), ('download_tib','Download (TiB/hr)',0,'any'), ('upload_tib','Upload (TiB/hr)',0,'any')] %}
-                        <div class="col-6 col-md">
+                    {% for key, label, minimum, step in [
+                        ('num_gpus', 'GPUs', 1, 1),
+                        ('min_vram_gb', 'VRAM per GPU (GB)', 1, 1),
+                        ('min_hours', 'Min. hours', 1, 1),
+                        ('min_download_mbps', 'Min download (Mbps)', 0, 'any'),
+                        ('min_upload_mbps', 'Min upload (Mbps)', 0, 'any'),
+                        ('download_tib', 'Download (TiB/hr)', 0, 'any'),
+                        ('upload_tib', 'Upload (TiB/hr)', 0, 'any')
+                    ] %}
+                        <div class="col-6 {{ 'col-md-4' if loop.index <= 3 else 'col-md-3' }}">
                             <label for="pool-{{ key }}" class="form-label small">{{ label }}</label>
                             <input type="number" class="form-control" id="pool-{{ key }}" min="{{ minimum }}" step="{{ step }}" x-model.number="filters.{{ key }}">
                         </div>
                     {% endfor %}
                 </div>
+                <p class="small text-muted" x-show="filters.min_download_mbps > 0 || filters.min_upload_mbps > 0">
+                    Offers without the requested speed data, including Replicate profiles, are excluded.
+                </p>
                 <button type="button" id="pool-compare" class="btn btn-outline-primary" @click="compare()" :disabled="!pools[name]?.length">Compare offers</button>
                 <span x-show="!pools[name]?.length" class="small ms-2">Add a pool member first.</span>
                 <template x-if="preview">
