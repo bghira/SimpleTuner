@@ -2183,7 +2183,7 @@ python -m simpletuner.train --help
 
 ### `--distillation_method=anyflow2`
 
-AnyFlow 2 कैप्शन और उत्पन्न नॉइज़ से एक मानक PEFT LoRA को प्रशिक्षित करता है। द्विदिश Wan 2.1 टेक्स्ट-टू-वीडियो या Anima के प्रायोगिक इमेज प्रशिक्षण के लिए `anyflow2` चुनें। आउटपुट हेड कई समय अंतरालों के वेग देता है। जनरेटर शिक्षक के स्पर्शरेखीय वेग सीखता है और वॉर्मअप के बाद वितरण मिलान जोड़ता है। [AnyFlow 2](experimental/ANYFLOW.hi.md).
+AnyFlow 2 उन फ़्लो-मैचिंग मॉडलों पर मानक PEFT LoRA प्रशिक्षित करता है जो AnyFlow v1 के समय अंतराल का समर्थन करते हैं। द्विदिश Wan टेक्स्ट-टू-वीडियो और Anima केवल कैप्शन वाले डेटासेट भी स्वीकार करते हैं। [AnyFlow 2](experimental/ANYFLOW.hi.md).
 
 ### `--distillation_method=assistant_lora`
 

@@ -276,6 +276,8 @@ class LongCatImageTransformer2DModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
     The Transformer model introduced in Flux, adapted for LongCat-Image.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _supports_attention_activation_offload = True
     _cp_plan = {

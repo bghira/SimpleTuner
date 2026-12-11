@@ -1691,6 +1691,8 @@ class LTX2VideoTransformer3DModel(
             The normalization layer to use.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _tread_router: Optional[TREADRouter] = None
     _tread_routes: Optional[List[Dict[str, Any]]] = None
     _supports_gradient_checkpointing = True

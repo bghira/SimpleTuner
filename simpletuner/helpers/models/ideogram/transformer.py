@@ -288,6 +288,8 @@ class Ideogram4FinalLayer(nn.Module):
 class Ideogram4Transformer(nn.Module, PeftAdapterMixin):
     """Ideogram 4 flow-matching transformer."""
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("final_layer.linear",)
+
     _supports_gradient_checkpointing = True
     _cp_plan = {
         "": {

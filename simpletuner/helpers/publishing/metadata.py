@@ -408,7 +408,7 @@ def code_example(args, repo_id: str = None, model=None, base_model: str = None):
             "validation_guidance": 1.0,
         }
         return (
-            "Load this adapter with the matching Wan or Anima AnyFlow 2 preset in SimpleTuner. "
+            "Select the same model family, flavour and base checkpoint in SimpleTuner. "
             "SimpleTuner reads the continuous-horizon head settings from the adapter and installs its interval Euler scheduler.\n\n"
             f"```sh\nhf download {repo_id or 'your-org/your-adapter'} pytorch_lora_weights.safetensors "
             "--local-dir anyflow2-adapter\n```\n\n"

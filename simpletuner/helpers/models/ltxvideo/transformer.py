@@ -428,6 +428,8 @@ class LTXVideoTransformer3DModel(
             The normalization layer to use.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _skip_layerwise_casting_patterns = ["norm"]
     _no_split_modules = ["LTXVideoTransformerBlock"]

@@ -715,6 +715,8 @@ class Kandinsky5Transformer3DModel(
     A 3D Diffusion Transformer model for video-like data.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("out_layer.out_layer",)
+
     _tread_router: Optional[TREADRouter] = None
     _tread_routes: Optional[List[Dict[str, Any]]] = None
 

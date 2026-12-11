@@ -132,9 +132,15 @@ El entrenamiento forward añade `anyflow_forward_loss`, valores de timestep e in
 El entrenamiento on-policy también añade `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma` y
 `anyflow_rollout_steps`.
 
-## AnyFlow 2 · Destilación de trayectorias con descripciones
+## AnyFlow 2 · Destilación de trayectorias
 
-AnyFlow 2 entrena una LoRA PEFT estándar con descripciones y ruido generado. Selecciona `anyflow2` para Wan 2.1 de texto a vídeo bidireccional o para el entrenamiento experimental de imágenes con Anima. La proyección de salida produce velocidades para varios intervalos. El generador aprende las tangentes del profesor e incorpora el ajuste de distribuciones tras el calentamiento.
+AnyFlow 2 entrena una LoRA PEFT estándar en modelos de flujo compatibles con los intervalos de AnyFlow v1. Wan bidireccional de texto a vídeo y Anima también admiten conjuntos de datos solo con descripciones.
+
+Parte de una configuración de imagen, vídeo o audio que funcione con tu modelo y variante. Selecciona `distillation_method=anyflow2` y elimina las opciones `stage` y `deltatime_type` de v1. Conserva el cargador de datos nativo con sus referencias, máscaras de edición, fotogramas clave y condiciones de voz o música. Omite `data_free_latent_shape` para estos modelos.
+
+La forma del latente y las condiciones proceden de cada lote. Los dos optimizadores comparten las condiciones y muestrean trayectorias independientes. El entrenamiento ejecuta el modelo una vez por intervalo consultado. Con guía 1, la validación usa una pasada por paso de Euler. Usa una sola modalidad objetivo por lote.
+
+### Wan T2V / Anima
 
 Cada lote contiene descripciones distintas para el generador y el adaptador que estima la distribución generada. Configura el tamaño del lote por optimizador y vincula una caché de embeddings al conjunto de descripciones. Al reanudar, conserva los datos, la topología, la acumulación y los intervalos.
 

@@ -50,6 +50,11 @@ class DistillerRequirementProfile:
     def __bool__(self) -> bool:
         return bool(self.requirements) or self.is_data_generator
 
+    @property
+    def allows_training_without_primary_dataset(self) -> bool:
+        primary = {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO}
+        return self.is_data_generator and all(any(t not in primary for t in req.dataset_types) for req in self.requirements)
+
     def requires_dataset_type(self, dataset_type: DatasetType) -> bool:
         """Return True if any requirement explicitly lists the provided dataset type."""
         return any(req.is_satisfied_by(dataset_type) for req in self.requirements)

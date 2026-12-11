@@ -175,9 +175,15 @@ branch fractions. On-policy
 training also adds `anyflow_dmd_loss`, `anyflow_dmd_gradient_norm`, `anyflow_dmd_sigma`, and
 `anyflow_rollout_steps` and `anyflow_rollout_grad_timestep`.
 
-## AnyFlow 2 · Caption-only trajectory distillation
+## AnyFlow 2 · Trajectory distillation
 
-AnyFlow 2 trains a standard PEFT LoRA from captions and generated noise. Select `anyflow2` for bidirectional Wan 2.1 text-to-video or experimental Anima image training. The student reads several velocities from a continuous-horizon output head. The generator learns teacher tangents and adds distribution matching after warmup.
+AnyFlow 2 trains a standard PEFT LoRA on flow-matching models with AnyFlow v1 interval support. Bidirectional Wan text-to-video and Anima also accept caption-only datasets.
+
+Start with the working image, video or audio config for your model and flavour. Set `distillation_method` to `anyflow2` and remove the v1 `stage` and `deltatime_type` options. Keep the native dataloader, including reference images, edit masks, keyframes, speech or music conditioning. Omit `data_free_latent_shape` for these models.
+
+The native path takes the latent shape and conditioning from each batch. The two optimizers share that conditioning and draw independent trajectories. Each horizon query runs a model forward during training. Validation uses one forward per Euler step at guidance 1. Use a single target modality per batch.
+
+### Wan T2V / Anima
 
 Each sampler batch supplies separate prompts for the generator and fake-score adapter. Set the batch size per optimizer. Supply prompt records in the caption backend and bind a text embedding cache. Preserve the dataset, topology, accumulation and rollout settings when resuming a full checkpoint.
 

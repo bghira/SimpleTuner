@@ -180,6 +180,8 @@ class MiniMaxMusic3Transformer1DModel(ModelMixin, ConfigMixin, PeftAdapterMixin)
     see `MiniMaxMusic3ConditionEncoder`. The flow-matching `timestep` runs from 0 (noise) to 1 (data).
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _no_split_modules = ["MiniMaxMusic3TransformerBlock"]
     _repeated_blocks = ["MiniMaxMusic3TransformerBlock"]

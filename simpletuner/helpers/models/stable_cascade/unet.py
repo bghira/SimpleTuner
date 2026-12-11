@@ -191,6 +191,8 @@ class StableCascadeUNetOutput(BaseOutput):
 
 
 class StableCascadeUNet(ModelMixin, ConfigMixin, FromOriginalModelMixin):
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("clf.1",)
+
     _supports_gradient_checkpointing = True
 
     @register_to_config

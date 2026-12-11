@@ -992,11 +992,16 @@ class AnyFlowDistiller(DistillationBase):
     @staticmethod
     def _unconditional_batch(prepared_batch: Dict[str, Any]) -> Dict[str, Any]:
         negative = prepared_batch.get("negative_encoder_hidden_states")
-        if not torch.is_tensor(negative):
+        negative_record = prepared_batch.get("negative_text_encoder_output")
+        if not torch.is_tensor(negative) and not negative_record:
             raise ValueError("AnyFlow fuse_guidance_scale != 1 requires cached unconditional text embeddings.")
 
         batch = dict(prepared_batch)
-        batch["encoder_hidden_states"] = negative
+        if negative_record:
+            # Multi-encoder families (e.g. HiDream) consume the complete record.
+            batch["text_encoder_output"] = dict(negative_record)
+        if torch.is_tensor(negative):
+            batch["encoder_hidden_states"] = negative
         negative_tags = prepared_batch.get("negative_text_token_tags")
         if torch.is_tensor(negative_tags):
             batch["text_token_tags"] = negative_tags
@@ -1007,7 +1012,7 @@ class AnyFlowDistiller(DistillationBase):
         # Some families read model-specific conditioning aliases ahead of (or instead of) the
         # generic keys: Ideogram prefers `prompt_embeds` when present, and Flux requires it.
         # Swap the aliases to the unconditional tensors rather than popping them.
-        if "prompt_embeds" in batch:
+        if "prompt_embeds" in batch and torch.is_tensor(negative):
             batch["prompt_embeds"] = negative
         for alias in ("attention_mask", "attention_masks"):
             if alias in batch:

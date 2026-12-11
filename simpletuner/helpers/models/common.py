@@ -1010,10 +1010,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         return combined
 
     def _prepare_init_lora_state_dict(self, state_dict: dict, metadata: Optional[dict] = None) -> dict:
-        if getattr(self.config, "distillation_method", None) == "anyflow2":
-            from simpletuner.helpers.models.anyflow2 import normalize_adapter_weights
-
-            return normalize_adapter_weights(state_dict, metadata)
         return state_dict
 
     def _load_init_lora_state_dict(self, init_lora_path: str | None = None) -> dict | None:
@@ -1035,7 +1031,14 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             adapter_metadata = json.loads(raw_adapter_metadata) if raw_adapter_metadata else None
         except Exception as exc:
             raise ValueError(f"Unable to inspect init_lora checkpoint `{init_lora_path}` for LoRA rank metadata.") from exc
-        return self._prepare_init_lora_state_dict(state_dict, metadata=adapter_metadata)
+        state_dict = self._prepare_init_lora_state_dict(state_dict, metadata=adapter_metadata)
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            from simpletuner.helpers.models.anyflow2 import normalize_adapter_weights
+
+            state_dict = normalize_adapter_weights(
+                state_dict, adapter_metadata, self.MODEL_TYPE.value, self.get_trained_component()
+            )
+        return state_dict
 
     def _init_lora_config_kwargs(self, state_dict: dict | None = None) -> dict:
         state_dict = self._load_init_lora_state_dict() if state_dict is None else state_dict
@@ -1051,6 +1054,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
 
         init_lora_state_dict = self._load_init_lora_state_dict()
         target_modules = self.get_lora_target_layers()
+        if getattr(self.config, "distillation_method", None) == "anyflow2":
+            from simpletuner.helpers.models.anyflow2 import native_adapter_targets
+
+            target_modules = native_adapter_targets(self.get_trained_component(), target_modules)
         save_modules = self.get_lora_save_layers()
         addkeys, misskeys = [], []
 
@@ -1938,16 +1945,16 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                     f"Expected main model type {type(self.unwrap_model(self.model))}"
                 )
 
-        pipeline_cls = self.PIPELINE_CLASSES[PipelineTypes.TEXT2IMG]
         load_kwargs_hook = getattr(self, "_lora_state_dict_load_kwargs", None)
         lora_load_kwargs = load_kwargs_hook() if callable(load_kwargs_hook) else {}
-        if getattr(self.config, "distillation_method", None) == "anyflow2":
+        anyflow2 = getattr(self.config, "distillation_method", None) == "anyflow2"
+        if anyflow2:
             from simpletuner.helpers.training.save_hooks import LORA_SAFETENSORS_FILENAME
 
             denoiser = self.unwrap_model(denoiser)
             lora_state = self._load_init_lora_state_dict(os.path.join(input_dir, LORA_SAFETENSORS_FILENAME))
         else:
-            lora_state = pipeline_cls.lora_state_dict(input_dir, **lora_load_kwargs)
+            lora_state = self.PIPELINE_CLASSES[PipelineTypes.TEXT2IMG].lora_state_dict(input_dir, **lora_load_kwargs)
         network_alphas = None
         adapter_metadata = None
 
@@ -1980,7 +1987,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         if not isinstance(lora_state_dict, dict):
             raise ValueError("LoRA checkpoint did not return a state dictionary.")
         prepare_state_hook = getattr(self, "_prepare_loaded_lora_state_dict", None)
-        if callable(prepare_state_hook):
+        if not anyflow2 and callable(prepare_state_hook):
             lora_state_dict = prepare_state_hook(lora_state_dict, metadata=adapter_metadata)
 
         def _normalise_alpha_map(alpha_dict: dict) -> dict:
@@ -2001,8 +2008,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             return results
 
         config_format = normalize_lora_format(getattr(self.config, "lora_format", None))
-        active_format = config_format
-        if getattr(self, "AUTO_LORA_FORMAT_DETECTION", False) and config_format == PEFTLoRAFormat.DIFFUSERS:
+        active_format = PEFTLoRAFormat.DIFFUSERS if anyflow2 else config_format
+        if not anyflow2 and getattr(self, "AUTO_LORA_FORMAT_DETECTION", False) and config_format == PEFTLoRAFormat.DIFFUSERS:
             detected_format = detect_state_dict_format(lora_state_dict)
             if detected_format == PEFTLoRAFormat.COMFYUI:
                 logger.info("Detected ComfyUI-formatted LoRA checkpoint, converting to Diffusers/PEFT format.")

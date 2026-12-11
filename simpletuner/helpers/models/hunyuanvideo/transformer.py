@@ -763,6 +763,8 @@ class HunyuanVideo15Transformer3DModel(
             The dimensions of the axes to use in the RoPE layer.
     """
 
+    ANYFLOW2_OUTPUT_PROJECTIONS = ("proj_out",)
+
     _supports_gradient_checkpointing = True
     _supports_attention_activation_offload = True
     _skip_layerwise_casting_patterns = ["x_embedder", "context_embedder", "norm"]

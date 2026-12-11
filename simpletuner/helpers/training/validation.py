@@ -4804,7 +4804,15 @@ class Validation:
                     preview_ctx = (
                         nullcontext() if preview_per_stage else preview_context(self.model.pipeline, pipeline_kwargs)
                     )
-                    with preview_ctx:
+                    from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
+
+                    scheduler = getattr(self.model.pipeline, "scheduler", None)
+                    interval_ctx = (
+                        scheduler.prediction_context()
+                        if validation_type != "base_model" and isinstance(scheduler, NativeAnyFlow2EulerScheduler)
+                        else nullcontext()
+                    )
+                    with preview_ctx, interval_ctx:
                         filtered_pipeline_kwargs = pipeline_kwargs
                         if not multistage:
                             filtered_pipeline_kwargs = self._filter_pipeline_kwargs_for_call(

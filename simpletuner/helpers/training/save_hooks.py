@@ -609,6 +609,7 @@ class SaveHookManager:
                 {
                     "version": 1,
                     "family": self.args.model_family,
+                    "flavour": getattr(self.args, "model_flavour", None),
                     "num_horizon_basis": count,
                     "shift": shift,
                     "final_step_size_scale": options.get("final_step_size_scale", 0.3),

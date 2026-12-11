@@ -1280,6 +1280,13 @@ class Trainer:
             return bool(find_unused_cfg)
 
         model_family = getattr(self.config, "model_family", None)
+        if getattr(self.config, "distillation_method", None) == "anyflow2" and model_family in {
+            "minimaxh3",
+            "z_image",
+            "ltxvideo2",
+        }:
+            # PDD, patch-size and modality heads can be inactive for an entire rollout step.
+            return True
         model_family_cls = ModelRegistry.get(model_family) if model_family else None
         if model_family_cls is None:
             return None

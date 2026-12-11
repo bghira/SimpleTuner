@@ -1128,9 +1128,18 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
             device=self.device,
         )
 
+        from simpletuner.helpers.distillation.anyflow2.scheduler import NativeAnyFlow2EulerScheduler
+
+        solver = getattr(self, "scheduler", None)
+        use_anyflow2 = isinstance(solver, NativeAnyFlow2EulerScheduler)
+        if use_anyflow2:
+            solver.set_timesteps(num_steps, device=self.device)
         for i in range(num_steps - 1, -1, -1):
-            t_val = float(schedule(step_intervals[i + 1].unsqueeze(0)).item())
-            s_val = float(schedule(step_intervals[i].unsqueeze(0)).item())
+            if use_anyflow2:
+                t_val, s_val = (1 - solver.current_interval()).tolist()
+            else:
+                t_val = float(schedule(step_intervals[i + 1].unsqueeze(0)).item())
+                s_val = float(schedule(step_intervals[i].unsqueeze(0)).item())
             t = torch.full((batch_size,), t_val, dtype=torch.float32, device=self.device)
 
             # FlowMap-conditioned (AnyFlow) students predict the mean velocity over the
@@ -1178,8 +1187,10 @@ class Ideogram4Pipeline(Ideogram4LoraLoaderMixin):
                 v = gw_i * pos_v + (1.0 - gw_i) * neg_v
             else:
                 v = pos_v
-            delta = s_val - t_val
-            z = z + v * delta
+            if use_anyflow2:
+                z = solver.step(-v, solver.timesteps[num_steps - 1 - i], z, return_dict=False)[0]
+            else:
+                z = z + v * (s_val - t_val)
 
         return types.SimpleNamespace(images=self._decode(z, grid_h=grid_h, grid_w=grid_w))  # type: ignore[arg-type]
 
