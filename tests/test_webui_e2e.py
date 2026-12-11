@@ -9434,6 +9434,7 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.dismiss_onboarding(driver)
             page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
             self._show_configured_cloud_dashboard(driver)
+            self.assertEqual(driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']").text, "Replicate")
 
             toolbar = driver.find_element(By.CSS_SELECTOR, ".cloud-action-bar")
             self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, ".cloud-action-bar")), 1)
@@ -9546,6 +9547,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             vast = (By.CSS_SELECTOR, "[data-provider-tab='vast']")
             panel = (By.ID, "cloud-vast-marketplace")
             wait.until(EC.element_to_be_clickable(vast))
+            self.assertEqual(driver.find_element(*replicate).text, "Replicate")
             self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
             self.assertFalse(driver.find_element(*panel).is_displayed())
             toolbar = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-action-bar")))

@@ -19,7 +19,7 @@
                             <span class="badge-text">Soon</span>
                         </span>
                     </template>
-                    <template x-if="provider.supports_job_submission !== false && !provider.coming_soon">
+                    <template x-if="provider.id !== 'replicate' && provider.supports_job_submission !== false && !provider.coming_soon">
                         <span class="provider-badge badge ms-1 ms-sm-2"
                               :class="provider.configured ? 'bg-success' : 'bg-secondary'"
                               :title="provider.configured ? 'Ready' : 'Not Configured'">
