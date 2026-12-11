@@ -15,10 +15,10 @@ Docker ホストで [WebUI](http://localhost:8001) を開きます。公開さ�
 
 ## コンテナの特徴
 
-- **CUDA 有効のベースイメージ**: GPU 対応のため `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` をベースに構築しています。
-- **開発ツール**: Git、SSH、`tmux`、`vim`、`htop` などの各種ユーティリティを含みます。
-- **Python とライブラリ**: Python 3.12 を同梱し、SimpleTuner を pip で事前インストールしています。
-- **Huggingface と WandB の統合**: Huggingface Hub と WandB への連携を事前設定済みで、モデル共有と実験追跡を円滑にします。
+- **CUDA 有効のベースイメージ**: GPU 対応のため `nvidia/cuda:13.2.1-devel-ubuntu24.04` をベースに構築しています。
+- Git、Git LFS、FFmpeg、SSH と CUDA 拡張に必要なコンパイラを収録。
+- Python 3.12 と、プロジェクトの CUDA extra と同じ CUDA 13.2 向け PyTorch 依存関係を使用します。ビルド時点のチェックアウトをインストールします。
+- Hugging Face と W&B の認証情報は実行時に環境変数から読み込みます。
 
 ## はじめに
 
@@ -32,7 +32,7 @@ Docker ホストで [WebUI](http://localhost:8001) を開きます。公開さ�
 リポジトリをクローンし、Dockerfile のあるディレクトリに移動して Docker イメージをビルドします:
 
 ```bash
-docker build -t simpletuner .
+docker build --platform linux/amd64 -t simpletuner .
 ```
 
 ### 2. コンテナの実行
@@ -43,7 +43,7 @@ GPU 対応でコンテナを実行するには、次を実行します:
 docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-コンテナーの起動時にポート 8001 で WebUI が立ち上がります。Docker ホストで `http://localhost:8001` を開いてください。SSH はポート 22 を使用します。
+コンテナーの起動時にポート 8001 で WebUI が立ち上がります。Docker ホストで `http://localhost:8001` を開いてください。公開鍵を設定すると、ポート 22 で SSH に接続できます。
 
 ### 3. 環境変数
 
@@ -63,7 +63,7 @@ docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001
 
 ### 5. SSH アクセス
 
-SSH はデフォルトで設定されています。環境変数（Vast.ai は `SSH_PUBLIC_KEY`、Runpod は `PUBLIC_KEY`）を通じて SSH 公開鍵を渡してください。
+SSH はサーバーモードで公開鍵を指定した場合にのみ起動します。Vast.ai では `SSH_PUBLIC_KEY`、Runpod では `PUBLIC_KEY` を使用します。シェルから手動でコマンドを実行する場合は、必要に応じてそのシェルで認証情報を設定してください。
 
 ### 6. SimpleTuner の利用
 
@@ -75,6 +75,21 @@ simpletuner train
 ```
 
 設定とセットアップは [インストールドキュメント](INSTALL.md) と [クイックスタートガイド](QUICKSTART.md) を参照してください。
+
+### イメージを GPU ワーカーとして実行
+
+実行時の環境変数にオーケストレーターの URL とワーカーの認証情報を指定します。ワーカーは WebUI と SSH を起動せず、フォアグラウンドで動作します。オーケストレーターへの送信接続は必要ですが、受信ポートは不要です。
+
+```bash
+docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_ORCHESTRATOR_URL \
+  -e SIMPLETUNER_WORKER_TOKEN \
+  simpletuner simpletuner worker
+```
+
+Vast.ai では Entrypoint モードを選び、コンテナコマンドに `simpletuner worker` を指定します。SSH と Jupyter モードではイメージのエントリーポイントが置き換わります。Runpod では Pod テンプレートに同じコマンドを指定します。
+
+CUDA 13.2 に対応するドライバーを搭載した NVIDIA ホストを使ってください。プロバイダーのデフォルトにする前に、対象の GPU でイメージをテストしてください。
 
 ## 追加設定
 
