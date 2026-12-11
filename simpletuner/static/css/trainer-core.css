@@ -150,6 +150,7 @@
 }
 
 .event-dock {
+    container: event-dock / inline-size;
     width: 100%;
     max-width: calc(1400px + 4rem);
     max-height: var(--agent-events-height-cap, 90vh);
@@ -235,7 +236,8 @@
 .event-dock-sysstat {
     display: flex;
     align-items: center;
-    justify-content: center;
+    flex: 1;
+    overflow-x: auto;
     padding: 0 var(--spacing-md);
     min-width: 0;
     font-size: 0.8rem;
@@ -247,7 +249,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-md);
-    flex-wrap: wrap;
+    margin-inline: auto;
 }
 
 .event-dock-sysstat .sysstat-item {
@@ -452,7 +454,9 @@
     .event-dock-shell {
         padding: 0 1rem;
     }
+}
 
+@container event-dock (max-width: 76rem) {
     .event-dock-toolbar .dock-full-label {
         display: none;
     }
@@ -463,25 +467,12 @@
     }
 }
 
-/* Lower event dock z-index on mobile so modals can appear above */
-@media (max-width: 768px) {
-    .event-dock-shell {
-        z-index: 900;
-    }
-}
-
-@media (max-width: 768px) {
-    .event-dock-shell {
-        padding: 0 0.5rem;
-    }
-
+@container event-dock (max-width: 48rem) {
     .event-dock-toolbar {
         padding: var(--spacing-xs) var(--spacing-sm);
         flex-wrap: nowrap;
         gap: var(--spacing-xs);
         min-height: 44px;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
     }
 
     .event-dock-title {
@@ -497,21 +488,13 @@
         padding: 0.2rem 0.4rem;
     }
 
-    /* Compact system stats on mobile */
     .event-dock-sysstat {
         font-size: 0.7rem;
-        justify-content: flex-start;
         padding: 0 var(--spacing-xs);
-        flex: 1;
-        min-width: 0;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
     }
 
     .event-dock-sysstat .sysstat-items {
         gap: var(--spacing-sm);
-        flex-wrap: nowrap;
-        margin-inline: auto;
     }
 
     .event-dock-actions {
@@ -524,6 +507,18 @@
         font-size: 0.75rem !important;
         gap: 0.25rem;
         min-width: 32px;
+    }
+}
+
+@media (max-width: 768px) {
+    .event-dock-shell {
+        z-index: 900;
+        padding: 0 0.5rem;
+    }
+
+    .event-dock-toolbar {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
     }
 
     /* Larger touch-friendly resize handle */
@@ -583,7 +578,7 @@
     }
 }
 
-@media (max-width: 480px) {
+@container event-dock (max-width: 30rem) {
     .event-dock-toolbar {
         flex-wrap: wrap;
         padding: var(--spacing-xs);
