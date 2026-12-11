@@ -628,3 +628,23 @@ describe('Vast worker readiness', () => {
         expect(state.vastRequest.mock.calls[0][1].signal.aborted).toBe(true);
     });
 });
+
+describe('Vast GPU search preferences', () => {
+    test('restores the submitted values for the current user and keeps edits during settings refreshes', () => {
+        const vast = window.cloudVastMarketplace();
+        vast.currentUser = {id: 41};
+        vast.restoreSearch();
+        vast.minHours = 36;
+        vast.rememberSearch();
+        vast.minHours = 72;
+        vast.restoreSearch();
+        expect(vast.minHours).toBe(72);
+
+        vast.currentUser = {id: 42};
+        vast.restoreSearch();
+        expect(vast.minHours).toBe(6);
+        vast.currentUser = {id: 41};
+        vast.restoreSearch();
+        expect(vast.minHours).toBe(36);
+    });
+});

@@ -9976,6 +9976,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 """
             )
             form = wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers-form")))
+            Select(form.find_element(By.ID, "cloud-vast-vram")).select_by_value("24")
             driver.execute_script("arguments[0].requestSubmit()", form)
             results = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "vast-results")))
 
@@ -10151,6 +10152,73 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until_not(EC.text_to_be_present_in_element(hosts, "Unreliable network"))
 
         self.for_each_browser("vast_hosts", scenario)
+
+    def test_submitted_gpu_search_is_restored_after_reload(self):
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 10)
+            form = (By.ID, "cloud-vast-offers-form")
+            pool = (By.ID, "vast-host-pool")
+
+            def open_form(pools):
+                self.dismiss_onboarding(driver)
+                driver.execute_script(
+                    """
+                    const pools = arguments[0];
+                    const original = window.fetch.bind(window);
+                    window.offerRequests = [];
+                    window.fetch = (url, options) => {
+                        if (url === '/api/cloud/providers/vast/settings') {
+                            return Promise.resolve(Response.json({preferences: {pools, bans: {}, hero_dismissed: true}}));
+                        }
+                        if (typeof url === 'string' && url.startsWith('/api/cloud/providers/vast/offers?')) {
+                            window.offerRequests.push(url);
+                            return Promise.resolve(Response.json({offers: []}));
+                        }
+                        return original(url, options);
+                    };
+                    """,
+                    pools,
+                )
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+                wait.until(EC.visibility_of_element_located(form))
+                self.assertEqual(driver.execute_script("return window.offerRequests.length"), 0)
+
+            def field(suffix):
+                return driver.find_element(By.ID, "cloud-vast-" + suffix)
+
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            pools = {"render": [42]}
+            open_form(pools)
+            Select(field("gpus")).select_by_value("8")
+            Select(field("vram")).select_by_value("80")
+            Select(driver.find_element(*pool)).select_by_value("render")
+            values = {"hours": "36", "min-download": "1250.5", "min-upload": "0", "download": "0.25", "upload": "1"}
+            for name, value in values.items():
+                field(name).clear()
+                field(name).send_keys(value)
+            driver.execute_script("arguments[0].requestSubmit()", driver.find_element(*form))
+            wait.until(lambda d: d.execute_script("return window.offerRequests.length === 1"))
+            field("hours").clear()
+            field("hours").send_keys("72")
+
+            driver.refresh()
+            open_form(pools)
+            for name, value in {"gpus": "8", "vram": "80", **values}.items():
+                self.assertEqual(field(name).get_property("value"), value, name)
+            self.assertEqual(Select(driver.find_element(*pool)).first_selected_option.get_attribute("value"), "render")
+
+            download = field("min-download")
+            download.send_keys(Keys.COMMAND if driver.capabilities["platformName"] == "mac" else Keys.CONTROL, "a")
+            download.send_keys(Keys.BACKSPACE)
+            self.assertEqual(download.get_property("value"), "")
+            driver.execute_script("arguments[0].requestSubmit()", driver.find_element(*form))
+            wait.until(lambda d: d.execute_script("return window.offerRequests.length === 1"))
+            driver.refresh()
+            open_form({})
+            self.assertEqual(field("min-download").get_property("value"), "")
+            self.assertEqual(driver.find_element(*pool).get_property("value"), "")
+
+        self.for_each_browser("vast_saved_search", scenario)
 
     def test_vast_hero_dismissal_survives_reload(self):
         def scenario(driver, _browser):

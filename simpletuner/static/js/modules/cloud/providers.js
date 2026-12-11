@@ -321,6 +321,18 @@ window.cloudVastMarketplace = function() {
         style: 'currency', currency: 'USD', maximumFractionDigits: 6,
     });
 
+    const searchDefaults = {
+        numGpus: 1,
+        minVram: 24,
+        minHours: 6,
+        minDownloadMbps: null,
+        minUploadMbps: null,
+        downloadTiB: 0,
+        uploadTiB: 0,
+        hostPool: '',
+    };
+    let restoredSearchKey;
+
     return {
         vastPanel: null,
         settings: null,
@@ -328,7 +340,7 @@ window.cloudVastMarketplace = function() {
         settingsError: '',
         hostBusy: false,
         hostError: '',
-        hostPool: '',
+        ...searchDefaults,
         poolName: '',
         banId: '',
         banNote: '',
@@ -340,13 +352,6 @@ window.cloudVastMarketplace = function() {
         workerBusy: false,
         storageOnly: false,
         workerRequestId: null,
-        numGpus: 1,
-        minVram: 24,
-        minHours: 6,
-        minDownloadMbps: null,
-        minUploadMbps: null,
-        downloadTiB: 0,
-        uploadTiB: 0,
         offers: [],
         offerQuery: '',
         offerCountry: '',
@@ -372,11 +377,41 @@ window.cloudVastMarketplace = function() {
         volumeConfirmation: null,
         showNewVolume: false,
 
+        get searchStorageKey() {
+            return 'cloud_vast_search.' + (this.currentUser?.id ?? 'local');
+        },
+
+        restoreSearch() {
+            const key = this.searchStorageKey;
+            if (restoredSearchKey === key) return;
+            let saved;
+            try {
+                saved = JSON.parse(localStorage.getItem(key));
+            } catch (error) {
+                console.warn('Could not read the last Vast.ai search', error);
+            }
+            for (const [field, initial] of Object.entries(searchDefaults)) {
+                this[field] = saved && Object.hasOwn(saved, field) ? saved[field] : initial;
+            }
+            restoredSearchKey = key;
+        },
+
+        rememberSearch() {
+            const values = Object.fromEntries(Object.keys(searchDefaults).map(field => [field, this[field]]));
+            try {
+                localStorage.setItem(this.searchStorageKey, JSON.stringify(values));
+            } catch (error) {
+                console.warn('Could not save the Vast.ai search', error);
+            }
+        },
+
         async loadVastSettings() {
+            this.restoreSearch();
             this.settingsError = '';
             try {
                 this.settings = await this.vastRequest('/api/cloud/providers/vast/settings');
                 this.preferences = this.settings.preferences;
+                if (this.hostPool && !Object.hasOwn(this.preferences.pools, this.hostPool)) this.hostPool = '';
                 if (this.preferences.hero_dismissed && !this.vastPanel) this.openVastPanel('offers');
             } catch (error) {
                 this.settingsError = error.message;
