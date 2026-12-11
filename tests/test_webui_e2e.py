@@ -2617,6 +2617,9 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                                 "Emulation.setDeviceMetricsOverride",
                                 {"width": 390, "height": 800, "deviceScaleFactor": 1, "mobile": False},
                             )
+                    toolbar = driver.find_element(By.CLASS_NAME, "event-dock-toolbar")
+                    self.assertLessEqual(toolbar.get_property("scrollWidth"), toolbar.get_property("clientWidth"))
+                    self.assertEqual(button.text, "Checkpoint" if action == "checkpoint" else "Generate")
                     button.click()
                     menu = wait.until(EC.visibility_of_element_located((By.ID, action + "-targets")))
                     choices = menu.find_elements(By.TAG_NAME, "button")
@@ -2635,7 +2638,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     self.assertEqual(
                         json.loads(message[6:]), {"type": "job_manual_action", "job_id": jobs[idx], "action": action}
                     )
-                    self.assertFalse(menu.is_displayed())
+                    wait.until(EC.invisibility_of_element(menu))
 
                 if browser == "chrome":
                     driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
@@ -2952,6 +2955,65 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
             wait.until(EC.url_contains("#environments"))
 
         self.for_each_browser("config_menu_beside_sidebar", scenario)
+
+    def test_event_dock_labels_follow_the_sidebar_breakpoint(self):
+        def scenario(driver, _browser):
+            driver.set_window_size(1024, 900)
+            driver.get(f"{self.base_url}/web")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".sysstat-item .value")))
+            driver.execute_script(
+                """
+                const trainer = Alpine.store('trainer');
+                clearInterval(trainer._systemStatusTimer);
+                trainer.systemStatus = {
+                    load_avg_5min: 1.25, memory_percent: 62,
+                    gpus: [{index: 0, name: 'Test GPU', utilization_percent: 90, memory_percent: 75}]
+                };
+                trainer.trainingControlTargets = [{job_id: 'active-job', show_manual_actions: true}];
+                updateConnectionStatus('connected');
+                """
+            )
+            toolbar = driver.find_element(By.CLASS_NAME, "event-dock-toolbar")
+            actions = toolbar.find_elements(By.CSS_SELECTOR, ".manual-action > button")
+            stats = toolbar.find_elements(By.CLASS_NAME, "sysstat-item")
+            title = toolbar.find_element(By.XPATH, ".//span[text()='Training Events']")
+            for width in (1024, 600, 1025):
+                with self.subTest(width=width):
+                    driver.set_window_size(width, 900)
+                    compact = width <= 1024
+                    self.assertEqual(title.is_displayed(), not compact)
+                    labels = ["Checkpoint", "Generate"] if compact else ["Trigger Checkpoint", "Trigger Validation"]
+                    self.assertEqual([button.text for button in actions], labels)
+                    self.assertEqual([button.accessible_name for button in actions], labels)
+                    self.assertEqual(
+                        [item.find_element(By.CLASS_NAME, "value").text for item in stats], ["1.25", "62%", "90% · 75% mem"]
+                    )
+                    for item, label, selector in zip(
+                        stats, ("Load 5m", "Mem", "Test GPU"), (".fa-computer", ".fa-microchip", "svg")
+                    ):
+                        self.assertEqual(item.find_element(By.CSS_SELECTOR, selector).is_displayed(), compact)
+                        if compact:
+                            self.assertEqual(item.find_element(By.CSS_SELECTOR, "[role=img]").accessible_name, label)
+                        else:
+                            self.assertIn(label.upper(), item.text.upper())
+
+                    for state, icon in (
+                        ("connected", "fa-link"),
+                        ("disconnected", "fa-link-slash"),
+                        ("reconnecting", "fa-arrows-rotate"),
+                    ):
+                        driver.execute_script("updateConnectionStatus(arguments[0])", state)
+                        badge = toolbar.find_element(By.CLASS_NAME, "connection-status-badge")
+                        glyph = badge.find_element(By.CLASS_NAME, icon)
+                        self.assertEqual(glyph.is_displayed(), compact)
+                        if compact:
+                            self.assertEqual(glyph.accessible_name, state.capitalize())
+                            self.assertNotIn(state.capitalize(), badge.text)
+                        else:
+                            self.assertIn(state.capitalize(), badge.text)
+
+        self.for_each_browser("event_dock_labels", scenario)
 
     def test_sidebar_space_on_window_resize(self):
         def scenario(driver, _browser):

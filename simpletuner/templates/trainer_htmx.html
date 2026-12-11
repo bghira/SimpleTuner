@@ -3906,17 +3906,17 @@ function trainerComponent() {
             }
             return timePart;
         },
-        get connectionStatusLabel() {
-            if (this.connectionStatus === 'connected') {
-                return 'Connected';
+        get connectionBadge() {
+            switch (this.connectionStatus) {
+                case 'connected':
+                    return { label: 'Connected', color: 'bg-success', icon: 'fa-link' };
+                case 'disconnected':
+                    return { label: 'Disconnected', color: 'bg-danger', icon: 'fa-link-slash' };
+                case 'reconnecting':
+                    return { label: 'Reconnecting', color: 'bg-warning text-dark', icon: 'fa-arrows-rotate' };
+                default:
+                    return { label: this.connectionStatus || 'Unknown', color: 'bg-secondary', icon: 'fa-question' };
             }
-            if (this.connectionStatus === 'disconnected') {
-                return 'Disconnected';
-            }
-            if (this.connectionStatus === 'reconnecting') {
-                return 'Reconnecting';
-            }
-            return this.connectionStatus || 'Unknown';
         },
         get connectionUptimeSeconds() {
             if (this.connectionStatus !== 'connected') {
@@ -3942,7 +3942,7 @@ function trainerComponent() {
             if (this.connectionStatus === 'connected' && this.connectionUptimeLabel) {
                 return null;
             }
-            return this.connectionMessage || null;
+            return this.connectionMessage || this.connectionBadge.label;
         },
         get systemStatusItems() {
             if (!this.systemStatus) {
@@ -3953,7 +3953,7 @@ function trainerComponent() {
             items.push({
                 key: 'load',
                 label: 'Load 5m',
-                shortLabel: 'L',
+                icon: 'fas fa-computer',
                 value: load,
                 formatted: load !== null ? load.toFixed(2) : '—',
                 tooltip: '5 minute system load average',
@@ -3962,7 +3962,7 @@ function trainerComponent() {
             items.push({
                 key: 'memory',
                 label: 'Mem',
-                shortLabel: 'M',
+                icon: 'fas fa-microchip',
                 value: memory,
                 formatted: memory !== null ? `${Math.round(memory)}%` : '—',
                 tooltip: 'System memory usage',
@@ -3998,7 +3998,7 @@ function trainerComponent() {
                 items.push({
                     key: `gpu-${gpu.index ?? index}`,
                     label: displayLabel,
-                    shortLabel: `G${gpu.index ?? index}`,
+                    shortLabel: gpus.length > 1 ? gpu.index ?? index : '',
                     value: util,
                     memory: mem,
                     formatted: formattedDisplay,
@@ -7871,18 +7871,13 @@ function trainerComponent() {
             :style="eventDockStyle">
             <div class="event-dock-toolbar">
                 <div class="event-dock-title">
-                    <i class="fas fa-terminal"></i>
-                    <span>Training Events</span>
-                    <span class="badge ms-2 connection-status-badge"
-                          :class="{
-                              'bg-success': connectionStatus === 'connected',
-                              'bg-danger': connectionStatus === 'disconnected',
-                              'bg-warning text-dark': connectionStatus === 'reconnecting',
-                              'bg-secondary': !['connected', 'disconnected', 'reconnecting'].includes(connectionStatus)
-                          }"
-                          :title="connectionStatusTitle"
-                          :aria-label="connectionStatusLabel">
-                        <span x-text="connectionStatusLabel"></span>
+                    <i class="fas fa-terminal" aria-hidden="true"></i>
+                    <span class="dock-full-label">Training Events</span>
+                    <span class="badge ms-2 connection-status-badge" :class="connectionBadge.color"
+                          :title="connectionStatusTitle">
+                        <span class="dock-full-label" x-text="connectionBadge.label"></span>
+                        <i class="fas dock-compact-label" :class="connectionBadge.icon"
+                           role="img" :aria-label="connectionBadge.label"></i>
                         <span class="connection-uptime-tooltip"
                               x-show="connectionUptimeLabel"
                               x-text="connectionUptimeLabel"></span>
@@ -7893,8 +7888,18 @@ function trainerComponent() {
                         <div class="sysstat-items">
                             <template x-for="item in systemStatusItems" :key="item.key">
                                 <span class="sysstat-item" :title="item.tooltip || ''">
-                                    <span class="label label-full" x-text="item.label"></span>
-                                    <span class="label label-short" x-text="item.shortLabel || item.label.charAt(0)"></span>
+                                    <span class="label dock-full-label" x-text="item.label"></span>
+                                    <span class="label dock-compact-label" role="img" :aria-label="item.label">
+                                        <i :class="item.icon" aria-hidden="true"></i>
+                                        <svg x-show="item.key.startsWith('gpu-')" width="1.4em" height="1em" viewBox="0 0 24 18"
+                                             fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"
+                                             stroke-linecap="round" aria-hidden="true">
+                                            <path d="M1 1h3v16m0-13h18v10H4m3 0v3h8v-3"/>
+                                            <circle cx="16" cy="9" r="3"/>
+                                            <path d="M7 7h3m-3 4h2"/>
+                                        </svg>
+                                        <span x-text="item.shortLabel"></span>
+                                    </span>
                                     <span class="value" x-text="item.formatted"></span>
                                 </span>
                             </template>
@@ -7906,15 +7911,17 @@ function trainerComponent() {
                     </template>
                 </div>
                 <div class="event-dock-actions">
-                    {% for action, label, icon in [('checkpoint', 'Trigger Checkpoint', 'fa-save'), ('validation', 'Trigger Validation', 'fa-check-circle')] %}
+                    {% for action, label, compact_label, icon in [('checkpoint', 'Trigger Checkpoint', 'Checkpoint', 'fa-save'), ('validation', 'Trigger Validation', 'Generate', 'fa-check-circle')] %}
                     <div class="manual-action" x-show="manualTargets.length" x-cloak
                          @click.outside="if (manualMenu === '{{ action }}') manualMenu = null"
                          @keydown.escape="if (manualMenu === '{{ action }}') { manualMenu = null; $refs.{{ action }}Button.focus(); $event.stopPropagation() }">
                         <button type="button" class="btn btn-sm btn-outline-light" x-ref="{{ action }}Button"
-                                aria-label="{{ label }}" title="{{ label }} after the next gradient sync"
+                                title="{{ label }} after the next gradient sync"
                                 :aria-expanded="manualMenu === '{{ action }}'" aria-controls="{{ action }}-targets"
                                 :disabled="manualPending" @click.stop="toggleManualAction('{{ action }}', $el)">
-                            <i class="fas {{ icon }}" aria-hidden="true"></i> <span>{{ label }}</span>
+                            <i class="fas {{ icon }}" aria-hidden="true"></i>
+                            <span class="dock-full-label">{{ label }}</span>
+                            <span class="dock-compact-label">{{ compact_label }}</span>
                             <i x-show="manualTargets.length > 1 || manualTargets[0]?.provider" class="fas fa-caret-down" aria-hidden="true"></i>
                         </button>
                         <div id="{{ action }}-targets" class="dropdown-menu show manual-target-menu"
