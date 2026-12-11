@@ -77,6 +77,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 1. 设置 `HF_TOKEN` 环境变量
 2. Publishing 选项卡 → 启用 “Push to Hub”
 3. 设置 `hub_model_id`（例如 `username/my-lora`）
+   只填写仓库名称时使用发布令牌所属的账号。显式指定的 `namespace/name` 不会被修改。
 
 ### 选项 2：通过 Webhook 本地下载
 

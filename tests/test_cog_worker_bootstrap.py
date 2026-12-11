@@ -64,6 +64,35 @@ class CogWorkerBootstrapTests(unittest.TestCase):
         self.assertEqual(predictor.runner.run.call_args.kwargs["base_config_dict"], {"model_family": "sdxl"})
         self.assertEqual(predictor.runner.run.call_args.kwargs["max_train_steps"], 5)
 
+    def test_direct_cog_hub_publish_returns_the_same_destination_it_passes_to_training(self):
+        from cog import Secret
+
+        from predict import Predictor
+
+        predictor = Predictor()
+        predictor.runner = Mock()
+        predictor.runner.run.return_value = {"output_dir": "outputs"}
+        receiver = MagicMock()
+        receiver.return_value.__enter__.return_value.url = "http://127.0.0.1:9999"
+        with (
+            patch("simpletuner.cog.CogWebhookReceiver", receiver),
+            patch("simpletuner.helpers.publishing.hub_destination.HfApi") as api,
+        ):
+            api.return_value.whoami.return_value = {"name": "publisher"}
+            url = predict(
+                predictor,
+                config_json='{"model_family":"sdxl"}',
+                hub_model_id="example-checkpoint",
+                hf_token=Secret("fixture-hf-token"),
+                return_logs=False,
+            )
+
+        api.return_value.whoami.assert_called_once_with(token="fixture-hf-token")
+        self.assertEqual(
+            predictor.runner.run.call_args.kwargs["config_overrides"]["--hub_model_id"], "publisher/example-checkpoint"
+        )
+        self.assertEqual(url, "https://huggingface.co/publisher/example-checkpoint")
+
     def test_cog_cancellation_terminates_worker_process_group(self):
         from cog import CancelationException
 

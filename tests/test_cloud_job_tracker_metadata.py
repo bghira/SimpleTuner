@@ -30,9 +30,17 @@ class CloudJobTrackerMetadataTestCase(unittest.IsolatedAsyncioTestCase):
         context = SubmissionContext(
             config={"tracker_project_name": "portraits"}, dataloader_config=[], tracker_run_name="shared-run"
         )
-        job = CloudJobInfo(job_id="provider-1", provider="replicate", status=CloudJobStatus.RUNNING, created_at="now")
-        await service._update_upload_job_from_provider("upload-1", job, context, {}, None, None, None)
-        metadata = store.update_job.call_args.args[1]["metadata"]
+        job = CloudJobInfo(
+            job_id="provider-1",
+            provider="replicate",
+            status=CloudJobStatus.RUNNING,
+            created_at="now",
+            output_url="https://huggingface.co/studio/portraits",
+        )
+        await service._update_upload_job_from_provider("upload-1", job, context, {}, None)
+        updates = store.update_job.call_args.args[1]
+        self.assertEqual(updates["output_url"], job.output_url)
+        metadata = updates["metadata"]
         self.assertEqual(metadata["tracker_project_name"], "portraits")
         self.assertEqual(metadata["tracker_run_name"], "shared-run")
         self.assertEqual(metadata["prediction_id"], "provider-1")

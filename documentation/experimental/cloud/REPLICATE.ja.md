@@ -77,6 +77,7 @@ Cloud タブ → Settings で支出上限を設定:
 1. `HF_TOKEN` 環境変数を設定
 2. Publishing タブ → "Push to Hub" を有効化
 3. `hub_model_id` を設定（例: `username/my-lora`）
+   名前だけを指定した場合は公開トークンのアカウントが使われます。明示した `namespace/name` はそのまま使われます。
 
 ### オプション 2: Webhook によるローカルダウンロード
 

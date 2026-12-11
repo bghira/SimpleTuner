@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from simpletuner.cog_config import cog_training_config
+from simpletuner.helpers.publishing.hub_destination import displayable_output_url
 
 from .base import CloudJobInfo, CloudJobStatus, CloudTrainerService
 from .credential_resolver import ReplicateCredential
@@ -673,10 +674,8 @@ class ReplicateCogClient(CloudTrainerService):
     def prediction_output_url(prediction: Dict[str, Any]) -> Optional[str]:
         """Extract output URL from prediction dict."""
         output = prediction.get("output")
-        if isinstance(output, str) and output.startswith("http"):
-            return output
         if isinstance(output, list) and output:
-            first = output[0]
-            if isinstance(first, str) and first.startswith("http"):
-                return first
+            output = output[0]
+        if isinstance(output, str) and output.startswith(("https://", "http://")):
+            return displayable_output_url(output)
         return None

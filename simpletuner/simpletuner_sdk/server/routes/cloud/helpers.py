@@ -241,6 +241,8 @@ async def enrich_jobs_with_queue_info(
     Returns:
         List of job dicts enriched with queue_position and estimated_wait_seconds
     """
+    from simpletuner.helpers.publishing.hub_destination import displayable_output_url
+
     from ...services.cloud import CloudJobStatus
 
     # Convert to dicts if needed and collect pending job IDs
@@ -249,6 +251,8 @@ async def enrich_jobs_with_queue_info(
 
     for j in jobs:
         jd = j.to_dict() if hasattr(j, "to_dict") else dict(j)
+        if jd.get("provider") == "replicate" and jd.get("output_url"):
+            jd["output_url"] = displayable_output_url(jd["output_url"])
         job_dicts.append(jd)
 
         status = jd.get("status", "")

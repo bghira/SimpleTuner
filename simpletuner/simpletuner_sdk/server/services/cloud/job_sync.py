@@ -56,6 +56,7 @@ async def sync_replicate_jobs(store: "AsyncJobStore") -> tuple[int, int]:
                         "error_message": cloud_job.error_message,
                         "completed_at": cloud_job.completed_at,
                         "metadata": {"prediction_id": cloud_job.job_id},
+                        **({"output_url": cloud_job.output_url} if cloud_job.output_url else {}),
                     },
                     expected_status=existing.status,
                 )
@@ -160,6 +161,7 @@ async def sync_active_job_statuses(
                             "completed_at": cloud_status.completed_at,
                             "cost_usd": cloud_status.cost_usd,
                             "error_message": cloud_status.error_message,
+                            **({"output_url": cloud_status.output_url} if cloud_status.output_url else {}),
                         },
                         expected_status=job.status,
                     )

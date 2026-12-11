@@ -5,6 +5,7 @@ Handles the business logic of submitting jobs to cloud providers.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -12,6 +13,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+
+from simpletuner.helpers.publishing.hub_destination import HubModelDestination
 
 from .base import CloudJobStatus, JobType, UnifiedJob
 from .credential_resolver import get_credential_resolver
@@ -139,6 +142,14 @@ class JobSubmissionService:
             credential = await get_credential_resolver().resolve_replicate_credential(ctx.user_id)
             if not credential:
                 return SubmissionResult(success=False, error="No effective Replicate credential. Check My API Credentials.")
+
+        config = dict(ctx.config)
+        try:
+            hub_destination, hf_token = await self._prepare_hub_publishing(config)
+        except ValueError as exc:
+            return SubmissionResult(success=False, error=str(exc))
+        local_output_url, upload_token = self._setup_publishing_config(config, ctx.webhook_url)
+
         backend = ReplicateUploadBackend(api_token=credential.token) if credential else None
         upload_service = CloudUploadService(backend=backend)
         if upload_service.has_local_data(ctx.dataloader_config):
@@ -155,14 +166,6 @@ class JobSubmissionService:
             cancelled_job = await self.store.get_job(upload_job_id)
             if cancelled_job and cancelled_job.status == CloudJobStatus.CANCELLED.value:
                 return SubmissionResult(success=False, error="Job cancelled during upload")
-
-        # Prepare config for submission
-        config = dict(ctx.config)
-        local_output_url, upload_token = self._setup_publishing_config(config, ctx.webhook_url)
-
-        # Get HF token if pushing to hub
-        hf_token = self._get_hf_token_if_needed(config)
-        hub_model_id = config.get("hub_model_id") or config.get("--hub_model_id")
 
         # Load lycoris config if specified
         lycoris_config_data = self._load_lycoris_config(config)
@@ -183,7 +186,7 @@ class JobSubmissionService:
                 data_archive_url=data_url,
                 webhook_url=ctx.webhook_url,
                 hf_token=hf_token,
-                hub_model_id=hub_model_id,
+                hub_model_id=hub_destination.repo_id if hub_destination else None,
                 lycoris_config=lycoris_config_data,
                 hardware_profile=ctx.hardware_profile,
                 **({"credential": credential} if credential else {}),
@@ -198,6 +201,7 @@ class JobSubmissionService:
                 await self._mark_upload_job_failed(upload_job_id, str(provider_exc))
             return SubmissionResult(success=False, error=str(provider_exc))
 
+        cloud_job.output_url = local_output_url or cloud_job.output_url or (hub_destination.url if hub_destination else None)
         job_id_for_tracking = cloud_job.job_id
         if upload_job_id:
             job_id_for_tracking = upload_job_id
@@ -206,8 +210,6 @@ class JobSubmissionService:
                 cloud_job,
                 ctx,
                 snapshot_metadata,
-                local_output_url,
-                hub_model_id,
                 upload_token,
             )
         else:
@@ -219,10 +221,6 @@ class JobSubmissionService:
                 unified_job.user_id = ctx.user_id
             if upload_token:
                 unified_job.upload_token = upload_token
-            if local_output_url:
-                unified_job.output_url = local_output_url
-            elif hub_model_id:
-                unified_job.output_url = f"https://huggingface.co/{hub_model_id}"
             if snapshot_metadata:
                 unified_job.metadata["snapshot"] = snapshot_metadata
             unified_job.metadata.update(ctx.tracker_metadata)
@@ -334,8 +332,6 @@ class JobSubmissionService:
         cloud_job: CloudJobInfo,
         ctx: SubmissionContext,
         snapshot_metadata: Dict[str, Any],
-        local_output_url: Optional[str],
-        hub_model_id: Optional[str],
         upload_token: Optional[str],
     ) -> None:
         metadata = dict(cloud_job.metadata or {})
@@ -361,10 +357,8 @@ class JobSubmissionService:
         }
         if upload_token:
             updates["upload_token"] = upload_token
-        if local_output_url:
-            updates["output_url"] = local_output_url
-        elif hub_model_id:
-            updates["output_url"] = f"https://huggingface.co/{hub_model_id}"
+        if cloud_job.output_url:
+            updates["output_url"] = cloud_job.output_url
 
         await self.store.update_job(job_id, updates)
 
@@ -473,6 +467,34 @@ class JobSubmissionService:
 
         return snapshot_metadata
 
+    async def _prepare_hub_publishing(self, config: Dict[str, Any]) -> tuple[HubModelDestination | None, str | None]:
+        """Pin the Hub repository in the submitted config using its publishing token."""
+        push_to_hub = config.get("push_to_hub", config.get("--push_to_hub", False))
+        if isinstance(push_to_hub, str):
+            push_to_hub = push_to_hub.strip().lower() in ("true", "1", "yes", "on")
+        if "push_to_hub" in config or "--push_to_hub" in config:
+            config.pop("push_to_hub", None)
+            config["--push_to_hub"] = bool(push_to_hub)
+        if not push_to_hub:
+            return None, None
+
+        hf_token = self._get_hf_token()
+        if not hf_token:
+            raise ValueError("Hugging Face publishing requires an access token.")
+        repo_id = (
+            config.get("hub_model_id")
+            or config.get("--hub_model_id")
+            or config.get("tracker_project_name")
+            or config.get("--tracker_project_name")
+        )
+        if not repo_id:
+            raise ValueError("Set a Hugging Face model repository for publishing.")
+
+        destination = await asyncio.to_thread(HubModelDestination.resolve, repo_id, token=hf_token)
+        config.pop("hub_model_id", None)
+        config["--hub_model_id"] = destination.repo_id
+        return destination, hf_token
+
     def _setup_publishing_config(
         self, config: Dict[str, Any], webhook_url: Optional[str]
     ) -> tuple[Optional[str], Optional[str]]:
@@ -485,8 +507,7 @@ class JobSubmissionService:
 
         from ..webui_state import WebUIStateStore
 
-        hub_model_id = config.get("hub_model_id") or config.get("--hub_model_id")
-        push_to_hub = config.get("push_to_hub") or config.get("--push_to_hub", False)
+        push_to_hub = config.get("--push_to_hub", False)
         existing_publishing_config = config.get("publishing_config") or config.get("--publishing_config")
         has_publishing = push_to_hub or existing_publishing_config
 
@@ -525,13 +546,9 @@ class JobSubmissionService:
 
         return local_output_url, upload_token
 
-    def _get_hf_token_if_needed(self, config: Dict[str, Any]) -> Optional[str]:
-        """Get HF token if pushing to hub."""
+    def _get_hf_token(self) -> Optional[str]:
+        """Get the token sent to the provider for Hub publishing."""
         import os
-
-        push_to_hub = config.get("push_to_hub") or config.get("--push_to_hub", False)
-        if not push_to_hub:
-            return None
 
         for env_key in (
             "HF_TOKEN",
