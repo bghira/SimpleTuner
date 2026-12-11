@@ -22,7 +22,7 @@ SimpleTuner のクラウド学習システムは、独自のインフラを構�
 
 検索に Vast.ai の API キーは不要です。Vast.ai コンソールで GPU を借り、[Docker ガイド](../../DOCKER.ja.md) に従って **Configuration → GPU Workers** でワーカーを接続します。**Submit Job** で現在の環境に使うワーカーを選びます。**Job Queue** で進捗、ログ、返送されたファイルを確認できます。
 
-**Volumes** で自分の Vast.ai API キーを保存すると、ボリュームの表示、レンタル、削除ができます。**Find GPUs on this host** を押すと、同じ物理ホストの GPU のみ検索します。Vast.ai でインスタンスを借りるときにボリュームをリンクし、`/workspace` にマウントしてください。インスタンスを削除してもボリュームの課金は続きます。
+Vast.ai タブの **Volumes** からボリュームを表示、レンタル、削除できます。サーバーに `VAST_API_KEY` が設定されている場合、SimpleTuner はそのキーを使います。未設定の場合は、Vast.ai タブで保存した個人用キーを使います。**Find GPUs on this host** を押すと、同じ物理ホストの GPU のみ検索します。Vast.ai でインスタンスを借りるときにボリュームをリンクし、`/workspace` にマウントしてください。インスタンスを削除してもボリュームの課金は続きます。
 
 別のホストで再開するには、マニフェストと学習状態を含む完全なチェックポイントを Cloudflare R2 に公開します。`provider: s3`、`region: auto`、非公開バケット、R2 の S3 エンドポイントを指定してください。新しいワーカーにも S3 資格情報を渡し、`resume_from_checkpoint` にチェックポイントの URI を指定します。モデル、データセット設定、学習トポロジーは変更しないでください。
 

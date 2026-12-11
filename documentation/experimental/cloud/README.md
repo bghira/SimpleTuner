@@ -24,7 +24,7 @@ Browse offers without an API key. Rent the GPU in the Vast.ai console and follow
 
 ### Keep data between workers
 
-Open **Volumes** in the Vast.ai tab and save your own Vast.ai API key to list, rent, or delete volumes. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.
+Open **Volumes** in the Vast.ai tab to list, rent, or delete volumes. SimpleTuner uses the server's `VAST_API_KEY` when set. Otherwise it uses the personal key saved in the Vast.ai tab. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.
 
 For checkpoint recovery on another host, use an S3 publishing destination such as Cloudflare R2. Set `provider` to `s3`, `bucket` to your private bucket, `region` to `auto`, and `endpoint_url` to the S3 endpoint shown in your R2 dashboard. Supply the R2 S3 access key and secret to the worker, for example through `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. See [Publishing providers](../../publishing/README.md).
 

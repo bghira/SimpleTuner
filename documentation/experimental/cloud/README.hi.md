@@ -22,7 +22,7 @@ Cloud training system प्रदान करता है:
 
 ऑफ़र देखने के लिए Vast.ai API key की ज़रूरत नहीं है। Vast.ai कंसोल में GPU किराये पर लें और [Docker गाइड](../../DOCKER.hi.md) की मदद से **Configuration → GPU Workers** में worker कनेक्ट करें। **Submit Job** से सक्रिय एनवायरनमेंट के लिए worker चुनें। **Job Queue** में प्रगति, लॉग और लौटाई गई फ़ाइलें दिखती हैं।
 
-**Volumes** में अपनी Vast.ai API key सहेजें। यहाँ आप वॉल्यूम देख, किराये पर ले या हटा सकते हैं। **Find GPUs on this host** से उसी मशीन के GPU खोजें। Vast.ai पर इंस्टेंस लेते समय वॉल्यूम को जोड़कर `/workspace` पर माउंट करें। इंस्टेंस हटाने के बाद भी वॉल्यूम का शुल्क जारी रहता है।
+वॉल्यूम देखने, किराये पर लेने या हटाने के लिए Vast.ai टैब में **Volumes** खोलें। सर्वर पर `VAST_API_KEY` सेट होने पर SimpleTuner उसी key का इस्तेमाल करता है। अन्यथा यह Vast.ai टैब में सहेजी गई निजी key का इस्तेमाल करता है। **Find GPUs on this host** से उसी मशीन के GPU खोजें। Vast.ai पर इंस्टेंस लेते समय वॉल्यूम को जोड़कर `/workspace` पर माउंट करें। इंस्टेंस हटाने के बाद भी वॉल्यूम का शुल्क जारी रहता है।
 
 किसी दूसरी मशीन पर ट्रेनिंग जारी रखने के लिए पूरा checkpoint, उसका manifest और ट्रेनिंग स्टेट Cloudflare R2 पर प्रकाशित करें। `provider: s3`, `region: auto`, अपना निजी बकेट और R2 का S3 endpoint इस्तेमाल करें। नए worker को S3 credentials दें और `resume_from_checkpoint` में checkpoint की URI सेट करें। मॉडल, डेटासेट कॉन्फ़िगरेशन और ट्रेनिंग टोपोलॉजी समान रखें।
 

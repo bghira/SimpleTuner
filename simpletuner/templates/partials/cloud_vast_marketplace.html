@@ -117,7 +117,7 @@
                 </div>
                 <div class="col-md">
                     <h4 class="h6">Vast.ai credentials</h4>
-                    <p class="small text-muted">Save a personal API key to manage the persistent volumes in your account.</p>
+                    <p class="small text-muted">The server's <code>VAST_API_KEY</code> takes precedence over your saved key for volume management.</p>
                     {{ vast_credentials('vast-config-key') }}
                     <p class="text-danger small mb-0" x-show="volumeError" x-text="volumeError" role="alert"></p>
                     <p class="text-success small mb-0" x-show="volumeMessage" x-text="volumeMessage" role="status"></p>

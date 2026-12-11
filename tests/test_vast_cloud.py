@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -15,6 +16,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
     path = "/api/cloud/providers/vast/offers"
 
     async def asyncSetUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("VAST_API_KEY", None)
         self.app = FastAPI()
         self.app.include_router(router)
         self.app.dependency_overrides[vast.check_vast_access] = lambda: SimpleNamespace(id=7)
@@ -71,7 +74,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
 
-        with self.mock_vast(handler):
+        with patch.dict(os.environ, {"VAST_API_KEY": "environment-key"}), self.mock_vast(handler):
             response = await self.client.get(self.path, params={"num_gpus": 4, "min_vram_gb": 48, "min_hours": 12})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -134,27 +137,55 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             "instances": [{"id": 456}] if attached else [],
         }
 
-    async def test_volume_key_is_personal_and_required(self):
+    async def test_volume_key_is_required(self):
         resolver = Mock(get_credential=AsyncMock(return_value=None))
         with patch.object(vast, "get_credential_resolver", return_value=resolver):
             response = await self.client.get("/api/cloud/providers/vast/volumes")
         self.assertEqual(response.status_code, 412)
         resolver.get_credential.assert_awaited_once_with("vast", "api_token", user_id=7)
 
-    async def test_volume_list_sanitizes_attachment_details(self):
-        self.use_volume_key()
+    async def test_saved_key_fallback_sanitizes_attachment_details(self):
+        resolver = Mock(get_credential=AsyncMock(return_value="personal-key"))
 
         def handler(request):
             self.assertEqual(request.headers["authorization"], "Bearer personal-key")
             self.assertEqual(request.url.params["owner"], "me")
             return httpx.Response(200, json={"volumes": [self.volume(attached=True)]})
 
-        with self.mock_vast(handler):
+        with (
+            patch.dict(os.environ, {"VAST_API_KEY": " "}),
+            patch.object(vast, "get_credential_resolver", return_value=resolver),
+            self.mock_vast(handler),
+        ):
             response = await self.client.get("/api/cloud/providers/vast/volumes")
+        resolver.get_credential.assert_awaited_once_with("vast", "api_token", user_id=7)
         self.assertEqual(response.status_code, 200)
         volume = response.json()["volumes"][0]
         self.assertTrue(volume["attached"])
         self.assertNotIn("instances", volume)
+
+    async def test_environment_key_takes_precedence_over_saved_key(self):
+        resolver = Mock(get_credential=AsyncMock(return_value="personal-key"))
+
+        def handler(request):
+            if request.url.path.endswith("/volumes/"):
+                self.assertEqual(request.headers["authorization"], "Bearer environment-key")
+                return httpx.Response(200, json={"volumes": [self.volume()]})
+            self.assertNotIn("authorization", request.headers)
+            self.assertEqual(json.loads(request.content)["machine_id"], {"eq": 99})
+            return httpx.Response(200, json={"offers": []})
+
+        with (
+            patch.dict(os.environ, {"VAST_API_KEY": " environment-key "}),
+            patch.object(vast, "get_credential_resolver", return_value=resolver),
+            self.mock_vast(handler),
+        ):
+            response = await self.client.get("/api/cloud/providers/vast/volumes")
+            offers = await self.client.get(self.path, params={"volume_id": 12})
+        resolver.get_credential.assert_not_awaited()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["volumes"][0]["id"], 12)
+        self.assertEqual(offers.status_code, 200)
 
     async def test_owned_volume_pins_gpu_offers_to_its_host(self):
         resolver = Mock(get_credential=AsyncMock(return_value="personal-key"))

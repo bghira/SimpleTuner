@@ -22,7 +22,7 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 
 浏览报价无需 API 密钥。请在 Vast.ai 控制台租用 GPU，然后按照 [Docker 指南](../../DOCKER.zh.md) 通过 **Configuration → GPU Workers** 连接工作节点。使用 **Submit Job** 为当前环境选择工作节点。**Job Queue** 显示进度、日志和传回的文件。
 
-在 **Volumes** 中保存你自己的 Vast.ai API 密钥，即可查看、租用或删除存储卷。点击 **Find GPUs on this host** 可只搜索卷所在物理主机的 GPU。在 Vast.ai 租用实例时，关联该卷并将其挂载到 `/workspace`。删除 GPU 实例不会停止存储卷计费。
+在 Vast.ai 选项卡中打开 **Volumes**，即可查看、租用或删除存储卷。如果服务器设置了 `VAST_API_KEY`，SimpleTuner 会使用该密钥。否则，它会使用在 Vast.ai 选项卡中保存的个人密钥。点击 **Find GPUs on this host** 可只搜索卷所在物理主机的 GPU。在 Vast.ai 租用实例时，关联该卷并将其挂载到 `/workspace`。删除 GPU 实例不会停止存储卷计费。
 
 要更换主机后继续训练，可将包含清单和训练状态的完整检查点发布到 Cloudflare R2。设置 `provider: s3` 和 `region: auto`，并填写私有存储桶和 R2 的 S3 端点。给新工作节点提供 S3 凭据，并在 `resume_from_checkpoint` 中设置检查点 URI。保持模型、数据集配置和训练拓扑不变。
 

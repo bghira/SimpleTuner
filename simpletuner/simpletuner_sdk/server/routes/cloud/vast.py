@@ -1,5 +1,6 @@
 """Vast.ai GPU marketplace endpoints."""
 
+import os
 from contextlib import contextmanager
 
 import httpx
@@ -41,9 +42,13 @@ def vast_api_errors():
 
 
 async def get_vast_volume_client(user: User = Depends(check_vast_access)) -> VastVolumeClient:
-    token = await get_credential_resolver().get_credential("vast", "api_token", user_id=user.id)
+    token = os.environ.get("VAST_API_KEY", "").strip()
     if not token:
-        raise HTTPException(status_code=412, detail="Save your Vast.ai API key to manage personal volumes.")
+        token = await get_credential_resolver().get_credential("vast", "api_token", user_id=user.id)
+    if not token:
+        raise HTTPException(
+            status_code=412, detail="Set VAST_API_KEY on the server or save your Vast.ai API key to manage volumes."
+        )
     return VastVolumeClient(token)
 
 
