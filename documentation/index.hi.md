@@ -10,7 +10,7 @@
 
     NVIDIA CUDA 13.2, AMD ROCm 10.0 या Apple Silicon के लिए SimpleTuner इंस्टॉल करें और अपना पहला मॉडल ट्रेन करें
 
-    [:octicons-arrow-right-24: इंस्टॉलेशन](INSTALL.md)
+    [:octicons-arrow-right-24: इंस्टॉलेशन](INSTALL.md) · [:octicons-arrow-right-24: Docker इमेज](DOCKER.hi.md)
 
 -   :material-cog:{ .lg .middle } __वेब UI__
 

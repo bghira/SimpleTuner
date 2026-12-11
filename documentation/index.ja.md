@@ -10,7 +10,7 @@
 
     NVIDIA CUDA 13.2、AMD ROCm 10.0、Apple Silicon 向けに SimpleTuner をインストールし、最初のモデルをトレーニング
 
-    [:octicons-arrow-right-24: インストール](INSTALL.ja.md)
+    [:octicons-arrow-right-24: インストール](INSTALL.ja.md) · [:octicons-arrow-right-24: Docker イメージ](DOCKER.ja.md)
 
 -   :material-cog:{ .lg .middle } __Web UI__
 

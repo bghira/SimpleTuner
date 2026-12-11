@@ -2,6 +2,17 @@
 
 Esta configuração Docker fornece um ambiente abrangente para executar o SimpleTuner em várias plataformas, incluindo Runpod, Vast.ai e outros hosts compatíveis com Docker. Ela é otimizada para facilidade de uso e robustez, integrando ferramentas e bibliotecas essenciais para projetos de machine learning.
 
+## Baixar e executar a imagem publicada
+
+Estes comandos baixam a imagem com CUDA 13.2 e iniciam a interface web em uma máquina Linux x86-64 com acesso à GPU NVIDIA pelo Docker.
+
+```bash
+docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+```
+
+Abra a [interface web](http://localhost:8001) na máquina que executa o Docker. Consulte as tags publicadas no [GitHub Container Registry](https://ghcr.io/bghira/simpletuner).
+
 ## Recursos do contêiner
 
 - **Imagem base com CUDA habilitado**: Construída a partir de `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` para suportar aplicações aceleradas por GPU.
