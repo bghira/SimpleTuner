@@ -163,12 +163,21 @@ class ReplicatePoolProvider:
             response.raise_for_status()
             return Rental(id=response.json()["id"])
 
+    async def _prediction(self, client, url, resource):
+        prediction = (await client.get(url)).raise_for_status().json()
+        if prediction["id"] != resource.id:
+            raise ValueError("Prediction mismatch")
+        return prediction
+
+    async def worker_logs(self, resource):
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {await self.token()}"}) as client:
+            prediction = await self._prediction(client, f"{REPLICATE_API_BASE}/predictions/{resource.id}", resource)
+            return prediction.get("logs")
+
     async def release(self, resource, worker_id):
         async with httpx.AsyncClient(headers={"Authorization": f"Bearer {await self.token()}"}) as client:
             url = f"{REPLICATE_API_BASE}/predictions/{resource.id}"
-            prediction = (await client.get(url)).raise_for_status().json()
-            if prediction["id"] != resource.id:
-                raise ValueError("Prediction mismatch")
+            prediction = await self._prediction(client, url, resource)
             if prediction["status"] in ("succeeded", "failed", "canceled"):
                 return True
             if prediction["input"]["worker_name"] != worker_id:

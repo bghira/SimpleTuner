@@ -175,6 +175,11 @@
                         </td>
                         <td>
                             <div class="btn-group btn-group-sm">
+                                <button type="button" class="btn btn-outline-secondary" aria-haspopup="dialog"
+                                        aria-controls="worker-logs-dialog" @click="showWorkerLogs(worker)"
+                                        title="View logs" :aria-label="'View logs for ' + worker.name">
+                                    <span aria-hidden="true">📜</span>
+                                </button>
                                 <button type="button" class="btn btn-outline-secondary"
                                         x-show="canConfigureWorker(worker)" @click="showConfigureWorkerModal(worker)"
                                         title="Configure Worker" :aria-label="'Configure ' + worker.name">
@@ -203,6 +208,16 @@
             </tbody>
         </table>
     </div>
+
+    <dialog id="worker-logs-dialog" x-ref="workerLogsDialog" class="worker-logs-dialog rounded p-3"
+            aria-labelledby="worker-logs-title" @close="workerLogs = null">
+        <header class="d-flex align-items-center justify-content-between gap-3">
+            <h5 id="worker-logs-title" class="mb-0" x-text="'Logs for ' + (workerLogs?.name || '')"></h5>
+            <form method="dialog"><button class="btn btn-sm btn-secondary" autofocus>Close</button></form>
+        </header>
+        <p class="my-2 text-muted" role="status" x-text="workerLogs?.status"></p>
+        <pre class="mb-0" x-show="workerLogs?.text" x-text="workerLogs?.text"></pre>
+    </dialog>
 
     <!-- Add Worker Modal -->
     {% include 'partials/admin/modal_worker.html' %}

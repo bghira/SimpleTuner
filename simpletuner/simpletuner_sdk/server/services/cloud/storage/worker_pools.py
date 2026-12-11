@@ -105,6 +105,24 @@ class WorkerPoolStore(AsyncSQLiteStore):
                 return True
             return False
 
+    async def worker_rental(self, worker):
+        """Resolve the allocation for this exact placement attempt."""
+        parts = worker.worker_id.split("-")
+        if len(parts) != 4 or parts[:2] != ["pool", str(worker.user_id)]:
+            return None
+        row = await self.fetch_one(
+            "SELECT data FROM worker_placements WHERE user_id=? AND request_id=?", (worker.user_id, parts[2])
+        )
+        if row:
+            placement = Placement.model_validate_json(row["data"])
+            if (
+                placement.worker_id == worker.worker_id
+                and placement.selected
+                and placement.selected.member.provider == worker.provider
+            ):
+                return placement.resource
+        return None
+
     async def placements(self, user_id=None):
         if user_id is None:
             rows = await self.fetch_all(
