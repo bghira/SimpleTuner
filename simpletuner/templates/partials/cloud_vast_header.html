@@ -1,0 +1,53 @@
+{% from 'components/training_launch_picker.html' import launch_dialog, launch_htmx %}
+<header class="cloud-action-bar">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <h2 class="h5 mb-0 me-2" id="cloud-vast-heading">Vast.ai</h2>
+            <div x-data="trainingLaunchPicker(true)">
+                <button type="button" class="btn btn-primary cloud-submit-btn"
+                        x-ref="run" @click="chooseDestination()"
+                        :disabled="loading || $store.trainer.activeEnvironmentIsTraining"
+                        aria-haspopup="dialog" aria-controls="training-launch-picker-vast"
+                        {{ launch_htmx("#cloud-vast-training-status") }}
+                        hx-on::after-request="window.__handleTrainerRunAfterRequest?.(this, event, true)">
+                    <i class="fas me-2" :class="loading ? 'fa-spinner fa-spin' : 'fa-rocket'" aria-hidden="true"></i>Submit Job
+                </button>
+                {{ launch_dialog('vast', remote_only=true) }}
+            </div>
+        </div>
+        <nav class="d-flex flex-wrap align-items-center gap-2" aria-label="Vast.ai actions">
+            <button type="button" class="btn btn-sm"
+                    :class="vastPanel === 'offers' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-expanded="vastPanel === 'offers'" aria-controls="cloud-vast-offers"
+                    @click="openVastPanel('offers')">
+                <i class="fas fa-microchip me-1" aria-hidden="true"></i>GPUs
+            </button>
+            <button type="button" class="btn btn-sm"
+                    :class="vastPanel === 'volumes' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-expanded="vastPanel === 'volumes'" aria-controls="cloud-vast-volumes"
+                    @click="openVastPanel('volumes')">
+                <i class="fas fa-database me-1" aria-hidden="true"></i>Volumes
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @click="$store.trainer.activateTab('job_queue')">
+                <i class="fas fa-layer-group me-1" aria-hidden="true"></i>Job Queue
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    hx-post="/api/training/validate" hx-include="#trainer-form"
+                    hx-target="#cloud-vast-training-status" hx-swap="innerHTML" hx-disabled-elt="this">
+                <i class="fas fa-check me-1" aria-hidden="true"></i>Validate
+            </button>
+            <button type="button" class="btn btn-sm"
+                    :class="vastPanel === 'configuration' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-expanded="vastPanel === 'configuration'" aria-controls="cloud-vast-configuration"
+                    @click="openVastPanel('configuration')">
+                <i class="fas fa-cog me-1" aria-hidden="true"></i>Configuration
+            </button>
+            <a class="btn btn-sm btn-outline-secondary"
+               href="https://cloud.vast.ai/billing/" target="_blank" rel="noopener noreferrer"
+               aria-label="Vast.ai Billing (opens in a new tab)">
+                <i class="fas fa-dollar-sign me-1" aria-hidden="true"></i>Billing
+            </a>
+        </nav>
+    </div>
+    <div id="cloud-vast-training-status" aria-live="polite"></div>
+</header>

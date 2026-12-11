@@ -1,79 +1,128 @@
-<section class="cloud-card" id="cloud-vast-marketplace"
-         x-show="workerMarketplace === 'vast'" x-data="cloudVastMarketplace()" x-cloak
-         aria-labelledby="cloud-vast-heading">
-    <div class="cloud-card-header">
-        <h2 class="h5 mb-0" id="cloud-vast-heading">Vast.ai GPU marketplace</h2>
-    </div>
-    <div class="cloud-card-body">
-        <p>Find verified on-demand offers that match the SimpleTuner CUDA 13.2 worker image.</p>
-        <p class="small text-muted">
-            No Vast.ai key is needed to browse. Searching does not rent an instance or start a job.
-        </p>
-        {% include 'partials/cloud_vast_volumes.html' %}
+{% from 'partials/hero_cta.html' import hero_cta %}
+{% from 'partials/cloud_vast_credentials.html' import vast_credentials %}
 
-        <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="search()">
-            <p class="small text-info mb-0" x-show="volumeId">
-                Searching the host for volume #<span x-text="volumeId"></span>.
-                <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
-                        @click="volumeId = null; offers = []; searched = false; error = ''">Search all hosts</button>
-            </p>
-            <div class="col-sm">
-                <label class="form-label" for="cloud-vast-gpus">GPUs</label>
-                <select class="form-select" id="cloud-vast-gpus" x-model.number="numGpus" :disabled="loading">
-                    <option value="1">1 GPU</option>
-                    <option value="2">2 GPUs</option>
-                    <option value="4">4 GPUs</option>
-                    <option value="8">8 GPUs</option>
-                </select>
-            </div>
-            <div class="col-sm">
-                <label class="form-label" for="cloud-vast-vram">VRAM per GPU</label>
-                <select class="form-select" id="cloud-vast-vram" x-model.number="minVram" :disabled="loading">
-                    <option value="12">12 GB or more</option>
-                    <option value="24">24 GB or more</option>
-                    <option value="48">48 GB or more</option>
-                    <option value="80">80 GB or more</option>
-                </select>
-            </div>
-            <div class="col-sm">
-                <label class="form-label" for="cloud-vast-hours">Minimum rental hours</label>
-                <input class="form-control" type="number" id="cloud-vast-hours" min="1" step="1" required
-                       x-model.number="minHours" :disabled="loading">
-            </div>
-            <div class="col-sm-auto">
-                <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
-            </div>
-        </form>
+<section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
+         x-data="cloudVastMarketplace()" x-cloak aria-labelledby="cloud-vast-heading">
+    {% include 'partials/cloud_vast_header.html' %}
 
-        <p x-show="loading" role="status" class="small text-muted">Searching for offers…</p>
-        <p x-show="error && !loading" x-text="error" role="alert" class="alert alert-warning"></p>
-        <p x-show="searched && !loading && !error && !offers.length" role="status" class="small text-muted">
-            No offers match these filters. Try fewer GPUs, less VRAM, or a shorter rental window.
-        </p>
-        <div class="table-responsive" x-show="offers.length">
-            <table class="table table-sm align-middle mb-0">
-                <caption class="caption-top small text-muted">
-                    Up to 20 offers, cheapest first. The hourly estimate is for the whole instance with 60 GB of disk.
-                </caption>
-                <thead>
-                    <tr>
-                        <th scope="col">GPU</th>
-                        <th scope="col">VRAM per GPU</th>
-                        <th scope="col">Estimated price per hour</th>
-                        <th scope="col">Remaining rental window</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <template x-for="offer in offers" :key="offer.id">
-                        <tr>
-                            <td x-text="`${offer.num_gpus} × ${offer.gpu_name}`"></td>
-                            <td x-text="`${(offer.vram_mib / 1024).toFixed(1)} GiB`"></td>
-                            <td x-text="`$${offer.usd_per_hour.toFixed(3)}`"></td>
-                            <td x-text="`${Math.floor(offer.duration_seconds / 3600).toLocaleString()} h`"></td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
+    {{ hero_cta(
+        theme='indigo',
+        icon_class='fa-server',
+        title='Train on Vast.ai',
+        description='Find a GPU for your training run, rent it on Vast.ai, and connect it as a SimpleTuner worker.',
+        show_condition="!vastPanel",
+        show_dismiss=false,
+        cta_primary={'label': 'Find GPUs', 'icon': 'fa-search', 'action': "openVastPanel('offers')"},
+        cta_secondary={'label': 'Set Up a Worker', 'action': "openVastPanel('configuration')"}
+    ) }}
+
+    <section class="cloud-card" id="cloud-vast-offers" x-show="vastPanel === 'offers'"
+             aria-labelledby="cloud-vast-offers-heading">
+        <div class="cloud-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <h3 class="h6 mb-0" id="cloud-vast-offers-heading" tabindex="-1">GPU Marketplace</h3>
+            <a class="btn btn-sm btn-outline-secondary" href="https://console.vast.ai/create/"
+               target="_blank" rel="noopener noreferrer">
+                Open Vast Marketplace <i class="fas fa-external-link-alt ms-1" aria-hidden="true"></i>
+            </a>
         </div>
-    </div>
+        <div class="cloud-card-body">
+            <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
+            <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="search()">
+                <p class="small text-info mb-0" x-show="volumeId">
+                    Searching the host for volume #<span x-text="volumeId"></span>.
+                    <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
+                            @click="clearVolumeFilter()">Clear volume filter</button>
+                </p>
+                <div class="col-sm">
+                    <label class="form-label" for="cloud-vast-gpus">GPUs</label>
+                    <select class="form-select" id="cloud-vast-gpus" x-model.number="numGpus" :disabled="loading">
+                        <option value="1">1 GPU</option>
+                        <option value="2">2 GPUs</option>
+                        <option value="4">4 GPUs</option>
+                        <option value="8">8 GPUs</option>
+                    </select>
+                </div>
+                <div class="col-sm">
+                    <label class="form-label" for="cloud-vast-vram">VRAM per GPU</label>
+                    <select class="form-select" id="cloud-vast-vram" x-model.number="minVram" :disabled="loading">
+                        <option value="12">12 GB or more</option>
+                        <option value="24">24 GB or more</option>
+                        <option value="48">48 GB or more</option>
+                        <option value="80">80 GB or more</option>
+                    </select>
+                </div>
+                <div class="col-sm">
+                    <label class="form-label" for="cloud-vast-hours">Minimum rental hours</label>
+                    <input class="form-control" type="number" id="cloud-vast-hours" min="1" step="1" required
+                           x-model.number="minHours" :disabled="loading">
+                </div>
+                <div class="col-sm-auto">
+                    <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
+                </div>
+            </form>
+
+            <p x-show="loading" role="status" class="small text-muted">Searching for offers…</p>
+            <p x-show="error && !loading" x-text="error" role="alert" class="alert alert-warning"></p>
+            <p x-show="searched && !loading && !error && !offers.length" role="status" class="small text-muted">
+                No offers match these filters. Try fewer GPUs, less VRAM, or a shorter rental window.
+            </p>
+            <div class="table-responsive" x-show="offers.length">
+                <table class="table table-sm align-middle mb-0">
+                    <caption class="caption-top small text-muted">
+                        Up to 20 offers, cheapest first. Prices cover the whole instance with 60 GB of disk.
+                    </caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">GPU</th>
+                            <th scope="col">VRAM per GPU</th>
+                            <th scope="col">Estimated price per hour</th>
+                            <th scope="col">Remaining rental window</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template x-for="offer in offers" :key="offer.id">
+                            <tr>
+                                <td x-text="`${offer.num_gpus} × ${offer.gpu_name}`"></td>
+                                <td x-text="`${(offer.vram_mib / 1024).toFixed(1)} GiB`"></td>
+                                <td x-text="`$${offer.usd_per_hour.toFixed(3)}`"></td>
+                                <td x-text="`${Math.floor(offer.duration_seconds / 3600).toLocaleString()} h`"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    {% include 'partials/cloud_vast_volumes.html' %}
+
+    <section class="cloud-card" id="cloud-vast-configuration" x-show="vastPanel === 'configuration'"
+             aria-labelledby="cloud-vast-configuration-heading">
+        <div class="cloud-card-header">
+            <h3 class="h6 mb-0" id="cloud-vast-configuration-heading" tabindex="-1">Configuration</h3>
+        </div>
+        <div class="cloud-card-body">
+            <div class="row g-4">
+                <div class="col-md">
+                    <h4 class="h6">GPU worker</h4>
+                    <p class="small text-muted">Rent a GPU on Vast.ai using the SimpleTuner Docker image, then register it in GPU Workers to submit jobs here.</p>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-primary btn-sm"
+                                @click="$store.trainer.activateTab('workers')">GPU Workers</button>
+                        <a class="btn btn-outline-secondary btn-sm doc-link" href="{{ docs_url('DOCKER.md') }}"
+                           target="_blank" rel="noopener noreferrer">
+                            <i class="fas fa-book me-1" aria-hidden="true"></i>Worker Setup Guide
+                        </a>
+                    </div>
+                </div>
+                <div class="col-md">
+                    <h4 class="h6">Vast.ai credentials</h4>
+                    <p class="small text-muted">Save a personal API key to manage the persistent volumes in your account.</p>
+                    {{ vast_credentials('vast-config-key') }}
+                    <p class="text-danger small mb-0" x-show="volumeError" x-text="volumeError" role="alert"></p>
+                    <p class="text-success small mb-0" x-show="volumeMessage" x-text="volumeMessage" role="status"></p>
+                </div>
+            </div>
+        </div>
+    </section>
 </section>

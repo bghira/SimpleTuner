@@ -289,6 +289,7 @@ window.cloudProviderMethods = {
 
 window.cloudVastMarketplace = function() {
     return {
+        vastPanel: null,
         numGpus: 1,
         minVram: 24,
         minHours: 6,
@@ -309,6 +310,27 @@ window.cloudVastMarketplace = function() {
         volumeLoaded: false,
         volumeQuoteSize: null,
         volumeConfirmation: null,
+        showNewVolume: false,
+
+        openVastPanel(panel) {
+            this.vastPanel = panel;
+            this.volumeConfirmation = null;
+            if (panel === 'volumes' && !this.volumeLoaded) this.loadVolumes();
+            this.$nextTick(() => this.$root.querySelector(`#cloud-vast-${panel}-heading`)?.focus());
+        },
+
+        findGpusForVolume(volume) {
+            this.volumeId = volume.id;
+            this.openVastPanel('offers');
+            this.search();
+        },
+
+        clearVolumeFilter() {
+            this.volumeId = null;
+            this.offers = [];
+            this.searched = false;
+            this.error = '';
+        },
 
         async search() {
             if (this.loading) return;
@@ -358,8 +380,11 @@ window.cloudVastMarketplace = function() {
             try {
                 await action();
             } catch (error) {
-                this.volumeNeedsKey = error.status === 412;
-                this.volumeError = error.message || 'Vast.ai volume request failed.';
+                if (error.status === 412) {
+                    this.volumeNeedsKey = true;
+                } else {
+                    this.volumeError = error.message || 'Vast.ai volume request failed.';
+                }
             } finally {
                 this.volumeBusy = false;
             }
@@ -368,17 +393,15 @@ window.cloudVastMarketplace = function() {
         async refreshVolumeList() {
             const data = await this.volumeRequest('/api/cloud/providers/vast/volumes');
             this.volumes = data.volumes;
+            this.volumeLoaded = true;
             this.volumeNeedsKey = false;
-            if (!this.volumes.some(volume => volume.id === this.volumeId)) {
-                this.volumeId = null;
+            if (this.volumeId && !this.volumes.some(volume => volume.id === this.volumeId)) {
+                this.clearVolumeFilter();
             }
         },
 
         async loadVolumes() {
-            await this.runVolumeAction(async () => {
-                this.volumeLoaded = true;
-                await this.refreshVolumeList();
-            });
+            await this.runVolumeAction(() => this.refreshVolumeList());
         },
 
         async saveVolumeKey() {
@@ -393,9 +416,11 @@ window.cloudVastMarketplace = function() {
                 });
                 this.volumes = [];
                 this.volumeOffers = [];
-                this.volumeId = null;
+                if (this.volumeId) this.clearVolumeFilter();
                 this.volumeConfirmation = null;
+                this.showNewVolume = false;
                 await this.refreshVolumeList();
+                this.volumeMessage = 'Vast.ai API key saved.';
             });
         },
 
@@ -429,6 +454,7 @@ window.cloudVastMarketplace = function() {
                     });
                     this.volumeName = '';
                     this.volumeOffers = [];
+                    this.showNewVolume = false;
                     this.volumeMessage = `Volume #${result.volume_id} requested. Refresh if it hasn't appeared yet.`;
                 } else {
                     await this.volumeRequest(`/api/cloud/providers/vast/volumes/${change.volume.id}`, { method: 'DELETE' });

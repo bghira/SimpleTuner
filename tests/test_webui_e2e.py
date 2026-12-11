@@ -9330,7 +9330,7 @@ class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
             page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
             self._show_configured_cloud_dashboard(driver)
 
-            toolbar = driver.find_element(By.CLASS_NAME, "cloud-action-bar")
+            toolbar = driver.find_element(By.CSS_SELECTOR, ".cloud-dashboard .cloud-action-bar")
             gear = toolbar.find_element(By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']")
             billing = toolbar.find_element(By.CSS_SELECTOR, "a[title='Billing']")
             self.assertEqual(gear.accessible_name, "Configuration")
@@ -9437,6 +9437,28 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
             wait.until(EC.visibility_of_element_located(panel))
             self.assertEqual(driver.find_element(*vast).get_attribute("aria-pressed"), "true")
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
+            self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
+            self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
+            driver.set_window_size(390, 900)
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    return [...document.querySelectorAll('#cloud-vast-marketplace header button, #cloud-vast-marketplace header a')]
+                        .every(element => {
+                            const bounds = element.getBoundingClientRect();
+                            return bounds.left >= 0 && bounds.right <= window.innerWidth;
+                        });
+                    """
+                )
+            )
+            driver.set_window_size(1280, 900)
+            find_gpus = driver.find_element(
+                By.XPATH, "//*[@id='cloud-vast-marketplace']//button[normalize-space()='Find GPUs']"
+            )
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", find_gpus)
+            find_gpus.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, "#cloud-vast-marketplace .hero-cta")))
 
             Select(driver.find_element(By.ID, "cloud-vast-gpus")).select_by_value("4")
             Select(driver.find_element(By.ID, "cloud-vast-vram")).select_by_value("48")
@@ -9455,7 +9477,9 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
                 {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
             )
 
-            driver.find_element(*replicate).click()
+            replicate_button = driver.find_element(*replicate)
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", replicate_button)
+            replicate_button.click()
             wait.until(EC.invisibility_of_element_located(panel))
             self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
             driver.find_element(*vast).click()
@@ -9465,8 +9489,82 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script("return window.vastSearches[1]"),
                 {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
             )
+            configuration = (By.CSS_SELECTOR, "button[aria-controls='cloud-vast-configuration']")
+            driver.find_element(*configuration).click()
+            wait.until(EC.visibility_of_element_located((By.ID, "vast-config-key")))
+            self.assertEqual(driver.find_element(*configuration).get_attribute("aria-expanded"), "true")
+            self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
 
         self.for_each_browser("vast_cloud_marketplace", scenario)
+
+    def test_toolbar_submits_to_the_selected_worker_and_opens_the_queue(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            submit = (By.CSS_SELECTOR, "#cloud-vast-marketplace .cloud-submit-btn")
+            picker = (By.ID, "training-launch-picker-vast")
+            wait.until(EC.element_to_be_clickable(submit)).click()
+            dialog = wait.until(EC.visibility_of_element_located(picker))
+            self.assertIn("No GPU workers are available", dialog.text)
+            self.assertFalse(
+                dialog.find_element(By.XPATH, ".//button[normalize-space()='Run on selected workers']").is_enabled()
+            )
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
+
+            name = "Vast test worker"
+            response = requests.post(f"{self.base_url}/api/admin/workers", json={"name": name}, timeout=5)
+            response.raise_for_status()
+            worker = response.json()
+            self.addCleanup(
+                requests.delete, f"{self.base_url}/api/admin/workers/{worker['worker_id']}?force=true", timeout=5
+            )
+            auth = {"X-Worker-Token": worker["token"]}
+            requests.post(
+                f"{self.base_url}/api/workers/register",
+                headers=auth,
+                json={"name": name, "persistent": True, "gpu_info": {"name": "RTX 3090", "accelerator": "cuda", "count": 1}},
+                timeout=5,
+            ).raise_for_status()
+
+            with requests.get(
+                f"{self.base_url}/api/workers/stream",
+                params={"worker_id": worker["worker_id"]},
+                headers=auth,
+                stream=True,
+                timeout=15,
+            ) as connection:
+                connection.raise_for_status()
+                wait.until(EC.element_to_be_clickable(submit)).click()
+                dialog = wait.until(EC.visibility_of_element_located(picker))
+                self.assertIn(name, dialog.text)
+                self.assertNotIn("This machine", dialog.text)
+                dialog.find_element(By.CSS_SELECTOR, ".worker-group-list input[type='checkbox']").click()
+                run = (
+                    By.XPATH,
+                    "//*[@id='training-launch-picker-vast']//button[normalize-space()='Run on selected workers']",
+                )
+                wait.until(EC.element_to_be_clickable(run)).click()
+                status = (By.ID, "cloud-vast-training-status")
+                wait.until(EC.text_to_be_present_in_element(status, f"submitted to {name}"))
+                job_id = driver.find_element(*status).text.split("Job ID: ")[-1].strip()
+                job = requests.get(f"{self.base_url}/api/cloud/jobs/{job_id}", timeout=5)
+                job.raise_for_status()
+                self.assertEqual(job.json()["job"]["metadata"]["worker_id"], worker["worker_id"])
+
+                queue = (By.XPATH, "//*[@id='cloud-vast-marketplace']//button[normalize-space()='Job Queue']")
+                wait.until(EC.element_to_be_clickable(queue)).click()
+                queue_panel = (By.ID, "job-queue-tab-content")
+                wait.until(EC.visibility_of_element_located(queue_panel))
+                self.assertEqual(driver.execute_script("return location.hash"), "#job_queue")
+                requests.post(
+                    f"{self.base_url}/api/workers/job/{job_id}/status", headers=auth, json={"status": "completed"}, timeout=5
+                ).raise_for_status()
+
+        self.for_each_browser("vast_cloud_training_and_queue", scenario)
 
     def test_volume_lifecycle_requires_confirmation_and_filters_gpu_by_volume(self):
         self.with_sample_environment()
@@ -9525,18 +9623,17 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
                     EC.element_to_be_clickable(
                         (
                             By.XPATH,
-                            f"//*[@id='cloud-vast-marketplace']//*[self::button or self::summary][normalize-space(.)='{label}']",
+                            f"//*[@id='cloud-vast-marketplace']//button[normalize-space(.)='{label}']",
                         )
                     )
                 )
                 driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
                 button.click()
 
-            click("Persistent local volumes")
-            warning = (By.CSS_SELECTOR, "#cloud-vast-marketplace details [role='alert']")
-            wait.until(EC.text_to_be_present_in_element(warning, "Save your Vast.ai API key"))
-            driver.find_element(By.ID, "vast-volume-key").send_keys("fake-test-key")
+            click("Volumes")
+            wait.until(EC.visibility_of_element_located((By.ID, "vast-volume-key"))).send_keys("fake-test-key")
             click("Save key")
+            click("New Volume")
             wait.until(EC.element_to_be_clickable((By.ID, "vast-volume-name"))).send_keys("training")
             click("Find volume offers")
             click("Rent volume")
@@ -9544,6 +9641,9 @@ class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
             click("Confirm")
             click("Find GPUs on this host")
             wait.until(lambda d: d.execute_script("return window.vastVolumeFilter === '12'"))
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
+            self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
+            click("Volumes")
             click("Delete volume")
             self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 1)
             click("Cancel")

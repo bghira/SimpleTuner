@@ -18,11 +18,11 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 
 ## 在 Vast.ai 上查找 GPU
 
-打开 **Cloud → Vast.ai**，选择 GPU 数量、每块 GPU 的最低显存和最短租用时长。搜索只显示与官方 CUDA 13.2 工作节点镜像兼容的已验证按需主机。每小时估价包含整个实例及 60 GB 磁盘，剩余租用时间表示当前还可以租用该主机多久。
+打开 **Cloud → Vast.ai → Find GPUs**，选择 GPU 数量、每块 GPU 的最低显存和最短租用时长。搜索只显示与官方 CUDA 13.2 工作节点镜像兼容的已验证按需主机。每小时估价包含整个实例及 60 GB 磁盘，剩余租用时间表示当前还可以租用该主机多久。
 
-浏览报价不需要 Vast.ai API 密钥，也不会租用 GPU 或提交训练作业。如果你已单独租用实例，请参阅 [Docker 指南](../../DOCKER.zh.md)。
+浏览报价无需 API 密钥。请在 Vast.ai 控制台租用 GPU，然后按照 [Docker 指南](../../DOCKER.zh.md) 通过 **Configuration → GPU Workers** 连接工作节点。使用 **Submit Job** 为当前环境选择工作节点。**Job Queue** 显示进度、日志和传回的文件。
 
-在 **Persistent local volumes** 中保存你自己的 Vast.ai API 密钥，即可查看、租用或删除存储卷。点击 **Find GPUs on this host** 可只搜索卷所在物理主机的 GPU。在 Vast.ai 租用实例时，关联该卷并将其挂载到 `/workspace`。删除 GPU 实例不会停止存储卷计费。
+在 **Volumes** 中保存你自己的 Vast.ai API 密钥，即可查看、租用或删除存储卷。点击 **Find GPUs on this host** 可只搜索卷所在物理主机的 GPU。在 Vast.ai 租用实例时，关联该卷并将其挂载到 `/workspace`。删除 GPU 实例不会停止存储卷计费。
 
 要更换主机后继续训练，可将包含清单和训练状态的完整检查点发布到 Cloudflare R2。设置 `provider: s3` 和 `region: auto`，并填写私有存储桶和 R2 的 S3 端点。给新工作节点提供 S3 凭据，并在 `resume_from_checkpoint` 中设置检查点 URI。保持模型、数据集配置和训练拓扑不变。
 

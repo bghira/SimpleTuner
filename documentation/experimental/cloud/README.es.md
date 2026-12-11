@@ -18,11 +18,11 @@ El sistema de entrenamiento en la nube ofrece:
 
 ## Buscar GPU en Vast.ai
 
-Abre **Cloud → Vast.ai** y elige el número de GPU, la VRAM mínima por GPU y la duración mínima del alquiler. La búsqueda muestra hosts verificados bajo demanda compatibles con la imagen oficial de worker con CUDA 13.2. El precio estimado por hora corresponde a la instancia completa con 60 GB de disco, y la ventana indica cuánto tiempo está disponible el host.
+Abre **Cloud → Vast.ai → Find GPUs** y elige el número de GPU, la VRAM mínima por GPU y la duración mínima del alquiler. La búsqueda muestra hosts verificados bajo demanda compatibles con la imagen oficial de worker con CUDA 13.2. El precio estimado por hora corresponde a la instancia completa con 60 GB de disco, y la ventana indica cuánto tiempo está disponible el host.
 
-Consultar las ofertas no requiere una clave de API de Vast.ai, no reserva una GPU ni envía un trabajo de entrenamiento. Si alquilas una instancia por separado, consulta [la guía de Docker](../../DOCKER.es.md).
+Puedes consultar las ofertas sin clave de API. Alquila la GPU en la consola de Vast.ai y sigue [la guía de Docker](../../DOCKER.es.md) para conectarla desde **Configuration → GPU Workers**. Usa **Submit Job** para elegir el worker para el entorno activo. **Job Queue** muestra el progreso, los registros y los archivos devueltos.
 
-En **Persistent local volumes**, guarda tu clave de API de Vast.ai para listar, alquilar o eliminar volúmenes. **Find GPUs on this host** limita la búsqueda a la misma máquina física. Al alquilar la GPU, vincula el volumen en Vast.ai y móntalo en `/workspace` para conservar el espacio de trabajo y la caché. Eliminar la instancia no detiene el cobro del volumen.
+En **Volumes**, guarda tu clave de API de Vast.ai para listar, alquilar o eliminar volúmenes. **Find GPUs on this host** limita la búsqueda a la misma máquina física. Al alquilar la GPU, vincula el volumen en Vast.ai y móntalo en `/workspace` para conservar el espacio de trabajo y la caché. Eliminar la instancia no detiene el cobro del volumen.
 
 Para continuar en otra máquina, publica un checkpoint completo, con el manifiesto y el estado de entrenamiento, en Cloudflare R2. Usa `provider: s3`, `region: auto`, el bucket privado y el endpoint S3 de R2. Proporciona las claves S3 al worker y configura `resume_from_checkpoint` con la URI del checkpoint en el nuevo worker. Mantén el mismo modelo, la configuración del dataset y la topología de entrenamiento.
 

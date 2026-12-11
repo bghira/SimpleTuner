@@ -664,3 +664,24 @@
 #replicate-tunnel-dialog {
     width: min(30rem, calc(100% - 2rem));
 }
+/* Vast marketplace */
+#cloud-vast-marketplace .cloud-action-bar nav .btn {
+    padding-inline: var(--spacing-sm) !important;
+}
+
+#cloud-vast-marketplace .hero-cta {
+    padding: 1.75rem 1.25rem;
+}
+
+#cloud-vast-marketplace .hero-icon {
+    width: 3.5rem;
+    height: 3.5rem;
+    margin-bottom: 1rem;
+    font-size: 1.5rem;
+}
+
+#cloud-vast-marketplace .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--text-primary);
+    --bs-table-border-color: var(--border-soft);
+}

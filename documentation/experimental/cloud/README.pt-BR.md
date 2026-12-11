@@ -18,11 +18,11 @@ O sistema de treinamento na nuvem oferece:
 
 ## Buscar GPUs no Vast.ai
 
-Abra **Cloud → Vast.ai** e escolha o número de GPUs, a VRAM mínima por GPU e o tempo mínimo de locação. A busca mostra hosts sob demanda verificados que são compatíveis com a imagem oficial do worker com CUDA 13.2. O valor estimado por hora vale para a instância inteira com 60 GB de disco. A janela de locação mostra por quanto tempo o host está disponível no momento.
+Abra **Cloud → Vast.ai → Find GPUs** e escolha o número de GPUs, a VRAM mínima por GPU e o tempo mínimo de locação. A busca mostra hosts sob demanda verificados que são compatíveis com a imagem oficial do worker com CUDA 13.2. O valor estimado por hora vale para a instância inteira com 60 GB de disco. A janela de locação mostra por quanto tempo o host está disponível no momento.
 
-Consultar ofertas não exige uma chave de API do Vast.ai, não aluga uma GPU e não envia um job de treinamento. Para usar uma instância alugada separadamente, veja o [guia do Docker](../../DOCKER.pt-BR.md).
+Você pode consultar ofertas sem uma chave de API. Alugue a GPU no console do Vast.ai e siga o [guia do Docker](../../DOCKER.pt-BR.md) para conectá-la em **Configuration → GPU Workers**. Use **Submit Job** para escolher o worker do ambiente ativo. **Job Queue** mostra o progresso, os logs e os arquivos retornados.
 
-Em **Persistent local volumes**, salve sua chave de API do Vast.ai para listar, alugar ou excluir volumes. **Find GPUs on this host** restringe a busca à máquina física do volume. Ao alugar a GPU no Vast.ai, vincule o volume e monte-o em `/workspace`. Excluir a instância não encerra a cobrança do volume.
+Em **Volumes**, salve sua chave de API do Vast.ai para listar, alugar ou excluir volumes. **Find GPUs on this host** restringe a busca à máquina física do volume. Ao alugar a GPU no Vast.ai, vincule o volume e monte-o em `/workspace`. Excluir a instância não encerra a cobrança do volume.
 
 Para continuar em outro host, publique um checkpoint completo, com manifesto e estado de treinamento, no Cloudflare R2. Use `provider: s3`, `region: auto`, o bucket privado e o endpoint S3 do R2. Forneça as credenciais S3 ao novo worker e a URI do checkpoint em `resume_from_checkpoint`. Mantenha o modelo, a configuração do dataset e a topologia de treinamento.
 
