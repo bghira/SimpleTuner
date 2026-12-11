@@ -594,7 +594,7 @@ async def register_worker(
         "update_enabled": bool(request.update_enabled and request.revision and request.session_id and request.persistent),
         "status": WorkerStatus.CONNECTING if worker.is_job_bound else WorkerStatus.IDLE,
         "worker_type": worker_type,
-        "labels": request.labels,
+        "labels": {**request.labels, **worker.labels} if worker.provider == "vast" else request.labels,
         "last_heartbeat": now,
         "connected_at": now,
     }

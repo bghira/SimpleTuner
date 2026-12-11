@@ -1,0 +1,144 @@
+{% macro sort_header(key, label) %}
+    <th scope="col"
+        :aria-sort="offerSort === '{{ key }}' ? (offerAscending ? 'ascending' : 'descending') : null">
+        <button type="button" @click="sortOffers('{{ key }}')">
+            {{ label }}
+            <i class="fas" aria-hidden="true"
+               :class="offerSort !== '{{ key }}' ? 'fa-sort' : offerAscending ? 'fa-sort-up' : 'fa-sort-down'"></i>
+        </button>
+    </th>
+{% endmacro %}
+
+<div class="vast-results" x-show="offers.length">
+    <div class="vast-table-tools">
+        <label class="d-flex align-items-center gap-2 me-auto">
+            Show
+            <select class="form-select form-select-sm w-auto" aria-label="Offers per page"
+                    x-model.number="offersPerPage" @change.stop="offerPage = 1" @input.stop>
+                {% for size in [5, 10, 20] %}
+                    <option value="{{ size }}">{{ size }}</option>
+                {% endfor %}
+            </select>
+            entries
+        </label>
+        <select class="form-select form-select-sm w-auto" aria-label="Filter by country"
+                x-model="offerCountry" @change.stop="offerPage = 1" @input.stop>
+            <option value="">All countries</option>
+            <template x-for="country in offerCountries" :key="country">
+                <option :value="country" x-text="country"></option>
+            </template>
+        </select>
+        <label class="vast-filter d-flex align-items-center gap-2">
+            Search
+            <input type="search" class="form-control form-control-sm" placeholder="Filter results…"
+                   aria-label="Search table" x-model="offerQuery" @input.stop="offerPage = 1" @change.stop>
+        </label>
+    </div>
+    <div class="table-responsive" tabindex="0" role="region" aria-label="Vast.ai offer comparison">
+        <table class="table align-middle mb-0">
+            <caption class="visually-hidden">GPU offers. Select a column heading to sort.</caption>
+            <thead>
+                <tr>
+                    {{ sort_header('gpu_name', 'GPU') }}
+                    {{ sort_header('country', 'Country') }}
+                    <th scope="col" class="vast-network"
+                        :aria-sort="['download_mbps','upload_mbps'].includes(offerSort) ? (offerAscending ? 'ascending' : 'descending') : null">
+                        Network
+                        {% for direction, icon in [('download', 'down'), ('upload', 'up')] %}
+                            <button type="button" class="d-inline-block w-auto" aria-label="Sort by {{ direction }} speed"
+                                    :aria-pressed="offerSort === '{{ direction }}_mbps'"
+                                    @click="sortOffers('{{ direction }}_mbps')">
+                                <i class="fas fa-arrow-{{ icon }}" aria-hidden="true"></i>
+                                <span x-show="offerSort === '{{ direction }}_mbps'" x-text="offerAscending ? '↑' : '↓'"></span>
+                            </button>
+                        {% endfor %}
+                    </th>
+                    {{ sort_header('usd_per_hour', 'Base $/hr') }}
+                    {{ sort_header('estimatedUsdPerHour', 'Estimated $/hr') }}
+                    <th scope="col"><span class="visually-hidden">Select offer</span></th>
+                </tr>
+            </thead>
+            <template x-for="offer in visibleOffers" :key="offer.id">
+                <tbody :class="{'vast-selected': selectedOfferId === offer.id}">
+                    <tr class="vast-offer" @click="selectOffer(offer.id)">
+                        <td class="fw-semibold" x-text="offer.cells.gpu_name"></td>
+                        <td class="text-center">
+                            <span role="img" class="vast-flag" :aria-label="offer.country || 'Country unknown'"
+                                  :title="offer.country" x-text="offer.flag"></span>
+                        </td>
+                        <td>
+                            {% for direction, icon in [('download', 'down'), ('upload', 'up')] %}
+                                <div class="vast-speed">
+                                    <span class="visually-hidden">{{ direction|capitalize }}</span>
+                                    <span x-text="offer.cells.{{ direction }}_mbps"></span>
+                                    <span class="text-muted">Mbps</span>
+                                    <i class="fas fa-arrow-{{ icon }}" aria-hidden="true"></i>
+                                </div>
+                            {% endfor %}
+                        </td>
+                        <td x-text="offer.cells.base"></td>
+                        <td><strong x-text="offer.cells.estimatedUsdPerHour"></strong></td>
+                        <td><button type="button" class="btn btn-sm btn-outline-secondary"
+                                    :aria-expanded="selectedOfferId === offer.id" :aria-controls="'vast-details-' + offer.id"
+                                    x-text="selectedOfferId === offer.id ? 'Close' : 'Select'"></button></td>
+                    </tr>
+                    <tr x-show="selectedOfferId === offer.id" :id="'vast-details-' + offer.id">
+                        <td colspan="6" class="vast-offer-details text-start">
+                            <div class="vast-detail-content">
+                                <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
+                                    <strong x-text="offer.cells.host"></strong>
+                                    <span x-text="offer.cells.machine"></span>
+                                    <span x-text="'Offer #' + offer.id"></span>
+                                    <span x-text="offer.country"></span>
+                                </div>
+                                <dl class="vast-costs">
+                                    <div><dt>Rental window</dt><dd x-text="offer.cells.duration_seconds"></dd></div>
+                                    <div><dt>Download / TiB</dt><dd x-text="offer.cells.download_usd_per_tib"></dd></div>
+                                    <div><dt>Upload / TiB</dt><dd x-text="offer.cells.upload_usd_per_tib"></dd></div>
+                                    <div><dt>Disk / GiB / month</dt><dd x-text="offer.cells.storage"></dd></div>
+                                    <div><dt>Available disk</dt><dd x-text="offer.disk_space_gb == null ? '—' : Math.floor(offer.disk_space_gb) + ' GB'"></dd></div>
+                                </dl>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <button type="button" class="btn btn-primary btn-sm" x-show="settings?.can_register"
+                                            @click="setupWorker(offer)">Register GPU worker</button>
+                                    <form class="d-flex flex-wrap gap-1" @submit.prevent="updateHosts('hosts/' + offer.host_id + '/pool', 'PUT', {pool: poolName.trim()})">
+                                        <input class="form-control form-control-sm w-auto" aria-label="Pool name" placeholder="New or existing pool"
+                                               list="vast-pool-names" required maxlength="64" x-model="poolName" @input.stop @change.stop>
+                                        <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap flex-shrink-0"
+                                                :disabled="hostBusy || !poolName.trim()">Add to pool</button>
+                                    </form>
+                                    <button type="button" class="btn btn-sm btn-outline-danger"
+                                            @click="banId = offer.host_id; banNote = ''; openVastPanel('hosts'); $nextTick(() => $refs.banNote.focus())">Ban host…</button>
+                                </div>
+                                <template x-for="pool in Object.keys(preferences.pools).filter(name => preferences.pools[name].includes(offer.host_id))" :key="pool">
+                                    <button class="btn btn-link btn-sm" type="button" :disabled="hostBusy"
+                                            @click="updateHosts('hosts/' + offer.host_id + '/pool?pool=' + encodeURIComponent(pool), 'DELETE')"
+                                            x-text="'Remove from ' + pool"></button>
+                                </template>
+                            </div>
+                        </td>
+                    </tr>
+                </tbody>
+            </template>
+        </table>
+    </div>
+    <div class="text-center py-4" x-show="!filteredOffers.length">
+        No matching offers.
+        <button type="button" class="btn btn-link btn-sm" @click="clearOfferFilters()">Clear filters</button>
+    </div>
+    <div class="vast-table-tools">
+        <span role="status" x-text="offerSummary"></span>
+        <nav aria-label="Offer pages" class="btn-group" x-show="offerPages > 1">
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    :disabled="offerPage === 1" @click="offerPage--">Previous</button>
+            <template x-for="page in offerPages" :key="page">
+                <button type="button" class="btn btn-sm" x-text="page"
+                        :class="offerPage === page ? 'btn-primary' : 'btn-outline-secondary'"
+                        :aria-current="offerPage === page ? 'page' : null" @click="offerPage = page"></button>
+            </template>
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    :disabled="offerPage === offerPages" @click="offerPage++">Next</button>
+        </nav>
+    </div>
+    <p class="text-muted mb-1">Vast returns up to 20 offers by lowest base price. Estimates include 60 GB of disk and your expected transfers.</p>
+</div>

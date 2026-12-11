@@ -6,20 +6,25 @@ from pydantic import BaseModel, Field, computed_field
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
 VAST_WORKER_DISK_GB = 60
+VAST_WORKER_IMAGE = "ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1"
 
 
-class VastVolumeConflict(ValueError):
-    """A volume offer or attachment changed since it was displayed."""
+class VastOfferConflict(ValueError):
+    """An offer or attachment changed since it was displayed."""
 
 
 class VastOffer(BaseModel):
     id: int
+    host_id: int
+    machine_id: int
     gpu_name: str
     num_gpus: int
     vram_mib: int = Field(validation_alias="gpu_ram")
     usd_per_hour: float = Field(validation_alias="dph_total")
     duration_seconds: float = Field(validation_alias="duration")
     geolocation: str | None = None
+    storage_usd_per_gb_month: float | None = Field(default=None, validation_alias="storage_cost")
+    disk_space_gb: float | None = Field(default=None, validation_alias="disk_space")
     download_mbps: float | None = Field(default=None, validation_alias="inet_down")
     upload_mbps: float | None = Field(default=None, validation_alias="inet_up")
     download_usd_per_tib: float | None = Field(default=None, validation_alias="internet_down_cost_per_tb")
@@ -31,7 +36,14 @@ class VastOffers(BaseModel):
 
 
 async def search_vast_offers(
-    *, num_gpus: int, min_vram_gb: int, min_hours: int, machine_id: int | None = None
+    *,
+    num_gpus: int,
+    min_vram_gb: int,
+    min_hours: int,
+    machine_id: int | None = None,
+    host_ids: list[int] | None = None,
+    banned_hosts: set[int] | None = None,
+    offer_id: int | None = None,
 ) -> VastOffers:
     """Find verified, rentable hosts compatible with the CUDA 13.2 worker image."""
     query = {
@@ -44,20 +56,35 @@ async def search_vast_offers(
         "compute_cap": {"gte": 800},
         "cuda_max_good": {"gte": 13.2},
         "num_gpus": {"eq": num_gpus},
-        "gpu_ram": {"gte": min_vram_gb * 1000},
+        # Allow for driver-reserved memory on nominal-capacity cards.
+        "gpu_ram": {"gte": min_vram_gb * 1000 - 128},
         "disk_space": {"gte": VAST_WORKER_DISK_GB},
         "allocated_storage": VAST_WORKER_DISK_GB,
         "duration": {"gte": min_hours * 3600},
         "order": [["dph_total", "asc"]],
         "limit": 20,
     }
+    if offer_id is not None:
+        query["ask_contract_id"] = {"eq": offer_id}
     if machine_id is not None:
         query["machine_id"] = {"eq": machine_id}
+    if host_ids is not None:
+        if not host_ids:
+            return VastOffers(offers=[])
+        query["host_id"] = {"in": host_ids}
+    elif banned_hosts:
+        query["host_id"] = {"notin": sorted(banned_hosts)}
     # Public catalog search does not require a user or server API key.
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.post(VAST_OFFERS_URL, json=query)
         response.raise_for_status()
-    return VastOffers.model_validate_json(response.content)
+    results = VastOffers.model_validate_json(response.content)
+    results.offers = [
+        offer
+        for offer in results.offers
+        if (host_ids is None or offer.host_id in host_ids) and (not banned_hosts or offer.host_id not in banned_hosts)
+    ]
+    return results
 
 
 class VastVolume(BaseModel):
@@ -99,7 +126,12 @@ class VastMutationResult(BaseModel):
     success: bool
 
 
-class VastVolumeClient:
+class VastInstanceCreated(BaseModel):
+    success: bool
+    new_contract: int | None = None
+
+
+class VastClient:
     def __init__(self, token: str):
         self._token = token
 
@@ -110,6 +142,38 @@ class VastVolumeClient:
             response = await client.request(method, path, **kwargs)
             response.raise_for_status()
             return response.content
+
+    async def test_access(self):
+        await self._request("GET", "users/current/")
+
+    async def deploy(
+        self, *, offer_id: int, worker_id: str, token: str, url: str, storage_only: bool, volume_id: int | None
+    ) -> int:
+        payload = {
+            "client_id": "me",
+            "label": worker_id,
+            "image": VAST_WORKER_IMAGE,
+            "disk": VAST_WORKER_DISK_GB,
+            "runtype": "args",
+            "args": ["simpletuner", "worker"],
+            "env": {
+                "SIMPLETUNER_ORCHESTRATOR_URL": url,
+                "SIMPLETUNER_WORKER_TOKEN": token,
+                "SIMPLETUNER_WORKER_NAME": worker_id,
+                "SIMPLETUNER_WORKER_PERSISTENT": "true",
+            },
+            "target_state": "stopped" if storage_only else "running",
+            "cancel_unavail": not storage_only,
+        }
+        if volume_id is not None:
+            payload["volume_info"] = {"mount_path": "/workspace", "create_new": False, "volume_id": volume_id}
+        response = await self._request("PUT", f"/asks/{offer_id}/", json=payload)
+        result = VastInstanceCreated.model_validate_json(response)
+        if not result.success:
+            raise VastOfferConflict("Vast.ai declined the rental. Refresh the offers and try again.")
+        if result.new_contract is None:
+            raise httpx.RequestError("Vast.ai did not return an instance ID.")
+        return result.new_contract
 
     async def list(self) -> VastVolumes:
         response = await self._request("GET", "/volumes/", params={"owner": "me", "type": "local_volume"})
@@ -133,7 +197,7 @@ class VastVolumeClient:
         refreshed = await self.search(size_gb=size_gb, offer_id=offer_id)
         matching = next((offer for offer in refreshed.offers if offer.id == offer_id), None)
         if matching is None or matching.usd_per_hour > max_usd_per_hour:
-            raise VastVolumeConflict("The volume offer is no longer available at that price. Search again.")
+            raise VastOfferConflict("The volume offer is no longer available at that price. Search again.")
         response = await self._request("PUT", "/volumes/", json={"id": offer_id, "size": size_gb, "name": name})
         return VastVolumeCreated.model_validate_json(response)
 
@@ -143,6 +207,6 @@ class VastVolumeClient:
         if volume is None:
             return VastMutationResult(success=True)
         if volume.attached:
-            raise VastVolumeConflict("This volume is still attached. Delete the instance in Vast.ai before removing it.")
+            raise VastOfferConflict("This volume is still attached. Delete the instance in Vast.ai before removing it.")
         response = await self._request("DELETE", "/volumes/", params={"id": volume_id})
         return VastMutationResult.model_validate_json(response)

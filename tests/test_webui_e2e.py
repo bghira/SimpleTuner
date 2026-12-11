@@ -9625,11 +9625,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     window.vastSearches.push(Object.fromEntries(new URL(url, location.href).searchParams));
                     if (window.vastSearches.length === 2) return Response.json({offers: []});
                     return Response.json({offers: [{
-                        id: 1, gpu_name: 'L40S', num_gpus: 4, vram_mib: 49140,
+                        id: 1, host_id: 31, machine_id: 123, storage_usd_per_gb_month: 0.12, gpu_name: 'L40S', num_gpus: 4, vram_mib: 49140,
                         usd_per_hour: 2.1, duration_seconds: 45000, geolocation: 'Oregon, US',
                         download_mbps: 1250.5, upload_mbps: 340, download_usd_per_tib: 1.25, upload_usd_per_tib: 3.75
                     }, {
-                        id: 2, gpu_name: 'A6000', num_gpus: 4, vram_mib: 49152, geolocation: 'Canada, CA',
+                        id: 2, host_id: 32, machine_id: 124, gpu_name: 'A6000', num_gpus: 4, vram_mib: 49152, geolocation: 'Canada, CA',
                         usd_per_hour: 3, duration_seconds: 86400, download_mbps: null, upload_mbps: 500,
                         download_usd_per_tib: null, upload_usd_per_tib: 0
                     }]});
@@ -9644,7 +9644,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
-            setup = driver.find_element(By.XPATH, "//button[normalize-space()='Set Up a Worker']")
+            setup = wait.until(
+                EC.element_to_be_clickable(
+                    (By.CSS_SELECTOR, "#cloud-vast-marketplace .hero-cta button:not(.hero-dismiss-btn):last-child")
+                )
+            )
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", setup)
             setup.click()
             wait.until(EC.visibility_of_element_located((By.ID, "vast-config-key")))
@@ -9668,35 +9672,35 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             submit = (By.CSS_SELECTOR, "#cloud-vast-offers-form button[type='submit']")
             driver.find_element(*submit).click()
 
-            table_rows = (By.CSS_SELECTOR, "#cloud-vast-offers tbody tr")
+            table_rows = (By.CSS_SELECTOR, "#cloud-vast-offers tr.vast-offer")
             rows = wait.until(EC.visibility_of_all_elements_located(table_rows))
-            self.assertEqual(
-                [cell.text for cell in rows[0].find_elements(By.TAG_NAME, "td")],
-                [
-                    "4 × L40S",
-                    "48.0 GiB",
-                    "United States",
-                    "1,250.5 Mbps\n$1.25/TiB",
-                    "340 Mbps\n$3.75/TiB",
-                    "$2.100",
-                    "12 h",
-                ],
-            )
-            self.assertIn("Speed unavailable\nRate unavailable", rows[1].text)
+            cells = rows[0].find_elements(By.TAG_NAME, "td")
+            self.assertEqual(cells[0].text, "48GB L40S")
+            self.assertEqual(cells[1].find_element(By.TAG_NAME, "span").accessible_name, "United States")
+            self.assertIn("1,250.5", cells[2].text)
+            self.assertIn("340", cells[2].text)
+            self.assertEqual([cell.text for cell in cells[3:5]], ["$2.100", "$2.100"])
+            self.assertIn("—", rows[1].text)
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", cells[0])
+            cells[0].click()
+            detail = wait.until(EC.visibility_of_element_located((By.ID, "vast-details-1")))
+            for value in ("Host #31", "Machine #123", "12 h", "$1.25", "$3.75", "$0.128849"):
+                self.assertIn(value, detail.text)
+            cells[0].click()
             upload = driver.find_element(By.ID, "cloud-vast-upload")
             download = driver.find_element(By.ID, "cloud-vast-download")
             upload.clear()
             upload.send_keys("1")
-            wait.until(EC.text_to_be_present_in_element(table_rows, "4 × A6000"))
-            self.assertIn("$0.00/TiB", rows[1].text)
-            self.assertIn("$5.850\nBase $2.100", rows[0].text)
+            wait.until(EC.text_to_be_present_in_element(table_rows, "A6000"))
+            self.assertIn("$3.000", rows[1].text)
+            self.assertIn("$2.100 $5.850", rows[0].text)
             download.clear()
             download.send_keys("0.5")
             wait.until(EC.text_to_be_present_in_element(table_rows, "$6.475"))
-            self.assertIn("Unavailable\nBase $3.000", rows[1].text)
+            self.assertIn("$3.000 Unavailable", rows[1].text)
             for field in (upload, download):
                 field.send_keys(Keys.END, *[Keys.BACKSPACE] * len(field.get_property("value")))
-            wait.until(lambda _d: rows[0].find_elements(By.TAG_NAME, "td")[5].text == "$2.100")
+            wait.until(lambda _d: rows[0].find_elements(By.TAG_NAME, "td")[4].text == "$2.100")
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 1)
             self.assertEqual(
                 driver.execute_script("return window.vastSearches[0]"),
@@ -9725,6 +9729,166 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.find_element(By.ID, "cloud-vast-hours").get_property("value"), "12")
 
         self.for_each_browser("vast_cloud_marketplace", scenario)
+
+    def test_offer_sort_filter_and_pagination(self):
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-vast-offers']"))).click()
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                window.vastSearchCount = 0;
+                window.fetch = async (url, options) => {
+                    if (typeof url !== 'string' || !url.startsWith('/api/cloud/providers/vast/offers?')) {
+                        return original(url, options);
+                    }
+                    window.vastSearchCount++;
+                    const offers = Array.from({length: 12}, (_, index) => ({
+                        id: index + 1, host_id: index + 100, machine_id: index + 120, gpu_name: 'RTX ' + (index + 1), num_gpus: 1, vram_mib: 24474,
+                        usd_per_hour: 12 - index, duration_seconds: 86400,
+                        geolocation: index % 2 ? 'Toronto, CA' : 'Oregon, US',
+                        download_mbps: index === 11 ? null : (index + 1) * 100, upload_mbps: 800,
+                        download_usd_per_tib: index === 11 ? null : 11 - index, upload_usd_per_tib: 0
+                    }));
+                    return Response.json({offers});
+                };
+                """
+            )
+            form = wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers-form")))
+            driver.execute_script("arguments[0].requestSubmit()", form)
+            results = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "vast-results")))
+
+            def control(selector):
+                element = results.find_element(By.CSS_SELECTOR, selector)
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", element)
+                return element
+
+            def gpu_names():
+                return [cell.text for cell in results.find_elements(By.CSS_SELECTOR, "tr.vast-offer td:first-child")]
+
+            wait.until(lambda _d: len(gpu_names()) == 10)
+            self.assertEqual(gpu_names()[0], "24GB RTX 12")
+            control("nav button:last-child").click()
+            self.assertEqual(gpu_names(), ["24GB RTX 2", "24GB RTX 1"])
+            Select(control("[aria-label='Offers per page']")).select_by_value("5")
+            self.assertIn("Showing 1–5 of 12 offers", results.text)
+            speed = control("[aria-label='Sort by download speed']")
+            speed.click()
+            self.assertEqual(gpu_names()[0], "24GB RTX 1")
+            speed.send_keys(Keys.ENTER)
+            self.assertEqual(gpu_names()[0], "24GB RTX 11")
+            self.assertEqual(speed.get_attribute("aria-pressed"), "true")
+            control("nav button:last-child").click()
+            country = Select(control("[aria-label='Filter by country']"))
+            country.select_by_visible_text("Canada")
+            self.assertIn("Showing 1–5 of 6 offers (filtered from 12)", results.text)
+            search = control("input[type='search']")
+            search.send_keys("rtX 1000")
+            self.assertEqual(gpu_names(), ["24GB RTX 10"])
+            search.send_keys(" oregon")
+            self.assertIn("No matching offers", results.text)
+            control("button.btn-link").click()
+            self.assertEqual(search.get_property("value"), "")
+            self.assertEqual(country.first_selected_option.text, "All countries")
+            self.assertEqual(len(gpu_names()), 5)
+            self.assertEqual(driver.execute_script("return window.vastSearchCount"), 1)
+
+        self.for_each_browser("vast_offer_table", scenario)
+
+    def test_host_pool_bans_and_storage_confirmation(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const root = '/api/cloud/providers/vast/';
+                window.fetch = async (url, options = {}) => {
+                    if (url === root + 'settings') {
+                        const data = await (await original(url, options)).json();
+                        return Response.json({...data, server_key:true, orchestrator_url:'https://example.test'});
+                    }
+                    if (url === root + 'test-access') return Response.json({success:true});
+                    if (url === root + 'workers') {
+                        window.vastWorker = JSON.parse(options.body);
+                        return Response.json({worker_id:'test', instance_id:99, deployment:window.vastWorker.deployment});
+                    }
+                    if (typeof url === 'string' && url.startsWith(root + 'offers?')) {
+                        window.offerPool = new URL(url, location.href).searchParams.get('pool');
+                        return Response.json({offers:[{id: 12, host_id: 31, machine_id: 123, storage_usd_per_gb_month: 0.12,
+                            gpu_name:'RTX 4090', num_gpus:1, vram_mib:24474, geolocation:'Oregon, US', usd_per_hour:0.3,
+                            duration_seconds:86400, download_mbps:3000, upload_mbps:1500}]});
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+
+            def click(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            click("[data-provider-tab='vast']")
+            click(".cloud-action-bar [aria-controls='cloud-settings-panel']")
+            drawer = (By.ID, "cloud-settings-panel")
+            wait.until(EC.text_to_be_present_in_element(drawer, "Using server VAST_API_KEY"))
+            click("#vast-test-access")
+            wait.until(EC.text_to_be_present_in_element(drawer, "accepted the active API key"))
+            click("[aria-label='Close configuration']")
+            click("[aria-controls='cloud-vast-offers']")
+            form = wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers-form")))
+            driver.execute_script("arguments[0].requestSubmit()", form)
+            click(".vast-offer button")
+            pool = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".vast-offer-details input")))
+            pool.send_keys("fast", Keys.ENTER)
+            wait.until(EC.text_to_be_present_in_element((By.ID, "vast-host-pool"), "fast"))
+            Select(driver.find_element(By.ID, "vast-host-pool")).select_by_visible_text("fast")
+            driver.execute_script("arguments[0].requestSubmit()", form)
+            wait.until(lambda d: d.execute_script("return window.offerPool === 'fast'"))
+            click(".vast-offer button")
+            click(".vast-offer-details .btn-primary")
+            self.assertIsNone(driver.execute_script("return window.vastWorker"))
+            click(".vast-worker-dialog input[type=checkbox]")
+            click(".vast-worker-dialog fieldset button")
+            wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
+            body = driver.execute_script("return window.vastWorker")
+            self.assertEqual((body["deployment"], body["pool"], body["host_id"]), ("stopped", "fast", 31))
+            click(".vast-worker-dialog button")
+            click(".vast-offer-details .btn-outline-danger")
+            driver.find_element(By.ID, "vast-ban-note").send_keys("Unreliable network", Keys.ENTER)
+            hosts = (By.ID, "cloud-vast-hosts")
+            wait.until(EC.text_to_be_present_in_element(hosts, "Unreliable network"))
+            self.assertNotIn("fast", driver.find_element(*hosts).text)
+            click("#cloud-vast-hosts .btn-outline-secondary")
+            wait.until_not(EC.text_to_be_present_in_element(hosts, "Unreliable network"))
+
+        self.for_each_browser("vast_hosts", scenario)
+
+    def test_vast_hero_dismissal_survives_reload(self):
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+
+            def open_vast():
+                driver.get(f"{self.base_url}/web/trainer#cloud")
+                self.dismiss_onboarding(driver)
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+
+            open_vast()
+            dismiss = (By.CSS_SELECTOR, "#cloud-vast-marketplace .hero-dismiss-btn")
+            wait.until(EC.element_to_be_clickable(dismiss)).click()
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
+            driver.get("about:blank")
+            open_vast()
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
+            self.assertFalse(driver.find_element(*dismiss).is_displayed())
+
+        self.for_each_browser("vast_hero", scenario)
 
     def test_toolbar_submits_to_the_selected_worker_and_opens_the_queue(self):
 

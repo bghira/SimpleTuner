@@ -20,9 +20,13 @@ The cloud training system provides:
 
 Open **Cloud → Vast.ai → Find GPUs** and choose a GPU count, minimum VRAM per GPU, and minimum rental window. The search lists verified on-demand hosts that match the official CUDA 13.2 worker image. The hourly estimate covers the whole instance with 60 GB of disk, and the rental window shows how long the host is currently available.
 
-Each offer shows the host country and its download and upload speeds and prices. Enter the expected TiB per hour in each direction, from the instance’s perspective. The table adds those transfer costs to the base hourly price and reorders the displayed offers. Leave both amounts at zero for the base price.
+Enter the expected download and upload volumes in TiB per hour from the instance’s perspective. The table adds the cost of both transfers to the base hourly price. Leave both amounts at zero to compare base prices.
 
-Browse offers without an API key. Rent the GPU in the Vast.ai console and follow the [Docker guide](../../DOCKER.md) to connect it through **Configuration → GPU Workers**. Use **Submit Job** to choose the connected worker for the active environment. **Job Queue → View All Jobs** shows progress, logs, and returned outputs.
+Vast returns up to 20 offers with the lowest base prices. The table initially sorts them by estimated hourly cost. Select a column heading to sort by that column, then select it again to reverse the order. Use the country filter and search box together to narrow the results across all pages.
+
+Select a row to see the host and machine IDs, rental window, disk and network rates. **Add to pool** saves the host for future searches. Choose a **Host pool** before searching to limit results to its members. In **Host pools**, remove a member or ban a host ID with a reason. A ban removes that host from all your pools and excludes every machine it owns from your GPU searches until you unban it.
+
+Browse without a key. **Configuration → Test access** checks the active key. Select **Register GPU worker** on an offer. **Register only** creates a token for [manual setup](../../DOCKER.md). With Remote Access connected and a Vast key configured, you can start a paid instance or check **Deploy storage only** to request a stopped instance with the trainer image. Storage and transfers are billable. Start a stopped instance in Vast.ai when GPUs are available. Use **Submit Job** once the worker connects. Destroy the instance in Vast.ai to end its charges. Removing the worker or banning the host leaves existing rentals running.
 
 ### Keep data between workers
 
