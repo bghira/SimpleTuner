@@ -7,11 +7,91 @@ Tests cover:
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from simpletuner.simpletuner_sdk.server.routes import queue
+from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+from simpletuner.simpletuner_sdk.server.services.cloud.queue import JobRepoQueueAdapter, QueueScheduler, QueueStatus
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
 from simpletuner.simpletuner_sdk.server.services.config_store import config_revision
 from tests.unittest_support import AsyncAPITestCase
+
+
+class TestQueueApprovalFilter(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        JobRepository.reset_instance()
+        self.addCleanup(JobRepository.reset_instance)
+        temp_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.repo = JobRepository(Path(temp_dir) / "jobs.db")
+        self.adapter = JobRepoQueueAdapter(self.repo)
+        self.enterContext(patch.object(queue, "QueueStore", return_value=self.adapter))
+        self.sequence = 0
+
+    async def add_job(self, job_id, status, *, approval=False, user_id=1, local=False):
+        self.sequence += 1
+        timestamp = f"2026-01-01T00:00:{self.sequence:02d}+00:00"
+        await self.repo.add(
+            UnifiedJob(
+                job_id=job_id,
+                config_name="fixture",
+                job_type=JobType.LOCAL if local else JobType.CLOUD,
+                provider="local" if local else "cloud",
+                status=status,
+                created_at=timestamp,
+                queued_at=timestamp,
+                requires_approval=approval,
+                user_id=user_id,
+            )
+        )
+
+    async def test_blocked_filter_excludes_running_and_completed_jobs(self):
+        await self.add_job("finished", "completed")
+        await self.add_job("running-one", "running")
+        await self.add_job("running-two", "running", approval=True)
+        result = await queue.list_queue(status_filter="blocked", limit=100, offset=0, user=None)
+        self.assertEqual(result.entries, [])
+        self.assertEqual(result.total_running, 2)
+
+    async def test_blocked_filter_is_applied_before_pagination_and_preserves_user_scope(self):
+        await self.add_job("local-blocked", "pending", approval=True, local=True)
+        await self.add_job("cloud-blocked", "queued", approval=True)
+        await self.add_job("other-users-blocked", "queued", approval=True, user_id=2)
+        await self.add_job("complete", "completed", approval=True)
+        await self.add_job("pending", "queued")
+        user = MagicMock(id=1)
+        user.has_permission.return_value = False
+
+        result = await queue.list_queue(status_filter="blocked", limit=1, offset=1, user=user)
+        self.assertEqual(
+            [(job.job_id, job.status, job.requires_approval) for job in result.entries], [("local-blocked", "blocked", True)]
+        )
+        result = await queue.list_queue(status_filter="pending", limit=100, offset=0, user=user)
+        self.assertEqual([job.job_id for job in result.entries], ["pending"])
+        stats = await self.adapter.get_queue_stats()
+        self.assertEqual(stats["queue_depth"], 1)
+        self.assertEqual(stats["by_status"], {"blocked": 3, "completed": 1, "queued": 1})
+        self.assertEqual(await self.repo.recalculate_queue_positions(), 1)
+
+    async def test_jobs_wait_for_approval_before_either_scheduler_can_dispatch_them(self):
+        await self.add_job("local-blocked", "pending", approval=True, local=True)
+        await self.add_job("cloud-blocked", "queued", approval=True)
+        await self.add_job("cloud-to-approve", "queued", approval=True)
+        await self.add_job("running", "running", approval=True)
+        scheduler = QueueScheduler(self.adapter)
+
+        self.assertEqual(await self.repo.get_pending_local_jobs(), [])
+        self.assertEqual(await self.adapter.list_pending_by_priority(), [])
+        self.assertFalse(await scheduler.approve_job("running", approval_id=5))
+        self.assertTrue(await scheduler.approve_job("local-blocked", approval_id=5))
+        self.assertEqual([job.job_id for job in await self.repo.get_pending_local_jobs()], ["local-blocked"])
+        self.assertTrue(await scheduler.approve_job("cloud-to-approve", approval_id=5))
+        self.assertEqual([job.job_id for job in await self.adapter.list_pending_by_priority()], ["cloud-to-approve"])
+        self.assertTrue(await scheduler.reject_job("cloud-blocked", "Denied"))
+        self.assertEqual(await self.adapter.list_entries(status=QueueStatus.BLOCKED), [])
+        self.assertEqual((await self.repo.get("cloud-blocked")).status, "failed")
 
 
 class TestQueueStatsEndpoint(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):

@@ -266,7 +266,7 @@ window.cloudProviderMethods = {
             const response = await fetch('/api/queue?status=blocked&limit=100');
             if (response.ok) {
                 const data = await response.json();
-                this.pendingApprovals.count = (data.entries || []).length;
+                this.pendingApprovals.count = (data.entries || []).filter(job => job.status === 'blocked' && job.requires_approval).length;
                 this.pendingApprovals.lastLoaded = new Date();
             }
         } catch (error) {

@@ -862,16 +862,28 @@ class JobRepository(BaseSQLiteStore):
 
     @staticmethod
     def _list_filters(
-        job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+        job_type: JobType | None,
+        status: str | tuple[str, ...] | None,
+        user_id: int | None,
+        provider: str | None,
+        *,
+        requires_approval: bool | None = None,
     ) -> tuple[str, list[Any]]:
         query = "WHERE 1=1"
         params = []
         if job_type:
             query += " AND job_type = ?"
             params.append(job_type.value)
-        if status:
+        if isinstance(status, tuple):
+            placeholders = ", ".join("?" for _ in status)
+            query += f" AND status IN ({placeholders})"
+            params.extend(status)
+        elif status:
             query += " AND status = ?"
             params.append(status)
+        if requires_approval is not None:
+            query += " AND COALESCE(requires_approval, 0) = ?"
+            params.append(requires_approval)
         if user_id is not None:
             query += " AND user_id = ?"
             params.append(user_id)
@@ -902,11 +914,12 @@ class JobRepository(BaseSQLiteStore):
         limit: int = 100,
         offset: int = 0,
         job_type: Optional[JobType] = None,
-        status: Optional[str] = None,
+        status: str | tuple[str, ...] | None = None,
         user_id: Optional[int] = None,
         provider: Optional[str] = None,
         *,
         job_ids: Optional[List[str]] = None,
+        requires_approval: bool | None = None,
     ) -> List[UnifiedJob]:
         """List jobs with optional filtering and pagination.
 
@@ -914,10 +927,11 @@ class JobRepository(BaseSQLiteStore):
             limit: Maximum number of jobs to return.
             offset: Number of jobs to skip for pagination.
             job_type: Filter by job type (local/cloud).
-            status: Filter by job status.
+            status: Filter by one or more job statuses.
             user_id: Filter by user ID (for job isolation).
             provider: Filter by cloud provider (e.g., 'runpod', 'lambda').
             job_ids: Limit the result to these jobs.
+            requires_approval: Filter by the job's approval flag.
 
         Returns:
             List of UnifiedJob objects.
@@ -930,7 +944,7 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                where, params = self._list_filters(job_type, status, user_id, provider)
+                where, params = self._list_filters(job_type, status, user_id, provider, requires_approval=requires_approval)
                 query = "SELECT * FROM jobs " + where
 
                 if job_ids:
@@ -1214,6 +1228,7 @@ class JobRepository(BaseSQLiteStore):
                     """
                     SELECT * FROM jobs
                     WHERE job_type = 'local' AND status IN ('pending', 'queued')
+                      AND COALESCE(requires_approval, 0) = 0
                       AND COALESCE(provider, '') NOT IN ('kubeflow', 'worker')
                     ORDER BY priority DESC, queued_at ASC
                     """
@@ -1323,13 +1338,18 @@ class JobRepository(BaseSQLiteStore):
                 cursor = conn.cursor()
                 stats = {}
 
-                # Count by status
-                cursor.execute("SELECT status, COUNT(*) as cnt FROM jobs GROUP BY status")
-                stats["by_status"] = {row["status"]: row["cnt"] for row in cursor.fetchall()}
-
-                # Queue depth (pending/queued jobs)
-                cursor.execute("SELECT COUNT(*) as depth FROM jobs WHERE status IN ('pending', 'queued')")
-                stats["queue_depth"] = cursor.fetchone()["depth"]
+                cursor.execute(
+                    """
+                    SELECT CASE WHEN status IN ('pending', 'queued') AND requires_approval = 1 THEN 'blocked'
+                                ELSE status END AS queue_status,
+                           COUNT(*) AS cnt
+                    FROM jobs
+                    GROUP BY queue_status
+                    """
+                )
+                counts = {row["queue_status"]: row["cnt"] for row in cursor.fetchall()}
+                stats["by_status"] = counts
+                stats["queue_depth"] = counts.get("pending", 0) + counts.get("queued", 0)
 
                 # Running count
                 stats["running"] = stats["by_status"].get("running", 0)
@@ -1417,6 +1437,7 @@ class JobRepository(BaseSQLiteStore):
                     """
                     SELECT * FROM jobs
                     WHERE status IN ('pending', 'queued')
+                      AND COALESCE(requires_approval, 0) = 0
                       AND job_type != 'local'
                       AND COALESCE(provider, '') != 'replicate'
                       AND completed_at IS NULL
@@ -1510,6 +1531,7 @@ class JobRepository(BaseSQLiteStore):
                     """
                     SELECT job_id FROM jobs
                     WHERE status IN ('pending', 'queued')
+                      AND COALESCE(requires_approval, 0) = 0
                     ORDER BY priority DESC, queued_at ASC
                     """
                 )
