@@ -9,6 +9,7 @@ window.cloudProviderStateFactory = function() {
         activeProvider: 'replicate',
         workerMarketplace: null,
         providersLoading: true,
+        testingProviderConnections: {},
         providers: [],
         providerConfig: {},
         configSaving: false,

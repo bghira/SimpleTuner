@@ -200,7 +200,6 @@
 }
 
 .connection-status-badge {
-    border: 0;
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -228,7 +227,7 @@
     box-shadow: 0 8px 20px rgba(2, 6, 23, 0.35);
 }
 
-.connection-status-badge:is(:hover, :focus-visible) .connection-uptime-tooltip {
+.connection-status-badge:hover .connection-uptime-tooltip {
     opacity: 1;
     transform: translate(-50%, 0);
 }

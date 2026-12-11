@@ -4,7 +4,35 @@
  * Handles provider loading, configuration, API key validation, and token management.
  */
 
+async function fetchReplicateValidation() {
+    const response = await fetch('/api/cloud/providers/replicate/validate', { cache: 'no-store' });
+    return response.ok ? response.json() : { valid: false, error: 'API key validation failed' };
+}
+
 window.cloudProviderMethods = {
+    async testProviderConnection() {
+        const { id, name } = this.selectedProviderTab;
+        if (this.testingProviderConnections[id]) return;
+        this.testingProviderConnections[id] = true;
+        try {
+            let valid;
+            if (id === 'vast') {
+                const response = await fetch('/api/cloud/providers/vast/test-access', { method: 'POST' });
+                valid = response.ok && (await response.json()).success === true;
+            } else {
+                valid = (await fetchReplicateValidation()).valid === true;
+            }
+            window.showToast(
+                valid ? `${name} API connection test passed.` : `${name} API connection test failed. Check the API key in Configuration.`,
+                valid ? 'success' : 'error'
+            );
+        } catch {
+            window.showToast(`Could not complete the ${name} API connection test.`, 'error');
+        } finally {
+            delete this.testingProviderConnections[id];
+        }
+    },
+
     selectProviderTab(provider) {
         if (provider.coming_soon) return;
         if (provider.supports_job_submission === false) {
@@ -158,12 +186,11 @@ window.cloudProviderMethods = {
         this.apiKeyState.userInfo = null;
 
         try {
-            const response = await fetch('/api/cloud/providers/replicate/validate');
-            const data = response.ok ? await response.json() : null;
+            const data = await fetchReplicateValidation();
             if (requestId !== this.apiKeyState.requestId) return;
             this.apiKeyState.valid = data?.valid === true;
             this.apiKeyState.userInfo = data?.user_info || null;
-            this.apiKeyState.error = data?.error || (response.ok ? null : 'API key validation failed');
+            this.apiKeyState.error = data?.error || null;
         } catch (error) {
             if (requestId === this.apiKeyState.requestId) {
                 this.apiKeyState.valid = false;

@@ -3166,7 +3166,7 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
                         glyph = badge.find_element(By.CLASS_NAME, icon)
                         self.assertEqual(glyph.is_displayed(), compact)
                         if compact:
-                            self.assertEqual(badge.accessible_name, f"{state.capitalize()} · Test connection")
+                            self.assertEqual(glyph.accessible_name, state.capitalize())
                             self.assertNotIn(state.capitalize(), badge.text)
                         else:
                             self.assertIn(state.capitalize(), badge.text)
@@ -5394,42 +5394,7 @@ class TrainingMetricsDashboardTestCase(_TrainerPageMixin, WebUITestCase):
 class EventDockUptimeTestCase(_TrainerPageMixin, WebUITestCase):
     """Test connection uptime tooltip updates."""
 
-    SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
-
-    def test_connection_button_checks_the_event_server(self):
-        state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
-        state.raise_for_status()
-        steps = {step["id"]: {"completed_version": step["version"]} for step in state.json()["onboarding"]["steps"]}
-        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
-
-        def scenario(driver, _browser):
-            driver.set_window_size(900, 900)
-            driver.get(f"{self.base_url}/web/trainer")
-            wait = WebDriverWait(driver, 15)
-            button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button.connection-status-badge")))
-            wait.until(lambda d: d.execute_script("return window.ServerConfig.isReady && !!window.eventHandler"))
-            wait.until(lambda _: button.accessible_name == "Connected · Test connection")
-            button.send_keys(Keys.ENTER)
-            wait.until(EC.text_to_be_present_in_element((By.ID, "toast-container"), "Event server connection test passed."))
-            driver.execute_script(
-                """
-                window.ServerConfig.mode = 'trainer';
-                window.ServerConfig.callbackUrl = location.origin + '/test-callback';
-                const fetch = window.fetch;
-                window.fetch = (url, options) => url === location.origin + '/test-callback/health'
-                    ? new Promise(resolve => { window.finishHealthCheck = () => resolve(new Response(null, {status: 503})); })
-                    : fetch(url, options);
-                """
-            )
-            button.click()
-            wait.until(lambda _: not button.is_enabled())
-            self.assertEqual(button.get_dom_attribute("aria-busy"), "true")
-            driver.execute_script("window.finishHealthCheck()")
-            wait.until(EC.text_to_be_present_in_element((By.ID, "toast-container"), "Event server connection test failed."))
-            self.assertTrue(button.is_enabled())
-
-        self.for_each_browser("dock_connection_test", scenario)
 
     def test_connection_uptime_tooltip_updates(self) -> None:
         self.with_sample_environment()
@@ -9644,7 +9609,15 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
             ):
                 page.click_element(By.CSS_SELECTOR, f"[data-provider-tab='{provider}']")
                 controls = [el for el in toolbar.find_elements(By.CSS_SELECTOR, "button, a") if el.is_displayed()]
-                labels = ["Submit Job", "Worker Pools", "Validate Configuration", "Job Queue", "Configuration", "Billing"]
+                labels = [
+                    "Submit Job",
+                    "",
+                    "Worker Pools",
+                    "Validate Configuration",
+                    "Job Queue",
+                    "Configuration",
+                    "Billing",
+                ]
                 self.assertEqual([el.text for el in controls], labels)
                 self.assertEqual(billing.get_attribute("href"), billing_url)
                 self.assertEqual(billing.get_attribute("target"), "_blank")
@@ -10503,8 +10476,7 @@ class ReplicateSavedCredentialsTestCase(_TrainerPageMixin, WebUITestCase):
                 "window.Alpine.$data(document.querySelector('#cloud-tab-content')).onboarding = "
                 "{data_understood: true, results_understood: true, cost_understood: true};"
             )
-            page.click_element(By.CSS_SELECTOR, "#cloud-tab-content button[title='Settings']")
-            page.click_element(By.XPATH, "//button[normalize-space()='Configuration' and contains(@class,'dropdown-item')]")
+            page.click_element(By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
             card = (By.ID, "replicate-api-key-status")
             wait.until(EC.text_to_be_present_in_element(card, "studio-key"))
             self.assertIn("Connected", driver.find_element(*card).text)
@@ -10610,11 +10582,55 @@ class CloudUploadProgressTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_upload_progress_uses_webhooks_endpoint", scenario)
 
 
-class CloudRealtimeIndicatorTestCase(_TrainerPageMixin, WebUITestCase):
+class CloudRealtimeIndicatorTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def test_toolbar_plug_checks_the_selected_provider_api(self):
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            self._show_configured_cloud_dashboard(driver)
+            wait = WebDriverWait(driver, 10)
+            plug = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button.sse-status-indicator")))
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                window.providerChecks = [];
+                window.fetch = (url, options) => {
+                    if (url === '/api/cloud/providers/replicate/validate') {
+                        window.providerChecks.push('replicate');
+                        return new Promise(resolve => {
+                            window.finishReplicateCheck = () => resolve(Response.json({valid: true}));
+                        });
+                    }
+                    if (url === '/api/cloud/providers/vast/test-access' && options.method === 'POST') {
+                        window.providerChecks.push('vast');
+                        return Promise.resolve(Response.json({detail: 'Invalid credential'}, {status: 403}));
+                    }
+                    return fetch(url, options);
+                };
+                """
+            )
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".event-dock button.connection-status-badge"))
+            self.assertIn("Test Replicate API connection", plug.accessible_name)
+            plug.send_keys(Keys.ENTER)
+            wait.until(lambda _: not plug.is_enabled())
+            self.assertTrue(plug.find_element(By.CLASS_NAME, "fa-spinner").is_displayed())
+            self.assertEqual(plug.get_dom_attribute("aria-busy"), "true")
+
+            page.click_element(By.CSS_SELECTOR, "[data-provider-tab='vast']")
+            wait.until(lambda _: plug.is_enabled() and "Test Vast.ai API connection" in plug.accessible_name)
+            plug.click()
+            toast = (By.ID, "toast-container")
+            wait.until(EC.text_to_be_present_in_element(toast, "Vast.ai API connection test failed."))
+            driver.execute_script("window.finishReplicateCheck()")
+            wait.until(EC.text_to_be_present_in_element(toast, "Replicate API connection test passed."))
+            self.assertEqual(driver.execute_script("return window.providerChecks"), ["replicate", "vast"])
+
+        self.for_each_browser("cloud_toolbar_connection_test", scenario)
+
     def test_realtime_status_has_one_label_and_a_padded_square_icon(self) -> None:
-        self.with_sample_environment()
 
         def scenario(driver, _browser):
             page = self._trainer_page(driver)
@@ -10635,8 +10651,8 @@ class CloudRealtimeIndicatorTestCase(_TrainerPageMixin, WebUITestCase):
                 )
 
             show_status("connected", "Connected")
-            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Connected")
-            self.assertEqual(badge.accessible_name, "Real-time updates: Connected")
+            self.assertEqual(badge.get_attribute("title"), "Test Replicate API connection · Real-time updates: Connected")
+            self.assertEqual(badge.accessible_name, "Test Replicate API connection · Real-time updates: Connected")
             self.assertIn("text-bg-success", badge.get_attribute("class").split())
             self.assertTrue(badge.find_element(By.CLASS_NAME, "fa-plug").is_displayed())
 
@@ -10661,10 +10677,12 @@ class CloudRealtimeIndicatorTestCase(_TrainerPageMixin, WebUITestCase):
                 self.assertGreaterEqual(min(metrics["top"], metrics["bottom"]), 4)
 
             show_status("reconnecting", "Reconnecting in 5s...")
-            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Reconnecting in 5s...")
+            self.assertEqual(
+                badge.get_attribute("title"), "Test Replicate API connection · Real-time updates: Reconnecting in 5s..."
+            )
             self.assertIn("text-bg-warning", badge.get_attribute("class").split())
             show_status("disconnected", "")
-            self.assertEqual(badge.get_attribute("title"), "Real-time updates: Disconnected")
+            self.assertEqual(badge.get_attribute("title"), "Test Replicate API connection · Real-time updates: Disconnected")
             self.assertIn("text-bg-danger", badge.get_attribute("class").split())
 
         self.for_each_browser("cloud_realtime_indicator", scenario)
