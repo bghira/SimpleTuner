@@ -94,7 +94,7 @@
   --colors-semantic-info-bg: rgba(59, 130, 246, 0.15);
 
   /* Component surfaces */
-  --colors-event-dock-bg: rgba(15, 18, 26, 0.96);
+  --colors-event-dock-bg: #0f121a;
   --colors-event-dock-border: rgba(148, 163, 184, 0.18);
   --colors-event-list-bg: rgba(12, 14, 22, 0.65);
   --colors-onboarding-overlay: rgba(8, 10, 16, 0.92);

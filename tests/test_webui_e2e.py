@@ -16,6 +16,7 @@ from selenium.common.exceptions import StaleElementReferenceException, TimeoutEx
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.color import Color
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 from simpletuner.simpletuner_sdk.server import ServerMode
@@ -3128,7 +3129,10 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
             wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').systemStatusLoading"))
             driver.execute_script("return Alpine.store('trainer').refreshSystemStatus()")
             wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".manual-action > button")))
-            toolbar = driver.find_element(By.CLASS_NAME, "event-dock-toolbar")
+            dock = driver.find_element(By.CLASS_NAME, "event-dock")
+            background = Color.from_string(dock.value_of_css_property("background-color"))
+            self.assertEqual(background.alpha, "1")
+            toolbar = dock.find_element(By.CLASS_NAME, "event-dock-toolbar")
             actions = toolbar.find_elements(By.CSS_SELECTOR, ".manual-action > button")
             stats = toolbar.find_elements(By.CLASS_NAME, "sysstat-item")
             title = toolbar.find_element(By.XPATH, ".//span[text()='Training Events']")
@@ -3150,9 +3154,21 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
                     for item, label, selector in zip(
                         stats, ("Load 5m", "Mem", "Test GPU"), (".fa-computer", ".fa-microchip", "svg")
                     ):
-                        self.assertEqual(item.find_element(By.CSS_SELECTOR, selector).is_displayed(), compact)
+                        icon = item.find_element(By.CSS_SELECTOR, selector)
+                        self.assertEqual(icon.is_displayed(), compact)
                         if compact:
                             self.assertEqual(item.find_element(By.CSS_SELECTOR, "[role=img]").accessible_name, label)
+                            icon_y, value_y = driver.execute_script(
+                                """
+                                return [...arguments].map(element => {
+                                    const rect = element.getBoundingClientRect();
+                                    return rect.y + rect.height / 2;
+                                });
+                                """,
+                                icon,
+                                item.find_element(By.CLASS_NAME, "value"),
+                            )
+                            self.assertAlmostEqual(icon_y, value_y, delta=1, msg=label)
                         else:
                             self.assertIn(label.upper(), item.text.upper())
 
@@ -3172,6 +3188,53 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
                             self.assertIn(state.capitalize(), badge.text)
 
         self.for_each_browser("event_dock_labels", scenario)
+
+    def test_event_filters_fit_with_a_long_worker_name(self):
+        def scenario(driver, _browser):
+            driver.set_window_size(1025, 900)
+            driver.get(f"{self.base_url}/web")
+            wait = WebDriverWait(driver, 15)
+            wait.until(
+                lambda d: d.execute_script(
+                    "return window.eventHandler?.sseRegistered && !!window.Alpine?.store('trainer')?.defaults"
+                )
+            )
+            driver.execute_script(
+                """
+                Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = false;
+                eventHandler.updateWorkerLogs({
+                    logs: [{
+                        job_id: 'job-1', worker_id: 'worker-1', worker_name: 'Worker with a long display name',
+                        lines: ['[INFO] Training started'],
+                    }],
+                });
+                """
+            )
+            worker = wait.until(EC.visibility_of_element_located((By.ID, "eventWorkerFilter")))
+            controls = driver.find_element(By.ID, "eventFilterControls")
+            copy = driver.find_element(By.ID, "copyEventLogsBtn")
+            checkbox = driver.find_element(By.ID, "eventIncludeLowerLevels")
+            label = controls.find_element(By.CSS_SELECTOR, "label[for=eventIncludeLowerLevels]")
+            self.assertEqual(copy.accessible_name, "Copy events to clipboard")
+            for width in (1025, 600, 769, 1280, 1600):
+                with self.subTest(width=width):
+                    driver.set_window_size(width, 900)
+                    wait.until(
+                        lambda d: d.execute_script("return !arguments[0].getAnimations({subtree: true}).length", controls)
+                    )
+                    self.assertTrue(copy.find_element(By.CLASS_NAME, "fa-copy").is_displayed())
+                    self.assertEqual(copy.text, "Copy" if width == 1600 else "")
+                    self.assertLessEqual(controls.get_property("scrollWidth"), controls.get_property("clientWidth"))
+                    self.assertLess(abs(worker.rect["y"] - checkbox.rect["y"]), checkbox.rect["height"])
+                    gap = label.rect["x"] - checkbox.rect["x"] - checkbox.rect["width"]
+                    self.assertGreater(gap, 0)
+                    self.assertLessEqual(gap, 10)
+            self.dismiss_onboarding(driver)
+            checked = checkbox.is_selected()
+            label.click()
+            self.assertNotEqual(checkbox.is_selected(), checked)
+
+        self.for_each_browser("event_filters", scenario)
 
     def test_sidebar_space_on_window_resize(self):
         def scenario(driver, _browser):

@@ -376,7 +376,13 @@
     display: none;
 }
 
+#eventWorkerFilterField,
 #eventWorkerFilter {
+    flex: 1;
+}
+
+#eventWorkerFilter {
+    width: 0;
     max-width: min(14rem, 40vw);
 }
 
@@ -398,34 +404,23 @@
     color: var(--text-primary);
 }
 
-.event-filter-checkbox .form-check-input {
-    cursor: pointer;
-    margin: 0;
-}
-
-.event-filter-checkbox .form-check-label {
-    cursor: pointer;
-    font-size: 0.78rem;
-    color: var(--text-muted);
-}
-
-.event-filter-checkbox.form-check {
-    padding-left: 0;
-}
-
 .event-filter-actions {
     margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: var(--spacing-sm);
     flex-shrink: 0;
 }
 
 .event-filter-checkbox {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
-    flex-shrink: 0;
+}
+
+.event-filter-checkbox .form-check-label {
+    cursor: pointer;
+    font-size: 0.78rem;
+    color: var(--text-muted);
 }
 
 .event-dock .event-list {
@@ -456,12 +451,17 @@
 }
 
 @container event-dock (max-width: 76rem) {
-    .event-dock-toolbar .dock-full-label {
+    .event-dock-toolbar .dock-full-label,
+    #copyEventLogsBtn .copy-button-label {
         display: none;
     }
 
     .event-dock-toolbar .dock-compact-label {
         display: inline-flex;
+        align-items: center;
+    }
+
+    .event-dock-sysstat .sysstat-item {
         align-items: center;
     }
 }
@@ -472,6 +472,15 @@
         flex-wrap: nowrap;
         gap: var(--spacing-xs);
         min-height: 44px;
+    }
+
+    .event-filter-controls {
+        padding-inline: var(--spacing-sm);
+        gap: var(--spacing-sm);
+    }
+
+    #copyEventLogsBtn {
+        padding-inline: var(--spacing-sm) !important;
     }
 
     .event-dock-title {
@@ -535,10 +544,6 @@
     #copyEventLogsBtn {
         font-size: 0.65rem !important;
         padding: 0.2rem 0.4rem !important;
-    }
-
-    #copyEventLogsBtn .copy-button-label {
-        display: none;
     }
 
     /* Compact event filter controls */
