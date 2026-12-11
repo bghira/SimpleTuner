@@ -14,7 +14,7 @@ from ...models.worker import WorkerType
 from ...services.cloud.auth import require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.credential_resolver import get_credential_resolver
-from ...services.cloud.storage.vast_preferences import PoolName, VastPreferences, VastPreferencesStore
+from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
     VAST_WORKER_IMAGE,
     VastClient,
@@ -25,9 +25,12 @@ from ...services.cloud.vast_client import (
     VastVolumeOffers,
     VastVolumes,
     search_vast_offers,
+    vast_api_token,
 )
+from ...services.cloud.worker_pools import Member, PoolName
 from ...services.worker_credentials import create_worker_credentials
 from ...services.worker_repository import get_worker_repository
+from .pools import get_pool_store
 
 check_vast_access = require_permission("api.access")
 manage_workers = require_permission("admin.workers")
@@ -51,9 +54,7 @@ def vast_api_errors():
 
 
 async def get_vast_client(user: User = Depends(check_vast_access)) -> VastClient:
-    token = os.environ.get("VAST_API_KEY", "").strip()
-    if not token:
-        token = await get_credential_resolver().get_credential("vast", "api_token", user_id=user.id)
+    token = await vast_api_token(user.id, get_credential_resolver())
     if not token:
         raise HTTPException(
             status_code=412, detail="Set VAST_API_KEY on the server or save your Vast.ai API key to use the Vast.ai API."
@@ -61,19 +62,15 @@ async def get_vast_client(user: User = Depends(check_vast_access)) -> VastClient
     return VastClient(token)
 
 
-async def get_vast_store() -> VastPreferencesStore:
-    return await VastPreferencesStore.get_instance()
-
-
 @router.get("/settings")
 async def vast_settings(
-    request: Request, user: User = Depends(check_vast_access), store: VastPreferencesStore = Depends(get_vast_store)
+    request: Request, user: User = Depends(check_vast_access), store: WorkerPoolStore = Depends(get_pool_store)
 ):
     remote = getattr(request.app.state, "remote_access", None)
     return {
         "server_key": bool(os.environ.get("VAST_API_KEY", "").strip()),
         "saved_key": await get_credential_resolver().has_user_credential(user.id, "vast", "api_token"),
-        "preferences": await store.get(user.id),
+        "preferences": (await store.settings(user.id)).vast(),
         "worker_image": VAST_WORKER_IMAGE,
         "orchestrator_url": remote.advertised_url if remote else None,
         "can_register": user.has_permission("admin.workers"),
@@ -96,8 +93,8 @@ class HostBan(BaseModel):
 
 
 @router.post("/dismiss-hero")
-async def dismiss_vast_hero(user: User = Depends(check_vast_access), store: VastPreferencesStore = Depends(get_vast_store)):
-    return await store.update(user.id, lambda prefs: setattr(prefs, "hero_dismissed", True))
+async def dismiss_vast_hero(user: User = Depends(check_vast_access), store: WorkerPoolStore = Depends(get_pool_store)):
+    return (await store.update(user.id, lambda prefs: setattr(prefs, "hero_dismissed", True))).vast()
 
 
 @router.put("/hosts/{host_id}/pool")
@@ -105,16 +102,14 @@ async def add_pool_host(
     host_id: PositiveInt,
     change: PoolChange,
     user: User = Depends(check_vast_access),
-    store: VastPreferencesStore = Depends(get_vast_store),
+    store: WorkerPoolStore = Depends(get_pool_store),
 ):
-    def add(prefs: VastPreferences):
+    def add(prefs: PoolSettings):
         if host_id in prefs.bans:
             raise HTTPException(409, "Unban this host before adding it to a pool.")
-        members = prefs.pools.setdefault(change.pool, [])
-        if host_id not in members:
-            members.append(host_id)
+        prefs.add(change.pool, Member(provider="vast", target=str(host_id)))
 
-    return await store.update(user.id, add)
+    return (await store.update(user.id, add)).vast()
 
 
 @router.delete("/hosts/{host_id}/pool")
@@ -122,9 +117,11 @@ async def remove_pool_host(
     host_id: PositiveInt,
     pool: PoolName,
     user: User = Depends(check_vast_access),
-    store: VastPreferencesStore = Depends(get_vast_store),
+    store: WorkerPoolStore = Depends(get_pool_store),
 ):
-    return await store.update(user.id, lambda prefs: prefs.remove_host(pool, host_id))
+    return (
+        await store.update(user.id, lambda prefs: prefs.remove(pool, Member(provider="vast", target=str(host_id))))
+    ).vast()
 
 
 @router.put("/hosts/{host_id}/ban")
@@ -132,21 +129,21 @@ async def ban_host(
     host_id: PositiveInt,
     ban: HostBan,
     user: User = Depends(check_vast_access),
-    store: VastPreferencesStore = Depends(get_vast_store),
+    store: WorkerPoolStore = Depends(get_pool_store),
 ):
-    def ban_and_remove(prefs: VastPreferences):
+    def ban_and_remove(prefs: PoolSettings):
         prefs.bans[host_id] = ban.note
         for pool in list(prefs.pools):
-            prefs.remove_host(pool, host_id)
+            prefs.remove(pool, Member(provider="vast", target=str(host_id)))
 
-    return await store.update(user.id, ban_and_remove)
+    return (await store.update(user.id, ban_and_remove)).vast()
 
 
 @router.delete("/hosts/{host_id}/ban")
 async def unban_host(
-    host_id: PositiveInt, user: User = Depends(check_vast_access), store: VastPreferencesStore = Depends(get_vast_store)
+    host_id: PositiveInt, user: User = Depends(check_vast_access), store: WorkerPoolStore = Depends(get_pool_store)
 ):
-    return await store.update(user.id, lambda prefs: prefs.bans.pop(host_id, None))
+    return (await store.update(user.id, lambda prefs: prefs.bans.pop(host_id, None))).vast()
 
 
 async def volume_machine(user: User, volume_id: int) -> int:
@@ -166,9 +163,9 @@ async def list_vast_offers(
     volume_id: int | None = Query(None, gt=0),
     pool: PoolName | None = None,
     user: User = Depends(check_vast_access),
-    store: VastPreferencesStore = Depends(get_vast_store),
+    store: WorkerPoolStore = Depends(get_pool_store),
 ) -> VastOffers:
-    prefs = await store.get(user.id)
+    prefs = await store.settings(user.id)
     with vast_api_errors():
         machine_id = await volume_machine(user, volume_id) if volume_id else None
         return await search_vast_offers(
@@ -176,7 +173,7 @@ async def list_vast_offers(
             min_vram_gb=min_vram_gb,
             min_hours=min_hours,
             machine_id=machine_id,
-            host_ids=prefs.pools.get(pool, []) if pool else None,
+            host_ids=prefs.vast()["pools"].get(pool, []) if pool else None,
             banned_hosts=set(prefs.bans),
         )
 
@@ -202,11 +199,11 @@ async def register_vast_worker(
     request: Request,
     response: Response,
     user: User = Depends(manage_workers),
-    store: VastPreferencesStore = Depends(get_vast_store),
+    store: WorkerPoolStore = Depends(get_pool_store),
 ):
     response.headers["Cache-Control"] = "no-store"
-    prefs = await store.get(user.id)
-    if body.host_id in prefs.bans or (body.pool and body.host_id not in prefs.pools.get(body.pool, [])):
+    prefs = await store.settings(user.id)
+    if body.host_id in prefs.bans or (body.pool and body.host_id not in prefs.vast()["pools"].get(body.pool, [])):
         raise HTTPException(409, "This host no longer matches your host preferences.")
     remote = getattr(request.app.state, "remote_access", None)
     url = remote.advertised_url if remote else None

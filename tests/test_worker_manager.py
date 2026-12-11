@@ -249,6 +249,15 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             {"status": WorkerStatus.OFFLINE},
         )
 
+    async def test_pool_worker_uses_its_own_startup_deadline(self):
+        now = datetime.now(timezone.utc)
+        worker = self._create_worker(
+            worker_type=WorkerType.EPHEMERAL, status=WorkerStatus.CONNECTING, created_at=now - timedelta(minutes=8)
+        )
+        worker.labels["worker_pool"] = "shared"
+        await self.worker_manager._check_worker(worker, now)
+        self.mock_worker_repository.delete_worker.assert_not_called()
+
     async def test_check_worker_connecting_not_timed_out(self) -> None:
         """Test worker in CONNECTING state that has not timed out."""
         now = datetime.now(timezone.utc)

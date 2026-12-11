@@ -1,5 +1,8 @@
 """Vast.ai GPU and local-volume operations."""
 
+import json
+import os
+
 import httpx
 from pydantic import BaseModel, Field, PositiveInt, computed_field
 
@@ -131,6 +134,10 @@ class VastInstanceCreated(BaseModel):
     new_contract: PositiveInt | None = None
 
 
+async def vast_api_token(user_id, resolver):
+    return os.environ.get("VAST_API_KEY", "").strip() or await resolver.get_credential("vast", "api_token", user_id=user_id)
+
+
 class VastClient:
     def __init__(self, token: str):
         self._token = token
@@ -145,6 +152,23 @@ class VastClient:
 
     async def test_access(self):
         await self._request("GET", "users/current/")
+
+    async def account_id(self) -> int:
+        return int(json.loads(await self._request("GET", "users/current/"))["id"])
+
+    async def release_worker(self, instance_id: int, worker_id: str, account: int) -> bool:
+        if await self.account_id() != account:
+            raise ValueError("Vast account changed")
+        result = json.loads(await self._request("GET", "instances/"))
+        if result.get("success") is False or not isinstance(result["instances"], list):
+            raise ValueError("Unable to verify Vast inventory")
+        instance = next((item for item in result["instances"] if int(item["id"]) == instance_id), None)
+        if instance is None:
+            return True
+        if instance.get("label") != worker_id:
+            raise ValueError("Instance no longer matches this worker")
+        await self._request("DELETE", f"instances/{instance_id}/")
+        return False
 
     async def deploy(
         self, *, offer_id: int, worker_id: str, token: str, url: str, storage_only: bool, volume_id: int | None

@@ -16,6 +16,16 @@ The cloud training system provides:
 - **Cost tracking** - Monitor spending and job costs per provider with spending limits
 - **Config snapshots** - Optionally version-control your training configs with git
 
+## Deploy one worker from a pool
+
+Open **Cloud → Worker Pools → Pool members** from either provider. Name a pool, add trusted Vast.ai host IDs and, if available, select a Replicate hardware profile and a worker-compatible Advanced Trainer version. Pools are private to your account. Connect Remote Access and configure each provider's credentials before deploying.
+
+1. In **Deploy worker**, choose the pool, GPU count, minimum VRAM per GPU and minimum rental window. Enter expected traffic to include Vast.ai network costs. Replicate uses the configured hardware rate and is eligible for windows up to six hours.
+2. Select **Compare offers** and set a maximum estimated hourly price and connection timeout. **Start paid worker** authorizes the listed eligible offers. The orchestrator checks availability and pricing again before each attempt. Actual transfer costs can vary.
+3. Follow startup in **Deployments**. A rejected offer lets SimpleTuner try the next cheapest approved offer. If the worker fails to connect, SimpleTuner verifies that the rental has ended and skips that member for this deployment. An uncertain launch pauses replacement. Check the provider before trying again.
+
+**Cancel startup** stops further attempts and releases a pending rental. Closing the dialog keeps startup running. Once connected, use **GPU Workers** and **Submit Job**. End the rental at the provider. Pool replacement covers startup only. For a host-local volume or storage-only rental, choose a specific Vast.ai offer.
+
 ## Browse Vast.ai GPUs
 
 Open **Cloud → Vast.ai → Find GPUs** and choose a GPU count, minimum VRAM per GPU, and minimum rental window. The search lists verified on-demand hosts that match the official CUDA 13.2 worker image. The hourly estimate covers the whole instance with 60 GB of disk, and the rental window shows how long the host is currently available.

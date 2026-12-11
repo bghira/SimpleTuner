@@ -9482,6 +9482,81 @@ class _CloudProviderPageMixin(_TrainerPageMixin):
         (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
 
 
+class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_mixed_pool_approval_and_cancel_from_either_provider(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def click(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            click("[data-provider-tab='vast']")
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const base = '/api/cloud/worker-pools';
+                const pools = {};
+                window.fetch = async (url, options={}) => {
+                    if (!url.startsWith?.(base)) return original(url, options);
+                    const path = url.slice(base.length);
+                    if (!path) return Response.json({pools, profiles:[{id:'h100', label:'H100'}]});
+                    if (path === '/members') {
+                        const {pool, member} = JSON.parse(options.body);
+                        (pools[pool] ||= []).push(member);
+                        return Response.json(pools);
+                    }
+                    if (path.startsWith('/replicate/versions?')) return Response.json(['pinned-version']);
+                    if (path === '/quotes') return Response.json({unavailable:[], offers:pools.fast.map((member,i) =>
+                        ({member,offer_id:String(i), hardware:'H100',usd_per_hour:i+1}))});
+                    if (path === '/deployments' && options.method === 'POST') {
+                        window.approval = JSON.parse(options.body);
+                        return Response.json({});
+                    }
+                    if (path === '/deployments/abc/cancel') {
+                        window.cancelled = true;
+                        return Response.json({});
+                    }
+                    if (path === '/deployments') return Response.json([{request_id:'abc',pool:'fast',
+                        phase:window.cancelled ? 'cancelled' : 'connecting',attempts:1,cancel:!!window.cancelled}]);
+                    throw new Error('Unexpected pool path');
+                };
+                """
+            )
+            click("#cloud-open-pools")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[aria-label='New pool name']"))).send_keys("fast")
+            driver.find_element(By.ID, "pool-host").send_keys("31")
+            click("#pool-add")
+            dialog = (By.ID, "cloud-worker-pools")
+            wait.until(EC.text_to_be_present_in_element(dialog, "Host #31"))
+            Select(driver.find_element(By.ID, "pool-provider")).select_by_value("replicate")
+            click("#pool-add")
+            wait.until(EC.text_to_be_present_in_element(dialog, "Replicate · h100"))
+            click("[aria-label='Close worker pools']")
+            click("[data-provider-tab='replicate']")
+            click("#cloud-open-pools")
+            click("#pool-compare")
+            wait.until(EC.text_to_be_present_in_element(dialog, "Over limit"))
+            self.assertIsNone(driver.execute_script("return window.approval"))
+            limit = driver.find_element(By.ID, "pool-limit")
+            limit.send_keys(Keys.HOME, Keys.DELETE, "2")
+            wait.until_not(EC.text_to_be_present_in_element(dialog, "Over limit"))
+            click("#pool-start")
+            wait.until(EC.text_to_be_present_in_element(dialog, "connecting"))
+            body = driver.execute_script("return window.approval")
+            self.assertEqual(body["max_usd_per_hour"], 2)
+            self.assertEqual([q["member"]["provider"] for q in body["offers"]], ["vast", "replicate"])
+            click("#cloud-worker-pools > section .btn-outline-danger")
+            wait.until(EC.text_to_be_present_in_element(dialog, "cancelled"))
+
+        self.for_each_browser("mixed_pool", scenario)
+
+
 class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
@@ -9507,7 +9582,7 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
             ):
                 page.click_element(By.CSS_SELECTOR, f"[data-provider-tab='{provider}']")
                 controls = [el for el in toolbar.find_elements(By.CSS_SELECTOR, "button, a") if el.is_displayed()]
-                labels = ["Submit Job", "Validate Configuration", "Job Queue", "Configuration", "Billing"]
+                labels = ["Submit Job", "Worker Pools", "Validate Configuration", "Job Queue", "Configuration", "Billing"]
                 self.assertEqual([el.text for el in controls], labels)
                 self.assertEqual(billing.get_attribute("href"), billing_url)
                 self.assertEqual(billing.get_attribute("target"), "_blank")

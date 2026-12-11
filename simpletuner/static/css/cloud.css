@@ -877,7 +877,7 @@
     color: #a5b4fc;
 }
 
-.vast-worker-dialog {
+.vast-worker-dialog, #cloud-worker-pools {
     width: min(34rem, 95vw);
     background: var(--card-bg);
     color: var(--text-primary);
@@ -885,7 +885,13 @@
     border-radius: 0.5rem;
 }
 
-.vast-worker-dialog::backdrop {
+#cloud-worker-pools {
+    width: min(49rem, 95vw);
+    max-height: 90vh;
+    padding: 1.25rem;
+}
+
+.vast-worker-dialog::backdrop, #cloud-worker-pools::backdrop {
     background: rgba(0, 0, 0, 0.65);
 }
 

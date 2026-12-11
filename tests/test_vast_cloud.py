@@ -27,10 +27,10 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.app.dependency_overrides[vast.check_vast_access] = lambda: self.user
         self.app.dependency_overrides[vast.manage_workers] = lambda: self.user
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.store = vast.VastPreferencesStore(Path(directory) / "prefs.db")
+        self.store = vast.WorkerPoolStore(Path(directory) / "prefs.db")
         await self.store.ensure_initialized()
         self.addAsyncCleanup(self.store.close)
-        self.app.dependency_overrides[vast.get_vast_store] = lambda: self.store
+        self.app.dependency_overrides[vast.get_pool_store] = lambda: self.store
         self.base = "/api/cloud/providers/vast"
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
@@ -146,8 +146,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         expected = {"notin": [31]}
         with self.mock_vast(handler):
             self.assertEqual((await self.client.get(self.path)).status_code, 200)
-        self.assertFalse((await self.store.get(8)).hero_dismissed)
-        self.assertFalse((await self.store.get(8)).bans)
+        self.assertFalse((await self.store.settings(8)).hero_dismissed)
+        self.assertFalse((await self.store.settings(8)).bans)
         self.assertEqual((await self.client.delete(path + "/ban")).json()["bans"], {})
 
     async def test_key_status_and_access_never_expose_credentials(self):

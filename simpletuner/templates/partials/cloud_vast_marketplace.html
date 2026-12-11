@@ -102,6 +102,8 @@
                 No offers match these filters. Try fewer GPUs, less VRAM, or a shorter rental window.
             </p>
             <div class="d-flex flex-wrap gap-2 align-items-center mb-3" x-show.important="searched && !loading">
+                <button type="button" class="btn btn-sm btn-primary" x-show="settings?.can_register && searchFilters?.pool && !volumeId"
+                        @click="$dispatch('open-worker-pools', {pool: searchFilters.pool, filters: {num_gpus: searchFilters.num_gpus, min_vram_gb: searchFilters.min_vram_gb, min_hours: searchFilters.min_hours, download_tib: downloadTiB, upload_tib: uploadTiB}})">Deploy from pool</button>
                 <span class="small text-muted me-auto" x-show="offers.length">Select an offer for costs, host details and worker setup.</span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="$store.trainer.activateTab('workers')">GPU Workers</button>
             </div>

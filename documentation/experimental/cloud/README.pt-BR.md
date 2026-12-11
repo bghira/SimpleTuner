@@ -16,6 +16,16 @@ O sistema de treinamento na nuvem oferece:
 - **Rastreamento de custos** - monitore gastos e custos por provedor com limites de gasto
 - **Snapshots de config** - opcionalmente versiona configs de treino com git
 
+## Implantar um worker a partir de um grupo
+
+Abra **Cloud → Worker Pools → Pool members** em qualquer provedor. Dê um nome ao grupo e adicione IDs de hosts confiáveis do Vast.ai. Se disponível, escolha também um perfil de hardware da Replicate e uma versão do Advanced Trainer compatível com workers. Os grupos são privados da sua conta. Conecte o Remote Access e configure as credenciais de cada provedor.
+
+1. Em **Deploy worker**, escolha o grupo, a quantidade de GPUs, a VRAM mínima por GPU e a duração mínima. Informe o tráfego previsto para incluir os custos de rede do Vast.ai. A Replicate usa a tarifa de hardware configurada e aceita até seis horas.
+2. Selecione **Compare offers** e defina o preço máximo estimado por hora e o tempo limite de conexão. **Start paid worker** autoriza as ofertas elegíveis exibidas. O orquestrador verifica preços e disponibilidade antes de cada tentativa. Os custos de transferência podem variar.
+3. Acompanhe a inicialização em **Deployments**. Se uma oferta for recusada, o SimpleTuner tenta a próxima oferta aprovada mais barata. Se o worker não se conectar, o SimpleTuner confirma o fim do aluguel e ignora esse membro durante a implantação. Se o resultado for incerto, a substituição é suspensa. Consulte o provedor antes de tentar novamente.
+
+**Cancel startup** interrompe as tentativas e libera o aluguel pendente. Fechar a janela mantém a inicialização em andamento. Após a conexão, use **GPU Workers** e **Submit Job**. Encerre o aluguel no provedor. A substituição cobre apenas a inicialização. Para volumes locais ou aluguel apenas de armazenamento, escolha uma oferta específica do Vast.ai.
+
 ## Buscar GPUs no Vast.ai
 
 Abra **Cloud → Vast.ai → Find GPUs** e escolha o número de GPUs, a VRAM mínima por GPU e o tempo mínimo de locação. A busca mostra hosts sob demanda verificados que são compatíveis com a imagem oficial do worker com CUDA 13.2. O valor estimado por hora vale para a instância inteira com 60 GB de disco. A janela de locação mostra por quanto tempo o host está disponível no momento.

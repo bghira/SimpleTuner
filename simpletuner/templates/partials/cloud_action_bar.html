@@ -31,6 +31,10 @@
     </div>
 
     <nav class="cloud-action-links" aria-label="Training utilities">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="cloud-open-pools" aria-controls="cloud-worker-pools"
+                aria-haspopup="dialog" @click="$dispatch('open-worker-pools')">
+            <i class="fas fa-server me-1" aria-hidden="true"></i>Worker Pools
+        </button>
         <button type="button" class="btn btn-sm btn-outline-secondary" id="cloud-validate-btn"
                 hx-post="/api/training/validate" hx-include="#trainer-form" hx-target="#validation-results"
                 hx-swap="innerHTML" hx-disabled-elt="this">

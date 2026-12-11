@@ -1,0 +1,178 @@
+"""Translate provider inventory and allocation handles into worker pool offers."""
+
+import json
+from decimal import Decimal
+
+import httpx
+
+from ...models.worker import WorkerType
+from .container import get_job_store
+from .credential_resolver import get_credential_resolver
+from .replicate_client import REPLICATE_API_BASE, ReplicateCogClient, get_hardware_info_async
+from .replicate_profiles import REPLICATE_HARDWARE_PROFILES
+from .vast_client import VastClient, VastOfferConflict, search_vast_offers, vast_api_token
+from .worker_pools import Member, Offer, Rejected, Rental, Requirements
+
+
+class VastPoolProvider:
+    worker_type = WorkerType.PERSISTENT
+
+    def __init__(self, user_id):
+        self.user_id = user_id
+
+    async def client(self):
+        token = await vast_api_token(self.user_id, get_credential_resolver())
+        if not token:
+            raise ValueError("Missing Vast credential")
+        return VastClient(token)
+
+    async def quotes(self, targets: list[str], requirements: Requirements):
+        await self.client()
+        inventory = await search_vast_offers(
+            num_gpus=requirements.num_gpus,
+            min_vram_gb=requirements.min_vram_gb,
+            min_hours=requirements.min_hours,
+            host_ids=list(map(int, targets)),
+        )
+        quotes = []
+        for item in inventory.offers:
+            if (
+                item.num_gpus != requirements.num_gpus
+                or item.vram_mib < requirements.min_vram_gb * 1000 - 128
+                or item.duration_seconds < requirements.min_hours * 3600
+            ):
+                continue
+            total = Decimal(str(item.usd_per_hour))
+            for traffic, rate in (
+                (requirements.download_tib, item.download_usd_per_tib),
+                (requirements.upload_tib, item.upload_usd_per_tib),
+            ):
+                if traffic and (rate is None or rate < 0):
+                    break
+                if traffic:
+                    total += Decimal(str(traffic)) * Decimal(str(rate))
+            else:
+                quotes.append(
+                    Offer(
+                        member=Member(provider="vast", target=str(item.host_id)),
+                        offer_id=str(item.id),
+                        hardware=f"{item.num_gpus} × {item.gpu_name}",
+                        usd_per_hour=float(total),
+                        labels={
+                            "vast_host": str(item.host_id),
+                            "vast_machine": str(item.machine_id),
+                            "vast_offer": str(item.id),
+                        },
+                    )
+                )
+        return quotes
+
+    async def launch(self, offer, worker_id, token, url):
+        client = await self.client()
+        account = await client.account_id()
+        try:
+            instance = await client.deploy(
+                offer_id=int(offer.offer_id), worker_id=worker_id, token=token, url=url, storage_only=False, volume_id=None
+            )
+        except VastOfferConflict as exc:
+            raise Rejected from exc
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (404, 409):
+                result = json.loads(exc.response.content)
+                if result.get("success") is False and not result.get("new_contract"):
+                    raise Rejected from exc
+            raise
+        return Rental(id=str(instance), account=account)
+
+    async def release(self, resource, worker_id):
+        return await (await self.client()).release_worker(int(resource.id), worker_id, resource.account)
+
+
+class ReplicatePoolProvider:
+    worker_type = WorkerType.EPHEMERAL
+
+    def __init__(self, user_id):
+        self.user_id = user_id
+
+    async def token(self):
+        token = await get_credential_resolver().get_replicate_token(self.user_id)
+        if not token:
+            raise ValueError("Missing Replicate credential")
+        return token
+
+    async def versions(self, profile):
+        model = REPLICATE_HARDWARE_PROFILES[profile].model
+        client = ReplicateCogClient(hardware_profile=profile)
+        try:
+            versions = await client.model_versions(model, await self.token())
+        finally:
+            await client.close()
+        result = []
+        for v in versions:
+            schema = v["openapi_schema"]["components"]["schemas"]["Input"]
+            if {"worker_token", "worker_orchestrator_url", "worker_name"} <= schema["properties"].keys():
+                result.append(v["id"])
+        return result
+
+    async def quotes(self, targets: list[str], requirements: Requirements):
+        if requirements.min_hours > 6:
+            return []
+        rates = await get_hardware_info_async(get_job_store())
+        quotes = []
+        available = {}
+        for target in targets:
+            profile, version = target.split(":")
+            gpu, _, count = profile.partition("-x")
+            count = int(count or 1)
+            if count != requirements.num_gpus or requirements.min_vram_gb > {"l40s": 48, "h100": 80}[gpu]:
+                continue
+            if profile not in available:
+                available[profile] = await self.versions(profile)
+            if version not in available[profile]:
+                continue
+            quotes.append(
+                Offer(
+                    member=Member(provider="replicate", target=target),
+                    offer_id=version,
+                    hardware=REPLICATE_HARDWARE_PROFILES[profile].label,
+                    usd_per_hour=rates[f"gpu-{gpu}"]["cost_per_second"] * count * 3600,
+                    labels={"replicate_profile": profile, "replicate_version": version},
+                )
+            )
+        return quotes
+
+    async def launch(self, offer, worker_id, token, url):
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(
+                f"{REPLICATE_API_BASE}/predictions",
+                headers={"Authorization": f"Bearer {await self.token()}"},
+                json={
+                    "version": offer.offer_id,
+                    "input": {
+                        "worker_name": worker_id,
+                        "worker_token": token,
+                        "worker_orchestrator_url": url,
+                    },
+                },
+            )
+            if response.status_code in (404, 409, 422) and not response.json().get("id"):
+                raise Rejected
+            response.raise_for_status()
+            return Rental(id=response.json()["id"])
+
+    async def release(self, resource, worker_id):
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {await self.token()}"}) as client:
+            url = f"{REPLICATE_API_BASE}/predictions/{resource.id}"
+            prediction = (await client.get(url)).raise_for_status().json()
+            if prediction["id"] != resource.id:
+                raise ValueError("Prediction mismatch")
+            if prediction["status"] in ("succeeded", "failed", "canceled"):
+                return True
+            if prediction["input"]["worker_name"] != worker_id:
+                raise ValueError("Prediction no longer matches this worker")
+            (await client.post(url + "/cancel")).raise_for_status()
+            return False
+
+
+def pool_providers(user_id: int):
+    return {"vast": VastPoolProvider(user_id), "replicate": ReplicatePoolProvider(user_id)}

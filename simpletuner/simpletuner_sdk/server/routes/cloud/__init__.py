@@ -37,6 +37,7 @@ from .jobs import router as jobs_router
 from .metrics import router as cloud_metrics_router
 from .metrics_config import router as metrics_config_router
 from .notifications import router as notifications_router
+from .pools import router as pools_router
 from .providers import router as providers_router
 from .settings import router as settings_router
 from .storage import router as storage_router
@@ -56,6 +57,7 @@ router.include_router(settings_router)
 router.include_router(htmx_router)
 router.include_router(storage_router)
 router.include_router(vast_router)
+router.include_router(pools_router)
 
 # Note: The following routers have been moved to top-level routes package:
 # - auth_router -> routes/auth.py (/api/auth)
