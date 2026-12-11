@@ -30,6 +30,36 @@ API では `GET /api/cloud/jobs/clearable-ids` で対象 ID を取得し、選�
 
 WebUI のジョブキューで **Self-hosted** を選ぶと、**Execution** で Local、GPU worker、Kubeflow に絞り込めます。選択したジョブの詳細には実行先が表示されます。
 
+## トレーニング中の設定変更
+
+サーバーが管理する実行中のジョブの ID を指定します。`list` に表示される設定のみ変更できます。トレーナーはすべての値を検証し、同期ステップで一括適用します。チェックポイントと検証の間隔には通算ステップ数またはエポック数を使います。保存済みの環境は変更されず、適用した変更はチェックポイントに保存されます。
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+Optimi AdamW でノルムまたは値によるクリッピングが有効な場合、`max_grad_norm` に正のしきい値を指定できます。学習率が一定の場合、`learning_rate` は最初のパラメータグループの学習率を設定し、グループ間の比率を維持します。ウォームアップや減衰を伴うスケジュールでは変更できません。
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+検証には `--dry-run`、待機せずに送信するには `--no-wait`、待機秒数の指定には `--timeout 60` を使います。結果が不明な場合は `history --request-id ID` で確認します。スクリプトでは `--format json` を指定できます。
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## キューの状態
 
 Cloud タブのアクションバーで **キューアイコン** をクリックするとキューパネルが開きます。表示される内容:

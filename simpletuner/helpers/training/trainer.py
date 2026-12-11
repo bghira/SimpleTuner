@@ -27,7 +27,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from enum import Enum
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 from unittest import mock as unittest_mock
@@ -113,6 +113,7 @@ from simpletuner.helpers.training.quantisation import (
     mark_transformerengine_ddp_ignore_params,
 )
 from simpletuner.helpers.training.reporting import normalize_report_to, report_to_contains, report_to_tokens
+from simpletuner.helpers.training.runtime_config import RuntimeConfigController
 from simpletuner.helpers.training.script_runner import run_hook_script
 from simpletuner.helpers.training.sdnq_compile import configure_sdnq_compile_mode
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -291,6 +292,10 @@ class Trainer:
     dynamo_cache_manager = None
     _cleanup_invoked = False
     _trackers_initialized = False
+
+    @cached_property
+    def runtime_config(self):
+        return RuntimeConfigController(self)
 
     def __init__(
         self,
@@ -5096,12 +5101,12 @@ class Trainer:
         delete_invalid_checkpoints = bool(delete_invalid_value)
         resume_latest = resume_value == "latest"
         deleted_checkpoint_names: set[str] = set()
-        optimizer_param_groups = []
-        if getattr(self, "optimizer", None) is not None:
-            raw_param_groups = getattr(self.optimizer, "param_groups", None)
-            if isinstance(raw_param_groups, list):
-                optimizer_param_groups = raw_param_groups
-        configured_param_group_lrs = [group.get("initial_lr", group.get("lr")) for group in optimizer_param_groups]
+
+        def optimizer_groups():
+            groups = getattr(getattr(self, "optimizer", None), "param_groups", None)
+            return groups if isinstance(groups, list) else []
+
+        configured_param_group_lrs = [group.get("initial_lr", group.get("lr")) for group in optimizer_groups()]
 
         while True:
             checkpoint_dir = None
@@ -5218,9 +5223,10 @@ class Trainer:
         self.state["global_resume_step"] = self.state["global_step"] = StateTracker.get_global_step()
         StateTracker.set_global_resume_step(self.state["global_resume_step"])
         try:
+            # Loading optimizer state replaces the parameter groups.
             self._restore_constant_scheduler_lr(
                 lr_scheduler,
-                optimizer_param_groups,
+                optimizer_groups(),
                 configured_param_group_lrs,
                 self.state["global_resume_step"],
             )
@@ -5234,6 +5240,7 @@ class Trainer:
             logger.error(
                 f"Could not update lr_scheduler {self.config.lr_scheduler} learning rate to {self.config.learning_rate} upon resume: {e}"
             )
+        self.runtime_config.restore(checkpoint_dir)
         if hasattr(self.model, "load_flow_custom_timestep_state"):
             self.model.load_flow_custom_timestep_state(
                 checkpoint_dir,
@@ -6126,6 +6133,9 @@ class Trainer:
         if self._cleanup_invoked:
             return
         self._cleanup_invoked = True
+        if self.runtime_config.channel is not None:
+            self.runtime_config.channel.close()
+            self.runtime_config.channel = None
 
         if getattr(self, "webhook_handler", None) is not None:
             self.webhook_handler.close_worker_telemetry()
@@ -6709,6 +6719,8 @@ class Trainer:
             )
         self.mark_optimizer_train()
         with agree_process_failure("Saving dataset checkpoint state", self.accelerator.process_index):
+            if self.accelerator.is_main_process:
+                self.runtime_config.save(save_path_tmp)
             for dataset in self._registered_training_datasets().values():
                 dataset.save_checkpoint(os.path.join(save_path_tmp, self.model_hooks.training_state_path))
 
@@ -6998,6 +7010,9 @@ class Trainer:
         self.timesteps_buffer.extend((self.state["global_step"], timestep) for timestep in timesteps.tolist())
 
     def train(self):
+        from simpletuner.helpers.training.runtime_config.journal import connect_controller
+
+        connect_controller(self.runtime_config)
         self.init_trackers()
         self._train_initial_msg()
         self.mark_optimizer_train()
@@ -7628,6 +7643,7 @@ class Trainer:
                         )
                         self._emit_event(event)
 
+                    self.runtime_config.apply_pending(self.state["global_step"])
                     checkpoint_step_interval = self._checkpoint_step_interval()
                     upload_to_hub = (
                         self.hub_manager is not None

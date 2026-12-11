@@ -30,6 +30,36 @@ The monitor uses the same server settings as other CLI commands, including `SIMP
 
 In the WebUI Job Queue, choose **Self-hosted** and use **Execution** to filter by Local, GPU worker, or Kubeflow. The selected job shows its execution target.
 
+## Change settings during training
+
+Use the job ID of a running server-managed trainer. Only settings returned by `list` can change. The trainer checks all values and applies them together at a synchronized step. Checkpoint and validation intervals use absolute step or epoch numbers. The saved environment stays unchanged. Checkpoints retain applied changes.
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+With Optimi AdamW and active norm or value clipping, set `max_grad_norm` to a positive threshold. With a constant schedule, `learning_rate` sets the first parameter group’s rate and preserves the ratios between groups. Warmup and decay schedules do not support this change.
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+Use `--dry-run` to validate, `--no-wait` to queue or `--timeout 60` to limit the wait in seconds. If the outcome is unknown, check `history --request-id ID`. Use `--format json` for scripts.
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## Queue Status
 
 Access the queue panel by clicking the **queue icon** in the Cloud tab action bar. The panel shows:

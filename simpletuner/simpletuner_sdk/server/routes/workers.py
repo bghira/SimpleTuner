@@ -50,6 +50,7 @@ from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
 from ..services.checkpoints_service import GALLERY_CHUNK_SIZE, GALLERY_PAGE_SIZE
 from ..services.cloud.auth import User, get_optional_user, require_permission
+from ..services.runtime_config_service import RuntimeReport, worker_report
 from ..services.worker_artifact_store import (
     ArchiveConflict,
     append_archive_chunk,
@@ -95,6 +96,8 @@ class WorkerStream(asyncio.Queue):
 
 
 worker_streams: Dict[str, WorkerStream] = {}
+
+runtime_config_workers: set[str] = set()
 manual_control_workers: set[str] = set()
 dataset_config_workers: set[str] = set()
 checkpoint_browsing_workers: set[str] = set()
@@ -672,6 +675,7 @@ async def worker_stream(
     x_worker_token: str = Header(..., alias="X-Worker-Token"),
     latency_test: bool = False,
     manual_controls: bool = False,
+    runtime_config: bool = False,
     dataset_config: bool = False,
     checkpoint_browsing: bool = False,
     worker_uptime_seconds: Annotated[FiniteFloat | None, Query(ge=0)] = None,
@@ -722,6 +726,11 @@ async def worker_stream(
         latency_test_workers.add(worker_id)
     else:
         latency_test_workers.discard(worker_id)
+
+    if runtime_config and worker.worker_type != WorkerType.PEER:
+        runtime_config_workers.add(worker_id)
+    else:
+        runtime_config_workers.discard(worker_id)
 
     if manual_controls and worker.worker_type != WorkerType.PEER:
         manual_control_workers.add(worker_id)
@@ -787,6 +796,7 @@ async def worker_stream(
                 latency_test_workers.discard(worker_id)
                 del worker_streams[worker_id]
                 manual_control_workers.discard(worker_id)
+                runtime_config_workers.discard(worker_id)
                 dataset_config_workers.discard(worker_id)
                 checkpoint_browsing_workers.discard(worker_id)
             disconnect_dataset_preflight(worker_id, queue)
@@ -861,6 +871,13 @@ async def _record_worker_stats(
             "user_id": job.user_id,
         },
     )
+
+
+@router.post("/job/{job_id}/runtime-config")
+async def worker_runtime_report(
+    job_id: str, report: RuntimeReport, x_worker_token: str = Header(..., alias="X-Worker-Token")
+):
+    return await worker_report(job_id, await validate_worker_token(x_worker_token), report)
 
 
 @router.post("/heartbeat")
@@ -2050,6 +2067,7 @@ async def rotate_worker_token(
     stream = worker_streams.pop(worker_id, None)
     if stream is not None:
         latency_test_workers.discard(worker_id)
+        runtime_config_workers.discard(worker_id)
         manual_control_workers.discard(worker_id)
         dataset_config_workers.discard(worker_id)
         checkpoint_browsing_workers.discard(worker_id)

@@ -3883,6 +3883,8 @@ class TestTrainer(unittest.TestCase):
         trainer.distiller = None
         trainer.optimizer = Mock()
         trainer.optimizer.param_groups = [{"lr": 0.1}]
+        # Loading a checkpoint replaces the group objects, as in torch.optim.Optimizer.
+        trainer.accelerator.load_state.side_effect = lambda _: setattr(trainer.optimizer, "param_groups", [{"lr": 0.05}])
         trainer._emit_event = Mock()
         trainer.job_id = "test-job"
         trainer.model_hooks = SimpleNamespace(training_state_path="training_state-rank1.json")
@@ -3910,6 +3912,7 @@ class TestTrainer(unittest.TestCase):
             ):
                 sampler.reset_mock()
                 trainer.init_resume_checkpoint(lr_scheduler=lr_scheduler)
+                self.assertEqual(trainer.optimizer.param_groups[0]["lr"], 0.1)
                 self.assertEqual(trainer.state["resume_epoch_boundary"], expected_boundary)
                 mode = {"next_epoch": expected_boundary} if expected_boundary is not None else {}
                 sampler.load_states.assert_called_once_with(

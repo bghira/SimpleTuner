@@ -30,6 +30,36 @@ API 客户端可用 `GET /api/cloud/jobs/clearable-ids` 列出匹配的 ID，再
 
 在 WebUI 的作业队列中选择 **Self-hosted**，再使用 **Execution** 按 Local、GPU worker 或 Kubeflow 筛选。所选作业的详情中会显示执行位置。
 
+## 在训练期间更改设置
+
+使用服务器管理的运行中任务的 ID。只能修改 `list` 列出的设置。训练器会检查所有值，并在同步步骤一起应用。检查点和验证间隔按绝对步数或轮次计算。保存的环境保持不变，检查点会保留已应用的更改。
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+使用 Optimi AdamW 并启用按范数或按值裁剪时，可将 `max_grad_norm` 设为正数。在恒定学习率调度下，`learning_rate` 设置第一组参数的学习率，并保持各组学习率的比例。带有预热或衰减的调度不支持此更改。
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+使用 `--dry-run` 验证、`--no-wait` 排队或 `--timeout 60` 限制等待秒数。如果结果未知，请查看 `history --request-id ID`。脚本可使用 `--format json`。
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## 队列状态
 
 在 Cloud 标签页操作栏点击 **队列图标** 可打开队列面板，包含：

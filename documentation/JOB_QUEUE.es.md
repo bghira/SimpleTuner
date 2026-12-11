@@ -30,6 +30,36 @@ El monitor usa la misma configuración del servidor que los demás comandos de l
 
 En la cola de trabajos de la WebUI, selecciona **Self-hosted** y usa **Execution** para filtrar por Local, GPU worker o Kubeflow. El trabajo seleccionado muestra dónde se ejecuta.
 
+## Cambiar ajustes durante el entrenamiento
+
+Usa el ID de un trabajo en curso gestionado por el servidor. Solo se pueden cambiar los ajustes de `list`. El entrenador valida todos los valores y los aplica juntos en un paso sincronizado. Los intervalos usan números absolutos de paso o época. El entorno guardado se mantiene intacto. Los puntos de control conservan los cambios.
+
+```bash
+simpletuner jobs config list JOB_ID
+simpletuner jobs config get JOB_ID validation_step_interval
+simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_interval=250
+simpletuner jobs config history JOB_ID
+```
+
+Con Optimi AdamW y el recorte por norma o valor activo, usa un umbral positivo para `max_grad_norm`. Con una tasa constante, `learning_rate` establece la tasa del primer grupo de parámetros y conserva las proporciones entre grupos. Los programas con calentamiento o decaimiento no admiten este cambio.
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
+Usa `--dry-run` para validar, `--no-wait` para encolar o `--timeout 60` para limitar la espera en segundos. Si se desconoce el resultado, consulta `history --request-id ID`. Usa `--format json` en scripts.
+
+```http
+GET /api/training/jobs/{job_id}/runtime-config
+PATCH /api/training/jobs/{job_id}/runtime-config
+GET /api/training/jobs/{job_id}/runtime-config/changes
+GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
+```
+
+```json
+{"execution_id":"<execution_id>","expected_revision":0,"changes":{"checkpoint_step_interval":500},"dry_run":true}
+```
+
 ## Estado de la cola
 
 Accede al panel de cola haciendo clic en el **icono de cola** en la barra de acciones de la pestaña Cloud. El panel muestra:
