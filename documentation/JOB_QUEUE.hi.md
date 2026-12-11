@@ -41,6 +41,12 @@ simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_
 simpletuner jobs config history JOB_ID
 ```
 
+Optimi AdamW में नॉर्म या मान के आधार पर क्लिपिंग चालू होने पर `max_grad_norm` के लिए धनात्मक सीमा तय करें। स्थिर लर्निंग रेट शेड्यूल में `learning_rate` पहले पैरामीटर समूह की दर तय करता है और समूहों के बीच दरों का अनुपात बनाए रखता है। वॉर्मअप या क्षय वाले शेड्यूल में यह बदलाव उपलब्ध नहीं है।
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
 जाँचने के लिए `--dry-run`, कतार में डालने के लिए `--no-wait` या प्रतीक्षा के सेकंड तय करने के लिए `--timeout 60` इस्तेमाल करें। परिणाम अज्ञात हो तो `history --request-id ID` देखें। स्क्रिप्ट के लिए `--format json` इस्तेमाल करें।
 
 ```http

@@ -5101,12 +5101,12 @@ class Trainer:
         delete_invalid_checkpoints = bool(delete_invalid_value)
         resume_latest = resume_value == "latest"
         deleted_checkpoint_names: set[str] = set()
-        optimizer_param_groups = []
-        if getattr(self, "optimizer", None) is not None:
-            raw_param_groups = getattr(self.optimizer, "param_groups", None)
-            if isinstance(raw_param_groups, list):
-                optimizer_param_groups = raw_param_groups
-        configured_param_group_lrs = [group.get("initial_lr", group.get("lr")) for group in optimizer_param_groups]
+
+        def optimizer_groups():
+            groups = getattr(getattr(self, "optimizer", None), "param_groups", None)
+            return groups if isinstance(groups, list) else []
+
+        configured_param_group_lrs = [group.get("initial_lr", group.get("lr")) for group in optimizer_groups()]
 
         while True:
             checkpoint_dir = None
@@ -5223,9 +5223,10 @@ class Trainer:
         self.state["global_resume_step"] = self.state["global_step"] = StateTracker.get_global_step()
         StateTracker.set_global_resume_step(self.state["global_resume_step"])
         try:
+            # Loading optimizer state replaces the parameter groups.
             self._restore_constant_scheduler_lr(
                 lr_scheduler,
-                optimizer_param_groups,
+                optimizer_groups(),
                 configured_param_group_lrs,
                 self.state["global_resume_step"],
             )

@@ -41,6 +41,12 @@ simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_
 simpletuner jobs config history JOB_ID
 ```
 
+使用 Optimi AdamW 并启用按范数或按值裁剪时，可将 `max_grad_norm` 设为正数。在恒定学习率调度下，`learning_rate` 设置第一组参数的学习率，并保持各组学习率的比例。带有预热或衰减的调度不支持此更改。
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
 使用 `--dry-run` 验证、`--no-wait` 排队或 `--timeout 60` 限制等待秒数。如果结果未知，请查看 `history --request-id ID`。脚本可使用 `--format json`。
 
 ```http

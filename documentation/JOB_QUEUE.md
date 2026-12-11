@@ -41,6 +41,12 @@ simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_
 simpletuner jobs config history JOB_ID
 ```
 
+With Optimi AdamW and active norm or value clipping, set `max_grad_norm` to a positive threshold. With a constant schedule, `learning_rate` sets the first parameter group’s rate and preserves the ratios between groups. Warmup and decay schedules do not support this change.
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
 Use `--dry-run` to validate, `--no-wait` to queue or `--timeout 60` to limit the wait in seconds. If the outcome is unknown, check `history --request-id ID`. Use `--format json` for scripts.
 
 ```http

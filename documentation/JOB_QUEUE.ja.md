@@ -41,6 +41,12 @@ simpletuner jobs config set JOB_ID checkpoint_step_interval=500 validation_step_
 simpletuner jobs config history JOB_ID
 ```
 
+Optimi AdamW でノルムまたは値によるクリッピングが有効な場合、`max_grad_norm` に正のしきい値を指定できます。学習率が一定の場合、`learning_rate` は最初のパラメータグループの学習率を設定し、グループ間の比率を維持します。ウォームアップや減衰を伴うスケジュールでは変更できません。
+
+```bash
+simpletuner jobs config set JOB_ID max_grad_norm=0.5 learning_rate=5e-5
+```
+
 検証には `--dry-run`、待機せずに送信するには `--no-wait`、待機秒数の指定には `--timeout 60` を使います。結果が不明な場合は `history --request-id ID` で確認します。スクリプトでは `--format json` を指定できます。
 
 ```http

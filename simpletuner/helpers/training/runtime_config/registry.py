@@ -1,15 +1,9 @@
 """Explicit runtime capabilities. Startup configuration alone never grants write access."""
 
 from dataclasses import dataclass
-from typing import Any
 
-
-@dataclass
-class Change:
-    name: str
-    previous: Any
-    value: Any
-    state: Any
+from .models import Change
+from .optimization import GradientLimit, LearningRate
 
 
 @dataclass(frozen=True)
@@ -67,6 +61,8 @@ HANDLERS = {
         Interval("checkpoint_epoch_interval"),
         Interval("validation_step_interval", "validation_steps"),
         Interval("validation_epoch_interval"),
+        GradientLimit(),
+        LearningRate(),
     )
 }
 ALIASES = {handler.alias: handler.name for handler in HANDLERS.values() if handler.alias}
