@@ -398,7 +398,7 @@ describe('cloudProviderMethods', () => {
 
             await window.cloudProviderMethods.validateApiKey.call(context);
 
-            expect(fetch).toHaveBeenCalledWith('/api/cloud/providers/replicate/validate');
+            expect(fetch).toHaveBeenCalledWith('/api/cloud/providers/replicate/validate', { cache: 'no-store' });
             expect(context.apiKeyState.valid).toBe(false);
             expect(context.apiKeyState.error).toBe('Save a Replicate credential');
         });

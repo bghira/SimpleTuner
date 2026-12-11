@@ -13,10 +13,11 @@
             <span x-text="!workerMarketplace && submitting ? 'Submitting…' : 'Submit Job'"></span>
         </button>
         {{ launch_dialog('vast', remote_only=true) }}
-        <span class="sse-status-indicator" role="img" x-show="sseConnection"
-              :title="sseStatusLabel" :aria-label="sseStatusLabel" :class="'text-bg-' + sseStatusColor">
-            <i class="fas" :class="sseStatusIcon" aria-hidden="true"></i>
-        </span>
+        <button type="button" class="sse-status-indicator" x-show="sseConnection"
+                :title="connectionTestLabel" :aria-label="connectionTestLabel" :class="'text-bg-' + sseStatusColor"
+                :disabled="testingConnection" :aria-busy="testingConnection" @click="testProviderConnection()">
+            <i class="fas" :class="testingConnection ? 'fa-spinner fa-spin' : sseStatusIcon" aria-hidden="true"></i>
+        </button>
 
         <div class="upload-progress-inline" x-show="!workerMarketplace && uploadProgress.active" x-cloak>
             <div class="d-flex align-items-center gap-2">

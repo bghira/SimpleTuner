@@ -840,7 +840,6 @@ function trainerComponent() {
             });
         },
         connectionStatus: 'connected',
-        testingConnection: false,
         connectionMessage: '',
         defaults: null,
         mergeEnvironmentDefaults: (() => {
@@ -3907,19 +3906,6 @@ function trainerComponent() {
             }
             return timePart;
         },
-        async testEventServerConnection() {
-            if (this.testingConnection) return;
-            this.testingConnection = true;
-            try {
-                const healthy = await window.eventHandler.checkServerHealth({ forceCallback: true });
-                window.showToast(
-                    healthy ? 'Event server connection test passed.' : 'Event server connection test failed.',
-                    healthy ? 'success' : 'error'
-                );
-            } finally {
-                this.testingConnection = false;
-            }
-        },
         get connectionBadge() {
             switch (this.connectionStatus) {
                 case 'connected':
@@ -3956,7 +3942,7 @@ function trainerComponent() {
             if (this.connectionStatus === 'connected' && this.connectionUptimeLabel) {
                 return null;
             }
-            return `Test connection · ${this.connectionMessage || this.connectionBadge.label}`;
+            return this.connectionMessage || this.connectionBadge.label;
         },
         get systemStatusItems() {
             if (!this.systemStatus) {
@@ -7887,15 +7873,15 @@ function trainerComponent() {
                 <div class="event-dock-title">
                     <i class="fas fa-terminal" aria-hidden="true"></i>
                     <span class="dock-full-label">Training Events</span>
-                    <button type="button" class="badge ms-2 connection-status-badge" :class="connectionBadge.color"
-                            :title="connectionStatusTitle" :aria-label="connectionBadge.label + ' · Test connection'"
-                            :disabled="testingConnection" :aria-busy="testingConnection" @click="testEventServerConnection()">
-                        <span class="dock-full-label" x-text="testingConnection ? 'Testing…' : connectionBadge.label"></span>
-                        <i class="fas dock-compact-label" :class="testingConnection ? 'fa-spinner fa-spin' : connectionBadge.icon"
-                           aria-hidden="true"></i>
-                        <span class="connection-uptime-tooltip" x-show="connectionUptimeLabel"
-                              x-text="'Test connection · ' + connectionUptimeLabel"></span>
-                    </button>
+                    <span class="badge ms-2 connection-status-badge" :class="connectionBadge.color"
+                          :title="connectionStatusTitle">
+                        <span class="dock-full-label" x-text="connectionBadge.label"></span>
+                        <i class="fas dock-compact-label" :class="connectionBadge.icon"
+                           role="img" :aria-label="connectionBadge.label"></i>
+                        <span class="connection-uptime-tooltip"
+                              x-show="connectionUptimeLabel"
+                              x-text="connectionUptimeLabel"></span>
+                    </span>
                 </div>
                 <div class="event-dock-sysstat">
                     <template x-if="hasSystemStatus">

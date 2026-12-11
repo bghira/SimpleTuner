@@ -76,7 +76,14 @@
     }
 }
 
-@container cloud-toolbar (34rem <= width <= 55rem) {
+@container cloud-toolbar (34rem <= width <= 50rem) {
+    .cloud-action-links .btn:not(.cloud-approvals-btn) i,
+    .cloud-submit-btn i:not(.fa-spinner) {
+        display: none;
+    }
+}
+
+@container cloud-toolbar (34rem <= width <= 62rem) {
     .cloud-action-links:has(.cloud-approvals-btn) .cloud-action-detail {
         display: none;
     }
@@ -110,6 +117,8 @@
     flex: none;
     inline-size: 1.875rem;
     block-size: 1.875rem;
+    border: 0;
+    padding: 0;
     border-radius: 0.375rem;
     font-size: 0.8rem;
     line-height: 1;

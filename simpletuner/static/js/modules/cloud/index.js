@@ -638,6 +638,15 @@ if (!window.cloudDashboardComponent) {
                 return this.jobs.filter(j => j.status === 'running').length;
             },
             // Getters that were in coreMethods - moved here to avoid spread evaluation
+            get testingConnection() {
+                return !!this.testingProviderConnections[this.selectedProviderTab?.id];
+            },
+            get connectionTestLabel() {
+                const provider = this.selectedProviderTab;
+                if (!provider) return '';
+                return this.testingConnection ? `Testing ${provider.name} API connection…`
+                    : `Test ${provider.name} API connection · ${this.sseStatusLabel}`;
+            },
             get sseStatusLabel() {
                 const status = this.sseConnection?.status || 'unknown';
                 const message = this.sseConnection?.message?.trim() || status[0].toUpperCase() + status.slice(1);
