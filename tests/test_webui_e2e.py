@@ -496,6 +496,43 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def test_job_details_link_to_the_received_worker_outputs(self):
+        import asyncio
+        from uuid import uuid4
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        job_id = "returned-worker-output"
+        config_name = "Worker archive browser test"
+        self.register_job(job_id, "Archive worker", "L40S", config_name=config_name)
+        repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        asyncio.run(repo.update(job_id, {"metadata": {"config": {"return_worker_outputs": True}}}))
+        upload = f"{self.base_url}/api/workers/job/{job_id}/output-archive/{uuid4().hex}"
+        headers = {"X-Worker-Token": f"{job_id}-token"}
+        artifact = b"worker archive test payload"
+        requests.put(upload, headers=headers, params={"offset": 0}, data=artifact, timeout=10).raise_for_status()
+        requests.post(upload, headers=headers, json={"size": len(artifact)}, timeout=10).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            row = wait.until(
+                EC.element_to_be_clickable(
+                    (By.XPATH, f"//div[contains(@class, 'job-queue-item')][.//div[text()='{config_name}']]")
+                )
+            )
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", row)
+            row.click()
+            link = wait.until(EC.visibility_of_element_located((By.LINK_TEXT, "Download worker outputs")))
+            download = f"{self.base_url}/api/cloud/jobs/{job_id}/output-archive"
+            self.assertEqual(link.get_attribute("href"), download)
+            self.assertEqual(requests.get(download, timeout=10).content, artifact)
+
+        self.for_each_browser("remote_worker_output_download", scenario)
+
     def test_running_worker_shows_remote_logs_and_clears_local_pid_error(self):
         job_id = "remote-log-queue"
         worker_name = "Remote test worker"
@@ -5218,6 +5255,43 @@ class EventDockUptimeTestCase(_TrainerPageMixin, WebUITestCase):
 
 class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
+
+    def test_return_worker_outputs_saves_and_reloads(self):
+        self.with_sample_environment()
+        config_path = self.config_dir / "test-config" / "config.json"
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            page = self._trainer_page(driver)
+            checkbox = (By.CSS_SELECTOR, '#publishing-tab-content input[name="return_worker_outputs"]')
+            save_button = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+
+            def click(locator):
+                element = wait.until(EC.element_to_be_clickable(locator))
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            driver.get(f"{self.base_url}/web/trainer#publishing")
+            page.wait_for_tab("publishing")
+            self.dismiss_onboarding(driver)
+            click((By.CSS_SELECTOR, "#publishing-tab-content .hero-dismiss-btn"))
+            self.assertFalse(wait.until(EC.visibility_of_element_located(checkbox)).is_selected())
+            for expected in (True, False):
+                click(checkbox)
+                click(save_button)
+                click((By.ID, "confirmSaveConfigButton"))
+                wait.until(
+                    lambda _: str(json.loads(config_path.read_text()).get("return_worker_outputs", False)).lower()
+                    == str(expected).lower()
+                )
+                wait.until(lambda d: not d.find_element(*save_button).is_enabled())
+                driver.refresh()
+                page.wait_for_tab("publishing")
+                self.dismiss_onboarding(driver)
+                wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+                self.assertEqual(wait.until(EC.visibility_of_element_located(checkbox)).is_selected(), expected)
+
+        self.for_each_browser("return_worker_outputs", scenario)
 
     def test_root_only_checkpoint_setting_survives_save_and_reload(self) -> None:
         self.with_sample_environment()

@@ -36,6 +36,7 @@ import httpx
 from simpletuner import __version__
 from simpletuner.code_version import get_code_version
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
+from simpletuner.worker_artifacts import return_worker_outputs, wants_worker_outputs
 from simpletuner.worker_enrollment import WorkerEnrollmentError, worker_token_from_file
 from simpletuner.worker_protocol import (
     GPU_CIRCUIT_BREAKER_ENABLED_ENV,
@@ -946,10 +947,37 @@ class WorkerAgent:
             return
         logger.info(f"Training finished with exit code: {exit_code}")
 
-        if exit_code == 0 and not check_error:
+        output_error = None
+        if (
+            exit_code == 0
+            and not job.get("group_check")
+            and (job.get("distributed") or {}).get("node_rank", 0) == 0
+            and wants_worker_outputs(job.get("config") or {})
+        ):
+
+            def still_assigned():
+                return self.current_job is job and self._stopping_job is not job
+
+            logger.info("Returning %s output files to the orchestrator", job["job_id"])
+            try:
+                output_dir = await asyncio.to_thread(self._checkpoint_output_dir, job_dir / "config.json")
+                await return_worker_outputs(
+                    output_dir,
+                    orchestrator=self.config.orchestrator_url,
+                    worker_token=self.config.worker_token,
+                    job_id=job["job_id"],
+                    still_assigned=still_assigned,
+                )
+            except (httpx.HTTPError, OSError, ValueError):
+                logger.exception("Failed to return completed job %s outputs", job["job_id"])
+                output_error = "Training finished, but the orchestrator did not receive the output archive."
+            if not still_assigned():
+                return
+
+        if exit_code == 0 and not check_error and not output_error:
             await self._report_job_status("completed")
         else:
-            error = check_error or f"Training exited with code {exit_code}"
+            error = check_error or output_error or f"Training exited with code {exit_code}"
             if job.get("group_check") and not check_error:
                 error = f"NCCL check exited with code {exit_code} on {self.config.name}. See the worker log for details."
             await self._report_job_status("failed", error=error)

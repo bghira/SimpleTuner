@@ -731,6 +731,10 @@ TRAINING_DYNAMO_BACKEND=inductor
   ```
 对接多个训练任务的监控工具可据此识别事件来源。若未设置 SIMPLETUNER_JOB_ID，webhook payload 中 job_id 为 null。
 
+### `--return_worker_outputs`
+
+向 GPU 工作节点提交任务时，在 Publishing 中启用 **Return Remote Worker Outputs**。训练成功后，工作节点会通过已有的认证 URL 分块将输出文件发送给协调器。可在任务详情中下载完整归档。此功能不需要对象存储，也不会在训练过程中复制检查点。本地训练不受此选项影响。
+
 ### `--publishing_config`
 
 - **内容**：可选 JSON/dict/文件路径，描述非 Hugging Face 的发布目标（S3 兼容存储、Backblaze B2、Azure Blob Storage、Dropbox）。

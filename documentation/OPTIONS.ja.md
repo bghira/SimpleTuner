@@ -729,6 +729,10 @@ TorchInductor の host wrapper を選択します。`cpp` が既定で dispatch 
   ```
 複数の学習ランからの Webhook を受ける監視ツールで、どの設定がイベントを送信したか識別するのに有用です。SIMPLETUNER_JOB_ID が未設定の場合、Webhook ペイロードの job_id は null になります。
 
+### `--return_worker_outputs`
+
+GPU ワーカーに送るジョブで、Publishing の **Return Remote Worker Outputs** を有効にします。学習が正常に終了すると、ワーカーは既存の認証済み URL を通じて出力ファイルを分割してオーケストレーターに送ります。完成したアーカイブはジョブの詳細からダウンロードできます。オブジェクトストレージは不要で、学習中のチェックポイントは送信されません。ローカル学習には影響しません。
+
 ### `--publishing_config`
 
 - **内容**: Hugging Face 以外の公開先（S3 互換ストレージ、Backblaze B2、Azure Blob Storage、Dropbox）を記述する JSON/dict/ファイルパス。

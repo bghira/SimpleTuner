@@ -57,11 +57,12 @@
             </template>
 
             <!-- Output Location - PROMINENT for completed jobs -->
-            <template x-if="selectedJob.status === 'completed' || selectedJob.output_url">
+            <template x-if="selectedJob.status === 'completed' || selectedJob.output_url || selectedJob.metadata?.worker_output_archive">
                 <div class="mb-2 p-2 rounded" :class="selectedJob.status === 'completed' ? 'bg-success bg-opacity-10 border border-success border-opacity-25' : ''">
                     <div class="small text-muted mb-1" style="font-size: 0.65rem;">
                         <i class="fas fa-download me-1"></i>Output Location
                     </div>
+                    {% include 'partials/worker_output_download.html' %}
                     <template x-if="selectedJob.output_url">
                         <div>
                             <!-- HuggingFace link -->
@@ -89,7 +90,7 @@
                             </template>
                         </div>
                     </template>
-                    <template x-if="!selectedJob.output_url && selectedJob.status === 'completed'">
+                    <template x-if="!selectedJob.output_url && !selectedJob.metadata?.worker_output_archive && selectedJob.status === 'completed'">
                         <span class="small text-muted" style="font-size: 0.7rem;">Check logs for output location</span>
                     </template>
                 </div>

@@ -34,6 +34,7 @@ from pydantic import (
 
 from simpletuner.helpers.training.run_observation import RankObservation
 from simpletuner.helpers.webhooks.events import TrainerEvent
+from simpletuner.worker_artifacts import ARTIFACT_CHUNK_BYTES, wants_worker_outputs
 from simpletuner.worker_protocol import (
     WORKER_JOB_ACTIVE_STATUSES,
     WORKER_JOB_PROVIDERS,
@@ -49,6 +50,13 @@ from ..services.callback_events import EventType, StageStatus
 from ..services.callback_service import get_default_callback_service
 from ..services.checkpoints_service import GALLERY_CHUNK_SIZE, GALLERY_PAGE_SIZE
 from ..services.cloud.auth import User, get_optional_user, require_permission
+from ..services.worker_artifact_store import (
+    ArchiveConflict,
+    append_archive_chunk,
+    archive_path,
+    discard_archive,
+    seal_archive,
+)
 from ..services.worker_code import CodeStatus, WorkerCode, compare_worker_codes
 from ..services.worker_credentials import generate_worker_token, hash_token
 from ..services.worker_dataset_preflight import (
@@ -1070,6 +1078,83 @@ async def _job_output_worker(job_id: str, token: str, *, output: str):
     return job, worker
 
 
+async def _archive_worker(job_id: str, token: str):
+    job, worker = await _job_output_worker(job_id, token, output="an output archive")
+    if not wants_worker_outputs(job.metadata.get("config") or {}):
+        raise HTTPException(status_code=409, detail="This job did not request an output archive.")
+    return job, worker
+
+
+@router.put("/job/{job_id}/output-archive/{archive_id}", status_code=204)
+async def upload_worker_archive_chunk(
+    job_id: str,
+    archive_id: UUID,
+    request: Request,
+    offset: int = Query(ge=0),
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+) -> Response:
+    job, _ = await _archive_worker(job_id, x_worker_token)
+    if job.status not in WORKER_JOB_ACTIVE_STATUSES:
+        raise HTTPException(status_code=409, detail="This job is no longer accepting archive chunks.")
+    body = bytearray()
+    async for block in request.stream():
+        if len(body) + len(block) > ARTIFACT_CHUNK_BYTES:
+            raise HTTPException(status_code=413, detail="Archive chunk is too large.")
+        body.extend(block)
+    if not body:
+        raise HTTPException(status_code=400, detail="Archive chunk is empty.")
+    try:
+        await asyncio.to_thread(append_archive_chunk, archive_path(job_id, archive_id), offset, body)
+    except ArchiveConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
+class WorkerArchiveReceipt(BaseModel):
+    size: int = Field(gt=0)
+
+
+@router.post("/job/{job_id}/output-archive/{archive_id}", status_code=204)
+async def finish_worker_archive(
+    job_id: str,
+    archive_id: UUID,
+    receipt: WorkerArchiveReceipt,
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+) -> Response:
+    from ..services.cloud.storage.job_repository import get_job_repository
+
+    job, worker = await _archive_worker(job_id, x_worker_token)
+    archive = {"id": archive_id.hex, "size": receipt.size}
+    if job.metadata.get("worker_output_archive") == archive:
+        return Response(status_code=204)
+    if job.status not in WORKER_JOB_ACTIVE_STATUSES:
+        raise HTTPException(status_code=409, detail="This job is no longer accepting an archive.")
+    path = archive_path(job_id, archive_id)
+    try:
+        await asyncio.to_thread(seal_archive, path, receipt.size)
+    except ArchiveConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not await get_job_repository().update(
+        job_id,
+        {"metadata": {"worker_output_archive": archive}},
+        worker_id=worker.worker_id,
+        expected_status=job.status,
+    ):
+        raise HTTPException(status_code=409, detail="Job status or assignment changed.")
+    return Response(status_code=204)
+
+
+@router.delete("/job/{job_id}/output-archive/{archive_id}", status_code=204)
+async def discard_worker_archive(
+    job_id: str,
+    archive_id: UUID,
+    x_worker_token: str = Header(..., alias="X-Worker-Token"),
+) -> Response:
+    await _archive_worker(job_id, x_worker_token)
+    await asyncio.to_thread(discard_archive, archive_path(job_id, archive_id))
+    return Response(status_code=204)
+
+
 @router.post("/job/{job_id}/milestone")
 async def publish_worker_milestone(
     job_id: str,
@@ -1144,6 +1229,14 @@ async def update_job_status(
         await job_repo.record_worker_launch_input(
             job_id, worker.worker_id, request.launch_input.model_dump(exclude_none=True)
         )
+    if (
+        request.status == "completed"
+        and not job.metadata.get("group_check")
+        and job.metadata.get("worker_id") == worker.worker_id
+        and wants_worker_outputs(job.metadata.get("config") or {})
+        and not job.metadata.get("worker_output_archive")
+    ):
+        raise HTTPException(status_code=409, detail="The requested output archive has not finished uploading.")
     group = (job.metadata or {}).get("worker_ids", [])
     group_finished = False
     if group:
