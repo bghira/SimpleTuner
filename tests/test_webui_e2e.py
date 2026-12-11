@@ -3093,18 +3093,28 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
             driver.get(f"{self.base_url}/web")
             wait = WebDriverWait(driver, 15)
             wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".sysstat-item .value")))
+            wait.until(lambda d: d.execute_script("return !!window.sseManager"))
             driver.execute_script(
                 """
-                const trainer = Alpine.store('trainer');
-                clearInterval(trainer._systemStatusTimer);
-                trainer.systemStatus = {
+                window.sseManager.disconnect();
+                const system = {
                     load_avg_5min: 1.25, memory_percent: 62,
                     gpus: [{index: 0, name: 'Test GPU', utilization_percent: 90, memory_percent: 75}]
                 };
-                trainer.trainingControlTargets = [{job_id: 'active-job', show_manual_actions: true}];
-                updateConnectionStatus('connected');
+                const fetch = window.fetch;
+                window.fetch = (url, options) => {
+                    const path = new URL(url, location.href).pathname;
+                    if (path === '/api/system/status') return Promise.resolve(Response.json(system));
+                    if (path === '/api/training/control-targets') {
+                        return Promise.resolve(Response.json([{job_id: 'active-job', show_manual_actions: true}]));
+                    }
+                    return fetch(url, options);
+                };
                 """
             )
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').systemStatusLoading"))
+            driver.execute_script("return Alpine.store('trainer').refreshSystemStatus()")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".manual-action > button")))
             toolbar = driver.find_element(By.CLASS_NAME, "event-dock-toolbar")
             actions = toolbar.find_elements(By.CSS_SELECTOR, ".manual-action > button")
             stats = toolbar.find_elements(By.CLASS_NAME, "sysstat-item")
@@ -3139,7 +3149,7 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
                         glyph = badge.find_element(By.CLASS_NAME, icon)
                         self.assertEqual(glyph.is_displayed(), compact)
                         if compact:
-                            self.assertEqual(glyph.accessible_name, state.capitalize())
+                            self.assertEqual(badge.accessible_name, f"{state.capitalize()} · Test connection")
                             self.assertNotIn(state.capitalize(), badge.text)
                         else:
                             self.assertIn(state.capitalize(), badge.text)
@@ -5367,7 +5377,42 @@ class TrainingMetricsDashboardTestCase(_TrainerPageMixin, WebUITestCase):
 class EventDockUptimeTestCase(_TrainerPageMixin, WebUITestCase):
     """Test connection uptime tooltip updates."""
 
+    SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
+
+    def test_connection_button_checks_the_event_server(self):
+        state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
+        state.raise_for_status()
+        steps = {step["id"]: {"completed_version": step["version"]} for step in state.json()["onboarding"]["steps"]}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            driver.set_window_size(900, 900)
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 15)
+            button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button.connection-status-badge")))
+            wait.until(lambda d: d.execute_script("return window.ServerConfig.isReady && !!window.eventHandler"))
+            wait.until(lambda _: button.accessible_name == "Connected · Test connection")
+            button.send_keys(Keys.ENTER)
+            wait.until(EC.text_to_be_present_in_element((By.ID, "toast-container"), "Event server connection test passed."))
+            driver.execute_script(
+                """
+                window.ServerConfig.mode = 'trainer';
+                window.ServerConfig.callbackUrl = location.origin + '/test-callback';
+                const fetch = window.fetch;
+                window.fetch = (url, options) => url === location.origin + '/test-callback/health'
+                    ? new Promise(resolve => { window.finishHealthCheck = () => resolve(new Response(null, {status: 503})); })
+                    : fetch(url, options);
+                """
+            )
+            button.click()
+            wait.until(lambda _: not button.is_enabled())
+            self.assertEqual(button.get_dom_attribute("aria-busy"), "true")
+            driver.execute_script("window.finishHealthCheck()")
+            wait.until(EC.text_to_be_present_in_element((By.ID, "toast-container"), "Event server connection test failed."))
+            self.assertTrue(button.is_enabled())
+
+        self.for_each_browser("dock_connection_test", scenario)
 
     def test_connection_uptime_tooltip_updates(self) -> None:
         self.with_sample_environment()

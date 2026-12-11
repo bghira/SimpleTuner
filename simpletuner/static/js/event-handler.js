@@ -212,7 +212,7 @@ class EventHandler {
         this.sseRegistered = true;
     }
 
-    async checkServerHealth() {
+    async checkServerHealth(route = { forceApi: true }) {
         try {
             const response = await ApiClient.fetch("/health", {
                 method: 'GET',
@@ -220,7 +220,7 @@ class EventHandler {
                 credentials: 'omit',
                 cache: 'no-cache',
                 signal: AbortSignal.timeout(2000) // 2 second timeout
-            }, { forceApi: true });
+            }, route);
             return response.ok;
         } catch (error) {
             return false;
