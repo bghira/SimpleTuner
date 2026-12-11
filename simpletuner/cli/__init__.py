@@ -1117,6 +1117,10 @@ def main() -> int:
 
         return dispatch(args)
 
+    # Colorama writes reset sequences to stdout even on process exit.
+    if args.command == "jobs" and args.jobs_action == "config" and args.format == "json":
+        return args.func(args)
+
     import simpletuner.helpers.log_format  # noqa: F401
 
     if not args.command:
