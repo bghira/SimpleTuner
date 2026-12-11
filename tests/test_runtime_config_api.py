@@ -99,11 +99,12 @@ raise SystemExit(main())
             side_effect=[
                 {"revision": 1, "execution_id": "run"},
                 {"status": "queued"},
-                {"status": "validated", "request_id": "a"},
+                {"status": "validated", "request_id": "a", "revision": 1, "global_step": 24},
             ]
         )
-        with patch.object(runtime_config, "cloud_api_request", api), redirect_stdout(io.StringIO()):
+        with patch.object(runtime_config, "cloud_api_request", api), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(args.func(args), 0)
+        self.assertIn("a validated revision 1 step 24", output.getvalue())
         self.assertEqual(api.call_count, 3)
         self.assertTrue(api.call_args_list[1].args[2]["dry_run"])
         self.assertEqual(api.call_args_list[1].args[2]["changes"], {"checkpoint_step_interval": 10})
