@@ -4,10 +4,10 @@
 
 ## 容器特性
 
-- **CUDA 基础镜像**：基于 `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` 构建，支持 GPU 加速。
-- **开发工具**：包含 Git、SSH，以及 `tmux`、`vim`、`htop` 等常用工具。
-- **Python 与库**：内置 Python 3.12，并通过 pip 预装 SimpleTuner。
-- **Huggingface 与 WandB 集成**：预配置 Huggingface Hub 与 WandB，便于模型共享与实验跟踪。
+- **CUDA 基础镜像**：基于 `nvidia/cuda:13.2.1-devel-ubuntu24.04` 构建，支持 GPU 加速。
+- 包含 Git、Git LFS、FFmpeg、SSH 和构建 CUDA 扩展所需的编译器。
+- 使用 Python 3.12 及与项目 CUDA extra 相同的 CUDA 13.2 PyTorch 依赖。构建时安装当前检出的代码。
+- Hugging Face 和 W&B 凭据在运行时从环境变量读取。
 
 ## 快速开始
 
@@ -21,7 +21,7 @@
 克隆仓库并进入包含 Dockerfile 的目录，使用以下命令构建镜像：
 
 ```bash
-docker build -t simpletuner .
+docker build --platform linux/amd64 -t simpletuner .
 ```
 
 ### 2. 运行容器
@@ -32,7 +32,7 @@ docker build -t simpletuner .
 docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-容器启动时会在端口 8001 运行 WebUI。在 Docker 主机上打开 `http://localhost:8001`。SSH 使用端口 22。
+容器启动时会在端口 8001 运行 WebUI。在 Docker 主机上打开 `http://localhost:8001`。配置公钥后，可通过端口 22 访问 SSH。
 
 ### 3. 环境变量
 
@@ -52,7 +52,7 @@ docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001
 
 ### 5. SSH 访问
 
-容器已默认配置 SSH。请通过环境变量提供 SSH 公钥（Vast.ai 使用 `SSH_PUBLIC_KEY`，Runpod 使用 `PUBLIC_KEY`）。
+只有在服务器模式下提供公钥才会启动 SSH。Vast.ai 使用 `SSH_PUBLIC_KEY`，Runpod 使用 `PUBLIC_KEY`。如需在终端手动运行命令，请按需在该终端设置凭据。
 
 ### 6. 使用 SimpleTuner
 
@@ -64,6 +64,21 @@ simpletuner train
 ```
 
 配置与设置请参考 [安装文档](INSTALL.md) 和 [quickstart 指南](QUICKSTART.md)。
+
+### 将镜像作为 GPU 工作节点运行
+
+在容器运行环境中提供编排器 URL 和工作节点凭据。工作节点在前台运行，不启动 WebUI 或 SSH。它需要对编排器的出站访问，但不需要开放入站端口。
+
+```bash
+docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_ORCHESTRATOR_URL \
+  -e SIMPLETUNER_WORKER_TOKEN \
+  simpletuner simpletuner worker
+```
+
+在 Vast.ai 上选择 Entrypoint 启动模式，并将容器命令设为 `simpletuner worker`。SSH 和 Jupyter 模式会替换镜像的入口点。在 Runpod 中使用相同的 Pod 模板命令。
+
+请选用驱动支持 CUDA 13.2 的 NVIDIA 主机。将镜像设为提供商的默认项之前，请在目标 GPU 上测试。
 
 ## 额外配置
 

@@ -4,10 +4,10 @@ This Docker configuration provides a comprehensive environment for running the S
 
 ## Container Features
 
-- **CUDA-enabled Base Image**: Built from `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` to support GPU-accelerated applications.
-- **Development Tools**: Includes Git, SSH, and various utilities like `tmux`, `vim`, `htop`.
-- **Python and Libraries**: Comes with Python 3.12 and SimpleTuner pre-installed via pip.
-- **Huggingface and WandB Integration**: Pre-configured for seamless integration with Huggingface Hub and WandB, facilitating model sharing and experiment tracking.
+- **CUDA-enabled Base Image**: Built from `nvidia/cuda:13.2.1-devel-ubuntu24.04` to support GPU-accelerated applications.
+- Git, Git LFS, FFmpeg, SSH, and the compiler needed for CUDA extensions.
+- Python 3.12 and the same CUDA 13.2 PyTorch dependencies as the project's CUDA extra. The build installs the current checkout.
+- Hugging Face and W&B credentials are read from environment variables at runtime.
 
 ## Getting Started
 
@@ -21,7 +21,7 @@ The following guide was tested in a WSL2 Distro that has Dockerengine installed.
 Clone the repository and navigate to the directory containing the Dockerfile. Build the Docker image using:
 
 ```bash
-docker build -t simpletuner .
+docker build --platform linux/amd64 -t simpletuner .
 ```
 
 ### 2. Running the Container
@@ -32,7 +32,7 @@ To run the container with GPU support, execute:
 docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-The entrypoint starts the WebUI on port 8001. Open `http://localhost:8001` on the Docker host. Port 22 provides SSH access.
+The entrypoint starts the WebUI on port 8001. Open `http://localhost:8001` on the Docker host. Port 22 provides SSH access when a public key is configured.
 
 ### 3. Environment Variables
 
@@ -52,7 +52,7 @@ docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001
 
 ### 5. SSH Access
 
-SSH into the container is configured by default. Ensure you provide your SSH public key through the appropriate environment variable (`SSH_PUBLIC_KEY` for Vast.ai or `PUBLIC_KEY` for Runpod).
+The image starts SSH only in server mode and only when you supply a public key. Use `SSH_PUBLIC_KEY` on Vast.ai or `PUBLIC_KEY` on Runpod. For manual shell commands, configure credentials in that shell when needed.
 
 ### 6. Using SimpleTuner
 
@@ -64,6 +64,21 @@ simpletuner train
 ```
 
 For configuration and setup, refer to the [installation documentation](INSTALL.md) and [quickstart guides](QUICKSTART.md).
+
+### Run the image as a GPU worker
+
+Supply the orchestrator URL and worker credential in the runtime environment. The worker runs in the foreground without starting the WebUI or SSH. It needs outbound access to the orchestrator, and it does not need an inbound port.
+
+```bash
+docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_ORCHESTRATOR_URL \
+  -e SIMPLETUNER_WORKER_TOKEN \
+  simpletuner simpletuner worker
+```
+
+On Vast.ai, use Entrypoint launch mode with `simpletuner worker` as the container command. The SSH and Jupyter launch modes replace the image's entrypoint. On Runpod, use the same command in the Pod template.
+
+Use an NVIDIA host with a driver that supports CUDA 13.2. Test the image on the target GPU before reusing it as a provider default.
 
 ## Additional Configuration
 

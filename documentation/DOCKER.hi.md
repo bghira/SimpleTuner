@@ -4,10 +4,10 @@
 
 ## कंटेनर फीचर्स
 
-- **CUDA‑enabled Base Image**: GPU‑accelerated एप्लिकेशन समर्थन के लिए `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` पर आधारित।
-- **डेवलपमेंट टूल्स**: Git, SSH, और `tmux`, `vim`, `htop` जैसी विभिन्न utilities शामिल हैं।
-- **Python और लाइब्रेरीज़**: Python 3.12 के साथ आता है और SimpleTuner pip के जरिए pre‑installed है।
-- **Huggingface और WandB इंटीग्रेशन**: Huggingface Hub और WandB के साथ सहज इंटीग्रेशन के लिए pre‑configured, जिससे मॉडल शेयरिंग और experiment tracking आसान हो जाता है।
+- **CUDA‑enabled Base Image**: GPU‑accelerated एप्लिकेशन समर्थन के लिए `nvidia/cuda:13.2.1-devel-ubuntu24.04` पर आधारित।
+- Git, Git LFS, FFmpeg, SSH और CUDA एक्सटेंशन के लिए ज़रूरी कंपाइलर।
+- Python 3.12 और प्रोजेक्ट के CUDA एक्स्ट्रा वाली CUDA 13.2 PyTorch डिपेंडेंसी। बिल्ड मौजूदा चेकआउट इंस्टॉल करता है।
+- Hugging Face और W&B की क्रेडेंशियल रनटाइम एनवायरनमेंट से पढ़ी जाती हैं।
 
 ## शुरू करें
 
@@ -21,7 +21,7 @@
 रिपॉज़िटरी क्लोन करें और Dockerfile वाली डायरेक्टरी में जाएँ। Docker इमेज इस तरह बनाएं:
 
 ```bash
-docker build -t simpletuner .
+docker build --platform linux/amd64 -t simpletuner .
 ```
 
 ### 2. कंटेनर चलाना
@@ -32,7 +32,7 @@ GPU समर्थन के साथ कंटेनर चलाने क�
 docker run --gpus all -it -p 22:22 -p 127.0.0.1:8001:8001 simpletuner
 ```
 
-कंटेनर स्टार्ट होने पर WebUI पोर्ट 8001 पर चलता है। Docker होस्ट पर `http://localhost:8001` खोलें। SSH के लिए पोर्ट 22 है।
+कंटेनर स्टार्ट होने पर WebUI पोर्ट 8001 पर चलता है। Docker होस्ट पर `http://localhost:8001` खोलें। पब्लिक की देने पर पोर्ट 22 से SSH ऐक्सेस मिलता है।
 
 ### 3. Environment variables
 
@@ -52,7 +52,7 @@ docker run --gpus all -v /path/on/host:/workspace -it -p 22:22 -p 127.0.0.1:8001
 
 ### 5. SSH एक्सेस
 
-SSH by default कॉन्फ़िगर होता है। सुनिश्चित करें कि आप अपनी SSH public key उचित environment variable के जरिए दें (`Vast.ai` के लिए `SSH_PUBLIC_KEY` या `Runpod` के लिए `PUBLIC_KEY`)।
+इमेज SSH केवल सर्वर मोड में और पब्लिक की देने पर शुरू करती है। Vast.ai में `SSH_PUBLIC_KEY` और Runpod में `PUBLIC_KEY` इस्तेमाल करें। शेल में मैन्युअल कमांड के लिए ज़रूरत पड़ने पर उसी शेल में क्रेडेंशियल सेट करें।
 
 ### 6. SimpleTuner का उपयोग
 
@@ -64,6 +64,21 @@ simpletuner train
 ```
 
 कॉन्फ़िगरेशन और सेटअप के लिए [इंस्टॉलेशन दस्तावेज़](INSTALL.md) और [क्विकस्टार्ट गाइड्स](QUICKSTART.md) देखें।
+
+### इमेज को GPU वर्कर की तरह चलाएँ
+
+रनटाइम एनवायरनमेंट में ऑर्केस्ट्रेटर का URL और वर्कर क्रेडेंशियल दें। वर्कर WebUI और SSH शुरू किए बिना फ़ोरग्राउंड में चलता है। इसके लिए ऑर्केस्ट्रेटर तक आउटबाउंड ऐक्सेस चाहिए, इनबाउंड पोर्ट नहीं।
+
+```bash
+docker run --rm --gpus all --shm-size=16g \
+  -e SIMPLETUNER_ORCHESTRATOR_URL \
+  -e SIMPLETUNER_WORKER_TOKEN \
+  simpletuner simpletuner worker
+```
+
+Vast.ai में Entrypoint मोड चुनें और कंटेनर कमांड के रूप में `simpletuner worker` दें। SSH और Jupyter मोड इमेज के एंट्रीपॉइंट को बदल देते हैं। Runpod में Pod टेम्पलेट में यही कमांड इस्तेमाल करें।
+
+ऐसा NVIDIA होस्ट चुनें जिसका ड्राइवर CUDA 13.2 सपोर्ट करता हो। इमेज को प्रोवाइडर का डिफ़ॉल्ट बनाने से पहले लक्ष्य GPU पर जाँचें।
 
 ## अतिरिक्त कॉन्फ़िगरेशन
 
