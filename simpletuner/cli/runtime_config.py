@@ -89,7 +89,12 @@ def _display(result):
             print(f"{name:<32} {str(setting['value']):<12} {setting['type']}  {setting['constraint']}")
         return
     for entry in result if isinstance(result, list) else [result]:
-        print(entry["request_id"], entry["status"], f"step {entry['global_step']}" if "global_step" in entry else "")
+        details = []
+        if "revision" in entry:
+            details.append(f"revision {entry['revision']}")
+        if "global_step" in entry:
+            details.append(f"step {entry['global_step']}")
+        print(entry["request_id"], entry["status"], *details)
         for name, change in entry.get("changes", {}).items():
             print(f"  {name}  {change['previous']} → {change['value']}")
         if entry.get("error"):
