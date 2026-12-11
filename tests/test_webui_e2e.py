@@ -154,6 +154,69 @@ class _TrainingWorkerFixture:
 class ApiKeysModalTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
+    def _open_keys_modal(self, driver):
+        driver.get(f"{self.base_url}/web")
+        wait = WebDriverWait(driver, 15)
+        wait.until(lambda d: d.execute_script("return !!window.Alpine?.store('cloudAuth')?.isReady"))
+        driver.execute_script("bootstrap.Modal.getOrCreateInstance(document.getElementById('apiKeysModal')).show()")
+        return wait.until(EC.visibility_of_element_located((By.ID, "apiKeysModal")))
+
+    def test_key_pagination(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth.stores.api_key_store import APIKeyStore
+
+        user = requests.get(f"{self.base_url}/api/auth/me", timeout=10)
+        user.raise_for_status()
+        owner = user.json()["id"]
+        with patch.dict(APIKeyStore._instances, clear=True):
+            store = APIKeyStore(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+
+        def scenario(driver, browser):
+            async def seed_keys():
+                for i in range(11):
+                    key, _ = await store.create(owner, f"{browser} key {i}")
+                    await store.revoke(key.id, owner)
+
+            asyncio.run(seed_keys())
+            modal = self._open_keys_modal(driver)
+            wait = WebDriverWait(driver, 15)
+            nav = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#apiKeysModal nav")))
+            self.dismiss_onboarding(driver)
+            previous, following = nav.find_elements(By.TAG_NAME, "button")
+
+            def names():
+                return driver.execute_script(
+                    "return Array.from(arguments[0].querySelectorAll('tbody tr td:first-child'), cell => cell.textContent)",
+                    modal,
+                )
+
+            self.assertEqual(names(), [f"{browser} key {i}" for i in range(10, 0, -1)])
+            self.assertFalse(previous.is_enabled())
+            following.click()
+            self.assertEqual(names(), [f"{browser} key 0"])
+            self.assertIn("Page 2 of 2", nav.text)
+            self.assertFalse(following.is_enabled())
+            previous.click()
+            self.assertIn("Page 1 of 2", nav.text)
+            following.click()
+
+            new_name = f"{browser} new key"
+            modal.find_element(By.CSS_SELECTOR, "form input").send_keys(new_name)
+            modal.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+            wait.until(lambda _: new_name in names())
+            self.assertIn("Page 1 of 2", nav.text)
+            following.click()
+            modal.find_element(By.XPATH, ".//button[normalize-space()='Clear revoked keys']").click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: names() == [new_name])
+            self.assertFalse(nav.is_displayed())
+            key = next(k for k in asyncio.run(store.list_for_user(owner)) if k.name == new_name)
+            asyncio.run(store.delete(key.id, owner))
+
+        self.for_each_browser("api_key_pagination", scenario)
+
     def test_clear_revoked_keys(self):
         def scenario(driver, browser):
             keys_url = f"{self.base_url}/api/auth/api-keys"
@@ -163,11 +226,8 @@ class ApiKeysModalTestCase(WebUITestCase):
             key_id = response.json()["key_info"]["id"]
             requests.delete(f"{keys_url}/{key_id}", timeout=10).raise_for_status()
 
-            driver.get(f"{self.base_url}/web")
+            modal = self._open_keys_modal(driver)
             wait = WebDriverWait(driver, 15)
-            wait.until(lambda d: d.execute_script("return !!window.Alpine?.store('cloudAuth')?.isReady"))
-            driver.execute_script("bootstrap.Modal.getOrCreateInstance(document.getElementById('apiKeysModal')).show()")
-            modal = driver.find_element(By.ID, "apiKeysModal")
             wait.until(lambda _: name in modal.text)
             self.dismiss_onboarding(driver)
             clear = modal.find_element(By.XPATH, ".//button[normalize-space()='Clear revoked keys']")
