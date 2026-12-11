@@ -9814,6 +9814,9 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                         return Response.json({...data, server_key:true, orchestrator_url:'https://example.test'});
                     }
                     if (url === root + 'test-access') return Response.json({success:true});
+                    if (url === '/api/admin/workers/test/revision') {
+                        return Response.json({connected: Boolean(window.vastConnected), status: 'idle'});
+                    }
                     if (url === root + 'workers') {
                         window.vastWorker = JSON.parse(options.body);
                         return Response.json({worker_id:'test', instance_id:99, deployment:window.vastWorker.deployment});
@@ -9859,6 +9862,15 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
             self.assertEqual((body["deployment"], body["pool"], body["host_id"]), ("stopped", "fast", 31))
+            connection = (By.CSS_SELECTOR, ".vast-worker-dialog [role=status]")
+            wait.until(EC.text_to_be_present_in_element(connection, "Worker offline"))
+            click(".vast-worker-dialog button")
+            click(".vast-offer-details .btn-primary")
+            click(".vast-worker-dialog fieldset button")
+            wait.until(EC.text_to_be_present_in_element(connection, "Waiting for the worker"))
+            self.assertEqual(driver.execute_script("return window.vastWorker.deployment"), "running")
+            driver.execute_script("window.vastConnected = true")
+            wait.until(EC.text_to_be_present_in_element(connection, "ready for jobs"))
             click(".vast-worker-dialog button")
             click(".vast-offer-details .btn-outline-danger")
             driver.find_element(By.ID, "vast-ban-note").send_keys("Unreliable network", Keys.ENTER)

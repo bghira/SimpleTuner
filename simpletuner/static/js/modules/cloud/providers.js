@@ -428,6 +428,45 @@ window.cloudVastMarketplace = function() {
             }
         },
 
+        workerConnection({worker_id, deployment}) {
+            let timer;
+            const controller = new AbortController();
+            return {
+                ready: false,
+                message: 'Checking worker connection…',
+
+                async init() {
+                    const {signal} = controller;
+                    try {
+                        const worker = await this.vastRequest(
+                            '/api/admin/workers/' + encodeURIComponent(worker_id) + '/revision',
+                            {signal, cache: 'no-store'},
+                        );
+                        this.ready = worker.connected && worker.status === 'idle';
+                        if (this.ready) {
+                            this.message = 'Worker connected and ready for jobs.';
+                        } else if (worker.connected) {
+                            this.message = 'Worker connected. Status: ' + worker.status + '.';
+                        } else if (deployment === 'stopped') {
+                            this.message = 'Worker offline. Start the storage-only instance in Vast.ai to connect.';
+                        } else {
+                            this.message = 'Waiting for the worker to connect…';
+                        }
+                    } catch (error) {
+                        if (signal.aborted) return;
+                        this.ready = false;
+                        this.message = 'Unable to verify the worker connection. Retrying…';
+                    }
+                    if (!signal.aborted) timer = setTimeout(() => this.init(), 5000);
+                },
+
+                destroy() {
+                    clearTimeout(timer);
+                    controller.abort();
+                },
+            };
+        },
+
         countryFlag(geolocation) {
             const code = geolocation?.split(',').pop().trim();
             if (!/^[A-Z]{2}$/.test(code)) return '—';

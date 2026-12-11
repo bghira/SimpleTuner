@@ -600,3 +600,31 @@ describe('cloudProviderMethods', () => {
         });
     });
 });
+
+describe('Vast worker readiness', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    test('tracks scheduling status, clears stale readiness on error and stops when closed', async () => {
+        const vast = window.cloudVastMarketplace();
+        const state = vast.workerConnection({worker_id: 'vast-demo', deployment: 'running'});
+        state.vastRequest = jest.fn()
+            .mockResolvedValueOnce({connected: true, status: 'busy'})
+            .mockResolvedValueOnce({connected: true, status: 'idle'})
+            .mockRejectedValueOnce(new Error('Offline'));
+
+        await state.init();
+        expect(state.ready).toBe(false);
+        expect(state.message).toContain('busy');
+        await jest.advanceTimersByTimeAsync(5000);
+        expect(state.ready).toBe(true);
+        await jest.advanceTimersByTimeAsync(5000);
+        expect(state.ready).toBe(false);
+        expect(state.message).toContain('Retrying');
+
+        state.destroy();
+        await jest.advanceTimersByTimeAsync(5000);
+        expect(state.vastRequest).toHaveBeenCalledTimes(3);
+        expect(state.vastRequest.mock.calls[0][1].signal.aborted).toBe(true);
+    });
+});

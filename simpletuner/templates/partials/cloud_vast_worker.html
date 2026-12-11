@@ -37,7 +37,8 @@
                 <p class="alert alert-danger mt-2" role="alert" x-show="workerError" x-text="workerError"></p>
             </div>
             <template x-if="workerResult">
-                <div>
+                <div x-data="workerConnection(workerResult)">
+                    <p role="status" class="fw-semibold" :class="ready && 'text-success'" x-text="message"></p>
                     <p class="text-break" x-text="workerResult.worker_id"></p>
                     <template x-if="workerResult.token">
                         <div>
@@ -48,7 +49,7 @@
                             <a href="{{ docs_url('DOCKER.md') }}" target="_blank" rel="noopener noreferrer">Worker setup guide</a>
                         </div>
                     </template>
-                    <p x-show="workerResult.instance_id" x-text="'Vast instance #' + workerResult.instance_id + (workerResult.deployment === 'stopped' ? ' requested in storage-only mode. Start it in Vast.ai to connect.' : ' requested. Wait for the worker to connect before submitting a job.')"></p>
+                    <p x-show="workerResult.instance_id" x-text="'Vast instance #' + workerResult.instance_id + '. Closing this dialog leaves the rental active.'"></p>
                     <a class="btn btn-outline-secondary btn-sm mt-2" href="https://console.vast.ai/instances/" target="_blank" rel="noopener noreferrer">Manage Vast instances</a>
                 </div>
             </template>
