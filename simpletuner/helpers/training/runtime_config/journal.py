@@ -7,9 +7,10 @@ from uuid import uuid4
 
 
 class RuntimeJournal:
-    def __init__(self, path, execution_id=None):
+    def __init__(self, path, execution_id=None, *, terminal=False):
         self.db = sqlite3.connect(path, timeout=5, isolation_level=None)
         self.execution_id = execution_id
+        self.terminal = terminal
 
     def close(self):
         self.db.close()
@@ -95,10 +96,15 @@ class RuntimeJournal:
                 actor=actor,
                 created=created,
                 request=json.loads(request),
-                **(json.loads(result) if result else {"request_id": key, "status": "queued" if active else "unknown"}),
+                **(json.loads(result) if result else self._pending(key, active)),
             )
             for key, actor, created, request, result, active in rows
         ]
+
+    def _pending(self, key, active):
+        if self.terminal or not active:
+            return dict(request_id=key, status="unknown", error="Training execution ended without acknowledgement.")
+        return dict(request_id=key, status="queued")
 
     def lookup(self, request_id):
         rows = self.history(request_id)

@@ -57,7 +57,7 @@ async def open_journal(job_id, user, *, active=False):
     path = journal_path(job_id)
     if not path.is_file():
         raise HTTPException(409, "Runtime configuration unavailable for this job")
-    journal = RuntimeJournal(path)
+    journal = RuntimeJournal(path, terminal=job.is_terminal)
     journal.worker_id = worker_id
     return closing(journal)
 
