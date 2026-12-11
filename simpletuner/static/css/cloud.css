@@ -917,9 +917,9 @@
 
 .vast-worker-dialog, #cloud-worker-pools {
     width: min(34rem, 95vw);
-    background: var(--card-bg);
+    background: var(--modal-surface);
     color: var(--text-primary);
-    border: 1px solid var(--border-soft);
+    border: 1px solid var(--modal-border);
     border-radius: 0.5rem;
 }
 
@@ -930,7 +930,7 @@
 }
 
 .vast-worker-dialog::backdrop, #cloud-worker-pools::backdrop {
-    background: rgba(0, 0, 0, 0.65);
+    background: var(--modal-backdrop);
 }
 
 @media (max-width: 1350px) {
