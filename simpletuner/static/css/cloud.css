@@ -883,10 +883,26 @@
     max-width: calc(100cqi - 2.25rem);
 }
 
-.vast-costs {
+.vast-detail-header,
+.vast-detail-actions {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 0.75rem 2rem;
+    gap: 0.5rem 1rem;
+}
+
+.vast-detail-header strong {
+    font-size: 1rem;
+}
+
+.vast-costs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-block: 0.875rem;
+    padding-block: 0.875rem;
+    border-block: 1px solid var(--border-soft);
 }
 
 .vast-costs dt {
@@ -895,7 +911,63 @@
 }
 
 .vast-costs dd {
-    margin: 0;
+    margin: 0.125rem 0 0;
+    font-weight: 600;
+}
+
+.vast-detail-actions form {
+    flex: 1 1 19rem;
+    max-width: 32rem;
+}
+
+.vast-detail-actions input {
+    min-width: 0;
+}
+
+@container (width < 44rem) {
+    .vast-costs {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .vast-costs > :first-child {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: baseline;
+        gap: 0.5rem;
+    }
+
+    .vast-detail-actions {
+        column-gap: 0.5rem;
+    }
+
+    .vast-detail-actions .btn {
+        padding-inline: 0.5rem !important;
+    }
+
+    .vast-detail-actions form {
+        order: 1;
+        flex-basis: 100%;
+        max-width: none;
+    }
+}
+
+@container (width < 20rem) {
+    .vast-costs > div:not(:first-child) {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+
+    .vast-detail-actions,
+    .vast-detail-actions form {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .vast-detail-actions form {
+        order: 0;
+        flex-basis: auto;
+    }
 }
 
 .vast-flag {
