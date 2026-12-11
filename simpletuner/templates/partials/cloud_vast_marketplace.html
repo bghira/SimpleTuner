@@ -37,7 +37,7 @@
         </div>
         <div class="cloud-card-body">
             <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
-            <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="search()">
+            <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="rememberSearch(); search()">
                 <p class="small text-info mb-0" x-show="volumeId">
                     Searching the host for volume #<span x-text="volumeId"></span>.
                     <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
