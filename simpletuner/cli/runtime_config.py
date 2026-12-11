@@ -69,17 +69,22 @@ def _call(args):
         dry_run=args.dry_run,
     )
     deadline = time.monotonic() + args.timeout
+    result = None
     try:
         result = cloud_api_request("PATCH", path, payload, timeout=args.timeout, raise_errors=True)
         while not args.no_wait and result["status"] == "queued":
             remaining = deadline - time.monotonic()
+            time.sleep(max(0, min(0.25, remaining / 2)))
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return dict(result, status="unknown", error="Timed out. Check history for this request ID.")
-            time.sleep(min(0.25, remaining / 2))
+                raise TimeoutError("Timed out")
             result = cloud_api_request("GET", f"{path}/changes/{request_id}", timeout=remaining, raise_errors=True)
         return result
     except (CloudAPIError, TimeoutError) as exc:
-        raise CloudAPIError(f"{exc} (request {request_id})") from exc
+        if result is None and isinstance(exc, CloudAPIError) and exc.status in (400, 401, 403, 404, 409, 422):
+            return dict(request_id=request_id, status="rejected", error=str(exc))
+        reason = str(exc) or "Timed out"
+        return dict(request_id=request_id, status="unknown", error=f"{reason}. Check history for this request ID.")
 
 
 def _display(result):
