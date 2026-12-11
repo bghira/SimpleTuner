@@ -10054,6 +10054,32 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
                 element.click()
 
+            def check_dialog_theme(selector):
+                dialog = driver.find_element(By.CSS_SELECTOR, selector + ":modal")
+                palettes = driver.execute_script(
+                    """
+                    const dialog = arguments[0], initial = document.body.dataset.theme;
+                    const sample = document.createElement('span');
+                    sample.style.cssText = 'background:var(--modal-surface);border-color:var(--modal-border);color:var(--modal-backdrop)';
+                    dialog.append(sample);
+                    try {
+                        return ['dark', 'light', 'tron'].map(theme => {
+                            window.applyTheme(theme);
+                            const actual = getComputedStyle(dialog), expected = getComputedStyle(sample);
+                            return [theme,
+                                [actual.backgroundColor, actual.borderTopColor, getComputedStyle(dialog, '::backdrop').backgroundColor],
+                                [expected.backgroundColor, expected.borderTopColor, expected.color]];
+                        });
+                    } finally {
+                        sample.remove();
+                        window.applyTheme(initial);
+                    }
+                    """,
+                    dialog,
+                )
+                for theme, actual, expected in palettes:
+                    self.assertEqual(actual, expected, f"{selector} in the {theme} theme")
+
             click("[data-provider-tab='vast']")
             click(".cloud-action-bar [aria-controls='cloud-settings-panel']")
             drawer = (By.ID, "cloud-settings-panel")
@@ -10094,9 +10120,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             for name, speed in (("download", "1250.5"), ("upload", "600")):
                 field = wait.until(EC.element_to_be_clickable((By.ID, f"pool-min_{name}_mbps")))
                 wait.until(lambda _driver: field.get_property("value") == speed)
+            check_dialog_theme("#cloud-worker-pools")
             click("[aria-label='Close worker pools']")
             click(".vast-offer button")
             click(".vast-offer-details .btn-primary")
+            check_dialog_theme(".vast-worker-dialog")
             self.assertIsNone(driver.execute_script("return window.vastWorker"))
             click(".vast-worker-dialog input[type=checkbox]")
             click(".vast-worker-dialog fieldset button")
