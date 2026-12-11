@@ -60,6 +60,16 @@ class RuntimeApiTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):
             await training.runtime_settings("job", self.user)
 
+    async def test_finished_job_cannot_confirm_a_late_request(self):
+        queued = await service.submit("job", self.change(validation_steps=5), self.user)
+        key = queued["request_id"]
+        self.assertEqual((await training.runtime_change("job", key, self.user))["status"], "queued")
+        self.job.is_terminal = True
+        result = await training.runtime_change("job", key, self.user)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["request_id"], key)
+        self.assertEqual(await training.runtime_history("job", self.user), [result])
+
     async def test_unauthorized_and_unsupported(self):
         with self.assertRaises(ValidationError):
             self.change(validation_steps=True)
