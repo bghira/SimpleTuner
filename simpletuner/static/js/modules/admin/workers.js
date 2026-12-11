@@ -434,6 +434,26 @@ window.workersPageComponent = function() {
         workerConnectionCommand: '',
         workerRemoval: null,
 
+        workerLogs: null,
+
+        async showWorkerLogs(worker) {
+            this.workerLogs = {name: worker.name, status: 'Loading logs…', text: ''};
+            const view = this.workerLogs;
+            this.$refs.workerLogsDialog.showModal();
+            try {
+                const response = await fetch('/api/admin/workers/' + encodeURIComponent(worker.worker_id) + '/logs', {
+                    cache: 'no-store',
+                });
+                if (!response.ok) throw new Error();
+                const {source, logs, job_id} = await response.json();
+                const labels = {vast: 'Vast.ai container logs', replicate: 'Replicate prediction logs', kubeflow: 'Kubeflow pod logs'};
+                view.status = logs ? (labels[source] || 'Submitted logs · ' + job_id) : 'No logs available for this worker.';
+                view.text = logs;
+            } catch {
+                view.status = 'Could not load logs. Close and reopen to try again.';
+            }
+        },
+
         // Auto-refresh
         workerRefreshInterval: null,
         workerUptimeTick: Date.now(),

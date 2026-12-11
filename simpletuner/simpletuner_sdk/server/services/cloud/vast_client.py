@@ -1,10 +1,13 @@
 """Vast.ai GPU and local-volume operations."""
 
+import asyncio
 import json
 import os
 
 import httpx
 from pydantic import BaseModel, Field, PositiveInt, computed_field
+
+from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
 
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
@@ -165,17 +168,42 @@ class VastClient:
     async def account_id(self) -> int:
         return int(json.loads(await self._request("GET", "users/current/"))["id"])
 
-    async def release_worker(self, instance_id: int, worker_id: str, account: int) -> bool:
-        if await self.account_id() != account:
-            raise ValueError("Vast account changed")
+    async def _has_worker_instance(self, instance_id: int, worker_id: str) -> bool:
         result = json.loads(await self._request("GET", "instances/"))
         if result.get("success") is False or not isinstance(result["instances"], list):
             raise ValueError("Unable to verify Vast inventory")
         instance = next((item for item in result["instances"] if int(item["id"]) == instance_id), None)
         if instance is None:
-            return True
+            return False
         if instance.get("label") != worker_id:
             raise ValueError("Instance no longer matches this worker")
+        return True
+
+    async def worker_logs(self, instance_id: int, worker_id: str) -> str:
+        if not await self._has_worker_instance(instance_id, worker_id):
+            return ""
+        result = json.loads(await self._request("PUT", f"instances/request_logs/{instance_id}/", json={"tail": "1000"}))
+        if result.get("success") is False or not result.get("result_url"):
+            return ""
+        url = httpx.URL(result["result_url"])
+        if url.scheme != "https":
+            raise ValueError("Expected HTTPS for Vast log download")
+        # Vast publishes the file asynchronously. Its download URL needs no API token.
+        async with httpx.AsyncClient(timeout=5) as client:
+            for attempt in range(10):
+                if attempt:
+                    await asyncio.sleep(1)
+                response = await client.get(url, headers={"Range": f"bytes=-{WORKER_LOG_TAIL_SIZE}"})
+                if response.status_code not in (403, 404):
+                    response.raise_for_status()
+                    return response.text
+        return ""
+
+    async def release_worker(self, instance_id: int, worker_id: str, account: int) -> bool:
+        if await self.account_id() != account:
+            raise ValueError("Vast account changed")
+        if not await self._has_worker_instance(instance_id, worker_id):
+            return True
         await self._request("DELETE", f"instances/{instance_id}/")
         return False
 

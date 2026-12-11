@@ -922,7 +922,11 @@ async def worker_heartbeat(
         if request.job_progress and not job.is_terminal and (job.metadata or {}).get("worker_id") == worker.worker_id:
             await _record_worker_stats(job, worker, "running", request.job_progress)
 
-    if request.status == WorkerStatus.BUSY and request.current_job_id and not worker.is_job_bound:
+    if (
+        request.status == WorkerStatus.BUSY
+        and request.current_job_id
+        and (not worker.is_job_bound or request.log_tail is not None)
+    ):
         await get_job_repository().record_worker_heartbeat(request.current_job_id, worker.worker_id, request.log_tail)
 
     updates["status"] = request.status
@@ -1310,7 +1314,7 @@ async def update_job_status(
         job_id,
         updates,
         worker_id=worker.worker_id,
-        worker_log_tail=request.log_tail if job.provider == "worker" else None,
+        worker_log_tail=request.log_tail if job.provider in WORKER_JOB_PROVIDERS else None,
         **({"expected_status": job.status} if group else {}),
     )
     if not updated:
@@ -1652,7 +1656,7 @@ class WorkerRemovalConfirmation(BaseModel):
     confirmation: Literal["acknowledged", "DELETE"]
 
 
-async def _get_worker_for_removal(worker_id: str, user: User | None):
+async def _get_admin_worker(worker_id: str, user: User | None):
     from ..services.worker_repository import get_worker_repository
 
     if not user or not user.has_permission("admin.workers"):
@@ -1700,7 +1704,7 @@ async def _worker_removal_impact(worker: Worker) -> WorkerRemovalImpact:
 @admin_router.get("/{worker_id}/removal-impact")
 async def worker_removal_impact(worker_id: str, user: User | None = Depends(get_optional_user)) -> WorkerRemovalImpact:
     """Review saved environment assignments and active jobs before removing a worker."""
-    _, worker = await _get_worker_for_removal(worker_id, user)
+    _, worker = await _get_admin_worker(worker_id, user)
     return await _worker_removal_impact(worker)
 
 
@@ -1713,7 +1717,7 @@ async def delete_worker(
     confirmation: WorkerRemovalConfirmation | None = None,
 ) -> Dict[str, Any]:
     """Remove a worker. A reviewed removal must match the current impact."""
-    worker_repo, worker = await _get_worker_for_removal(worker_id, user)
+    worker_repo, worker = await _get_admin_worker(worker_id, user)
     client_ip = get_client_ip(http_request)
 
     if confirmation is not None:
@@ -1854,16 +1858,25 @@ def _source_update_agent(user: User | None) -> str | None:
 worker_operator = require_permission("admin.workers")
 
 
+@admin_router.get("/{worker_id}/logs")
+async def view_worker_logs(worker_id: str, response: Response, user: User = Depends(worker_operator)):
+    from ..services.worker_logs import get_worker_logs
+
+    _, worker = await _get_admin_worker(worker_id, user)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await get_worker_logs(worker, user)
+
+
 @admin_router.get("/{worker_id}/revision")
 async def get_worker_revision(worker_id: str, user: User | None = Depends(worker_operator)):
-    _, worker = await _get_worker_for_removal(worker_id, user)
+    _, worker = await _get_admin_worker(worker_id, user)
     return _revision_state(worker)
 
 
 @admin_router.post("/{worker_id}/update", status_code=202)
 async def request_worker_update(worker_id: str, body: WorkerUpdateRequest, user: User | None = Depends(worker_operator)):
     async with worker_scheduling_lock:
-        repo, worker = await _get_worker_for_removal(worker_id, user)
+        repo, worker = await _get_admin_worker(worker_id, user)
         state = _revision_state(worker)
         agent_run_id = _source_update_agent(user)
         if not worker.persistent or not worker.update_enabled or worker.session_id is None:

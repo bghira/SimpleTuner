@@ -14,6 +14,26 @@
     width: min(30rem, calc(100% - 2rem));
 }
 
+.worker-logs-dialog {
+    width: min(64rem, calc(100% - 2rem));
+    max-height: 85vh;
+    background: var(--modal-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--modal-border);
+}
+
+.worker-logs-dialog::backdrop {
+    background: var(--modal-backdrop);
+}
+
+.worker-logs-dialog pre {
+    max-height: 65vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: inherit;
+}
+
 .worker-latency-dialog {
     width: min(64rem, calc(100% - 2rem));
     max-height: 85vh;

@@ -582,7 +582,7 @@ class JobRepository(BaseSQLiteStore):
                 UPDATE jobs
                 SET error_message = CASE WHEN error_message = ? THEN NULL ELSE error_message END,
                     completed_at = CASE WHEN error_message = ? THEN NULL ELSE completed_at END
-                WHERE job_id = ? AND provider = 'worker'
+                WHERE job_id = ? AND provider IN ('worker', 'kubeflow')
                   AND status IN ('starting', 'training', 'running')
                   AND (
                     json_extract(metadata, '$.worker_id') = ?
@@ -617,6 +617,29 @@ class JobRepository(BaseSQLiteStore):
         tails = await self.get_worker_log_tails(job_id)
         return "\n".join(tails.values()) if tails else None
 
+    _WORKER_LOG_SOURCE = """COALESCE(NULLIF(worker_job_logs.worker_id, ''), CASE
+        WHEN jobs.status IN ('starting', 'running', 'training')
+          OR NOT COALESCE(json_array_length(jobs.metadata, '$.worker_ids'), 0)
+        THEN json_extract(jobs.metadata, '$.worker_id')
+    END)"""
+
+    async def latest_worker_log(self, worker_id: str, user_id: int | None) -> tuple[str, str] | None:
+        def _read():
+            with self.transaction() as conn:
+                row = conn.execute(
+                    f"""
+                    SELECT jobs.job_id, log_tail FROM worker_job_logs JOIN jobs USING (job_id)
+                    WHERE {self._WORKER_LOG_SOURCE} = ? AND (? IS NULL OR jobs.user_id = ?)
+                      AND jobs.provider IN ('worker', 'kubeflow') AND trim(log_tail) != ''
+                    ORDER BY COALESCE(jobs.started_at, jobs.created_at) DESC, worker_job_logs.worker_id DESC
+                    LIMIT 1
+                    """,
+                    (worker_id, user_id, user_id),
+                ).fetchone()
+                return (row["job_id"], row["log_tail"]) if row else None
+
+        return await asyncio.to_thread(_read)
+
     async def list_worker_log_tails(self, user_id: int | None, since: datetime) -> list[tuple[str, str, str]]:
         """Return visible active and recently finished log tails with a known source."""
 
@@ -624,12 +647,8 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 rows = conn.execute(
-                    """
-                    SELECT jobs.job_id, log_tail, COALESCE(NULLIF(worker_job_logs.worker_id, ''), CASE
-                        WHEN jobs.status IN ('starting', 'running', 'training')
-                          OR NOT COALESCE(json_array_length(jobs.metadata, '$.worker_ids'), 0)
-                        THEN json_extract(jobs.metadata, '$.worker_id')
-                    END) AS source_id
+                    f"""
+                    SELECT jobs.job_id, log_tail, {self._WORKER_LOG_SOURCE} AS source_id
                     FROM worker_job_logs JOIN jobs USING (job_id)
                     WHERE jobs.provider = 'worker' AND (? IS NULL OR jobs.user_id = ?)
                       AND NOT COALESCE(json_extract(jobs.metadata, '$.group_check'), 0)

@@ -281,6 +281,31 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.providers["vast"].launch.assert_not_awaited()
         self.providers["replicate"].launch.assert_not_awaited()
 
+    async def test_worker_logs_use_the_matching_placement_prediction(self):
+        from simpletuner.simpletuner_sdk.server.services import worker_logs
+
+        self.state.selected = self.second
+        self.state.attempted = [self.start.offers[1]]
+        self.state.resource = Rental(id="testprediction")
+        await self.store.submit(self.state)
+        worker = SimpleNamespace(user_id=7, worker_id=self.state.worker_id, provider="replicate", is_job_bound=False)
+
+        def handle(request):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.url.path, "/v1/predictions/testprediction")
+            self.assertEqual(request.headers["Authorization"], "Bearer test-key")
+            return httpx.Response(200, json={"id": "testprediction", "logs": "booting", "output": "artifact"})
+
+        client = httpx.AsyncClient
+        with (
+            patch.object(WorkerPoolStore, "get_instance", return_value=self.store),
+            patch.object(pool_providers.ReplicatePoolProvider, "token", return_value="test-key"),
+            patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(transport=httpx.MockTransport(handle), **kw)),
+        ):
+            self.assertEqual(await worker_logs._provider_logs(worker, 7), "booting")
+            worker.worker_id = worker.worker_id[:-1] + "0"
+            self.assertIsNone(await worker_logs._provider_logs(worker, 7))
+
     async def test_replicate_prediction_must_reach_terminal_state(self):
         provider = pool_providers.ReplicatePoolProvider(7)
         provider.token = AsyncMock(return_value="api-secret")
