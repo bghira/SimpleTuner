@@ -16,6 +16,7 @@ class RuntimeConfigController:
         self.applied_step = None
         self.overrides = {}
         self.channel = None
+        self.consensus = None
 
     def snapshot(self):
         return {
@@ -35,6 +36,7 @@ class RuntimeConfigController:
 
     def _commit(self, prepared):
         attempted = []
+        failed = False
         try:
             for change in prepared:
                 attempted.append(change)
@@ -44,19 +46,37 @@ class RuntimeConfigController:
                     raise RuntimeError(f"Could not verify {change.name}")
         except Exception:
             logger.exception("Rolling back runtime configuration")
+            failed = True
+        if self.consensus:
+            failed = any(self.consensus(failed))
+        if failed:
+            rollback_failed = False
             for change in reversed(attempted):
-                HANDLERS[change.name].rollback(self.trainer, change)
-            return False
-        return True
+                try:
+                    HANDLERS[change.name].rollback(self.trainer, change)
+                except Exception:
+                    logger.exception("Runtime rollback failed")
+                    rollback_failed = True
+            if any(self.consensus(rollback_failed) if self.consensus else [rollback_failed]):
+                raise RuntimeError("Cannot continue after inconsistent runtime configuration")
+        return not failed
 
     def execute(self, request, step):
         result = {"request_id": request["request_id"], "global_step": step, "revision": self.revision}
+        error = None
         try:
             if request["expected_revision"] != self.revision:
                 raise ValueError("Runtime configuration has changed. Refresh and retry.")
             prepared = self._prepare(request["changes"])
         except ValueError as exc:
-            return dict(result, status="rejected", error=str(exc))
+            error = str(exc)
+        if self.consensus:
+            votes = self.consensus((step, self.revision, error))
+            if any(vote[:2] != (step, self.revision) for vote in votes):
+                raise RuntimeError("Ranks disagree about runtime revision or step")
+            error = next((vote[2] for vote in votes if vote[2]), None)
+        if error:
+            return dict(result, status="rejected", error=error)
         result["changes"] = {c.name: {"previous": c.previous, "value": c.value} for c in prepared}
         if request.get("dry_run"):
             return dict(result, status="validated")

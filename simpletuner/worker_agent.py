@@ -165,6 +165,7 @@ class WorkerAgent:
         self.shutdown_requested = False
         self.training_process: Optional[Any] = None
         self._heartbeat_task: Optional[asyncio.Task] = None
+        self._runtime_relay = None
         self._log_tail = ""
         self._job_config_path: Path | None = None
         self._response_tasks: set[asyncio.Task] = set()
@@ -295,6 +296,7 @@ class WorkerAgent:
                         "session_id": self.session_id,
                         "worker_uptime_seconds": monotonic() - self._started_at,
                         "manual_controls": "true",
+                        "runtime_config": "true",
                         "latency_test": "true",
                         "throughput_test": "true",
                         "dataset_config": "true",
@@ -305,6 +307,8 @@ class WorkerAgent:
                 ) as response:
                     response.raise_for_status()
                     logger.info("Connected to SSE stream")
+                    if self._runtime_relay:
+                        self._runtime_relay.wake.set()
 
                     async for line in response.aiter_lines():
                         if self.shutdown_requested:
@@ -347,6 +351,9 @@ class WorkerAgent:
                 self.training_process = None
         elif event_type == "worker_update":
             await self._update_source(event)
+        elif event_type == "runtime_config":
+            if self._runtime_relay and self._runtime_relay.execution == event["execution_id"]:
+                self._runtime_relay.wake.set()
         elif event_type == "job_manual_action":
             self._signal_manual_action(event)
         elif event_type == "job_dataset_config":
@@ -827,6 +834,18 @@ class WorkerAgent:
 
         # Set up environment
         env = os.environ.copy()
+        self._runtime_relay = None
+        if execution := event.get("runtime_execution"):
+            from simpletuner.helpers.training.runtime_config.relay import RuntimeRelay
+
+            path = job_dir / "runtime.sqlite"
+            env.update(
+                SIMPLETUNER_RUNTIME_CONFIG_DB=str(path),
+                SIMPLETUNER_RUNTIME_EXECUTION=execution,
+                SIMPLETUNER_RUNTIME_RECOVERY=json.dumps(event["runtime_recovery"]),
+            )
+            if not distributed or distributed["node_rank"] == 0:
+                self._runtime_relay = RuntimeRelay(path, execution, job_id, self.config)
         env.pop("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT", None)
         if checkpoint is not None:
             env["SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"] = str(checkpoint)
@@ -914,6 +933,8 @@ class WorkerAgent:
         if process is None:
             raise RuntimeError("Training process is not initialized")
 
+        relay = self._runtime_relay
+        relay_task = asyncio.create_task(relay.run()) if relay else None
         check_error = None
         if job.get("group_check"):
             try:
@@ -943,6 +964,12 @@ class WorkerAgent:
                     if self.current_job is job:
                         self._log_tail = (self._log_tail + line)[-WORKER_LOG_TAIL_SIZE:]
             exit_code = await asyncio.to_thread(process.wait)
+        if relay_task:
+            relay.finished = True
+            relay.wake.set()
+            await relay_task
+            if self._runtime_relay is relay:
+                self._runtime_relay = None
         if self.current_job is not job or self._stopping_job is job:
             return
         logger.info(f"Training finished with exit code: {exit_code}")

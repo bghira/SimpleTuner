@@ -14,8 +14,8 @@ class RuntimeJournal:
     def close(self):
         self.db.close()
 
-    def begin(self):
-        self.execution_id = uuid4().hex
+    def begin(self, execution_id=None):
+        self.execution_id = execution_id or uuid4().hex
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS run (id INTEGER PRIMARY KEY, execution TEXT, snapshot TEXT);
@@ -28,6 +28,12 @@ class RuntimeJournal:
         )
         self.db.execute("INSERT OR REPLACE INTO run VALUES (1, ?, NULL)", (self.execution_id,))
         return self.execution_id
+
+    def is_current(self):
+        return bool(self.db.execute("SELECT 1 FROM run WHERE execution=?", (self.execution_id,)).fetchone())
+
+    def ready(self):
+        return bool(self.db.execute("SELECT 1 FROM run WHERE snapshot IS NOT NULL").fetchone())
 
     def snapshot(self):
         run = self.db.execute("SELECT execution, snapshot FROM run").fetchone()
@@ -48,6 +54,10 @@ class RuntimeJournal:
                 if previous["request"] != request or previous["actor"] != actor:
                     raise ValueError("Request ID already used")
                 return previous
+            if self.db.execute(
+                "SELECT 1 FROM changes WHERE execution=? AND result IS NULL", (request["execution_id"],)
+            ).fetchone():
+                raise ValueError("Another runtime update is pending")
             current = self.snapshot()
             if request["execution_id"] != current["execution_id"] or request["expected_revision"] != current["revision"]:
                 raise ValueError("Runtime configuration changed. Refresh and retry.")
@@ -97,7 +107,26 @@ class RuntimeJournal:
 
 def connect_controller(controller):
     path = os.environ.get("SIMPLETUNER_RUNTIME_CONFIG_DB")
-    if path and controller.trainer.accelerator.num_processes == 1:
-        journal = RuntimeJournal(path, os.environ["SIMPLETUNER_RUNTIME_EXECUTION"])
-        journal.publish(controller.snapshot())
+    if not path:
+        return
+    accelerator = controller.trainer.accelerator
+    journal = RuntimeJournal(path, os.environ["SIMPLETUNER_RUNTIME_EXECUTION"]) if accelerator.is_main_process else None
+    if accelerator.num_processes > 1:
+        from .distributed import DistributedChannel
+
+        controller.channel = DistributedChannel(journal, accelerator)
+        controller.consensus = controller.channel.agree
+        revisions = controller.consensus(controller.revision)
+        if len(set(revisions)) != 1:
+            raise RuntimeError("Ranks resumed different runtime configuration revisions")
+    else:
         controller.channel = journal
+
+    for change in json.loads(os.environ.get("SIMPLETUNER_RUNTIME_RECOVERY", "[]")):
+        if change["revision"] <= controller.revision:
+            continue
+        result = controller.execute(change["request"], change["global_step"])
+        if result["status"] != "applied" or result["revision"] != change["revision"]:
+            raise RuntimeError("Cannot reconcile runtime configuration with the last checkpoint")
+    if journal:
+        journal.publish(controller.snapshot())

@@ -461,6 +461,9 @@ class WorkerManager:
             )
             if not claimed:
                 return
+            from .runtime_config_service import prepare_worker_runtime
+
+            prepare_worker_runtime(event, ids)
             delivered = push_group_commands(
                 {
                     worker.worker_id: {
@@ -618,6 +621,10 @@ class WorkerManager:
                 {"status": WorkerStatus.BUSY, "current_job_id": job.job_id},
                 expected_job_id=worker.current_job_id,
             )
+        from .runtime_config_service import prepare_worker_runtime
+
+        if assigned_worker is not None:
+            prepare_worker_runtime(event, [worker.worker_id])
         success = assigned_worker is not None and await push_to_worker(worker.worker_id, event)
 
         if success:
