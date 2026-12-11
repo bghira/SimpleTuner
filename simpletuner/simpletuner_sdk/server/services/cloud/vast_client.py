@@ -1,7 +1,7 @@
 """Vast.ai GPU and local-volume operations."""
 
 import httpx
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, PositiveInt, computed_field
 
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
@@ -128,7 +128,7 @@ class VastMutationResult(BaseModel):
 
 class VastInstanceCreated(BaseModel):
     success: bool
-    new_contract: int | None = None
+    new_contract: PositiveInt | None = None
 
 
 class VastClient:
@@ -169,11 +169,12 @@ class VastClient:
             payload["volume_info"] = {"mount_path": "/workspace", "create_new": False, "volume_id": volume_id}
         response = await self._request("PUT", f"/asks/{offer_id}/", json=payload)
         result = VastInstanceCreated.model_validate_json(response)
+        # Vast returns success=false with a billable contract when created stopped.
+        if result.new_contract is not None:
+            return result.new_contract
         if not result.success:
             raise VastOfferConflict("Vast.ai declined the rental. Refresh the offers and try again.")
-        if result.new_contract is None:
-            raise httpx.RequestError("Vast.ai did not return an instance ID.")
-        return result.new_contract
+        raise httpx.RequestError("Vast.ai did not return an instance ID.")
 
     async def list(self) -> VastVolumes:
         response = await self._request("GET", "/volumes/", params={"owner": "me", "type": "local_volume"})

@@ -212,7 +212,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
             self.assertTrue(payload["env"]["SIMPLETUNER_WORKER_TOKEN"])
             self.assertEqual(payload["args"], ["simpletuner", "worker"])
-            return httpx.Response(200, json={"success": True, "new_contract": 42})
+            return httpx.Response(200, json={"success": False, "new_contract": 42, "instance_api_key": "private"})
 
         with (
             patch.dict(os.environ, {"VAST_API_KEY": "secret"}),
@@ -226,11 +226,27 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             result = await self.client.post(path, json=body)
             self.assertEqual(result.status_code, 201)
             self.assertEqual(result.json()["instance_id"], 42)
+            self.assertNotIn("private", result.text)
+            repo.delete_worker.assert_not_awaited()
             self.assertNotIn("token", result.json())
             self.assertEqual(repo.create_worker.await_args.args[0].provider, "vast")
             await self.client.put(self.base + "/hosts/31/ban", json={"note": "Slow"})
             self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
             repo.create_worker.assert_awaited_once()
+
+    async def test_vast_deploy_distinguishes_a_rejected_offer_from_a_stopped_contract(self):
+        client = VastClient("test-token")
+        options = dict(offer_id=1, worker_id="worker", token="worker-token", url="https://example.test", volume_id=None)
+        with self.mock_vast(lambda request: httpx.Response(200, json={"success": False})):
+            with self.assertRaises(vast.VastOfferConflict):
+                await client.deploy(**options, storage_only=True)
+
+        def running(request):
+            self.assertEqual(json.loads(request.content)["target_state"], "running")
+            return httpx.Response(200, json={"success": True, "new_contract": 17})
+
+        with self.mock_vast(running):
+            self.assertEqual(await client.deploy(**options, storage_only=False), 17)
 
     async def test_empty_catalog_is_not_an_error(self):
         with self.mock_vast(lambda _: httpx.Response(200, json={"offers": []})):
