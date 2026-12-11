@@ -151,7 +151,7 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 The Cloud dashboard includes a sync button for discovering orphaned jobs:
 
-1. Click the **Sync** button in the job list toolbar
+1. Click the **Sync Jobs** button in the job list toolbar
 2. The button shows a loading spinner during sync
 3. On success, a toast notification shows: *"Discovered N jobs from Replicate"*
 4. The job list and metrics automatically refresh

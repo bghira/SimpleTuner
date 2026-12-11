@@ -52,6 +52,23 @@ def register_publishing_fields(registry: "FieldRegistry") -> None:
 
     registry._add_field(
         ConfigField(
+            name="return_worker_outputs",
+            arg_name="--return_worker_outputs",
+            ui_label="Return Remote Worker Outputs",
+            field_type=FieldType.CHECKBOX,
+            tab="publishing",
+            section="publishing_controls",
+            default_value=False,
+            help_text="After a GPU worker finishes training, send its output directory back to the orchestrator.",
+            tooltip="Uses the existing worker connection and produces a downloadable archive. Does not require an object store.",
+            importance=ImportanceLevel.IMPORTANT,
+            order=4,
+            documentation="OPTIONS.md#--return_worker_outputs",
+        )
+    )
+
+    registry._add_field(
+        ConfigField(
             name="publishing_config",
             arg_name="--publishing_config",
             ui_label="Additional Publishing Targets",

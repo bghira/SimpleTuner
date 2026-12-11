@@ -1,0 +1,137 @@
+{% from 'partials/hero_cta.html' import hero_cta %}
+
+<section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
+         x-cloak aria-label="Vast.ai marketplace">
+    <nav class="d-flex gap-2 mb-3" aria-label="Vast.ai resources">
+        {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('volumes', 'Volumes', 'database')] %}
+            <button type="button" class="btn btn-sm"
+                    :class="vastPanel === '{{ panel }}' ? 'btn-primary' : 'btn-outline-secondary'"
+                    :aria-expanded="vastPanel === '{{ panel }}'" aria-controls="cloud-vast-{{ panel }}"
+                    @click="openVastPanel('{{ panel }}')">
+                <i class="fas fa-{{ icon }} me-1" aria-hidden="true"></i>{{ label }}
+            </button>
+        {% endfor %}
+    </nav>
+
+    {{ hero_cta(
+        theme='indigo',
+        icon_class='fa-server',
+        title='Train on Vast.ai',
+        description='Find a GPU for your training run, rent it on Vast.ai, and connect it as a SimpleTuner worker.',
+        show_condition="!vastPanel",
+        show_dismiss=false,
+        cta_primary={'label': 'Find GPUs', 'icon': 'fa-search', 'action': "openVastPanel('offers')"},
+        cta_secondary={'label': 'Set Up a Worker', 'action': "showSettingsPanel = true"}
+    ) }}
+
+    <section class="cloud-card" id="cloud-vast-offers" x-show="vastPanel === 'offers'"
+             aria-labelledby="cloud-vast-offers-heading">
+        <div class="cloud-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <h3 class="h6 mb-0" id="cloud-vast-offers-heading" tabindex="-1">GPU Marketplace</h3>
+            <a class="btn btn-sm btn-outline-secondary" href="https://console.vast.ai/create/"
+               target="_blank" rel="noopener noreferrer">
+                Open Vast Marketplace <i class="fas fa-external-link-alt ms-1" aria-hidden="true"></i>
+            </a>
+        </div>
+        <div class="cloud-card-body">
+            <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
+            <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="search()">
+                <p class="small text-info mb-0" x-show="volumeId">
+                    Searching the host for volume #<span x-text="volumeId"></span>.
+                    <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
+                            @click="clearVolumeFilter()">Clear volume filter</button>
+                </p>
+                <div class="col-sm">
+                    <label class="form-label" for="cloud-vast-gpus">GPUs</label>
+                    <select class="form-select" id="cloud-vast-gpus" x-model.number="numGpus" :disabled="loading">
+                        <option value="1">1 GPU</option>
+                        <option value="2">2 GPUs</option>
+                        <option value="4">4 GPUs</option>
+                        <option value="8">8 GPUs</option>
+                    </select>
+                </div>
+                <div class="col-sm">
+                    <label class="form-label" for="cloud-vast-vram">VRAM per GPU</label>
+                    <select class="form-select" id="cloud-vast-vram" x-model.number="minVram" :disabled="loading">
+                        <option value="12">12 GB or more</option>
+                        <option value="24">24 GB or more</option>
+                        <option value="48">48 GB or more</option>
+                        <option value="80">80 GB or more</option>
+                    </select>
+                </div>
+                <div class="col-sm">
+                    <label class="form-label" for="cloud-vast-hours">Minimum rental hours</label>
+                    <input class="form-control" type="number" id="cloud-vast-hours" min="1" step="1" required
+                           x-model.number="minHours" :disabled="loading">
+                </div>
+                <div class="col-sm-auto">
+                    <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
+                </div>
+            </form>
+
+            <fieldset class="mb-3">
+                <legend class="h6">Expected data transfer per hour</legend>
+                <div class="row g-2">
+                    {% for direction, label in [('download', 'Download to instance'), ('upload', 'Upload from instance')] %}
+                        <div class="col-sm-6 col-xl-4">
+                            <label class="form-label small" for="cloud-vast-{{ direction }}">{{ label }} (TiB/h)</label>
+                            <input class="form-control" id="cloud-vast-{{ direction }}" type="number" min="0" step="any"
+                                   placeholder="0" x-model.number="{{ direction }}TiB" @input.stop @change.stop>
+                        </div>
+                    {% endfor %}
+                </div>
+                <p class="small text-danger mt-1 mb-0" role="alert" x-show="downloadTiB < 0 || uploadTiB < 0">
+                    Enter zero or a positive transfer amount.
+                </p>
+            </fieldset>
+
+            <p x-show="loading" role="status" class="small text-muted">Searching for offers…</p>
+            <p x-show="error && !loading" x-text="error" role="alert" class="alert alert-warning"></p>
+            <p x-show="searched && !loading && !error && !offers.length" role="status" class="small text-muted">
+                No offers match these filters. Try fewer GPUs, less VRAM, or a shorter rental window.
+            </p>
+            <div class="table-responsive" x-show="offers.length">
+                <table class="table table-sm align-middle mb-0">
+                    <caption class="caption-top small text-muted">
+                        Up to 20 matches by lowest base price, sorted by estimated hourly cost. Estimates include the instance, 60 GB of disk, and your expected transfers.
+                    </caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">GPU</th>
+                            <th scope="col">VRAM per GPU</th>
+                            <th scope="col">Country</th>
+                            <th scope="col">Download</th>
+                            <th scope="col">Upload</th>
+                            <th scope="col">Estimated price per hour</th>
+                            <th scope="col">Remaining rental window</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template x-for="offer in pricedOffers" :key="offer.id">
+                            <tr>
+                                <td x-text="`${offer.num_gpus} × ${offer.gpu_name}`"></td>
+                                <td x-text="`${(offer.vram_mib / 1024).toFixed(1)} GiB`"></td>
+                                <td x-text="countryName(offer.geolocation)"></td>
+                                {% for direction in ['download', 'upload'] %}
+                                    <td>
+                                        <span class="text-nowrap" x-text="offer.{{ direction }}_mbps == null ? 'Speed unavailable' : offer.{{ direction }}_mbps.toLocaleString() + ' Mbps'"></span>
+                                        <small class="d-block text-muted text-nowrap" x-text="formatTransferPrice(offer.{{ direction }}_usd_per_tib)"></small>
+                                    </td>
+                                {% endfor %}
+                                <td>
+                                    <span x-text="offer.estimatedUsdPerHour == null ? 'Unavailable' : '$' + offer.estimatedUsdPerHour.toFixed(3)"></span>
+                                    <small class="d-block text-muted text-nowrap" x-show.important="downloadTiB || uploadTiB"
+                                           x-text="'Base $' + offer.usd_per_hour.toFixed(3)"></small>
+                                </td>
+                                <td x-text="`${Math.floor(offer.duration_seconds / 3600).toLocaleString()} h`"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    {% include 'partials/cloud_vast_volumes.html' %}
+
+</section>

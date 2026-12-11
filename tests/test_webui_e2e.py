@@ -43,9 +43,9 @@ class _TrainerPageMixin:
         driver.execute_script(
             """
             const comp = window.Alpine.$data(document.querySelector('#cloud-tab-content'));
-            comp.providers = [{ id: 'replicate', name: 'Replicate', configured: true }];
-            comp.isActiveProviderConfigured = () => true;
-            comp.getActiveProvider = () => ({ id: 'replicate', name: 'Replicate', configured: true });
+            comp.providers = comp.providers.map(provider =>
+                provider.id === 'replicate' ? { ...provider, configured: true } : provider
+            );
             comp.activeProvider = 'replicate';
             comp.onboarding = {
                 data_understood: true,
@@ -495,6 +495,43 @@ class WorkerUptimeTestCase(WebUITestCase):
 class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
+
+    def test_job_details_link_to_the_received_worker_outputs(self):
+        import asyncio
+        from uuid import uuid4
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        job_id = "returned-worker-output"
+        config_name = "Worker archive browser test"
+        self.register_job(job_id, "Archive worker", "L40S", config_name=config_name)
+        repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        asyncio.run(repo.update(job_id, {"metadata": {"config": {"return_worker_outputs": True}}}))
+        upload = f"{self.base_url}/api/workers/job/{job_id}/output-archive/{uuid4().hex}"
+        headers = {"X-Worker-Token": f"{job_id}-token"}
+        artifact = b"worker archive test payload"
+        requests.put(upload, headers=headers, params={"offset": 0}, data=artifact, timeout=10).raise_for_status()
+        requests.post(upload, headers=headers, json={"size": len(artifact)}, timeout=10).raise_for_status()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            row = wait.until(
+                EC.element_to_be_clickable(
+                    (By.XPATH, f"//div[contains(@class, 'job-queue-item')][.//div[text()='{config_name}']]")
+                )
+            )
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", row)
+            row.click()
+            link = wait.until(EC.visibility_of_element_located((By.LINK_TEXT, "Download worker outputs")))
+            download = f"{self.base_url}/api/cloud/jobs/{job_id}/output-archive"
+            self.assertEqual(link.get_attribute("href"), download)
+            self.assertEqual(requests.get(download, timeout=10).content, artifact)
+
+        self.for_each_browser("remote_worker_output_download", scenario)
 
     def test_running_worker_shows_remote_logs_and_clears_local_pid_error(self):
         job_id = "remote-log-queue"
@@ -5281,6 +5318,43 @@ class EventDockUptimeTestCase(_TrainerPageMixin, WebUITestCase):
 class PublishingCheckpointFlowTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def test_return_worker_outputs_saves_and_reloads(self):
+        self.with_sample_environment()
+        config_path = self.config_dir / "test-config" / "config.json"
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            page = self._trainer_page(driver)
+            checkbox = (By.CSS_SELECTOR, '#publishing-tab-content input[name="return_worker_outputs"]')
+            save_button = (By.CSS_SELECTOR, "button[aria-label='Save configuration']")
+
+            def click(locator):
+                element = wait.until(EC.element_to_be_clickable(locator))
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
+                element.click()
+
+            driver.get(f"{self.base_url}/web/trainer#publishing")
+            page.wait_for_tab("publishing")
+            self.dismiss_onboarding(driver)
+            click((By.CSS_SELECTOR, "#publishing-tab-content .hero-dismiss-btn"))
+            self.assertFalse(wait.until(EC.visibility_of_element_located(checkbox)).is_selected())
+            for expected in (True, False):
+                click(checkbox)
+                click(save_button)
+                click((By.ID, "confirmSaveConfigButton"))
+                wait.until(
+                    lambda _: str(json.loads(config_path.read_text()).get("return_worker_outputs", False)).lower()
+                    == str(expected).lower()
+                )
+                wait.until(lambda d: not d.find_element(*save_button).is_enabled())
+                driver.refresh()
+                page.wait_for_tab("publishing")
+                self.dismiss_onboarding(driver)
+                wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+                self.assertEqual(wait.until(EC.visibility_of_element_located(checkbox)).is_selected(), expected)
+
+        self.for_each_browser("return_worker_outputs", scenario)
+
     def test_root_only_checkpoint_setting_survives_save_and_reload(self) -> None:
         self.with_sample_environment()
         config_path = self.config_dir / "test-config" / "config.json"
@@ -9304,13 +9378,22 @@ class TrainerValidationToastTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("validation_toast", scenario)
 
 
-class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
+class _CloudProviderPageMixin(_TrainerPageMixin):
+    def setUp(self):
+        super().setUp()
+        self.with_sample_environment()
+        state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
+        state.raise_for_status()
+        steps = {step["id"]: {"completed_version": step["version"]} for step in state.json()["onboarding"]["steps"]}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+
+
+class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
-    def test_configuration_and_billing_are_direct_actions(self) -> None:
-        self.with_sample_environment()
+    def test_providers_share_the_toolbar_and_configuration_drawer(self) -> None:
 
-        def scenario(driver, _browser):
+        def scenario(driver, browser):
             page = self._trainer_page(driver)
             wait = WebDriverWait(driver, 10)
             page.navigate_to_trainer()
@@ -9318,41 +9401,69 @@ class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
             page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
             self._show_configured_cloud_dashboard(driver)
 
-            toolbar = driver.find_element(By.CLASS_NAME, "cloud-action-bar")
-            gear = toolbar.find_element(By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']")
+            toolbar = driver.find_element(By.CSS_SELECTOR, ".cloud-action-bar")
+            self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, ".cloud-action-bar")), 1)
+            settings = toolbar.find_element(By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']")
             billing = toolbar.find_element(By.CSS_SELECTOR, "a[title='Billing']")
-            self.assertEqual(gear.accessible_name, "Configuration")
-            self.assertTrue(gear.find_element(By.CLASS_NAME, "fa-cog").is_displayed())
-            self.assertTrue(billing.find_element(By.CLASS_NAME, "fa-dollar-sign").is_displayed())
-            self.assertEqual(billing.get_attribute("href"), "https://replicate.com/account/billing")
-            self.assertEqual(billing.get_attribute("target"), "_blank")
-
-            driver.set_window_size(390, 900)
-            self.assertTrue(
-                driver.execute_script(
-                    """
-                    const bounds = arguments[0].getBoundingClientRect();
-                    return [arguments[1], arguments[2]].every(button => {
-                        const box = button.getBoundingClientRect();
-                        return box.left >= bounds.left && box.right <= Math.min(bounds.right, window.innerWidth);
-                    });
-                    """,
-                    toolbar,
-                    gear,
-                    billing,
-                ),
-                "Both actions should fit inside the toolbar on a narrow screen",
-            )
-            driver.set_window_size(1280, 900)
-
-            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
-            gear.click()
-            panel = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
-            self.assertEqual(gear.get_attribute("aria-expanded"), "true")
-            self.assertTrue(panel.find_element(By.CSS_SELECTOR, "a[title='Documentation']").is_displayed())
-            panel.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
-            wait.until(EC.invisibility_of_element(panel))
-            self.assertEqual(gear.get_attribute("aria-expanded"), "false")
+            panel = driver.find_element(By.ID, "cloud-settings-panel")
+            for provider, billing_url, settings_id in (
+                ("replicate", "https://replicate.com/account/billing", "replicate-api-key-status"),
+                ("vast", "https://cloud.vast.ai/billing/", "vast-config-key"),
+            ):
+                page.click_element(By.CSS_SELECTOR, f"[data-provider-tab='{provider}']")
+                controls = [el for el in toolbar.find_elements(By.CSS_SELECTOR, "button, a") if el.is_displayed()]
+                labels = ["Submit Job", "Validate Configuration", "Job Queue", "Configuration", "Billing"]
+                self.assertEqual([el.text for el in controls], labels)
+                self.assertEqual(billing.get_attribute("href"), billing_url)
+                self.assertEqual(billing.get_attribute("target"), "_blank")
+                for width in (390, 710, 1280):
+                    if browser == "chrome":
+                        driver.execute_cdp_cmd(
+                            "Emulation.setDeviceMetricsOverride",
+                            {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": True},
+                        )
+                    else:
+                        driver.set_window_size(width, 900)
+                    wait.until(lambda _d: [el.text for el in controls] == labels)
+                    self.assertTrue(
+                        driver.execute_script(
+                            """
+                            const toolbar = arguments[0].getBoundingClientRect();
+                            return arguments[1].every(el => {
+                                const r = el.getBoundingClientRect();
+                                return r.left >= toolbar.left && r.right <= Math.min(toolbar.right, innerWidth);
+                            });
+                            """,
+                            toolbar,
+                            controls,
+                        ),
+                        f"{provider} toolbar overflow at {width}px",
+                    )
+                if browser == "chrome":
+                    driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+                self.assertEqual(settings.get_attribute("aria-expanded"), "false")
+                settings.click()
+                wait.until(EC.visibility_of_element_located((By.ID, settings_id)))
+                self.assertEqual(settings.get_attribute("aria-expanded"), "true")
+                self.assertTrue(driver.execute_script("return arguments[0].matches(':modal')", panel))
+                other_settings = "replicate-api-key-status" if provider == "vast" else "vast-config-key"
+                self.assertFalse(panel.find_element(By.ID, other_settings).is_displayed())
+                guide = panel.find_element(By.CSS_SELECTOR, "a[title='Documentation']")
+                self.assertTrue(guide.is_displayed())
+                self.assertIn("browse-vastai-gpus" if provider == "vast" else "/REPLICATE/", guide.get_attribute("href"))
+                if provider == "vast":
+                    driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+                else:
+                    panel.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
+                wait.until(EC.invisibility_of_element(panel))
+                wait.until(lambda _d: settings.get_attribute("aria-expanded") == "false")
+                self.assertEqual(driver.switch_to.active_element, settings)
+                if provider == "replicate":
+                    toolbar.find_element(By.CLASS_NAME, "cloud-submit-btn").click()
+                    wizard = wait.until(EC.visibility_of_element_located((By.ID, "cloud-pre-submit")))
+                    self.assertFalse(driver.find_element(By.ID, "training-launch-picker-vast").is_displayed())
+                    wizard.find_element(By.CSS_SELECTOR, "[aria-label='Close submit dialog']").click()
+                    wait.until(EC.invisibility_of_element(wizard))
 
         self.for_each_browser("cloud_toolbar_actions", scenario)
 
@@ -9386,6 +9497,302 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertTrue(checkbox.is_selected())
 
         self.for_each_browser("test_cloud_tab_visible_when_default_setting_omitted", scenario)
+
+
+class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_direct_cloud_load_search_and_provider_switch(self):
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            replicate = (By.CSS_SELECTOR, "[data-provider-tab='replicate']")
+            vast = (By.CSS_SELECTOR, "[data-provider-tab='vast']")
+            panel = (By.ID, "cloud-vast-marketplace")
+            wait.until(EC.element_to_be_clickable(vast))
+            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
+            self.assertFalse(driver.find_element(*panel).is_displayed())
+            toolbar = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-action-bar")))
+            submit_job = toolbar.find_element(By.CLASS_NAME, "cloud-submit-btn")
+            self.assertFalse(submit_job.is_enabled())
+            self.assertEqual(submit_job.get_attribute("aria-controls"), "cloud-pre-submit")
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                window.vastSearches = [];
+                window.fetch = async (url, options) => {
+                    if (typeof url !== 'string' || !url.startsWith('/api/cloud/providers/vast/offers?')) {
+                        return original(url, options);
+                    }
+                    window.vastSearches.push(Object.fromEntries(new URL(url, location.href).searchParams));
+                    if (window.vastSearches.length === 2) return Response.json({offers: []});
+                    return Response.json({offers: [{
+                        id: 1, gpu_name: 'L40S', num_gpus: 4, vram_mib: 49140,
+                        usd_per_hour: 2.1, duration_seconds: 45000, geolocation: 'Oregon, US',
+                        download_mbps: 1250.5, upload_mbps: 340, download_usd_per_tib: 1.25, upload_usd_per_tib: 3.75
+                    }, {
+                        id: 2, gpu_name: 'A6000', num_gpus: 4, vram_mib: 49152, geolocation: 'Canada, CA',
+                        usd_per_hour: 3, duration_seconds: 86400, download_mbps: null, upload_mbps: 500,
+                        download_usd_per_tib: null, upload_usd_per_tib: 0
+                    }]});
+                };
+                """
+            )
+            driver.find_element(*vast).click()
+            wait.until(EC.visibility_of_element_located(panel))
+            self.assertEqual(driver.find_element(*vast).get_attribute("aria-pressed"), "true")
+            self.assertTrue(submit_job.is_enabled())
+            self.assertEqual(submit_job.get_attribute("aria-controls"), "training-launch-picker-vast")
+            self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
+            self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
+            self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
+            setup = driver.find_element(By.XPATH, "//button[normalize-space()='Set Up a Worker']")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", setup)
+            setup.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "vast-config-key")))
+            close = (By.CSS_SELECTOR, "button[aria-label='Close configuration']")
+            driver.find_element(*close).click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-settings-panel")))
+            self.assertEqual(driver.switch_to.active_element, setup)
+            find_gpus = driver.find_element(
+                By.XPATH, "//*[@id='cloud-vast-marketplace']//button[normalize-space()='Find GPUs']"
+            )
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", find_gpus)
+            find_gpus.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, "#cloud-vast-marketplace .hero-cta")))
+
+            Select(driver.find_element(By.ID, "cloud-vast-gpus")).select_by_value("4")
+            Select(driver.find_element(By.ID, "cloud-vast-vram")).select_by_value("48")
+            hours = driver.find_element(By.ID, "cloud-vast-hours")
+            hours.clear()
+            hours.send_keys("12")
+            submit = (By.CSS_SELECTOR, "#cloud-vast-offers-form button[type='submit']")
+            driver.find_element(*submit).click()
+
+            table_rows = (By.CSS_SELECTOR, "#cloud-vast-offers tbody tr")
+            rows = wait.until(EC.visibility_of_all_elements_located(table_rows))
+            self.assertEqual(
+                [cell.text for cell in rows[0].find_elements(By.TAG_NAME, "td")],
+                [
+                    "4 × L40S",
+                    "48.0 GiB",
+                    "United States",
+                    "1,250.5 Mbps\n$1.25/TiB",
+                    "340 Mbps\n$3.75/TiB",
+                    "$2.100",
+                    "12 h",
+                ],
+            )
+            self.assertIn("Speed unavailable\nRate unavailable", rows[1].text)
+            upload = driver.find_element(By.ID, "cloud-vast-upload")
+            download = driver.find_element(By.ID, "cloud-vast-download")
+            upload.clear()
+            upload.send_keys("1")
+            wait.until(EC.text_to_be_present_in_element(table_rows, "4 × A6000"))
+            self.assertIn("$0.00/TiB", rows[1].text)
+            self.assertIn("$5.850\nBase $2.100", rows[0].text)
+            download.clear()
+            download.send_keys("0.5")
+            wait.until(EC.text_to_be_present_in_element(table_rows, "$6.475"))
+            self.assertIn("Unavailable\nBase $3.000", rows[1].text)
+            for field in (upload, download):
+                field.send_keys(Keys.END, *[Keys.BACKSPACE] * len(field.get_property("value")))
+            wait.until(lambda _d: rows[0].find_elements(By.TAG_NAME, "td")[5].text == "$2.100")
+            self.assertEqual(driver.execute_script("return window.vastSearches.length"), 1)
+            self.assertEqual(
+                driver.execute_script("return window.vastSearches[0]"),
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
+            )
+
+            replicate_button = driver.find_element(*replicate)
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", replicate_button)
+            replicate_button.click()
+            wait.until(EC.invisibility_of_element_located(panel))
+            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
+            driver.find_element(*vast).click()
+            wait.until(EC.element_to_be_clickable(submit)).click()
+            wait.until(EC.text_to_be_present_in_element(panel, "No offers match these filters"))
+            self.assertEqual(
+                driver.execute_script("return window.vastSearches[1]"),
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
+            )
+            configuration = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
+            driver.find_element(*configuration).click()
+            wait.until(EC.visibility_of_element_located((By.ID, "vast-config-key")))
+            self.assertEqual(driver.find_element(*configuration).get_attribute("aria-expanded"), "true")
+            driver.find_element(*close).click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-settings-panel")))
+            self.assertTrue(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
+            self.assertEqual(driver.find_element(By.ID, "cloud-vast-hours").get_property("value"), "12")
+
+        self.for_each_browser("vast_cloud_marketplace", scenario)
+
+    def test_toolbar_submits_to_the_selected_worker_and_opens_the_queue(self):
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            submit = (By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn")
+            picker = (By.ID, "training-launch-picker-vast")
+            wait.until(EC.element_to_be_clickable(submit)).click()
+            dialog = wait.until(EC.visibility_of_element_located(picker))
+            self.assertIn("No GPU workers are available", dialog.text)
+            self.assertFalse(
+                dialog.find_element(By.XPATH, ".//button[normalize-space()='Run on selected workers']").is_enabled()
+            )
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
+
+            name = "Vast test worker"
+            response = requests.post(f"{self.base_url}/api/admin/workers", json={"name": name}, timeout=5)
+            response.raise_for_status()
+            worker = response.json()
+            self.addCleanup(
+                requests.delete, f"{self.base_url}/api/admin/workers/{worker['worker_id']}?force=true", timeout=5
+            )
+            auth = {"X-Worker-Token": worker["token"]}
+            requests.post(
+                f"{self.base_url}/api/workers/register",
+                headers=auth,
+                json={"name": name, "persistent": True, "gpu_info": {"name": "RTX 3090", "accelerator": "cuda", "count": 1}},
+                timeout=5,
+            ).raise_for_status()
+
+            with requests.get(
+                f"{self.base_url}/api/workers/stream",
+                params={"worker_id": worker["worker_id"]},
+                headers=auth,
+                stream=True,
+                timeout=15,
+            ) as connection:
+                connection.raise_for_status()
+                wait.until(EC.element_to_be_clickable(submit)).click()
+                dialog = wait.until(EC.visibility_of_element_located(picker))
+                wait.until(EC.text_to_be_present_in_element(picker, name))
+                self.assertNotIn("This machine", dialog.text)
+                dialog.find_element(By.CSS_SELECTOR, ".worker-group-list input[type='checkbox']").click()
+                run = (
+                    By.XPATH,
+                    "//*[@id='training-launch-picker-vast']//button[normalize-space()='Run on selected workers']",
+                )
+                wait.until(EC.element_to_be_clickable(run)).click()
+                status = (By.ID, "cloud-vast-training-status")
+                wait.until(EC.text_to_be_present_in_element(status, f"submitted to {name}"))
+                job_id = driver.find_element(*status).text.split("Job ID: ")[-1].strip()
+                job = requests.get(f"{self.base_url}/api/cloud/jobs/{job_id}", timeout=5)
+                job.raise_for_status()
+                self.assertEqual(job.json()["job"]["metadata"]["worker_id"], worker["worker_id"])
+
+                queue = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-job-queue']")
+                wait.until(EC.element_to_be_clickable(queue)).click()
+                history = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-job-queue a[href='#job_queue']")))
+                history.click()
+                queue_panel = (By.ID, "job-queue-tab-content")
+                wait.until(EC.visibility_of_element_located(queue_panel))
+                self.assertEqual(driver.execute_script("return location.hash"), "#job_queue")
+                requests.post(
+                    f"{self.base_url}/api/workers/job/{job_id}/status", headers=auth, json={"status": "completed"}, timeout=5
+                ).raise_for_status()
+
+        self.for_each_browser("vast_cloud_training_and_queue", scenario)
+
+    def test_volume_lifecycle_requires_confirmation_and_filters_gpu_by_volume(self):
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const root = '/api/cloud/providers/vast/';
+                let owned = false, keySaved = false;
+                window.volumeWrites = [];
+                window.vastVolumeFilter = null;
+                window.fetch = async (url, options = {}) => {
+                    if (url === '/api/users/me/credentials' && options.method === 'POST') {
+                        keySaved = JSON.parse(options.body).provider === 'vast';
+                        return Response.json({success: true});
+                    }
+                    if (typeof url !== 'string' || !url.startsWith(root)) return original(url, options);
+                    const request = new URL(url, location.href);
+                    const path = request.pathname.slice(root.length);
+                    if (path === 'volumes' && !options.method) {
+                        if (!keySaved) return Response.json({detail: 'Save your Vast.ai API key'}, {status: 412});
+                        return Response.json({volumes: owned ? [{
+                            id: 12, machine_id: 99, label: 'training', size_gb: 60, status: 'initialized',
+                            usd_per_hour: 0.01, attached: false
+                        }] : []});
+                    }
+                    if (path === 'volume-offers') return Response.json({offers: [
+                        {id: 33, machine_id: 99, available_gb: 80, usd_per_hour: 0.01}
+                    ]});
+                    if (path === 'offers') {
+                        window.vastVolumeFilter = request.searchParams.get('volume_id');
+                        return Response.json({offers: []});
+                    }
+                    if (path === 'volumes' && options.method === 'POST') {
+                        owned = true;
+                        window.volumeWrites.push(JSON.parse(options.body));
+                        return Response.json({success: true, volume_id: 12}, {status: 201});
+                    }
+                    if (path === 'volumes/12' && options.method === 'DELETE') {
+                        owned = false;
+                        window.volumeWrites.push('deleted');
+                        return Response.json({success: true});
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+
+            def click(label):
+                button = wait.until(
+                    EC.element_to_be_clickable(
+                        (
+                            By.XPATH,
+                            f"//*[@id='cloud-vast-marketplace']//button[normalize-space(.)='{label}']",
+                        )
+                    )
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
+                button.click()
+
+            click("Volumes")
+            click("Configure API Key")
+            drawer = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
+            drawer.find_element(By.ID, "vast-config-key").send_keys("fake-test-key")
+            drawer.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-settings-panel"), "Vast.ai API key saved."))
+            drawer.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
+            click("New Volume")
+            wait.until(EC.element_to_be_clickable((By.ID, "vast-volume-name"))).send_keys("training")
+            click("Find volume offers")
+            click("Rent volume")
+            self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 0)
+            click("Confirm")
+            click("Find GPUs on this host")
+            wait.until(lambda d: d.execute_script("return window.vastVolumeFilter === '12'"))
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
+            self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
+            click("Volumes")
+            click("Delete volume")
+            self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 1)
+            click("Cancel")
+            click("Delete volume")
+            click("Confirm")
+            wait.until(lambda d: d.execute_script("return window.volumeWrites[1] === 'deleted'"))
+            self.assertEqual(
+                driver.execute_script("return window.volumeWrites[0]"),
+                {"offer_id": 33, "size_gb": 60, "name": "training", "max_usd_per_hour": 0.01},
+            )
+
+        self.for_each_browser("vast_volume_lifecycle", scenario)
 
 
 class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):

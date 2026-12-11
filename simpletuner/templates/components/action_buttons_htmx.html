@@ -1,4 +1,5 @@
 <!-- HTMX-enabled action buttons component -->
+{% from 'components/training_launch_picker.html' import launch_dialog, launch_htmx %}
 {% set placement = placement|default('header') %}
 {% set is_header = (placement == 'header') %}
 {% set wrapper_classes = 'action-buttons' %}
@@ -49,18 +50,10 @@
                 @click="chooseDestination()"
                 aria-haspopup="dialog"
                 aria-controls="training-launch-picker-{{ placement }}"
-                hx-trigger="launch-selected"
-                hx-sync="this:drop"
-                hx-on::config-request="event.detail.headers['X-Training-Destination'] = this.dataset.destination; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
-                hx-vals="js:{...Alpine.store('trainer').localGpuFormFields}"
-                hx-post="/api/training/start"
-                hx-include="#trainer-form"
-                hx-target="#training-status"
-                hx-swap="innerHTML"
+                {{ launch_htmx("#training-status") }}
                 hx-indicator="#run-spinner"
                 x-bind:disabled="loading || $store.trainer.activeEnvironmentIsTraining || $store.trainer.activeTab === 'cloud'"
                 x-bind:title="$store.trainer.activeEnvironmentIsTraining ? 'This environment is already training' : ($store.trainer.activeTab === 'cloud' ? 'Use Cloud tab to submit jobs' : 'Start training')"
-                hx-disabled-elt="this"
                 hx-on::before-request="const validationEl = document.getElementById('validation-results'); if(validationEl) validationEl.innerHTML = '';"
                 hx-on::after-request="window.__handleTrainerRunAfterRequest?.(this, event)">
             <i class="fas fa-play"></i>
@@ -125,29 +118,7 @@
             <button type="button" class="btn btn-outline-secondary btn-sm" @click="$refs.stopPicker.close()">Close</button>
         </dialog>
     </template>
-    <template x-teleport="body">
-        <dialog id="training-launch-picker-{{ placement }}" x-ref="picker" aria-labelledby="training-launch-title-{{ placement }}"
-                class="training-launch-dialog border border-secondary rounded p-3 text-start">
-            <h2 id="training-launch-title-{{ placement }}" class="h6">Run training on</h2>
-            {% include 'components/worker_group_gpu_models.html' %}
-            <div class="list-group worker-group-list mb-3">
-                <button type="button" class="list-group-item list-group-item-action" @click="launch('local')">
-                    Local <small class="text-muted">This machine</small>
-                </button>
-                {% include 'components/worker_group_choices.html' %}
-            </div>
-            <small class="d-block mb-2" x-show.important="hasCompatiblePair">Select hosts in rank order. The first checked host is rank 0.</small>
-            <p x-show="selected.length > 1" x-text="groupSummary()"></p>
-            <p class="small text-warning" role="status" x-show="selected.length && !canLaunchSelected">
-                Review the selected workers or choose Local to start on this machine.
-            </p>
-            <div class="d-flex flex-wrap gap-2">
-                <button type="button" class="btn btn-primary btn-sm" :disabled="!canLaunchSelected" autofocus
-                        @click="launch(selected.join(','))">Run on selected workers</button>
-                <button type="button" class="btn btn-outline-secondary btn-sm" @click="$refs.picker.close()">Cancel</button>
-            </div>
-        </dialog>
-    </template>
+    {{ launch_dialog(placement) }}
 </div>
 
 {% if is_header %}
@@ -507,7 +478,7 @@ if (!window.__trainerActionHTMXBound) {
         }
     });
 
-    window.trainingLaunchPicker = () => ({
+    window.trainingLaunchPicker = (remoteOnly = false) => ({
         ...window.workerGroupSelection(),
         get canLaunchSelected() {
             return this.selected.length > 0 && this.selected.every(id => {
@@ -521,13 +492,13 @@ if (!window.__trainerActionHTMXBound) {
             const group = await this.loadWorkers(environment, true);
             if (!group || environment !== (this.$store.trainer.activeEnvironment || 'default')) return;
             this.$refs.run.dataset.environment = environment;
-            this.selected = [...group.default_worker_ids];
+            this.selected = remoteOnly ? [] : [...group.default_worker_ids];
             this.allowMixedGpuModels = group.allow_mixed_gpu_models ?? false;
             this.workers = [
                 ...this.selected.map(id => this.lookup(id) || {id, name: id, status: 'Unavailable'}),
                 ...this.workers.filter(worker => this.isAvailable(worker) && !this.selected.includes(worker.id)),
             ];
-            if (!this.workers.length) {
+            if (!remoteOnly && !this.workers.length) {
                 this.launch('local-only');
                 return;
             }
@@ -542,9 +513,9 @@ if (!window.__trainerActionHTMXBound) {
         },
     });
 
-    window.__handleTrainerRunAfterRequest = function(button, evt) {
+    window.__handleTrainerRunAfterRequest = function(button, evt, allowCloud = false) {
         const trainer = window.Alpine.store('trainer');
-        button.disabled = trainer.activeEnvironmentIsTraining || trainer.activeTab === 'cloud';
+        button.disabled = trainer.activeEnvironmentIsTraining || (!allowCloud && trainer.activeTab === 'cloud');
         if (evt.detail.successful) {
             trainer.refreshManualTargets();
             if (evt.detail.xhr.responseText.includes('data-local-training-started')) window.initSSE?.();

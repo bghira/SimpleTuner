@@ -359,12 +359,13 @@
                             </template>
 
                             <!-- Output Location -->
-                            <template x-if="selectedJob.output_url">
+                            <template x-if="selectedJob.output_url || selectedJob.metadata?.worker_output_archive">
                                 <div class="detail-section">
                                     <div class="detail-section-header">
                                         <i class="fas fa-folder-open me-1"></i>Output Location
                                     </div>
-                                    <code class="output-path" x-text="selectedJob.output_url"></code>
+                                    {% include 'partials/worker_output_download.html' %}
+                                    <code class="output-path" x-show="selectedJob.output_url" x-text="selectedJob.output_url"></code>
                                 </div>
                             </template>
 

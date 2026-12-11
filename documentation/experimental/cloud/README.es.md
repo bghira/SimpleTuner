@@ -16,6 +16,18 @@ El sistema de entrenamiento en la nube ofrece:
 - **Seguimiento de costos** - Monitorea gasto y costos por proveedor con límites de gasto
 - **Snapshots de configuración** - Opcionalmente versiona configs de entrenamiento con git
 
+## Buscar GPU en Vast.ai
+
+Abre **Cloud → Vast.ai → Find GPUs** y elige el número de GPU, la VRAM mínima por GPU y la duración mínima del alquiler. La búsqueda muestra hosts verificados bajo demanda compatibles con la imagen oficial de worker con CUDA 13.2. El precio estimado por hora corresponde a la instancia completa con 60 GB de disco, y la ventana indica cuánto tiempo está disponible el host.
+
+Cada oferta muestra el país del host y las velocidades y tarifas de descarga y subida. Introduce los TiB por hora previstos en cada dirección desde la perspectiva de la instancia. La tabla suma esos costes al precio base por hora y reordena las ofertas mostradas. Deja ambas cantidades en cero para ver el precio base.
+
+Puedes consultar las ofertas sin clave de API. Alquila la GPU en la consola de Vast.ai y sigue [la guía de Docker](../../DOCKER.es.md) para conectarla desde **Configuration → GPU Workers**. Usa **Submit Job** para elegir el worker para el entorno activo. **Job Queue → View All Jobs** muestra el progreso, los registros y los archivos devueltos.
+
+Abre **Volumes** en la pestaña Vast.ai para listar, alquilar o eliminar volúmenes. SimpleTuner usa `VAST_API_KEY` si está configurada en el servidor. De lo contrario, usa la clave personal guardada en la pestaña Vast.ai. **Find GPUs on this host** limita la búsqueda a la misma máquina física. Al alquilar la GPU, vincula el volumen en Vast.ai y móntalo en `/workspace` para conservar el espacio de trabajo y la caché. Eliminar la instancia no detiene el cobro del volumen.
+
+Para continuar en otra máquina, publica un checkpoint completo, con el manifiesto y el estado de entrenamiento, en Cloudflare R2. Usa `provider: s3`, `region: auto`, el bucket privado y el endpoint S3 de R2. Proporciona las claves S3 al worker y configura `resume_from_checkpoint` con la URI del checkpoint en el nuevo worker. Mantén el mismo modelo, la configuración del dataset y la topología de entrenamiento.
+
 ## Conceptos clave
 
 Antes de usar entrenamiento en la nube, entiende estas tres cosas:

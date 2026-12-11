@@ -728,6 +728,10 @@ Alternative attention mechanisms समर्थित हैं, जिनक�
   ```
 यह उन monitoring tools के लिए उपयोगी है जो कई training runs से webhooks प्राप्त करते हैं ताकि यह पता चले कि किस config ने event भेजा। यदि SIMPLETUNER_JOB_ID सेट नहीं है, तो webhook payloads में job_id null होगा।
 
+### `--return_worker_outputs`
+
+GPU worker को भेजे गए जॉब के लिए Publishing में **Return Remote Worker Outputs** चालू करें। ट्रेनिंग सफल होने पर worker अपने आउटपुट की फ़ाइलें मौजूदा प्रमाणित URL से हिस्सों में ऑर्केस्ट्रेटर को भेजता है। तैयार आर्काइव जॉब की जानकारी से डाउनलोड करें। इसके लिए ऑब्जेक्ट स्टोरेज की ज़रूरत नहीं है और ट्रेनिंग के दौरान checkpoints नहीं भेजे जाते। स्थानीय ट्रेनिंग पर इसका असर नहीं पड़ता।
+
 ### `--publishing_config`
 
 - **What**: non‑Hugging Face publishing targets (S3‑compatible storage, Backblaze B2, Azure Blob Storage, Dropbox) को वर्णित करने वाला optional JSON/dict/file path.

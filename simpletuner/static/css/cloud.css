@@ -26,6 +26,54 @@
     border-bottom-color: #818cf8;
 }
 
+/* Shared provider toolbar */
+.cloud-action-bar,
+.cloud-action-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.cloud-action-bar {
+    justify-content: space-between;
+    padding: 0.875rem 1rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--border-soft);
+    border-radius: 0.5rem;
+    background: var(--card-bg);
+}
+
+.cloud-action-links .btn,
+.settings-panel-header .btn {
+    padding-inline: var(--spacing-sm) !important;
+}
+
+.cloud-action-links .btn {
+    white-space: nowrap;
+}
+
+.cloud-submit-btn {
+    font-weight: 600;
+}
+
+#cloud-vast-training-status {
+    flex-basis: 100%;
+}
+
+#cloud-vast-training-status:empty {
+    display: none;
+}
+
+.upload-progress-bar {
+    width: 80px;
+    height: 6px;
+}
+
+.upload-progress-text {
+    font-size: 0.75rem;
+}
+
 /* Realtime status in the action bar */
 .sse-status-indicator {
     display: inline-grid;
@@ -53,7 +101,7 @@
     background: rgba(0, 0, 0, 0.15);
 }
 
-.cloud-card-header h6 {
+.cloud-card-header :is(h6, .h6) {
     font-weight: 600;
     font-size: 0.85rem;
 }
@@ -310,38 +358,48 @@
 /* Settings panel (slide-out) */
 .cloud-settings-panel {
     position: fixed;
-    top: 0;
-    right: 0;
-    width: 360px;
-    max-width: 90vw;
-    height: 100vh;
-    background: #1e293b;
-    border-left: 1px solid rgba(255, 255, 255, 0.1);
-    z-index: 1060;
-    overflow-y: auto;
+    inset: 0 0 0 auto;
+    margin: 0;
+    padding: 0;
+    width: min(100%, 24rem);
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100%;
+    border: 0;
+    border-left: 1px solid var(--border-soft);
+    color: var(--text-primary);
+    background: var(--modal-surface);
+}
+
+.cloud-settings-panel[open] {
+    display: flex;
+    flex-direction: column;
+    animation: cloud-settings-enter 160ms ease-out;
+}
+
+@keyframes cloud-settings-enter {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+}
+
+.cloud-settings-panel::backdrop {
+    background: var(--modal-backdrop);
 }
 
 .settings-panel-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 0.75rem;
     padding: 1rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(0, 0, 0, 0.2);
-    position: sticky;
-    top: 0;
-    z-index: 1;
+    border-bottom: 1px solid var(--border-soft);
 }
 
 .settings-panel-body {
+    flex: 1;
     padding: 1rem;
-}
-
-.cloud-settings-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.5);
-    z-index: 1059;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 /* Mobile job details sheet */
@@ -419,7 +477,7 @@
         padding: 0.625rem 0.75rem;
     }
 
-    .cloud-card-header h6 {
+    .cloud-card-header :is(h6, .h6) {
         font-size: 0.8rem;
     }
 
@@ -544,10 +602,31 @@
         padding: 0.625rem;
     }
 
+    .cloud-action-bar {
+        padding: 0.75rem;
+    }
+
+    .cloud-action-links {
+        gap: 0.375rem;
+    }
+
     /* Settings panel: full width on mobile */
     .cloud-settings-panel {
         width: 100%;
         max-width: 100%;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .cloud-action-links {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        align-items: stretch;
+        width: 100%;
+    }
+
+    .cloud-action-links .btn {
+        white-space: normal;
     }
 }
 
@@ -562,7 +641,7 @@
         margin-right: 0.25rem !important;
     }
 
-    .cloud-card-header h6 {
+    .cloud-card-header :is(h6, .h6) {
         font-size: 0.7rem;
     }
 
@@ -573,8 +652,11 @@
 
 /* Reduced motion preference */
 @media (prefers-reduced-motion: reduce) {
+    .cloud-settings-panel[open] {
+        animation: none;
+    }
+
     .cloud-job-details-sheet,
-    .cloud-settings-panel,
     .job-list-item,
     .transition {
         transition: none !important;
@@ -642,25 +724,12 @@
     border-bottom-color: transparent;
 }
 
-/* Tablet: Icon-only provider tabs with tooltip on hover */
-@media (min-width: 576px) and (max-width: 767.98px) {
-    .cloud-provider-tabs .nav-link {
-        padding: 0.5rem 0.75rem;
-    }
-
-    .cloud-provider-tabs .provider-name {
-        display: none;
-    }
-
-    .cloud-provider-tabs .provider-badge .badge-text {
-        display: none;
-    }
-
-    .cloud-provider-tabs .provider-badge i {
-        display: inline !important;
-    }
-}
-
 #replicate-tunnel-dialog {
     width: min(30rem, calc(100% - 2rem));
+}
+/* Vast marketplace */
+#cloud-vast-marketplace .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--text-primary);
+    --bs-table-border-color: var(--border-soft);
 }

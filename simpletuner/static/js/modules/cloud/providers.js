@@ -5,6 +5,16 @@
  */
 
 window.cloudProviderMethods = {
+    selectProviderTab(provider) {
+        if (provider.coming_soon) return;
+        if (provider.supports_job_submission === false) {
+            this.workerMarketplace = provider.id;
+            return;
+        }
+        this.workerMarketplace = null;
+        this.activeProvider = provider.id;
+    },
+
     async loadProviders() {
         this.providersLoading = true;
         try {
@@ -275,4 +285,218 @@ window.cloudProviderMethods = {
             this.pendingApprovals.loading = false;
         }
     },
+};
+
+window.cloudVastMarketplace = function() {
+    const regionNames = new Intl.DisplayNames(undefined, {type: 'region'});
+    const transferPrice = new Intl.NumberFormat('en-US', {
+        style: 'currency', currency: 'USD', maximumFractionDigits: 6,
+    });
+
+    return {
+        vastPanel: null,
+        numGpus: 1,
+        minVram: 24,
+        minHours: 6,
+        downloadTiB: 0,
+        uploadTiB: 0,
+        offers: [],
+        loading: false,
+        searched: false,
+        error: '',
+        volumeId: null,
+        volumes: [],
+        volumeKey: '',
+        volumeBusy: false,
+        volumeNeedsKey: false,
+        volumeError: '',
+        volumeMessage: '',
+        volumeOffers: [],
+        volumeSize: 60,
+        volumeName: '',
+        volumeLoaded: false,
+        volumeQuoteSize: null,
+        volumeConfirmation: null,
+        showNewVolume: false,
+
+        countryName(geolocation) {
+            const country = geolocation?.split(',').pop().trim();
+            return /^[A-Z]{2}$/.test(country) ? regionNames.of(country) : country || '—';
+        },
+
+        formatTransferPrice(rate) {
+            return rate == null ? 'Rate unavailable' : transferPrice.format(rate) + '/TiB';
+        },
+
+        estimatedHourlyPrice(offer) {
+            let total = offer.usd_per_hour;
+            for (const [traffic, rate] of [
+                [this.downloadTiB, offer.download_usd_per_tib],
+                [this.uploadTiB, offer.upload_usd_per_tib],
+            ]) {
+                if (traffic == null || traffic === '' || traffic === 0) continue;
+                if (!Number.isFinite(traffic) || traffic < 0 || rate == null) return null;
+                total += traffic * rate;
+            }
+            return Number.isFinite(total) ? total : null;
+        },
+
+        get pricedOffers() {
+            return this.offers
+                .map(offer => ({...offer, estimatedUsdPerHour: this.estimatedHourlyPrice(offer)}))
+                .sort((a, b) => (a.estimatedUsdPerHour ?? Infinity) - (b.estimatedUsdPerHour ?? Infinity));
+        },
+
+        openVastPanel(panel) {
+            this.vastPanel = panel;
+            this.volumeConfirmation = null;
+            if (panel === 'volumes' && !this.volumeLoaded) this.loadVolumes();
+            this.$nextTick(() => this.$root.querySelector(`#cloud-vast-${panel}-heading`)?.focus());
+        },
+
+        findGpusForVolume(volume) {
+            this.volumeId = volume.id;
+            this.openVastPanel('offers');
+            this.search();
+        },
+
+        clearVolumeFilter() {
+            this.volumeId = null;
+            this.offers = [];
+            this.searched = false;
+            this.error = '';
+        },
+
+        async search() {
+            if (this.loading) return;
+            this.loading = true;
+            this.error = '';
+            this.offers = [];
+            const params = new URLSearchParams({
+                num_gpus: this.numGpus,
+                min_vram_gb: this.minVram,
+                min_hours: this.minHours,
+            });
+            if (this.volumeId) params.set('volume_id', this.volumeId);
+            const fallback = 'Could not load Vast.ai offers. Try again shortly.';
+            try {
+                const response = await fetch(`/api/cloud/providers/vast/offers?${params}`);
+                const data = await response.json();
+                if (response.ok) {
+                    this.offers = data.offers;
+                } else {
+                    this.error = typeof data.detail === 'string' ? data.detail : fallback;
+                }
+            } catch {
+                this.error = fallback;
+            } finally {
+                this.searched = true;
+                this.loading = false;
+            }
+        },
+
+        async volumeRequest(path, options) {
+            const response = await fetch(path, options);
+            const payload = await response.json();
+            if (!response.ok) {
+                const fallback = 'Vast.ai volume request failed. Try again shortly.';
+                const error = new Error(typeof payload.detail === 'string' ? payload.detail : fallback);
+                error.status = response.status;
+                throw error;
+            }
+            return payload;
+        },
+
+        async runVolumeAction(action) {
+            if (this.volumeBusy) return;
+            this.volumeBusy = true;
+            this.volumeError = '';
+            this.volumeMessage = '';
+            try {
+                await action();
+            } catch (error) {
+                if (error.status === 412) {
+                    this.volumeNeedsKey = true;
+                } else {
+                    this.volumeError = error.message || 'Vast.ai volume request failed.';
+                }
+            } finally {
+                this.volumeBusy = false;
+            }
+        },
+
+        async refreshVolumeList() {
+            const data = await this.volumeRequest('/api/cloud/providers/vast/volumes');
+            this.volumes = data.volumes;
+            this.volumeLoaded = true;
+            this.volumeNeedsKey = false;
+            if (this.volumeId && !this.volumes.some(volume => volume.id === this.volumeId)) {
+                this.clearVolumeFilter();
+            }
+        },
+
+        async loadVolumes() {
+            await this.runVolumeAction(() => this.refreshVolumeList());
+        },
+
+        async saveVolumeKey() {
+            const key = this.volumeKey.trim();
+            if (!key) return;
+            this.volumeKey = '';
+            await this.runVolumeAction(async () => {
+                await this.volumeRequest('/api/users/me/credentials', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ provider: 'vast', credential_name: 'api_token', value: key }),
+                });
+                this.volumes = [];
+                this.volumeOffers = [];
+                if (this.volumeId) this.clearVolumeFilter();
+                this.volumeConfirmation = null;
+                this.showNewVolume = false;
+                await this.refreshVolumeList();
+                this.volumeMessage = 'Vast.ai API key saved.';
+            });
+        },
+
+        async searchVolumeOffers() {
+            const size = this.volumeSize;
+            this.volumeConfirmation = null;
+            this.volumeOffers = [];
+            await this.runVolumeAction(async () => {
+                const data = await this.volumeRequest(`/api/cloud/providers/vast/volume-offers?size_gb=${size}`);
+                this.volumeOffers = data.offers;
+                this.volumeQuoteSize = size;
+                if (!this.volumeOffers.length) this.volumeMessage = 'No local-volume offers match this size.';
+            });
+        },
+
+        async confirmVolumeChange() {
+            const change = this.volumeConfirmation;
+            if (!change) return;
+            this.volumeConfirmation = null;
+            await this.runVolumeAction(async () => {
+                if (change.kind === 'create') {
+                    const result = await this.volumeRequest('/api/cloud/providers/vast/volumes', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            offer_id: change.offer.id,
+                            size_gb: change.size,
+                            name: change.name,
+                            max_usd_per_hour: change.offer.usd_per_hour,
+                        }),
+                    });
+                    this.volumeName = '';
+                    this.volumeOffers = [];
+                    this.showNewVolume = false;
+                    this.volumeMessage = `Volume #${result.volume_id} requested. Refresh if it hasn't appeared yet.`;
+                } else {
+                    await this.volumeRequest(`/api/cloud/providers/vast/volumes/${change.volume.id}`, { method: 'DELETE' });
+                    this.volumeMessage = `Volume #${change.volume.id} deleted.`;
+                }
+                await this.refreshVolumeList();
+            });
+        },
+    };
 };

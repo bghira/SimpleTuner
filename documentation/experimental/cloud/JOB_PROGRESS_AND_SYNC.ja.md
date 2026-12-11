@@ -151,7 +151,7 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 Cloud ダッシュボードには、孤立したジョブを発見するための同期ボタンがあります:
 
-1. ジョブ一覧ツールバーの **Sync** ボタンをクリック
+1. ジョブ一覧ツールバーの **Sync Jobs** ボタンをクリック
 2. 同期中はスピナーが表示
 3. 成功時にトースト通知 *"Discovered N jobs from Replicate"* が表示
 4. ジョブ一覧とメトリクスが自動更新

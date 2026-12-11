@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+from ...utils.docs import docs_url
+
 
 @dataclass
 class ProviderDefinition:
@@ -20,6 +22,7 @@ class ProviderDefinition:
     coming_soon: bool = False
     default_hardware: str = ""
     default_hardware_id: str = ""
+    supports_job_submission: bool = True
 
     # Dynamic fields - set at runtime
     model: Optional[str] = None
@@ -27,6 +30,8 @@ class ProviderDefinition:
     hardware: Optional[str] = None
     cost_per_hour: Optional[float] = None
     configured: bool = False
+    billing_url: str | None = None
+    guide_path: str | None = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API response."""
@@ -40,6 +45,9 @@ class ProviderDefinition:
             "cost_per_hour": self.cost_per_hour,
             "configured": self.configured,
             "coming_soon": self.coming_soon,
+            "supports_job_submission": self.supports_job_submission,
+            "billing_url": self.billing_url,
+            "guide_url": docs_url(self.guide_path) if self.guide_path else None,
         }
 
 
@@ -52,6 +60,16 @@ PROVIDER_DEFINITIONS: Dict[str, ProviderDefinition] = {
         coming_soon=False,
         default_hardware="L40S (48GB)",
         default_hardware_id="gpu-l40s",
+        billing_url="https://replicate.com/account/billing",
+        guide_path="experimental/cloud/REPLICATE.md",
+    ),
+    "vast": ProviderDefinition(
+        id="vast",
+        name="Vast.ai",
+        description="Find on-demand GPUs for SimpleTuner workers",
+        supports_job_submission=False,
+        billing_url="https://cloud.vast.ai/billing/",
+        guide_path="experimental/cloud/#browse-vastai-gpus",
     ),
     "simpletuner_io": ProviderDefinition(
         id="simpletuner_io",
@@ -70,8 +88,8 @@ def get_provider_ids() -> List[str]:
 
 
 def get_available_provider_ids() -> List[str]:
-    """Get list of provider IDs that are not coming_soon."""
-    return [p.id for p in PROVIDER_DEFINITIONS.values() if not p.coming_soon]
+    """Get provider IDs that currently accept direct training submissions."""
+    return [p.id for p in PROVIDER_DEFINITIONS.values() if p.supports_job_submission and not p.coming_soon]
 
 
 def get_provider_definition(provider_id: str) -> Optional[ProviderDefinition]:

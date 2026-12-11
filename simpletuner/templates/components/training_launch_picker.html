@@ -1,0 +1,45 @@
+{% macro launch_htmx(status_target) %}
+    hx-trigger="launch-selected"
+    hx-sync="this:drop"
+    hx-on::config-request="event.detail.headers['X-Training-Destination'] = this.dataset.destination; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
+    hx-vals="js:{...Alpine.store('trainer').localGpuFormFields}"
+    hx-post="/api/training/start"
+    hx-include="#trainer-form"
+    hx-target="{{ status_target }}"
+    hx-swap="innerHTML"
+    hx-disabled-elt="this"
+{% endmacro %}
+
+{% macro launch_dialog(placement, remote_only=false) %}
+    <template x-teleport="body">
+        <dialog id="training-launch-picker-{{ placement }}" x-ref="picker" aria-labelledby="training-launch-title-{{ placement }}"
+                class="training-launch-dialog border border-secondary rounded p-3 text-start">
+            <h2 id="training-launch-title-{{ placement }}" class="h6">{{ 'Submit to GPU workers' if remote_only else 'Run training on' }}</h2>
+            {% if remote_only %}
+                <p class="small text-muted" x-show="workers.length">Choose the worker you registered for your Vast.ai instance.</p>
+                <p class="small text-muted" x-show="!workers.length" role="status">
+                    No GPU workers are available. Rent a GPU on Vast.ai and register it in GPU Workers.
+                </p>
+            {% endif %}
+            {% include 'components/worker_group_gpu_models.html' %}
+            <div class="list-group worker-group-list mb-3"{% if remote_only %} x-show="workers.length"{% endif %}>
+                {% if not remote_only %}
+                    <button type="button" class="list-group-item list-group-item-action" @click="launch('local')">
+                        Local <small class="text-muted">This machine</small>
+                    </button>
+                {% endif %}
+                {% include 'components/worker_group_choices.html' %}
+            </div>
+            <small class="d-block mb-2" x-show.important="hasCompatiblePair">Select hosts in rank order. The first checked host is rank 0.</small>
+            <p x-show="selected.length > 1" x-text="groupSummary()"></p>
+            <p class="small text-warning" role="status" x-show="selected.length && !canLaunchSelected">
+                {{ 'Review the selected workers.' if remote_only else 'Review the selected workers or choose Local to start on this machine.' }}
+            </p>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-primary btn-sm" :disabled="!canLaunchSelected" autofocus
+                        @click="launch(selected.join(','))">Run on selected workers</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="$refs.picker.close()">Cancel</button>
+            </div>
+        </dialog>
+    </template>
+{% endmacro %}

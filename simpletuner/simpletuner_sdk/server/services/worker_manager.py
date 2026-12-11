@@ -293,12 +293,10 @@ class WorkerManager:
         await self.dispatch_pending_jobs()
 
     async def _check_job_outputs_exist(self, job) -> bool:
-        """Check if job outputs were uploaded before worker went offline.
+        """Recover a successful run if the worker disconnected after returning its archive."""
+        from .worker_artifact_store import received_archive
 
-        This is a placeholder that returns False by default.
-        Should be implemented based on actual output storage patterns.
-        """
-        return False
+        return await asyncio.to_thread(received_archive, job.job_id, job.metadata or {}) is not None
 
     async def _cleanup_ephemeral_worker(self, worker):
         """Remove ephemeral worker record after timeout."""

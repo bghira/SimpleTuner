@@ -62,7 +62,7 @@
 
     Replicate या वितरित वर्कर्स पर प्रशिक्षण चलाएँ
 
-    [:octicons-arrow-right-24: क्लाउड प्रशिक्षण](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart कैश और स्टार्टअप](DISTRIBUTED.hi.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: क्लाउड प्रशिक्षण और GPU ऑफ़र](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart कैश और स्टार्टअप](DISTRIBUTED.hi.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __मल्टी‑यूज़र__
 

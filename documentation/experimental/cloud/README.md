@@ -16,6 +16,22 @@ The cloud training system provides:
 - **Cost tracking** - Monitor spending and job costs per provider with spending limits
 - **Config snapshots** - Optionally version-control your training configs with git
 
+## Browse Vast.ai GPUs
+
+Open **Cloud → Vast.ai → Find GPUs** and choose a GPU count, minimum VRAM per GPU, and minimum rental window. The search lists verified on-demand hosts that match the official CUDA 13.2 worker image. The hourly estimate covers the whole instance with 60 GB of disk, and the rental window shows how long the host is currently available.
+
+Each offer shows the host country and its download and upload speeds and prices. Enter the expected TiB per hour in each direction, from the instance’s perspective. The table adds those transfer costs to the base hourly price and reorders the displayed offers. Leave both amounts at zero for the base price.
+
+Browse offers without an API key. Rent the GPU in the Vast.ai console and follow the [Docker guide](../../DOCKER.md) to connect it through **Configuration → GPU Workers**. Use **Submit Job** to choose the connected worker for the active environment. **Job Queue → View All Jobs** shows progress, logs, and returned outputs.
+
+### Keep data between workers
+
+Open **Volumes** in the Vast.ai tab to list, rent, or delete volumes. SimpleTuner uses the server's `VAST_API_KEY` when set. Otherwise it uses the personal key saved in the Vast.ai tab. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.
+
+For checkpoint recovery on another host, use an S3 publishing destination such as Cloudflare R2. Set `provider` to `s3`, `bucket` to your private bucket, `region` to `auto`, and `endpoint_url` to the S3 endpoint shown in your R2 dashboard. Supply the R2 S3 access key and secret to the worker, for example through `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. See [Publishing providers](../../publishing/README.md).
+
+Publish a complete checkpoint directory, including its manifest and training state. A final LoRA file alone is not resumable. On another worker, use the same publishing configuration and set `resume_from_checkpoint` to the checkpoint URI, for example `r2://training-checkpoints/run/checkpoint-100`. Keep the model, dataset configuration, and training topology unchanged.
+
 ## Key Concepts
 
 Before using cloud training, understand these three things:

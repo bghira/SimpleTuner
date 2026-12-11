@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from simpletuner.helpers.utils.log_text import new_log_lines
@@ -34,6 +34,7 @@ from ...services.cloud.job_logs import fetch_job_log_streams
 from ...services.cloud.job_logs import get_inline_progress as get_job_inline_progress
 from ...services.cloud.job_logs import render_log_streams
 from ...services.cloud.job_sync import sync_active_job_statuses, sync_replicate_jobs
+from ...services.worker_artifact_store import received_archive
 from ._shared import (
     JobListResponse,
     JobResponse,
@@ -194,6 +195,18 @@ async def get_job(
 
     enriched = await enrich_jobs_with_queue_info([job])
     return JobResponse(job=enriched[0])
+
+
+@router.get("/jobs/{job_id}/output-archive")
+async def download_worker_archive(job_id: str, user: User = Depends(get_current_user)) -> FileResponse:
+    job = await get_job_store().get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    _require_job_view(job, user)
+    path = await asyncio.to_thread(received_archive, job_id, job.metadata or {})
+    if path is None:
+        raise HTTPException(status_code=404, detail="No completed output archive is available.")
+    return FileResponse(path, media_type="application/x-tar", filename="training-output.tar")
 
 
 class WorkerRetryRequest(BaseModel):

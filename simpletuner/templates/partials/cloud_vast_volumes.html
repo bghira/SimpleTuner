@@ -1,0 +1,109 @@
+<section class="cloud-card" id="cloud-vast-volumes" x-show="vastPanel === 'volumes'"
+         aria-labelledby="cloud-vast-volumes-heading">
+    <div class="cloud-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h3 class="h6 mb-0" id="cloud-vast-volumes-heading" tabindex="-1">Persistent Local Volumes</h3>
+        <button type="button" class="btn btn-outline-secondary btn-sm" x-show="!volumeNeedsKey"
+                @click="loadVolumes()" :disabled="volumeBusy">
+            <i class="fas fa-sync me-1" aria-hidden="true"></i>Refresh volumes
+        </button>
+    </div>
+    <div class="cloud-card-body">
+        <p class="small text-muted">
+            Volumes stay with their physical host and are billed separately from GPUs.
+            Use S3-compatible checkpoint storage, such as Cloudflare R2, to resume on a different host.
+        </p>
+        <div x-show="volumeNeedsKey">
+            <p class="small">Connect your Vast.ai account to view or rent volumes.</p>
+            <button type="button" class="btn btn-outline-secondary btn-sm"
+                    aria-haspopup="dialog" aria-controls="cloud-settings-panel" @click="showSettingsPanel = true">
+                Configure API Key
+            </button>
+        </div>
+        <p class="small text-muted" x-show="volumeBusy" role="status">Contacting Vast.ai…</p>
+        <p class="alert alert-warning py-2" x-show="volumeError" x-text="volumeError" role="alert"></p>
+        <p class="small text-success" x-show="volumeMessage" x-text="volumeMessage" role="status"></p>
+        <div x-show="volumeLoaded && !volumeNeedsKey">
+            <p class="small text-muted" x-show="!volumeError && !volumeBusy && !volumes.length">No local volumes in this account.</p>
+            <div class="table-responsive" x-show="volumes.length">
+                <table class="table table-sm align-middle">
+                    <thead><tr><th>Volume</th><th>Host</th><th>Size</th><th>Hourly cost</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        <template x-for="volume in volumes" :key="volume.id">
+                            <tr>
+                                <td x-text="volume.label || '#' + volume.id"></td>
+                                <td x-text="volume.machine_id"></td>
+                                <td x-text="volume.size_gb + ' GB'"></td>
+                                <td x-text="'$' + volume.usd_per_hour.toFixed(6)"></td>
+                                <td x-text="volume.attached ? 'Attached' : volume.status"></td>
+                                <td class="d-flex flex-wrap gap-2">
+                                    <button class="btn btn-outline-info btn-sm" type="button" :disabled="loading || volumeBusy"
+                                            @click="findGpusForVolume(volume)">Find GPUs on this host</button>
+                                    <button class="btn btn-outline-danger btn-sm" type="button" :disabled="volume.attached || volumeBusy"
+                                            @click="volumeConfirmation = {kind: 'delete', volume}">Delete volume</button>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+
+            <button class="btn btn-primary btn-sm mb-3" type="button"
+                    aria-controls="cloud-vast-new-volume" :aria-expanded="showNewVolume"
+                    @click="showNewVolume = !showNewVolume; volumeConfirmation = null" :disabled="volumeBusy">
+                <i class="fas fa-plus me-1" aria-hidden="true"></i>New Volume
+            </button>
+            <div id="cloud-vast-new-volume" x-show="showNewVolume">
+                <form class="row g-2 align-items-end mb-2" @submit.prevent="searchVolumeOffers()">
+                    <div class="col-sm">
+                        <label class="form-label" for="vast-volume-name">New volume name</label>
+                        <input class="form-control" id="vast-volume-name" type="text" required maxlength="64"
+                               pattern="[a-zA-Z0-9_]+" x-model="volumeName" :disabled="volumeBusy"
+                               @input="volumeOffers = []; volumeConfirmation = null">
+                    </div>
+                    <div class="col-sm">
+                        <label class="form-label" for="vast-volume-size">Size (GB)</label>
+                        <input class="form-control" id="vast-volume-size" type="number" min="1" step="1" required
+                               x-model.number="volumeSize" :disabled="volumeBusy" @input="volumeOffers = []; volumeConfirmation = null">
+                    </div>
+                    <div class="col-sm-auto">
+                        <button class="btn btn-outline-primary" type="submit" :disabled="volumeBusy">Find volume offers</button>
+                    </div>
+                </form>
+                <div x-show="volumeOffers.length" class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <thead><tr><th>Host</th><th>Available storage</th><th>Estimated hourly cost</th><th>Action</th></tr></thead>
+                        <tbody>
+                            <template x-for="offer in volumeOffers" :key="offer.id">
+                                <tr>
+                                    <td x-text="offer.machine_id"></td>
+                                    <td x-text="offer.available_gb + ' GB'"></td>
+                                    <td x-text="'$' + offer.usd_per_hour.toFixed(6)"></td>
+                                    <td>
+                                        <button class="btn btn-outline-primary btn-sm" type="button" :disabled="volumeBusy"
+                                                @click="volumeConfirmation = {kind: 'create', offer, name: volumeName, size: volumeQuoteSize}">
+                                            Rent volume
+                                        </button>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <template x-if="volumeConfirmation">
+            <div class="alert alert-warning">
+                <p x-show="volumeConfirmation.kind === 'create'">
+                    Rent <span x-text="volumeConfirmation.size"></span> GB on host
+                    <span x-text="volumeConfirmation.offer?.machine_id"></span>?
+                    Billing continues until you delete the volume.
+                </p>
+                <p x-show="volumeConfirmation.kind === 'delete'">
+                    Permanently delete volume #<span x-text="volumeConfirmation.volume?.id"></span> and its data?
+                </p>
+                <button type="button" class="btn btn-warning btn-sm" @click="confirmVolumeChange()">Confirm</button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @click="volumeConfirmation = null">Cancel</button>
+            </div>
+        </template>
+    </div>
+</section>

@@ -753,6 +753,10 @@ When both `--push_to_hub` and `--push_checkpoints_to_hub` are enabled, set this 
   ```
 This is useful for monitoring tools receiving webhooks from multiple training runs to identify which config sent each event. If SIMPLETUNER_JOB_ID is not set, job_id will be null in webhook payloads.
 
+### `--return_worker_outputs`
+
+Enable **Return Remote Worker Outputs** in Publishing for a job dispatched to a GPU worker. After training exits successfully, the worker sends the files in its output directory to the orchestrator in chunks over its existing authenticated URL. Download the completed archive from the job details. This does not require object storage and does not copy checkpoints while training is in progress. Local training ignores this option.
+
 ### `--publishing_config`
 
 - **What**: Optional JSON/dict/file path describing non-Hugging Face publishing targets (S3-compatible storage, Backblaze B2, Azure Blob Storage, Dropbox).

@@ -1,209 +1,67 @@
-<!-- partials/cloud_action_bar.html - Primary action bar -->
-<div class="cloud-action-bar">
-    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <!-- Primary Action (left) -->
-        <div class="d-flex align-items-center gap-2">
-            <button type="button"
-                    class="btn btn-primary cloud-submit-btn"
-                    :disabled="!isActiveProviderConfigured() || submitting"
-                    @click="openPreSubmitModal()">
-                <i class="fas me-2" :class="submitting ? 'fa-spinner fa-spin' : 'fa-rocket'"></i>
-                <span x-text="submitting ? 'Submitting...' : 'Submit Job'"></span>
-            </button>
+{% from 'components/training_launch_picker.html' import launch_dialog, launch_htmx %}
+<header class="cloud-action-bar" aria-label="Cloud training actions">
+    <div class="d-flex flex-wrap align-items-center gap-2" x-data="trainingLaunchPicker(true)">
+        <button type="button" class="btn btn-primary cloud-submit-btn" x-ref="run"
+                :disabled="workerMarketplace ? loading || $store.trainer.activeEnvironmentIsTraining : submitting || !isActiveProviderConfigured() || !onboardingComplete"
+                :title="!workerMarketplace && (!isActiveProviderConfigured() || !onboardingComplete) ? 'Complete Replicate setup to submit a job' : null"
+                @click="workerMarketplace ? chooseDestination() : openPreSubmitModal()"
+                aria-haspopup="dialog" :aria-controls="workerMarketplace ? 'training-launch-picker-vast' : 'cloud-pre-submit'"
+                {{ launch_htmx("#cloud-vast-training-status") }}
+                hx-on::after-request="window.__handleTrainerRunAfterRequest?.(this, event, true)">
+            <i class="fas me-1" :class="(workerMarketplace ? loading : submitting) ? 'fa-spinner fa-spin' : 'fa-rocket'"
+               aria-hidden="true"></i>
+            <span x-text="!workerMarketplace && submitting ? 'Submitting…' : 'Submit Job'"></span>
+        </button>
+        {{ launch_dialog('vast', remote_only=true) }}
+        <span class="sse-status-indicator" role="img" x-show="sseConnection"
+              :title="sseStatusLabel" :aria-label="sseStatusLabel" :class="'text-bg-' + sseStatusColor">
+            <i class="fas" :class="sseStatusIcon" aria-hidden="true"></i>
+        </span>
 
-            <!-- Upload Progress (inline when active) -->
-            <div class="upload-progress-inline"
-                 x-show="uploadProgress.active"
-                 x-cloak>
-                <div class="d-flex align-items-center gap-2">
-                    <div class="progress upload-progress-bar">
-                        <div class="progress-bar"
-                             :class="uploadProgress.error ? 'bg-danger' : 'bg-primary'"
-                             :style="'width: ' + uploadProgress.percent + '%'"
-                             role="progressbar"></div>
-                    </div>
-                    <span class="upload-progress-text" x-text="uploadProgress.percent + '%'"></span>
+        <div class="upload-progress-inline" x-show="!workerMarketplace && uploadProgress.active" x-cloak>
+            <div class="d-flex align-items-center gap-2">
+                <div class="progress upload-progress-bar">
+                    <div class="progress-bar" :class="uploadProgress.error ? 'bg-danger' : 'bg-primary'"
+                         :style="'width: ' + uploadProgress.percent + '%'" role="progressbar"></div>
                 </div>
-            </div>
-
-            <!-- Submit error (inline) -->
-            <div class="submit-error-inline"
-                 x-show="submitError"
-                 x-cloak>
-                <i class="fas fa-exclamation-circle text-danger me-1"></i>
-                <span class="text-danger small" x-text="submitError"></span>
+                <span class="upload-progress-text" x-text="uploadProgress.percent + '%'"></span>
             </div>
         </div>
-
-        <!-- Utility Actions (right) -->
-        <div class="d-flex align-items-center flex-wrap gap-2">
-            <!-- Show checklist button (when hidden) -->
-            <button type="button"
-                    class="btn btn-outline-info btn-sm"
-                    x-show="hints.dataloader_dismissed"
-                    x-cloak
-                    @click="showHint('dataloader')"
-                    title="Show setup checklist">
-                <i class="fas fa-tasks"></i>
-            </button>
-
-            <!-- Validate button -->
-            <button type="button"
-                    class="btn btn-outline-secondary btn-sm"
-                    id="cloud-validate-btn"
-                    hx-post="/api/training/validate"
-                    hx-include="#trainer-form"
-                    hx-target="#validation-results"
-                    hx-swap="innerHTML"
-                    hx-indicator="#cloud-validate-spinner"
-                    title="Validate configuration">
-                <i class="fas fa-check me-1"></i>Validate
-                <span id="cloud-validate-spinner" class="htmx-indicator">
-                    <span class="spinner-border spinner-border-sm ms-1" role="status"></span>
-                </span>
-            </button>
-
-            <!-- Sync jobs -->
-            <button type="button"
-                    class="btn btn-outline-info btn-sm"
-                    @click="syncJobs()"
-                    :disabled="syncing || !isActiveProviderConfigured()"
-                    title="Discover jobs from Replicate">
-                <i class="fas fa-cloud-download-alt" :class="{ 'fa-spin': syncing }"></i>
-            </button>
-
-            <!-- Queue panel toggle -->
-            <button type="button"
-                    class="btn btn-sm position-relative"
-                    :class="showQueuePanel ? 'btn-primary' : 'btn-outline-secondary'"
-                    @click="toggleQueuePanel()"
-                    title="Job Queue">
-                <i class="fas fa-layer-group"></i>
-                <template x-if="queueStats.queue_depth > 0">
-                    <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-info"
-                          style="font-size: 0.6rem;">
-                        <span x-text="queueStats.queue_depth"></span>
-                    </span>
-                </template>
-            </button>
-
-            <!-- Refresh -->
-            <button type="button"
-                    class="btn btn-outline-secondary btn-sm"
-                    @click="loadJobs(); loadMetrics();"
-                    :disabled="jobsLoading"
-                    title="Refresh">
-                <i class="fas fa-sync" :class="{ 'fa-spin': jobsLoading }"></i>
-            </button>
-
-            <!-- Pending approvals shortcut -->
-            <template x-if="pendingApprovals.count > 0">
-                <button type="button"
-                        class="btn btn-outline-warning btn-sm d-inline-flex align-items-center gap-1"
-                        @click="if (!showQueuePanel) toggleQueuePanel(true); else $refs.queueApprovalsHeading.focus()"
-                        aria-controls="cloud-job-queue"
-                        :aria-expanded="showQueuePanel"
-                        :aria-label="pendingApprovals.count + ' pending approval requests'"
-                        title="Pending approval requests">
-                    <i class="fas fa-user-clock" aria-hidden="true"></i>
-                    <span class="badge rounded-pill bg-warning text-dark"
-                          aria-hidden="true"
-                          x-text="pendingApprovals.count"></span>
-                </button>
-            </template>
-
-            <!-- SSE Connection Status -->
-            <span class="sse-status-indicator"
-                  role="img"
-                  x-show="sseConnection"
-                  :title="sseStatusLabel"
-                  :aria-label="sseStatusLabel"
-                  :class="'text-bg-' + sseStatusColor">
-                <i class="fas" :class="sseStatusIcon" aria-hidden="true"></i>
-            </span>
-
-            <button type="button"
-                    class="btn btn-outline-secondary btn-sm"
-                    @click="showSettingsPanel = !showSettingsPanel"
-                    aria-controls="cloud-settings-panel"
-                    :aria-expanded="showSettingsPanel"
-                    aria-label="Configuration"
-                    title="Configuration">
-                <i class="fas fa-cog fa-fw" aria-hidden="true"></i>
-            </button>
-            <a class="btn btn-outline-secondary btn-sm"
-               href="https://replicate.com/account/billing"
-               target="_blank"
-               rel="noopener noreferrer"
-               aria-label="Replicate Billing (opens in a new tab)"
-               title="Billing">
-                <i class="fas fa-dollar-sign fa-fw" aria-hidden="true"></i>
-            </a>
-        </div>
+        <span class="small text-danger" role="alert" x-show="!workerMarketplace && submitError" x-text="submitError"></span>
     </div>
-</div>
 
-<style>
-.cloud-action-bar {
-    background: rgba(15, 23, 42, 0.6);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 0.5rem;
-    padding: 1rem;
-    margin-bottom: 1rem;
-}
-
-.cloud-submit-btn {
-    padding: 0.625rem 1.25rem;
-    font-weight: 600;
-    font-size: 0.95rem;
-}
-
-.upload-progress-inline {
-    min-width: 120px;
-}
-
-.upload-progress-bar {
-    width: 80px;
-    height: 6px;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 3px;
-}
-
-.upload-progress-text {
-    font-size: 0.75rem;
-    color: #94a3b8;
-    min-width: 35px;
-}
-
-.submit-error-inline {
-    max-width: 300px;
-}
-
-.submit-error-inline span {
-    font-size: 0.75rem;
-}
-
-/* Mobile */
-@media (max-width: 767.98px) {
-    .cloud-action-bar {
-        padding: 0.75rem;
-    }
-
-    .cloud-submit-btn {
-        padding: 0.5rem 1rem;
-        font-size: 0.875rem;
-    }
-
-    .cloud-submit-btn span {
-        display: none;
-    }
-
-    .cloud-submit-btn i {
-        margin: 0 !important;
-    }
-
-    .upload-progress-inline {
-        display: none;
-    }
-}
-</style>
+    <nav class="cloud-action-links" aria-label="Training utilities">
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="cloud-validate-btn"
+                hx-post="/api/training/validate" hx-include="#trainer-form" hx-target="#validation-results"
+                hx-swap="innerHTML" hx-disabled-elt="this">
+            <i class="fas fa-check me-1" aria-hidden="true"></i>Validate Configuration
+        </button>
+        <button type="button" class="btn btn-sm"
+                :class="showQueuePanel ? 'btn-primary' : 'btn-outline-secondary'"
+                aria-controls="cloud-job-queue" :aria-expanded="showQueuePanel" @click="toggleQueuePanel()">
+            <i class="fas fa-layer-group me-1" aria-hidden="true"></i>Job Queue
+            <span class="badge rounded-pill bg-info text-dark" x-show="queueStats.queue_depth > 0"
+                  x-text="queueStats.queue_depth"></span>
+        </button>
+        <template x-if="pendingApprovals.count > 0">
+            <button type="button" class="btn btn-sm btn-outline-warning"
+                    @click="if (!showQueuePanel) toggleQueuePanel(true); else $refs.queueApprovalsHeading.focus()"
+                    aria-controls="cloud-job-queue" :aria-expanded="showQueuePanel"
+                    :aria-label="pendingApprovals.count + ' pending approval requests'" title="Pending approval requests">
+                <i class="fas fa-user-clock me-1" aria-hidden="true"></i>Pending Approvals
+                <span class="badge rounded-pill bg-warning text-dark" x-text="pendingApprovals.count"></span>
+            </button>
+        </template>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="showSettingsPanel = true"
+                aria-haspopup="dialog" aria-controls="cloud-settings-panel" :aria-expanded="showSettingsPanel">
+            <i class="fas fa-cog me-1" aria-hidden="true"></i>Configuration
+        </button>
+        <a class="btn btn-sm btn-outline-secondary"
+           x-show="selectedProviderTab?.billing_url" :href="selectedProviderTab?.billing_url"
+           target="_blank" rel="noopener noreferrer" title="Billing"
+           :aria-label="selectedProviderTab?.name + ' Billing (opens in a new tab)'">
+            <i class="fas fa-dollar-sign me-1" aria-hidden="true"></i>Billing
+        </a>
+    </nav>
+    <div id="cloud-vast-training-status" x-show="workerMarketplace" aria-live="polite"></div>
+</header>

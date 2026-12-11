@@ -151,7 +151,7 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 Cloud 面板包含同步按钮，用于发现孤儿任务：
 
-1. 点击任务列表工具栏中的 **Sync** 按钮
+1. 点击任务列表工具栏中的 **Sync Jobs** 按钮
 2. 同步期间按钮显示加载动画
 3. 成功后弹出通知：*"Discovered N jobs from Replicate"*
 4. 任务列表与指标自动刷新

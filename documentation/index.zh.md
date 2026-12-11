@@ -62,7 +62,7 @@
 
     在 Replicate 或分布式工作节点上运行训练
 
-    [:octicons-arrow-right-24: 云端训练](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart 缓存与启动](DISTRIBUTED.zh.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: 云端训练与 GPU 报价](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart 缓存与启动](DISTRIBUTED.zh.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __多用户支持__
 

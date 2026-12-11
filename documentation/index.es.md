@@ -62,7 +62,7 @@
 
     Ejecuta entrenamiento en Replicate o workers distribuidos
 
-    [:octicons-arrow-right-24: Entrenamiento en la nube](experimental/cloud/README.md) · [:octicons-arrow-right-24: Caché y arranque de Webshart](DISTRIBUTED.es.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: Entrenamiento en la nube y ofertas de GPU](experimental/cloud/README.md) · [:octicons-arrow-right-24: Caché y arranque de Webshart](DISTRIBUTED.es.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __Multiusuario__
 

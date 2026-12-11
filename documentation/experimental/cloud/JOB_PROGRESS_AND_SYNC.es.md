@@ -151,7 +151,7 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 El dashboard de Cloud incluye un botón de sincronización para descubrir trabajos huérfanos:
 
-1. Haz clic en el botón **Sync** en la barra de herramientas de la lista de trabajos
+1. Haz clic en el botón **Sync Jobs** en la barra de herramientas de la lista de trabajos
 2. El botón muestra un spinner de carga durante la sincronización
 3. En éxito, un toast muestra: *"Discovered N jobs from Replicate"*
 4. La lista de trabajos y las métricas se refrescan automáticamente

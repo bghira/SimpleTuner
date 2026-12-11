@@ -1,126 +1,108 @@
-<!-- partials/cloud_hero_cta.html - Provider-specific onboarding CTAs -->
-
-<!-- Show CTA only when the active provider is NOT configured -->
-<template x-if="!getActiveProvider()?.configured">
-    <div class="hero-cta hero-cta--indigo"
-         x-transition:leave="transition ease-in duration-200"
-         x-transition:leave-start="opacity-100"
-         x-transition:leave-end="opacity-0">
-
-        <!-- Replicate onboarding -->
-        <template x-if="activeProvider === 'replicate'">
-            <div class="hero-content">
-                <div class="hero-icon" style="background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);">
-                    <i class="fas fa-cloud-upload-alt"></i>
-                </div>
-                <h2 class="hero-title">Get Started with Replicate</h2>
-                <p class="hero-description">
-                    Run your training jobs on Replicate's cloud infrastructure. Pay per second with no upfront costs.
-                </p>
-
-                <div class="hero-features">
-                    <div class="hero-feature">
-                        <i class="fas fa-bolt text-warning"></i>
-                        <span>L40S & H100 GPUs</span>
-                    </div>
-                    <div class="hero-feature">
-                        <i class="fas fa-dollar-sign text-success"></i>
-                        <span>Pay per second</span>
-                    </div>
-                    <div class="hero-feature">
-                        <i class="fas fa-sync text-info"></i>
-                        <span>Auto-upload datasets</span>
-                    </div>
-                </div>
-
-                <div class="hero-steps">
-                    <div class="setup-step">
-                        <div class="step-number">1</div>
-                        <div class="step-content">
-                            <h6>Get your API key from Replicate</h6>
-                            <a href="https://replicate.com/account/api-tokens"
-                               target="_blank"
-                               rel="noopener noreferrer"
-                               class="btn btn-primary btn-sm">
-                                <i class="fas fa-external-link-alt me-1"></i>Open Replicate Dashboard
-                            </a>
-                        </div>
-                    </div>
-
-                    <div class="setup-step">
-                        <div class="step-number">2</div>
-                        <div class="step-content">
-                            <h6>Paste your API token</h6>
-                            <div class="token-input-group">
-                                <input type="password"
-                                       class="form-control form-control-sm"
-                                       placeholder="r8_xxxxxxxxxxxxxxxxxxxxx"
-                                       x-model="tokenInput"
-                                       :disabled="tokenSaving"
-                                       @keyup.enter="saveReplicateToken()">
-                                <button type="button"
-                                        class="btn btn-success btn-sm"
-                                        :disabled="!tokenInput || tokenSaving"
-                                        @click="saveReplicateToken()">
-                                    <template x-if="!tokenSaving">
-                                        <span><i class="fas fa-save me-1"></i>Save & Connect</span>
-                                    </template>
-                                    <template x-if="tokenSaving">
-                                        <span><i class="fas fa-spinner fa-spin me-1"></i>Saving...</span>
-                                    </template>
-                                </button>
-                            </div>
-                            <p class="small text-muted mt-1">
-                                <i class="fas fa-lock me-1"></i>Saved to <code>~/.simpletuner/secrets.json</code> with restricted permissions
-                            </p>
-                            <template x-if="tokenError">
-                                <div class="alert alert-danger py-1 px-2 small mt-2" x-text="tokenError"></div>
-                            </template>
-                            <template x-if="tokenSuccess">
-                                <div class="alert alert-success py-1 px-2 small mt-2">
-                                    <i class="fas fa-check-circle me-1"></i>Connected successfully!
-                                </div>
-                            </template>
-                        </div>
-                    </div>
-
-                    <!-- Alternative: Environment variable -->
-                    <div class="setup-step cloud-alternative-step">
-                        <div class="step-divider">
-                            <span>or use environment variable</span>
-                        </div>
-                        <div class="step-content">
-                            <div class="d-flex align-items-center gap-2 bg-dark rounded px-2 py-1">
-                                <code class="text-info small flex-grow-1">export REPLICATE_API_TOKEN=r8_your_token</code>
-                                <button type="button"
-                                        class="btn btn-sm btn-link text-muted p-0"
-                                        @click="navigator.clipboard.writeText('export REPLICATE_API_TOKEN=')"
-                                        title="Copy to clipboard">
-                                    <i class="fas fa-copy"></i>
-                                </button>
-                            </div>
-                            <p class="small text-muted mt-1 mb-0">Add to shell profile, then restart SimpleTuner</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="hero-footer">
-                    <a href="https://replicate.com/simpletuner/advanced-trainer-h100"
+{% from 'partials/hero_cta.html' import hero_cta %}
+<template x-if="activeProvider === 'replicate' && !getActiveProvider()?.configured">
+    {% call hero_cta(
+        theme='indigo',
+        icon_class='fa-cloud-upload-alt',
+        title='Get Started with Replicate',
+        description="Run your training jobs on Replicate's cloud infrastructure. Pay per second with no upfront costs.",
+        features=[
+            {'icon': 'fa-bolt', 'color': 'text-warning', 'label': 'L40S & H100 GPUs'},
+            {'icon': 'fa-dollar-sign', 'color': 'text-success', 'label': 'Pay per second'},
+            {'icon': 'fa-sync', 'color': 'text-info', 'label': 'Auto-upload datasets'}
+        ],
+        show_condition=none,
+        show_dismiss=false
+    ) %}
+        <div class="hero-steps">
+            <div class="setup-step">
+                <div class="step-number">1</div>
+                <div class="step-content">
+                    <h6>Get your API key from Replicate</h6>
+                    <a href="https://replicate.com/account/api-tokens"
                        target="_blank"
                        rel="noopener noreferrer"
-                       class="hero-link">
-                        <i class="fas fa-external-link-alt me-1"></i>View on Replicate
-                    </a>
-                    <span class="hero-link-separator">|</span>
-                    <a href="{{ docs_url('experimental/cloud/REPLICATE.md') }}"
-                       target="_blank"
-                       class="hero-link doc-link">
-                        <i class="fas fa-book me-1"></i>Setup Guide
+                       class="btn btn-primary btn-sm">
+                        <i class="fas fa-external-link-alt me-1"></i>Open Replicate Dashboard
                     </a>
                 </div>
             </div>
-        </template>
 
+            <div class="setup-step">
+                <div class="step-number">2</div>
+                <div class="step-content">
+                    <h6>Paste your API token</h6>
+                    <div class="token-input-group">
+                        <input type="password"
+                               class="form-control form-control-sm"
+                               placeholder="r8_xxxxxxxxxxxxxxxxxxxxx"
+                               x-model="tokenInput"
+                               :disabled="tokenSaving"
+                               @keyup.enter="saveReplicateToken()">
+                        <button type="button"
+                                class="btn btn-success btn-sm"
+                                :disabled="!tokenInput || tokenSaving"
+                                @click="saveReplicateToken()">
+                            <template x-if="!tokenSaving">
+                                <span><i class="fas fa-save me-1"></i>Save & Connect</span>
+                            </template>
+                            <template x-if="tokenSaving">
+                                <span><i class="fas fa-spinner fa-spin me-1"></i>Saving...</span>
+                            </template>
+                        </button>
+                    </div>
+                    <p class="small text-muted mt-1">
+                        <i class="fas fa-lock me-1"></i>Saved to <code>~/.simpletuner/secrets.json</code> with restricted permissions
+                    </p>
+                    <template x-if="tokenError">
+                        <div class="alert alert-danger py-1 px-2 small mt-2" x-text="tokenError"></div>
+                    </template>
+                    <template x-if="tokenSuccess">
+                        <div class="alert alert-success py-1 px-2 small mt-2">
+                            <i class="fas fa-check-circle me-1"></i>Connected successfully!
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Alternative: Environment variable -->
+            <div class="setup-step cloud-alternative-step">
+                <div class="step-divider">
+                    <span>or use environment variable</span>
+                </div>
+                <div class="step-content">
+                    <div class="d-flex align-items-center gap-2 bg-dark rounded px-2 py-1">
+                        <code class="text-info small flex-grow-1">export REPLICATE_API_TOKEN=r8_your_token</code>
+                        <button type="button"
+                                class="btn btn-sm btn-link text-muted p-0"
+                                @click="navigator.clipboard.writeText('export REPLICATE_API_TOKEN=')"
+                                title="Copy to clipboard">
+                            <i class="fas fa-copy"></i>
+                        </button>
+                    </div>
+                    <p class="small text-muted mt-1 mb-0">Add to shell profile, then restart SimpleTuner</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="hero-footer">
+            <a href="https://replicate.com/simpletuner/advanced-trainer-h100"
+               target="_blank"
+               rel="noopener noreferrer"
+               class="hero-link">
+                <i class="fas fa-external-link-alt me-1"></i>View on Replicate
+            </a>
+            <span class="hero-link-separator">|</span>
+            <a href="{{ docs_url('experimental/cloud/REPLICATE.md') }}"
+               target="_blank"
+               class="hero-link doc-link">
+                <i class="fas fa-book me-1"></i>Setup Guide
+            </a>
+        </div>
+    {% endcall %}
+</template>
+
+<template x-if="activeProvider !== 'replicate' && !getActiveProvider()?.configured">
+    <div class="hero-cta hero-cta--indigo">
         <!-- SimpleTuner.io onboarding (coming soon) -->
         <template x-if="activeProvider === 'simpletuner_io'">
             <div class="hero-content">
