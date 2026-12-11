@@ -288,11 +288,18 @@ window.cloudProviderMethods = {
 };
 
 window.cloudVastMarketplace = function() {
+    const regionNames = new Intl.DisplayNames(undefined, {type: 'region'});
+    const transferPrice = new Intl.NumberFormat('en-US', {
+        style: 'currency', currency: 'USD', maximumFractionDigits: 6,
+    });
+
     return {
         vastPanel: null,
         numGpus: 1,
         minVram: 24,
         minHours: 6,
+        downloadTiB: 0,
+        uploadTiB: 0,
         offers: [],
         loading: false,
         searched: false,
@@ -311,6 +318,34 @@ window.cloudVastMarketplace = function() {
         volumeQuoteSize: null,
         volumeConfirmation: null,
         showNewVolume: false,
+
+        countryName(geolocation) {
+            const country = geolocation?.split(',').pop().trim();
+            return /^[A-Z]{2}$/.test(country) ? regionNames.of(country) : country || '—';
+        },
+
+        formatTransferPrice(rate) {
+            return rate == null ? 'Rate unavailable' : transferPrice.format(rate) + '/TiB';
+        },
+
+        estimatedHourlyPrice(offer) {
+            let total = offer.usd_per_hour;
+            for (const [traffic, rate] of [
+                [this.downloadTiB, offer.download_usd_per_tib],
+                [this.uploadTiB, offer.upload_usd_per_tib],
+            ]) {
+                if (traffic == null || traffic === '' || traffic === 0) continue;
+                if (!Number.isFinite(traffic) || traffic < 0 || rate == null) return null;
+                total += traffic * rate;
+            }
+            return Number.isFinite(total) ? total : null;
+        },
+
+        get pricedOffers() {
+            return this.offers
+                .map(offer => ({...offer, estimatedUsdPerHour: this.estimatedHourlyPrice(offer)}))
+                .sort((a, b) => (a.estimatedUsdPerHour ?? Infinity) - (b.estimatedUsdPerHour ?? Infinity));
+        },
 
         openVastPanel(panel) {
             this.vastPanel = panel;

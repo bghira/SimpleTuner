@@ -68,6 +68,11 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                             "gpu_ram": 49140,
                             "dph_total": 2.1,
                             "duration": 45000.0,
+                            "geolocation": "Oregon, US",
+                            "inet_down": 1250.5,
+                            "inet_up": 340,
+                            "internet_down_cost_per_tb": 1.25,
+                            "internet_up_cost_per_tb": 3.75,
                             "machine_id": 1000,
                         }
                     ]
@@ -88,6 +93,11 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                         "vram_mib": 49140,
                         "usd_per_hour": 2.1,
                         "duration_seconds": 45000.0,
+                        "geolocation": "Oregon, US",
+                        "download_mbps": 1250.5,
+                        "upload_mbps": 340,
+                        "download_usd_per_tib": 1.25,
+                        "upload_usd_per_tib": 3.75,
                     }
                 ]
             },

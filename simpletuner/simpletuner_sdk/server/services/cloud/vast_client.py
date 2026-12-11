@@ -19,6 +19,11 @@ class VastOffer(BaseModel):
     vram_mib: int = Field(validation_alias="gpu_ram")
     usd_per_hour: float = Field(validation_alias="dph_total")
     duration_seconds: float = Field(validation_alias="duration")
+    geolocation: str | None = None
+    download_mbps: float | None = Field(default=None, validation_alias="inet_down")
+    upload_mbps: float | None = Field(default=None, validation_alias="inet_up")
+    download_usd_per_tib: float | None = Field(default=None, validation_alias="internet_down_cost_per_tb")
+    upload_usd_per_tib: float | None = Field(default=None, validation_alias="internet_up_cost_per_tb")
 
 
 class VastOffers(BaseModel):

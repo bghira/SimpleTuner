@@ -9468,7 +9468,12 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     if (window.vastSearches.length === 2) return Response.json({offers: []});
                     return Response.json({offers: [{
                         id: 1, gpu_name: 'L40S', num_gpus: 4, vram_mib: 49140,
-                        usd_per_hour: 2.1, duration_seconds: 45000
+                        usd_per_hour: 2.1, duration_seconds: 45000, geolocation: 'Oregon, US',
+                        download_mbps: 1250.5, upload_mbps: 340, download_usd_per_tib: 1.25, upload_usd_per_tib: 3.75
+                    }, {
+                        id: 2, gpu_name: 'A6000', num_gpus: 4, vram_mib: 49152, geolocation: 'Canada, CA',
+                        usd_per_hour: 3, duration_seconds: 86400, download_mbps: null, upload_mbps: 500,
+                        download_usd_per_tib: null, upload_usd_per_tib: 0
                     }]});
                 };
                 """
@@ -9505,10 +9510,36 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             submit = (By.CSS_SELECTOR, "#cloud-vast-offers-form button[type='submit']")
             driver.find_element(*submit).click()
 
-            rows = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, "#cloud-vast-marketplace tbody tr")))
+            table_rows = (By.CSS_SELECTOR, "#cloud-vast-offers tbody tr")
+            rows = wait.until(EC.visibility_of_all_elements_located(table_rows))
             self.assertEqual(
-                [cell.text for cell in rows[0].find_elements(By.TAG_NAME, "td")], ["4 × L40S", "48.0 GiB", "$2.100", "12 h"]
+                [cell.text for cell in rows[0].find_elements(By.TAG_NAME, "td")],
+                [
+                    "4 × L40S",
+                    "48.0 GiB",
+                    "United States",
+                    "1,250.5 Mbps\n$1.25/TiB",
+                    "340 Mbps\n$3.75/TiB",
+                    "$2.100",
+                    "12 h",
+                ],
             )
+            self.assertIn("Speed unavailable\nRate unavailable", rows[1].text)
+            upload = driver.find_element(By.ID, "cloud-vast-upload")
+            download = driver.find_element(By.ID, "cloud-vast-download")
+            upload.clear()
+            upload.send_keys("1")
+            wait.until(EC.text_to_be_present_in_element(table_rows, "4 × A6000"))
+            self.assertIn("$0.00/TiB", rows[1].text)
+            self.assertIn("$5.850\nBase $2.100", rows[0].text)
+            download.clear()
+            download.send_keys("0.5")
+            wait.until(EC.text_to_be_present_in_element(table_rows, "$6.475"))
+            self.assertIn("Unavailable\nBase $3.000", rows[1].text)
+            for field in (upload, download):
+                field.send_keys(Keys.END, *[Keys.BACKSPACE] * len(field.get_property("value")))
+            wait.until(lambda _d: rows[0].find_elements(By.TAG_NAME, "td")[5].text == "$2.100")
+            self.assertEqual(driver.execute_script("return window.vastSearches.length"), 1)
             self.assertEqual(
                 driver.execute_script("return window.vastSearches[0]"),
                 {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
