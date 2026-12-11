@@ -5,6 +5,16 @@
  */
 
 window.cloudProviderMethods = {
+    selectProviderTab(provider) {
+        if (provider.coming_soon) return;
+        if (provider.supports_job_submission === false) {
+            this.workerMarketplace = provider.id;
+            return;
+        }
+        this.workerMarketplace = null;
+        this.activeProvider = provider.id;
+    },
+
     async loadProviders() {
         this.providersLoading = true;
         try {
@@ -275,4 +285,157 @@ window.cloudProviderMethods = {
             this.pendingApprovals.loading = false;
         }
     },
+};
+
+window.cloudVastMarketplace = function() {
+    return {
+        numGpus: 1,
+        minVram: 24,
+        minHours: 6,
+        offers: [],
+        loading: false,
+        searched: false,
+        error: '',
+        volumeId: null,
+        volumes: [],
+        volumeKey: '',
+        volumeBusy: false,
+        volumeNeedsKey: false,
+        volumeError: '',
+        volumeMessage: '',
+        volumeOffers: [],
+        volumeSize: 60,
+        volumeName: '',
+        volumeLoaded: false,
+        volumeQuoteSize: null,
+        volumeConfirmation: null,
+
+        async search() {
+            if (this.loading) return;
+            this.loading = true;
+            this.error = '';
+            this.offers = [];
+            const params = new URLSearchParams({
+                num_gpus: this.numGpus,
+                min_vram_gb: this.minVram,
+                min_hours: this.minHours,
+            });
+            if (this.volumeId) params.set('volume_id', this.volumeId);
+            const fallback = 'Could not load Vast.ai offers. Try again shortly.';
+            try {
+                const response = await fetch(`/api/cloud/providers/vast/offers?${params}`);
+                const data = await response.json();
+                if (response.ok) {
+                    this.offers = data.offers;
+                } else {
+                    this.error = typeof data.detail === 'string' ? data.detail : fallback;
+                }
+            } catch {
+                this.error = fallback;
+            } finally {
+                this.searched = true;
+                this.loading = false;
+            }
+        },
+
+        async volumeRequest(path, options) {
+            const response = await fetch(path, options);
+            const payload = await response.json();
+            if (!response.ok) {
+                const fallback = 'Vast.ai volume request failed. Try again shortly.';
+                const error = new Error(typeof payload.detail === 'string' ? payload.detail : fallback);
+                error.status = response.status;
+                throw error;
+            }
+            return payload;
+        },
+
+        async runVolumeAction(action) {
+            if (this.volumeBusy) return;
+            this.volumeBusy = true;
+            this.volumeError = '';
+            this.volumeMessage = '';
+            try {
+                await action();
+            } catch (error) {
+                this.volumeNeedsKey = error.status === 412;
+                this.volumeError = error.message || 'Vast.ai volume request failed.';
+            } finally {
+                this.volumeBusy = false;
+            }
+        },
+
+        async refreshVolumeList() {
+            const data = await this.volumeRequest('/api/cloud/providers/vast/volumes');
+            this.volumes = data.volumes;
+            this.volumeNeedsKey = false;
+            if (!this.volumes.some(volume => volume.id === this.volumeId)) {
+                this.volumeId = null;
+            }
+        },
+
+        async loadVolumes() {
+            await this.runVolumeAction(async () => {
+                this.volumeLoaded = true;
+                await this.refreshVolumeList();
+            });
+        },
+
+        async saveVolumeKey() {
+            const key = this.volumeKey.trim();
+            if (!key) return;
+            this.volumeKey = '';
+            await this.runVolumeAction(async () => {
+                await this.volumeRequest('/api/users/me/credentials', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ provider: 'vast', credential_name: 'api_token', value: key }),
+                });
+                this.volumes = [];
+                this.volumeOffers = [];
+                this.volumeId = null;
+                this.volumeConfirmation = null;
+                await this.refreshVolumeList();
+            });
+        },
+
+        async searchVolumeOffers() {
+            const size = this.volumeSize;
+            this.volumeConfirmation = null;
+            this.volumeOffers = [];
+            await this.runVolumeAction(async () => {
+                const data = await this.volumeRequest(`/api/cloud/providers/vast/volume-offers?size_gb=${size}`);
+                this.volumeOffers = data.offers;
+                this.volumeQuoteSize = size;
+                if (!this.volumeOffers.length) this.volumeMessage = 'No local-volume offers match this size.';
+            });
+        },
+
+        async confirmVolumeChange() {
+            const change = this.volumeConfirmation;
+            if (!change) return;
+            this.volumeConfirmation = null;
+            await this.runVolumeAction(async () => {
+                if (change.kind === 'create') {
+                    const result = await this.volumeRequest('/api/cloud/providers/vast/volumes', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            offer_id: change.offer.id,
+                            size_gb: change.size,
+                            name: change.name,
+                            max_usd_per_hour: change.offer.usd_per_hour,
+                        }),
+                    });
+                    this.volumeName = '';
+                    this.volumeOffers = [];
+                    this.volumeMessage = `Volume #${result.volume_id} requested. Refresh if it hasn't appeared yet.`;
+                } else {
+                    await this.volumeRequest(`/api/cloud/providers/vast/volumes/${change.volume.id}`, { method: 'DELETE' });
+                    this.volumeMessage = `Volume #${change.volume.id} deleted.`;
+                }
+                await this.refreshVolumeList();
+            });
+        },
+    };
 };

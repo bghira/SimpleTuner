@@ -16,6 +16,16 @@ Cloud training system प्रदान करता है:
 - **Cost tracking** - provider‑wise खर्च और job लागत ट्रैक करें, spending limits के साथ
 - **Config snapshots** - optional रूप से git के साथ training configs को version-control करें
 
+## Vast.ai पर GPU खोजना
+
+**Cloud → Vast.ai** खोलें और GPU की संख्या, हर GPU की न्यूनतम VRAM और किराये की न्यूनतम अवधि चुनें। खोज में आधिकारिक CUDA 13.2 worker image के साथ काम करने वाले सत्यापित ऑन-डिमांड होस्ट दिखते हैं। प्रति घंटे की अनुमानित कीमत 60 GB डिस्क वाले पूरे इंस्टेंस की है। किराये की अवधि बताती है कि होस्ट अभी कितने समय तक उपलब्ध है।
+
+ऑफ़र देखने के लिए Vast.ai API key की ज़रूरत नहीं है। खोज से कोई GPU किराये पर नहीं लिया जाता और कोई ट्रेनिंग जॉब सबमिट नहीं होता। अलग से किराये पर लिए गए इंस्टेंस के लिए [Docker गाइड](../../DOCKER.hi.md) देखें।
+
+**Persistent local volumes** में अपनी Vast.ai API key सहेजें। यहाँ आप वॉल्यूम देख, किराये पर ले या हटा सकते हैं। **Find GPUs on this host** से उसी मशीन के GPU खोजें। Vast.ai पर इंस्टेंस लेते समय वॉल्यूम को जोड़कर `/workspace` पर माउंट करें। इंस्टेंस हटाने के बाद भी वॉल्यूम का शुल्क जारी रहता है।
+
+किसी दूसरी मशीन पर ट्रेनिंग जारी रखने के लिए पूरा checkpoint, उसका manifest और ट्रेनिंग स्टेट Cloudflare R2 पर प्रकाशित करें। `provider: s3`, `region: auto`, अपना निजी बकेट और R2 का S3 endpoint इस्तेमाल करें। नए worker को S3 credentials दें और `resume_from_checkpoint` में checkpoint की URI सेट करें। मॉडल, डेटासेट कॉन्फ़िगरेशन और ट्रेनिंग टोपोलॉजी समान रखें।
+
 ## Key Concepts
 
 Cloud training उपयोग करने से पहले ये तीन बातें समझें:

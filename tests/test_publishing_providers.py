@@ -94,6 +94,47 @@ class TestS3Provider(unittest.TestCase):
             prefix = provider.resolve_key_prefix("s3://test-bucket/jobs/run/checkpoint-100")
             self.assertEqual(prefix, "jobs/run/checkpoint-100")
 
+    def test_r2_checkpoint_can_be_restored_using_the_s3_publishing_config(self):
+        config = {**self.config, "region": "auto", "endpoint_url": "https://account-id.r2.cloudflarestorage.com"}
+        boto = MagicMock()
+        client = boto.session.Session.return_value.client.return_value
+        stored = {}
+
+        def upload(file, bucket, key):
+            stored[(bucket, key)] = Path(file).read_bytes()
+
+        def download(bucket, key, file):
+            Path(file).write_bytes(stored[(bucket, key)])
+
+        client.upload_file.side_effect = upload
+        client.get_object.side_effect = lambda Bucket, Key: {"Body": io.BytesIO(stored[(Bucket, Key)])}
+        client.download_file.side_effect = download
+
+        with patch.dict(sys.modules, {"boto3": boto}), tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "checkpoint-100"
+            checkpoint.mkdir()
+            members = {"training_state.json": b'{"global_step": 100}', "optimizer.bin": b"optimizer-state"}
+            for name, data in members.items():
+                (checkpoint / name).write_bytes(data)
+            manifest_name = "checkpoint_manifest.json"
+            (checkpoint / manifest_name).write_text(json.dumps({"files": list(members)}))
+
+            publisher = S3PublishingProvider(config)
+            result = publisher.publish(checkpoint)
+            self.assertEqual(result.uri, f"{config['endpoint_url']}/test-bucket/checkpoint-100")
+            boto.session.Session.assert_called_with(aws_access_key_id="acc", aws_secret_access_key="sec", region_name="auto")
+            boto.session.Session.return_value.client.assert_called_with(
+                "s3", endpoint_url=config["endpoint_url"], use_ssl=True
+            )
+
+            replacement = S3PublishingProvider(config)
+            target = Path(directory) / "replacement" / checkpoint.name
+            for uri in (result.uri, "r2://test-bucket/checkpoint-100"):
+                replacement.download_checkpoint(
+                    key_prefix=replacement.resolve_key_prefix(uri), local_dir=target, manifest_filename=manifest_name
+                )
+                self.assertEqual({name: (target / name).read_bytes() for name in members}, members)
+
     def test_download_checkpoint_uses_manifest(self):
         manifest = {"files": ["training_state.json", "model.safetensors"], "metadata": {"model_family": "sdxl"}}
         mock_boto3 = MagicMock()

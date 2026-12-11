@@ -62,7 +62,7 @@
 
     Run training on Replicate or distributed workers
 
-    [:octicons-arrow-right-24: Cloud Training](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart cache and startup](DISTRIBUTED.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: Cloud Training & GPU Offers](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart cache and startup](DISTRIBUTED.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __Multi-User__
 

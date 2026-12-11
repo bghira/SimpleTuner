@@ -17,7 +17,9 @@
 
     <!-- Provider Tabs -->
     {% include 'partials/cloud_provider_tabs.html' %}
+    {% include 'partials/cloud_vast_marketplace.html' %}
 
+    <div x-show="!workerMarketplace">
     <!-- Hero CTA for first-time users (shown when provider not configured) -->
     {% include 'partials/cloud_hero_cta.html' %}
 
@@ -280,4 +282,5 @@
 
     <!-- S3 Configuration Modal -->
     {% include 'partials/cloud_s3_config_modal.html' %}
+    </div>
 </div>

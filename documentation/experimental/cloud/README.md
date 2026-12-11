@@ -16,6 +16,20 @@ The cloud training system provides:
 - **Cost tracking** - Monitor spending and job costs per provider with spending limits
 - **Config snapshots** - Optionally version-control your training configs with git
 
+## Browse Vast.ai GPUs
+
+Open **Cloud → Vast.ai** and choose a GPU count, minimum VRAM per GPU, and minimum rental window. The search lists verified on-demand hosts that match the official CUDA 13.2 worker image. The hourly estimate covers the whole instance with 60 GB of disk, and the rental window shows how long the host is currently available.
+
+Browsing does not need a Vast.ai API key, allocate a GPU, or submit a training job. To use an instance you rent separately, see the [Docker guide](../../DOCKER.md).
+
+### Keep data between workers
+
+Open **Persistent local volumes** in the Vast.ai tab and save your own Vast.ai API key to list, rent, or delete volumes. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.
+
+For checkpoint recovery on another host, use an S3 publishing destination such as Cloudflare R2. Set `provider` to `s3`, `bucket` to your private bucket, `region` to `auto`, and `endpoint_url` to the S3 endpoint shown in your R2 dashboard. Supply the R2 S3 access key and secret to the worker, for example through `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. See [Publishing providers](../../publishing/README.md).
+
+Publish a complete checkpoint directory, including its manifest and training state. A final LoRA file alone is not resumable. On another worker, use the same publishing configuration and set `resume_from_checkpoint` to the checkpoint URI, for example `r2://training-checkpoints/run/checkpoint-100`. Keep the model, dataset configuration, and training topology unchanged.
+
 ## Key Concepts
 
 Before using cloud training, understand these three things:

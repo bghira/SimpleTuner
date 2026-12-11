@@ -62,7 +62,7 @@
 
     Replicate または分散ワーカーでトレーニングを実行
 
-    [:octicons-arrow-right-24: クラウドトレーニング](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart のキャッシュと起動](DISTRIBUTED.ja.md#webshart-cache-and-startup)
+    [:octicons-arrow-right-24: クラウドトレーニングと GPU オファー](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart のキャッシュと起動](DISTRIBUTED.ja.md#webshart-cache-and-startup)
 
 -   :material-account-group:{ .lg .middle } __マルチユーザー__
 

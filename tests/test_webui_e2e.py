@@ -9326,6 +9326,164 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_cloud_tab_visible_when_default_setting_omitted", scenario)
 
 
+class VastCloudMarketplaceTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_direct_cloud_load_search_and_provider_switch(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            replicate = (By.CSS_SELECTOR, "[data-provider-tab='replicate']")
+            vast = (By.CSS_SELECTOR, "[data-provider-tab='vast']")
+            panel = (By.ID, "cloud-vast-marketplace")
+            wait.until(EC.element_to_be_clickable(vast))
+            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
+            self.assertFalse(driver.find_element(*panel).is_displayed())
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                window.vastSearches = [];
+                window.fetch = async (url, options) => {
+                    if (typeof url !== 'string' || !url.startsWith('/api/cloud/providers/vast/offers?')) {
+                        return original(url, options);
+                    }
+                    window.vastSearches.push(Object.fromEntries(new URL(url, location.href).searchParams));
+                    if (window.vastSearches.length === 2) return Response.json({offers: []});
+                    return Response.json({offers: [{
+                        id: 1, gpu_name: 'L40S', num_gpus: 4, vram_mib: 49140,
+                        usd_per_hour: 2.1, duration_seconds: 45000
+                    }]});
+                };
+                """
+            )
+            driver.find_element(*vast).click()
+            wait.until(EC.visibility_of_element_located(panel))
+            self.assertEqual(driver.find_element(*vast).get_attribute("aria-pressed"), "true")
+            self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
+
+            Select(driver.find_element(By.ID, "cloud-vast-gpus")).select_by_value("4")
+            Select(driver.find_element(By.ID, "cloud-vast-vram")).select_by_value("48")
+            hours = driver.find_element(By.ID, "cloud-vast-hours")
+            hours.clear()
+            hours.send_keys("12")
+            submit = (By.CSS_SELECTOR, "#cloud-vast-offers-form button[type='submit']")
+            driver.find_element(*submit).click()
+
+            rows = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, "#cloud-vast-marketplace tbody tr")))
+            self.assertEqual(
+                [cell.text for cell in rows[0].find_elements(By.TAG_NAME, "td")], ["4 × L40S", "48.0 GiB", "$2.100", "12 h"]
+            )
+            self.assertEqual(
+                driver.execute_script("return window.vastSearches[0]"),
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
+            )
+
+            driver.find_element(*replicate).click()
+            wait.until(EC.invisibility_of_element_located(panel))
+            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
+            driver.find_element(*vast).click()
+            wait.until(EC.element_to_be_clickable(submit)).click()
+            wait.until(EC.text_to_be_present_in_element(panel, "No offers match these filters"))
+            self.assertEqual(
+                driver.execute_script("return window.vastSearches[1]"),
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
+            )
+
+        self.for_each_browser("vast_cloud_marketplace", scenario)
+
+    def test_volume_lifecycle_requires_confirmation_and_filters_gpu_by_volume(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const root = '/api/cloud/providers/vast/';
+                let owned = false, keySaved = false;
+                window.volumeWrites = [];
+                window.vastVolumeFilter = null;
+                window.fetch = async (url, options = {}) => {
+                    if (url === '/api/users/me/credentials' && options.method === 'POST') {
+                        keySaved = JSON.parse(options.body).provider === 'vast';
+                        return Response.json({success: true});
+                    }
+                    if (typeof url !== 'string' || !url.startsWith(root)) return original(url, options);
+                    const request = new URL(url, location.href);
+                    const path = request.pathname.slice(root.length);
+                    if (path === 'volumes' && !options.method) {
+                        if (!keySaved) return Response.json({detail: 'Save your Vast.ai API key'}, {status: 412});
+                        return Response.json({volumes: owned ? [{
+                            id: 12, machine_id: 99, label: 'training', size_gb: 60, status: 'initialized',
+                            usd_per_hour: 0.01, attached: false
+                        }] : []});
+                    }
+                    if (path === 'volume-offers') return Response.json({offers: [
+                        {id: 33, machine_id: 99, available_gb: 80, usd_per_hour: 0.01}
+                    ]});
+                    if (path === 'offers') {
+                        window.vastVolumeFilter = request.searchParams.get('volume_id');
+                        return Response.json({offers: []});
+                    }
+                    if (path === 'volumes' && options.method === 'POST') {
+                        owned = true;
+                        window.volumeWrites.push(JSON.parse(options.body));
+                        return Response.json({success: true, volume_id: 12}, {status: 201});
+                    }
+                    if (path === 'volumes/12' && options.method === 'DELETE') {
+                        owned = false;
+                        window.volumeWrites.push('deleted');
+                        return Response.json({success: true});
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+
+            def click(label):
+                button = wait.until(
+                    EC.element_to_be_clickable(
+                        (
+                            By.XPATH,
+                            f"//*[@id='cloud-vast-marketplace']//*[self::button or self::summary][normalize-space(.)='{label}']",
+                        )
+                    )
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
+                button.click()
+
+            click("Persistent local volumes")
+            warning = (By.CSS_SELECTOR, "#cloud-vast-marketplace details [role='alert']")
+            wait.until(EC.text_to_be_present_in_element(warning, "Save your Vast.ai API key"))
+            driver.find_element(By.ID, "vast-volume-key").send_keys("fake-test-key")
+            click("Save key")
+            wait.until(EC.element_to_be_clickable((By.ID, "vast-volume-name"))).send_keys("training")
+            click("Find volume offers")
+            click("Rent volume")
+            self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 0)
+            click("Confirm")
+            click("Find GPUs on this host")
+            wait.until(lambda d: d.execute_script("return window.vastVolumeFilter === '12'"))
+            click("Delete volume")
+            self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 1)
+            click("Cancel")
+            click("Delete volume")
+            click("Confirm")
+            wait.until(lambda d: d.execute_script("return window.volumeWrites[1] === 'deleted'"))
+            self.assertEqual(
+                driver.execute_script("return window.volumeWrites[0]"),
+                {"offer_id": 33, "size_gb": 60, "name": "training", "max_usd_per_hour": 0.01},
+            )
+
+        self.for_each_browser("vast_volume_lifecycle", scenario)
+
+
 class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 

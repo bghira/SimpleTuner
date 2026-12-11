@@ -1,0 +1,79 @@
+<section class="cloud-card" id="cloud-vast-marketplace"
+         x-show="workerMarketplace === 'vast'" x-data="cloudVastMarketplace()" x-cloak
+         aria-labelledby="cloud-vast-heading">
+    <div class="cloud-card-header">
+        <h2 class="h5 mb-0" id="cloud-vast-heading">Vast.ai GPU marketplace</h2>
+    </div>
+    <div class="cloud-card-body">
+        <p>Find verified on-demand offers that match the SimpleTuner CUDA 13.2 worker image.</p>
+        <p class="small text-muted">
+            No Vast.ai key is needed to browse. Searching does not rent an instance or start a job.
+        </p>
+        {% include 'partials/cloud_vast_volumes.html' %}
+
+        <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="search()">
+            <p class="small text-info mb-0" x-show="volumeId">
+                Searching the host for volume #<span x-text="volumeId"></span>.
+                <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
+                        @click="volumeId = null; offers = []; searched = false; error = ''">Search all hosts</button>
+            </p>
+            <div class="col-sm">
+                <label class="form-label" for="cloud-vast-gpus">GPUs</label>
+                <select class="form-select" id="cloud-vast-gpus" x-model.number="numGpus" :disabled="loading">
+                    <option value="1">1 GPU</option>
+                    <option value="2">2 GPUs</option>
+                    <option value="4">4 GPUs</option>
+                    <option value="8">8 GPUs</option>
+                </select>
+            </div>
+            <div class="col-sm">
+                <label class="form-label" for="cloud-vast-vram">VRAM per GPU</label>
+                <select class="form-select" id="cloud-vast-vram" x-model.number="minVram" :disabled="loading">
+                    <option value="12">12 GB or more</option>
+                    <option value="24">24 GB or more</option>
+                    <option value="48">48 GB or more</option>
+                    <option value="80">80 GB or more</option>
+                </select>
+            </div>
+            <div class="col-sm">
+                <label class="form-label" for="cloud-vast-hours">Minimum rental hours</label>
+                <input class="form-control" type="number" id="cloud-vast-hours" min="1" step="1" required
+                       x-model.number="minHours" :disabled="loading">
+            </div>
+            <div class="col-sm-auto">
+                <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
+            </div>
+        </form>
+
+        <p x-show="loading" role="status" class="small text-muted">Searching for offers…</p>
+        <p x-show="error && !loading" x-text="error" role="alert" class="alert alert-warning"></p>
+        <p x-show="searched && !loading && !error && !offers.length" role="status" class="small text-muted">
+            No offers match these filters. Try fewer GPUs, less VRAM, or a shorter rental window.
+        </p>
+        <div class="table-responsive" x-show="offers.length">
+            <table class="table table-sm align-middle mb-0">
+                <caption class="caption-top small text-muted">
+                    Up to 20 offers, cheapest first. The hourly estimate is for the whole instance with 60 GB of disk.
+                </caption>
+                <thead>
+                    <tr>
+                        <th scope="col">GPU</th>
+                        <th scope="col">VRAM per GPU</th>
+                        <th scope="col">Estimated price per hour</th>
+                        <th scope="col">Remaining rental window</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="offer in offers" :key="offer.id">
+                        <tr>
+                            <td x-text="`${offer.num_gpus} × ${offer.gpu_name}`"></td>
+                            <td x-text="`${(offer.vram_mib / 1024).toFixed(1)} GiB`"></td>
+                            <td x-text="`$${offer.usd_per_hour.toFixed(3)}`"></td>
+                            <td x-text="`${Math.floor(offer.duration_seconds / 3600).toLocaleString()} h`"></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>

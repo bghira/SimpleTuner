@@ -3,12 +3,14 @@
     <ul class="nav nav-tabs">
         <template x-for="provider in providers" :key="provider.id">
             <li class="nav-item">
-                <button class="nav-link"
+                <button type="button" class="nav-link"
+                        :data-provider-tab="provider.id"
+                        :aria-pressed="(workerMarketplace || activeProvider) === provider.id"
                         :class="{
-                            'active': activeProvider === provider.id,
+                            'active': (workerMarketplace || activeProvider) === provider.id,
                             'disabled coming-soon': provider.coming_soon
                         }"
-                        @click="!provider.coming_soon && (activeProvider = provider.id)"
+                        @click="selectProviderTab(provider)"
                         :disabled="provider.coming_soon">
                     <i class="fas me-1 me-sm-2" :class="provider.coming_soon ? 'fa-clock' : 'fa-cloud'"></i>
                     <span class="provider-name" x-text="provider.name"></span>
@@ -17,7 +19,12 @@
                             <span class="badge-text">Soon</span>
                         </span>
                     </template>
-                    <template x-if="!provider.coming_soon">
+                    <template x-if="provider.supports_job_submission === false && !provider.coming_soon">
+                        <span class="provider-badge badge ms-1 ms-sm-2 bg-info bg-opacity-50">
+                            <span class="badge-text">Browse</span>
+                        </span>
+                    </template>
+                    <template x-if="provider.supports_job_submission !== false && !provider.coming_soon">
                         <span class="provider-badge badge ms-1 ms-sm-2"
                               :class="provider.configured ? 'bg-success' : 'bg-secondary'"
                               :title="provider.configured ? 'Ready' : 'Not Configured'">
@@ -41,11 +48,12 @@
                 aria-expanded="false">
             <span class="d-flex align-items-center">
                 <i class="fas fa-cloud me-2"></i>
-                <span x-text="providers.find(p => p.id === activeProvider)?.name || 'Select Provider'"></span>
+                <span x-text="providers.find(p => p.id === (workerMarketplace || activeProvider))?.name || 'Select Provider'"></span>
             </span>
             <span class="d-flex align-items-center">
                 <span class="badge me-2"
-                      :class="providers.find(p => p.id === activeProvider)?.configured ? 'bg-success' : 'bg-secondary'">
+                  x-show="!workerMarketplace"
+                  :class="providers.find(p => p.id === activeProvider)?.configured ? 'bg-success' : 'bg-secondary'">
                     <template x-if="providers.find(p => p.id === activeProvider)?.configured">
                         <span><i class="fas fa-check me-1"></i>Ready</span>
                     </template>
@@ -61,11 +69,11 @@
                 <li>
                     <button class="dropdown-item d-flex justify-content-between align-items-center"
                             :class="{
-                                'active': activeProvider === provider.id,
+                                'active': (workerMarketplace || activeProvider) === provider.id,
                                 'disabled text-muted': provider.coming_soon
                             }"
                             :disabled="provider.coming_soon"
-                            @click="!provider.coming_soon && (activeProvider = provider.id)">
+                            @click="selectProviderTab(provider)">
                         <span>
                             <i class="fas me-2" :class="provider.coming_soon ? 'fa-clock' : 'fa-cloud'"></i>
                             <span x-text="provider.name"></span>
@@ -73,7 +81,10 @@
                         <template x-if="provider.coming_soon">
                             <span class="badge bg-info bg-opacity-50">Soon</span>
                         </template>
-                        <template x-if="!provider.coming_soon">
+                        <template x-if="provider.supports_job_submission === false && !provider.coming_soon">
+                            <span class="badge bg-info bg-opacity-50">Browse</span>
+                        </template>
+                        <template x-if="provider.supports_job_submission !== false && !provider.coming_soon">
                             <span class="badge"
                                   :class="provider.configured ? 'bg-success' : 'bg-secondary'">
                                 <span x-text="provider.configured ? 'Ready' : 'Setup'"></span>
