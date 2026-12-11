@@ -1,4 +1,7 @@
 import io
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing, redirect_stdout
@@ -79,6 +82,17 @@ class RuntimeApiTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RuntimeCliTests(unittest.TestCase):
+    def test_json_stdout_is_parseable_through_cli_exit(self):
+        program = """
+from simpletuner.cli import main, runtime_config
+runtime_config.cloud_api_request = lambda *args, **kwargs: [{"status": "applied"}]
+raise SystemExit(main())
+"""
+        stdout = subprocess.check_output(
+            [sys.executable, "-c", program, "jobs", "config", "history", "abc", "--format", "json"], text=True
+        )
+        self.assertEqual(json.loads(stdout), [{"status": "applied"}])
+
     def test_wait_for_acknowledgement(self):
         args = create_parser().parse_args("jobs config set abc checkpoint_step_interval=10 --dry-run".split())
         api = Mock(
