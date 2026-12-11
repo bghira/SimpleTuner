@@ -91,8 +91,9 @@ class TrainerMain {
                 if (button.id === 'validateBtn') this.ui.removeLoadingSpinner(button);
 
                 if (evt.detail.successful) {
-                    if (button.id !== 'cancelBtn' || evt.detail.xhr.responseText.includes('data-local-training-cancelled')) {
-                        this.handleSuccessResponse(button.id);
+                    if (button.id === 'cancelBtn' && evt.detail.xhr.responseText.includes('data-local-training-cancelled')) {
+                        this.ui.showToast('Training cancelled successfully!', 'success');
+                        this.actions.updateButtonStates(false);
                     }
                 } else {
                     this.ui.showToast('Operation failed', 'error');
@@ -368,30 +369,6 @@ class TrainerMain {
             this.ui.showToast(error.message, 'error');
         } finally {
             this.ui.hideLoadingOverlay();
-        }
-    }
-
-    /**
-     * Handle successful response
-     */
-    handleSuccessResponse(buttonId) {
-        const messages = {
-            'validateBtn': 'Configuration validated successfully!',
-            'cancelBtn': 'Training cancelled successfully!'
-        };
-
-        const message = messages[buttonId];
-        if (message) {
-            if (window.__trainerActionToastFallback) {
-                delete window.__trainerActionToastFallback;
-                return;
-            }
-            this.ui.showToast(message, 'success');
-        }
-
-        // Update button states for run/cancel
-        if (buttonId === 'cancelBtn') {
-            this.actions.updateButtonStates(false);
         }
     }
 
