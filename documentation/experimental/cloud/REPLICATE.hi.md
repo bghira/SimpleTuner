@@ -77,6 +77,7 @@ Cloud tab → Settings में spending limits सेट करें:
 1. `HF_TOKEN` environment variable सेट करें
 2. Publishing tab → "Push to Hub" सक्षम करें
 3. `hub_model_id` सेट करें (जैसे `username/my-lora`)
+   सिर्फ़ नाम देने पर प्रकाशन टोकन वाले खाते का इस्तेमाल होता है। स्पष्ट `namespace/name` बदला नहीं जाता।
 
 ### Option 2: Webhook के जरिए Local Download
 

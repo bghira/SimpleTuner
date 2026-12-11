@@ -156,7 +156,47 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
                     [("local-awaiting-approval", "blocked")],
                 )
 
+    async def test_replicate_history_repairs_output_only_from_an_authoritative_provider_url(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        http = AsyncMock()
+        result = MagicMock()
+        http.get.return_value = result
+        client._get_http_client = AsyncMock(return_value=http)
+        self.enterContext(patch.object(job_sync.ProviderFactory, "get_provider", return_value=client))
+
+        await self.store.add_job(
+            UnifiedJob(
+                job_id="training-run",
+                job_type=JobType.CLOUD,
+                provider="replicate",
+                status="running",
+                config_name="fixture",
+                created_at="2026-01-01T00:00:00Z",
+                output_url="https://huggingface.co/checkpoint",
+                metadata={"prediction_id": "prediction"},
+            )
+        )
+        result.json.return_value = {
+            "id": "prediction",
+            "status": "succeeded",
+            "output": "https://huggingface.co/studio/checkpoint",
+        }
+        self.assertEqual(await job_sync.sync_active_job_statuses(self.store), 1)
+        updated = await self.store.get_job("training-run")
+        self.assertEqual(updated.output_url, "https://huggingface.co/studio/checkpoint")
+
+        result.json.return_value = {
+            "results": [{"id": "prediction", "status": "succeeded", "output": "https://huggingface.co/checkpoint"}]
+        }
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (0, 1))
+        self.assertEqual((await self.store.get_job("training-run")).output_url, updated.output_url)
+
     async def test_managed_replicate_submission_posts_once_and_waits_for_provider(self):
+        from simpletuner.helpers.publishing import hub_destination
         from simpletuner.simpletuner_sdk.server.services.cloud import background_tasks, circuit_breaker, job_submission
         from simpletuner.simpletuner_sdk.server.services.cloud.queue import JobRepoQueueAdapter, QueueScheduler
         from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import REPLICATE_API_BASE, ReplicateCogClient
@@ -176,10 +216,14 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         scheduler.set_dispatch_callback(dispatch)
         with (
             patch.object(job_submission.ProviderFactory, "get_provider", return_value=client),
+            patch.object(hub_destination, "HfApi") as api,
+            patch.object(service, "_get_hf_token", return_value="fixture-hf-token"),
             patch.object(background_tasks, "get_queue_scheduler", return_value=scheduler),
             patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
         ):
-            result = await service.submit(job_submission.SubmissionContext(config={}, dataloader_config=[]))
+            config = {"--push_to_hub": True, "--hub_model_id": "studio/checkpoint"}
+            result = await service.submit(job_submission.SubmissionContext(config=config, dataloader_config=[]))
+            api.assert_not_called()
         self.assertTrue(result.success, result.error)
         self.assertEqual(result.job_id, "new-prediction")
         self.assertEqual(await scheduler.process_queue(), (0, []))
@@ -189,11 +233,14 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         job = await self.store.get_job(result.job_id)
         self.assertEqual((job.status, job.attempt, job.started_at), ("queued", 1, None))
         self.assertEqual(job.metadata["prediction_id"], result.job_id)
+        self.assertEqual(http.post.await_args.kwargs["json"]["input"]["hub_model_id"], "studio/checkpoint")
+        self.assertEqual(job.output_url, "https://huggingface.co/studio/checkpoint")
         self.assertNotIn("imported", job.metadata)
 
     async def test_named_credential_is_used_for_upload_submission_and_followups(self) -> None:
         import httpx
 
+        from simpletuner.helpers.publishing import hub_destination
         from simpletuner.simpletuner_sdk.server.services.cloud import (
             circuit_breaker,
             cloud_upload_service,
@@ -208,6 +255,7 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         archive.write_bytes(b"fixture archive")
         owner = 17
         token = "fixture-owner-token"
+        hf_token = "fixture-publishing-token"
         resolver = AsyncMock()
         resolver.resolve_replicate_credential.return_value = credential_resolver.ReplicateCredential(token, "training")
         resolver.get_credential.return_value = token
@@ -223,7 +271,11 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
             if path.endswith("/versions"):
                 return httpx.Response(200, json={"results": [{"id": "version", "created_at": "2026-01-01T00:00:00Z"}]})
             if path == "/v1/predictions":
-                self.assertEqual(json.loads(request.content)["input"]["images"], "https://example.com/dataset")
+                inputs = json.loads(request.content)["input"]
+                self.assertEqual(inputs["images"], "https://example.com/dataset")
+                self.assertEqual(inputs["hf_token"], hf_token)
+                self.assertEqual(inputs["hub_model_id"], "publisher/checkpoint")
+                self.assertEqual(json.loads(inputs["config_json"])["--hub_model_id"], "publisher/checkpoint")
                 return httpx.Response(201, json={"id": "owner-prediction", "status": "starting"})
             if path == "/v1/predictions/owner-prediction":
                 return httpx.Response(200, json={"id": "owner-prediction", "status": "processing", "logs": "Running"})
@@ -235,10 +287,13 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         service = job_submission.JobSubmissionService(self.store)
         service._build_snapshot_metadata = AsyncMock(return_value={})
         service._enqueue_job = AsyncMock()
-        ctx = job_submission.SubmissionContext(config={}, dataloader_config=[], user_id=owner)
+        config = {"push_to_hub": True, "hub_model_id": "checkpoint"}
+        ctx = job_submission.SubmissionContext(config=config, dataloader_config=[], user_id=owner)
         async with httpx.AsyncClient(transport=httpx.MockTransport(rep)) as http:
             with (
                 patch.object(job_submission.ProviderFactory, "get_provider", return_value=provider),
+                patch.object(service, "_get_hf_token", return_value=hf_token),
+                patch.object(hub_destination, "HfApi") as api,
                 patch.object(provider, "_get_http_client", return_value=http),
                 patch.object(credential_resolver, "get_credential_resolver", return_value=resolver),
                 patch.object(job_submission, "get_credential_resolver", return_value=resolver),
@@ -247,10 +302,15 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
                 patch.object(cloud_upload_service.CloudUploadService, "package_and_upload", new=upload_only),
                 patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
             ):
+                api.return_value.whoami.return_value = {"name": "publisher"}
                 result = await service.submit(ctx)
+                api.return_value.whoami.assert_called_once_with(token=hf_token)
                 self.assertTrue(result.success, result.error)
                 job = await self.store.get_job(result.job_id)
                 self.assertEqual(job.user_id, owner)
+                self.assertEqual(job.output_url, "https://huggingface.co/publisher/checkpoint")
+                self.assertEqual(config["hub_model_id"], "checkpoint")
+                self.assertNotIn(hf_token, str(job.metadata))
                 self.assertEqual(job.metadata["replicate_credential_name"], "training")
                 self.assertNotIn(token, str(job.metadata))
                 self.assertEqual(await job_logs._fetch_cloud_logs(job), "Running")

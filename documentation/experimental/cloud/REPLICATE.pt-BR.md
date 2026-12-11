@@ -77,6 +77,7 @@ Defina limites de gasto na aba Cloud → Settings:
 1. Defina a variavel de ambiente `HF_TOKEN`
 2. Aba Publishing → habilite "Push to Hub"
 3. Defina `hub_model_id` (ex.: `username/my-lora`)
+   Um nome sem prefixo usa a conta do token de publicação. Um `namespace/name` explícito é mantido.
 
 ### Opcao 2: Download local via webhook
 

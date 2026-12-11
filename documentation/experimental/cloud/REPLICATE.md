@@ -77,6 +77,7 @@ Set spending limits in Cloud tab → Settings:
 1. Set `HF_TOKEN` environment variable
 2. Publishing tab → enable "Push to Hub"
 3. Set `hub_model_id` (e.g., `username/my-lora`)
+   A bare name uses the account for the publishing token. An explicit `namespace/name` is kept as specified.
 
 ### Option 2: Local Download via Webhook
 
