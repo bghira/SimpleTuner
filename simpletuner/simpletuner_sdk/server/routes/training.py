@@ -59,7 +59,7 @@ class TrainingConfig(BaseModel):
 
 @router.post("/validate", response_class=HTMLResponse)
 async def validate_config(request: Request, _user: User = Depends(get_current_user)):
-    """Validate training configuration and return HTML feedback."""
+    """Validate training configuration and return feedback."""
     form_data = await request.form()
 
     bundle = training_service.build_config_bundle(form_data)
@@ -99,6 +99,9 @@ async def validate_config(request: Request, _user: User = Depends(get_current_us
         html += '<small class="text-muted">You can proceed but review these items.</small>'
         html += "</div>"
         return html
+
+    if request.headers.get("HX-Request") == "true":
+        return HTMLResponse("", headers={"X-Success-Message": "Configuration valid. Ready to train."})
 
     return """
     <div class="alert alert-success">

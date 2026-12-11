@@ -9178,6 +9178,70 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("remote_access_wizard", scenario)
 
 
+class TrainerValidationToastTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_cloud_validation_shows_a_toast_only_after_a_clean_result(self) -> None:
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 10)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            self._show_configured_cloud_dashboard(driver)
+            valid = {
+                "--model_family": "flux",
+                "--model_type": "lora",
+                "--lora_rank": "16",
+                "--num_train_epochs": "1",
+                "--max_train_steps": "0",
+                "--pretrained_model_name_or_path": "fixture/model",
+                "--output_dir": str(self.config_dir / "output"),
+                "--tracker_project_name": "validation-fixture",
+            }
+
+            def validate(button_id, params):
+                driver.execute_script(
+                    """
+                    const [button, fields] = arguments;
+                    function useFixture(event) {
+                        if (event.detail.elt.id !== button) return;
+                        const params = event.detail.parameters;
+                        for (const key of Object.keys(params)) delete params[key];
+                        Object.assign(params, fields);
+                        document.body.removeEventListener('htmx:configRequest', useFixture);
+                    }
+                    document.body.addEventListener('htmx:configRequest', useFixture);
+                    """,
+                    button_id,
+                    valid | params,
+                )
+                page.click_element(By.ID, button_id)
+
+            toast = (
+                By.XPATH,
+                "//div[@id='toast-container']//div[@class='toast-body'][normalize-space(.)='Configuration valid. Ready to train.']",
+            )
+            validate("cloud-validate-btn", {"--num_train_epochs": "0"})
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#validation-results .alert-danger")))
+            self.assertFalse(driver.find_elements(*toast))
+
+            validate("cloud-validate-btn", {"--model_family": "unknown-fixture"})
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#validation-results .alert-warning")))
+            self.assertFalse(driver.find_elements(*toast))
+
+            for button in ("cloud-validate-btn", "validateBtn"):
+                validate(button, {})
+                growl = wait.until(EC.visibility_of_element_located(toast))
+                wait.until(lambda d: not d.find_element(By.ID, "validation-results").get_property("innerHTML").strip())
+                self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, "#toast-container .toast.success")), 1)
+                wait.until(EC.invisibility_of_element(growl))
+
+        self.for_each_browser("validation_toast", scenario)
+
+
 class CloudToolbarActionsTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 

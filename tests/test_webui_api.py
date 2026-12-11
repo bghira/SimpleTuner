@@ -321,6 +321,47 @@ class TrainingAPITestCase(_WebUIBaseTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("alert", response.text)
 
+    def _valid_training_form(self) -> dict[str, str]:
+        return {
+            "--model_family": "flux",
+            "--model_type": "lora",
+            "--lora_rank": "16",
+            "--num_train_epochs": "1",
+            "--max_train_steps": "0",
+            "--pretrained_model_name_or_path": "fixture/model",
+            "--output_dir": self.default_output_dir,
+            "--tracker_project_name": "validation-fixture",
+        }
+
+    def test_htmx_validation_success_clears_the_inline_result_and_sets_a_toast(self) -> None:
+        response = self.client.post(
+            "/api/training/validate", headers={"HX-Request": "true"}, data=self._valid_training_form()
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, "")
+        self.assertEqual(response.headers.get("X-Success-Message"), "Configuration valid. Ready to train.")
+
+    def test_htmx_validation_issues_remain_inline_without_a_success_toast(self) -> None:
+        for form_change, expected_alert in (
+            ({"--num_train_epochs": "0"}, "alert-danger"),
+            ({"--model_family": "unknown-fixture"}, "alert-warning"),
+        ):
+            with self.subTest(expected_alert=expected_alert):
+                response = self.client.post(
+                    "/api/training/validate", headers={"HX-Request": "true"}, data=self._valid_training_form() | form_change
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(expected_alert, response.text)
+                self.assertNotIn("X-Success-Message", response.headers)
+
+    def test_legacy_validation_keeps_the_success_response_body(self) -> None:
+        response = self.client.post("/api/training/configuration/check", data=self._valid_training_form())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Configuration Valid", response.text)
+        self.assertNotIn("X-Success-Message", response.headers)
+
     def test_save_training_config(self) -> None:
         form_data = {"--model_type": "lora", "--output_dir": "/test/output"}
         with patch("simpletuner.simpletuner_sdk.api_state.APIState.set_state"):

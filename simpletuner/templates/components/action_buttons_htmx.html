@@ -558,45 +558,12 @@ if (!window.__trainerActionHTMXBound) {
 
         const xhr = evt.detail.xhr;
         const responseText = xhr && typeof xhr.responseText === 'string' ? xhr.responseText : '';
-        const hasErrorAlert = responseText.includes('alert-danger');
+        const pulse = evt.detail.successful && !responseText.includes('alert-danger') ? 'success-pulse' : 'error-pulse';
+        button.classList.add(pulse);
+        setTimeout(() => button.classList.remove(pulse), 1000);
 
-        // Special handling for validation button
-        if (evt.detail.successful) {
-            // Check if response contains validation errors or warnings
-            if (responseText.includes('alert-danger')) {
-                button.classList.add('error-pulse');
-                setTimeout(() => button.classList.remove('error-pulse'), 1000);
-                return;
-            } else if (responseText.includes('alert-warning')) {
-                button.classList.add('success-pulse');
-                setTimeout(() => button.classList.remove('success-pulse'), 1000);
-                return; // Don't show toast, warnings are displayed inline
-            } else if (responseText.includes('alert-success')) {
-                button.classList.add('success-pulse');
-                setTimeout(() => button.classList.remove('success-pulse'), 1000);
-                if (!window.trainerMain && window.showToast) {
-                    window.showToast('Configuration validated successfully!', 'success');
-                    window.__trainerActionToastFallback = true;
-                }
-                return;
-            }
-        }
-
-        const requestSucceeded = evt.detail.successful && !hasErrorAlert;
-
-        // Add visual feedback based on response
-        if (requestSucceeded) {
-            button.classList.add('success-pulse');
-            setTimeout(() => button.classList.remove('success-pulse'), 1000);
-
-        } else {
-            button.classList.add('error-pulse');
-            setTimeout(() => button.classList.remove('error-pulse'), 1000);
-
-            if (!window.trainerMain && window.showToast) {
-                window.showToast('Operation failed. Please check the details.', 'error');
-                window.__trainerActionToastFallback = true;
-            }
+        if (!evt.detail.successful && !window.trainerMain && window.showToast) {
+            window.showToast('Operation failed. Please check the details.', 'error');
         }
     });
 }
