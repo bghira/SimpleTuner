@@ -100,7 +100,7 @@
             <template x-if="pendingApprovals.count > 0">
                 <button type="button"
                         class="btn btn-outline-warning btn-sm d-inline-flex align-items-center gap-1"
-                        @click="openPendingApprovals()"
+                        @click="if (!showQueuePanel) toggleQueuePanel(true); else $refs.queueApprovalsHeading.focus()"
                         aria-controls="cloud-job-queue"
                         :aria-expanded="showQueuePanel"
                         :aria-label="pendingApprovals.count + ' pending approval requests'"
