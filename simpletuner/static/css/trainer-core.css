@@ -194,7 +194,7 @@
     font-weight: 600;
 }
 
-.event-dock-title i {
+.event-dock-title > .fa-terminal {
     color: var(--accent-blue);
 }
 
@@ -263,8 +263,7 @@
     opacity: 0.7;
 }
 
-/* Short labels hidden by default, shown on mobile */
-.event-dock-sysstat .sysstat-item .label-short {
+.event-dock-toolbar .dock-compact-label {
     display: none;
 }
 
@@ -452,6 +451,15 @@
     .event-dock-shell {
         padding: 0 1rem;
     }
+
+    .event-dock-toolbar .dock-full-label {
+        display: none;
+    }
+
+    .event-dock-toolbar .dock-compact-label {
+        display: inline-flex;
+        align-items: center;
+    }
 }
 
 /* Lower event dock z-index on mobile so modals can appear above */
@@ -479,9 +487,7 @@
         flex-shrink: 0;
     }
 
-    /* Hide terminal icon and "Training Events" text on mobile, keep badge */
-    .event-dock-title i,
-    .event-dock-title span:not(.badge) {
+    .event-dock-title > .fa-terminal {
         display: none;
     }
 
@@ -493,6 +499,7 @@
     /* Compact system stats on mobile */
     .event-dock-sysstat {
         font-size: 0.7rem;
+        justify-content: flex-start;
         padding: 0 var(--spacing-xs);
         flex: 1;
         min-width: 0;
@@ -503,43 +510,7 @@
     .event-dock-sysstat .sysstat-items {
         gap: var(--spacing-sm);
         flex-wrap: nowrap;
-    }
-
-    /* Show short labels, hide full labels on mobile */
-    .event-dock-sysstat .sysstat-item .label-full {
-        display: none;
-    }
-
-    .event-dock-sysstat .sysstat-item .label-short {
-        display: inline;
-    }
-
-    /* Connection badge - icon only on mobile */
-    .event-dock-title .badge {
-        font-size: 0 !important;
-        padding: 0.2rem 0.35rem !important;
-        min-width: 20px;
-        text-align: center;
-    }
-
-    .event-dock-title .badge::before {
-        font-size: 0.6rem;
-    }
-
-    .event-dock-title .badge.bg-success::before {
-        content: "●";
-    }
-
-    .event-dock-title .badge.bg-danger::before {
-        content: "○";
-    }
-
-    .event-dock-title .badge.bg-warning::before {
-        content: "◐";
-    }
-
-    .event-dock-title .badge.bg-secondary::before {
-        content: "?";
+        margin-inline: auto;
     }
 
     .event-dock-actions {
@@ -548,18 +519,9 @@
     }
 
     .event-dock-actions .btn {
-        padding: 0.25rem 0.4rem;
-        font-size: 0.75rem;
-    }
-
-    /* Icon-only buttons on mobile */
-    .event-dock-actions .btn span,
-    .event-dock-actions .btn:not([title=""]):after {
-        display: none;
-    }
-
-    /* Hide button text, keep icons */
-    .event-dock-actions .btn {
+        padding: 0.25rem 0.4rem !important;
+        font-size: 0.75rem !important;
+        gap: 0.25rem;
         min-width: 32px;
     }
 
@@ -620,13 +582,20 @@
     }
 }
 
-/* Very small screens - further simplification */
 @media (max-width: 480px) {
     .event-dock-toolbar {
+        flex-wrap: wrap;
         padding: var(--spacing-xs);
+        row-gap: 2px;
     }
 
+    .event-dock-sysstat {
+        flex-basis: 9rem;
+    }
 
+    .event-dock-actions {
+        margin-inline-start: auto;
+    }
 }
 
 /* Onboarding Overlay & Modal */
