@@ -1,27 +1,39 @@
 """Vast.ai GPU marketplace endpoints."""
 
 import os
+import sqlite3
 from contextlib import contextmanager
+from typing import Annotated, Literal
+from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, FiniteFloat, ValidationError
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, StringConstraints, ValidationError
 
+from ...models.worker import WorkerType
 from ...services.cloud.auth import require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.credential_resolver import get_credential_resolver
+from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
+    VAST_WORKER_IMAGE,
+    VastClient,
     VastMutationResult,
+    VastOfferConflict,
     VastOffers,
-    VastVolumeClient,
-    VastVolumeConflict,
     VastVolumeCreated,
     VastVolumeOffers,
     VastVolumes,
     search_vast_offers,
+    vast_api_token,
 )
+from ...services.cloud.worker_pools import Member, PoolName
+from ...services.worker_credentials import create_worker_credentials
+from ...services.worker_repository import get_worker_repository
+from .pools import get_pool_store
 
 check_vast_access = require_permission("api.access")
+manage_workers = require_permission("admin.workers")
 router = APIRouter(prefix="/providers/vast", dependencies=[Depends(check_vast_access)])
 
 
@@ -29,7 +41,7 @@ router = APIRouter(prefix="/providers/vast", dependencies=[Depends(check_vast_ac
 def vast_api_errors():
     try:
         yield
-    except VastVolumeConflict as exc:
+    except VastOfferConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except httpx.RequestError as exc:
         raise HTTPException(status_code=503, detail="Could not reach the Vast.ai marketplace. Try again shortly.") from exc
@@ -41,15 +53,106 @@ def vast_api_errors():
         raise HTTPException(status_code=502, detail="Vast.ai returned an invalid response.") from exc
 
 
-async def get_vast_volume_client(user: User = Depends(check_vast_access)) -> VastVolumeClient:
-    token = os.environ.get("VAST_API_KEY", "").strip()
-    if not token:
-        token = await get_credential_resolver().get_credential("vast", "api_token", user_id=user.id)
+async def get_vast_client(user: User = Depends(check_vast_access)) -> VastClient:
+    token = await vast_api_token(user.id, get_credential_resolver())
     if not token:
         raise HTTPException(
-            status_code=412, detail="Set VAST_API_KEY on the server or save your Vast.ai API key to manage volumes."
+            status_code=412, detail="Set VAST_API_KEY on the server or save your Vast.ai API key to use the Vast.ai API."
         )
-    return VastVolumeClient(token)
+    return VastClient(token)
+
+
+@router.get("/settings")
+async def vast_settings(
+    request: Request, user: User = Depends(check_vast_access), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    remote = getattr(request.app.state, "remote_access", None)
+    return {
+        "server_key": bool(os.environ.get("VAST_API_KEY", "").strip()),
+        "saved_key": await get_credential_resolver().has_user_credential(user.id, "vast", "api_token"),
+        "preferences": (await store.settings(user.id)).vast(),
+        "worker_image": VAST_WORKER_IMAGE,
+        "orchestrator_url": remote.advertised_url if remote else None,
+        "can_register": user.has_permission("admin.workers"),
+    }
+
+
+@router.post("/test-access")
+async def test_vast_access(client: VastClient = Depends(get_vast_client)):
+    with vast_api_errors():
+        await client.test_access()
+        return {"success": True}
+
+
+class PoolChange(BaseModel):
+    pool: PoolName
+
+
+class HostBan(BaseModel):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+
+
+@router.post("/dismiss-hero")
+async def dismiss_vast_hero(user: User = Depends(check_vast_access), store: WorkerPoolStore = Depends(get_pool_store)):
+    return (await store.update(user.id, lambda prefs: setattr(prefs, "hero_dismissed", True))).vast()
+
+
+@router.put("/hosts/{host_id}/pool")
+async def add_pool_host(
+    host_id: PositiveInt,
+    change: PoolChange,
+    user: User = Depends(check_vast_access),
+    store: WorkerPoolStore = Depends(get_pool_store),
+):
+    def add(prefs: PoolSettings):
+        if host_id in prefs.bans:
+            raise HTTPException(409, "Unban this host before adding it to a pool.")
+        prefs.add(change.pool, Member(provider="vast", target=str(host_id)))
+
+    return (await store.update(user.id, add)).vast()
+
+
+@router.delete("/hosts/{host_id}/pool")
+async def remove_pool_host(
+    host_id: PositiveInt,
+    pool: PoolName,
+    user: User = Depends(check_vast_access),
+    store: WorkerPoolStore = Depends(get_pool_store),
+):
+    return (
+        await store.update(user.id, lambda prefs: prefs.remove(pool, Member(provider="vast", target=str(host_id))))
+    ).vast()
+
+
+@router.put("/hosts/{host_id}/ban")
+async def ban_host(
+    host_id: PositiveInt,
+    ban: HostBan,
+    user: User = Depends(check_vast_access),
+    store: WorkerPoolStore = Depends(get_pool_store),
+):
+    def ban_and_remove(prefs: PoolSettings):
+        prefs.bans[host_id] = ban.note
+        for pool in list(prefs.pools):
+            prefs.remove(pool, Member(provider="vast", target=str(host_id)))
+
+    return (await store.update(user.id, ban_and_remove)).vast()
+
+
+@router.delete("/hosts/{host_id}/ban")
+async def unban_host(
+    host_id: PositiveInt, user: User = Depends(check_vast_access), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    return (await store.update(user.id, lambda prefs: prefs.bans.pop(host_id, None))).vast()
+
+
+async def volume_machine(user: User, volume_id: int) -> int:
+    client = await get_vast_client(user)
+    owned = await client.list()
+    volume = next((volume for volume in owned.volumes if volume.id == volume_id), None)
+    if volume is None:
+        raise HTTPException(status_code=404, detail="Vast.ai volume not found.")
+    return volume.machine_id
 
 
 @router.get("/offers", response_model=VastOffers)
@@ -58,20 +161,122 @@ async def list_vast_offers(
     min_vram_gb: int = Query(24, ge=1),
     min_hours: int = Query(6, ge=1),
     volume_id: int | None = Query(None, gt=0),
+    pool: PoolName | None = None,
     user: User = Depends(check_vast_access),
+    store: WorkerPoolStore = Depends(get_pool_store),
 ) -> VastOffers:
+    prefs = await store.settings(user.id)
     with vast_api_errors():
-        machine_id = None
-        if volume_id is not None:
-            client = await get_vast_volume_client(user)
-            owned = await client.list()
-            volume = next((volume for volume in owned.volumes if volume.id == volume_id), None)
-            if volume is None:
-                raise HTTPException(status_code=404, detail="Vast.ai volume not found.")
-            machine_id = volume.machine_id
+        machine_id = await volume_machine(user, volume_id) if volume_id else None
         return await search_vast_offers(
-            num_gpus=num_gpus, min_vram_gb=min_vram_gb, min_hours=min_hours, machine_id=machine_id
+            num_gpus=num_gpus,
+            min_vram_gb=min_vram_gb,
+            min_hours=min_hours,
+            machine_id=machine_id,
+            host_ids=prefs.vast()["pools"].get(pool, []) if pool else None,
+            banned_hosts=set(prefs.bans),
         )
+
+
+class VastWorkerRequest(BaseModel):
+    request_id: UUID
+    offer_id: PositiveInt
+    host_id: PositiveInt
+    machine_id: PositiveInt
+    num_gpus: int = Field(ge=1, le=8)
+    min_hours: PositiveInt
+    min_vram_gb: PositiveInt
+    volume_id: PositiveInt | None = None
+    pool: PoolName | None = None
+    max_usd_per_hour: FiniteFloat = Field(ge=0)
+    max_storage_usd_per_gb_month: FiniteFloat | None = Field(default=None, ge=0)
+    deployment: Literal["manual", "stopped", "running"] = "manual"
+
+
+@router.post("/workers", status_code=201)
+async def register_vast_worker(
+    body: VastWorkerRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(manage_workers),
+    store: WorkerPoolStore = Depends(get_pool_store),
+):
+    response.headers["Cache-Control"] = "no-store"
+    prefs = await store.settings(user.id)
+    if body.host_id in prefs.bans or (body.pool and body.host_id not in prefs.vast()["pools"].get(body.pool, [])):
+        raise HTTPException(409, "This host no longer matches your host preferences.")
+    remote = getattr(request.app.state, "remote_access", None)
+    url = remote.advertised_url if remote else None
+    client = None
+    with vast_api_errors():
+        if body.deployment != "manual":
+            if not url:
+                raise HTTPException(409, "Connect Remote Access before deploying a Vast worker.")
+            client = await get_vast_client(user)
+        if body.volume_id and await volume_machine(user, body.volume_id) != body.machine_id:
+            raise HTTPException(409, "The selected volume belongs to another machine.")
+        offers = await search_vast_offers(
+            num_gpus=body.num_gpus,
+            min_vram_gb=body.min_vram_gb,
+            min_hours=body.min_hours,
+            machine_id=body.machine_id,
+            host_ids=[body.host_id],
+            offer_id=body.offer_id,
+        )
+        offer = next(
+            (
+                o
+                for o in offers.offers
+                if o.id == body.offer_id and o.machine_id == body.machine_id and o.num_gpus == body.num_gpus
+            ),
+            None,
+        )
+        if offer is None or offer.usd_per_hour > body.max_usd_per_hour:
+            raise HTTPException(409, "The offer is no longer available at that price. Search again.")
+        if client and (
+            offer.storage_usd_per_gb_month is None
+            or body.max_storage_usd_per_gb_month is None
+            or offer.storage_usd_per_gb_month > body.max_storage_usd_per_gb_month
+        ):
+            raise HTTPException(409, "The storage price changed or is unavailable. Search again.")
+        worker_id = f"vast-{user.id}-{body.request_id.hex}"
+        repo = get_worker_repository()
+        labels = {"vast_host": str(body.host_id), "vast_machine": str(body.machine_id), "vast_offer": str(body.offer_id)}
+        if body.pool:
+            labels["vast_pool"] = body.pool
+        try:
+            credentials = await create_worker_credentials(
+                repo,
+                worker_id=worker_id,
+                user_id=user.id,
+                name=f"Vast #{body.host_id} · {offer.gpu_name}",
+                worker_type=WorkerType.PERSISTENT,
+                provider="vast",
+                labels=labels,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "This registration already exists. Check GPU Workers and Vast instances.") from exc
+        if not client:
+            return {"worker_id": worker_id, "token": credentials.token}
+        try:
+            instance_id = await client.deploy(
+                offer_id=offer.id,
+                worker_id=worker_id,
+                token=credentials.token,
+                url=url,
+                storage_only=body.deployment == "stopped",
+                volume_id=body.volume_id,
+            )
+        except (httpx.HTTPStatusError, VastOfferConflict):
+            await repo.delete_worker(worker_id, expected_job_id=None)
+            raise
+        except (httpx.RequestError, ValidationError) as exc:
+            raise HTTPException(
+                502, f"Rental result unknown. Check Vast instances for {worker_id} before retrying."
+            ) from exc
+        labels["vast_instance"] = str(instance_id)
+        await repo.update_worker(worker_id, {"labels": labels})
+        return {"worker_id": worker_id, "instance_id": instance_id, "deployment": body.deployment}
 
 
 class CreateVastVolume(BaseModel):
@@ -82,21 +287,19 @@ class CreateVastVolume(BaseModel):
 
 
 @router.get("/volumes", response_model=VastVolumes)
-async def list_vast_volumes(client: VastVolumeClient = Depends(get_vast_volume_client)) -> VastVolumes:
+async def list_vast_volumes(client: VastClient = Depends(get_vast_client)) -> VastVolumes:
     with vast_api_errors():
         return await client.list()
 
 
 @router.get("/volume-offers", response_model=VastVolumeOffers)
-async def list_vast_volume_offers(size_gb: int = Query(ge=1), client: VastVolumeClient = Depends(get_vast_volume_client)):
+async def list_vast_volume_offers(size_gb: int = Query(ge=1), client: VastClient = Depends(get_vast_client)):
     with vast_api_errors():
         return await client.search(size_gb=size_gb)
 
 
 @router.post("/volumes", response_model=VastVolumeCreated, status_code=201)
-async def create_vast_volume(
-    volume: CreateVastVolume, client: VastVolumeClient = Depends(get_vast_volume_client)
-) -> VastVolumeCreated:
+async def create_vast_volume(volume: CreateVastVolume, client: VastClient = Depends(get_vast_client)) -> VastVolumeCreated:
     with vast_api_errors():
         result = await client.create(**volume.model_dump())
         if not result.success:
@@ -105,9 +308,7 @@ async def create_vast_volume(
 
 
 @router.delete("/volumes/{volume_id}", response_model=VastMutationResult)
-async def delete_vast_volume(
-    volume_id: int, client: VastVolumeClient = Depends(get_vast_volume_client)
-) -> VastMutationResult:
+async def delete_vast_volume(volume_id: int, client: VastClient = Depends(get_vast_client)) -> VastMutationResult:
     with vast_api_errors():
         result = await client.delete(volume_id)
         if not result.success:

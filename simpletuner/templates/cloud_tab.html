@@ -22,7 +22,8 @@
         {% include 'partials/cloud_queue_panel.html' %}
     </div>
 
-    <div x-data="cloudVastMarketplace()">
+    {% include 'partials/cloud_worker_pools.html' %}
+    <div x-data="cloudVastMarketplace()" @worker-pools-changed.window="if (workerMarketplace === 'vast') loadVastSettings()">
         {% include 'partials/cloud_vast_marketplace.html' %}
         {% include 'partials/cloud_settings_panel.html' %}
     </div>

@@ -584,6 +584,19 @@ class ReplicateCogClient(CloudTrainerService):
             "default_hardware": "gpu-l40s",
         }
 
+    async def model_versions(self, model_id: str, api_token: str) -> list[dict]:
+        client = await self._get_http_client()
+        response = await client.get(
+            f"{REPLICATE_API_BASE}/models/{model_id}/versions",
+            headers=self._get_headers(api_token),
+        )
+        response.raise_for_status()
+        return response.json()["results"]
+
+    async def close(self):
+        if self._http_client:
+            await self._http_client.aclose()
+
     async def list_model_versions(
         self, model_id: Optional[str] = None, *, api_token: str | None = None
     ) -> List[Dict[str, Any]]:
@@ -608,22 +621,10 @@ class ReplicateCogClient(CloudTrainerService):
                 model_id = self._model
 
         try:
-            client = await self._get_http_client()
-
-            # Split model_id into owner/name
             if "/" not in model_id:
                 logger.warning("Invalid model_id format (expected owner/name): %s", model_id)
                 return []
-
-            response = await client.get(
-                f"{REPLICATE_API_BASE}/models/{model_id}/versions",
-                headers=self._get_headers(token),
-            )
-            response.raise_for_status()
-            data = response.json()
-
-            # API returns paginated results with "results" key
-            versions = data.get("results", [])
+            versions = await self.model_versions(model_id, token)
 
             # Convert to dicts and sort by created_at descending
             result = []

@@ -1,0 +1,58 @@
+<dialog class="vast-worker-dialog" x-ref="workerDialog" aria-labelledby="vast-worker-title"
+        @cancel="if (workerBusy) $event.preventDefault()" @close="workerOffer = null; workerResult = null">
+    <div class="d-flex align-items-center justify-content-between mb-3">
+        <h3 class="h5 mb-0" id="vast-worker-title" x-text="workerResult ? 'GPU worker registered' : 'Register GPU worker'"></h3>
+        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="workerBusy" @click="$refs.workerDialog.close()">Close</button>
+    </div>
+    <template x-if="workerOffer">
+        <div>
+            <strong x-text="workerOffer.num_gpus + ' × ' + workerOffer.cells.gpu_name"></strong>
+            <p class="small" x-text="workerOffer.cells.host + ' · ' + workerOffer.cells.machine + ' · ' + workerOffer.country"></p>
+            <p x-show="searchFilters?.pool" x-text="'Host pool: ' + searchFilters?.pool"></p>
+            <p x-show="searchFilters?.volume_id" x-text="'Mount volume #' + searchFilters?.volume_id + ' at /workspace'"></p>
+            <p class="small text-break">Image <code x-text="settings?.worker_image"></code></p>
+            <div x-show="!workerResult">
+                <p class="small">Register for manual setup at no charge, or deploy through Vast.ai.</p>
+                <p class="small text-warning" x-show="!settings?.orchestrator_url">Connect Remote Access for automatic deployment.</p>
+                <p class="small text-warning" x-show="!settings?.server_key && !settings?.saved_key">Set up a Vast.ai API key in Configuration to deploy.</p>
+                <fieldset :disabled="workerBusy || !settings?.orchestrator_url || !(settings?.server_key || settings?.saved_key) || workerOffer.storage_usd_per_gb_month == null">
+                    <label class="d-flex align-items-center gap-2 mb-2">
+                        <input type="checkbox" class="form-check-input" x-model="storageOnly" @change.stop @input.stop>
+                        Deploy storage only
+                    </label>
+                    <p class="small text-muted" x-show="storageOnly">
+                        Request a stopped instance with 60 GB of disk at <strong x-text="workerOffer.cells.storageHour"></strong>/hr.
+                        Start it in Vast.ai when GPUs are available. The first start may still download the trainer image. Storage and transfer charges apply.
+                    </p>
+                    <p class="small text-muted" x-show="!storageOnly">
+                        Running price <strong x-text="workerOffer.cells.base"></strong>/hr plus transfers.
+                        Estimated <strong x-text="workerOffer.cells.estimatedUsdPerHour"></strong>/hr.
+                    </p>
+                    <p class="small">Manage and destroy the instance in Vast.ai to end billing.</p>
+                    <button class="btn btn-primary w-100" type="button" @click="registerVastWorker(storageOnly ? 'stopped' : 'running')"
+                            x-text="storageOnly ? 'Register and rent storage' : 'Register and start paid GPU'"></button>
+                </fieldset>
+                <button type="button" class="btn btn-outline-secondary w-100 mt-2" :disabled="workerBusy"
+                        @click="registerVastWorker('manual')">Register only</button>
+                <p class="alert alert-danger mt-2" role="alert" x-show="workerError" x-text="workerError"></p>
+            </div>
+            <template x-if="workerResult">
+                <div x-data="workerConnection(workerResult)">
+                    <p role="status" class="fw-semibold" :class="ready && 'text-success'" x-text="message"></p>
+                    <p class="text-break" x-text="workerResult.worker_id"></p>
+                    <template x-if="workerResult.token">
+                        <div>
+                            <p>Use the image above in Entrypoint mode with <code>simpletuner worker</code>. Copy the worker token now. It is shown once.</p>
+                            <label for="vast-worker-token">SIMPLETUNER_WORKER_TOKEN</label>
+                            <input readonly id="vast-worker-token" class="form-control" :value="workerResult.token" @click="$el.select()">
+                            <p class="text-break mt-2">SIMPLETUNER_ORCHESTRATOR_URL<br><code x-text="settings.orchestrator_url || 'Your reachable orchestrator URL'"></code></p>
+                            <a href="{{ docs_url('DOCKER.md') }}" target="_blank" rel="noopener noreferrer">Worker setup guide</a>
+                        </div>
+                    </template>
+                    <p x-show="workerResult.instance_id" x-text="'Vast instance #' + workerResult.instance_id + '. Closing this dialog leaves the rental active.'"></p>
+                    <a class="btn btn-outline-secondary btn-sm mt-2" href="https://console.vast.ai/instances/" target="_blank" rel="noopener noreferrer">Manage Vast instances</a>
+                </div>
+            </template>
+        </div>
+    </template>
+</dialog>

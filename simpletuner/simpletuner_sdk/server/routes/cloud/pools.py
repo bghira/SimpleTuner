@@ -1,0 +1,167 @@
+"""GPU worker pools shared by Cloud providers."""
+
+import asyncio
+import logging
+import sqlite3
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from ...services.cloud.auth import UserStore, require_permission
+from ...services.cloud.auth.models import User
+from ...services.cloud.pool_providers import ReplicatePoolProvider, pool_providers
+from ...services.cloud.replicate_profiles import REPLICATE_HARDWARE_PROFILES, list_replicate_hardware_profiles
+from ...services.cloud.storage.worker_pools import WorkerPoolStore
+from ...services.cloud.worker_pools import Member, Placement, PoolName, PoolScheduler, Requirements, Start, rank_offers
+from ...services.worker_repository import get_worker_repository
+
+logger = logging.getLogger(__name__)
+manage_workers = require_permission("admin.workers")
+check_access = require_permission("api.access")
+router = APIRouter(prefix="/worker-pools", dependencies=[Depends(check_access)])
+
+
+async def get_pool_store() -> WorkerPoolStore:
+    return await WorkerPoolStore.get_instance()
+
+
+class Membership(BaseModel):
+    pool: PoolName
+    member: Member
+
+
+@router.get("")
+async def pools(user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)):
+    return {"pools": (await store.settings(user.id)).pools, "profiles": list_replicate_hardware_profiles()}
+
+
+@router.get("/replicate/versions")
+async def versions(profile: str, user: User = Depends(manage_workers)):
+    if profile not in REPLICATE_HARDWARE_PROFILES:
+        raise HTTPException(422, "Unknown Replicate hardware profile.")
+    try:
+        return await ReplicatePoolProvider(user.id).versions(profile)
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(502, "Check your Replicate credential and profile access.") from exc
+
+
+@router.put("/members")
+async def add_member(
+    body: Membership, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    member = body.member
+    if member.provider == "replicate":
+        profile, _, version = member.target.partition(":")
+        if version not in await versions(profile, user):
+            raise HTTPException(409, "Choose a worker-compatible Advanced Trainer version.")
+    elif member.provider == "vast":
+        if not member.target.isascii() or not member.target.isdigit() or member.target.startswith("0"):
+            raise HTTPException(422, "Enter a positive Vast host ID.")
+    else:
+        raise HTTPException(422, "Unknown worker provider.")
+
+    def add(settings):
+        if member.provider == "vast" and int(member.target) in settings.bans:
+            raise HTTPException(409, "Unban this host in Vast.ai first.")
+        settings.add(body.pool, member)
+
+    return (await store.update(user.id, add)).pools
+
+
+@router.delete("/members")
+async def remove_member(
+    body: Membership, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    return (await store.update(user.id, lambda settings: settings.remove(body.pool, body.member))).pools
+
+
+@router.post("/quotes")
+async def quotes(body: Requirements, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)):
+    members = (await store.settings(user.id)).pools.get(body.pool, [])
+    offers, unavailable = await rank_offers(pool_providers(user.id), members, body)
+    return {"offers": offers, "unavailable": unavailable}
+
+
+@router.post("/deployments", status_code=202)
+async def deploy(
+    body: Start, request: Request, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    remote = getattr(request.app.state, "remote_access", None)
+    if not remote or not remote.advertised_url:
+        raise HTTPException(409, "Connect Remote Access before deploying a worker.")
+    dispatcher = getattr(request.app.state, "pool_dispatch", None)
+    if dispatcher is None or dispatcher.done():
+        raise HTTPException(503, "Worker pool scheduler is unavailable.")
+    registered = set((await store.settings(user.id)).pools.get(body.pool, []))
+    if not all(q.member in registered for q in body.offers):
+        raise HTTPException(409, "Pool membership changed. Refresh the offers.")
+    try:
+        await store.submit(Placement(user_id=user.id, request=body))
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "Already submitted. Check pool deployments.") from exc
+    return {"request_id": body.request_id}
+
+
+@router.get("/deployments")
+async def deployments(user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)):
+    return [
+        {
+            "request_id": state.request.request_id,
+            "pool": state.request.pool,
+            "phase": state.phase,
+            "worker_id": state.worker_id if state.attempted else None,
+            "attempts": len(state.attempted),
+            "selected": state.selected,
+            "resource": state.resource.id if state.resource else None,
+            "message": state.message,
+            "cancel": cancel,
+            "timed_out": state.timed_out,
+        }
+        for state, cancel in await store.placements(user.id)
+    ]
+
+
+@router.post("/deployments/{request_id}/cancel")
+async def cancel_deployment(
+    request_id: UUID, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    if not await store.cancel(user.id, request_id):
+        raise HTTPException(409, "Startup has ended. Manage connected workers with their provider.")
+    return {"cancel": True}
+
+
+async def dispatch_pool_workers(app):
+    from ..workers import is_worker_connected
+
+    store = await get_pool_store()
+
+    async def advance(state, cancel):
+        scheduler = PoolScheduler(
+            store,
+            get_worker_repository(),
+            pool_providers(state.user_id),
+            is_worker_connected,
+            lambda: app.state.remote_access.advertised_url,
+        )
+        try:
+            if state.phase == "queued" and not cancel:
+                user = await UserStore().get_user(state.user_id)
+                if not user or not user.has_permission("admin.workers") or not user.has_permission("api.access"):
+                    state.phase = "failed"
+                    state.message = "Worker deployment permission no longer available."
+                    return await store.save(state)
+            await scheduler.advance(state, cancel)
+        except Exception as exc:
+            logger.error("Worker startup %s paused (%s)", state.worker_id, type(exc).__name__)
+            if state.phase == "releasing":
+                state.message = "Could not verify termination. Check provider access. Replacement paused."
+                await store.save(state)
+
+    while True:
+        try:
+            await asyncio.gather(*(advance(state, cancel) for state, cancel in await store.placements()))
+        except sqlite3.Error:
+            logger.exception("Cannot read worker pool deployments")
+        await asyncio.sleep(5)

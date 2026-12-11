@@ -170,6 +170,9 @@ class WorkerManager:
             return
 
         if worker.status == WorkerStatus.CONNECTING:
+            # The pool scheduler enforces the approved connection deadline and verifies teardown.
+            if "worker_pool" in worker.labels:
+                return
             time_since_created = now - worker.created_at
             if time_since_created > self.connecting_timeout:
                 await self._handle_failed_launch(worker)

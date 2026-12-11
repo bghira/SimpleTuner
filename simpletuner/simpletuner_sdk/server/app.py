@@ -462,7 +462,7 @@ async def lifespan(app: FastAPI):
     from .services.agents.runner import dispatch as dispatch_agents
     from .services.agents.store import AgentStore
 
-    agent_dispatch = chat_dispatch = None
+    agent_dispatch = chat_dispatch = pool_dispatch = None
     if app.state.mode in (ServerMode.TRAINER, ServerMode.UNIFIED):
         app.state.agent_store = AgentStore(get_job_store().get_database_path())
         app.state.agent_interact_store = InteractStore(app.state.agent_store.get_database_path())
@@ -472,6 +472,10 @@ async def lifespan(app: FastAPI):
 
     if remote_access:
         remote_access.start()
+        if worker_manager:
+            from .routes.cloud.pools import dispatch_pool_workers
+
+            pool_dispatch = app.state.pool_dispatch = asyncio.create_task(dispatch_pool_workers(app))
 
     try:
         yield
@@ -481,6 +485,9 @@ async def lifespan(app: FastAPI):
         # Shutdown
         logger.info("SimpleTuner server shutting down...")
 
+        if pool_dispatch:
+            pool_dispatch.cancel()
+            await asyncio.gather(pool_dispatch, return_exceptions=True)
         if remote_access:
             await remote_access.close()
 

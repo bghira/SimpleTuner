@@ -49,6 +49,7 @@ async def create_worker_credentials(
     worker_type: WorkerType = WorkerType.EPHEMERAL,
     provider: Optional[str] = None,
     current_job_id: Optional[str] = None,
+    labels: Optional[dict[str, str]] = None,
 ) -> WorkerCredentials:
     """Create a Worker record and return its plaintext startup token.
 
@@ -60,6 +61,7 @@ async def create_worker_credentials(
         worker_type: Persistent or ephemeral Worker type.
         provider: Infrastructure provider that owns the Worker.
         current_job_id: Job permanently assigned to this Worker, if any.
+        labels: Provider metadata for this worker.
 
     Returns:
         Persisted Worker and its plaintext token.
@@ -74,6 +76,7 @@ async def create_worker_credentials(
         user_id=user_id,
         provider=provider,
         current_job_id=current_job_id,
+        labels=labels or {},
         created_at=datetime.now(timezone.utc),
     )
     await worker_repository.create_worker(worker)

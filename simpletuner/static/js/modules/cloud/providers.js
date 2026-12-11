@@ -289,18 +289,42 @@ window.cloudProviderMethods = {
 
 window.cloudVastMarketplace = function() {
     const regionNames = new Intl.DisplayNames(undefined, {type: 'region'});
+    const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
     const transferPrice = new Intl.NumberFormat('en-US', {
         style: 'currency', currency: 'USD', maximumFractionDigits: 6,
     });
 
     return {
         vastPanel: null,
+        settings: null,
+        preferences: {pools: {}, bans: {}, hero_dismissed: false},
+        settingsError: '',
+        hostBusy: false,
+        hostError: '',
+        hostPool: '',
+        poolName: '',
+        banId: '',
+        banNote: '',
+        searchFilters: null,
+        selectedOfferId: null,
+        workerOffer: null,
+        workerResult: null,
+        workerError: '',
+        workerBusy: false,
+        storageOnly: false,
+        workerRequestId: null,
         numGpus: 1,
         minVram: 24,
         minHours: 6,
         downloadTiB: 0,
         uploadTiB: 0,
         offers: [],
+        offerQuery: '',
+        offerCountry: '',
+        offerSort: 'estimatedUsdPerHour',
+        offerAscending: true,
+        offerPage: 1,
+        offersPerPage: 10,
         loading: false,
         searched: false,
         error: '',
@@ -319,13 +343,156 @@ window.cloudVastMarketplace = function() {
         volumeConfirmation: null,
         showNewVolume: false,
 
-        countryName(geolocation) {
-            const country = geolocation?.split(',').pop().trim();
-            return /^[A-Z]{2}$/.test(country) ? regionNames.of(country) : country || '—';
+        async loadVastSettings() {
+            this.settingsError = '';
+            try {
+                this.settings = await this.vastRequest('/api/cloud/providers/vast/settings');
+                this.preferences = this.settings.preferences;
+                if (this.preferences.hero_dismissed && !this.vastPanel) this.openVastPanel('offers');
+            } catch (error) {
+                this.settingsError = error.message;
+            }
         },
 
-        formatTransferPrice(rate) {
-            return rate == null ? 'Rate unavailable' : transferPrice.format(rate) + '/TiB';
+        async testVastAccess() {
+            await this.runVolumeAction(async () => {
+                await this.vastRequest('/api/cloud/providers/vast/test-access', {method: 'POST'});
+                this.volumeMessage = 'Vast.ai accepted the active API key.';
+            });
+        },
+
+        async updateHosts(path, method, data) {
+            if (this.hostBusy) return;
+            this.hostBusy = true;
+            this.hostError = '';
+            try {
+                this.preferences = await this.vastRequest('/api/cloud/providers/vast/' + path, {
+                    method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+                });
+                this.poolName = '';
+                this.banId = '';
+                this.banNote = '';
+                if (this.hostPool && !Object.hasOwn(this.preferences.pools, this.hostPool)) this.hostPool = '';
+                if (this.searchFilters?.pool && !Object.hasOwn(this.preferences.pools, this.searchFilters.pool)) {
+                    this.offers = [];
+                    this.searched = false;
+                } else {
+                    this.offers = this.offers.filter(offer => this.hostAllowed(offer.host_id));
+                }
+                this.offerPage = Math.min(this.offerPage, this.offerPages || 1);
+                if (this.preferences.hero_dismissed && !this.vastPanel) this.openVastPanel('offers');
+            } catch (error) {
+                this.hostError = error.message;
+            } finally {
+                this.hostBusy = false;
+            }
+        },
+
+        hostAllowed(hostId) {
+            const pool = this.searchFilters?.pool;
+            return !this.preferences.bans[hostId] && (!pool || this.preferences.pools[pool]?.includes(hostId));
+        },
+
+        selectOffer(id) {
+            this.selectedOfferId = this.selectedOfferId === id ? null : id;
+            this.poolName = '';
+            this.hostError = '';
+        },
+
+        setupWorker(offer) {
+            this.workerOffer = offer;
+            this.workerRequestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+            this.workerError = '';
+            this.storageOnly = false;
+            this.$refs.workerDialog.showModal();
+        },
+
+        async registerVastWorker(deployment) {
+            if (this.workerBusy) return;
+            this.workerBusy = true;
+            this.workerError = '';
+            const offer = this.workerOffer;
+            try {
+                this.workerResult = await this.vastRequest('/api/cloud/providers/vast/workers', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        ...this.searchFilters, request_id: this.workerRequestId, deployment,
+                        offer_id: offer.id, host_id: offer.host_id, machine_id: offer.machine_id,
+                        max_usd_per_hour: offer.usd_per_hour, max_storage_usd_per_gb_month: offer.storage_usd_per_gb_month,
+                    }),
+                });
+            } catch (error) {
+                this.workerError = error.message;
+            } finally {
+                this.workerBusy = false;
+            }
+        },
+
+        workerConnection({worker_id, deployment}) {
+            let timer;
+            const controller = new AbortController();
+            return {
+                ready: false,
+                message: 'Checking worker connection…',
+
+                async init() {
+                    const {signal} = controller;
+                    try {
+                        const worker = await this.vastRequest(
+                            '/api/admin/workers/' + encodeURIComponent(worker_id) + '/revision',
+                            {signal, cache: 'no-store'},
+                        );
+                        this.ready = worker.connected && worker.status === 'idle';
+                        if (this.ready) {
+                            this.message = 'Worker connected and ready for jobs.';
+                        } else if (worker.connected) {
+                            this.message = 'Worker connected. Status: ' + worker.status + '.';
+                        } else if (deployment === 'stopped') {
+                            this.message = 'Worker offline. Start the storage-only instance in Vast.ai to connect.';
+                        } else {
+                            this.message = 'Waiting for the worker to connect…';
+                        }
+                    } catch (error) {
+                        if (signal.aborted) return;
+                        this.ready = false;
+                        this.message = 'Unable to verify the worker connection. Retrying…';
+                    }
+                    if (!signal.aborted) timer = setTimeout(() => this.init(), 5000);
+                },
+
+                destroy() {
+                    clearTimeout(timer);
+                    controller.abort();
+                },
+            };
+        },
+
+        countryFlag(geolocation) {
+            const code = geolocation?.split(',').pop().trim();
+            if (!/^[A-Z]{2}$/.test(code)) return '—';
+            return String.fromCodePoint(...Array.from(code, letter => 0x1F1E6 + letter.charCodeAt(0) - 65));
+        },
+
+        countryName(geolocation) {
+            const country = geolocation?.split(',').pop().trim();
+            return /^[A-Z]{2}$/.test(country) ? regionNames.of(country) : country || null;
+        },
+
+        get offerCountries() {
+            const countries = this.offers.map(offer => this.countryName(offer.geolocation));
+            return [...new Set(countries.filter(Boolean))].sort(collator.compare);
+        },
+
+        clearOfferFilters() {
+            this.offerQuery = '';
+            this.offerCountry = '';
+            this.offerPage = 1;
+        },
+
+        sortOffers(column) {
+            this.offerAscending = this.offerSort !== column || !this.offerAscending;
+            this.offerSort = column;
+            this.offerPage = 1;
         },
 
         estimatedHourlyPrice(offer) {
@@ -341,10 +508,63 @@ window.cloudVastMarketplace = function() {
             return Number.isFinite(total) ? total : null;
         },
 
-        get pricedOffers() {
-            return this.offers
-                .map(offer => ({...offer, estimatedUsdPerHour: this.estimatedHourlyPrice(offer)}))
-                .sort((a, b) => (a.estimatedUsdPerHour ?? Infinity) - (b.estimatedUsdPerHour ?? Infinity));
+        offerRow(offer) {
+            const estimatedUsdPerHour = this.estimatedHourlyPrice(offer);
+            const country = this.countryName(offer.geolocation);
+            const capacity = Math.max(this.searchFilters.min_vram_gb, Math.round(offer.vram_mib / 1024));
+            const cells = {
+                gpu_name: `${capacity}GB ${offer.gpu_name}`,
+                host: `Host #${offer.host_id}`,
+                machine: `Machine #${offer.machine_id}`,
+                base: '$' + offer.usd_per_hour.toFixed(3),
+                storage: offer.storage_usd_per_gb_month == null ? '—' : transferPrice.format(offer.storage_usd_per_gb_month * 1.073741824),
+                storageHour: offer.storage_usd_per_gb_month == null ? '—' : transferPrice.format(offer.storage_usd_per_gb_month * 60 / 720),
+                country: country ?? '—',
+                duration_seconds: `${Math.floor(offer.duration_seconds / 3600).toLocaleString()} h`,
+                estimatedUsdPerHour: estimatedUsdPerHour == null ? 'Unavailable' : '$' + estimatedUsdPerHour.toFixed(3),
+            };
+            for (const direction of ['download', 'upload']) {
+                const speed = direction + '_mbps';
+                const rate = direction + '_usd_per_tib';
+                cells[speed] = offer[speed]?.toLocaleString() ?? '—';
+                cells[rate] = offer[rate] == null ? '—' : transferPrice.format(offer[rate]);
+            }
+            return {...offer, country, flag: this.countryFlag(offer.geolocation), estimatedUsdPerHour, cells};
+        },
+
+        get filteredOffers() {
+            const terms = this.offerQuery.toLowerCase().split(/\s+/).filter(Boolean);
+            return this.offers.map(offer => this.offerRow(offer)).filter(row => {
+                if (this.offerCountry && row.country !== this.offerCountry) return false;
+                if (!terms.length) return true;
+                const text = Object.values(row.cells).join(' ').toLowerCase();
+                const ungrouped = text.replaceAll(',', '');
+                return terms.every(term => text.includes(term) || ungrouped.includes(term));
+            });
+        },
+
+        get offerPages() {
+            return Math.ceil(this.filteredOffers.length / this.offersPerPage);
+        },
+
+        get visibleOffers() {
+            const start = (this.offerPage - 1) * this.offersPerPage;
+            const column = this.offerSort;
+            return this.filteredOffers.sort((left, right) => {
+                const a = left[column];
+                const b = right[column];
+                if (a == null || b == null) return Number(a == null) - Number(b == null);
+                const order = typeof a === 'number' ? a - b : collator.compare(a, b);
+                return this.offerAscending ? order : -order;
+            }).slice(start, start + this.offersPerPage);
+        },
+
+        get offerSummary() {
+            const count = this.filteredOffers.length;
+            const first = count ? (this.offerPage - 1) * this.offersPerPage + 1 : 0;
+            const last = Math.min(this.offerPage * this.offersPerPage, count);
+            const filtered = count === this.offers.length ? '' : ` (filtered from ${this.offers.length})`;
+            return `Showing ${first}–${last} of ${count} offer${count === 1 ? '' : 's'}${filtered}`;
         },
 
         openVastPanel(panel) {
@@ -356,6 +576,7 @@ window.cloudVastMarketplace = function() {
 
         findGpusForVolume(volume) {
             this.volumeId = volume.id;
+            this.hostPool = '';
             this.openVastPanel('offers');
             this.search();
         },
@@ -372,18 +593,22 @@ window.cloudVastMarketplace = function() {
             this.loading = true;
             this.error = '';
             this.offers = [];
-            const params = new URLSearchParams({
+            this.clearOfferFilters();
+            this.selectedOfferId = null;
+            this.searchFilters = {
                 num_gpus: this.numGpus,
                 min_vram_gb: this.minVram,
                 min_hours: this.minHours,
-            });
-            if (this.volumeId) params.set('volume_id', this.volumeId);
+            };
+            if (this.volumeId) this.searchFilters.volume_id = this.volumeId;
+            if (this.hostPool) this.searchFilters.pool = this.hostPool;
+            const params = new URLSearchParams(this.searchFilters);
             const fallback = 'Could not load Vast.ai offers. Try again shortly.';
             try {
                 const response = await fetch(`/api/cloud/providers/vast/offers?${params}`);
                 const data = await response.json();
                 if (response.ok) {
-                    this.offers = data.offers;
+                    this.offers = data.offers.filter(offer => this.hostAllowed(offer.host_id));
                 } else {
                     this.error = typeof data.detail === 'string' ? data.detail : fallback;
                 }
@@ -395,7 +620,7 @@ window.cloudVastMarketplace = function() {
             }
         },
 
-        async volumeRequest(path, options) {
+        async vastRequest(path, options) {
             const response = await fetch(path, options);
             const payload = await response.json();
             if (!response.ok) {
@@ -426,7 +651,7 @@ window.cloudVastMarketplace = function() {
         },
 
         async refreshVolumeList() {
-            const data = await this.volumeRequest('/api/cloud/providers/vast/volumes');
+            const data = await this.vastRequest('/api/cloud/providers/vast/volumes');
             this.volumes = data.volumes;
             this.volumeLoaded = true;
             this.volumeNeedsKey = false;
@@ -444,11 +669,12 @@ window.cloudVastMarketplace = function() {
             if (!key) return;
             this.volumeKey = '';
             await this.runVolumeAction(async () => {
-                await this.volumeRequest('/api/users/me/credentials', {
+                await this.vastRequest('/api/users/me/credentials', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ provider: 'vast', credential_name: 'api_token', value: key }),
                 });
+                await this.loadVastSettings();
                 this.volumes = [];
                 this.volumeOffers = [];
                 if (this.volumeId) this.clearVolumeFilter();
@@ -464,7 +690,7 @@ window.cloudVastMarketplace = function() {
             this.volumeConfirmation = null;
             this.volumeOffers = [];
             await this.runVolumeAction(async () => {
-                const data = await this.volumeRequest(`/api/cloud/providers/vast/volume-offers?size_gb=${size}`);
+                const data = await this.vastRequest(`/api/cloud/providers/vast/volume-offers?size_gb=${size}`);
                 this.volumeOffers = data.offers;
                 this.volumeQuoteSize = size;
                 if (!this.volumeOffers.length) this.volumeMessage = 'No local-volume offers match this size.';
@@ -477,7 +703,7 @@ window.cloudVastMarketplace = function() {
             this.volumeConfirmation = null;
             await this.runVolumeAction(async () => {
                 if (change.kind === 'create') {
-                    const result = await this.volumeRequest('/api/cloud/providers/vast/volumes', {
+                    const result = await this.vastRequest('/api/cloud/providers/vast/volumes', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -492,7 +718,7 @@ window.cloudVastMarketplace = function() {
                     this.showNewVolume = false;
                     this.volumeMessage = `Volume #${result.volume_id} requested. Refresh if it hasn't appeared yet.`;
                 } else {
-                    await this.volumeRequest(`/api/cloud/providers/vast/volumes/${change.volume.id}`, { method: 'DELETE' });
+                    await this.vastRequest(`/api/cloud/providers/vast/volumes/${change.volume.id}`, { method: 'DELETE' });
                     this.volumeMessage = `Volume #${change.volume.id} deleted.`;
                 }
                 await this.refreshVolumeList();

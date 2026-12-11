@@ -1,0 +1,339 @@
+import asyncio
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
+
+import httpx
+from fastapi import FastAPI
+
+from simpletuner.simpletuner_sdk.server.models.worker import WorkerType
+from simpletuner.simpletuner_sdk.server.routes.cloud import pools
+from simpletuner.simpletuner_sdk.server.services.cloud import pool_providers
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.worker_pools import WorkerPoolStore
+from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VastClient, VastOffers
+from simpletuner.simpletuner_sdk.server.services.cloud.worker_pools import (
+    Choice,
+    Member,
+    Offer,
+    Placement,
+    PoolScheduler,
+    Rejected,
+    Rental,
+    Start,
+    rank_offers,
+)
+from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
+
+
+class PoolTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
+        self.repo = WorkerRepository(tmp / "workers.db")
+        path = tmp / "cloud.db"
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("CREATE TABLE vast_preferences (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
+            conn.execute(
+                "INSERT INTO vast_preferences VALUES (7, ?)",
+                (json.dumps({"pools": {"fast": [31]}, "bans": {"99": "Bad network"}, "hero_dismissed": True}),),
+            )
+        self.store = WorkerPoolStore(path)
+        await self.store.ensure_initialized()
+        self.addAsyncCleanup(self.store.close)
+
+        self.vast = Member(provider="vast", target="31")
+        self.cog = Member(provider="replicate", target="h100:version")
+        await self.store.update(7, lambda settings: settings.add("fast", self.cog))
+        self.first = Offer(member=self.vast, offer_id="123", hardware="1 × 4090", usd_per_hour=0.3)
+        self.second = Offer(member=self.cog, offer_id="version", hardware="H100", usd_per_hour=5.4)
+        self.providers = {}
+        for quote in [self.second, self.first]:
+            self.providers[quote.member.provider] = SimpleNamespace(
+                worker_type=WorkerType.PERSISTENT,
+                quotes=AsyncMock(return_value=[quote]),
+                launch=AsyncMock(return_value=Rental(id=quote.offer_id)),
+                release=AsyncMock(return_value=True),
+            )
+        self.connected = Mock(return_value=False)
+        self.scheduler = PoolScheduler(self.store, self.repo, self.providers, self.connected, lambda: "https://example.test")
+        self.start = Start(
+            request_id=uuid4(),
+            pool="fast",
+            num_gpus=1,
+            min_hours=6,
+            min_vram_gb=24,
+            max_usd_per_hour=6,
+            timeout_minutes=1,
+            offers=[Choice(member=q.member, offer_id=q.offer_id) for q in [self.first, self.second]],
+        )
+        self.state = Placement(user_id=7, request=self.start)
+
+    async def advance(self):
+        [(state, cancel)] = await self.store.placements()
+        await self.scheduler.advance(state, cancel)
+        return (await self.store.placements(7))[0][0]
+
+    async def test_legacy_pool_migration_and_mixed_ranking(self):
+        settings = await self.store.settings(7)
+        self.assertEqual(settings.pools, {"fast": [self.vast, self.cog]})
+        self.assertEqual(settings.bans, {99: "Bad network"})
+        self.assertTrue(settings.hero_dismissed)
+        self.assertFalse((await self.store.settings(8)).pools)
+        ranked, errors = await rank_offers(self.providers, [self.cog, self.vast], self.start)
+        self.assertEqual(ranked, [self.first, self.second])
+        self.assertFalse(errors)
+        self.providers["vast"].quotes.side_effect = httpx.ConnectTimeout("Unavailable")
+        ranked, errors = await rank_offers(self.providers, [self.cog, self.vast], self.start)
+        self.assertEqual((ranked, errors), ([self.second], ["vast"]))
+
+    async def test_timeout_must_verify_release_before_other_provider_launch(self):
+        await self.store.submit(self.state)
+        state = await self.advance()
+        self.assertEqual(state.phase, "connecting")
+        self.assertEqual((await self.repo.get_worker(state.worker_id)).labels["worker_pool"], "fast")
+        self.assertNotIn(self.providers["vast"].launch.await_args.args[2], state.model_dump_json())
+        state.deadline = 0
+        await self.store.save(state)
+        self.assertEqual((await self.advance()).phase, "releasing")
+        self.providers["vast"].release.side_effect = [False, True]
+        self.assertEqual((await self.advance()).phase, "releasing")
+        self.assertIsNone(await self.repo.get_worker(state.worker_id))
+        self.providers["replicate"].launch.assert_not_awaited()
+        self.assertEqual((await self.advance()).phase, "queued")
+        self.assertEqual((await self.advance()).selected, self.second)
+        self.connected.return_value = True
+        self.assertEqual((await self.advance()).phase, "ready")
+        self.assertEqual(await self.store.placements(), [])
+        self.providers["replicate"].release.assert_not_awaited()
+
+    async def test_conflict_requotes_and_obeys_new_price(self):
+        self.providers["vast"].launch.side_effect = Rejected
+        await self.store.submit(self.state)
+        self.assertEqual((await self.advance()).phase, "queued")
+        self.second.usd_per_hour = 6.01
+        self.assertEqual((await self.advance()).phase, "failed")
+        self.providers["replicate"].launch.assert_not_awaited()
+
+    async def test_eviction_and_unapproved_offers(self):
+        await self.store.submit(self.state)
+        await self.store.update(7, lambda settings: settings.remove("fast", self.vast))
+        self.second.offer_id = "another-version"
+        self.assertEqual((await self.advance()).phase, "failed")
+        self.providers["vast"].quotes.assert_not_awaited()
+        self.providers["replicate"].launch.assert_not_awaited()
+
+    async def test_unknown_launch_is_never_repeated(self):
+        self.providers["vast"].launch.side_effect = httpx.ReadTimeout("lost reply")
+        await self.store.submit(self.state)
+        self.assertEqual((await self.advance()).phase, "unknown")
+        self.assertFalse(await self.store.placements())
+        self.providers["replicate"].launch.assert_not_awaited()
+
+    async def test_concurrent_requests_cannot_double_rent(self):
+        await self.store.submit(self.state)
+        await asyncio.gather(
+            self.scheduler.advance(self.state.model_copy(deep=True)),
+            self.scheduler.advance(self.state.model_copy(deep=True)),
+        )
+        self.providers["vast"].launch.assert_awaited_once()
+        self.providers["replicate"].launch.assert_not_awaited()
+
+    async def test_cancellation_does_not_replace(self):
+        await self.store.submit(self.state)
+        await self.advance()
+        self.assertFalse(await self.store.cancel(8, self.start.request_id))
+        self.assertTrue(await self.store.cancel(7, self.start.request_id))
+        self.assertEqual((await self.advance()).phase, "releasing")
+        self.assertEqual((await self.advance()).phase, "cancelled")
+        self.providers["replicate"].launch.assert_not_awaited()
+
+    async def test_job_assignment_before_release_prevents_destruction(self):
+        await self.store.submit(self.state)
+        state = await self.advance()
+        await self.store.cancel(7, self.start.request_id)
+        await self.advance()
+        await self.repo.update_worker(state.worker_id, {"current_job_id": "training"})
+        self.assertEqual((await self.advance()).phase, "ready")
+        self.providers["vast"].release.assert_not_awaited()
+
+    async def test_api_scope_remote_access_and_duplicate_start(self):
+        app = FastAPI()
+        app.include_router(pools.router)
+        user = SimpleNamespace(id=7)
+        app.dependency_overrides[pools.manage_workers] = lambda: user
+        app.dependency_overrides[pools.check_access] = lambda: user
+        app.dependency_overrides[pools.get_pool_store] = lambda: self.store
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+            url = "/worker-pools/deployments"
+            body = self.start.model_dump(mode="json")
+            self.assertEqual((await api.post(url, json=body)).status_code, 409)
+            app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
+            self.assertEqual((await api.post(url, json=body)).status_code, 503)
+            app.state.pool_dispatch = asyncio.get_running_loop().create_future()
+            self.assertEqual((await api.post(url, json=body)).status_code, 202)
+            self.assertEqual((await api.post(url, json=body)).status_code, 409)
+            self.assertEqual(len((await api.get(url)).json()), 1)
+            user.id = 8
+            self.assertFalse((await api.get(url)).json())
+            self.assertEqual((await api.post(url, json=body)).status_code, 409)
+
+    async def test_vast_release_requires_matching_account_and_instance_absence(self):
+        client = VastClient("token")
+        client.account_id = AsyncMock(return_value=1)
+        client._request = AsyncMock(
+            side_effect=[
+                b'{"instances":[{"id":2,"label":"worker"}]}',
+                b'{"success":true}',
+                b'{"instances":[]}',
+            ]
+        )
+        with self.assertRaises(ValueError):
+            await client.release_worker(2, "worker", 3)
+        self.assertFalse(await client.release_worker(2, "worker", 1))
+        self.assertTrue(await client.release_worker(2, "worker", 1))
+
+    async def test_vast_transfer_requirement_and_missing_rates(self):
+        provider = pool_providers.VastPoolProvider(7)
+        provider.client = AsyncMock()
+        self.start.download_tib = 0.5
+        entry = dict(
+            id=123, host_id=31, machine_id=5, gpu_name="4090", num_gpus=1, gpu_ram=23900, dph_total=0.3, duration=21600
+        )
+        inventory = VastOffers(offers=[entry, dict(entry, id=124, internet_down_cost_per_tb=2)])
+        with patch.object(pool_providers, "search_vast_offers", return_value=inventory):
+            quotes = await provider.quotes(["31"], self.start)
+            self.assertEqual([(q.offer_id, q.usd_per_hour) for q in quotes], [("124", 1.3)])
+
+    async def test_replicate_only_allows_pinned_bootstrap_versions(self):
+        provider = pool_providers.ReplicatePoolProvider(7)
+        provider.token = AsyncMock(return_value="token")
+
+        def version(identifier, inputs):
+            return {
+                "id": identifier,
+                "openapi_schema": {"components": {"schemas": {"Input": {"properties": dict.fromkeys(inputs)}}}},
+            }
+
+        versions = [
+            version("old", ["images"]),
+            version("version", ["worker_name", "worker_token", "worker_orchestrator_url"]),
+        ]
+        with (
+            patch.object(pool_providers.ReplicateCogClient, "model_versions", return_value=versions),
+            patch.object(pool_providers, "get_job_store"),
+            patch.object(pool_providers, "get_hardware_info_async", return_value={"gpu-h100": {"cost_per_second": 0.001}}),
+        ):
+            self.assertEqual(await provider.versions("h100"), ["version"])
+            quotes = await provider.quotes(["h100:version", "h100:old"], self.start)
+            self.assertEqual(len(quotes), 1)
+            self.assertEqual(quotes[0].usd_per_hour, 3.6)
+
+    async def test_reject_then_select_another_approved_offer_on_same_host(self):
+        alternative = self.first.model_copy(update={"offer_id": "456", "usd_per_hour": 0.32})
+        self.start.offers.append(Choice(member=self.vast, offer_id="456"))
+        self.providers["vast"].quotes.return_value = [self.first, alternative]
+        self.providers["vast"].launch.side_effect = [Rejected(), Rental(id="789")]
+        await self.store.submit(self.state)
+        self.assertEqual((await self.advance()).phase, "queued")
+        state = await self.advance()
+        self.assertEqual((state.phase, state.selected.offer_id), ("connecting", "456"))
+
+    async def test_cancel_or_remove_while_quoting_blocks_launch(self):
+        async def evict(targets, requirements):
+            await self.store.update(7, lambda settings: settings.remove("fast", self.vast))
+            return [self.first]
+
+        self.providers["vast"].quotes.side_effect = evict
+        await self.store.submit(self.state)
+        self.assertEqual((await self.advance()).phase, "queued")
+        self.providers["vast"].launch.assert_not_awaited()
+        stale = (await self.store.placements())[0][0]
+        await self.store.cancel(7, self.start.request_id)
+        await self.scheduler.advance(stale)
+        self.providers["replicate"].launch.assert_not_awaited()
+        self.assertEqual((await self.advance()).phase, "cancelled")
+
+    async def test_restart_cannot_repeat_interrupted_rental(self):
+        self.state.phase = "launching"
+        self.state.selected = self.first
+        self.state.attempted = [self.start.offers[0]]
+        await self.store.submit(self.state)
+        await self.store.close()
+        self.assertEqual((await self.advance()).phase, "unknown")
+        self.providers["vast"].launch.assert_not_awaited()
+        self.providers["replicate"].launch.assert_not_awaited()
+
+    async def test_replicate_prediction_must_reach_terminal_state(self):
+        provider = pool_providers.ReplicatePoolProvider(7)
+        provider.token = AsyncMock(return_value="api-secret")
+        statuses = iter(["starting", "canceled"])
+
+        def handler(request):
+            if request.url.path == "/v1/predictions":
+                payload = json.loads(request.content)
+                self.assertEqual(payload["version"], "version")
+                self.assertEqual(payload["input"]["worker_token"], "worker-secret")
+                return httpx.Response(201, json={"id": "testprediction"})
+            if request.method == "POST":
+                self.assertTrue(request.url.path.endswith("/testprediction/cancel"))
+                return httpx.Response(200, json={})
+            return httpx.Response(
+                200, json={"id": "testprediction", "input": {"worker_name": "test"}, "status": next(statuses)}
+            )
+
+        client = httpx.AsyncClient
+        with patch.object(
+            httpx, "AsyncClient", side_effect=lambda **kw: client(transport=httpx.MockTransport(handler), **kw)
+        ):
+            rental = await provider.launch(self.second, "test", "worker-secret", "https://example.test")
+            self.assertFalse(await provider.release(rental, "test"))
+            self.assertTrue(await provider.release(rental, "test"))
+
+    async def test_dispatcher_recovers_connecting_worker_and_honors_revocation(self):
+        app = FastAPI()
+        app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
+        await self.store.submit(self.state)
+        user = Mock()
+        user.has_permission.return_value = True
+        auth = SimpleNamespace(get_user=AsyncMock(return_value=user))
+        signal = asyncio.Event()
+
+        async def tick(_seconds):
+            signal.set()
+            await asyncio.Future()
+
+        async def run_once():
+            signal.clear()
+            task = asyncio.create_task(pools.dispatch_pool_workers(app))
+            try:
+                await asyncio.wait_for(signal.wait(), 3)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        with (
+            patch.object(pools, "get_pool_store", return_value=self.store),
+            patch.object(pools, "get_worker_repository", return_value=self.repo),
+            patch.object(pools, "UserStore", return_value=auth),
+            patch.object(pools, "pool_providers", return_value=self.providers),
+            patch.object(pools, "asyncio", SimpleNamespace(gather=asyncio.gather, sleep=tick)),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", self.connected),
+        ):
+            await run_once()
+            self.assertEqual((await self.store.placements(7))[0][0].phase, "connecting")
+            self.connected.return_value = True
+            await self.store.close()
+            await run_once()
+            self.assertEqual((await self.store.placements(7))[0][0].phase, "ready")
+            user.has_permission.return_value = False
+            await self.store.submit(Placement(user_id=7, request=self.start.model_copy(update={"request_id": uuid4()})))
+            await run_once()
+            self.assertEqual((await self.store.placements(7))[0][0].phase, "failed")
+            self.providers["vast"].launch.assert_awaited_once()

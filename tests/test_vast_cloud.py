@@ -1,15 +1,18 @@
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI
 
 from simpletuner.simpletuner_sdk.server.routes.cloud import router, vast
 from simpletuner.simpletuner_sdk.server.services.cloud.provider_registry import get_available_provider_ids, get_provider_ids
-from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastVolumeClient
+from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastClient
 
 
 class VastCloudTests(unittest.IsolatedAsyncioTestCase):
@@ -20,7 +23,15 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         os.environ.pop("VAST_API_KEY", None)
         self.app = FastAPI()
         self.app.include_router(router)
-        self.app.dependency_overrides[vast.check_vast_access] = lambda: SimpleNamespace(id=7)
+        self.user = SimpleNamespace(id=7, has_permission=lambda permission: True)
+        self.app.dependency_overrides[vast.check_vast_access] = lambda: self.user
+        self.app.dependency_overrides[vast.manage_workers] = lambda: self.user
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.store = vast.WorkerPoolStore(Path(directory) / "prefs.db")
+        await self.store.ensure_initialized()
+        self.addAsyncCleanup(self.store.close)
+        self.app.dependency_overrides[vast.get_pool_store] = lambda: self.store
+        self.base = "/api/cloud/providers/vast"
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
 
@@ -51,7 +62,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(filters["cuda_max_good"], {"gte": 13.2})
             self.assertEqual(filters["compute_cap"], {"gte": 800})
             self.assertEqual(filters["num_gpus"], {"eq": 4})
-            self.assertEqual(filters["gpu_ram"], {"gte": 48000})
+            self.assertEqual(filters["gpu_ram"], {"gte": 47872})
             self.assertEqual(filters["duration"], {"gte": 43200})
             self.assertEqual(filters["disk_space"], {"gte": 60})
             self.assertEqual(filters["allocated_storage"], 60)
@@ -74,6 +85,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                             "internet_down_cost_per_tb": 1.25,
                             "internet_up_cost_per_tb": 3.75,
                             "machine_id": 1000,
+                            "host_id": 15,
+                            "storage_cost": 0.2,
+                            "disk_space": 500,
                         }
                     ]
                 },
@@ -91,6 +105,10 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                         "gpu_name": "L40S",
                         "num_gpus": 4,
                         "vram_mib": 49140,
+                        "machine_id": 1000,
+                        "host_id": 15,
+                        "storage_usd_per_gb_month": 0.2,
+                        "disk_space_gb": 500,
                         "usd_per_hour": 2.1,
                         "duration_seconds": 45000.0,
                         "geolocation": "Oregon, US",
@@ -102,6 +120,133 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 ]
             },
         )
+
+    async def test_pools_bans_and_dismissal_are_user_scoped(self):
+        path = self.base + "/hosts/31"
+        await self.client.post(self.base + "/dismiss-hero")
+        for name in ("fast", "nearby", "fast"):
+            result = await self.client.put(path + "/pool", json={"pool": name})
+            self.assertEqual(result.json()["pools"][name], [31])
+
+        def handler(request):
+            query = json.loads(request.content)
+            self.assertLessEqual(query["gpu_ram"]["gte"], 23900)
+            self.assertEqual(query["host_id"], expected)
+            return httpx.Response(200, json={"offers": []})
+
+        expected = {"in": [31]}
+        with self.mock_vast(handler):
+            self.assertEqual((await self.client.get(self.path + "?pool=fast")).status_code, 200)
+        removed = await self.client.delete(path + "/pool?pool=fast")
+        self.assertEqual(removed.json()["pools"], {"nearby": [31]})
+        self.assertEqual((await self.client.put(path + "/ban", json={"note": " "})).status_code, 422)
+        banned = await self.client.put(path + "/ban", json={"note": "Bad network"})
+        self.assertEqual(banned.json(), {"hero_dismissed": True, "pools": {}, "bans": {"31": "Bad network"}})
+        self.assertEqual((await self.client.put(path + "/pool", json={"pool": "fast"})).status_code, 409)
+        expected = {"notin": [31]}
+        with self.mock_vast(handler):
+            self.assertEqual((await self.client.get(self.path)).status_code, 200)
+        self.assertFalse((await self.store.settings(8)).hero_dismissed)
+        self.assertFalse((await self.store.settings(8)).bans)
+        self.assertEqual((await self.client.delete(path + "/ban")).json()["bans"], {})
+
+    async def test_key_status_and_access_never_expose_credentials(self):
+        resolver = Mock(has_user_credential=AsyncMock(return_value=True))
+
+        def handler(request):
+            self.assertTrue(request.url.path.endswith("users/current/"))
+            self.assertEqual(request.headers["authorization"], "Bearer server-token")
+            return httpx.Response(200, json={"id": 11, "email": "private"})
+
+        with (
+            patch.dict(os.environ, {"VAST_API_KEY": "server-token"}),
+            patch.object(vast, "get_credential_resolver", return_value=resolver),
+            self.mock_vast(handler),
+        ):
+            status = await self.client.get(self.base + "/settings")
+            self.assertTrue(status.json()["server_key"])
+            self.assertTrue(status.json()["saved_key"])
+            self.assertNotIn("server-token", status.text)
+            self.assertEqual((await self.client.post(self.base + "/test-access")).json(), {"success": True})
+
+    async def test_confirmed_worker_rechecks_host_and_price_before_renting(self):
+        body = dict(
+            request_id=str(uuid4()),
+            offer_id=12,
+            machine_id=123,
+            host_id=31,
+            num_gpus=1,
+            min_hours=6,
+            min_vram_gb=24,
+            max_usd_per_hour=0.2,
+            max_storage_usd_per_gb_month=0.12,
+            deployment="stopped",
+        )
+        self.app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
+        repo = AsyncMock()
+
+        def handler(request):
+            payload = json.loads(request.content)
+            if request.url.path.endswith("/bundles/"):
+                self.assertEqual(payload["ask_contract_id"], {"eq": 12})
+                return httpx.Response(
+                    200,
+                    json={
+                        "offers": [
+                            dict(
+                                id=12,
+                                host_id=31,
+                                machine_id=123,
+                                gpu_name="RTX 4090",
+                                num_gpus=1,
+                                gpu_ram=23900,
+                                dph_total=0.3,
+                                duration=86400,
+                                storage_cost=0.12,
+                            )
+                        ]
+                    },
+                )
+            self.assertTrue(request.url.path.endswith("/asks/12/"))
+            self.assertEqual(payload["target_state"], "stopped")
+            self.assertEqual(payload["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
+            self.assertTrue(payload["env"]["SIMPLETUNER_WORKER_TOKEN"])
+            self.assertEqual(payload["args"], ["simpletuner", "worker"])
+            return httpx.Response(200, json={"success": False, "new_contract": 42, "instance_api_key": "private"})
+
+        with (
+            patch.dict(os.environ, {"VAST_API_KEY": "secret"}),
+            patch.object(vast, "get_worker_repository", return_value=repo),
+            self.mock_vast(handler),
+        ):
+            path = self.base + "/workers"
+            self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+            repo.create_worker.assert_not_awaited()
+            body["max_usd_per_hour"] = 0.3
+            result = await self.client.post(path, json=body)
+            self.assertEqual(result.status_code, 201)
+            self.assertEqual(result.json()["instance_id"], 42)
+            self.assertNotIn("private", result.text)
+            repo.delete_worker.assert_not_awaited()
+            self.assertNotIn("token", result.json())
+            self.assertEqual(repo.create_worker.await_args.args[0].provider, "vast")
+            await self.client.put(self.base + "/hosts/31/ban", json={"note": "Slow"})
+            self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+            repo.create_worker.assert_awaited_once()
+
+    async def test_vast_deploy_distinguishes_a_rejected_offer_from_a_stopped_contract(self):
+        client = VastClient("test-token")
+        options = dict(offer_id=1, worker_id="worker", token="worker-token", url="https://example.test", volume_id=None)
+        with self.mock_vast(lambda request: httpx.Response(200, json={"success": False})):
+            with self.assertRaises(vast.VastOfferConflict):
+                await client.deploy(**options, storage_only=True)
+
+        def running(request):
+            self.assertEqual(json.loads(request.content)["target_state"], "running")
+            return httpx.Response(200, json={"success": True, "new_contract": 17})
+
+        with self.mock_vast(running):
+            self.assertEqual(await client.deploy(**options, storage_only=False), 17)
 
     async def test_empty_catalog_is_not_an_error(self):
         with self.mock_vast(lambda _: httpx.Response(200, json={"offers": []})):
@@ -133,7 +278,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("upstream private details", response.text)
 
     def use_volume_key(self):
-        self.app.dependency_overrides[vast.get_vast_volume_client] = lambda: VastVolumeClient("personal-key")
+        self.app.dependency_overrides[vast.get_vast_client] = lambda: VastClient("personal-key")
 
     @staticmethod
     def volume(*, attached=False):

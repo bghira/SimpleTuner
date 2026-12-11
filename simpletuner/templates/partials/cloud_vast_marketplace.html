@@ -1,9 +1,10 @@
 {% from 'partials/hero_cta.html' import hero_cta %}
 
 <section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
+         x-effect="if (workerMarketplace === 'vast') loadVastSettings()"
          x-cloak aria-label="Vast.ai marketplace">
-    <nav class="d-flex gap-2 mb-3" aria-label="Vast.ai resources">
-        {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('volumes', 'Volumes', 'database')] %}
+    <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Vast.ai resources">
+        {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('volumes', 'Volumes', 'database'), ('hosts', 'Host pools', 'server')] %}
             <button type="button" class="btn btn-sm"
                     :class="vastPanel === '{{ panel }}' ? 'btn-primary' : 'btn-outline-secondary'"
                     :aria-expanded="vastPanel === '{{ panel }}'" aria-controls="cloud-vast-{{ panel }}"
@@ -13,15 +14,16 @@
         {% endfor %}
     </nav>
 
+    <p role="alert" class="alert alert-warning" x-show="settingsError || hostError" x-text="settingsError || hostError"></p>
     {{ hero_cta(
         theme='indigo',
         icon_class='fa-server',
         title='Train on Vast.ai',
-        description='Find a GPU for your training run, rent it on Vast.ai, and connect it as a SimpleTuner worker.',
-        show_condition="!vastPanel",
-        show_dismiss=false,
+        description='Compare GPU offers, select a host and register it as a SimpleTuner worker.',
+        show_condition="settings && !preferences.hero_dismissed && !vastPanel",
+        dismiss_method="updateHosts('dismiss-hero', 'POST')",
         cta_primary={'label': 'Find GPUs', 'icon': 'fa-search', 'action': "openVastPanel('offers')"},
-        cta_secondary={'label': 'Set Up a Worker', 'action': "showSettingsPanel = true"}
+        cta_secondary={'label': 'API Key Settings', 'action': "showSettingsPanel = true"}
     ) }}
 
     <section class="cloud-card" id="cloud-vast-offers" x-show="vastPanel === 'offers'"
@@ -64,6 +66,15 @@
                     <input class="form-control" type="number" id="cloud-vast-hours" min="1" step="1" required
                            x-model.number="minHours" :disabled="loading">
                 </div>
+                <div class="col-sm">
+                    <label class="form-label" for="vast-host-pool">Host pool</label>
+                    <select class="form-select" id="vast-host-pool" x-model="hostPool" :disabled="loading">
+                        <option value="">All allowed hosts</option>
+                        <template x-for="pool in Object.keys(preferences.pools)" :key="pool">
+                            <option :value="pool" x-text="pool"></option>
+                        </template>
+                    </select>
+                </div>
                 <div class="col-sm-auto">
                     <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
                 </div>
@@ -76,7 +87,7 @@
                         <div class="col-sm-6 col-xl-4">
                             <label class="form-label small" for="cloud-vast-{{ direction }}">{{ label }} (TiB/h)</label>
                             <input class="form-control" id="cloud-vast-{{ direction }}" type="number" min="0" step="any"
-                                   placeholder="0" x-model.number="{{ direction }}TiB" @input.stop @change.stop>
+                                   placeholder="0" x-model.number="{{ direction }}TiB" @input.stop="offerPage = 1" @change.stop>
                         </div>
                     {% endfor %}
                 </div>
@@ -90,48 +101,18 @@
             <p x-show="searched && !loading && !error && !offers.length" role="status" class="small text-muted">
                 No offers match these filters. Try fewer GPUs, less VRAM, or a shorter rental window.
             </p>
-            <div class="table-responsive" x-show="offers.length">
-                <table class="table table-sm align-middle mb-0">
-                    <caption class="caption-top small text-muted">
-                        Up to 20 matches by lowest base price, sorted by estimated hourly cost. Estimates include the instance, 60 GB of disk, and your expected transfers.
-                    </caption>
-                    <thead>
-                        <tr>
-                            <th scope="col">GPU</th>
-                            <th scope="col">VRAM per GPU</th>
-                            <th scope="col">Country</th>
-                            <th scope="col">Download</th>
-                            <th scope="col">Upload</th>
-                            <th scope="col">Estimated price per hour</th>
-                            <th scope="col">Remaining rental window</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template x-for="offer in pricedOffers" :key="offer.id">
-                            <tr>
-                                <td x-text="`${offer.num_gpus} × ${offer.gpu_name}`"></td>
-                                <td x-text="`${(offer.vram_mib / 1024).toFixed(1)} GiB`"></td>
-                                <td x-text="countryName(offer.geolocation)"></td>
-                                {% for direction in ['download', 'upload'] %}
-                                    <td>
-                                        <span class="text-nowrap" x-text="offer.{{ direction }}_mbps == null ? 'Speed unavailable' : offer.{{ direction }}_mbps.toLocaleString() + ' Mbps'"></span>
-                                        <small class="d-block text-muted text-nowrap" x-text="formatTransferPrice(offer.{{ direction }}_usd_per_tib)"></small>
-                                    </td>
-                                {% endfor %}
-                                <td>
-                                    <span x-text="offer.estimatedUsdPerHour == null ? 'Unavailable' : '$' + offer.estimatedUsdPerHour.toFixed(3)"></span>
-                                    <small class="d-block text-muted text-nowrap" x-show.important="downloadTiB || uploadTiB"
-                                           x-text="'Base $' + offer.usd_per_hour.toFixed(3)"></small>
-                                </td>
-                                <td x-text="`${Math.floor(offer.duration_seconds / 3600).toLocaleString()} h`"></td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
+            <div class="d-flex flex-wrap gap-2 align-items-center mb-3" x-show.important="searched && !loading">
+                <button type="button" class="btn btn-sm btn-primary" x-show="settings?.can_register && searchFilters?.pool && !volumeId"
+                        @click="$dispatch('open-worker-pools', {pool: searchFilters.pool, filters: {num_gpus: searchFilters.num_gpus, min_vram_gb: searchFilters.min_vram_gb, min_hours: searchFilters.min_hours, download_tib: downloadTiB, upload_tib: uploadTiB}})">Deploy from pool</button>
+                <span class="small text-muted me-auto" x-show="offers.length">Select an offer for costs, host details and worker setup.</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="$store.trainer.activateTab('workers')">GPU Workers</button>
             </div>
+            {% include 'partials/cloud_vast_offer_table.html' %}
+            {% include 'partials/cloud_vast_worker.html' %}
         </div>
     </section>
 
+    {% include 'partials/cloud_vast_hosts.html' %}
     {% include 'partials/cloud_vast_volumes.html' %}
 
 </section>

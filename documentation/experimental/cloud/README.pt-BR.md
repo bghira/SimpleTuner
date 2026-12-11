@@ -16,13 +16,27 @@ O sistema de treinamento na nuvem oferece:
 - **Rastreamento de custos** - monitore gastos e custos por provedor com limites de gasto
 - **Snapshots de config** - opcionalmente versiona configs de treino com git
 
+## Implantar um worker a partir de um grupo
+
+Abra **Cloud → Worker Pools → Pool members** em qualquer provedor. Dê um nome ao grupo e adicione IDs de hosts confiáveis do Vast.ai. Se disponível, escolha também um perfil de hardware da Replicate e uma versão do Advanced Trainer compatível com workers. Os grupos são privados da sua conta. Conecte o Remote Access e configure as credenciais de cada provedor.
+
+1. Em **Deploy worker**, escolha o grupo, a quantidade de GPUs, a VRAM mínima por GPU e a duração mínima. Informe o tráfego previsto para incluir os custos de rede do Vast.ai. A Replicate usa a tarifa de hardware configurada e aceita até seis horas.
+2. Selecione **Compare offers** e defina o preço máximo estimado por hora e o tempo limite de conexão. **Start paid worker** autoriza as ofertas elegíveis exibidas. O orquestrador verifica preços e disponibilidade antes de cada tentativa. Os custos de transferência podem variar.
+3. Acompanhe a inicialização em **Deployments**. Se uma oferta for recusada, o SimpleTuner tenta a próxima oferta aprovada mais barata. Se o worker não se conectar, o SimpleTuner confirma o fim do aluguel e ignora esse membro durante a implantação. Se o resultado for incerto, a substituição é suspensa. Consulte o provedor antes de tentar novamente.
+
+**Cancel startup** interrompe as tentativas e libera o aluguel pendente. Fechar a janela mantém a inicialização em andamento. Após a conexão, use **GPU Workers** e **Submit Job**. Encerre o aluguel no provedor. A substituição cobre apenas a inicialização. Para volumes locais ou aluguel apenas de armazenamento, escolha uma oferta específica do Vast.ai.
+
 ## Buscar GPUs no Vast.ai
 
 Abra **Cloud → Vast.ai → Find GPUs** e escolha o número de GPUs, a VRAM mínima por GPU e o tempo mínimo de locação. A busca mostra hosts sob demanda verificados que são compatíveis com a imagem oficial do worker com CUDA 13.2. O valor estimado por hora vale para a instância inteira com 60 GB de disco. A janela de locação mostra por quanto tempo o host está disponível no momento.
 
-Cada oferta mostra o país do host e as velocidades e tarifas de download e upload. Informe o volume previsto em TiB por hora em cada direção, do ponto de vista da instância. A tabela soma os custos de transferência ao preço base por hora e reordena as ofertas exibidas. Deixe os dois valores em zero para ver o preço base.
+Informe o volume previsto de download e upload em TiB por hora do ponto de vista da instância. A tabela soma os dois custos ao preço base por hora. Deixe os dois valores em zero para comparar os preços base.
 
-Você pode consultar ofertas sem uma chave de API. Alugue a GPU no console do Vast.ai e siga o [guia do Docker](../../DOCKER.pt-BR.md) para conectá-la em **Configuration → GPU Workers**. Use **Submit Job** para escolher o worker do ambiente ativo. **Job Queue → View All Jobs** mostra o progresso, os logs e os arquivos retornados.
+O Vast retorna até 20 ofertas com os menores preços base. A tabela começa ordenada pelo custo estimado por hora. Selecione o cabeçalho de uma coluna para ordenar por ela e selecione novamente para inverter a ordem. Combine o filtro de país com a caixa de pesquisa para filtrar os resultados de todas as páginas.
+
+Selecione uma linha para ver os IDs do host e da máquina, o tempo disponível e as tarifas de disco e rede. **Add to pool** salva o host. Selecione um grupo em **Host pool** antes de pesquisar para limitar os resultados aos membros. Em **Host pools**, remova um membro ou bloqueie um ID de host informando o motivo. O bloqueio remove o host de todos os seus grupos e exclui suas máquinas das buscas até o desbloqueio.
+
+Pesquise sem chave. **Configuration → Test access** verifica a chave ativa. Selecione **Register GPU worker** na oferta. **Register only** cria um token para a [configuração manual](../../DOCKER.pt-BR.md). Com o Remote Access conectado e uma chave do Vast, inicie uma instância paga ou marque **Deploy storage only** para solicitar uma instância parada com a imagem de treinamento. A imagem de treinamento ainda pode ser baixada na primeira inicialização. Há cobrança por armazenamento e transferências. Inicie a instância no Vast.ai quando houver GPUs disponíveis. Mantenha a janela aberta para acompanhar a conexão do worker. Use **Submit Job** quando a janela indicar que o worker está pronto para receber novos trabalhos. Destrua a instância no Vast.ai para encerrar a cobrança. Remover o worker ou bloquear o host mantém os aluguéis ativos.
 
 Abra **Volumes** na aba Vast.ai para listar, alugar ou excluir volumes. O SimpleTuner usa `VAST_API_KEY` quando a variável está definida no servidor. Caso contrário, usa a chave pessoal salva na aba Vast.ai. **Find GPUs on this host** restringe a busca à máquina física do volume. Ao alugar a GPU no Vast.ai, vincule o volume e monte-o em `/workspace`. Excluir a instância não encerra a cobrança do volume.
 
