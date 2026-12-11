@@ -70,7 +70,10 @@ class RuntimeConfigTests(unittest.TestCase):
             if change.name == "validation_step_interval":
                 raise RuntimeError("failure after write")
 
-        with patch.object(Interval, "apply", failing), self.assertLogs(level="ERROR"):
+        with (
+            patch.object(Interval, "apply", failing),
+            self.assertLogs("simpletuner.helpers.training.runtime_config.controller", level="ERROR"),
+        ):
             result = self.controller.execute(request(checkpoint_step_interval=2, validation_steps=4), 10)
         self.assertEqual(result["status"], "failed")
         self.assertEqual(vars(self.trainer.config), before)
