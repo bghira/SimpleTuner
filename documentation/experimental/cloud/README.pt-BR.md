@@ -30,6 +30,8 @@ Abra **Cloud → Worker Pools → Pool members** em qualquer provedor. Dê um no
 
 Abra **Cloud → Vast.ai → Find GPUs** e escolha o número de GPUs, a VRAM mínima por GPU e o tempo mínimo de locação. A busca mostra hosts sob demanda verificados que são compatíveis com a imagem oficial do worker com CUDA 13.2. O valor estimado por hora vale para a instância inteira com 60 GB de disco. A janela de locação mostra por quanto tempo o host está disponível no momento.
 
+Defina **Min download** e **Min upload** separadamente em Mbps. Deixe o campo vazio ou digite zero para não exigir um mínimo nessa direção. Os workers ainda devem atender aos limites na implantação. A busca no grupo exclui provedores que não informam as velocidades solicitadas.
+
 Informe o volume previsto de download e upload em TiB por hora do ponto de vista da instância. A tabela soma os dois custos ao preço base por hora. Deixe os dois valores em zero para comparar os preços base.
 
 O Vast retorna até 20 ofertas com os menores preços base. A tabela começa ordenada pelo custo estimado por hora. Selecione o cabeçalho de uma coluna para ordenar por ela e selecione novamente para inverter a ordem. Combine o filtro de país com a caixa de pesquisa para filtrar os resultados de todas as páginas.

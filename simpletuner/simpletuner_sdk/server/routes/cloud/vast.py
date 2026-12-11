@@ -160,6 +160,8 @@ async def list_vast_offers(
     num_gpus: int = Query(1, ge=1, le=8),
     min_vram_gb: int = Query(24, ge=1),
     min_hours: int = Query(6, ge=1),
+    min_download_mbps: float = Query(0, ge=0, allow_inf_nan=False),
+    min_upload_mbps: float = Query(0, ge=0, allow_inf_nan=False),
     volume_id: int | None = Query(None, gt=0),
     pool: PoolName | None = None,
     user: User = Depends(check_vast_access),
@@ -172,6 +174,8 @@ async def list_vast_offers(
             num_gpus=num_gpus,
             min_vram_gb=min_vram_gb,
             min_hours=min_hours,
+            min_download_mbps=min_download_mbps,
+            min_upload_mbps=min_upload_mbps,
             machine_id=machine_id,
             host_ids=prefs.vast()["pools"].get(pool, []) if pool else None,
             banned_hosts=set(prefs.bans),
@@ -185,6 +189,8 @@ class VastWorkerRequest(BaseModel):
     machine_id: PositiveInt
     num_gpus: int = Field(ge=1, le=8)
     min_hours: PositiveInt
+    min_download_mbps: FiniteFloat = Field(default=0, ge=0)
+    min_upload_mbps: FiniteFloat = Field(default=0, ge=0)
     min_vram_gb: PositiveInt
     volume_id: PositiveInt | None = None
     pool: PoolName | None = None
@@ -219,6 +225,8 @@ async def register_vast_worker(
             num_gpus=body.num_gpus,
             min_vram_gb=body.min_vram_gb,
             min_hours=body.min_hours,
+            min_download_mbps=body.min_download_mbps,
+            min_upload_mbps=body.min_upload_mbps,
             machine_id=body.machine_id,
             host_ids=[body.host_id],
             offer_id=body.offer_id,
@@ -232,7 +240,7 @@ async def register_vast_worker(
             None,
         )
         if offer is None or offer.usd_per_hour > body.max_usd_per_hour:
-            raise HTTPException(409, "The offer is no longer available at that price. Search again.")
+            raise HTTPException(409, "The offer no longer matches your filters or price. Search again.")
         if client and (
             offer.storage_usd_per_gb_month is None
             or body.max_storage_usd_per_gb_month is None

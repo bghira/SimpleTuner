@@ -43,6 +43,8 @@ async def search_vast_offers(
     num_gpus: int,
     min_vram_gb: int,
     min_hours: int,
+    min_download_mbps: float = 0,
+    min_upload_mbps: float = 0,
     machine_id: int | None = None,
     host_ids: list[int] | None = None,
     banned_hosts: set[int] | None = None,
@@ -67,6 +69,10 @@ async def search_vast_offers(
         "order": [["dph_total", "asc"]],
         "limit": 20,
     }
+    if min_download_mbps:
+        query["inet_down"] = {"gte": min_download_mbps}
+    if min_upload_mbps:
+        query["inet_up"] = {"gte": min_upload_mbps}
     if offer_id is not None:
         query["ask_contract_id"] = {"eq": offer_id}
     if machine_id is not None:
@@ -85,7 +91,10 @@ async def search_vast_offers(
     results.offers = [
         offer
         for offer in results.offers
-        if (host_ids is None or offer.host_id in host_ids) and (not banned_hosts or offer.host_id not in banned_hosts)
+        if (host_ids is None or offer.host_id in host_ids)
+        and (not banned_hosts or offer.host_id not in banned_hosts)
+        and (not min_download_mbps or (offer.download_mbps is not None and offer.download_mbps >= min_download_mbps))
+        and (not min_upload_mbps or (offer.upload_mbps is not None and offer.upload_mbps >= min_upload_mbps))
     ]
     return results
 

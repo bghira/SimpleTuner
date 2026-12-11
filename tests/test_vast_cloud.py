@@ -121,6 +121,33 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_minimum_speeds_filter_the_catalog_and_exclude_unknown_measurements(self):
+        base = dict(host_id=31, machine_id=123, gpu_name="4090", num_gpus=1, gpu_ram=24576, dph_total=0.3, duration=86400)
+        offers = [
+            dict(base, id=1, inet_down=1250.5, inet_up=600),
+            dict(base, id=2, inet_down=1250.4, inet_up=601),
+            dict(base, id=3, inet_down=1251),
+            dict(base, id=4, inet_up=601),
+        ]
+
+        def handler(request):
+            query = json.loads(request.content)
+            self.assertEqual(query.get("inet_down"), {"gte": down} if down else None)
+            self.assertEqual(query.get("inet_up"), {"gte": up} if up else None)
+            return httpx.Response(200, json={"offers": offers})
+
+        for down, up, expected in [(0, 0, [1, 2, 3, 4]), (1250.5, 0, [1, 3]), (0, 600, [1, 2, 4]), (1250.5, 600, [1])]:
+            with self.subTest(down=down, up=up), self.mock_vast(handler):
+                response = await self.client.get(self.path, params={"min_download_mbps": down, "min_upload_mbps": up})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual([offer["id"] for offer in response.json()["offers"]], expected)
+
+    async def test_invalid_speed_limits_are_rejected_before_search(self):
+        with self.mock_vast(lambda request: self.fail("Invalid speed reached Vast")):
+            for key in ("min_download_mbps", "min_upload_mbps"):
+                for invalid in ("-1", "NaN", "inf"):
+                    self.assertEqual((await self.client.get(self.path, params={key: invalid})).status_code, 422)
+
     async def test_pools_bans_and_dismissal_are_user_scoped(self):
         path = self.base + "/hosts/31"
         await self.client.post(self.base + "/dismiss-hero")
@@ -203,6 +230,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                                 dph_total=0.3,
                                 duration=86400,
                                 storage_cost=0.12,
+                                inet_down=1000,
+                                inet_up=300,
                             )
                         ]
                     },
@@ -223,6 +252,10 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
             repo.create_worker.assert_not_awaited()
             body["max_usd_per_hour"] = 0.3
+            body.update(min_download_mbps=1000, min_upload_mbps=301)
+            self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+            repo.create_worker.assert_not_awaited()
+            body["min_upload_mbps"] = 300
             result = await self.client.post(path, json=body)
             self.assertEqual(result.status_code, 201)
             self.assertEqual(result.json()["instance_id"], 42)

@@ -211,6 +211,17 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             quotes = await provider.quotes(["31"], self.start)
             self.assertEqual([(q.offer_id, q.usd_per_hour) for q in quotes], [("124", 1.3)])
 
+    async def test_pool_search_keeps_speed_requirements_and_excludes_unmeasured_profiles(self):
+        self.start.min_download_mbps = 800
+        self.start.min_upload_mbps = 300
+        provider = pool_providers.VastPoolProvider(7)
+        provider.client = AsyncMock()
+        with patch.object(pool_providers, "search_vast_offers", return_value=VastOffers(offers=[])) as search:
+            await provider.quotes(["31"], self.start)
+            self.assertEqual(search.await_args.kwargs["min_download_mbps"], 800)
+            self.assertEqual(search.await_args.kwargs["min_upload_mbps"], 300)
+        self.assertEqual(await pool_providers.ReplicatePoolProvider(7).quotes(["h100:version"], self.start), [])
+
     async def test_replicate_only_allows_pinned_bootstrap_versions(self):
         provider = pool_providers.ReplicatePoolProvider(7)
         provider.token = AsyncMock(return_value="token")

@@ -28,6 +28,8 @@ class Requirements(BaseModel, extra="forbid"):
     num_gpus: int = Field(ge=1, le=8)
     min_vram_gb: int = Field(ge=1)
     min_hours: int = Field(ge=1)
+    min_download_mbps: Rate = 0
+    min_upload_mbps: Rate = 0
     download_tib: Rate = 0
     upload_tib: Rate = 0
 

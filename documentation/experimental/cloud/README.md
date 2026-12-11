@@ -30,6 +30,8 @@ Open **Cloud → Worker Pools → Pool members** from either provider. Name a po
 
 Open **Cloud → Vast.ai → Find GPUs** and choose a GPU count, minimum VRAM per GPU, and minimum rental window. The search lists verified on-demand hosts that match the official CUDA 13.2 worker image. The hourly estimate covers the whole instance with 60 GB of disk, and the rental window shows how long the host is currently available.
 
+Set **Min download** and **Min upload** independently in Mbps. Leave either blank or enter zero for no minimum in that direction. Workers must still meet the limits at deployment. Pool searches exclude providers that do not report the requested speeds.
+
 Enter the expected download and upload volumes in TiB per hour from the instance’s perspective. The table adds the cost of both transfers to the base hourly price. Leave both amounts at zero to compare base prices.
 
 Vast returns up to 20 offers with the lowest base prices. The table initially sorts them by estimated hourly cost. Select a column heading to sort by that column, then select it again to reverse the order. Use the country filter and search box together to narrow the results across all pages.

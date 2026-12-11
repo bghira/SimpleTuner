@@ -76,7 +76,9 @@ window.cloudWorkerPools = function() {
         async compare() {
             this.preview = null;
             await this.action(async () => {
-                const filters = {pool: this.name, ...this.filters};
+                const filters = {...this.filters, pool: this.name};
+                filters.min_download_mbps ??= 0;
+                filters.min_upload_mbps ??= 0;
                 const data = await request('/quotes', 'POST', filters);
                 this.preview = {...data, filters, request_id: Array.from(crypto.getRandomValues(new Uint8Array(16)),
                     byte => byte.toString(16).padStart(2, '0')).join('')};
