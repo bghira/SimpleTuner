@@ -96,7 +96,7 @@
                                         </td>
                                     </tr>
                                 </template>
-                                <template x-for="key in keys" :key="key.id">
+                                <template x-for="key in pageKeys" :key="key.id">
                                     <tr :class="{'text-muted': !key.is_active}">
                                         <td x-text="key.name"></td>
                                         <td><code x-text="key.key_prefix + '...'"></code></td>
@@ -123,6 +123,18 @@
                         </table>
                     </div>
 
+                    <nav x-show="pageCount > 1" aria-label="API key pages" class="mt-3">
+                        <div class="d-flex align-items-center justify-content-between">
+                            <span class="small text-muted" aria-live="polite" x-text="`Page ${page} of ${pageCount}`"></span>
+                            <div class="btn-group btn-group-sm">
+                                <button type="button" class="btn btn-outline-secondary" @click="page--"
+                                        :disabled="page === 1">Previous</button>
+                                <button type="button" class="btn btn-outline-secondary" @click="page++"
+                                        :disabled="page === pageCount">Next</button>
+                            </div>
+                        </div>
+                    </nav>
+
                     <button type="button" class="btn btn-sm btn-outline-secondary mt-3"
                             x-show="keys.some(key => !key.is_active)" :disabled="clearing"
                             @click="clearRevokedKeys()">Clear revoked keys</button>
@@ -144,6 +156,15 @@ if (!window.apiKeysComponent) {
             revoking: null,
             clearing: false,
             keys: [],
+            page: 1,
+            pageSize: 10,
+            get pageCount() {
+                return Math.max(1, Math.ceil(this.keys.length / this.pageSize));
+            },
+            get pageKeys() {
+                const start = (this.page - 1) * this.pageSize;
+                return this.keys.slice(start, start + this.pageSize);
+            },
             newKeyName: '',
             newKeyExpires: '',
             newlyCreatedKey: null,
@@ -153,7 +174,10 @@ if (!window.apiKeysComponent) {
                 // Load keys when modal opens
                 const modal = document.getElementById('apiKeysModal');
                 if (modal) {
-                    modal.addEventListener('show.bs.modal', () => this.loadKeys());
+                    modal.addEventListener('show.bs.modal', () => {
+                        this.page = 1;
+                        this.loadKeys();
+                    });
                 }
             },
 
@@ -164,6 +188,7 @@ if (!window.apiKeysComponent) {
                     const response = await fetch('/api/auth/api-keys');
                     if (response.ok) {
                         this.keys = await response.json();
+                        this.page = Math.min(this.page, this.pageCount);
                     } else if (response.status === 401) {
                         this.error = 'Not authenticated';
                     } else {
@@ -196,6 +221,7 @@ if (!window.apiKeysComponent) {
                         this.newlyCreatedKey = data.key;
                         this.newKeyName = '';
                         this.newKeyExpires = '';
+                        this.page = 1;
                         await this.loadKeys();
                         window.showToast?.('API key created', 'success');
                     } else {
