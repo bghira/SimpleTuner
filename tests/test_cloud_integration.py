@@ -96,6 +96,66 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(agents.next_run())
         http.post.assert_not_awaited()
 
+    async def test_downloading_replicate_predictions_does_not_fill_the_approval_queue(self) -> None:
+        import httpx
+
+        from simpletuner.simpletuner_sdk.server.routes import queue
+        from simpletuner.simpletuner_sdk.server.routes.cloud import jobs
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.queue import JobRepoQueueAdapter
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        statuses = ("succeeded", "failed", "canceled", "processing", "starting")
+        predictions = [
+            {
+                "id": f"replicate-{index:03d}",
+                "status": statuses[index % len(statuses)],
+                "created_at": "2026-01-02T00:00:00Z",
+                "model": "fixture/trainer",
+            }
+            for index in range(100)
+        ]
+
+        def download(request: httpx.Request) -> httpx.Response:
+            self.assertEqual((request.method, request.url.path), ("GET", "/v1/predictions"))
+            return httpx.Response(200, json={"results": predictions})
+
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        adapter = JobRepoQueueAdapter(self.store._jobs)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(download)) as http:
+            with (
+                patch.object(client, "_get_http_client", return_value=http),
+                patch.object(job_sync.ProviderFactory, "get_provider", return_value=client),
+                patch.object(jobs, "get_job_store", return_value=self.store),
+                patch.object(queue, "QueueStore", return_value=adapter),
+            ):
+                await jobs.sync_jobs()
+
+                history = await self.store.list_jobs(limit=100)
+                self.assertEqual({job.job_id for job in history}, {prediction["id"] for prediction in predictions})
+                self.assertTrue(all(job.metadata["imported"] and not job.requires_approval for job in history))
+                approval_rows = await queue.list_queue(status_filter="blocked", limit=100, offset=0, user=None)
+                self.assertEqual(approval_rows.entries, [])
+
+                await self.store.add_job(
+                    UnifiedJob(
+                        job_id="local-awaiting-approval",
+                        job_type=JobType.LOCAL,
+                        provider="local",
+                        config_name="fixture",
+                        status="pending",
+                        created_at="2026-01-01T00:00:00Z",
+                        requires_approval=True,
+                    )
+                )
+                await jobs.sync_jobs()
+                approval_rows = await queue.list_queue(status_filter="blocked", limit=1, offset=0, user=None)
+                self.assertEqual(
+                    [(entry.job_id, entry.status) for entry in approval_rows.entries],
+                    [("local-awaiting-approval", "blocked")],
+                )
+
     async def test_managed_replicate_submission_posts_once_and_waits_for_provider(self):
         from simpletuner.simpletuner_sdk.server.services.cloud import background_tasks, circuit_breaker, job_submission
         from simpletuner.simpletuner_sdk.server.services.cloud.queue import JobRepoQueueAdapter, QueueScheduler
