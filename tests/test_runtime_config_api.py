@@ -120,13 +120,31 @@ raise SystemExit(main())
         self.assertEqual(api.call_args_list[1].args[2]["changes"], {"checkpoint_step_interval": 10})
 
     def test_unknown_outcome_is_not_success(self):
-        args = create_parser().parse_args("jobs config set abc validation_steps=10 --timeout 0.01".split())
-        output = io.StringIO()
-        with (
-            patch.object(
-                runtime_config, "cloud_api_request", side_effect=[{"revision": 0, "execution_id": "run"}, TimeoutError()]
-            ),
-            redirect_stdout(output),
+        args = create_parser().parse_args("jobs config set abc validation_steps=10 --format json".split())
+        for responses in (
+            [TimeoutError()],
+            [runtime_config.CloudAPIError("timed out")],
+            [{"status": "queued"}, runtime_config.CloudAPIError("disconnected")],
         ):
+            api = Mock(side_effect=[{"revision": 0, "execution_id": "run"}, *responses])
+            with (
+                self.subTest(responses=responses),
+                patch.object(runtime_config, "cloud_api_request", api),
+                redirect_stdout(io.StringIO()) as output,
+            ):
+                self.assertEqual(args.func(args), 1)
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["status"], "unknown")
+                self.assertEqual(result["request_id"], api.call_args_list[1].args[2]["request_id"])
+                self.assertIn("history", result["error"])
+
+    def test_server_conflict_is_not_a_timeout(self):
+        args = create_parser().parse_args("jobs config set abc validation_steps=10 --format json".split())
+        api = Mock(
+            side_effect=[{"revision": 0, "execution_id": "run"}, runtime_config.CloudAPIError("Already pending", 409)]
+        )
+        with patch.object(runtime_config, "cloud_api_request", api), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(args.func(args), 1)
-        self.assertIn("request", output.getvalue())
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(result["error"], "Already pending")
