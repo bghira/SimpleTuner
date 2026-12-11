@@ -49,6 +49,7 @@ class AuditEventType(str, Enum):
 
     # API key management
     API_KEY_CREATED = "api_key.created"
+    REVOKED_API_KEYS_CLEARED = "api_key.revoked_cleared"
     API_KEY_REVOKED = "api_key.revoked"
 
     # Credential management

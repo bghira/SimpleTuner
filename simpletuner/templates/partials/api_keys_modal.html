@@ -1,6 +1,6 @@
 <!-- API Keys Modal -->
 <div class="modal fade" id="apiKeysModal" tabindex="-1" aria-labelledby="apiKeysModalLabel" aria-hidden="true"
-     x-data="apiKeysComponent()" x-init="init()">
+     x-data="apiKeysComponent()">
     <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content bg-dark">
             <div class="modal-header border-secondary">
@@ -123,6 +123,10 @@
                         </table>
                     </div>
 
+                    <button type="button" class="btn btn-sm btn-outline-secondary mt-3"
+                            x-show="keys.some(key => !key.is_active)" :disabled="clearing"
+                            @click="clearRevokedKeys()">Clear revoked keys</button>
+
                     <!-- Error Message -->
                     <div x-show="error" class="alert alert-danger mt-3 py-2" x-text="error"></div>
                 </div>
@@ -138,6 +142,7 @@ if (!window.apiKeysComponent) {
             loading: false,
             creating: false,
             revoking: null,
+            clearing: false,
             keys: [],
             newKeyName: '',
             newKeyExpires: '',
@@ -226,6 +231,27 @@ if (!window.apiKeysComponent) {
                     console.error('Failed to revoke API key:', err);
                 } finally {
                     this.revoking = null;
+                }
+            },
+
+            async clearRevokedKeys() {
+                if (!confirm('Permanently clear all your revoked API keys?')) return;
+                this.clearing = true;
+                this.error = null;
+                try {
+                    const response = await fetch('/api/auth/api-keys/revoked', { method: 'DELETE' });
+                    if (!response.ok) {
+                        const err = await response.json();
+                        this.error = err.detail || 'Failed to clear revoked keys';
+                        return;
+                    }
+                    await this.loadKeys();
+                    window.showToast?.('Revoked keys cleared', 'success');
+                } catch (err) {
+                    this.error = 'Failed to clear revoked keys';
+                    console.error('Failed to clear revoked keys:', err);
+                } finally {
+                    this.clearing = false;
                 }
             },
 

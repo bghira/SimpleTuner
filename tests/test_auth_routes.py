@@ -2003,6 +2003,29 @@ class TestAPIKeyAuditEvents(unittest.IsolatedAsyncioTestCase):
 
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
+    async def test_clear_revoked_keys_is_owner_scoped_and_repeatable(self) -> None:
+        from simpletuner.simpletuner_sdk.server.routes.auth import clear_revoked_api_keys
+        from simpletuner.simpletuner_sdk.server.services.cloud.audit import AuditEventType, get_audit_store
+
+        owner = await self.store.create_user("owner@example.com", "owner", "password123", is_admin=True)
+        other = await self.store.create_user("other@example.com", "other", "password123", level_names=["researcher"])
+        active, _ = await self.store.create_api_key(owner.id, "Active")
+        expired, _ = await self.store.create_api_key(owner.id, "Expired", expires_in_days=-1)
+        for name in ("Old CLI", "Old automation"):
+            key, _ = await self.store.create_api_key(owner.id, name)
+            await self.store.revoke_api_key(key.id, owner.id)
+        other_key, _ = await self.store.create_api_key(other.id, "Other revoked key")
+        await self.store.revoke_api_key(other_key.id, other.id)
+
+        self.assertEqual(await clear_revoked_api_keys(owner), {"deleted": 2})
+        self.assertEqual(await clear_revoked_api_keys(owner), {"deleted": 0})
+        self.assertEqual({k.id for k in await self.store.list_api_keys(owner.id)}, {active.id, expired.id})
+        self.assertEqual([k.id for k in await self.store.list_api_keys(other.id)], [other_key.id])
+        events = await get_audit_store().query(
+            event_types=[AuditEventType.REVOKED_API_KEYS_CLEARED.value], actor_id=owner.id
+        )
+        self.assertEqual([event.details["deleted"] for event in events], [2])
+
     async def test_api_key_created_audit_logged(self) -> None:
         """Test that API key creation creates audit log entry."""
         from simpletuner.simpletuner_sdk.server.services.cloud.audit import AuditEventType, audit_log, get_audit_store

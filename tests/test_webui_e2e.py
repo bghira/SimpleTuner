@@ -151,6 +151,40 @@ class _TrainingWorkerFixture:
             asyncio.run(JobRepository(cloud_dir / "jobs.db").add(job))
 
 
+class ApiKeysModalTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def test_clear_revoked_keys(self):
+        def scenario(driver, browser):
+            keys_url = f"{self.base_url}/api/auth/api-keys"
+            name = f"Retired {browser} key"
+            response = requests.post(keys_url, json={"name": name}, timeout=10)
+            response.raise_for_status()
+            key_id = response.json()["key_info"]["id"]
+            requests.delete(f"{keys_url}/{key_id}", timeout=10).raise_for_status()
+
+            driver.get(f"{self.base_url}/web")
+            wait = WebDriverWait(driver, 15)
+            wait.until(lambda d: d.execute_script("return !!window.Alpine?.store('cloudAuth')?.isReady"))
+            driver.execute_script("bootstrap.Modal.getOrCreateInstance(document.getElementById('apiKeysModal')).show()")
+            modal = driver.find_element(By.ID, "apiKeysModal")
+            wait.until(lambda _: name in modal.text)
+            self.dismiss_onboarding(driver)
+            clear = modal.find_element(By.XPATH, ".//button[normalize-space()='Clear revoked keys']")
+            clear.click()
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertIn(name, modal.text)
+            clear.click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.invisibility_of_element(clear))
+            wait.until(lambda _: name not in modal.text and modal.find_element(By.TAG_NAME, "table").is_displayed())
+            response = requests.get(keys_url, timeout=10)
+            response.raise_for_status()
+            self.assertNotIn(key_id, [key["id"] for key in response.json()])
+
+        self.for_each_browser("clear_revoked_keys", scenario)
+
+
 class ConfigureWorkerTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
