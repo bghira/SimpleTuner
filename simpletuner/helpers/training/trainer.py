@@ -27,7 +27,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from enum import Enum
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 from unittest import mock as unittest_mock
@@ -113,6 +113,7 @@ from simpletuner.helpers.training.quantisation import (
     mark_transformerengine_ddp_ignore_params,
 )
 from simpletuner.helpers.training.reporting import normalize_report_to, report_to_contains, report_to_tokens
+from simpletuner.helpers.training.runtime_config import RuntimeConfigController
 from simpletuner.helpers.training.script_runner import run_hook_script
 from simpletuner.helpers.training.sdnq_compile import configure_sdnq_compile_mode
 from simpletuner.helpers.training.state_tracker import StateTracker
@@ -291,6 +292,10 @@ class Trainer:
     dynamo_cache_manager = None
     _cleanup_invoked = False
     _trackers_initialized = False
+
+    @cached_property
+    def runtime_config(self):
+        return RuntimeConfigController(self)
 
     def __init__(
         self,
@@ -5234,6 +5239,7 @@ class Trainer:
             logger.error(
                 f"Could not update lr_scheduler {self.config.lr_scheduler} learning rate to {self.config.learning_rate} upon resume: {e}"
             )
+        self.runtime_config.restore(checkpoint_dir)
         if hasattr(self.model, "load_flow_custom_timestep_state"):
             self.model.load_flow_custom_timestep_state(
                 checkpoint_dir,
@@ -6709,6 +6715,8 @@ class Trainer:
             )
         self.mark_optimizer_train()
         with agree_process_failure("Saving dataset checkpoint state", self.accelerator.process_index):
+            if self.accelerator.is_main_process:
+                self.runtime_config.save(save_path_tmp)
             for dataset in self._registered_training_datasets().values():
                 dataset.save_checkpoint(os.path.join(save_path_tmp, self.model_hooks.training_state_path))
 
@@ -7628,6 +7636,7 @@ class Trainer:
                         )
                         self._emit_event(event)
 
+                    self.runtime_config.apply_pending(self.state["global_step"])
                     checkpoint_step_interval = self._checkpoint_step_interval()
                     upload_to_hub = (
                         self.hub_manager is not None
