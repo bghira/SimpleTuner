@@ -1,10 +1,16 @@
 # セットアップ
 
-Docker または他のコンテナオーケストレーションプラットフォームを使用したいユーザーは、まず[このドキュメント](DOCKER.md)を参照してください。
-
 ## インストール
 
-Windows 10 以降で操作しているユーザー向けに、Docker と WSL をベースにしたインストールガイドが[このドキュメント](DOCKER.md)で利用可能です。
+### Docker イメージ
+
+CUDA 13.2 対応のドライバーを備え、Docker から NVIDIA GPU を利用できる Linux x86-64 ホストで、[ビルド済みの SimpleTuner イメージ](https://ghcr.io/bghira/simpletuner)を取得します。
+
+```bash
+docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+```
+
+WebUI の起動方法は [Docker ガイド](DOCKER.ja.md)を参照してください。Windows では WSL2 で Docker を使用します。
 
 ### Pip インストール方法
 

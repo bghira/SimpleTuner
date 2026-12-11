@@ -1,10 +1,16 @@
 # 设置
 
-对于希望使用 Docker 或其他容器编排平台的用户，请先查看[此文档](DOCKER.md)。
-
 ## 安装
 
-对于使用 Windows 10 或更新版本的用户，可以参考基于 Docker 和 WSL 的安装指南[此文档](DOCKER.md)。
+### Docker 镜像
+
+在 Linux x86-64 主机上，确认 Docker 可以使用 NVIDIA GPU，且显卡驱动支持 CUDA 13.2，然后拉取[预构建的 SimpleTuner 镜像](https://ghcr.io/bghira/simpletuner)。
+
+```bash
+docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+```
+
+启动 WebUI 的步骤见 [Docker 指南](DOCKER.zh.md)。在 Windows 上，请通过 WSL2 使用 Docker。
 
 ### Pip 安装方法
 

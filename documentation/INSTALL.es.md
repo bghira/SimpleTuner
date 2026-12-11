@@ -1,10 +1,16 @@
 # Configuración
 
-Para usuarios que deseen usar Docker u otra plataforma de orquestación de contenedores, consulta primero [este documento](DOCKER.md).
-
 ## Instalación
 
-Para usuarios en Windows 10 o superior, hay una guía de instalación basada en Docker y WSL disponible aquí: [este documento](DOCKER.md).
+### Imagen de Docker
+
+En un equipo Linux x86-64 con Docker configurado para usar una GPU NVIDIA y un controlador compatible con CUDA 13.2, descarga la [imagen precompilada de SimpleTuner](https://ghcr.io/bghira/simpletuner).
+
+```bash
+docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+```
+
+Consulta la [guía de Docker](DOCKER.es.md) para iniciar la interfaz web. En Windows, usa Docker con WSL2.
 
 ### Método de instalación con pip
 

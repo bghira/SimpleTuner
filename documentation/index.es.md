@@ -10,7 +10,7 @@
 
     Instala SimpleTuner para NVIDIA CUDA 13.2, AMD ROCm 10.0 o Apple Silicon y entrena tu primer modelo
 
-    [:octicons-arrow-right-24: Instalación](INSTALL.md)
+    [:octicons-arrow-right-24: Instalación](INSTALL.md) · [:octicons-arrow-right-24: Imagen de Docker](DOCKER.es.md)
 
 -   :material-cog:{ .lg .middle } __Web UI__
 

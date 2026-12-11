@@ -2,6 +2,17 @@
 
 यह Docker कॉन्फ़िगरेशन Runpod, Vast.ai, और अन्य Docker‑compatible hosts सहित विभिन्न प्लेटफ़ॉर्म्स पर SimpleTuner एप्लिकेशन चलाने के लिए एक व्यापक वातावरण प्रदान करता है। इसे उपयोग में आसानी और मजबूती के लिए ऑप्टिमाइज़ किया गया है, और इसमें मशीन‑लर्निंग प्रोजेक्ट्स के लिए आवश्यक टूल्स और लाइब्रेरीज़ शामिल हैं।
 
+## प्रकाशित इमेज डाउनलोड करें और चलाएँ
+
+जिस Linux x86-64 मशीन पर Docker को NVIDIA GPU का ऐक्सेस है, उस पर ये कमांड CUDA 13.2 की इमेज डाउनलोड करती हैं और WebUI शुरू करती हैं।
+
+```bash
+docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+```
+
+Docker चलाने वाली मशीन पर [WebUI](http://localhost:8001) खोलें। प्रकाशित टैग [GitHub Container Registry](https://ghcr.io/bghira/simpletuner) पर देखें।
+
 ## कंटेनर फीचर्स
 
 - **CUDA‑enabled Base Image**: GPU‑accelerated एप्लिकेशन समर्थन के लिए `nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04` पर आधारित।

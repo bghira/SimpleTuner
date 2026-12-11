@@ -1,10 +1,16 @@
 # सेटअप
 
-जो उपयोगकर्ता Docker या किसी अन्य कंटेनर ऑर्केस्ट्रेशन प्लेटफ़ॉर्म का उपयोग करना चाहते हैं, वे पहले [यह दस्तावेज़](DOCKER.md) देखें।
-
 ## इंस्टॉलेशन
 
-Windows 10 या उससे नए संस्करण पर काम करने वाले उपयोगकर्ताओं के लिए, Docker और WSL पर आधारित इंस्टॉलेशन गाइड [यह दस्तावेज़](DOCKER.md) में उपलब्ध है।
+### Docker इमेज
+
+Linux x86-64 मशीन पर, जहाँ Docker को NVIDIA GPU के लिए कॉन्फ़िगर किया गया है और ड्राइवर CUDA 13.2 का समर्थन करता है, [SimpleTuner की तैयार इमेज](https://ghcr.io/bghira/simpletuner) डाउनलोड करें।
+
+```bash
+docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+```
+
+WebUI शुरू करने के लिए [Docker गाइड](DOCKER.hi.md) देखें। Windows पर Docker को WSL2 के साथ चलाएँ।
 
 ### Pip इंस्टॉलेशन विधि
 
