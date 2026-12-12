@@ -309,7 +309,14 @@ async def reconcile_power(manager, worker, pending):
             for job in pending:
                 await manager.job_store.update_job(
                     job.job_id,
-                    {"status": "failed", "error_message": "Vast worker did not connect in time. Check instance logs."},
+                    {
+                        "status": "failed",
+                        "error_message": (
+                            "Vast worker did not connect in time. Check instance logs. If the worker reports "
+                            "an invalid token after an image change or repair, use GPU Workers → Configure Worker "
+                            "→ Rebuild container."
+                        ),
+                    },
                     expected_status="pending",
                 )
         stopping = {**session, "stopping": True}

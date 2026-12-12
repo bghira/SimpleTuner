@@ -389,23 +389,62 @@ async def get_worker_image(worker_id: str, request: Request, user: User = Depend
         instance = await client.worker_instance(instance_id, worker_id)
         current = client.worker_image_tag(instance)
         _, _, issue, blocked = _image_settings(request, worker, instance)
-    return {"current": current, "tags": await _worker_tags(), "connection_error": issue, "blocked": blocked}
+    return {
+        "instance_id": instance_id,
+        "current": current,
+        "tags": await _worker_tags(),
+        "connection_error": issue,
+        "blocked": blocked,
+    }
 
 
 class VastImageUpdate(BaseModel):
     current: str
     tag: str
     repair: bool = False
+    recycle_instance_id: PositiveInt | None = None
+
+
+async def _save_worker_template(
+    client: VastClient, worker: Worker, instance_id: int, body: VastImageUpdate, env: dict, url: str
+):
+    worker_id = worker.worker_id
+    token_hash = worker.token_hash
+    if body.repair:
+        token = generate_worker_token()
+        token_hash = hash_token(token)
+        env.update(worker_environment(worker_id, token, url))
+    await client.update_worker_image(instance_id, body.tag, env)
+    updated = await client.worker_instance(instance_id, worker_id)
+    if client.worker_image_tag(updated) != body.tag or worker_connection_error(
+        dict(updated.get("extra_env") or []), worker_id, token_hash, url
+    ):
+        raise HTTPException(409, "Could not verify the image and worker connection settings. Reload versions.")
+    changes = {"vast_rental": {**(worker.vast_rental or {}), "image": VAST_IMAGE_PREFIX + body.tag}}
+    if body.repair:
+        changes["token_hash"] = token_hash
+    if not await get_worker_repository().update_worker(
+        worker_id, changes, expected_token_hash=worker.token_hash, expected_job_id=None
+    ):
+        raise HTTPException(409, "Worker credentials changed during repair. Reopen Configure Worker.")
 
 
 @router.put("/workers/{worker_id}/image")
 async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Request, user: User = Depends(manage_workers)):
+    """Changing the image recycles the container and discards files outside attached volumes.
+
+    Supply recycle_instance_id to pin the rental or explicitly rebuild the configured image.
+    """
     from ..workers import worker_scheduling_lock
 
     worker, instance_id = await _vast_worker(worker_id, user)
     if blocked := _image_blocker(worker):
         raise HTTPException(409, blocked)
-    if (body.tag == body.current and not body.repair) or body.tag not in await _worker_tags():
+    if body.recycle_instance_id is not None and body.recycle_instance_id != instance_id:
+        raise HTTPException(409, "The worker instance changed. Reopen Configure Worker.")
+    image_changed = body.tag != body.current
+    rebuild = image_changed or body.recycle_instance_id is not None
+    if not (body.repair or rebuild) or body.tag not in await _worker_tags():
         raise HTTPException(422, "Select a published SimpleTuner Vast image.")
     client = await get_vast_client(user)
     with vast_api_errors():
@@ -421,25 +460,18 @@ async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Re
                 raise HTTPException(409, blocked)
             if bool(issue) != body.repair:
                 raise HTTPException(409, "Worker connection settings changed. Reopen Configure Worker.")
-            token_hash = worker.token_hash
-            if body.repair:
-                token = generate_worker_token()
-                token_hash = hash_token(token)
-                env.update(worker_environment(worker_id, token, url))
             async with _pause_for_image_change(worker):
-                await client.update_worker_image(instance_id, body.tag, env)
-                updated = await client.worker_instance(instance_id, worker_id)
-                if client.worker_image_tag(updated) != body.tag or worker_connection_error(
-                    dict(updated.get("extra_env") or []), worker_id, token_hash, url
-                ):
-                    raise HTTPException(409, "Could not verify the image and worker connection settings. Reload versions.")
-                changes = {"vast_rental": {**(worker.vast_rental or {}), "image": VAST_IMAGE_PREFIX + body.tag}}
-                if body.repair:
-                    changes["token_hash"] = token_hash
-                if not await get_worker_repository().update_worker(
-                    worker_id, changes, expected_token_hash=worker.token_hash, expected_job_id=None
-                ):
-                    raise HTTPException(409, "Worker credentials changed during repair. Reopen Configure Worker.")
+                if image_changed or body.repair:
+                    await _save_worker_template(client, worker, instance_id, body, env, url)
+                if rebuild:
+                    try:
+                        await client.recycle_instance(instance_id)
+                    except (httpx.HTTPError, ValidationError, VastOfferConflict) as exc:
+                        raise HTTPException(
+                            502,
+                            f"Image settings are saved, but the rebuild of Vast.ai instance #{instance_id} "
+                            "was not confirmed. Check the instance in Vast.ai before retrying.",
+                        ) from exc
     return {"success": True}
 
 

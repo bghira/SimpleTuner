@@ -59,25 +59,28 @@
                             <div class="worker-image-actions">
                                 <select name="vast_image_tag" class="form-select form-select-sm" aria-label="Docker image version"
                                         x-model="image.selected" :disabled="workerConfig.saving || !image.tags.length">
-                                    <option :value="image.current" x-text="image.current + ' (current)'"></option>
+                                    <option :value="image.current" x-text="image.current + ' (configured)'"></option>
                                     <template x-for="tag in image.tags" :key="tag">
                                         <option :value="tag" x-text="tag"></option>
                                     </template>
                                 </select>
                                 <button type="button" class="btn btn-sm btn-outline-warning text-nowrap"
-                                        :disabled="workerConfig.saving || image.blocked || (!image.connectionError && image.selected === image.current)"
-                                        @click="updateVastWorkerImage()" x-text="image.connectionError ? 'Repair worker' : 'Change image'"></button>
+                                        :disabled="workerConfig.saving || !!image.blocked"
+                                        @click="updateVastWorkerImage()" x-text="image.connectionError ? 'Repair worker' : image.selected === image.current ? 'Rebuild container' : 'Change image'"></button>
                             </div>
                             <div class="form-text" x-show="!image.tags.length && !image.connectionError">No other versions are published.</div>
                             <div class="form-text text-warning" x-show="image.connectionError" x-text="image.connectionError"></div>
                             <div class="form-text" x-show="image.connectionError && !image.blocked">
-                                Repair reconnects the selected image to Remote Access with a new worker token. The instance stays stopped.
+                                Repair rebuilds the container with a new worker token and the current Remote Access URL.
+                            </div>
+                            <div class="form-text" x-show="!image.connectionError && !image.blocked">
+                                Rebuild if the worker still uses an old image or token. Files outside attached volumes will be erased.
                             </div>
                             <div class="form-text" x-show="image.blocked" x-text="image.blocked"></div>
                         </div>
                     </template>
                     <div class="form-text" role="status" x-show="image.updated">
-                        <span x-text="image.connectionError ? 'Worker connection settings restored for' : 'Vast.ai accepted the change to'"></span>
+                        Vast.ai accepted the rebuild using
                         <code x-text="image.selected"></code>.
                         <span x-show="workerConfig.worker.status === 'draining'">Resume scheduling when ready.</span>
                     </div>

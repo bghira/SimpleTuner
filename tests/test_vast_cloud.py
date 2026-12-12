@@ -224,6 +224,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             "extra_env": list(env.items()),
         }
         updates = []
+        recycled = []
 
         def handler(request):
             if request.url.host == "ghcr.io":
@@ -253,6 +254,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(request.url.path, "/api/v0/instances/42/")
                 return httpx.Response(200, json={"instances": instance})
             self.assertEqual(request.method, "PUT")
+            if request.url.path == "/api/v0/instances/recycle/42/":
+                recycled.append(instance["image_uuid"])
+                return httpx.Response(200, json={"success": True})
             self.assertEqual(request.url.path, "/api/v0/instances/update_template/42/")
             updates.append(json.loads(request.content))
             instance.update(image_uuid=updates[-1]["image"], extra_env=list(updates[-1]["env"].items()))
@@ -267,6 +271,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 response.json(),
                 {
+                    "instance_id": 42,
                     "current": current,
                     "tags": [target, "5.1.0-cu132-vast.10", "5.1.0-cu132-vast.2", current],
                     "blocked": None,
@@ -281,7 +286,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.put(path, json=body)).status_code, 409)
             instance["label"] = worker.worker_id
             self.assertEqual(updates, [])
+            self.assertEqual(recycled, [])
             self.assertEqual((await self.client.put(path, json=body)).status_code, 200)
+            self.assertEqual(recycled, ["ghcr.io/bghira/simpletuner:" + target])
             self.assertEqual(updates, [{"id": 42, "image": "ghcr.io/bghira/simpletuner:" + target, "env": env}])
             self.assertEqual(
                 repo.update_worker.await_args.args[1]["vast_rental"]["image"], "ghcr.io/bghira/simpletuner:" + target
