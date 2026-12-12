@@ -272,6 +272,23 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
 
+    def test_snapshot_keeps_worker_paths_and_rejects_invalid_managed_json(self):
+        from simpletuner.simpletuner_sdk.server.services.worker_config import resolve_worker_config_snapshot
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        managed = root / "configs"
+        managed.mkdir()
+        external = root / "external.json"
+        external.write_text('{"private":true}')
+        (managed / "link.json").symlink_to(external)
+        config = {"lycoris_config": "link.json", "user_prompt_library": "/worker/prompts.json"}
+        self.assertEqual(resolve_worker_config_snapshot(config, managed), (config, None))
+        config["lycoris_config"] = str(managed / "adapter.json")
+        for value in ("[]", "invalid"):
+            (managed / "adapter.json").write_text(value)
+            with self.assertRaisesRegex(ValueError, "lycoris_config"):
+                resolve_worker_config_snapshot(config, managed)
+
     async def test_start_job_materializes_dataloader_json(self) -> None:
         """Verify dispatched dataset content becomes the active config path."""
         for provider in ("kubeflow", "worker"):
@@ -288,6 +305,17 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             "dataloader": [{"id": "dataset", "type": "local"}],
             "upload_endpoint": "/api/cloud/storage",
         }
+        from simpletuner.simpletuner_sdk.server.services.worker_config import resolve_worker_config_snapshot
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        adapter = root / "adapter.json"
+        adapter.write_text('{"algo":"lokr"}')
+        (root / "ds.json").write_text('{"zero_optimization":{"stage":2}}')
+        source = {"--lycoris_config": str(adapter), "user_prompt_library": {"a": "Hello"}, "deepspeed_config": "ds.json"}
+        snapshot, _ = resolve_worker_config_snapshot(source, root)
+        event["config"].update(snapshot)
+        adapter.write_text('{"algo":"changed"}')
+        self.assertEqual(source["--lycoris_config"], str(adapter))
         agent = WorkerAgent(
             WorkerConfig(
                 orchestrator_url="https://orchestrator.example.com",
@@ -327,6 +355,11 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             written_config = json.loads((job_dir / "config.json").read_text(encoding="utf-8"))
             self.assertEqual(json.loads(dataloader_path.read_text(encoding="utf-8")), event["dataloader"])
             self.assertEqual(written_config["data_backend_config"], str(dataloader_path))
+            self.assertEqual(snapshot["lycoris_config"], {"algo": "lokr"})
+            for key, expected in snapshot.items():
+                path = Path(written_config[key])
+                self.assertEqual(path.parent, job_dir)
+                self.assertEqual(json.loads(path.read_text()), expected)
             self.assertEqual(agent._read_dataset_config(agent._job_config_path), event["dataloader"])
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)

@@ -8,6 +8,7 @@ import logging
 import secrets
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
@@ -60,6 +61,7 @@ class KubeflowJobService:
         config_name: str,
         config: dict[str, Any],
         user_id: Optional[int],
+        config_dir: Path | None = None,
     ) -> UnifiedJob:
         """Submit one config as a queued single-GPU TrainJob.
 
@@ -67,10 +69,17 @@ class KubeflowJobService:
             config_name: Stored SimpleTuner configuration name.
             config: Fully materialized training configuration.
             user_id: Submitting user identifier.
+            config_dir: Managed configuration root for a stored environment.
 
         Returns:
             Persisted queued job.
         """
+        from .worker_config import resolve_worker_config_snapshot
+
+        revision = config_revision(config)
+        dataloader = None
+        if config_dir is not None:
+            config, dataloader = resolve_worker_config_snapshot(config, config_dir)
         suffix = uuid.uuid4().hex[:12]
         job_id = f"kjob-{suffix}"
         worker_id = f"worker-{suffix}"
@@ -100,7 +109,8 @@ class KubeflowJobService:
             output_url=f"/api/cloud/storage/{LOCAL_UPLOAD_BUCKET}/{job_id}",
             metadata={
                 "config": job_config,
-                "saved_config_revision": config_revision(config),
+                "saved_config_revision": revision,
+                **({"dataloader": dataloader} if dataloader is not None else {}),
                 "target": KUBEFLOW_PROVIDER,
                 "worker_id": worker_id,
                 "provisioner": KUBEFLOW_PROVIDER,

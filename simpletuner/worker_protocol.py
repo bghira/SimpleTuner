@@ -3,6 +3,7 @@
 import re
 from ipaddress import ip_address
 
+WORKER_JSON_INPUTS = ("lycoris_config", "user_prompt_library", "deepspeed_config")
 WORKER_LOG_TAIL_SIZE = 50_000
 WORKER_HEARTBEAT_SECONDS = 30
 WORKER_JOB_PROVIDERS = {"worker", "kubeflow"}

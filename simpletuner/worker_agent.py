@@ -42,6 +42,7 @@ from simpletuner.worker_protocol import (
     GPU_CIRCUIT_BREAKER_ENABLED_ENV,
     GPU_SLOWDOWN_POLLS_ENV,
     WORKER_HEARTBEAT_SECONDS,
+    WORKER_JSON_INPUTS,
     WORKER_LOG_TAIL_SIZE,
     redact_dataset_config,
 )
@@ -739,6 +740,9 @@ class WorkerAgent:
         if dataset_bytes is not None:
             details["dataset_sha256"] = sha256(dataset_bytes).hexdigest()
         launch_settings = [sorted(args.items()), str(output_dir), os.environ.get("CUDA_VISIBLE_DEVICES")]
+        inputs = {key: config[key] for key in WORKER_JSON_INPUTS if isinstance(config.get(key), dict)}
+        if inputs:
+            launch_settings.append(json.dumps(inputs, sort_keys=True))
         details["config_sha256"] = sha256(json.dumps(launch_settings).encode()).hexdigest()
 
         replay = event.get("replay_input")
@@ -802,11 +806,17 @@ class WorkerAgent:
         checkpoint = None
         if event.get("provider") == "worker" and not event.get("group_check"):
             checkpoint = await asyncio.to_thread(self._prepare_replay_inputs, event, job_config, job_dir)
+        for key in WORKER_JSON_INPUTS:
+            if isinstance(job_config.get(key), dict):
+                path = job_dir / f"{key}.json"
+                path.write_text(json.dumps(job_config[key]), encoding="utf-8")
+                job_config[key] = str(path)
         dataloader = event.get("dataloader")
         if event.get("provider") in ("kubeflow", "worker") and dataloader is not None:
             dataloader_path = job_dir / "dataloader.json"
             with dataloader_path.open("w", encoding="utf-8") as handle:
                 json.dump(dataloader, handle)
+            job_config.pop("--data_backend_config", None)
             job_config["data_backend_config"] = str(dataloader_path)
         elif dataloader is not None:
             dataloader_path = job_dir / "dataloader.yaml"
