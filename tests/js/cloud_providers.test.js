@@ -74,6 +74,65 @@ describe('cloudProviderMethods', () => {
         };
     });
 
+    describe('provider tab preference', () => {
+        const providers = [
+            { id: 'replicate' },
+            { id: 'vast', supports_job_submission: false },
+            { id: 'upcoming', coming_soon: true },
+        ];
+
+        beforeEach(() => {
+            context.currentUser = { id: 12 };
+            context.selectProviderTab = window.cloudProviderMethods.selectProviderTab;
+            fetch.mockResolvedValue({ ok: true, json: async () => ({ providers }) });
+        });
+
+        afterEach(() => {
+            jest.restoreAllMocks();
+            localStorage.clear();
+        });
+
+        test('restores the marketplace for its owner without changing the job provider', async () => {
+            localStorage.setItem('cloud_provider_tab.12', 'vast');
+            await window.cloudProviderMethods.loadProviders.call(context);
+            expect(context.workerMarketplace).toBe('vast');
+            expect(context.activeProvider).toBe('replicate');
+
+            context.currentUser = { id: 34 };
+            context.providers = [];
+            context.workerMarketplace = null;
+            await window.cloudProviderMethods.loadProviders.call(context);
+            expect(context.workerMarketplace).toBeNull();
+        });
+
+        test.each(['removed', 'upcoming'])('ignores an unavailable saved provider %s', async id => {
+            localStorage.setItem('cloud_provider_tab.12', id);
+            await window.cloudProviderMethods.loadProviders.call(context);
+            expect(context.activeProvider).toBe('replicate');
+            expect(context.workerMarketplace).toBeFalsy();
+        });
+
+        test('refreshing credentials keeps the current tab even if another window changed the preference', async () => {
+            await window.cloudProviderMethods.loadProviders.call(context);
+            context.selectProviderTab('vast');
+            expect(localStorage.getItem('cloud_provider_tab.12')).toBe('vast');
+            localStorage.setItem('cloud_provider_tab.12', 'replicate');
+            await window.cloudProviderMethods.loadProviders.call(context);
+            expect(context.workerMarketplace).toBe('vast');
+        });
+
+        test('tab switching still works when browser storage is blocked', async () => {
+            const blocked = () => { throw new DOMException('Blocked', 'SecurityError'); };
+            jest.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+            jest.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+            await window.cloudProviderMethods.loadProviders.call(context);
+            context.selectProviderTab('vast');
+            expect(context.workerMarketplace).toBe('vast');
+            context.selectProviderTab('replicate');
+            expect(context.workerMarketplace).toBeNull();
+        });
+    });
+
     describe('loadProviders', () => {
         test('sets providersLoading during fetch', async () => {
             fetch.mockResolvedValueOnce({

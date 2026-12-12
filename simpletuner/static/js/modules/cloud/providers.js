@@ -9,6 +9,10 @@ async function fetchReplicateValidation() {
     return response.ok ? response.json() : { valid: false, error: 'API key validation failed' };
 }
 
+function cloudProviderTabKey(user) {
+    return 'cloud_provider_tab.' + (user?.id ?? 'local');
+}
+
 window.cloudProviderMethods = {
     async testProviderConnection() {
         const { id, name } = this.selectedProviderTab;
@@ -33,14 +37,22 @@ window.cloudProviderMethods = {
         }
     },
 
-    selectProviderTab(provider) {
-        if (provider.coming_soon) return;
+    selectProviderTab(id, remember = true) {
+        const provider = this.providers.find(p => p.id === id);
+        if (!provider || provider.coming_soon) return;
         if (provider.supports_job_submission === false) {
-            this.workerMarketplace = provider.id;
-            return;
+            this.workerMarketplace = id;
+        } else {
+            this.workerMarketplace = null;
+            this.activeProvider = id;
         }
-        this.workerMarketplace = null;
-        this.activeProvider = provider.id;
+        if (remember) {
+            try {
+                localStorage.setItem(cloudProviderTabKey(this.currentUser), id);
+            } catch (error) {
+                console.warn('Could not save the Cloud provider tab', error);
+            }
+        }
     },
 
     async loadProviders() {
@@ -49,7 +61,17 @@ window.cloudProviderMethods = {
             const response = await fetch('/api/cloud/providers');
             if (response.ok) {
                 const data = await response.json();
+                const firstLoad = !this.providers.length;
                 this.providers = data.providers || [];
+                if (firstLoad) {
+                    let saved;
+                    try {
+                        saved = localStorage.getItem(cloudProviderTabKey(this.currentUser));
+                    } catch (error) {
+                        console.warn('Could not read the Cloud provider tab', error);
+                    }
+                    if (saved) this.selectProviderTab(saved, false);
+                }
             }
         } catch (error) {
             console.error('Failed to load providers:', error);

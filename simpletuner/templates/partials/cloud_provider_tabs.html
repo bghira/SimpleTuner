@@ -10,7 +10,7 @@
                             'active': (workerMarketplace || activeProvider) === provider.id,
                             'disabled coming-soon': provider.coming_soon
                         }"
-                        @click="selectProviderTab(provider)"
+                        @click="selectProviderTab(provider.id)"
                         :disabled="provider.coming_soon">
                     <i class="fas me-1 me-sm-2" :class="provider.coming_soon ? 'fa-clock' : 'fa-cloud'"></i>
                     <span class="provider-name" x-text="provider.name"></span>

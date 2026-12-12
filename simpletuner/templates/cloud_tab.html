@@ -28,7 +28,7 @@
         {% include 'partials/cloud_settings_panel.html' %}
     </div>
 
-    <div x-show="!workerMarketplace">
+    <div x-show="!workerMarketplace && (providers.length || !providersLoading)" x-cloak>
     <!-- Hero CTA for first-time users (shown when provider not configured) -->
     {% include 'partials/cloud_hero_cta.html' %}
 
