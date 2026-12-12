@@ -6,24 +6,22 @@
         icon_class='fa-hard-drive',
         title='Where should training results go?',
         description='Keep the settings in each run, send results back to this server, or set up a directory, a Hub repository or an S3-compatible bucket.',
-        show_condition="showHeroCTA && tab === 'outputs'",
-        dismiss_method='dismissHeroCTA()',
-        cta_primary={'label': 'Set up a storage target', 'icon': 'fa-plus', 'action': "switchTab('targets')"},
+        cta_primary={'label': 'Set up a storage target', 'icon': 'fa-plus', 'action': "tab = 'targets'; dismissHeroCTA()"},
         cta_secondary={'label': 'Review defaults', 'action': 'dismissHeroCTA()'}
     ) }}
-    <div class="settings-tabs" role="tablist" aria-label="Storage" @keydown="navigateSettingsTabs($event)">
-        {% for key, label, icon in [('outputs', 'Training outputs', 'fa-folder-open'), ('targets', 'Storage targets', 'fa-hard-drive'), ('cache', 'Model cache', 'fa-layer-group')] %}
-        <button type="button" role="tab" id="storage-tab-{{ key }}" aria-controls="storage-panel-{{ key }}"
-                :aria-selected="tab === '{{ key }}'" :tabindex="tab === '{{ key }}' ? 0 : -1"
-                @click="switchTab('{{ key }}')" :disabled="busy">
-            <i class="fas {{ icon }} me-2" aria-hidden="true"></i>{{ label }}
-        </button>
-        {% endfor %}
-    </div>
-    <div class="my-2 text-success" role="status" x-show="notice" x-text="notice"></div>
-    <div class="my-2 text-danger" role="alert" x-show="error" x-text="error"></div>
-    <template x-if="settings">
+    <div class="my-2 text-danger" role="alert" x-show="!showHeroCTA && error" x-text="error"></div>
+    <template x-if="!showHeroCTA && settings">
         <fieldset :disabled="busy">
+            <div class="settings-tabs" role="tablist" aria-label="Storage" @keydown="navigateSettingsTabs($event)">
+                {% for key, label, icon in [('outputs', 'Training outputs', 'fa-folder-open'), ('targets', 'Storage targets', 'fa-hard-drive'), ('cache', 'Model cache', 'fa-layer-group')] %}
+                <button type="button" role="tab" id="storage-tab-{{ key }}" aria-controls="storage-panel-{{ key }}"
+                        :aria-selected="tab === '{{ key }}'" :tabindex="tab === '{{ key }}' ? 0 : -1"
+                        @click="switchTab('{{ key }}')">
+                    <i class="fas {{ icon }} me-2" aria-hidden="true"></i>{{ label }}
+                </button>
+                {% endfor %}
+            </div>
+            <div class="my-2 text-success" role="status" x-show="notice" x-text="notice"></div>
             <section class="storage-panel" id="storage-panel-outputs" role="tabpanel" aria-labelledby="storage-tab-outputs"
                      x-show="tab === 'outputs'">
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
