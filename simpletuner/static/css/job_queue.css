@@ -392,6 +392,10 @@
 }
 
 @media (max-width: 575.98px) {
+    #jobLogsModal .copy-button-label {
+        display: none;
+    }
+
     .job-queue-item {
         flex-direction: column;
         align-items: flex-start;
