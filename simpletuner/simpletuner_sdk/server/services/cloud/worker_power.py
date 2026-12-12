@@ -1,6 +1,7 @@
 """Power cycles and replacement of standalone Vast.ai workers."""
 
 import logging
+import math
 import time
 from uuid import uuid4
 
@@ -132,6 +133,10 @@ async def delete_stopped_rental(manager, worker, resource_id, *, scheduled=False
             raise RentalConflict("Could not verify the rental. Check the account and instance status.") from exc
 
 
+def _display_rate(rate: float) -> str:
+    return f"${rate:.2f}" if math.isclose(rate, round(rate, 2)) else f"${rate:.6g}"
+
+
 async def _replacement_terms(client, worker, job):
     """Requote only this machine, with the original hardware and storage requirements."""
     labels = worker.labels
@@ -192,15 +197,15 @@ async def _replacement_terms(client, worker, job):
         "storage": offer.storage_usd_per_gb_month,
         "delete_stopped": saved.get("delete_stopped", False),
     }
-    volume = f"volume #{volume_id}" if volume_id else "no attached volume"
-    message = (
-        f"The previous rental was deleted. Recreate on host #{host}, machine #{machine} with "
-        f"{offer.num_gpus} × {offer.gpu_name} at ${offer.usd_per_hour}/hr plus transfers? "
-        f"New {VAST_WORKER_DISK_GB} GB disk at ${offer.storage_usd_per_gb_month}/GB/month, {volume}. "
-        f"Image {image}. Files on the deleted disk cannot be recovered. "
-        "Future launches can replace a deleted rental on this machine within these rates."
-    )
-    return offer, quote, message
+    details = {
+        "GPU": f"{offer.num_gpus} × {offer.gpu_name}",
+        "Running rate": f"{_display_rate(offer.usd_per_hour)}/hr plus transfers",
+        "New disk": f"{VAST_WORKER_DISK_GB} GB at {_display_rate(offer.storage_usd_per_gb_month)}/GB/month",
+        "Hardware IDs": f"Host #{host} · Machine #{machine}",
+        "Volume": f"Volume #{volume_id}" if volume_id else "No attached volume",
+        "Docker image": image,
+    }
+    return offer, quote, details
 
 
 async def _bind_replacement(manager, worker, instance_id):
@@ -238,14 +243,26 @@ async def start_for_job(manager, worker, job, instance_id):
         try:
             instance = await client.worker_instance(int(instance_id), worker.worker_id)
         except VastInstanceMissing:
-            offer, terms, message = await _replacement_terms(client, worker, job)
-            if message:
+            offer, terms, details = await _replacement_terms(client, worker, job)
+            if details:
+                message = "\n".join(
+                    [
+                        "The previous rental was deleted. Its files cannot be recovered.",
+                        *(f"{label}: {value}" for label, value in details.items()),
+                        "Future launches can replace a deleted rental on this machine within these rates.",
+                    ]
+                )
                 await manager.job_store.update_job(
                     job.job_id,
                     {
                         "status": "failed",
                         "error_message": message,
-                        "metadata": {"vast_quote": terms, "vast_quote_id": uuid4().hex, "approved_vast_rental": None},
+                        "metadata": {
+                            "vast_quote": terms,
+                            "vast_quote_id": uuid4().hex,
+                            "vast_quote_details": details,
+                            "approved_vast_rental": None,
+                        },
                     },
                     expected_status="pending",
                 )

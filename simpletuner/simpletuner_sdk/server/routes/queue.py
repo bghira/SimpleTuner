@@ -625,6 +625,7 @@ class LocalJobSubmitResponse(BaseModel):
     allocated_worker_id: Optional[str] = None
     vast_repair_required: bool = False
     vast_quote_id: str | None = None
+    vast_quote_details: dict[str, str] | None = Field(default=None, exclude=True)
     queue_position: Optional[int] = None
     requires_approval: bool = False
     error: Optional[str] = None
@@ -714,6 +715,7 @@ async def submit_worker_job(
         status="queued" if job.status == "pending" else job.status,
         allocated_worker_id=job.metadata.get("worker_id"),
         vast_quote_id=job.metadata.get("vast_quote_id"),
+        vast_quote_details=job.metadata.get("vast_quote_details"),
         vast_repair_required=job.metadata.get("vast_repair_required", False),
     )
 

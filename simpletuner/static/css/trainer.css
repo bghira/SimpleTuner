@@ -650,6 +650,46 @@ body {
     border: 1px solid rgba(245, 158, 11, 0.2);
 }
 
+[data-vast-replacement]:not([hidden]) {
+    container: vast-quote / inline-size;
+    display: grid;
+    gap: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+[data-vast-replacement] :is(h6, p, dl, dd) {
+    margin: 0;
+}
+
+[data-vast-replacement] h6 {
+    color: inherit;
+    font-weight: 600;
+}
+
+[data-vast-replacement] dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+    gap: 0.75rem 1rem;
+    border-block: 1px solid var(--border-soft);
+    padding-block: 0.75rem;
+    color: var(--text-primary);
+}
+
+@container vast-quote (min-width: 50rem) {
+    [data-vast-replacement] dl {
+        grid-template-columns: 1.2fr 1fr 1.5fr;
+    }
+}
+
+[data-vast-replacement] dt {
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+[data-vast-replacement] dd {
+    font-variant-numeric: tabular-nums;
+}
+
 /* Connection status */
 #connectionStatus {
     font-size: var(--typography-font-size-sm);

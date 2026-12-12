@@ -960,14 +960,19 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.assertNotIn("is starting", cloud.text)
             self.assertNotIn("Repair worker", cloud.text)
             asyncio.run(
-                repo.update(failed_id, {"metadata": {"vast_quote_id": "updated"}, "error_message": "New disk at $0.3/hr"})
+                repo.update(
+                    failed_id,
+                    {"metadata": {"vast_quote_id": "updated", "vast_quote_details": {"Running rate": "$0.3/hr"}}},
+                )
             )
             driver.execute_script(
                 "arguments[0].innerHTML = arguments[1]", cloud, _vast_launch_notice(failed_id, "Other GPU", "worker-other")
             )
             driver.execute_script("Alpine.store('trainer').refreshManualTargets()")
             wait.until(lambda _: "Recreate and run" in cloud.text)
-            self.assertIn("New disk at $0.3/hr", cloud.text)
+            self.assertIn("Review replacement for Other GPU", cloud.text)
+            self.assertEqual(cloud.find_element(By.TAG_NAME, "dd").text, "$0.3/hr")
+            self.assertNotIn("is starting", cloud.text)
             self.assertEqual(cloud.find_element(By.CSS_SELECTOR, "[data-quote]").get_attribute("data-quote"), "updated")
             self.assertIn("is starting on Vast.ai", status.text)
             self.assertNotIn("Repair worker", status.text)
@@ -10891,11 +10896,40 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 document.getElementById('cloud-vast-training-status').innerHTML = quote;
                 """,
                 _vast_launch_failure(
-                    "vast-7-test", "Vast #31", "1 × RTX 3090 at $0.3/hr. New disk.", False, "wjob-replace", "quote1"
+                    "vast-7-test",
+                    "Vast #31",
+                    "Plain text for the job queue",
+                    False,
+                    "wjob-replace",
+                    "quote1",
+                    {
+                        "GPU": "1 × RTX 3090",
+                        "Running rate": "$0.243333/hr plus transfers",
+                        "New disk": "60 GB at $0.20/GB/month",
+                        "Hardware IDs": "Host #221174 · Machine #51355",
+                        "Volume": "No attached volume",
+                        "Docker image": "ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1",
+                    },
                 ),
                 _vast_launch_notice("wjob-replace", "Vast #31", "vast-7-test"),
             )
-            wait.until(EC.text_to_be_present_in_element(status, "$0.3/hr"))
+            wait.until(EC.text_to_be_present_in_element(status, "$0.243333/hr"))
+            review = driver.find_element(By.CSS_SELECTOR, "#cloud-vast-training-status [data-vast-replacement]")
+            self.assertNotIn("Plain text", review.text)
+            self.assertIn("cannot be recovered", review.text)
+            self.assertIn("future replacements", review.text)
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            for width, columns in ((390, 1), (1040, 2), (1440, 3)):
+                driver.set_window_size(width, 1100)
+                wait.until(
+                    lambda _: driver.execute_script(
+                        "return new Set(Array.from(arguments[0].querySelectorAll('dd'), el => el.offsetLeft)).size",
+                        review,
+                    )
+                    == columns
+                )
+                self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", review))
             self.assertEqual(driver.execute_script("return window.approvals"), [])
             button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-vast-training-status [data-quote]")))
             self.assertEqual(button.text, "Recreate and run")

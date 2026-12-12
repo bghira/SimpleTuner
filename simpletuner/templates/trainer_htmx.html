@@ -3750,13 +3750,14 @@ function trainerComponent() {
                 if (request !== this._manualTargetsRequest || !notice.isConnected) return;
                 if (job.status === 'failed') {
                     delete notice.dataset.vastLaunch;
-                    const quote = job.metadata?.vast_quote_id;
+                    const quote = job.metadata?.vast_quote_details && job.metadata.vast_quote_id;
                     notice.classList.replace('alert-info', quote ? 'alert-warning' : 'alert-danger');
                     if (quote) {
                         const action = notice.querySelector('[data-vast-replacement]');
                         action.querySelector('button').dataset.quote = quote;
+                        action.dispatchEvent(new CustomEvent('vast-quote', {detail: job.metadata.vast_quote_details}));
                         action.hidden = false;
-                        notice.querySelector('span').textContent = job.error_message;
+                        notice.querySelector('span').hidden = true;
                     } else {
                         notice.querySelector('span').textContent = 'Training failed. ' + (job.error_message || 'Check the job logs.');
                         if (job.metadata?.vast_repair_required) notice.querySelector('[data-vast-repair]').hidden = false;
