@@ -157,7 +157,10 @@
             </section>
         </fieldset>
         <section x-show="page === 'history'">
-            <p class="small text-muted">This history covers launches from all your pools. Closing this dialog leaves workers running.</p>
+            <p class="small text-muted">This history covers launches from all your pools. Closing this dialog leaves workers running.
+                <button type="button" class="pool-inline-link" x-show="workerMarketplace === 'vast'"
+                        @click="$refs.poolDialog.close(); $dispatch('open-vast-panel', 'instances')">View current Vast.ai instances</button>
+            </p>
             <p x-show="!error && !deployments.length">No workers have been started from a pool yet.</p>
             <template x-for="job in deployments" :key="job.request_id">
                 <div class="border-top py-2">

@@ -112,7 +112,7 @@
                                                 :disabled="hostBusy || !poolName.trim()">Add to pool</button>
                                     </form>
                                     <button type="button" class="btn btn-sm btn-outline-danger"
-                                            @click="banId = offer.host_id; banNote = ''; openVastPanel('hosts'); $nextTick(() => $refs.banNote.focus())">
+                                            @click="prepareBan(offer.host_id)">
                                         <i class="fas fa-ban" aria-hidden="true"></i>Ban host…
                                     </button>
                                 </div>

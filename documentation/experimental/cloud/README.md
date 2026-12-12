@@ -36,7 +36,9 @@ Enter the expected download and upload volumes in TiB per hour from the instance
 
 Vast returns up to 20 offers with the lowest base prices. The table initially sorts them by estimated hourly cost. Select a column heading to sort by that column, then select it again to reverse the order. Use the country filter and search box together to narrow the results across all pages.
 
-Select a row to see the host and machine IDs, rental window, disk and network rates. **Add to pool** saves the host for future searches. Choose a **Host pool** before searching to limit results to its members. In **Host pools**, remove a member or ban a host ID with a reason. A ban removes that host from all your pools and excludes every machine it owns from your GPU searches until you unban it.
+Expand an offer to see host and machine IDs, the rental window and disk and network rates. **Add to pool** saves the host. Choose a **Worker pool** before searching to limit results to its Vast.ai hosts. Manage membership in **Worker Pools → Members**.
+
+**Instances** lists current rentals on the connected Vast.ai account, including stopped instances. **Launch history** only tracks workers started from pools. Choose **Ban host** on an offer or instance, or select a known host under **Host bans**. Enter a reason to exclude that host from all your pools and future searches until you unban it. Existing rentals stay active.
 
 Browse without a key. **Configuration → Test access** checks the active key. Select **Register GPU worker** on an offer. **Register only** creates a token for [manual setup](../../DOCKER.md). With Remote Access connected and a Vast key configured, you can start a paid instance or check **Deploy storage only** to request a stopped instance with the trainer image. The first start may still download the trainer image. Storage and transfers are billable. Start a stopped instance in Vast.ai when GPUs are available. Keep the dialog open to check the worker’s connection. Use **Submit Job** when it says the worker is ready for jobs. Destroy the instance in Vast.ai to end its charges. Removing the worker or banning the host leaves existing rentals running.
 

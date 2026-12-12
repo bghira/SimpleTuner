@@ -5,8 +5,9 @@
          @open-vast-panel.window="workerMarketplace = 'vast'; openVastPanel($event.detail)"
          x-cloak aria-label="Vast.ai marketplace">
     <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Vast.ai resources">
-        {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('volumes', 'Volumes', 'database'), ('hosts', 'Host pools', 'server')] %}
+        {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('instances', 'Instances', 'server'), ('volumes', 'Volumes', 'database'), ('hosts', 'Host bans', 'ban')] %}
             <button type="button" class="btn btn-sm"
+                    {% if panel == 'instances' %}x-show="settings?.can_register"{% endif %}
                     :class="vastPanel === '{{ panel }}' ? 'btn-primary' : 'btn-outline-secondary'"
                     :aria-expanded="vastPanel === '{{ panel }}'" aria-controls="cloud-vast-{{ panel }}"
                     @click="openVastPanel('{{ panel }}')">
@@ -68,7 +69,7 @@
                            x-model.number="minHours" :disabled="loading">
                 </div>
                 <div class="col-6 col-lg-3">
-                    <label class="form-label" for="vast-host-pool">Host pool</label>
+                    <label class="form-label" for="vast-host-pool">Worker pool</label>
                     <select class="form-select" id="vast-host-pool" x-model="hostPool" :disabled="loading">
                         <option value="">All allowed hosts</option>
                         <template x-for="pool in Object.keys(preferences.pools)" :key="pool">
@@ -122,6 +123,7 @@
         </div>
     </section>
 
+    {% include 'partials/cloud_vast_instances.html' %}
     {% include 'partials/cloud_vast_hosts.html' %}
     {% include 'partials/cloud_vast_volumes.html' %}
 

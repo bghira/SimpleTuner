@@ -10212,6 +10212,52 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("vast_offer_table", scenario)
 
+    def test_instance_inventory_and_host_actions(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def click(selector):
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector))).click()
+
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                let calls = 0;
+                window.fetch = async (url, options) => {
+                    if (url !== '/api/cloud/providers/vast/instances') return original(url, options);
+                    return Response.json(++calls > 1 ? [] : [
+                        {id:99,host_id:52,gpu_name:'H100',num_gpus:2,actual_status:'running'},
+                        {id:101,host_id:55,gpu_name:'L40S',num_gpus:1,cur_state:'stopped'}]);
+                };
+                """
+            )
+            click("[data-provider-tab='vast']")
+            click("[aria-controls='cloud-vast-instances']")
+            panel = (By.ID, "cloud-vast-instances")
+            rows = (By.CSS_SELECTOR, "#cloud-vast-instances tbody")
+            wait.until(EC.text_to_be_present_in_element(rows, "stopped"))
+            self.assertIn("running", driver.find_element(*rows).text)
+            click("#cloud-vast-instances tbody .btn-outline-secondary")
+            host = wait.until(EC.visibility_of_element_located((By.ID, "pool-host")))
+            self.assertEqual(host.get_property("value"), "52")
+            click("[aria-label='Close worker pools']")
+            click("#cloud-vast-instances tbody .btn-outline-danger")
+            selected = wait.until(EC.visibility_of_element_located((By.ID, "vast-ban-host")))
+            self.assertIn("Instance #99", Select(selected).first_selected_option.text)
+            self.assertFalse(driver.find_element(By.ID, "vast-ban-id").is_displayed())
+            driver.find_element(By.ID, "vast-ban-note").send_keys("Connection failed", Keys.ENTER)
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-vast-hosts"), "Connection failed"))
+            click("#cloud-open-pools")
+            click("#pool-history")
+            click("#cloud-worker-pools > section .pool-inline-link")
+            wait.until(EC.text_to_be_present_in_element(panel, "no instances"))
+            click("[data-provider-tab='replicate']")
+            wait.until(EC.invisibility_of_element_located(panel))
+
+        self.for_each_browser("vast_instances", scenario)
+
     def test_host_pool_bans_and_storage_confirmation(self):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
