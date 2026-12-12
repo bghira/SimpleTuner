@@ -20,7 +20,35 @@ window.storagePage = () => ({
         return this.request('/api/storage', {}, data => {
             this.settings = data.settings;
             this.workers = data.workers;
+            this.localCache = data.local_cache;
+            if (!this.localCache) this.cacheWorker = this.cacheWorkers[0]?.id || '';
         });
+    },
+    localCache: false, cacheWorker: '', inventory: null,
+    get cacheWorkers() {
+        return this.workers.filter(w => !w.removed);
+    },
+    size(bytes) {
+        return new Intl.NumberFormat(undefined, {maximumFractionDigits: 2}).format(bytes / 2 ** 30) + ' GiB';
+    },
+    async cache(action = 'list', row, confirmation) {
+        const query = this.cacheWorker ? '?worker_id=' + encodeURIComponent(this.cacheWorker) : '';
+        const request = {method:'POST', headers:{'Content-Type': 'application/json'},
+            body:JSON.stringify({action, model:row?.model, revision:row?.revision, confirmation})};
+        let reply;
+        await this.request('/api/storage/model-cache' + query, request, data => { reply = data; });
+        if (!reply) return;
+        if (action === 'list') this.inventory = reply;
+        if (action === 'preview') {
+            const host = this.cacheWorkers.find(w => w.id === this.cacheWorker)?.name || 'this server';
+            const message = 'Remove ' + row.model + ' at ' + row.revision + ' from ' + host + '?\n' +
+                'Estimated space freed · ' + this.size(reply.bytes) + '. The next run may need to download it again.';
+            if (confirm(message)) await this.cache('delete', row, reply.confirmation);
+        }
+        if (action === 'delete') {
+            this.inventory = null;
+            await this.cache();
+        }
     },
     get rows() {
         const settings = this.settings;

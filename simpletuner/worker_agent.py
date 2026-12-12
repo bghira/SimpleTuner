@@ -302,6 +302,7 @@ class WorkerAgent:
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",
                         "checkpoint_gallery": "true",
+                        "model_cache": "true",
                         "dataset_preflight": "true",
                     },
                 ) as response:
@@ -375,6 +376,8 @@ class WorkerAgent:
         elif event_type == "dataset_preflight":
             if self._dataset_preflight_task is None or self._dataset_preflight_task.done():
                 self._dataset_preflight_task = self._start_response(self._run_dataset_preflight(event))
+        elif event_type == "model_cache":
+            await self._handle_model_cache(event)
         elif event_type == "job_checkpoints":
             self._start_response(self._send_job_checkpoints(event))
         elif event_type == "job_checkpoint_gallery":
@@ -475,6 +478,20 @@ class WorkerAgent:
                     pass
                 await process.communicate()
         await self._send_probe_result("dataset-preflight", event["request_id"], result=result.model_dump(mode="json"))
+
+    async def _handle_model_cache(self, event):
+        from simpletuner.model_cache import CacheAction, model_cache
+
+        result = None
+        try:
+            action = CacheAction.model_validate(event["command"])
+            if action.action == "list" or (
+                not self.current_job and not (self._dataset_preflight_task and not self._dataset_preflight_task.done())
+            ):
+                result = await asyncio.to_thread(model_cache, action)
+        except (OSError, ValueError) as exc:
+            logger.warning("Model cache request failed: %s", type(exc).__name__)
+        await self._send_probe_result("model-cache", event["request_id"], result=result)
 
     async def _send_probe_result(self, kind, request_id, **payload):
         try:

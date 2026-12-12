@@ -14446,3 +14446,42 @@ class StorageTestCase(WebUITestCase):
             )
 
         self.for_each_browser("storage_directory", scenario)
+
+    def test_review_cache_removal(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#storage")
+            wait = WebDriverWait(driver, 15)
+            scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch;
+                window.cacheCommands = [];
+                window.fetch = (url, options) => {
+                    if (typeof url !== 'string' || !url.startsWith('/api/storage/model-cache')) return original(url, options);
+                    const data = JSON.parse(options.body);
+                    window.cacheCommands.push(data);
+                    const revisions = window.cacheCommands.some(c => c.action === 'delete') ? [] :
+                        [{model:'team/model',revision:'a'.repeat(40),size:2**30, refs:['main']}];
+                    return Promise.resolve(Response.json({revisions,confirmation:'approved',bytes:2**30}));
+                };
+            """
+            )
+
+            def click(button):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+
+            click(scan)
+            review = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Review removal']")))
+            click(review)
+            alert = wait.until(EC.alert_is_present())
+            self.assertIn("team/model", alert.text)
+            alert.dismiss()
+            self.assertEqual(driver.execute_script("return window.cacheCommands.map(c=>c.action)"), ["list", "preview"])
+            click(review)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "storage-tab-content"), "No cached model revisions"))
+            self.assertEqual(driver.execute_script("return window.cacheCommands[3].confirmation"), "approved")
+
+        self.for_each_browser("storage_cache_removal", scenario)

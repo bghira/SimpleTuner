@@ -79,6 +79,34 @@
                     </div>
                 </template>
             </div>
+            <section class="card p-3" x-show="localCache || cacheWorkers.length">
+                <h5>Hugging Face model cache</h5>
+                <p class="text-muted small">Review a machine’s cached revisions. Removal also affects other users of that cache. Stop jobs that share it before removing a revision.</p>
+                <div class="d-flex gap-2 flex-wrap">
+                    <select class="form-select w-auto" aria-label="Cache location" x-model="cacheWorker" @change="inventory = null">
+                        <template x-if="localCache"><option value="">This server</option></template>
+                        <template x-for="w in cacheWorkers" :key="w.id">
+                            <option :value="w.id" x-text="w.name" :selected="cacheWorker === w.id"></option>
+                        </template>
+                    </select>
+                    <button type="button" class="btn btn-outline-secondary" id="cache-scan" @click="cache()">Scan cache</button>
+                </div>
+                <template x-if="inventory">
+                    <div class="mt-2">
+                        <span x-show="inventory.warnings" class="text-warning">Some cache entries could not be read.</span>
+                        <p x-show="!inventory.revisions.length">No cached model revisions.</p>
+                        <template x-for="row in inventory.revisions" :key="row.model + '/' + row.revision">
+                            <div class="d-flex align-items-center gap-2 flex-wrap py-2 border-bottom">
+                                <span class="text-break" x-text="row.model"></span>
+                                <code :title="row.revision" x-text="row.revision.slice(0, 12)"></code>
+                                <span class="text-muted small" x-text="row.refs.join(', ')"></span>
+                                <span class="ms-auto" x-text="size(row.size)"></span>
+                                <button type="button" class="btn btn-sm btn-outline-danger" @click="cache('preview', row)">Review removal</button>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+            </section>
         </fieldset>
     </template>
     <div class="mt-2 text-success" role="status" x-text="notice"></div>

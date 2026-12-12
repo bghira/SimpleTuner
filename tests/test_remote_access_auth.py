@@ -48,6 +48,20 @@ class RemoteGateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         authenticate.assert_awaited_once_with("test-worker")
 
+    def test_worker_cache_reply_uses_worker_auth_on_published_listener(self):
+        from uuid import uuid4
+
+        route = "/api/workers/model-cache-result"
+        reply = {"request_id": str(uuid4()), "result": {"revisions": []}}
+        self.assertEqual(self.client.post(route, json=reply).status_code, 422)
+        with patch(
+            "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token",
+            new=AsyncMock(return_value=SimpleNamespace(worker_id="gpu")),
+        ) as authenticate:
+            response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=reply)
+        self.assertEqual(response.status_code, 404)
+        authenticate.assert_awaited_once_with("test-worker")
+
     def test_worker_checkpoint_reply_uses_worker_auth_on_published_listener(self):
         from uuid import uuid4
 
