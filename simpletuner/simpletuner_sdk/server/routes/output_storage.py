@@ -77,7 +77,7 @@ async def manage_cache(action: CacheAction, worker_id: str | None = None, user: 
         try:
             return await asyncio.to_thread(model_cache, action)
         except (ValueError, OSError) as exc:
-            raise HTTPException(409, "Unable to update the cache. Refresh the list and review the revision.") from exc
+            raise HTTPException(409, "Unable to update the cache. Refresh the list and review your selection.") from exc
     from .workers import push_to_worker, worker_streams
 
     worker = await get_worker_repository().get_worker(worker_id)
@@ -93,7 +93,8 @@ async def manage_cache(action: CacheAction, worker_id: str | None = None, user: 
     _pending[request_id] = (worker_id, reply)
     try:
         if not await push_to_worker(
-            worker_id, {"type": "model_cache", "request_id": str(request_id), "command": action.model_dump()}
+            worker_id,
+            {"type": "model_cache", "request_id": str(request_id), "command": action.model_dump(exclude_none=True)},
         ):
             raise HTTPException(409, "Worker disconnected.")
         result = await asyncio.wait_for(reply, timeout=60)

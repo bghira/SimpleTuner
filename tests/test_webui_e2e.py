@@ -15079,6 +15079,9 @@ class StorageTestCase(WebUITestCase):
 
             click(scan)
             review = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Review removal']")))
+            self.assertFalse(driver.find_element(By.ID, "cache-select-all").is_displayed())
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, ".cache-entry input").is_displayed())
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, ".model-cache nav").is_displayed())
             click(review)
             alert = wait.until(EC.alert_is_present())
             self.assertIn("team/model", alert.text)
@@ -15090,3 +15093,102 @@ class StorageTestCase(WebUITestCase):
             self.assertEqual(driver.execute_script("return window.cacheCommands[3].confirmation"), "approved")
 
         self.for_each_browser("storage_cache_removal", scenario)
+
+    def test_filter_and_remove_visible_cache_revisions(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#storage")
+            wait = WebDriverWait(driver, 15)
+            scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch;
+                window.cacheCommands = [];
+                let revisions = Array.from({length: 13}, (_, i) => ({
+                    model: 'team/model-' + i, revision: String(i).padStart(40, 'a'),
+                    size: 2**30, refs: [i < 12 ? 'release' : 'main']
+                }));
+                window.fetch = (url, options) => {
+                    if (typeof url !== 'string' || !url.startsWith('/api/storage/model-cache')) return original(url, options);
+                    const data = JSON.parse(options.body);
+                    window.cacheCommands.push(data);
+                    if (data.action === 'delete') {
+                        revisions = revisions.filter(r => !data.targets.some(t => t.revision === r.revision));
+                    }
+                    return Promise.resolve(Response.json({revisions, supports_bulk:true, confirmation:'batch', bytes:2**30}));
+                };
+                """
+            )
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", element)
+                element.click()
+
+            def entries():
+                return driver.find_elements(By.CSS_SELECTOR, ".cache-entry input")
+
+            click(scan)
+            search = wait.until(EC.visibility_of_element_located((By.ID, "cache-filter")))
+            panel = driver.find_element(By.CSS_SELECTOR, ".model-cache")
+            select_all = panel.find_element(By.ID, "cache-select-all")
+            remove = panel.find_element(By.ID, "cache-remove-selected")
+            next_page = panel.find_element(By.XPATH, ".//button[normalize-space()='Next']")
+            wait.until(lambda _: len(entries()) == 10)
+            self.assert_theme_styles(
+                driver,
+                panel,
+                {
+                    ".cache-entry": {"color": "var(--text-primary)", "borderBottomColor": "var(--border-soft)"},
+                    ".cache-meta, .cache-meta code": {"color": "var(--text-secondary)"},
+                    ".cache-toolbar": {"backgroundColor": "var(--field-bg)"},
+                },
+            )
+            click(entries()[0])
+            click(entries()[2])
+            self.assertTrue(select_all.get_property("indeterminate"))
+            click(remove)
+            alert = wait.until(EC.alert_is_present())
+            self.assertIn("2 cached revisions", alert.text)
+            self.assertIn("team/model-2", alert.text)
+            self.assertIn("1 GiB", alert.text)
+            alert.dismiss()
+            self.assertEqual(driver.execute_script("return window.cacheCommands.map(c=>c.action)"), ["list", "preview"])
+            click(next_page)
+            wait.until(lambda _: len(entries()) == 3)
+            self.assertFalse(remove.is_enabled())
+            self.assertFalse(next_page.is_enabled())
+            search.send_keys("missing")
+            wait.until(lambda _: "No cached revisions match" in panel.text)
+            search.clear()
+            search.send_keys("TEAM/MODEL-12")
+            wait.until(lambda _: len(entries()) == 1)
+            search.clear()
+            search.send_keys("aaaa11")
+            wait.until(lambda _: "team/model-11" in panel.text)
+            click(select_all)
+            search.clear()
+            search.send_keys("RELEASE")
+            wait.until(lambda _: len(entries()) == 10)
+            self.assertFalse(remove.is_enabled())
+            click(next_page)
+            wait.until(lambda _: len(entries()) == 2)
+            click(select_all)
+            self.assertTrue(all(entry.is_selected() for entry in entries()))
+            click(remove)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: "10 of 11 revisions" in panel.text)
+            self.assertEqual(len(entries()), 10)
+            self.assertFalse(panel.find_element(By.ID, "cache-remove-selected").is_enabled())
+            self.assertFalse(any(entry.is_selected() for entry in entries()))
+            commands = driver.execute_script("return window.cacheCommands")
+            self.assertEqual([c["action"] for c in commands], ["list", "preview", "preview", "delete", "list"])
+            self.assertEqual(commands[3]["targets"], commands[2]["targets"])
+            self.assertEqual([t["model"] for t in commands[3]["targets"]], ["team/model-10", "team/model-11"])
+            self.assertEqual(commands[3]["confirmation"], "batch")
+            click(panel.find_element(By.ID, "cache-select-all"))
+            self.assertTrue(all(entry.is_selected() for entry in entries()))
+            click(scan)
+            wait.until(lambda _: not panel.find_element(By.ID, "cache-remove-selected").is_enabled())
+            self.assertFalse(any(entry.is_selected() for entry in entries()))
+
+        self.for_each_browser("storage_cache_bulk", scenario)

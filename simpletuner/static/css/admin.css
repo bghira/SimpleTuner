@@ -153,6 +153,59 @@
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+.model-cache {
+    container-type: inline-size;
+}
+
+.model-cache :is(.cache-entry, .cache-toolbar, nav) {
+    color: var(--text-primary);
+}
+
+#cache-filter {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
+.model-cache .cache-meta,
+.model-cache .cache-meta code {
+    color: var(--text-secondary);
+}
+
+.cache-toolbar {
+    background: var(--field-bg);
+    padding: .65rem .75rem;
+    border-radius: .375rem;
+}
+
+.cache-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto auto;
+    align-items: center;
+    gap: .5rem 1rem;
+    padding: .75rem;
+    border-bottom: 1px solid var(--border-soft);
+    font-variant-numeric: tabular-nums;
+}
+
+.model-cache .form-check-input {
+    flex-shrink: 0;
+}
+
+@container (max-width: 40rem) {
+    .cache-entry {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .cache-entry label {
+        grid-column: 1 / -1;
+    }
+
+    .cache-entry button {
+        grid-column: 1 / -1;
+        justify-self: end;
+    }
+}
+
 /* Table */
 .admin-table-container {
     overflow-x: auto;

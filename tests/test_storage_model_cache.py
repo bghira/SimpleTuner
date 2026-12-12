@@ -44,6 +44,59 @@ class ModelCacheTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             model_cache(command)
 
+    def test_bulk_preview_counts_shared_blob_once_and_keeps_unselected_models(self):
+        other = self.root / "models--team--other" / "snapshots" / ("c" * 40)
+        other.mkdir(parents=True)
+        (other / "weights").write_bytes(b"keep")
+        rows = model_cache(CacheAction())
+        self.assertTrue(rows["supports_bulk"])
+        targets = [self.target, {"model": "team/model", "revision": "b" * 40}]
+        plan = model_cache(CacheAction(action="preview", targets=targets))
+        self.assertEqual(plan["bytes"], len(b"shared"))
+        with self.assertRaises(ValueError):
+            model_cache(CacheAction(action="delete", confirmation=plan["confirmation"], **self.target))
+        self.assertTrue(self.blob.exists())
+        result = model_cache(CacheAction(action="delete", confirmation=plan["confirmation"], targets=targets[::-1]))
+        self.assertTrue(result["deleted"])
+        self.assertFalse(self.repo.exists())
+        self.assertEqual((other / "weights").read_bytes(), b"keep")
+
+    def test_bulk_removes_multiple_models_and_retains_unselected_revision(self):
+        other = self.root / "models--team--other" / "snapshots" / ("c" * 40)
+        other.mkdir(parents=True)
+        (other / "weights").write_bytes(b"remove")
+        targets = [self.target, {"model": "team/other", "revision": "c" * 40}]
+        plan = model_cache(CacheAction(action="preview", targets=targets))
+        self.assertEqual(plan["bytes"], len(b"remove"))
+        model_cache(CacheAction(action="delete", confirmation=plan["confirmation"], targets=targets))
+        self.assertFalse(other.exists())
+        self.assertTrue(self.blob.is_file())
+        self.assertEqual([r["revision"] for r in model_cache(CacheAction())["revisions"]], ["b" * 40])
+
+    def test_bulk_rejects_changed_missing_duplicate_or_mismatched_targets(self):
+        second = {"model": "team/model", "revision": "b" * 40}
+        for invalid in (self.target, dict(second, model="team/other"), dict(second, revision="c" * 40)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                model_cache(CacheAction(action="preview", targets=[self.target, invalid]))
+        with self.assertRaises(ValueError):
+            model_cache(CacheAction(action="preview", targets=[]))
+        with self.assertRaises(ValueError):
+            model_cache(CacheAction(action="preview", targets=[second], **self.target))
+        targets = [self.target, second]
+        plan = model_cache(CacheAction(action="preview", targets=targets))
+        (self.repo / "snapshots" / second["revision"] / "extra").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            model_cache(CacheAction(action="delete", targets=targets, confirmation=plan["confirmation"]))
+        self.assertEqual(len(model_cache(CacheAction())["revisions"]), 2)
+
+    def test_bulk_refuses_ambiguous_hash_in_dataset(self):
+        other = self.root / "datasets--team--data" / "snapshots" / ("a" * 40)
+        other.mkdir(parents=True)
+        (other / "file").write_bytes(b"dataset")
+        with self.assertRaises(ValueError):
+            model_cache(CacheAction(action="preview", targets=[self.target, {"model": "team/model", "revision": "b" * 40}]))
+        self.assertTrue(self.blob.exists())
+
     def test_refuse_changed_revision_or_dataset(self):
         plan = model_cache(CacheAction(action="preview", **self.target))
         (self.repo / "snapshots" / ("a" * 40) / "more").write_bytes(b"other")
@@ -78,6 +131,8 @@ class ModelCacheTest(unittest.IsolatedAsyncioTestCase):
         agent._send_probe_result = reply
 
         async def push(worker_id, event):
+            if event["command"]["action"] == "list":
+                self.assertNotIn("targets", event["command"])
             await WorkerAgent._handle_sse_line(agent, "data: " + json.dumps(event))
             return True
 
@@ -88,14 +143,16 @@ class ModelCacheTest(unittest.IsolatedAsyncioTestCase):
         ):
             rows = await storage.manage_cache(CacheAction(), "gpu", self.user)
             self.assertEqual(len(rows["revisions"]), 2)
-            preview = CacheAction(action="preview", **self.target)
+            targets = [self.target, {"model": "team/model", "revision": "b" * 40}]
+            preview = CacheAction(action="preview", targets=targets)
             plan = await storage.manage_cache(preview, "gpu", self.user)
-            command = CacheAction(action="delete", confirmation=plan["confirmation"], **self.target)
+            command = CacheAction(action="delete", confirmation=plan["confirmation"], targets=targets)
             agent.current_job = {"job_id": "active"}
             with self.assertRaises(HTTPException):
                 await storage.manage_cache(command, "gpu", self.user)
             agent.current_job = None
             self.assertTrue((await storage.manage_cache(command, "gpu", self.user))["deleted"])
+            self.assertFalse(self.repo.exists())
             worker.user_id = 2
             with self.assertRaises(HTTPException):
                 await storage.manage_cache(CacheAction(), "gpu", self.user)

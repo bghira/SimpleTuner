@@ -79,11 +79,11 @@
                     </div>
                 </template>
             </div>
-            <section class="card p-3" x-show="localCache || cacheWorkers.length">
+            <section class="card p-3 model-cache" x-show="localCache || cacheWorkers.length">
                 <h5>Hugging Face model cache</h5>
                 <p class="text-muted small">Review a machine’s cached revisions. Removal also affects other users of that cache. Stop jobs that share it before removing a revision.</p>
                 <div class="d-flex gap-2 flex-wrap">
-                    <select class="form-select w-auto" aria-label="Cache location" x-model="cacheWorker" @change="inventory = null">
+                    <select class="form-select w-auto" aria-label="Cache location" x-model="cacheWorker" @change="inventory = null; filterCache('')">
                         <template x-if="localCache"><option value="">This server</option></template>
                         <template x-for="w in cacheWorkers" :key="w.id">
                             <option :value="w.id" x-text="w.name" :selected="cacheWorker === w.id"></option>
@@ -92,18 +92,57 @@
                     <button type="button" class="btn btn-outline-secondary" id="cache-scan" @click="cache()">Scan cache</button>
                 </div>
                 <template x-if="inventory">
-                    <div class="mt-2">
-                        <span x-show="inventory.warnings" class="text-warning">Some cache entries could not be read.</span>
+                    <div class="mt-3">
+                        <p x-show="inventory.warnings" class="text-warning">Some cache entries could not be read.</p>
                         <p x-show="!inventory.revisions.length">No cached model revisions.</p>
-                        <template x-for="row in inventory.revisions" :key="row.model + '/' + row.revision">
-                            <div class="d-flex align-items-center gap-2 flex-wrap py-2 border-bottom">
-                                <span class="text-break" x-text="row.model"></span>
-                                <code :title="row.revision" x-text="row.revision.slice(0, 12)"></code>
-                                <span class="text-muted small" x-text="row.refs.join(', ')"></span>
-                                <span class="ms-auto" x-text="size(row.size)"></span>
-                                <button type="button" class="btn btn-sm btn-outline-danger" @click="cache('preview', row)">Review removal</button>
+                        <div x-show="inventory.revisions.length">
+                            <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
+                                <input id="cache-filter" type="search" class="form-control" aria-label="Filter cached revisions"
+                                       placeholder="Filter by model, revision or ref" :value="cacheFilter"
+                                       @input="filterCache($event.target.value)">
+                                <span class="cache-meta small" role="status"
+                                      x-text="cacheMatches.length + ' of ' + inventory.revisions.length + ' revisions'"></span>
                             </div>
-                        </template>
+                            <p x-show="!cacheMatches.length">No cached revisions match this filter.</p>
+                            <p class="cache-meta small" x-show="!inventory.supports_bulk">Update this worker to remove multiple revisions at once.</p>
+                            <div class="cache-toolbar d-flex align-items-center flex-wrap gap-2"
+                                 x-show.important="inventory.supports_bulk && cacheMatches.length">
+                                <label class="d-inline-flex align-items-center gap-2 mb-0">
+                                    <input id="cache-select-all" type="checkbox" class="form-check-input m-0"
+                                           :checked="cacheSelection.length > 0 && cacheSelection.length === visibleCache.length"
+                                           x-effect="$el.indeterminate = cacheSelection.length > 0 && cacheSelection.length < visibleCache.length"
+                                           @change="selectVisibleCache($event.target.checked)">
+                                    Select all on this page
+                                </label>
+                                <button type="button" class="btn btn-sm btn-outline-danger ms-auto" id="cache-remove-selected"
+                                        :disabled="!cacheSelection.length" @click="reviewSelectedCache()"
+                                        x-text="'Remove selected (' + cacheSelection.length + ')'"></button>
+                            </div>
+                            <template x-for="row in visibleCache" :key="cacheKey(row)">
+                                <div class="cache-entry">
+                                    <label class="d-flex align-items-center gap-2 mb-0">
+                                        <input type="checkbox" class="form-check-input m-0" x-show.important="inventory.supports_bulk"
+                                               :disabled="!inventory.supports_bulk" :aria-label="'Select ' + row.model + ' at ' + row.revision"
+                                               :checked="cacheSelection.includes(cacheKey(row))" @change="toggleCacheRow(row, $event.target.checked)">
+                                        <span class="text-break" x-text="row.model"></span>
+                                    </label>
+                                    <span class="cache-meta small text-break">
+                                        <code :title="row.revision" x-text="row.revision.slice(0, 12)"></code>
+                                        <span x-text="row.refs.join(', ')"></span>
+                                    </span>
+                                    <span class="text-nowrap" x-text="size(row.size)"></span>
+                                    <button type="button" class="btn btn-sm btn-outline-danger" @click="cache('preview', [row])">Review removal</button>
+                                </div>
+                            </template>
+                            <nav aria-label="Cached revisions" class="d-flex align-items-center justify-content-center gap-3 mt-3"
+                                 x-show.important="cachePages > 1">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="cachePage === 1"
+                                        @click="changeCachePage(cachePage - 1)">Previous</button>
+                                <span class="small" aria-live="polite" x-text="'Page ' + cachePage + ' of ' + cachePages"></span>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="cachePage === cachePages"
+                                        @click="changeCachePage(cachePage + 1)">Next</button>
+                            </nav>
+                        </div>
                     </div>
                 </template>
             </section>

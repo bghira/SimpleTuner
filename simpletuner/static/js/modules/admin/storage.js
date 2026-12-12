@@ -31,22 +31,68 @@ window.storagePage = () => ({
     size(bytes) {
         return new Intl.NumberFormat(undefined, {maximumFractionDigits: 2}).format(bytes / 2 ** 30) + ' GiB';
     },
-    async cache(action = 'list', row, confirmation) {
+    cacheFilter: '', cachePage: 1, cachePageSize: 10, cacheMatches: [], cacheSelection: [],
+    get cachePages() {
+        return Math.max(1, Math.ceil(this.cacheMatches.length / this.cachePageSize));
+    },
+    get visibleCache() {
+        const start = (this.cachePage - 1) * this.cachePageSize;
+        return this.cacheMatches.slice(start, start + this.cachePageSize);
+    },
+    cacheKey(row) {
+        return row.model + '/' + row.revision;
+    },
+    filterCache(value, page = 1) {
+        this.cacheFilter = value;
+        const term = value.trim().toLowerCase();
+        const rows = this.inventory?.revisions || [];
+        this.cacheMatches = term ? rows.filter(row =>
+            [row.model, row.revision, ...row.refs].some(text => text.toLowerCase().includes(term))
+        ) : rows;
+        this.changeCachePage(Math.min(page, this.cachePages));
+    },
+    changeCachePage(page) {
+        this.cacheSelection = [];
+        this.cachePage = page;
+    },
+    selectVisibleCache(checked) {
+        this.cacheSelection = checked ? this.visibleCache.map(row => this.cacheKey(row)) : [];
+    },
+    toggleCacheRow(row, checked) {
+        const key = this.cacheKey(row);
+        if (checked) this.cacheSelection.push(key);
+        else this.cacheSelection = this.cacheSelection.filter(value => value !== key);
+    },
+    reviewSelectedCache() {
+        const selected = this.visibleCache.filter(row => this.cacheSelection.includes(this.cacheKey(row)));
+        if (selected.length) return this.cache('preview', selected);
+    },
+    async cache(action = 'list', rows = [], confirmation) {
         const query = this.cacheWorker ? '?worker_id=' + encodeURIComponent(this.cacheWorker) : '';
+        const targets = rows.map(({model, revision}) => ({model, revision}));
+        const selection = targets.length > 1 ? {targets} : targets[0];
         const request = {method:'POST', headers:{'Content-Type': 'application/json'},
-            body:JSON.stringify({action, model:row?.model, revision:row?.revision, confirmation})};
+            body:JSON.stringify({action, ...selection, confirmation})};
         let reply;
         await this.request('/api/storage/model-cache' + query, request, data => { reply = data; });
         if (!reply) return;
-        if (action === 'list') this.inventory = reply;
+        if (action === 'list') {
+            this.inventory = reply;
+            this.filterCache(this.cacheFilter, this.cachePage);
+        }
         if (action === 'preview') {
             const host = this.cacheWorkers.find(w => w.id === this.cacheWorker)?.name || 'this server';
-            const message = 'Remove ' + row.model + ' at ' + row.revision + ' from ' + host + '?\n' +
-                'Estimated space freed · ' + this.size(reply.bytes) + '. The next run may need to download it again.';
-            if (confirm(message)) await this.cache('delete', row, reply.confirmation);
+            const summary = targets.length === 1 ? targets[0].model + ' at ' + targets[0].revision :
+                targets.length + ' cached revisions';
+            const details = targets.length > 1 ?
+                '\n\n' + targets.map(t => t.model + ' · ' + t.revision.slice(0, 12)).join('\n') : '';
+            const message = 'Remove ' + summary + ' from ' + host + '?\n' +
+                'Estimated space freed · ' + this.size(reply.bytes) + '. The next run may need to download these files again.' + details;
+            if (confirm(message)) await this.cache('delete', targets, reply.confirmation);
         }
         if (action === 'delete') {
             this.inventory = null;
+            this.cacheSelection = [];
             await this.cache();
         }
     },
