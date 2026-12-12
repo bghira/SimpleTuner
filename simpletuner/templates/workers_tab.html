@@ -105,13 +105,14 @@
     </div>
 
     <!-- Workers Table -->
-    <div class="admin-table-container">
+    <div class="admin-table-container worker-inventory">
         <table class="table table-dark table-hover mb-0">
             <thead>
                 <tr>
                     <th>Name</th>
                     <th>Status</th>
                     <th>GPU</th>
+                    <th x-show="showWorkerCosts" x-cloak title="Current USD per hour excluding transfers">Cost/hr</th>
                     <th class="d-none d-md-table-cell">Type</th>
                     <th class="d-none d-lg-table-cell">Current Job</th>
                     <th title="Time since the current command connection opened">Connection uptime</th>
@@ -135,9 +136,17 @@
                         </td>
                     </tr>
                 </template>
-                <template x-for="worker in workers" :key="worker.worker_id">
-                    <tr>
+            </tbody>
+            <template x-for="worker in workers" :key="worker.worker_id">
+                <tbody>
+                    <tr class="worker-summary" :class="{'expanded': expandedWorker === worker.worker_id}"
+                        @click="if (!$event.target.closest('button, a, input, select, label')) toggleWorker(worker)">
                         <td>
+                            <button type="button" class="worker-disclosure"
+                                    :aria-expanded="expandedWorker === worker.worker_id" :aria-label="'Details for ' + worker.name"
+                                    :aria-controls="'details-' + worker.worker_id" @click="toggleWorker(worker)">
+                                <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                            </button>
                             <div class="fw-medium" x-text="worker.name"></div>
                             <div class="text-muted small font-monospace" x-text="worker.worker_id.slice(0, 8)"></div>
                             {% include 'partials/admin/worker_code_status.html' %}
@@ -150,6 +159,10 @@
                             <div class="text-muted small" x-show="worker.gpu_info?.vram_gb">
                                 <span x-text="worker.gpu_info?.vram_gb"></span> GB VRAM
                             </div>
+                        </td>
+                        <td x-show="showWorkerCosts" x-cloak class="text-nowrap">
+                            <span x-text="workerRate(costs[worker.worker_id])"></span>
+                            <div class="text-muted small" x-text="costs[worker.worker_id]?.estimated ? 'Estimate' : costs[worker.worker_id]?.state"></div>
                         </td>
                         <td class="d-none d-md-table-cell">
                             <span class="badge bg-secondary" x-text="worker.worker_type"></span>
@@ -205,8 +218,39 @@
                             </div>
                         </td>
                     </tr>
-                </template>
-            </tbody>
+                    <template x-if="expandedWorker === worker.worker_id">
+                        <tr class="worker-detail" :id="'details-' + worker.worker_id">
+                            <td :colspan="showWorkerCosts ? 10 : 9" class="p-0">
+                                <div class="worker-detail-panel">
+                                    <h6 x-text="worker.name"></h6>
+                                    <dl class="worker-facts">
+                                        <template x-for="fact in workerFacts(worker)" :key="fact[0]">
+                                            <div><dt x-text="fact[0]"></dt><dd x-text="fact[1]"></dd></div>
+                                        </template>
+                                    </dl>
+                                    <template x-if="costs[worker.worker_id]">
+                                        <section class="worker-billing">
+                                            <h6>Instance charges</h6>
+                                            <dl class="worker-facts">
+                                                <template x-for="fact in billingFacts(costs[worker.worker_id])" :key="fact[0]">
+                                                    <div><dt x-text="fact[0]"></dt><dd x-text="fact[1]"></dd></div>
+                                                </template>
+                                            </dl>
+                                            <p class="small text-muted mb-0" x-show="costs[worker.worker_id]?.estimated">Estimated from the configured hardware rate and live prediction status.</p>
+                                            <div class="d-flex flex-wrap gap-2 align-items-center" x-show.important="costs[worker.worker_id]?.can_delete && !worker.connected && !worker.current_job_id && worker.status === 'offline'">
+                                                <button type="button" class="btn btn-sm btn-outline-danger" :disabled="deletingInstance !== null"
+                                                        @click="deleteStoppedInstance(worker)">Delete stopped instance</button>
+                                                <small>Erases the instance disk. The worker stays registered. Separate volumes keep billing.</small>
+                                            </div>
+                                        </section>
+                                    </template>
+                                    <p role="status" class="mt-2 mb-0 small" x-show="rentalMessage" x-text="rentalMessage"></p>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </template>
         </table>
     </div>
 

@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 
 from ..worker_credentials import generate_worker_token, hash_token
-from .pool_providers import VastPoolProvider
+from .pool_providers import VastPoolProvider, pool_providers
 from .storage.worker_pools import WorkerPoolStore
 from .vast_client import (
     VAST_WORKER_DISK_GB,
@@ -17,8 +17,91 @@ from .vast_client import (
     search_vast_offers,
     worker_connection_error,
 )
+from .worker_costs import RentalConflict
 
 logger = logging.getLogger(__name__)
+
+
+STOPPED_RETENTION_SECONDS = 15 * 60
+
+
+async def expire_stopped_rental(manager, worker):
+    from .auth.user_store import UserStore
+
+    owner = await UserStore().get_user(worker.user_id)
+    if (
+        not owner
+        or not owner.is_active
+        or not owner.has_permission("admin.workers")
+        or not owner.has_permission("api.access")
+    ):
+        return
+    try:
+        await delete_stopped_rental(manager, worker, worker.labels["vast_instance"], scheduled=True)
+    except (httpx.HTTPError, RentalConflict, KeyError) as exc:
+        logger.warning("Could not release stopped worker %s (%s). Retrying.", worker.worker_id, type(exc).__name__)
+
+
+async def delete_stopped_rental(manager, worker, resource_id, *, scheduled=False):
+    """Serialize with starts and image changes. Never remove the worker or its attached volume."""
+    from ...routes.workers import is_worker_connected, worker_scheduling_lock
+
+    async with worker_scheduling_lock(worker.worker_id):
+        latest = await manager.worker_repository.get_worker(worker.worker_id)
+        if (
+            not latest
+            or latest.user_id != worker.user_id
+            or latest.provider != worker.provider
+            or latest.status.value != "offline"
+            or latest.current_job_id
+            or latest.power_session
+            or is_worker_connected(worker.worker_id)
+        ):
+            raise RentalConflict("The worker is no longer offline and idle. Refresh and try again.")
+        rental = latest.vast_rental or {}
+        if scheduled and (
+            not rental.get("delete_stopped")
+            or not rental.get("delete_at")
+            or rental["delete_at"] > time.time()
+            or rental != worker.vast_rental
+        ):
+            return
+        provider = pool_providers(worker.user_id).get(worker.provider)
+        delete = getattr(provider, "delete_stopped", None)
+        if not delete:
+            raise RentalConflict("This provider does not support deleting stopped instances.")
+
+        async def check_idle():
+            # A submission can enter the queue while the provider checks the rental.
+            current = await manager.worker_repository.get_worker(worker.worker_id)
+            if (
+                not current
+                or current.current_job_id
+                or current.power_session
+                or current.status.value != "offline"
+                or current.token_hash != latest.token_hash
+                or current.labels != latest.labels
+                or current.vast_rental != latest.vast_rental
+                or is_worker_connected(worker.worker_id)
+            ):
+                raise RentalConflict("Worker activity changed during the provider check.")
+            pending = await manager.job_store.list_jobs(provider="worker", status="pending", limit=-1)
+            for job in pending:
+                meta = job.metadata or {}
+                if meta.get("target_worker_id") == worker.worker_id or worker.worker_id in meta.get("target_worker_ids", []):
+                    raise RentalConflict("A queued job needs this worker.")
+
+        try:
+            await delete(latest, resource_id, check_idle)
+            if "delete_at" in rental:
+                del rental["delete_at"]
+                await manager.worker_repository.update_worker(
+                    worker.worker_id, {"vast_rental": rental}, expected_power_session=None, expected_job_id=None
+                )
+        except RentalConflict:
+            raise
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RentalConflict("Could not verify the rental. Check the account and instance status.") from exc
 
 
 async def _replacement_terms(client, worker, job):
@@ -79,6 +162,7 @@ async def _replacement_terms(client, worker, job):
         "filters": filters,
         "hourly": offer.usd_per_hour,
         "storage": offer.storage_usd_per_gb_month,
+        "delete_stopped": saved.get("delete_stopped", False),
     }
     volume = f"volume #{volume_id}" if volume_id else "no attached volume"
     message = (
@@ -100,10 +184,13 @@ async def _bind_replacement(manager, worker, instance_id):
     )
 
 
-async def _release_session(manager, worker):
+async def _release_session(manager, worker, *, stopped=False):
+    changes = {"power_session": None, "status": "offline"}
+    if stopped and "delete_at" in worker.power_session:
+        changes["vast_rental"] = {**worker.vast_rental, "delete_at": worker.power_session["delete_at"]}
     await manager.worker_repository.update_worker(
         worker.worker_id,
-        {"power_session": None, "status": "offline"},
+        changes,
         expected_job_id=None,
         expected_power_session=worker.power_session,
     )
@@ -151,6 +238,10 @@ async def start_for_job(manager, worker, job, instance_id):
                 raise VastOfferConflict("Vast instance is not stopped. Check its status and wait for the worker to connect.")
         if (await manager.job_store.get_job(job.job_id)).status != "pending":
             return
+        if (worker.vast_rental or {}).get("delete_at"):
+            rental = dict(changes.get("vast_rental", worker.vast_rental))
+            rental.pop("delete_at", None)
+            changes["vast_rental"] = rental
         changes["power_session"] = {
             "instance": instance_id,
             "deadline": time.time() + manager.connecting_timeout.total_seconds(),
@@ -222,6 +313,8 @@ async def reconcile_power(manager, worker, pending):
                     expected_status="pending",
                 )
         stopping = {**session, "stopping": True}
+        if (worker.vast_rental or {}).get("delete_stopped"):
+            stopping["delete_at"] = time.time() + STOPPED_RETENTION_SECONDS
         worker = await manager.worker_repository.update_worker(
             worker.worker_id, {"power_session": stopping}, expected_job_id=None, expected_power_session=session
         )
@@ -265,6 +358,6 @@ async def reconcile_power(manager, worker, pending):
         ):
             await client.set_instance_state(instance_id, "stopped")
         elif instance["cur_state"] == "stopped" and not is_worker_connected(worker.worker_id):
-            await _release_session(manager, worker)
+            await _release_session(manager, worker, stopped=True)
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
         logger.error("Could not confirm stop for Vast worker %s (%s). Retrying.", worker.worker_id, type(exc).__name__)

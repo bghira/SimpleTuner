@@ -341,7 +341,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         with self.mock_vast(handler):
             response = await self.client.get(self.base + "/instances")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([{k: v for k, v in row.items() if v is not None} for row in response.json()], instances)
+        rows = response.json()
+        self.assertEqual([row.pop("cost")["state"] for row in rows], ["running", "stopped"])
+        self.assertEqual([{k: v for k, v in row.items() if v is not None} for row in rows], instances)
 
     async def test_invalid_inventory_does_not_look_empty(self):
         os.environ["VAST_API_KEY"] = "test-key"
@@ -361,6 +363,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             max_usd_per_hour=0.2,
             max_storage_usd_per_gb_month=0.12,
             deployment="stopped",
+            delete_stopped=True,
         )
         self.app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
         repo = AsyncMock()
@@ -426,6 +429,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             update = repo.update_worker.await_args.args[1]
             self.assertEqual(update["status"], "offline")
             self.assertEqual(update["labels"]["vast_instance"], "42")
+            self.assertTrue(update["vast_rental"]["delete_stopped"])
             self.assertEqual(update["vast_rental"]["account"], 9)
             self.assertEqual(update["vast_rental"]["hourly"], 0.3)
             self.assertEqual(update["vast_rental"]["filters"]["min_upload_mbps"], 300)

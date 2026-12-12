@@ -1390,6 +1390,18 @@ async def update_job_status(
 # Admin-facing endpoints
 
 
+@admin_router.get("/costs")
+async def current_worker_costs(user: Optional[User] = Depends(get_optional_user)):
+    """Read only this admin's provider allocations, separately from the connection inventory."""
+    from ..services.cloud.worker_costs import worker_costs
+    from ..services.worker_repository import get_worker_repository
+
+    if not user or not user.has_permission("admin.workers"):
+        raise HTTPException(403, "Permission denied: admin.workers")
+    workers = await get_worker_repository().list_workers(user_id=user.id)
+    return await worker_costs(workers, user.id)
+
+
 @admin_router.get("", response_model=WorkerListResponse)
 async def list_workers(
     request: Request,
@@ -1735,6 +1747,29 @@ async def _worker_removal_impact(worker: Worker) -> WorkerRemovalImpact:
         assigned_job_id=assigned_job_id,
         peer=peer,
     )
+
+
+@admin_router.delete("/{worker_id}/instances/{resource_id}")
+async def delete_worker_instance(worker_id: str, resource_id: str, user: Optional[User] = Depends(get_optional_user)):
+    import httpx
+
+    from ..services.cloud.worker_costs import RentalConflict
+    from ..services.cloud.worker_power import delete_stopped_rental
+    from ..services.worker_manager import get_worker_manager
+
+    _, worker = await _get_admin_worker(worker_id, user)
+    if worker.user_id != user.id or not user.has_permission("api.access"):
+        raise HTTPException(403, "Only the owner can delete a rental.")
+    manager = get_worker_manager()
+    if not manager:
+        raise HTTPException(503, "Worker scheduler unavailable.")
+    try:
+        await delete_stopped_rental(manager, worker, resource_id)
+    except RentalConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "The provider could not confirm deletion. Refresh the worker list.") from exc
+    return {"success": True}
 
 
 @admin_router.get("/{worker_id}/removal-impact")

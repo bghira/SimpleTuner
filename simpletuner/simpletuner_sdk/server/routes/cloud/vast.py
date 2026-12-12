@@ -212,6 +212,7 @@ class VastWorkerRequest(BaseModel):
     max_usd_per_hour: FiniteFloat = Field(ge=0)
     max_storage_usd_per_gb_month: FiniteFloat | None = Field(default=None, ge=0)
     deployment: Literal["manual", "stopped", "running"] = "manual"
+    delete_stopped: bool = False
 
 
 @router.post("/workers", status_code=201)
@@ -265,6 +266,7 @@ async def register_vast_worker(
         if client:
             rental = {
                 "account": await client.account_id(),
+                "delete_stopped": body.delete_stopped,
                 "image": VAST_WORKER_IMAGE,
                 "gpu_name": offer.gpu_name,
                 "volume_id": body.volume_id,

@@ -48,6 +48,10 @@ Escolha **Start paid GPU and run** para iniciar um worker parado. Se a Vast recu
 
 Se você excluiu a instância, uma inicialização paga pode alugar a mesma máquina novamente dentro das tarifas salvas de GPU e disco. Workers antigos e tarifas maiores exigem uma nova cotação. Confira a quantidade de GPUs, a imagem, o volume e os custos no aviso. Escolha **Recreate and run** para aprovar esses limites e iniciar o trabalho enviado. O SimpleTuner verifica o preço novamente antes de alugar. O disco novo está vazio. O volume salvo precisa estar disponível para ser reconectado.
 
+Em **GPU Workers**, expanda uma linha para ver a conexão e os custos por hora. As tarifas da Replicate são estimativas. Em uma instância independente da Vast parada, **Delete stopped instance** apaga o disco permanentemente e mantém o worker registrado. Volumes alugados separadamente continuam sendo cobrados.
+
+A opção **Delete stopped instances** vem marcada em novos registros da Vast na interface web. Quando a fila esvazia, o SimpleTuner solicita a parada da instância e agenda a exclusão para 15 minutos depois. O orquestrador verifica o prazo ao conferir o estado dos workers. Iniciar outro trabalho cancela o temporizador. Desmarque a opção para manter o disco entre trabalhos. Os registros existentes permanecem inalterados.
+
 Abra **Volumes** na aba Vast.ai para listar, alugar ou excluir volumes. O SimpleTuner usa `VAST_API_KEY` quando a variável está definida no servidor. Caso contrário, usa a chave pessoal salva na aba Vast.ai. **Find GPUs on this host** restringe a busca à máquina física do volume. Ao alugar a GPU no Vast.ai, vincule o volume e monte-o em `/workspace`. Excluir a instância não encerra a cobrança do volume.
 
 Para continuar em outro host, publique um checkpoint completo, com manifesto e estado de treinamento, no Cloudflare R2. Use `provider: s3`, `region: auto`, o bucket privado e o endpoint S3 do R2. Forneça as credenciais S3 ao novo worker e a URI do checkpoint em `resume_from_checkpoint`. Mantenha o modelo, a configuração do dataset e a topologia de treinamento.

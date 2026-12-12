@@ -109,6 +109,7 @@ window.adminWorkerMethods = {
                 this.workerUptimeLoadedAt = now;
                 this.workerUptimeTick = now;
                 this.updateWorkerStats();
+                if (this.loadWorkerCosts) await this.loadWorkerCosts();
             } else {
                 console.error('Failed to load workers:', response.statusText);
                 if (window.showToast) window.showToast('Failed to load workers', 'error');
@@ -523,7 +524,7 @@ window.adminWorkerMethods = {
             clearInterval(this.workerRefreshInterval);
         }
         this.workerRefreshInterval = setInterval(() => {
-            if (this.activeTab === 'workers') {
+            if (this.activeTab === 'workers' || this.$root?.id === 'workers-tab-content') {
                 this.loadWorkers();
             }
         }, 30000);
@@ -549,6 +550,92 @@ window.workersPageComponent = function() {
         workerStats: { total: 0, idle: 0, busy: 0, offline: 0 },
         saving: false,
         error: null,
+
+        expandedWorker: null,
+        deletingInstance: null,
+        rentalMessage: '',
+        toggleWorker(worker) {
+            this.expandedWorker = this.expandedWorker === worker.worker_id ? null : worker.worker_id;
+            this.rentalMessage = '';
+        },
+        workerFacts(worker) {
+            const labels = worker.labels || {};
+            const cost = this.costs[worker.worker_id];
+            return [
+                ['Worker ID', worker.worker_id],
+                ['Provider', worker.provider || 'Manual'],
+                ['Connection', worker.connected ? 'Connected' : 'Disconnected'],
+                ['Worker type', worker.worker_type],
+                ['Hardware', cost?.hardware || worker.gpu_info?.name],
+                ['Assigned GPUs', worker.gpu_ids?.join(', ')],
+                ['Worker build', worker.worker_code],
+                ['Current job', worker.current_job_id],
+                ['Last seen', worker.last_heartbeat && new Date(worker.last_heartbeat).toLocaleString()],
+                ['Worker pool', labels.worker_pool],
+                ['Host', labels.vast_host],
+                ['Machine', labels.vast_machine],
+                ['Training profile', labels.replicate_profile],
+                ['Trainer version', labels.replicate_version],
+            ].filter(([,value]) => value);
+        },
+        billingFacts(cost) {
+            if (!cost) return [];
+            const dollars = value => value == null ? null : '$' + value.toFixed(4);
+            return [
+                ['Resource ID', cost.resource_id],
+                ['Provider state', cost.state],
+                ['Scheduled deletion', cost.delete_at ? new Date(cost.delete_at * 1000).toLocaleString() : null],
+                ['Current / hr', dollars(cost.current)],
+                ['Compute / hr', dollars(cost.compute)],
+                ['Disk / hr', dollars(cost.storage)],
+                ['Disk size', cost.disk_gb == null ? null : cost.disk_gb + ' GB'],
+                ['Running total / hr', dollars(cost.running)],
+                ['Download / TiB', dollars(cost.download_per_tib)],
+                ['Upload / TiB', dollars(cost.upload_per_tib)],
+            ].filter(([,value]) => value != null);
+        },
+        async deleteStoppedInstance(worker) {
+            const cost = this.costs[worker.worker_id];
+            if (!cost?.can_delete || this.deletingInstance) return;
+            if (!confirm(`Delete instance #${cost.resource_id} for ${worker.name}? Its disk and all files on it will be permanently erased. The worker stays registered. Attached volumes are kept and billed separately.`)) return;
+            this.deletingInstance = worker.worker_id;
+            let message;
+            try {
+                const url = '/api/admin/workers/' + encodeURIComponent(worker.worker_id) + '/instances/' + encodeURIComponent(cost.resource_id);
+                const response = await fetch(url, {method: 'DELETE'});
+                message = response.ok ? 'Deletion requested. The worker is still registered.'
+                    : window.UIHelpers.extractErrorMessage(await response.json(), 'Could not delete the instance.');
+            } catch {
+                message = 'Could not confirm deletion. Check the provider status before retrying.';
+            } finally {
+                await this.loadWorkerCosts();
+                if (this.expandedWorker === worker.worker_id) this.rentalMessage = message;
+                this.deletingInstance = null;
+            }
+        },
+        costs: {},
+        get showWorkerCosts() {
+            return this.workers.some(worker => this.costs[worker.worker_id]);
+        },
+        async loadWorkerCosts() {
+            const workers = this.workers;
+            if (!workers.some(worker => worker.provider)) {
+                this.costs = {};
+                return;
+            }
+            let costs = {};
+            try {
+                const response = await fetch('/api/admin/workers/costs', {cache: 'no-store'});
+                if (response.ok) costs = await response.json();
+            } catch {
+                // Rates refresh independently of worker health.
+            }
+            if (this.workers === workers) this.costs = costs;
+        },
+        workerRate(cost) {
+            if (cost?.current == null) return '—';
+            return (cost.estimated ? '≈ ' : '') + '$' + cost.current.toFixed(4);
+        },
 
         // Modal state
         workerConfig: null,

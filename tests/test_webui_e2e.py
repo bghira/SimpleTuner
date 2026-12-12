@@ -262,6 +262,85 @@ class ApiKeysModalTestCase(WebUITestCase):
 class ConfigureWorkerTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
+    def test_worker_costs_appear_only_for_managed_hosts(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            self.dismiss_onboarding(driver)
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                window.workerRows = [{worker_id:'manual',name:'Manual GPU',status:'idle'}];
+                window.fetch = (...args) => {
+                    if (args[0] === '/api/admin/workers') return Promise.resolve(Response.json({workers:window.workerRows}));
+                    if (args[0] === '/api/admin/workers/rental/instances/42') {
+                        window.deleted = args[1].method;
+                        return Promise.resolve(Response.json({success:true}));
+                    }
+                    if (args[0] === '/api/admin/workers/costs') return Promise.resolve(Response.json({
+                        rental:{resource_id:'42',state:'stopped',can_delete:true,delete_at:2000000000,compute:0,current:0.0111,running:0.2778,storage:0.0111,disk_gb:60},
+                        cog:{resource_id:'prediction',state:'processing',estimated:true,current:14.4}
+                    }));
+                    return fetch(...args);
+                };
+                """
+            )
+            refresh = driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]')
+            click(refresh)
+            wait.until(lambda _: "Manual GPU" in table.text)
+            self.assertNotIn("COST/HR", table.text)
+            driver.execute_script(
+                """
+                window.workerRows.push({worker_id:'rental',name:'Vast GPU',status:'offline',provider:'vast'},
+                                     {worker_id:'cog',name:'Cog GPU',status:'busy',provider:'replicate'});
+            """
+            )
+            click(refresh)
+            wait.until(lambda _: "$0.0111" in table.text)
+            self.assertIn("COST/HR", table.text)
+            self.assertIn("≈ $14.4000", table.text)
+            self.assertIn("—", table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Manual GPU']]").text)
+            manual = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Manual GPU']]")
+            click(manual)
+            wait.until(lambda _: "Worker ID" in table.text)
+            self.assertNotIn("Instance charges", table.text)
+            cog = table.find_element(By.CSS_SELECTOR, "button[aria-label='Details for Cog GPU']")
+            cog.send_keys(Keys.ENTER)
+            wait.until(lambda _: "live prediction status" in table.text)
+            self.assertNotIn("Delete stopped instance", table.text)
+            rental = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
+            click(rental)
+            wait.until(lambda _: "60 GB" in table.text)
+            self.assertIn("Scheduled deletion", table.text)
+            self.assertIn("$0.0000", table.text)
+            self.assertIn("$0.2778", table.text)
+            remove = table.find_element(By.CSS_SELECTOR, ".worker-detail .btn-outline-danger")
+            click(remove)
+            confirmation = wait.until(EC.alert_is_present())
+            self.assertIn("permanently erased", confirmation.text)
+            confirmation.dismiss()
+            self.assertIsNone(driver.execute_script("return window.deleted"))
+            click(remove)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: "still registered" in table.text)
+            self.assertEqual(driver.execute_script("return window.deleted"), "DELETE")
+            self.assertIn("Vast GPU", table.text)
+            click(rental)
+            wait.until(lambda _: "Instance charges" not in table.text)
+            driver.execute_script("window.workerRows.length=1")
+            click(refresh)
+            wait.until(lambda _: "COST/HR" not in table.text)
+
+        self.for_each_browser("worker_costs", scenario)
+
     def test_worker_table_stays_visible_during_refresh(self):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")
@@ -10455,7 +10534,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     if (url !== '/api/cloud/providers/vast/instances') return original(url, options);
                     return Response.json(++calls > 1 ? [] : [
                         {id:99,host_id:52,gpu_name:'H100',num_gpus:2,actual_status:'running'},
-                        {id:101,host_id:55,gpu_name:'L40S',num_gpus:1,cur_state:'stopped'}]);
+                        {id:101,host_id:55,gpu_name:'L40S',num_gpus:1,cur_state:'stopped',cost:{current:0.0111,running:0.2778,storage:0.0111,state:'stopped'}}]);
                 };
                 """
             )
@@ -10465,6 +10544,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             rows = (By.CSS_SELECTOR, "#cloud-vast-instances tbody")
             wait.until(EC.text_to_be_present_in_element(rows, "stopped"))
             self.assertIn("running", driver.find_element(*rows).text)
+            self.assertIn("0.0111", driver.find_element(*rows).text)
+            self.assertIn("0.2778", driver.find_element(*rows).text)
             click("#cloud-vast-instances tbody .btn-outline-secondary")
             host = wait.until(EC.visibility_of_element_located((By.ID, "pool-host")))
             self.assertEqual(host.get_property("value"), "52")
@@ -10596,10 +10677,15 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".vast-worker-dialog .worker-storage")))
             Select(select).select_by_value("@return")
             self.assertIsNone(driver.execute_script("return window.vastWorker"))
+            cleanup = '.vast-worker-dialog [aria-describedby="vast-delete-help"]'
+            self.assertTrue(driver.find_element(By.CSS_SELECTOR, cleanup).is_selected())
+            self.assertIn("15 minutes", driver.find_element(By.ID, "vast-delete-help").text)
+            click(cleanup)
             click(".vast-worker-dialog input[type=checkbox]")
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
+            self.assertFalse(body["delete_stopped"])
             self.assertEqual(body["output_destination"], "@return")
             self.assertEqual((body["deployment"], body["pool"], body["host_id"]), ("stopped", "fast", 31))
             self.assertEqual((body["min_download_mbps"], body["min_upload_mbps"]), (1250.5, 600))
@@ -10610,6 +10696,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element(connection, "Waiting for the worker"))
             self.assertEqual(driver.execute_script("return window.vastWorker.deployment"), "running")
+            self.assertTrue(driver.execute_script("return window.vastWorker.delete_stopped"))
             driver.execute_script("window.vastConnected = true")
             wait.until(EC.text_to_be_present_in_element(connection, "ready for jobs"))
             click(".vast-worker-dialog button")
