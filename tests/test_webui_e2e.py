@@ -13015,12 +13015,10 @@ class SaveAsNewConfigurationTestCase(_TrainerPageMixin, WebUITestCase):
             )
             body = config_response.json().get("config") or {}
 
-            # The UI must switch to the sanitized name, not the raw "rank64-clone.json".
-            active_env = driver.execute_script(
-                "const store = window.Alpine && Alpine.store ? Alpine.store('trainer') : null;"
-                "return store ? store.activeEnvironment : null;"
+            WebDriverWait(driver, 10).until(
+                lambda d: d.execute_script("return Alpine.store('trainer').activeEnvironment") == "rank64-clone",
+                message="Save As did not activate the new configuration",
             )
-            self.assertEqual(active_env, "rank64-clone")
 
             # Live edit captured.
             self.assertIn(body.get("--lora_rank"), ("64", "64.0"))

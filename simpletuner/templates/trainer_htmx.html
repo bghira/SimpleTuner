@@ -5452,11 +5452,6 @@ function trainerComponent() {
             Object.entries(this.formValueStore).forEach(([name, entry]) => {
                 if (!entry) return;
                 const hasExisting = formData.has(name);
-                const bare = this.toBareConfigKey(name);
-                if (!hasExisting && formData.has(bare)) {
-                    for (const value of formData.getAll(bare)) formData.append(name, value);
-                    return;
-                }
 
                 if (entry.kind === 'checkbox') {
                     const values = Array.isArray(entry.value) ? entry.value : [];
