@@ -7002,6 +7002,7 @@ function trainerComponent() {
                     🧙 Wizard
                 </button>
 
+                {# Settle Cloud before Alpine hides inactive provider panels, or HTMX resets their inline styles. #}
                 {% for tab in tabs %}
                 <button type="button"
                         class="tab-btn"
@@ -7009,7 +7010,7 @@ function trainerComponent() {
                         :class="{ 'active': activeTab === '{{ tab.name }}' }"
                         hx-get="/web/trainer/tabs/{{ tab.name }}"
                         hx-target="#tab-content"
-                        hx-swap="innerHTML"
+                        hx-swap="innerHTML{% if tab.name == 'cloud' %} settle:0ms{% endif %}"
                         hx-on::before-request="
                             const trainer = Alpine.store('trainer');
                             if (trainer && typeof trainer.captureFormValues === 'function') {
