@@ -8033,6 +8033,37 @@ class TabNavigationTestCase(_TrainerPageMixin, WebUITestCase):
 class ToastNotificationsTestCase(_TrainerPageMixin, WebUITestCase):
     """Test toast notification behavior."""
 
+    def test_optional_toast_title_and_close_button(self):
+        self.seed_defaults()
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer")
+            self.dismiss_onboarding(driver)
+            plain, titled = driver.execute_script(
+                """
+                return [window.showToast('Saved <draft>', 'success', 0, '   '),
+                        window.showToast('Review the dataset', 'error', 0, 'Validation errors')];
+                """
+            )
+            self.assertFalse(plain.find_elements(By.CLASS_NAME, "toast-header"))
+            self.assertEqual(plain.find_element(By.CLASS_NAME, "toast-body").text, "Saved <draft>")
+            header = titled.find_element(By.CLASS_NAME, "toast-header")
+            self.assertEqual(header.text, "Validation errors")
+            self.assertLess(plain.size["height"], titled.size["height"])
+            for theme in ("dark", "light"):
+                driver.execute_script("window.applyTheme(arguments[0])", theme)
+                color = header.value_of_css_property("color")
+                self.assertEqual(color, titled.value_of_css_property("color"))
+                foreground = Color.from_string(color)
+                background = Color.from_string(titled.value_of_css_property("background-color"))
+                self.assertGreater(abs(foreground.green - background.green), 120)
+            titled.find_element(By.CSS_SELECTOR, 'button[aria-label="Close"]').click()
+            self.assertTrue(EC.staleness_of(titled)(driver))
+            self.assertTrue(plain.is_displayed())
+            plain.find_element(By.CLASS_NAME, "btn-close").click()
+
+        self.for_each_browser("optional_toast_title", scenario)
+
     def test_toast_positioning(self) -> None:
         self.seed_defaults()
 
