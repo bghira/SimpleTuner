@@ -11,19 +11,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from ..models.worker import WorkerType
 from .cloud.base import CloudJobStatus, JobType, UnifiedJob
 from .cloud.local_delivery import orchestrator_destination
 from .config_store import config_revision
-from .kubeflow import (
-    KUBEFLOW_PROVIDER,
-    LOCAL_UPLOAD_BUCKET,
-    KubeflowPhase,
-    KubeflowResources,
-    KubeflowSettings,
-    KubeflowWorkerProvisioner,
-)
-from .worker_credentials import create_worker_credentials
+from .kubeflow import KUBEFLOW_PROVIDER, LOCAL_UPLOAD_BUCKET, KubeflowResources, KubeflowSettings, KubeflowWorkerProvisioner
+from .worker_deployment import DeploymentPhase, WorkerDeployment, WorkerDeploymentLifecycle
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +43,7 @@ class KubeflowJobService:
         self.settings = settings
         self.provisioner = provisioner
         self.job_store = job_store
-        self.worker_repository = worker_repository
+        self.lifecycle = WorkerDeploymentLifecycle(provisioner, job_store, worker_repository)
         self._task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
 
@@ -83,15 +75,6 @@ class KubeflowJobService:
         suffix = uuid.uuid4().hex[:12]
         job_id = f"kjob-{suffix}"
         worker_id = f"worker-{suffix}"
-        credentials = await create_worker_credentials(
-            self.worker_repository,
-            worker_id=worker_id,
-            name=worker_id,
-            user_id=user_id or 0,
-            worker_type=WorkerType.EPHEMERAL,
-            provider=KUBEFLOW_PROVIDER,
-            current_job_id=job_id,
-        )
         now = datetime.now(timezone.utc).isoformat()
         upload_token = secrets.token_urlsafe(32)
         job_config = self._with_local_publishing_config(config, job_id, upload_token)
@@ -112,34 +95,10 @@ class KubeflowJobService:
                 "saved_config_revision": revision,
                 **({"dataloader": dataloader} if dataloader is not None else {}),
                 "target": KUBEFLOW_PROVIDER,
-                "worker_id": worker_id,
                 "provisioner": KUBEFLOW_PROVIDER,
-                "infrastructure_phase": KubeflowPhase.WAITING.value,
             },
         )
-        await self.job_store.add_job(job)
-
-        try:
-            resources = await self.provisioner.create(
-                job_id=job_id,
-                worker_id=worker_id,
-                worker_token=credentials.token,
-            )
-        except Exception as exc:
-            await self.worker_repository.delete_worker(worker_id)
-            await self.job_store.update_job(
-                job_id,
-                {
-                    "status": CloudJobStatus.FAILED.value,
-                    "completed_at": datetime.now(timezone.utc).isoformat(),
-                    "error_message": f"Kubeflow TrainJob creation failed: {exc}",
-                },
-            )
-            raise
-
-        job.metadata["kubernetes"] = resources.to_dict()
-        await self.job_store.update_job(job_id, {"metadata": job.metadata})
-        return job
+        return await self.lifecycle.launch(job, WorkerDeployment(job_id, worker_id, user_id or 0, gpu_count=1))
 
     def _with_local_publishing_config(
         self,
@@ -203,7 +162,7 @@ class KubeflowJobService:
         Returns:
             Updated job metadata, including the archived log path when present.
         """
-        metadata = dict(job.metadata or {})
+        metadata = {}
         try:
             logs = await self.get_logs(job)
         except Exception as exc:
@@ -219,14 +178,13 @@ class KubeflowJobService:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_path.write_text(logs, encoding="utf-8")
 
-        upload_state = dict(metadata.get("artifact_upload") or {})
+        upload_state = dict(job.metadata.get("artifact_upload") or {})
         received_files = list(upload_state.get("received_files") or [])
         if relative_path not in received_files:
             received_files.append(relative_path)
         upload_state["received_files"] = received_files
         metadata["artifact_upload"] = upload_state
         metadata["worker_log"] = relative_path
-        await self.job_store.update_job(job.job_id, {"metadata": metadata})
         return metadata
 
     async def get_logs(self, job: UnifiedJob) -> str:
@@ -268,6 +226,8 @@ class KubeflowJobService:
         job = await self.get_managed_job(job_id)
         if job is None:
             raise ValueError(f"Kubeflow-managed job not found: {job_id}")
+        if job.is_terminal:
+            return
 
         worker_id = job.metadata.get("worker_id")
         if worker_id:
@@ -276,20 +236,19 @@ class KubeflowJobService:
             if is_worker_connected(worker_id):
                 await push_to_worker(worker_id, {"type": "job_cancel", "job_id": job_id})
 
-        resources = self._resources_for_job(job)
         metadata = await self._archive_logs(job)
         metadata["infrastructure_phase"] = CloudJobStatus.CANCELLED.value
-        await self.provisioner.delete(resources)
-        if worker_id:
-            await self.worker_repository.delete_worker(worker_id)
-        await self.job_store.update_job(
+        cancelled = await self.job_store.update_job(
             job_id,
             {
                 "status": CloudJobStatus.CANCELLED.value,
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "metadata": metadata,
             },
+            expected_status=job.status,
         )
+        if cancelled:
+            await self.lifecycle.release(job)
 
     async def finalize(self, job_id: str) -> None:
         """Release resources after a Worker reports a terminal state.
@@ -297,61 +256,64 @@ class KubeflowJobService:
         Args:
             job_id: Completed, failed, or cancelled job identifier.
         """
-        job = await self.job_store.get_job(job_id)
-        if job is None:
+        job = await self.get_managed_job(job_id)
+        if job is None or not job.is_terminal or job.metadata.get("deployment_released"):
             return
         metadata = await self._archive_logs(job)
         metadata["infrastructure_phase"] = job.status
         await self.job_store.update_job(job_id, {"metadata": metadata})
-        await self.provisioner.delete(self._resources_for_job(job))
-        worker_id = job.metadata.get("worker_id")
-        if worker_id:
-            await self.worker_repository.delete_worker(worker_id)
+        await self.lifecycle.release(job)
 
     async def reconcile_once(self) -> None:
         """Synchronize active TrainJob infrastructure state into job metadata."""
         jobs = await self.job_store.list_jobs(limit=1000, provider=KUBEFLOW_PROVIDER)
         for job in jobs:
-            if job.is_terminal or not job.metadata.get("kubernetes"):
-                continue
-            resources = self._resources_for_job(job)
-            phase = await self.provisioner.get_phase(resources.trainjob_name)
-            metadata = dict(job.metadata)
-            metadata["infrastructure_phase"] = phase.value
-            updates: dict[str, Any] = {"metadata": metadata}
-            terminal = False
-            if phase in {KubeflowPhase.FAILED, KubeflowPhase.MISSING}:
-                terminal = True
-                updates.update(
-                    {
-                        "status": CloudJobStatus.FAILED.value,
-                        "completed_at": datetime.now(timezone.utc).isoformat(),
-                        "error_message": "Kubeflow TrainJob failed before Worker completion",
-                    }
-                )
-            elif phase == KubeflowPhase.COMPLETED:
-                terminal = True
-                terminal_status = (
-                    CloudJobStatus.COMPLETED.value if self.artifacts_received(job) else CloudJobStatus.FAILED.value
-                )
-                updates.update(
-                    {
-                        "status": terminal_status,
-                        "completed_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                )
-                if terminal_status == CloudJobStatus.FAILED.value:
-                    updates["error_message"] = "Kubeflow Worker exited without confirmed central artifact upload"
+            try:
+                await self._reconcile_job(job)
+            except Exception:
+                logger.exception("Could not reconcile Kubeflow job %s", job.job_id)
 
-            if terminal:
-                archived_metadata = await self._archive_logs(job)
-                archived_metadata["infrastructure_phase"] = phase.value
-                updates["metadata"] = archived_metadata
-                await self.provisioner.delete(resources)
-                worker_id = job.metadata.get("worker_id")
-                if worker_id:
-                    await self.worker_repository.delete_worker(worker_id)
-            await self.job_store.update_job(job.job_id, updates)
+    async def _reconcile_job(self, job: UnifiedJob) -> None:
+        if not job.metadata.get("kubernetes") or self.lifecycle.is_launching(job.job_id):
+            return
+        if job.is_terminal:
+            if not job.metadata.get("deployment_released"):
+                await self.finalize(job.job_id)
+            return
+        status = await self.lifecycle.observe(job)
+        phase = status.phase
+        metadata = {"infrastructure_phase": phase.value}
+        if status.expires_at is not None:
+            metadata["deployment_expires_at"] = status.expires_at.isoformat()
+        updates: dict[str, Any] = {"metadata": metadata}
+        terminal = False
+        if phase in {DeploymentPhase.FAILED, DeploymentPhase.MISSING}:
+            terminal = True
+            updates.update(
+                {
+                    "status": CloudJobStatus.FAILED.value,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "error_message": "Kubeflow TrainJob failed before Worker completion",
+                }
+            )
+        elif phase == DeploymentPhase.COMPLETED:
+            terminal = True
+            terminal_status = CloudJobStatus.COMPLETED.value if self.artifacts_received(job) else CloudJobStatus.FAILED.value
+            updates.update(
+                {
+                    "status": terminal_status,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            if terminal_status == CloudJobStatus.FAILED.value:
+                updates["error_message"] = "Kubeflow Worker exited without confirmed central artifact upload"
+
+        if terminal:
+            archived_metadata = await self._archive_logs(job)
+            metadata.update(archived_metadata)
+        updated = await self.job_store.update_job(job.job_id, updates, expected_status=job.status)
+        if updated and terminal:
+            await self.lifecycle.release(job)
 
     async def start(self) -> None:
         """Start periodic TrainJob reconciliation."""

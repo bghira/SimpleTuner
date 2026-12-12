@@ -87,6 +87,33 @@ class RemoteGateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         authenticate.assert_awaited_once_with("test-worker")
 
+    def test_durable_checkpoint_receipt_uses_worker_auth_on_published_listener(self):
+        from uuid import uuid4
+
+        route = "/api/workers/job/one/durable-checkpoint"
+        request = uuid4()
+        uri = f"s3://checkpoints/run/worker-checkpoints/{request.hex}/checkpoint-11"
+        payload = {"request_id": str(request), "uri": uri, "step": 11}
+        self.assertEqual(self.client.post(route, json=payload).status_code, 422)
+        worker = SimpleNamespace(worker_id="lead", session_id="training-session")
+        job = SimpleNamespace(job_id="one", attempt=2, metadata={"worker_id": "lead"})
+        jobs = SimpleNamespace(get=AsyncMock(return_value=job), record_worker_checkpoint=AsyncMock(return_value=True))
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", new=AsyncMock(return_value=worker)
+            ) as authenticate,
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=jobs,
+            ),
+        ):
+            response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        authenticate.assert_awaited_once_with("test-worker")
+        jobs.record_worker_checkpoint.assert_awaited_once_with(
+            "one", "lead", 2, request.hex, "training-session", receipt={"uri": uri, "step": 11}
+        )
+
     def test_browser_can_open_login_shell(self):
         response = self.client.get("/web")
         self.assertEqual(response.status_code, 200)

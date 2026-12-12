@@ -1,6 +1,7 @@
 """Browse output directories through the workers that ran the training jobs."""
 
 import asyncio
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -8,7 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi.concurrency import run_in_threadpool
 
-from simpletuner.worker_protocol import WORKER_JOB_PROVIDERS
+from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES, WORKER_JOB_PROVIDERS
 
 from .checkpoints_service import CHECKPOINTS_SERVICE, GALLERY_PAGE_SIZE, CheckpointsServiceError
 from .cloud.auth.models import User
@@ -17,6 +18,71 @@ from .cloud.storage.job_repository import get_job_repository
 
 _REQUEST_TIMEOUT = 10
 _pending: dict[UUID, tuple[tuple[str, str, str | None, str], asyncio.Future]] = {}
+
+
+async def request_durable_worker_checkpoint(job_id: str, worker_id: str) -> str:
+    """Persist the request before sending it and reuse it if the worker reconnects."""
+    from ..routes.workers import push_to_worker
+    from .worker_repository import get_worker_repository
+
+    jobs = get_job_repository()
+    job = await jobs.get(job_id)
+    worker = await get_worker_repository().get_worker(worker_id)
+    if not job or not worker or not worker.session_id or not worker.gpu_info.get("durable_worker_checkpoints"):
+        raise CheckpointsServiceError("The worker does not support durable checkpoint requests.", 409)
+    if job.status not in WORKER_JOB_ACTIVE_STATUSES or job.metadata.get("worker_id") != worker_id:
+        raise CheckpointsServiceError("The worker assignment changed.", 409)
+    if job.metadata.get("worker_rollover"):
+        raise CheckpointsServiceError("A lifetime checkpoint is already in progress for this job.", 409)
+    existing = job.metadata.get("durable_checkpoint") or {}
+    if existing.get("id") and "receipt" not in existing:
+        if existing.get("session_id") != worker.session_id or existing.get("attempt") != job.attempt:
+            raise CheckpointsServiceError("A different worker session owns the pending checkpoint.", 409)
+        request_id = existing["id"]
+    else:
+        request_id = uuid4().hex
+        if not await jobs.record_worker_checkpoint(job_id, worker_id, job.attempt, request_id, worker.session_id):
+            raise CheckpointsServiceError("The worker assignment or checkpoint request changed.", 409)
+    if not await push_to_worker(
+        worker_id,
+        {"type": "job_manual_action", "job_id": job_id, "action": "checkpoint", "checkpoint_request_id": request_id},
+    ):
+        raise CheckpointsServiceError("The training worker disconnected. Retry to send the same request.", 409)
+    return request_id
+
+
+def worker_hardware(gpu_info: dict, gpu_ids: list[int] | None) -> dict:
+    return {
+        "gpu_ids": gpu_ids or [],
+        **{key: gpu_info[key] for key in ("accelerator", "name", "count", "devices") if gpu_info.get(key) is not None},
+    }
+
+
+async def advance_worker_lifetime(worker, jobs, now: datetime) -> None:
+    from ..routes.workers import push_to_worker
+
+    if not worker.persistent or not worker.current_job_id or not worker.lifetime_elapsed(now):
+        return
+    job = await jobs.get(worker.current_job_id)
+    if not job or job.status not in WORKER_JOB_ACTIVE_STATUSES:
+        return
+    if job.metadata.get("worker_session_id") != worker.session_id:
+        return
+    marker = job.metadata.get("worker_rollover") or await jobs.begin_worker_rollover(
+        job.job_id, worker.worker_id, job.attempt, worker.session_id, uuid4().hex
+    )
+    if not marker:
+        return
+    checkpoint = job.metadata.get("durable_checkpoint") or {}
+    event = {"job_id": job.job_id, "worker_session_id": worker.session_id}
+    if marker["request_id"] == checkpoint.get("id") and "receipt" in checkpoint:
+        if checkpoint["receipt"].get("uri"):
+            await push_to_worker(worker.worker_id, {**event, "type": "job_pause_for_restart", "attempt": job.attempt})
+        return
+    await push_to_worker(
+        worker.worker_id,
+        {**event, "type": "job_manual_action", "action": "checkpoint", "checkpoint_request_id": marker["request_id"]},
+    )
 
 
 def lead_checkpoint_worker(job: UnifiedJob) -> str | None:

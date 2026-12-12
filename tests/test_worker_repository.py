@@ -111,7 +111,14 @@ class TestWorkerRepository(unittest.TestCase):
             for row in (worker, idle, kubeflow):
                 await self.repo.create_worker(row)
             with self.repo.transaction() as conn:
-                for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update"):
+                for column in (
+                    "drain_requested",
+                    "revision",
+                    "session_id",
+                    "update_enabled",
+                    "source_update",
+                    "bound_job_id",
+                ):
                     conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
                 conn.execute("UPDATE schema_version SET version = 5")
             self.repo._init_schema()
@@ -129,6 +136,29 @@ class TestWorkerRepository(unittest.TestCase):
             self.assertFalse(kubeflow.drain_requested)
 
         asyncio.run(exercise())
+
+    def test_v11_migration_preserves_vast_rental_and_only_binds_kubeflow(self):
+        vast = replace(self.test_worker, provider="vast", current_job_id="training", vast_rental={"delete_stopped": True})
+        pod = replace(
+            self.test_worker,
+            worker_id="pod",
+            token_hash="pod-token",
+            worker_type=WorkerType.EPHEMERAL,
+            provider="kubeflow",
+            current_job_id="pod-job",
+        )
+        for worker in (vast, pod):
+            asyncio.run(self.repo.create_worker(worker))
+        with self.repo.transaction() as conn:
+            conn.execute("ALTER TABLE workers DROP COLUMN bound_job_id")
+            conn.execute("UPDATE schema_version SET version = 11")
+        self.repo._init_schema()
+
+        restored = asyncio.run(self.repo.get_worker(vast.worker_id))
+        self.assertEqual(restored.vast_rental, vast.vast_rental)
+        self.assertEqual(restored.current_job_id, "training")
+        self.assertFalse(restored.is_job_bound)
+        self.assertEqual(asyncio.run(self.repo.get_worker(pod.worker_id)).bound_job_id, "pod-job")
 
     def test_create_worker_duplicate_id(self) -> None:
         """Test creating a worker with duplicate ID raises error."""
@@ -460,6 +490,22 @@ class TestWorkerRepository(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result.worker_id, self.test_worker.worker_id)
         self.assertEqual(result.status, WorkerStatus.IDLE)
+
+    def test_bound_worker_is_excluded_from_idle_scheduling(self):
+        async def exercise():
+            managed = replace(
+                self.test_worker,
+                worker_type=WorkerType.EPHEMERAL,
+                provider="test-provider",
+                status=WorkerStatus.IDLE,
+                bound_job_id="managed-job",
+            )
+            await self.repo.create_worker(managed)
+            self.assertIsNone(await self.repo.get_idle_worker_for_job())
+            self.assertFalse(await self.repo.reserve_group([managed.worker_id], "other-job"))
+            self.assertEqual((await self.repo.get_worker(managed.worker_id)).bound_job_id, "managed-job")
+
+        asyncio.run(exercise())
 
     def test_get_idle_worker_for_job_with_vram_requirement(self) -> None:
         """Test getting an idle worker with VRAM requirement."""
@@ -882,14 +928,22 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 11)
+            self.assertEqual(version["version"], 12)
         finally:
             conn.close()
 
     def test_worker_system_sample_round_trips_and_v2_database_migrates(self) -> None:
         asyncio.run(self.repo.create_worker(self.test_worker))
         with self.repo.transaction() as conn:
-            for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update", "vast_rental"):
+            for column in (
+                "drain_requested",
+                "revision",
+                "session_id",
+                "update_enabled",
+                "source_update",
+                "vast_rental",
+                "bound_job_id",
+            ):
                 conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_ids")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_circuit_breaker_enabled")

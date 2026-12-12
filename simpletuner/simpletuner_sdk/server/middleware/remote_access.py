@@ -39,7 +39,9 @@ class RemoteAccessGate:
                             "/api/workers/model-cache-result",
                             "/api/workers/update-failed",
                         }
-                        or re.fullmatch(r"/api/workers/job/[^/]+/(status|validation|datasets|checkpoints)", path)
+                        or re.fullmatch(
+                            r"/api/workers/job/[^/]+/(status|validation|datasets|checkpoints|durable-checkpoint)", path
+                        )
                     )
                 )
                 or (

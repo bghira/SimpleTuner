@@ -37,6 +37,7 @@ from simpletuner import __version__
 from simpletuner.code_version import get_code_version
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
 from simpletuner.worker_artifacts import return_worker_outputs, wants_worker_outputs
+from simpletuner.worker_checkpoint import checkpoint_receipt_path
 from simpletuner.worker_enrollment import WorkerEnrollmentError, worker_token_from_file
 from simpletuner.worker_protocol import (
     GPU_CIRCUIT_BREAKER_ENABLED_ENV,
@@ -60,6 +61,7 @@ class WorkerConfig:
     name: str
     persistent: bool = False
     worker_token_file: Path | None = None
+    max_lifetime: int | None = None
 
     @classmethod
     def from_env(cls) -> "WorkerConfig":
@@ -75,12 +77,15 @@ class WorkerConfig:
             path = os.environ.get("SIMPLETUNER_WORKER_TOKEN_FILE")
         if not url or not (token or path) or (token and path):
             raise ValueError("Set the orchestrator URL and exactly one worker token or worker token file")
+        lifetime = getattr(args, "max_lifetime", None)
         return cls(
+            max_lifetime=lifetime,
             orchestrator_url=url.rstrip("/"),
             worker_token=token or "",
             worker_token_file=Path(path).expanduser() if path else None,
             name=getattr(args, "name", None) or os.environ.get("SIMPLETUNER_WORKER_NAME") or socket.gethostname(),
-            persistent=getattr(args, "persistent", False)
+            persistent=lifetime is not None
+            or getattr(args, "persistent", False)
             or os.environ.get("SIMPLETUNER_WORKER_PERSISTENT", "").lower() == "true",
         )
 
@@ -228,14 +233,21 @@ class WorkerAgent:
                 logger.error(f"Worker error: {e}, reconnecting in 10s...")
                 await asyncio.sleep(10)
 
-        await self._stop_current_job()
+        planned_restart = self._lifetime_elapsed() and self.current_job and self.current_job.get("worker_session_id")
+        if planned_restart:
+            await self._report_durable_checkpoint()
+        await self._stop_current_job(report_cancelled=not planned_restart)
         logger.info("Worker agent stopped")
+
+    def _lifetime_elapsed(self) -> bool:
+        return self.config.max_lifetime is not None and monotonic() - self._started_at >= self.config.max_lifetime
 
     def _handle_shutdown_signal(self):
         """Handle SIGTERM/SIGINT for graceful shutdown"""
         logger.info("Shutdown signal received")
         self.shutdown_requested = True
 
+        self._stopping_job = self.current_job
         if self.training_process and self._is_process_running(self.training_process):
             logger.info("Sending SIGTERM to training process")
             self.training_process.terminate()
@@ -245,6 +257,8 @@ class WorkerAgent:
         gpu_info = detect_gpu_info()
         gpu_info["hostname"] = socket.gethostname()
         gpu_info["worker_replay_protocol"] = 1
+        gpu_info["durable_worker_checkpoints"] = True
+        gpu_info["worker_rollover_protocol"] = 1
         logger.info(f"Detected GPU: {gpu_info}")
 
         async with httpx.AsyncClient() as client:
@@ -263,6 +277,14 @@ class WorkerAgent:
                     "package_version": self.package_version,
                     "code_revision": self.code_revision,
                     "session_id": self.session_id,
+                    **(
+                        {
+                            "max_lifetime_seconds": self.config.max_lifetime,
+                            "worker_uptime_seconds": monotonic() - self._started_at,
+                        }
+                        if self.config.max_lifetime is not None
+                        else {}
+                    ),
                     "update_enabled": self._update_checkout is not None,
                     "current_job_id": self.current_job["job_id"] if self.current_job else None,
                 },
@@ -383,6 +405,14 @@ class WorkerAgent:
             self._start_response(self._send_job_checkpoints(event))
         elif event_type == "job_checkpoint_gallery":
             self._start_response(self._send_checkpoint_gallery(event))
+        elif (
+            event_type == "job_pause_for_restart"
+            and self.current_job
+            and self.current_job["job_id"] == event.get("job_id")
+            and self.current_job.get("attempt") == event.get("attempt")
+            and self.session_id == event.get("worker_session_id")
+        ):
+            await self._stop_current_job(report_cancelled=False)
         elif event_type == "job_cancel" and self.current_job and self.current_job["job_id"] == event.get("job_id"):
             await self._stop_current_job()
         elif event_type == "shutdown":
@@ -407,7 +437,11 @@ class WorkerAgent:
             ):
                 raise ValueError("The worker is not idle.")
             await asyncio.to_thread(
-                update_worker_checkout, self._update_checkout, event["branch"], event["expected_revision"], self.revision
+                update_worker_checkout,
+                self._update_checkout,
+                event["branch"],
+                event["expected_revision"],
+                self.revision,
             )
             if self.shutdown_requested:
                 raise ValueError("The worker shut down before it could restart.")
@@ -687,11 +721,47 @@ class WorkerAgent:
 
         path = self._signal_file
         counts = json.loads(path.read_text())
-        key = f"manual_{action}"
-        counts[key] = counts.get(key, 0) + 1
+        request_id = event.get("checkpoint_request_id") if action == "checkpoint" else None
+        if request_id is not None:
+            if event.get("worker_session_id") not in (None, self.session_id):
+                return
+            if (
+                self.current_job.get("checkpoint_request_id") == request_id
+                or checkpoint_receipt_path(path, request_id).is_file()
+            ):
+                return
+            self.current_job["checkpoint_request_id"] = request_id
+            counts["durable_checkpoint"] = request_id
+        else:
+            key = f"manual_{action}"
+            counts[key] = counts.get(key, 0) + 1
         pending = path.with_suffix(".tmp")
         pending.write_text(json.dumps(counts))
         pending.replace(path)
+
+    async def _report_durable_checkpoint(self) -> None:
+        job = self.current_job
+        if not job or not (request_id := job.get("checkpoint_request_id")):
+            return
+        receipt = checkpoint_receipt_path(self._signal_file, request_id)
+        if not receipt.is_file():
+            return
+        payload = {"request_id": request_id, **json.loads(receipt.read_text(encoding="utf-8"))}
+        job_id = job["job_id"]
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    f"{self.config.orchestrator_url}/api/workers/job/{job_id}/durable-checkpoint",
+                    headers={"X-Worker-Token": self.config.worker_token},
+                    json=payload,
+                    timeout=10,
+                )
+                if response.status_code != 409:
+                    response.raise_for_status()
+        except httpx.HTTPError:
+            return
+        if job.get("checkpoint_request_id") == request_id:
+            job.pop("checkpoint_request_id")
 
     @staticmethod
     def _claim_replay_output(path: Path, nonce: str, rank: int) -> None:
@@ -770,7 +840,8 @@ class WorkerAgent:
                 raise ValueError("The original worker launch input cannot be verified.")
             replay_output = output_dir.with_name(f"{output_dir.name}-retry-{event['job_id']}")
             rank = (event.get("distributed") or {}).get("node_rank", 0)
-            WorkerAgent._claim_replay_output(replay_output, event["replay_output_nonce"], rank)
+            if not event.get("worker_resume"):
+                WorkerAgent._claim_replay_output(replay_output, event["replay_output_nonce"], rank)
             config.pop("--output_dir", None)
             config["output_dir"] = str(replay_output)
             config.pop("--delete_invalid_checkpoints", None)
@@ -792,6 +863,9 @@ class WorkerAgent:
         """
         if self.current_job:
             logger.warning("Already running a job, ignoring new job request")
+            return
+
+        if event.get("worker_session_id") not in (None, self.session_id):
             return
 
         expected_revision = event.get("expected_worker_revision")
@@ -824,6 +898,15 @@ class WorkerAgent:
         checkpoint = None
         if event.get("provider") == "worker" and not event.get("group_check"):
             checkpoint = await asyncio.to_thread(self._prepare_replay_inputs, event, job_config, job_dir)
+        if resume := event.get("worker_resume"):
+            for kind in ("config", "dataset"):
+                digest = f"{kind}_sha256"
+                if not resume[digest] or event["launch_input"].get(digest) != resume[digest]:
+                    raise ValueError(f"The worker launch {kind} could not be verified against the previous attempt.")
+            for key in ("resume_from_checkpoint", "init_lora", "init_lora_step"):
+                job_config.pop(key, None)
+                job_config.pop(f"--{key}", None)
+            job_config["resume_from_checkpoint"] = resume["uri"]
         for key in WORKER_JSON_INPUTS:
             if isinstance(job_config.get(key), dict):
                 path = job_dir / f"{key}.json"
@@ -875,6 +958,9 @@ class WorkerAgent:
             if not distributed or distributed["node_rank"] == 0:
                 self._runtime_relay = RuntimeRelay(path, execution, job_id, self.config)
         env.pop("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT", None)
+        env.pop("SIMPLETUNER_WORKER_RESUME_CHECKPOINT", None)
+        if event.get("worker_resume"):
+            env["SIMPLETUNER_WORKER_RESUME_CHECKPOINT"] = "1"
         if checkpoint is not None:
             env["SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT"] = str(checkpoint)
         env.update(
@@ -889,6 +975,10 @@ class WorkerAgent:
                 "SIMPLETUNER_CONFIG_BACKEND": "json",
             }
         )
+        if event.get("worker_session_id"):
+            env["SIMPLETUNER_WORKER_SESSION_ID"] = self.session_id
+        else:
+            env.pop("SIMPLETUNER_WORKER_SESSION_ID", None)
         if "gpu_circuit_breaker_enabled" in event:
             env[GPU_CIRCUIT_BREAKER_ENABLED_ENV] = str(int(event["gpu_circuit_breaker_enabled"]))
         if "gpu_slowdown_polls" in event:
@@ -1003,6 +1093,9 @@ class WorkerAgent:
                 self._runtime_relay = None
         if self.current_job is not job or self._stopping_job is job:
             return
+        await self._report_durable_checkpoint()
+        if self.current_job is not job or self._stopping_job is job:
+            return
         logger.info(f"Training finished with exit code: {exit_code}")
 
         output_error = None
@@ -1058,7 +1151,7 @@ class WorkerAgent:
                 logger.info("No more jobs queued, shutting down ephemeral worker")
                 self.shutdown_requested = True
 
-    async def _stop_current_job(self):
+    async def _stop_current_job(self, *, report_cancelled: bool = True):
         """Stop the current training job"""
         self._stopping_job = self.current_job
         process = self.training_process
@@ -1081,7 +1174,7 @@ class WorkerAgent:
                     logger.warning("Training process did not stop, killing")
                     process.kill()
 
-        if self.current_job:
+        if self.current_job and report_cancelled:
             await self._report_job_status("cancelled")
 
         self.current_job = None
@@ -1096,6 +1189,9 @@ class WorkerAgent:
         job_id = self.current_job["job_id"]
         payload = {"status": status, "error": error}
         job = self.current_job
+        headers = {"X-Worker-Token": self.config.worker_token}
+        if job.get("worker_session_id"):
+            headers["X-Worker-Session"] = self.session_id
         if status == "starting" and job.get("launch_input"):
             payload["launch_input"] = job["launch_input"]
         config_path = self._job_config_path
@@ -1119,7 +1215,7 @@ class WorkerAgent:
                 async with httpx.AsyncClient() as client:
                     response = await client.post(
                         f"{self.config.orchestrator_url}/api/workers/job/{job_id}/status",
-                        headers={"X-Worker-Token": self.config.worker_token},
+                        headers=headers,
                         json=payload,
                         timeout=10,
                     )
@@ -1139,6 +1235,7 @@ class WorkerAgent:
 
     async def _send_heartbeat(self):
         """Send heartbeat to orchestrator"""
+        await self._report_durable_checkpoint()
         system_metrics = None
         try:
             system_metrics = await asyncio.to_thread(self._system_metrics.sample)
@@ -1147,6 +1244,7 @@ class WorkerAgent:
 
         payload = {
             "worker_id": self.worker_id,
+            **({"session_id": self.session_id} if self.config.max_lifetime is not None else {}),
             "status": "busy" if self.current_job else "idle",
             "current_job_id": self.current_job["job_id"] if self.current_job else None,
         }
@@ -1204,6 +1302,14 @@ def main():
         "--persistent",
         action="store_true",
         help="Run as persistent worker (don't shutdown after job)",
+    )
+    from simpletuner.worker_protocol import parse_worker_lifetime
+
+    parser.add_argument(
+        "--max-lifetime",
+        type=parse_worker_lifetime,
+        metavar="DURATION",
+        help="Checkpoint and drain a supervised worker after this process uptime.",
     )
     parser.add_argument(
         "-v",

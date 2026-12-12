@@ -2210,6 +2210,12 @@ Assistant LoRA と AnyFlow は、教師・学習・検証のバリアント用�
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
 
+### `simpletuner worker --max-lifetime`
+
+ワーカープロセスの起動時点から数えたチェックポイントの期限を指定します。外部のスーパーバイザーが 6 時間ごとに再起動するなら `--max-lifetime 5.9h` を指定します。このオプションは `--persistent` を含み、自動再開には共有の S3 互換ストレージが必要です。
+
+[ワーカーの定期再起動](experimental/server/WORKERS.ja.md#scheduled-worker-restarts)
+
 ### `simpletuner worker --worker-token-file`
 
 `simpletuner worker` の `--worker-token-file PATH`（または `SIMPLETUNER_WORKER_TOKEN_FILE`）で、書き込み可能な非公開の認証ファイルを指定します。初回にワーカーがチケットを交換し、ファイルを置き換えます。[ワーカー登録](experimental/server/WORKERS.ja.md#chat-enrollment)を参照してください。

@@ -41,6 +41,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         worker_type: WorkerType = WorkerType.PERSISTENT,
         provider: str = None,
         current_job_id: str = None,
+        bound_job_id: str = None,
         last_heartbeat: datetime = None,
         created_at: datetime = None,
     ) -> Worker:
@@ -52,6 +53,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             worker_type: Worker type
             provider: Infrastructure provider
             current_job_id: Current job ID
+            bound_job_id: Server-owned job binding
             last_heartbeat: Last heartbeat timestamp
             created_at: Creation timestamp
 
@@ -72,6 +74,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             provider=provider,
             labels={},
             current_job_id=current_job_id,
+            bound_job_id=bound_job_id,
             last_heartbeat=last_heartbeat,
             created_at=created_at,
         )
@@ -979,6 +982,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             worker_type=WorkerType.EPHEMERAL,
             provider="kubeflow",
             current_job_id="job-1",
+            bound_job_id="job-1",
             created_at=datetime.now(timezone.utc) - timedelta(seconds=600),
         )
 
@@ -994,13 +998,14 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         worker = self._create_worker(
             status=WorkerStatus.CONNECTING,
             worker_type=WorkerType.EPHEMERAL,
-            provider="kubeflow",
+            provider="test-provider",
             current_job_id="job-1",
+            bound_job_id="job-1",
         )
         job = self._create_job(
             job_id="job-1",
             status="queued",
-            provider="kubeflow",
+            provider="test-provider",
             metadata={
                 "config": {"model_family": "sdxl"},
                 "worker_id": "worker-1",
@@ -1026,7 +1031,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.mock_worker_repository.get_idle_worker_for_job.assert_not_called()
         self.assertEqual(push.await_args.args[0], "worker-1")
         self.assertEqual(push.await_args.args[1]["job_id"], "job-1")
-        self.assertEqual(push.await_args.args[1]["provider"], "kubeflow")
+        self.assertEqual(push.await_args.args[1]["provider"], "test-provider")
 
 
 if __name__ == "__main__":

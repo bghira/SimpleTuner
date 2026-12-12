@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES
+
 from ..base import CloudJobStatus, JobType, UnifiedJob
 from .base import BaseSQLiteStore, get_default_db_path
 
@@ -457,6 +459,158 @@ class JobRepository(BaseSQLiteStore):
 
         await self.execute_in_transaction([record])
 
+    async def record_worker_checkpoint(
+        self,
+        job_id: str,
+        worker_id: str,
+        attempt: int,
+        request_id: str,
+        session_id: str | None,
+        *,
+        receipt: dict | None = None,
+    ) -> bool:
+        """Claim a checkpoint request or record its receipt for the same live assignment."""
+        state = {"id": request_id, "session_id": session_id, "attempt": attempt}
+        if receipt is not None:
+            state["receipt"] = receipt
+        where = (
+            "job_id = ? AND attempt = ? AND json_extract(metadata, '$.worker_id') = ? "
+            "AND status IN ('starting', 'training', 'running')"
+        )
+        params = [json.dumps(state), job_id, attempt, worker_id]
+        if receipt is None:
+            where += (
+                " AND json_type(metadata, '$.worker_rollover') IS NULL"
+                " AND (json_type(metadata, '$.durable_checkpoint') IS NULL "
+                "OR json_type(metadata, '$.durable_checkpoint.receipt') IS NOT NULL)"
+            )
+        else:
+            where += (
+                " AND json_extract(metadata, '$.durable_checkpoint.id') = ? "
+                "AND json_extract(metadata, '$.durable_checkpoint.session_id') IS ? "
+                "AND (json_type(metadata, '$.durable_checkpoint.receipt') IS NULL "
+                "OR json_extract(metadata, '$.durable_checkpoint.receipt') = json(?))"
+            )
+            params += [request_id, session_id, json.dumps(receipt)]
+
+        metadata = "json_set(metadata, '$.durable_checkpoint', json(?))"
+        if receipt is not None and "uri" in receipt:
+            metadata = "json_set(metadata, '$.durable_checkpoint', json(?), '$.last_durable_checkpoint', json(?))"
+            params.insert(1, json.dumps(state))
+
+        def record(conn):
+            return conn.execute(f"UPDATE jobs SET metadata = {metadata} WHERE {where}", params).rowcount == 1
+
+        (updated,) = await self.execute_in_transaction([record])
+        return updated
+
+    async def begin_worker_rollover(
+        self, job_id: str, worker_id: str, attempt: int, session_id: str, request_id: str
+    ) -> dict | None:
+        """Atomically mark a planned stop and claim its checkpoint request."""
+
+        def begin(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                """SELECT metadata FROM jobs WHERE job_id = ? AND attempt = ? AND provider = 'worker'
+                   AND status IN ('running', 'starting', 'training')
+                   AND json_extract(metadata, '$.worker_id') = ?
+                   AND json_extract(metadata, '$.worker_session_id') = ?
+                   AND json_extract(metadata, '$.worker_ids') IS NULL""",
+                (job_id, attempt, worker_id, session_id),
+            ).fetchone()
+            if not row:
+                return None
+            metadata = json.loads(row["metadata"])
+            if state := metadata.get("worker_rollover"):
+                return state
+            checkpoint = metadata.get("durable_checkpoint") or {}
+            if (
+                checkpoint.get("session_id") == session_id
+                and checkpoint.get("attempt") == attempt
+                and "receipt" not in checkpoint
+            ):
+                request = checkpoint
+            else:
+                request = {"id": request_id, "session_id": session_id, "attempt": attempt}
+            metadata["durable_checkpoint"] = request
+            state = {"request_id": request["id"], "session_id": session_id}
+            metadata["worker_rollover"] = state
+            conn.execute("UPDATE jobs SET metadata = ? WHERE job_id = ?", (json.dumps(metadata), job_id))
+            return state
+
+        (state,) = await self.execute_in_transaction([begin])
+        return state
+
+    async def finish_worker_rollover(
+        self, job_id: str, worker_id: str, attempt: int, session_id: str, now: datetime, *, incompatibility: str | None
+    ) -> bool:
+        """Claim the replacement attempt or fail if this process saved no usable checkpoint."""
+
+        def finish(conn):
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT status, metadata FROM jobs WHERE job_id = ? AND attempt = ? AND provider = 'worker'",
+                (job_id, attempt),
+            ).fetchone()
+            if not row or row["status"] not in WORKER_JOB_ACTIVE_STATUSES:
+                return False
+            metadata = json.loads(row["metadata"])
+            if metadata.get("worker_id") != worker_id or metadata.get("worker_session_id") != session_id:
+                return False
+            request = metadata.get("durable_checkpoint") or {}
+            rollover = metadata.pop("worker_rollover", {})
+            receipt = (
+                request.get("receipt", {})
+                if (
+                    rollover.get("session_id") == session_id
+                    and request.get("id") == rollover.get("request_id")
+                    and request.get("session_id") == session_id
+                    and request.get("attempt") == attempt
+                )
+                else {}
+            )
+            error = incompatibility
+            if not receipt.get("uri"):
+                error = (
+                    "Worker reached its lifetime without saving a durable checkpoint. Check the S3 publishing destination."
+                )
+            if error:
+                conn.execute(
+                    "UPDATE jobs SET status = 'failed', completed_at = ?, error_message = ? WHERE job_id = ?",
+                    (now.isoformat(), error, job_id),
+                )
+                return True
+
+            metadata.setdefault("worker_rollover_history", []).append(
+                {"attempt": attempt, "session_id": session_id, "checkpoint": receipt}
+            )
+            launch_input = (metadata.get("launch_inputs") or {}).get(worker_id, {})
+            metadata["worker_resume"] = {
+                "worker_id": worker_id,
+                "uri": receipt["uri"],
+                "config_sha256": launch_input.get("config_sha256"),
+                "dataset_sha256": launch_input.get("dataset_sha256"),
+            }
+            for field in (
+                "worker_id",
+                "worker_session_id",
+                "durable_checkpoint",
+                "needs_reconciliation",
+                "launch_inputs",
+            ):
+                metadata.pop(field, None)
+            conn.execute(
+                """UPDATE jobs SET status = 'pending', attempt = attempt + 1, metadata = ?,
+                          started_at = NULL, completed_at = NULL, error_message = NULL
+                   WHERE job_id = ?""",
+                (json.dumps(metadata), job_id),
+            )
+            return True
+
+        (claimed,) = await self.execute_in_transaction([finish])
+        return claimed
+
     async def update(
         self,
         job_id: str,
@@ -465,6 +619,7 @@ class JobRepository(BaseSQLiteStore):
         worker_id: str | None = None,
         worker_log_tail: str | None = None,
         expected_status: str | None = None,
+        expected_attempt: int | None = None,
     ) -> bool:
         """Update an existing job.
 
@@ -474,6 +629,7 @@ class JobRepository(BaseSQLiteStore):
             worker_id: Require the job to still be assigned to this worker.
             worker_log_tail: Record the worker's final output with its status update.
             expected_status: Require this status before applying the update.
+            expected_attempt: Require this attempt before applying the update.
 
         Returns:
             True if the update matched the job, its assignment and status.
@@ -508,6 +664,9 @@ class JobRepository(BaseSQLiteStore):
                 if expected_status is not None:
                     query += " AND status = ?"
                     values.append(expected_status)
+                if expected_attempt is not None:
+                    query += " AND attempt = ? AND status IN ('starting', 'training', 'running')"
+                    values.append(expected_attempt)
                 cursor.execute(query, values)
                 updated = cursor.rowcount > 0
                 if updated and worker_log_tail is not None:

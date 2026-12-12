@@ -2205,6 +2205,12 @@ Ao atualizar um worker de GPU supervisionado, selecione o branch de origin com `
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
 
+### `simpletuner worker --max-lifetime`
+
+Define o prazo do checkpoint a partir do início do processo do worker. Por exemplo, use `--max-lifetime 5.9h` se um supervisor externo reinicia o worker a cada seis horas. A opção implica `--persistent` e a retomada automática exige um destino compartilhado compatível com S3.
+
+[Reinícios programados de workers](experimental/server/WORKERS.pt-BR.md#scheduled-worker-restarts)
+
 ### `simpletuner worker --worker-token-file`
 
 Em `simpletuner worker`, `--worker-token-file PATH` (ou `SIMPLETUNER_WORKER_TOKEN_FILE`) seleciona um arquivo privado de credenciais com permissão de escrita. No primeiro uso, o worker troca o ticket e substitui o arquivo. Consulte o [registro de workers](experimental/server/WORKERS.pt-BR.md#chat-enrollment).

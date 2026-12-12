@@ -20,9 +20,9 @@ logger = logging.getLogger(__name__)
 
 
 async def _provider_logs(worker: Worker, user_scope: int | None) -> str | None:
-    if worker.is_job_bound:
+    if worker.provider == "kubeflow" and worker.is_job_bound:
         service = get_kubeflow_job_service()
-        job = await service.get_managed_job(worker.current_job_id) if service else None
+        job = await service.get_managed_job(worker.bound_job_id) if service else None
         if job and job.metadata.get("worker_id") == worker.worker_id and (user_scope is None or job.user_id == user_scope):
             try:
                 return await service.get_logs(job)

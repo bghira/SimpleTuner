@@ -180,9 +180,9 @@ class AsyncJobStore:
 
     # ==================== Job CRUD ====================
 
-    async def add_job(self, job: UnifiedJob) -> None:
-        """Add a new job."""
-        await self._jobs.add(job)
+    async def add_job(self, job: UnifiedJob) -> bool:
+        """Insert a new job and report whether it was created."""
+        return await self._jobs.add(job)
 
     async def create_worker_retry(
         self, parent: UnifiedJob, child: UnifiedJob, principal: str, key: str | None, revision: str | None
@@ -252,7 +252,9 @@ class AsyncJobStore:
         from .job_logs import clear_local_job_logs
 
         return await self._jobs.delete(
-            job.job_id, expected_status=job.status, on_delete=partial(clear_local_job_logs, job) if clear_logs else None
+            job.job_id,
+            expected_status=job.status,
+            on_delete=partial(clear_local_job_logs, job) if clear_logs else None,
         )
 
     async def cleanup_old_jobs(self, retention_days: int = 90) -> int:

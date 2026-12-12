@@ -35,6 +35,7 @@ def _bound_worker() -> Worker:
         user_id=1,
         provider="kubeflow",
         current_job_id="job-1",
+        bound_job_id="job-1",
     )
 
 
@@ -135,6 +136,7 @@ class KubeflowWorkerRoutesTestCase(unittest.IsolatedAsyncioTestCase):
         worker = _bound_worker()
         job_repository = AsyncMock()
         job_repository.get.return_value = MagicMock(
+            provider="kubeflow",
             metadata={"worker_id": worker.worker_id},
         )
         worker_repository = AsyncMock()
@@ -176,6 +178,7 @@ class KubeflowWorkerRoutesTestCase(unittest.IsolatedAsyncioTestCase):
         worker = _bound_worker()
         job_repository = AsyncMock()
         job_repository.get.return_value = MagicMock(
+            provider="kubeflow",
             metadata={
                 "worker_id": worker.worker_id,
                 "artifact_upload": {

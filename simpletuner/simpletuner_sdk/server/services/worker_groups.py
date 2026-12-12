@@ -46,6 +46,8 @@ def resolve_worker_group(ids, inventory, *, allow_mixed_gpu_models=False):
             raise ValueError(f"The selected worker is unavailable at rank {rank}. Retry or change workers for this run.")
         if worker.gpu_ids:
             worker.validate_gpu_ids(worker.gpu_ids)
+        if len(ids) > 1 and worker.lifetime_deadline is not None:
+            raise ValueError(f"Rank {rank} ({worker.name}) has a lifetime limit. Use it for single-worker jobs.")
         if len(ids) > 1 and not worker.multinode_gpus:
             raise ValueError(f"Rank {rank} ({worker.name}) needs a multi-node CUDA worker.")
         if workers and not allow_mixed_gpu_models and worker.gpu_info["name"] != workers[0].gpu_info["name"]:

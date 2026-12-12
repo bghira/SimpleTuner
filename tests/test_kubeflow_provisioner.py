@@ -6,7 +6,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from simpletuner.simpletuner_sdk.server.services.kubeflow import KubeflowPhase, KubeflowSettings, KubeflowWorkerProvisioner
+from simpletuner.simpletuner_sdk.server.services.kubeflow import KubeflowSettings, KubeflowWorkerProvisioner
+from simpletuner.simpletuner_sdk.server.services.worker_deployment import DeploymentPhase, WorkerDeployment
 
 
 class KubeflowSettingsTestCase(unittest.TestCase):
@@ -91,22 +92,22 @@ class KubeflowWorkerProvisionerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("SIMPLETUNER_WORKER_PROVIDER", env_names)
         self.assertNotIn("SIMPLETUNER_WORKER_BOUND_JOB_ID", env_names)
 
-    async def test_create_rolls_back_secret_when_trainjob_creation_fails(self) -> None:
-        """Verify a failed TrainJob creation does not leave a token Secret."""
+    async def test_prepared_handle_can_release_partial_provisioning(self) -> None:
+        """Verify cleanup can use named resources even without a provider response."""
         self.custom_api.create_namespaced_custom_object.side_effect = RuntimeError("create failed")
+        deployment = WorkerDeployment("kjob-123", "worker-123", 7, gpu_count=1)
+        handle = self.provisioner.prepare(deployment)
 
         with self.assertRaisesRegex(RuntimeError, "create failed"):
-            await self.provisioner.create(
-                job_id="kjob-123",
-                worker_id="worker-123",
-                worker_token="test-token",
-            )
+            await self.provisioner.provision(deployment, handle, worker_token="test-token")
 
-        self.core_api.create_namespaced_secret.assert_called_once()
-        self.core_api.delete_namespaced_secret.assert_called_once_with(
-            name="simpletuner-worker-kjob-123",
-            namespace="simpletuner",
-        )
+        secret = self.core_api.create_namespaced_secret.call_args.kwargs["body"]
+        trainjob = self.custom_api.create_namespaced_custom_object.call_args.kwargs["body"]
+        self.assertEqual(secret["metadata"]["name"], handle["secret_name"])
+        self.assertEqual(trainjob["metadata"]["name"], handle["trainjob_name"])
+        await self.provisioner.release(handle)
+        self.core_api.delete_namespaced_secret.assert_called_once_with(name=handle["secret_name"], namespace="simpletuner")
+        self.assertEqual(self.custom_api.delete_namespaced_custom_object.call_args.kwargs["name"], handle["trainjob_name"])
 
     async def test_get_phase_maps_complete_condition(self) -> None:
         """Verify completed TrainJobs map to a terminal provisioning phase."""
@@ -120,7 +121,7 @@ class KubeflowWorkerProvisionerTestCase(unittest.IsolatedAsyncioTestCase):
 
         phase = await self.provisioner.get_phase("simpletuner-kjob-123")
 
-        self.assertEqual(phase, KubeflowPhase.COMPLETED)
+        self.assertEqual(phase, DeploymentPhase.COMPLETED)
 
     async def test_get_logs_reads_trainjob_pod(self) -> None:
         """Verify Server-side polling reads the ephemeral Worker Pod log."""

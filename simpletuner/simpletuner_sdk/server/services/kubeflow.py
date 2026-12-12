@@ -8,8 +8,9 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any, Mapping, Optional
+
+from .worker_deployment import DeploymentPhase, DeploymentStatus, WorkerDeployment
 
 logger = logging.getLogger(__name__)
 
@@ -128,17 +129,6 @@ class KubeflowResources:
             secret_name=str(values["secret_name"]),
             trainjob_uid=values.get("trainjob_uid"),
         )
-
-
-class KubeflowPhase(str, Enum):
-    """Infrastructure phase of a provisioned TrainJob."""
-
-    WAITING = "waiting_resource"
-    STARTING = "starting"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    MISSING = "missing"
 
 
 def _resource_name(prefix: str, identifier: str) -> str:
@@ -319,65 +309,49 @@ class KubeflowWorkerProvisioner:
             "stringData": {WORKER_TOKEN_KEY: worker_token},
         }
 
-    async def create(
-        self,
-        *,
-        job_id: str,
-        worker_id: str,
-        worker_token: str,
-    ) -> KubeflowResources:
-        """Create the Worker Secret and single-GPU TrainJob.
+    provider = KUBEFLOW_PROVIDER
+    resource_key = "kubernetes"
 
-        Args:
-            job_id: SimpleTuner job identifier.
-            worker_id: Bound Worker identifier.
-            worker_token: Plaintext Worker startup token.
-
-        Returns:
-            Created Kubernetes resource references.
-
-        Raises:
-            Exception: If either Kubernetes resource cannot be created.
-        """
-        secret = self.build_secret_manifest(job_id=job_id, worker_token=worker_token)
-        secret_name = secret["metadata"]["name"]
-        trainjob = self.build_trainjob_manifest(
-            job_id=job_id,
-            worker_id=worker_id,
-            secret_name=secret_name,
-        )
-        trainjob_name = trainjob["metadata"]["name"]
-
-        await asyncio.to_thread(
-            self.core_api.create_namespaced_secret,
-            namespace=self.settings.namespace,
-            body=secret,
-        )
-        try:
-            created = await asyncio.to_thread(
-                self.custom_objects_api.create_namespaced_custom_object,
-                group=TRAINJOB_GROUP,
-                version=TRAINJOB_VERSION,
-                namespace=self.settings.namespace,
-                plural=TRAINJOB_PLURAL,
-                body=trainjob,
-            )
-        except Exception:
-            await asyncio.to_thread(
-                self.core_api.delete_namespaced_secret,
-                name=secret_name,
-                namespace=self.settings.namespace,
-            )
-            raise
-
+    def prepare(self, deployment: WorkerDeployment) -> dict[str, Any]:
+        if deployment.gpu_count != 1:
+            raise ValueError("Kubeflow Worker deployment currently requires exactly one GPU.")
         return KubeflowResources(
             namespace=self.settings.namespace,
-            trainjob_name=trainjob_name,
-            secret_name=secret_name,
-            trainjob_uid=created.get("metadata", {}).get("uid"),
-        )
+            trainjob_name=_resource_name("simpletuner", deployment.job_id),
+            secret_name=_resource_name("simpletuner-worker", deployment.job_id),
+        ).to_dict()
 
-    async def get_phase(self, trainjob_name: str) -> KubeflowPhase:
+    async def provision(self, deployment: WorkerDeployment, handle: dict[str, Any], *, worker_token: str) -> dict[str, Any]:
+        resources = KubeflowResources.from_dict(handle)
+        secret = self.build_secret_manifest(job_id=deployment.job_id, worker_token=worker_token)
+        trainjob = self.build_trainjob_manifest(
+            job_id=deployment.job_id,
+            worker_id=deployment.worker_id,
+            secret_name=resources.secret_name,
+        )
+        await asyncio.to_thread(
+            self.core_api.create_namespaced_secret,
+            namespace=resources.namespace,
+            body=secret,
+        )
+        created = await asyncio.to_thread(
+            self.custom_objects_api.create_namespaced_custom_object,
+            group=TRAINJOB_GROUP,
+            version=TRAINJOB_VERSION,
+            namespace=resources.namespace,
+            plural=TRAINJOB_PLURAL,
+            body=trainjob,
+        )
+        return {**handle, "trainjob_uid": created.get("metadata", {}).get("uid")}
+
+    async def observe(self, handle: dict[str, Any]) -> DeploymentStatus:
+        resources = KubeflowResources.from_dict(handle)
+        return DeploymentStatus(await self.get_phase(resources.trainjob_name))
+
+    async def release(self, handle: dict[str, Any]) -> None:
+        await self.delete(KubeflowResources.from_dict(handle))
+
+    async def get_phase(self, trainjob_name: str) -> DeploymentPhase:
         """Read and normalize a TrainJob infrastructure phase.
 
         Args:
@@ -397,7 +371,7 @@ class KubeflowWorkerProvisioner:
             )
         except Exception as exc:
             if getattr(exc, "status", None) == 404:
-                return KubeflowPhase.MISSING
+                return DeploymentPhase.MISSING
             raise
 
         conditions = trainjob.get("status", {}).get("conditions", [])
@@ -405,14 +379,14 @@ class KubeflowWorkerProvisioner:
             condition.get("type") for condition in conditions if str(condition.get("status", "")).lower() == "true"
         }
         if "Failed" in true_conditions:
-            return KubeflowPhase.FAILED
+            return DeploymentPhase.FAILED
         if "Complete" in true_conditions or "Succeeded" in true_conditions:
-            return KubeflowPhase.COMPLETED
+            return DeploymentPhase.COMPLETED
         if "Running" in true_conditions:
-            return KubeflowPhase.RUNNING
+            return DeploymentPhase.RUNNING
         if trainjob.get("spec", {}).get("suspend", False):
-            return KubeflowPhase.WAITING
-        return KubeflowPhase.STARTING
+            return DeploymentPhase.WAITING
+        return DeploymentPhase.STARTING
 
     async def get_logs(self, trainjob_name: str) -> str:
         """Read the current Worker Pod log for a TrainJob.

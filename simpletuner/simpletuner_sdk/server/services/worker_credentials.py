@@ -50,6 +50,7 @@ async def create_worker_credentials(
     provider: Optional[str] = None,
     current_job_id: Optional[str] = None,
     labels: Optional[dict[str, str]] = None,
+    bound_job_id: str | None = None,
 ) -> WorkerCredentials:
     """Create a Worker record and return its plaintext startup token.
 
@@ -60,12 +61,15 @@ async def create_worker_credentials(
         user_id: Owning SimpleTuner user identifier.
         worker_type: Persistent or ephemeral Worker type.
         provider: Infrastructure provider that owns the Worker.
-        current_job_id: Job permanently assigned to this Worker, if any.
+        current_job_id: Initial assignment, if any.
+        bound_job_id: Permanent assignment for a provider-managed worker.
         labels: Provider metadata for this worker.
 
     Returns:
         Persisted Worker and its plaintext token.
     """
+    if bound_job_id is not None and (worker_type != WorkerType.EPHEMERAL or not provider or current_job_id is not None):
+        raise ValueError("Only a provider-managed ephemeral worker can have a permanent job binding.")
     token = generate_worker_token()
     worker = Worker(
         worker_id=worker_id,
@@ -75,7 +79,8 @@ async def create_worker_credentials(
         token_hash=hash_token(token),
         user_id=user_id,
         provider=provider,
-        current_job_id=current_job_id,
+        current_job_id=bound_job_id or current_job_id,
+        bound_job_id=bound_job_id,
         labels=labels or {},
         created_at=datetime.now(timezone.utc),
     )

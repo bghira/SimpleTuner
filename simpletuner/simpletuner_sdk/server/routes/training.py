@@ -126,7 +126,9 @@ async def save_config(request: Request, _user: User = Depends(get_current_user))
         bundle = training_service.build_config_bundle(form_data, destination="save")
         if bundle.default_worker_ids:
             resolve_worker_group(
-                bundle.default_worker_ids, await _launch_workers(_user), allow_mixed_gpu_models=bundle.allow_mixed_gpu_models
+                bundle.default_worker_ids,
+                await _launch_workers(_user),
+                allow_mixed_gpu_models=bundle.allow_mixed_gpu_models,
             )
         training_service.persist_config_bundle(bundle)
         return """
@@ -621,7 +623,12 @@ async def list_manual_targets(_user: User = Depends(get_current_user)):
 
 
 async def _trigger_manual_action(
-    action: Literal["checkpoint", "validation"], job_id: str | None, worker_id: str | None, user: User
+    action: Literal["checkpoint", "validation"],
+    job_id: str | None,
+    worker_id: str | None,
+    user: User,
+    *,
+    durable: bool = False,
 ):
     from .workers import manual_control_workers, push_to_worker
 
@@ -632,6 +639,10 @@ async def _trigger_manual_action(
     target = next((item for item in targets if item["job_id"] == selected and item["worker_id"] == worker_id), None)
     if target is None or (target.get("provider") is not None and not target["worker_id"]):
         raise HTTPException(status_code=409, detail="This training job is no longer available.")
+    if durable and not worker_id:
+        raise HTTPException(400, "Durable checkpoint requests are only supported on workers.")
+    if durable and action != "checkpoint":
+        raise ValueError("Only a checkpoint can be durable.")
     if worker_id:
         from .workers import is_worker_connected
 
@@ -641,6 +652,15 @@ async def _trigger_manual_action(
             raise HTTPException(status_code=409, detail="Update the worker agent to enable manual actions.")
         if not target["available"]:
             raise HTTPException(status_code=409, detail="This training job is no longer available.")
+        if durable:
+            from ..services.checkpoints_service import CheckpointsServiceError
+            from ..services.worker_checkpoint_service import request_durable_worker_checkpoint
+
+            try:
+                request_id = await request_durable_worker_checkpoint(selected, worker_id)
+            except CheckpointsServiceError as exc:
+                raise HTTPException(exc.status_code, str(exc)) from exc
+            return {"job_id": selected, "checkpoint_request_id": request_id, "message": "Durable checkpoint queued."}
         if not await push_to_worker(worker_id, {"type": "job_manual_action", "job_id": selected, "action": action}):
             raise HTTPException(status_code=409, detail="The training worker disconnected.")
     else:
@@ -655,7 +675,10 @@ async def _trigger_manual_action(
             if process_keeper.get_process_status(selected) != "running":
                 raise HTTPException(status_code=409, detail="The selected training process has stopped.")
             raise
-    return {"job_id": selected, "message": f"{action.capitalize()} queued for {target['name']} at the next gradient sync."}
+    return {
+        "job_id": selected,
+        "message": f"{action.capitalize()} queued for {target['name']} at the next gradient sync.",
+    }
 
 
 @router.post("/validation/run")
@@ -667,9 +690,12 @@ async def trigger_manual_validation(
 
 @router.post("/checkpoint/run")
 async def trigger_manual_checkpoint(
-    job_id: str | None = None, worker_id: str | None = None, _user: User = Depends(get_current_user)
+    job_id: str | None = None,
+    worker_id: str | None = None,
+    durable: bool = False,
+    _user: User = Depends(get_current_user),
 ):
-    return await _trigger_manual_action("checkpoint", job_id, worker_id, _user)
+    return await _trigger_manual_action("checkpoint", job_id, worker_id, _user, durable=durable)
 
 
 @router.post("/cancel", response_class=HTMLResponse)

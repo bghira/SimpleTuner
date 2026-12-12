@@ -636,6 +636,9 @@ async def _delete_history_record(job_id: str, user: User | None, client_ip: str,
             detail=f"Cannot delete job in state '{job.status}'. Cancel it first.",
         )
 
+    if (job.metadata or {}).get("deployment_released") is False:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Worker deployment cleanup is still pending.")
+
     job_provider = job.provider
     job_config_name = job.config_name
 
