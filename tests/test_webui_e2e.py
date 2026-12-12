@@ -10462,6 +10462,58 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
 class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def test_vast_publishing_uses_account_storage(self):
+        url = f"{self.base_url}/api/storage"
+        initial = requests.get(url, timeout=5).json()["settings"]
+
+        def restore():
+            revision = requests.get(url, timeout=5).json()["settings"]["revision"]
+            requests.put(url, json={**initial, "revision": revision}, timeout=5).raise_for_status()
+
+        self.addCleanup(restore)
+        settings = {
+            **initial,
+            "cloud": "Hub",
+            "workers": {"other": "@return"},
+            "destinations": [
+                {"name": "Hub", "kind": "hub", "repo": "team/model", "hub_token": "test-write"},
+                {"name": "Disk", "kind": "directory", "path": "local"},
+            ],
+        }
+        requests.put(url, json=settings, timeout=5).raise_for_status()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            configure = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
+            wait.until(EC.element_to_be_clickable(configure)).click()
+            picker = (By.ID, "vast-output")
+            select = Select(wait.until(EC.element_to_be_clickable(picker)))
+            self.assertEqual(select.first_selected_option.text, "Inherit · Hub")
+            self.assertNotIn("Disk", [option.text for option in select.options])
+            select.select_by_value("@return")
+            wait.until(EC.element_to_be_clickable((By.ID, "vast-save-output"))).click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-settings-panel"), "Vast.ai destination saved."))
+            saved = requests.get(url, timeout=5).json()["settings"]
+            self.assertEqual(saved["vast"], "@return")
+            for key in ("workers", "cloud", "replicate"):
+                self.assertEqual(saved[key], settings[key])
+            driver.find_element(By.CSS_SELECTOR, "[aria-label='Close configuration']").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-settings-panel")))
+            wait.until(EC.element_to_be_clickable(configure)).click()
+            self.assertEqual(
+                Select(wait.until(EC.element_to_be_clickable(picker))).first_selected_option.text, "Return to orchestrator"
+            )
+            driver.find_element(
+                By.XPATH,
+                "//*[@id='cloud-settings-panel']//button[normalize-space()='Manage storage defaults' and ancestor::section]",
+            ).click()
+            wait.until(lambda d: d.find_element(By.ID, "storage-vast").get_attribute("value") == "@return")
+
+        self.for_each_browser("vast_publishing", scenario)
+
     def test_direct_cloud_load_search_and_provider_switch(self):
 
         def scenario(driver, _browser):

@@ -21,7 +21,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.auth import user_store
 from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_IMAGE_PREFIX, VastClient, worker_environment
-from simpletuner.simpletuner_sdk.server.services.output_storage import OutputStore, StorageSettings
+from simpletuner.simpletuner_sdk.server.services.output_storage import Destination, OutputStore, StorageSettings
 from simpletuner.simpletuner_sdk.server.services.worker_credentials import hash_token
 
 
@@ -171,6 +171,46 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.submit(config={"lycoris_config": "config/adapter.json"})
         self.assertEqual(result.status, "queued")
         self.assertEqual(self.actions, ["running"])
+
+    async def test_worker_override_survives_a_provider_change_during_startup(self):
+        ident = self.worker.worker_id
+        hub = Destination(name="Hub", kind="hub", repo="team/model")
+        settings = self.outputs.save(
+            7, StorageSettings(revision=1, vast="Hub", destinations=[hub], workers={ident: "@return"})
+        )
+        result = await self.submit(config={"return_worker_outputs": False, "--push_to_hub": True})
+        self.assertEqual(self.actions, ["running"])
+        self.assertEqual(result.status, "queued")
+        settings.workers.clear()
+        self.outputs.save(7, settings)
+        events = workers.worker_streams[ident] = asyncio.Queue()
+        await self.repo.update_worker(ident, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
+        await self.new_manager().dispatch_pending_jobs()
+        event = events.get_nowait()
+        self.assertEqual(event["job_id"], result.job_id)
+        self.assertTrue(event["config"]["--return_worker_outputs"])
+        self.assertNotIn("--push_to_hub", event["config"])
+
+    async def test_vast_publishing_precedes_cloud_default(self):
+        from cryptography.fernet import Fernet
+
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.auth.credential_encryption._get_fernet",
+                return_value=Fernet(Fernet.generate_key()),
+            )
+        )
+        target = Destination(name="R2", kind="s3", bucket="outputs", access_key="example-key", secret_key="example-secret")
+        self.outputs.save(7, StorageSettings(revision=1, cloud="@return", vast="R2", destinations=[target]))
+        ident = self.worker.worker_id
+        events = workers.worker_streams[ident] = asyncio.Queue()
+        await self.repo.update_worker(ident, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
+        result = await submit_worker_job("sdxl-test", {"--return_worker_outputs": True}, self.user, target_worker_id=ident)
+        event = events.get_nowait()
+        self.assertEqual(event["config"]["--publishing_config"][0]["base_path"], result.job_id)
+        self.assertNotIn("--return_worker_outputs", event["config"])
+        self.assertEqual(event["output_credentials"]["SIMPLETUNER_OUTPUT_SECRET_KEY"], "example-secret")
+        self.assertNotIn("example-secret", str((await self.jobs.get_job(result.job_id)).metadata))
 
     async def test_connected_worker_checks_running_version_even_after_template_update(self):
         ident = self.worker.worker_id

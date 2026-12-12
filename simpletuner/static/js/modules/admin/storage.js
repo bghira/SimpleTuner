@@ -21,6 +21,10 @@ function outputChoices(settings, scope, parent) {
             cloud: 'Use the run’s own settings. Files on temporary disks can be lost when a rental ends.',
         }[scope],
     }];
+    if (scope === 'vast') {
+        options[0] = {value: '@environment', title: 'Ask before launch',
+            help: 'Choose durable storage at submission unless the run already returns outputs to the server.'};
+    }
     if (!parent && scope === 'worker') {
         options.unshift({value: '', title: 'Ask before launch', help: 'Choose where results go when you submit a job.'});
     }
@@ -46,7 +50,7 @@ function outputChoices(settings, scope, parent) {
             options.find(option => option.value === (parent.value || '@environment')) ||
             {title: 'Choose a durable target', help: 'This worker cannot keep results on its disk.'};
         options.unshift({value: '', title: 'Inherit · ' + inherited.title,
-            help: 'Follows ' + parent.name + '. ' + (inherited.value === '@environment' ?
+            help: 'Follows ' + parent.name + '. ' + (inherited.value === '@environment' && scope !== 'vast' ?
                 'Use the run’s output directory and publishing settings.' : inherited.help)});
     }
     return options;
@@ -337,6 +341,24 @@ window.remoteOutputSetup = () => ({
             this.draft = null;
             this.$refs.outputDialog.close();
             htmx.trigger(button, 'launch-selected');
+        });
+    },
+});
+
+window.vastPublishing = () => ({
+    request: storageEditor.request,
+    settings: null, choice: '', options: [], busy: false, error: '', notice: '',
+    init() {
+        return this.request(() => storageRequest('/api/storage'), ({settings}) => {
+            this.options = outputChoices(settings, 'vast', {name: 'Cloud providers', value: settings.cloud});
+            this.settings = settings;
+            this.choice = settings.vast;
+        });
+    },
+    save() {
+        return this.request(() => saveStorage({...this.settings, vast: this.choice}), settings => {
+            this.settings = settings;
+            this.notice = 'Vast.ai destination saved.';
         });
     },
 });

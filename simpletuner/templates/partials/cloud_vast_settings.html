@@ -24,3 +24,28 @@
         <p class="text-success small mt-2 mb-0" x-show="volumeMessage" x-text="volumeMessage" role="status"></p>
     </div>
 </section>
+<template x-if="showSettingsPanel && workerMarketplace === 'vast'">
+    <section class="cloud-card mb-3" x-data="vastPublishing()">
+        <div class="cloud-card-header">
+            <h3 class="h6 mb-0"><i class="fas fa-upload me-2" aria-hidden="true"></i>Publishing</h3>
+        </div>
+        <div class="cloud-card-body">
+            <p class="small">Applies to Vast.ai jobs unless the lead worker has its own Storage override. Deleting a rental erases its disk.</p>
+            <label for="vast-output" class="form-label small">Default destination</label>
+            <select class="form-select form-select-sm" id="vast-output" aria-describedby="vast-output-help"
+                    x-model="choice" :disabled="busy || !settings" @change="notice = ''">
+                <template x-for="option in options" :key="option.value">
+                    <option :value="option.value" :selected="choice === option.value" x-text="option.title"></option>
+                </template>
+            </select>
+            <p class="small text-muted mt-2" id="vast-output-help" x-text="options.find(o => o.value === choice)?.help"></p>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" id="vast-save-output" class="btn btn-primary btn-sm" @click="save()"
+                        :disabled="busy || !settings || choice === settings.vast">Save destination</button>
+                <button type="button" class="btn btn-link btn-sm" @click="showSettingsPanel = false; document.querySelector('[data-tab=storage]').click()">Manage storage defaults</button>
+            </div>
+            <p class="text-danger small mt-2 mb-0" x-show="error" x-text="error" role="alert"></p>
+            <p class="text-success small mt-2 mb-0" x-show="notice" x-text="notice" role="status"></p>
+        </div>
+    </section>
+</template>
