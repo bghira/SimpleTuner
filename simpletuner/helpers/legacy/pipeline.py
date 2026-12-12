@@ -37,6 +37,8 @@ from diffusers.utils.torch_utils import randn_tensor
 from packaging import version
 from transformers import CLIPImageProcessor, CLIPTextModel, CLIPTokenizer, CLIPVisionModelWithProjection
 
+from simpletuner.helpers.training.attention_backend import use_native_sdpa
+
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 EXAMPLE_DOC_STRING = """
@@ -1028,19 +1030,12 @@ class StableDiffusionPipeline(
 
         has_nsfw_concept = None
         if not output_type == "latent":
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # we have SageAttention loaded. fallback to SDPA for decode.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sdpa
-
-            image = self.vae.decode(
-                latents.to(dtype=self.vae.dtype) / self.vae.config.scaling_factor,
-                return_dict=False,
-                generator=generator,
-            )[0]
-
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # reenable SageAttention for training.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sage
+            with use_native_sdpa():
+                image = self.vae.decode(
+                    latents.to(dtype=self.vae.dtype) / self.vae.config.scaling_factor,
+                    return_dict=False,
+                    generator=generator,
+                )[0]
         else:
             image = latents
 

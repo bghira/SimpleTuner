@@ -14,6 +14,7 @@ from simpletuner.helpers.training.attention_backend import (
     AttentionPhase,
     PackedAttentionBackend,
     maybe_metal_flash_rope_attention,
+    use_native_sdpa,
 )
 
 
@@ -46,6 +47,19 @@ class TestAttentionBackendPersistence(unittest.TestCase):
         attention_backend_module.get_metal_flash_attention_unavailable_reason.cache_clear()
         attention_backend_module._metal_flash_attention_runtime_error.cache_clear()
         attention_backend_module._metal_quantized_flash_attention_runtime_error.cache_clear()
+
+    def test_native_sdpa_restores_backend_on_decode_error(self):
+        functional = torch.nn.functional
+        native = functional.scaled_dot_product_attention
+        with (
+            patch.object(functional, "scaled_dot_product_attention_sdpa", native, create=True),
+            patch.object(functional, "scaled_dot_product_attention") as active,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "decode failed"):
+                with use_native_sdpa():
+                    self.assertIs(functional.scaled_dot_product_attention, native)
+                    raise RuntimeError("decode failed")
+            self.assertIs(functional.scaled_dot_product_attention, active)
 
     def test_metal_flash_attention_availability_false_when_package_missing(self):
         def fake_import(name):
