@@ -420,6 +420,18 @@ class WorkerManager:
             config.pop("return_worker_outputs", None)
             config.pop("--return_worker_outputs", None)
         credentials = {} if metadata.get("group_check") else await dataset_token_environment(config, job.user_id)
+        hf_token = delivery.pop("hf_token", metadata.get("hf_token"))
+        if (
+            not hf_token
+            and not metadata.get("group_check")
+            and job.provider == "worker"
+            and job.user_id is not None
+            and workers
+            and all(worker.user_id == job.user_id and worker.provider in {"vast", "replicate"} for worker in workers)
+        ):
+            from .cloud.credential_resolver import get_credential_resolver
+
+            hf_token = await get_credential_resolver().get_worker_hf_token(job.user_id)
         return {
             **({"dataset_token_env": credentials} if credentials else {}),
             "type": "job_submit",
@@ -429,7 +441,7 @@ class WorkerManager:
             "provider": job.provider,
             "upload_endpoint": "/api/cloud/storage",
             "upload_token": job.upload_token or "",
-            "hf_token": metadata.get("hf_token"),
+            "hf_token": hf_token,
             **delivery,
             **({"group_check": True} if metadata.get("group_check") else {}),
         }

@@ -124,6 +124,17 @@ class CredentialResolver:
             global_key="HF_TOKEN",
         )
 
+    async def get_worker_hf_token(self, user_id: int) -> str | None:
+        """Only administrators can delegate the server's own Hub login to a training process."""
+        from huggingface_hub import get_token
+
+        user = await self._get_user_store().get_user(user_id, include_permissions=False)
+        if not user or not user.is_active:
+            return None
+        if not user.is_admin:
+            return await self.get_credential("huggingface", self.HF_TOKEN, user_id=user_id)
+        return await self.get_hf_token(user_id) or get_token()
+
     async def get_credential(
         self,
         provider: str,

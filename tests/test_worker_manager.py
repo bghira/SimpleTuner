@@ -750,6 +750,82 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["gpu_circuit_breaker_enabled"])
         self.assertEqual(payload["gpu_slowdown_polls"], 3)
 
+    async def test_vast_job_gets_hub_login_at_dispatch_without_persisting_it(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        job = self._create_job(metadata={"config": {"model_family": "cosmos2"}, "output_destination": {"kind": "return"}})
+        job.user_id = 1
+        worker = self._create_worker(provider="vast")
+        users = AsyncMock()
+        users.get_user.return_value = Mock(is_admin=True, is_active=True)
+        users.get_provider_credential.return_value = None
+        resolver = CredentialResolver(users)
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver.get_credential_resolver",
+                return_value=resolver,
+            ),
+            patch.object(resolver, "_get_secrets_manager") as secrets,
+            patch("huggingface_hub.get_token", return_value="fixture-hub-login"),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_to_worker", return_value=True) as push,
+        ):
+            secrets.return_value.get.return_value = None
+            self.assertTrue(await self.worker_manager._dispatch_job_to_worker(job, worker))
+        payload = push.await_args.args[1]
+        self.assertEqual(payload.pop("hf_token"), "fixture-hub-login")
+        self.assertNotIn("fixture-hub-login", repr(payload))
+        self.assertNotIn("fixture-hub-login", repr(job.metadata))
+        self.assertNotIn("fixture-hub-login", repr(self.mock_job_store.update_job.await_args))
+
+    async def test_worker_hub_login_is_scoped_to_the_submitter(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver
+
+        users = AsyncMock()
+        users.get_user.return_value = Mock(is_admin=False, is_active=True)
+        resolver = CredentialResolver(users)
+        with (
+            patch.object(resolver, "_get_secrets_manager") as secrets,
+            patch("huggingface_hub.get_token") as login,
+        ):
+            users.get_provider_credential.return_value = None
+            self.assertIsNone(await resolver.get_worker_hf_token(2))
+            users.get_provider_credential.return_value = "personal"
+            self.assertEqual(await resolver.get_worker_hf_token(2), "personal")
+            users.get_provider_credential.assert_awaited_with(user_id=2, provider="huggingface", credential_name="api_token")
+            users.get_user.return_value.is_active = False
+            self.assertIsNone(await resolver.get_worker_hf_token(2))
+            secrets.assert_not_called()
+            login.assert_not_called()
+
+    async def test_worker_hub_login_respects_worker_ownership_and_publishing_tokens(self):
+        job = self._create_job(metadata={"output_destination": {"kind": "return"}})
+        job.user_id = 1
+        workers = [self._create_worker(provider="vast"), self._create_worker(provider="replicate", worker_id="peer")]
+        with patch(
+            "simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver.get_credential_resolver"
+        ) as resolver:
+            login = AsyncMock(return_value="download")
+            resolver.return_value.get_worker_hf_token = login
+            event = await self.worker_manager._submit_event(job, workers)
+            self.assertEqual(event["hf_token"], "download")
+            login.assert_awaited_once_with(1)
+            login.reset_mock()
+            job.metadata["group_check"] = True
+            self.assertIsNone((await self.worker_manager._submit_event(job, workers))["hf_token"])
+            del job.metadata["group_check"]
+            workers[1].user_id = 2
+            self.assertIsNone((await self.worker_manager._submit_event(job, workers))["hf_token"])
+            workers[1].user_id = 1
+            workers[1].provider = None
+            self.assertIsNone((await self.worker_manager._submit_event(job, workers))["hf_token"])
+            with patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_manager.worker_delivery",
+                return_value={"hf_token": "publish"},
+            ):
+                self.assertEqual((await self.worker_manager._submit_event(job, workers[:1]))["hf_token"], "publish")
+            login.assert_not_awaited()
+
     async def test_dispatch_skips_job_reclaimed_by_original_worker(self) -> None:
         job = self._create_job(job_id="job-1", status="pending")
         worker = self._create_worker(worker_id="idle-worker")

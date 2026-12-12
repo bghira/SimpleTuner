@@ -15,7 +15,7 @@ from simpletuner.simpletuner_sdk.server.routes.cloud import vast
 from simpletuner.simpletuner_sdk.server.routes.queue import submit_worker_job
 from simpletuner.simpletuner_sdk.server.routes.training import list_launch_workers
 from simpletuner.simpletuner_sdk.server.services import worker_manager, worker_repository
-from simpletuner.simpletuner_sdk.server.services.cloud import worker_power
+from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver, worker_power
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth import user_store
 from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
@@ -35,7 +35,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.jobs = AsyncJobStore(root)
         await self.jobs._ensure_initialized()
         self.addAsyncCleanup(self.jobs.close)
-        self.user = SimpleNamespace(id=7, is_active=True, has_permission=lambda scope: True)
+        self.user = SimpleNamespace(id=7, is_active=True, is_admin=False, has_permission=lambda scope: True)
         self.worker = Worker(
             "vast-7-test",
             "Vast #31",
@@ -51,6 +51,9 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(worker_repository, "get_worker_repository", return_value=self.repo))
         users = self.enterContext(patch.object(user_store, "UserStore"))
         users.return_value.get_user = AsyncMock(return_value=self.user)
+        users.return_value.get_provider_credential = AsyncMock(return_value=None)
+        resolver = credential_resolver.CredentialResolver(users.return_value)
+        self.enterContext(patch.object(credential_resolver, "get_credential_resolver", return_value=resolver))
         self.manager = self.new_manager()
         self.enterContext(patch.object(worker_manager, "get_worker_manager", side_effect=lambda: self.manager))
         self.enterContext(patch.object(VastPoolProvider, "client", return_value=VastClient("test")))

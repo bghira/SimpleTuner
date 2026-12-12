@@ -362,7 +362,7 @@ class WorkerAgent:
         try:
             event = json.loads(line[6:])
         except json.JSONDecodeError:
-            logger.warning(f"Invalid SSE data: {line}")
+            logger.warning("Invalid SSE data from orchestrator")
             return
 
         event_type = event.get("type")
@@ -877,9 +877,11 @@ class WorkerAgent:
         if event.get("worker_session_id") not in (None, self.session_id):
             return
 
+        credentials = event.pop("dataset_token_env", {})
+        delivery = event.pop("output_credentials", {})
+        self.current_job = {key: value for key, value in event.items() if key not in {"hf_token", "checkpoint_input"}}
         expected_revision = event.get("expected_worker_revision")
         if expected_revision is not None or self._update_checkout is not None:
-            self.current_job = event
             if expected_revision is not None and self.revision != expected_revision:
                 raise ValueError("The worker is not running the required source revision.")
             if self._update_checkout is not None:
@@ -889,9 +891,6 @@ class WorkerAgent:
             if revision != self.revision:
                 raise ValueError("The worker checkout no longer matches the running process revision.")
 
-        credentials = event.pop("dataset_token_env", {})
-        delivery = event.pop("output_credentials", {})
-        self.current_job = event
         self._log_tail = ""
         job_id = event["job_id"]
         logger.info(f"Starting job: {job_id}")
