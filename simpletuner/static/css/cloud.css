@@ -792,6 +792,7 @@
     margin: 0;
 }
 
+#cloud-worker-pools .form-select,
 #cloud-vast-offers .form-select {
     appearance: auto;
 }
@@ -999,6 +1000,57 @@
     width: min(49rem, 95vw);
     max-height: 90vh;
     padding: 1.25rem;
+}
+
+#cloud-worker-pools nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-bottom: 1px solid var(--modal-border);
+}
+
+#cloud-worker-pools nav button {
+    background: transparent;
+    color: var(--text-secondary);
+    padding: 0.65rem 0.25rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+#cloud-worker-pools nav button:disabled {
+    opacity: 0.55;
+}
+
+#cloud-worker-pools nav button:is(:hover:enabled, [aria-pressed="true"]) {
+    color: var(--text-primary);
+    border-color: var(--accent-purple);
+}
+
+#cloud-worker-pools .pool-summary {
+    background: var(--field-bg);
+    border-left: 3px solid var(--accent-purple);
+    padding: 0.65rem;
+}
+
+#cloud-worker-pools .flex-grow-1 {
+    min-width: 0;
+}
+
+#cloud-worker-pools .form-label {
+    line-height: 1.3;
+}
+
+#cloud-worker-pools .row {
+    align-items: end;
+}
+
+#cloud-worker-pools .pool-inline-link {
+    background: none;
+    color: var(--text-primary);
+    border: 0;
+    padding: 0;
+    text-decoration: underline;
 }
 
 .vast-worker-dialog::backdrop, #cloud-worker-pools::backdrop {

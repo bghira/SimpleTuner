@@ -171,6 +171,8 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[pools.check_access] = lambda: user
         app.dependency_overrides[pools.get_pool_store] = lambda: self.store
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+            profiles = (await api.get("/worker-pools")).json()["profiles"]
+            self.assertEqual({p["id"]: p["num_gpus"] for p in profiles}["h100-x4"], 4)
             url = "/worker-pools/deployments"
             body = self.start.model_dump(mode="json")
             self.assertEqual((await api.post(url, json=body)).status_code, 409)

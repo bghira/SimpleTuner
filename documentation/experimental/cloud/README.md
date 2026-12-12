@@ -18,11 +18,11 @@ The cloud training system provides:
 
 ## Deploy one worker from a pool
 
-Open **Cloud → Worker Pools → Pool members** from either provider. Name a pool, add trusted Vast.ai host IDs and, if available, select a Replicate hardware profile and a worker-compatible Advanced Trainer version. Pools are private to your account. Connect Remote Access and configure each provider's credentials before deploying.
+Open **Cloud → Worker Pools → Members** from either provider. Name your first pool or select **New pool** to create another. Choose a trusted Vast.ai host or a Replicate hardware profile and a worker-compatible Advanced Trainer version. Adding the first member saves the pool to your account. You can mix providers. Connect Remote Access and configure credentials for each provider before starting a worker. Replicate starts a prediction that can run for up to six hours.
 
-1. In **Deploy worker**, choose the pool, GPU count, minimum VRAM per GPU and minimum rental window. Enter expected traffic to include Vast.ai network costs. Replicate uses the configured hardware rate and is eligible for windows up to six hours.
+1. In **Compare & start**, choose the pool, GPU count, minimum VRAM per GPU and minimum rental window. Enter expected traffic to include Vast.ai network costs. Replicate uses the configured hardware rate and is eligible for windows up to six hours.
 2. Select **Compare offers** and set a maximum estimated hourly price and connection timeout. **Start paid worker** authorizes the listed eligible offers. The orchestrator checks availability and pricing again before each attempt. Actual transfer costs can vary.
-3. Follow startup in **Deployments**. A rejected offer lets SimpleTuner try the next cheapest approved offer. If the worker fails to connect, SimpleTuner verifies that the rental has ended and skips that member for this deployment. An uncertain launch pauses replacement. Check the provider before trying again.
+3. Follow startup in **Launch history**. A rejected offer lets SimpleTuner try the next cheapest approved offer. If the worker fails to connect, SimpleTuner verifies that the rental has ended and skips that member for this deployment. An uncertain launch pauses replacement. Check the provider before trying again.
 
 **Cancel startup** stops further attempts and releases a pending rental. Closing the dialog keeps startup running. Once connected, use **GPU Workers** and **Submit Job**. End the rental at the provider. Pool replacement covers startup only. For a host-local volume or storage-only rental, choose a specific Vast.ai offer.
 

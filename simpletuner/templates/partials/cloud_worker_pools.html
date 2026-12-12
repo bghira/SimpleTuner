@@ -2,34 +2,49 @@
     <dialog id="cloud-worker-pools" x-ref="poolDialog" aria-labelledby="pool-heading" @close="destroy()">
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h3 class="h5 mb-0" id="pool-heading">Worker pools</h3>
-            <button type="button" class="btn-close" aria-label="Close worker pools" @click="$refs.poolDialog.close()"></button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Close worker pools" @click="$refs.poolDialog.close()">
+                <i class="fas fa-times" aria-hidden="true"></i>
+            </button>
         </div>
-        <nav class="d-flex gap-2 flex-wrap mb-3" aria-label="Worker pools">
-            {% for key, title in [('deploy', 'Deploy worker'), ('members', 'Pool members'), ('history', 'Deployments')] %}
-                <button type="button" class="btn btn-sm" :disabled="busy" id="pool-{{ key }}"
-                        :class="page === '{{ key }}' ? 'btn-primary' : 'btn-outline-secondary'"
+        <nav class="mb-3" aria-label="Worker pools">
+            {% for key, title in [('members', 'Members'), ('deploy', 'Compare & start'), ('history', 'Launch history')] %}
+                <button type="button" id="pool-{{ key }}" :aria-pressed="page === '{{ key }}'"
+                        :disabled="busy{% if key == 'deploy' %} || !members.length{% endif %}"
                         @click="changePage('{{ key }}')">{{ title }}</button>
             {% endfor %}
         </nav>
         <p class="alert alert-warning" role="alert" x-show="error" x-text="error"></p>
         <fieldset :disabled="busy" x-show="page !== 'history'">
-            <label class="form-label" for="pool-name">Worker pool</label>
-            <select class="form-select mb-3" id="pool-name" x-model="name" @change="preview = null">
-                <option value="">New pool…</option>
-                <template x-for="pool in Object.keys(pools)" :key="pool">
-                    <option :value="pool" x-text="pool"></option>
-                </template>
-            </select>
+            <div class="d-flex gap-2 align-items-end mb-3" x-show.important="name">
+                <div class="flex-grow-1">
+                    <label class="form-label" for="pool-name">Saved pool</label>
+                    <select class="form-select" id="pool-name" :value="name" @change="selectPool($event.target.value)">
+                        <template x-for="pool in Object.keys(pools)" :key="pool">
+                            <option :value="pool" :selected="pool === name" x-text="pool"></option>
+                        </template>
+                    </select>
+                </div>
+                <button type="button" class="btn btn-outline-secondary text-nowrap" id="pool-new"
+                        @click="selectPool(''); changePage('members')">New pool</button>
+            </div>
             <section x-show="page === 'members'">
-                <p class="text-muted small">Group trusted hosts and trainer versions across providers. Removing a member leaves existing rentals running.</p>
-                <input type="text" class="form-control mb-2" aria-label="New pool name" placeholder="New pool name"
-                       x-show="!Object.hasOwn(pools, name)" x-model="name" maxlength="64">
-                <template x-for="item in pools[name] || []" :key="item.provider + ':' + item.target">
-                    <div class="d-flex justify-content-between align-items-center border-bottom py-2">
-                        <span x-text="describe(item)" :title="item.target"></span>
-                        <button type="button" class="btn btn-sm btn-outline-danger" @click="member(item)">Remove</button>
-                    </div>
-                </template>
+                <div x-show="!name" class="mb-3">
+                    <h4 class="h6">Create a worker pool</h4>
+                    <p class="small text-muted">Save a group of Vast.ai hosts, Replicate trainers or both. Adding the first member saves the pool. You can compare prices before starting a worker.</p>
+                    <label class="form-label" for="pool-new-name">New pool name</label>
+                    <input type="text" class="form-control" id="pool-new-name" placeholder="e.g. Image training" x-model="newName" maxlength="64">
+                    <p class="small text-warning" x-show="Object.hasOwn(pools, newName.trim())">A pool with this name already exists.</p>
+                </div>
+                <div x-show="name" class="mb-3">
+                    <template x-for="item in members" :key="item.provider + ':' + item.target">
+                        <div class="d-flex justify-content-between align-items-center border-bottom py-2 gap-2">
+                            <span class="text-break" x-text="describe(item)" :title="item.target"></span>
+                            <button type="button" class="btn btn-sm btn-outline-danger" @click="member(item)">Remove</button>
+                        </div>
+                    </template>
+                    <p class="small text-muted mt-2">Removing the last member deletes the pool. Running workers stay active.</p>
+                </div>
+                <h4 class="h6" x-text="name ? 'Add a member' : 'First member'"></h4>
                 <div class="row g-2 my-2">
                     <div class="col-sm-4">
                         <label class="form-label" for="pool-provider">Provider</label>
@@ -39,7 +54,7 @@
                         </select>
                     </div>
                     <div class="col-sm-8" x-show="provider === 'vast'">
-                        <label class="form-label" for="pool-host">Host ID</label>
+                        <label class="form-label" for="pool-host">Vast.ai host ID</label>
                         <input id="pool-host" class="form-control" inputmode="numeric" x-model="host">
                     </div>
                     <div class="col-sm-8" x-show="provider === 'replicate'">
@@ -47,38 +62,60 @@
                         <select class="form-select" id="pool-profile" x-model="profile" @change="loadVersions()">
                             <template x-for="p in profiles" :key="p.id"><option :value="p.id" x-text="p.label"></option></template>
                         </select>
-                        <label class="form-label mt-2" for="pool-version">Advanced Trainer version</label>
+                    </div>
+                    <p class="small text-muted" x-show="provider === 'vast'">You can also select an offer in the
+                        <button type="button" class="pool-inline-link" @click="$refs.poolDialog.close(); $dispatch('open-vast-panel', 'offers')">GPU Marketplace</button>
+                        and choose Add to pool.</p>
+                    <div class="col-12" x-show="provider === 'replicate'">
+                        <label class="form-label" for="pool-version">Advanced Trainer version</label>
                         <select class="form-select" id="pool-version" x-model="version" :disabled="!versions?.length">
-                            <template x-for="v in versions || []" :key="v"><option :value="v" x-text="v"></option></template>
+                            <template x-for="v in versions || []" :key="v"><option :value="v" :title="v" x-text="v.length > 16 ? v.slice(0, 12) + '…' + v.slice(-4) : v"></option></template>
                         </select>
+                        <p class="small text-muted mt-2">Replicate starts an Advanced Trainer prediction for up to six hours.</p>
                         <p x-show="versions?.length === 0" class="text-warning small">No published version supports GPU workers on this endpoint.</p>
                     </div>
                 </div>
-                <button type="button" class="btn btn-primary" id="pool-add" @click="member()"
-                        :disabled="!name.trim() || !(provider === 'vast' ? host : version)">Add member</button>
+                <div class="d-flex flex-wrap gap-2 justify-content-end mt-3">
+                    <button type="button" class="btn btn-outline-secondary" x-show="!name && Object.keys(pools).length"
+                            @click="selectPool(Object.keys(pools)[0])">Cancel</button>
+                    <button type="button" class="btn btn-primary" id="pool-add" @click="member()" :disabled="!canAdd"
+                            x-text="duplicate ? 'Already in pool' : name ? 'Add member' : 'Create pool and add member'"></button>
+                </div>
             </section>
             <section x-show="page === 'deploy'">
-                <div class="row g-2 mb-3" @input="preview = null">
-                    {% for key, label, minimum, step in [
-                        ('num_gpus', 'GPUs', 1, 1),
-                        ('min_vram_gb', 'VRAM per GPU (GB)', 1, 1),
-                        ('min_hours', 'Min. hours', 1, 1),
-                        ('min_download_mbps', 'Min download (Mbps)', 0, 'any'),
-                        ('min_upload_mbps', 'Min upload (Mbps)', 0, 'any'),
-                        ('download_tib', 'Download (TiB/hr)', 0, 'any'),
-                        ('upload_tib', 'Upload (TiB/hr)', 0, 'any')
-                    ] %}
-                        <div class="col-6 {{ 'col-md-4' if loop.index <= 3 else 'col-md-3' }}">
-                            <label for="pool-{{ key }}" class="form-label small">{{ label }}</label>
-                            <input type="number" class="form-control" id="pool-{{ key }}" min="{{ minimum }}" step="{{ step }}" x-model.number="filters.{{ key }}">
-                        </div>
-                    {% endfor %}
+                <div class="pool-summary small mb-3">
+                    <strong x-text="members.length + (members.length === 1 ? ' member' : ' members')"></strong>
+                    <span x-show="hasVast"> · Vast.ai instances</span>
+                    <span x-show="hasReplicate"> · Replicate predictions (up to 6 hours)</span>
                 </div>
-                <p class="small text-muted" x-show="filters.min_download_mbps > 0 || filters.min_upload_mbps > 0">
-                    Offers without the requested speed data, including Replicate profiles, are excluded.
-                </p>
-                <button type="button" id="pool-compare" class="btn btn-outline-primary" @click="compare()" :disabled="!pools[name]?.length">Compare offers</button>
-                <span x-show="!pools[name]?.length" class="small ms-2">Add a pool member first.</span>
+                <form @input="preview = null" @submit.prevent="compare()">
+                    {% macro pool_input(key, label, minimum, step=1) %}
+                        <div class="col">
+                            <label for="pool-{{ key }}" class="form-label small">{{ label }}</label>
+                            <input type="number" class="form-control" id="pool-{{ key }}" min="{{ minimum }}" step="{{ step }}"
+                                   {% if minimum %}required{% endif %} {% if key == 'num_gpus' %}max="8"{% endif %} x-model.number="filters.{{ key }}">
+                        </div>
+                    {% endmacro %}
+                    <div class="row row-cols-3 g-2 mb-3">
+                        {{ pool_input('num_gpus', 'GPUs', 1) }}
+                        {{ pool_input('min_vram_gb', 'Min VRAM / GPU (GB)', 1) }}
+                        {{ pool_input('min_hours', 'Min hours', 1) }}
+                    </div>
+                    <fieldset x-show="hasVast" :disabled="!hasVast" class="mb-3">
+                        <legend class="h6">Vast.ai network</legend>
+                        <div class="row row-cols-2 row-cols-md-4 g-2">
+                            {{ pool_input('min_download_mbps', 'Min download (Mbps)', 0, 'any') }}
+                            {{ pool_input('min_upload_mbps', 'Min upload (Mbps)', 0, 'any') }}
+                            {{ pool_input('download_tib', 'Download (TiB/hr)', 0, 'any') }}
+                            {{ pool_input('upload_tib', 'Upload (TiB/hr)', 0, 'any') }}
+                        </div>
+                    </fieldset>
+                    <p class="small text-warning" x-show="hasReplicate && (filters.min_download_mbps > 0 || filters.min_upload_mbps > 0)">
+                        Minimum network speeds exclude Replicate because it does not report speeds.
+                    </p>
+                    <p class="small text-warning" x-show="hasReplicate && filters.min_hours > 6">A minimum above six hours excludes Replicate.</p>
+                    <button type="submit" id="pool-compare" class="btn btn-primary" :disabled="!members.length">Compare offers</button>
+                </form>
                 <template x-if="preview">
                     <div>
                         <p class="small text-warning mt-2" x-show="preview.unavailable.length"
@@ -120,14 +157,14 @@
             </section>
         </fieldset>
         <section x-show="page === 'history'">
-            <p class="small text-muted">Closing this dialog leaves deployments running. Cancel startup to release a pending rental. Manage connected workers with their provider.</p>
-            <p x-show="!deployments.length">No deployments yet.</p>
+            <p class="small text-muted">This history covers launches from all your pools. Closing this dialog leaves workers running.</p>
+            <p x-show="!error && !deployments.length">No workers have been started from a pool yet.</p>
             <template x-for="job in deployments" :key="job.request_id">
                 <div class="border-top py-2">
                     <strong x-text="job.pool + ' · ' + job.phase"></strong>
                     <span x-text="' · Attempts ' + job.attempts"></span>
                     <p class="mb-1 small text-break" x-text="job.message"></p>
-                    <p class="mb-1 small text-break" x-show="job.selected" x-text="job.selected && describe(job.selected.member) + (job.resource ? ' · Rental ' + job.resource : '')"></p>
+                    <p class="mb-1 small text-break" x-show="job.selected" x-text="job.selected && describe(job.selected.member) + (job.resource ? (job.selected.member.provider === 'vast' ? ' · Instance #' : ' · Prediction ') + job.resource : '')"></p>
                     <template x-for="failed in job.timed_out || []" :key="failed.provider + failed.target">
                         <p class="text-warning small mb-1" x-text="'Timed out · ' + describe(failed)"></p>
                     </template>
