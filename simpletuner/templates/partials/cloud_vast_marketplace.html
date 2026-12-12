@@ -2,7 +2,7 @@
 
 <section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
          x-effect="if (workerMarketplace === 'vast') loadVastSettings()"
-         @open-vast-panel.window="workerMarketplace = 'vast'; openVastPanel($event.detail)"
+         @open-vast-panel.window="selectProviderTab('vast'); openVastPanel($event.detail)"
          x-cloak aria-label="Vast.ai marketplace">
     <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Vast.ai resources">
         {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('instances', 'Instances', 'server'), ('volumes', 'Volumes', 'database'), ('hosts', 'Host bans', 'ban')] %}

@@ -366,16 +366,17 @@ class SeleniumTestCase(unittest.TestCase):
 
     @staticmethod
     def _reset_browser_state(driver: webdriver.Remote) -> None:
-        try:
-            driver.get("about:blank")
-        except WebDriverException:
-            pass
+        # Clear the app's storage while the browser still has access to its origin.
         try:
             driver.delete_all_cookies()
         except WebDriverException:
             pass
         try:
             driver.execute_script("window.sessionStorage.clear(); window.localStorage.clear();")
+        except WebDriverException:
+            pass
+        try:
+            driver.get("about:blank")
         except WebDriverException:
             pass
 

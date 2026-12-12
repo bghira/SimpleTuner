@@ -10582,37 +10582,49 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("vast_cloud_marketplace", scenario)
 
-    def test_reopening_cloud_keeps_vast_panels_out_of_replicate(self):
+    def test_cloud_remembers_provider_across_navigation_and_refresh(self):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
             wait = WebDriverWait(driver, 15)
             vast = (By.CSS_SELECTOR, "[data-provider-tab='vast']")
-            offers = (By.ID, "cloud-vast-offers")
-            wait.until(EC.element_to_be_clickable(vast)).click()
-            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-vast-offers']"))).click()
-            wait.until(EC.visibility_of_element_located(offers))
+            replicate = (By.CSS_SELECTOR, "[data-provider-tab='replicate']")
+            marketplace = (By.ID, "cloud-vast-marketplace")
 
-            driver.execute_script(
-                """
-                document.getElementById('tab-content').addEventListener('htmx:afterSettle', () => {
-                    window.cloudSettled = true;
-                }, {once: true});
-                """
-            )
-            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']").click()
-            wait.until(lambda d: d.execute_script("return window.cloudSettled"))
-            wait.until(
-                EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-provider-tab='replicate'][aria-pressed='true']"))
-            )
-            for panel in ("cloud-vast-marketplace", "cloud-job-queue"):
-                self.assertFalse(driver.find_element(By.ID, panel).is_displayed(), panel)
+            def assert_provider(provider):
+                tab = wait.until(EC.element_to_be_clickable(provider))
+                self.assertEqual(tab.get_attribute("aria-pressed"), "true")
+                self.assertEqual(driver.find_element(*marketplace).is_displayed(), provider == vast)
+                submit = driver.find_element(By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn")
+                self.assertEqual(
+                    submit.get_attribute("aria-controls"),
+                    "training-launch-picker-vast" if provider == vast else "cloud-pre-submit",
+                )
 
+            assert_provider(replicate)
             driver.find_element(*vast).click()
-            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-marketplace")))
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-vast-offers']"))).click()
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
+
+            old_tab = driver.find_element(*vast)
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']").click()
+            wait.until(EC.staleness_of(old_tab))
+            assert_provider(vast)
+
+            old_tab = driver.find_element(*vast)
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='basic']").click()
+            wait.until(EC.staleness_of(old_tab))
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']").click()
+            assert_provider(vast)
             for panel in ("cloud-vast-offers", "cloud-vast-volumes", "cloud-vast-hosts"):
                 self.assertFalse(driver.find_element(By.ID, panel).is_displayed(), panel)
-            driver.find_element(By.CSS_SELECTOR, "[aria-controls='cloud-vast-offers']").click()
-            wait.until(EC.visibility_of_element_located(offers))
+
+            driver.refresh()
+            assert_provider(vast)
+            driver.find_element(*replicate).click()
+            assert_provider(replicate)
+            self.assertFalse(driver.find_element(By.ID, "cloud-job-queue").is_displayed())
+            driver.refresh()
+            assert_provider(replicate)
 
         self.for_each_browser("cloud_reopen", scenario)
 
@@ -10927,6 +10939,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             field("hours").clear()
             field("hours").send_keys("72")
 
+            driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']").click()
             driver.refresh()
             open_form(pools)
             for name, value in {"gpus": "8", "vram": "80", **values}.items():
@@ -10939,6 +10952,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(download.get_property("value"), "")
             driver.execute_script("arguments[0].requestSubmit()", driver.find_element(*form))
             wait.until(lambda d: d.execute_script("return window.offerRequests.length === 1"))
+            driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']").click()
             driver.refresh()
             open_form({})
             self.assertEqual(field("min-download").get_property("value"), "")
