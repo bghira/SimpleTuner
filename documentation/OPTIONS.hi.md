@@ -2069,9 +2069,11 @@ Upstream option mapping (LayerSync → SimpleTuner):
 
 - **What**: training resume करना है या नहीं और कहाँ से। `latest`, local checkpoint नाम/पथ, या S3/R2 URI स्वीकार करता है।
 - **Why**: saved state से training जारी रखने देता है, manual रूप से या latest उपलब्ध checkpoint से।
-- **Remote resume**: पूरा URI (`s3://bucket/jobs/.../checkpoint-100`) या bucket-relative key (`jobs/.../checkpoint-100`) दें। `latest` केवल local `output_dir` पर काम करता है。
-- **Requirements**: remote resume के लिए publishing_config में S3 entry (bucket + credentials) चाहिए जो checkpoint read कर सके।
+- **Remote resume**: पूरा URI (`s3://bucket/jobs/.../checkpoint-100`) या bucket-relative key (`jobs/.../checkpoint-100`) दें।
+- **Requirements**: S3/R2 URI से फिर शुरू करने के लिए publishing_config में S3 entry (bucket + credentials) चाहिए जो checkpoint read कर सके।
 - **Notes**: remote checkpoints में `checkpoint_manifest.json` होना चाहिए (हाल की SimpleTuner runs से generated)। एक checkpoint में `unet` और वैकल्पिक रूप से `unet_ema` subfolder होता है। `unet` को किसी भी Diffusers layout SDXL मॉडल में रखा जा सकता है, जिससे इसे सामान्य मॉडल की तरह उपयोग किया जा सकता है।
+
+प्रबंधित स्टोरेज में `latest` उसी एनवायरनमेंट और गंतव्य पर आपके सबसे हाल के रन का सबसे बड़ा चेकपॉइंट स्टेप चुनता है। पहला रन नए सिरे से शुरू होता है। नाम से चुना गया चेकपॉइंट न मिले या पिछले रन का चेकपॉइंट अनुपयोगी हो तो लॉन्च रुक जाता है। नए सिरे से शुरू करने के लिए None चुनें। ऑर्केस्ट्रेटर लौटाया गया स्टेट निर्धारित worker को स्ट्रीम करता है। स्थानीय डायरेक्टरी के लिए वही मुख्य worker चाहिए। Hub या S3/R2 पर चेकपॉइंट प्रकाशन चालू करें और पढ़ने व लिखने वाला विश्वसनीय गंतव्य चुनें। Hub पूरा ट्रेनिंग स्टेट `simpletuner-checkpoints/<job-id>/` में रखता है। निजी रिपॉज़िटरी इस्तेमाल करें, worker अपडेट करें और ट्रेनिंग टोपोलॉजी और डेटासेट सेटिंग न बदलें।
 
 > ℹ️ PixArt, SD3, या Hunyuan जैसे transformer मॉडल `transformer` और `transformer_ema` subfolder नाम उपयोग करते हैं।
 

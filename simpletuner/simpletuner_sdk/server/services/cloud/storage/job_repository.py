@@ -888,6 +888,31 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_list)
 
+    async def worker_resume_source(self, owner, environment, target):
+        from ...worker_resume import target_identity
+
+        def lookup():
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM jobs
+                    WHERE user_id = ? AND config_name = ? AND provider = 'worker'
+                      AND started_at IS NOT NULL AND status IN ('completed', 'failed', 'cancelled')
+                      AND json_extract(metadata, '$.output_destination.kind') = ?
+                    ORDER BY started_at DESC, job_id DESC
+                    """,
+                    (owner, environment, target[0]),
+                )
+                for row in rows:
+                    job = self._row_to_job(row)
+                    if target_identity(job.metadata["output_destination"], job.metadata.get("worker_id")) == target:
+                        return job
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(lookup)
+
     async def get_checkpoint_source_job(self, environment: str, user_id: int | None) -> UnifiedJob | None:
         """Prefer live training, then the last run that started in this environment."""
 

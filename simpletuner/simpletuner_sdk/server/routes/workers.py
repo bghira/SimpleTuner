@@ -1231,6 +1231,42 @@ async def _job_output_worker(job_id: str, token: str, *, output: str):
     return job, worker
 
 
+@router.get("/job/{job_id}/resume-checkpoint")
+async def stream_resume_checkpoint(job_id: str, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    from simpletuner.checkpoint_storage import OrchestratorCheckpointStore, is_checkpoint_name
+
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.worker_resume import returned_checkpoint, target_identity
+
+    worker = await validate_worker_token(x_worker_token)
+    jobs = get_job_repository()
+    job = await _assigned_job(jobs, job_id, worker, reports_progress=False)
+    plan = job.metadata.get("checkpoint_source") or {}
+    if (
+        job.provider != "worker"
+        or job.status not in WORKER_JOB_ACTIVE_STATUSES
+        or plan.get("kind") != "return"
+        or not is_checkpoint_name(plan["name"])
+    ):
+        raise HTTPException(409, "This assignment has no returned checkpoint to restore.")
+    source = await jobs.get(plan["job_id"])
+    if (
+        not source
+        or source.provider != "worker"
+        or source.user_id != job.user_id
+        or source.config_name != job.config_name
+        or target_identity(source.metadata.get("output_destination", {}), None)
+        != target_identity(job.metadata["output_destination"], None)
+    ):
+        raise HTTPException(404, "Resume source unavailable.")
+    try:
+        checkpoint = await asyncio.to_thread(returned_checkpoint, source, plan["name"])
+        chunks = await asyncio.to_thread(OrchestratorCheckpointStore.write, checkpoint)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "The selected checkpoint is no longer available.") from exc
+    return StreamingResponse(chunks, media_type="application/x-tar")
+
+
 async def _archive_worker(job_id: str, token: str):
     job, worker = await _job_output_worker(job_id, token, output="an output archive")
     if not wants_worker_outputs(job.metadata.get("config") or {}):

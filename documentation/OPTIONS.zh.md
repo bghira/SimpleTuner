@@ -2074,9 +2074,11 @@ LayerSync 通过在同一 Transformer 内让“学生”层对齐更强的“教
 
 - **内容**：指定是否以及从何处恢复训练。接受 `latest`、本地检查点名称/路径或 S3/R2 URI。
 - **原因**：允许从已保存的状态继续训练，可手动指定或使用最新可用检查点。
-- **远程恢复**：提供完整 URI (`s3://bucket/jobs/.../checkpoint-100`) 或相对 bucket 的 key (`jobs/.../checkpoint-100`)。`latest` 仅适用于本地 `output_dir`。
-- **要求**：远程恢复需要在 publishing_config 中提供可读取检查点的 S3 配置（bucket + credentials）。
+- **远程恢复**：提供完整 URI (`s3://bucket/jobs/.../checkpoint-100`) 或相对 bucket 的 key (`jobs/.../checkpoint-100`)。
+- **要求**：从 S3/R2 URI 恢复需要在 publishing_config 中提供可读取检查点的 S3 配置（bucket + credentials）。
 - **注意**：远程检查点必须包含 `checkpoint_manifest.json`（由较新的 SimpleTuner 运行生成）。检查点由 `unet` 与可选 `unet_ema` 子目录组成。`unet` 可直接放入 Diffusers 布局的 SDXL 模型中，像普通模型一样使用。
+
+使用托管存储时，`latest` 选择同一环境和目标下本人最近一次运行中步数最大的检查点。首次运行从头开始。指定的检查点不存在或匹配运行的检查点不可用时，启动会中止。选择 None 可从头开始。协调器将返回的状态流式传输到分配的工作节点。使用节点目录时，主节点必须相同。使用 Hub 或 S3/R2 时，请启用检查点发布并选择可信且可读写的目标。Hub 将完整训练状态保存到 `simpletuner-checkpoints/<job-id>/`。请使用私有仓库，更新工作节点软件，并保持训练拓扑和数据集设置不变。
 
 > ℹ️ PixArt、SD3、Hunyuan 等 Transformer 模型使用 `transformer` 与 `transformer_ema` 子目录名称。
 

@@ -2072,9 +2072,11 @@ Mapeo de opciones upstream (LayerSync → SimpleTuner):
 
 - **Qué**: Especifica si y desde dónde reanudar el entrenamiento. Acepta `latest`, un nombre/ruta local de checkpoint o un URI S3/R2.
 - **Por qué**: Permite continuar entrenando desde un estado guardado, ya sea especificado manualmente o el más reciente disponible.
-- **Reanudación remota**: Proporciona un URI completo (`s3://bucket/jobs/.../checkpoint-100`) o una clave relativa al bucket (`jobs/.../checkpoint-100`). `latest` solo funciona con `output_dir` local.
-- **Requisitos**: La reanudación remota necesita una entrada S3 en publishing_config (bucket + credenciales) que pueda leer el checkpoint.
+- **Reanudación remota**: Proporciona un URI completo (`s3://bucket/jobs/.../checkpoint-100`) o una clave relativa al bucket (`jobs/.../checkpoint-100`).
+- **Requisitos**: La reanudación desde un URI S3/R2 necesita una entrada S3 en publishing_config (bucket + credenciales) que pueda leer el checkpoint.
 - **Notas**: Los checkpoints remotos deben incluir `checkpoint_manifest.json` (generado por ejecuciones recientes de SimpleTuner). Un checkpoint se compone de un subdirectorio `unet` y opcionalmente `unet_ema`. El `unet` puede colocarse en cualquier layout de Diffusers para SDXL, permitiendo usarlo como lo harías con un modelo normal.
+
+Con almacenamiento gestionado, `latest` elige el paso más alto de tu última ejecución en el mismo entorno y destino. La primera ejecución empieza de cero. Si falta el checkpoint indicado o el de la ejecución correspondiente no se puede usar, el inicio se detiene. Elige None para empezar de cero. El orquestador transmite el estado devuelto al worker asignado. Un directorio local requiere el mismo worker principal. Para Hub o S3/R2, activa la publicación de checkpoints en un destino de confianza con acceso de lectura y escritura. Hub guarda el estado completo en `simpletuner-checkpoints/<job-id>/`. Usa un repositorio privado, actualiza el worker y conserva la topología y la configuración del conjunto de datos.
 
 > ℹ️ Los modelos transformer como PixArt, SD3 o Hunyuan usan los nombres de subcarpeta `transformer` y `transformer_ema`.
 

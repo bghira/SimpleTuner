@@ -380,7 +380,7 @@ class WorkerManager:
                         await reconcile_power(self, worker, waiting)
 
     @staticmethod
-    async def _submit_event(job, workers=()):
+    async def _submit_event(job, workers=(), *, store=None):
         from simpletuner.worker_artifacts import wants_worker_outputs
 
         from .dataset_credentials import dataset_token_environment
@@ -395,10 +395,21 @@ class WorkerManager:
         if workers and job.provider == "worker" and not metadata.get("group_check") and not metadata.get("replay_inputs"):
             destination = metadata.get("output_destination")
             if not destination and job.user_id is not None:
+                from .worker_resume import prepare_worker_resume
+
                 destination = prepare_worker_output(config, job.user_id, workers, job.job_id)
+                metadata.update(config=dict(config), output_destination=destination)
+                if config.get("resume_from_checkpoint") or config.get("--resume_from_checkpoint"):
+                    await prepare_worker_resume(store, metadata, job.user_id, job.config_name, workers[0].worker_id)
             if destination:
                 delivery = worker_delivery(job.user_id, destination, workers)
-                metadata.update(config=dict(config), output_destination=destination)
+                if destination["kind"] == "hub" and destination["checkpoints"]:
+                    delivery["checkpoint_hub"] = destination["repo"]
+                if metadata.get("checkpoint_source") and not metadata.get("worker_resume"):
+                    delivery["checkpoint_source"] = metadata["checkpoint_source"]
+                if "checkpoint_source" in delivery or "checkpoint_hub" in delivery:
+                    if not all(w.gpu_info.get("checkpoint_storage") for w in workers):
+                        raise StorageConflict("Update all selected workers to read and write full managed checkpoints.")
         if not wants_worker_outputs(config):
             config.pop("return_worker_outputs", None)
             config.pop("--return_worker_outputs", None)
@@ -548,7 +559,7 @@ class WorkerManager:
             return
         delivered = False
         try:
-            event = await self._submit_event(job, workers)
+            event = await self._submit_event(job, workers, store=self.job_store)
             claimed = await self.job_store.update_job(
                 job.job_id,
                 {
@@ -703,7 +714,7 @@ class WorkerManager:
 
         from datetime import datetime, timezone
 
-        event = await self._submit_event(job, [worker])
+        event = await self._submit_event(job, [worker], store=self.job_store)
         event.update(worker.gpu_breaker_options())
 
         if worker.gpu_ids:

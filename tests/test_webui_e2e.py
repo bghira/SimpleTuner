@@ -10474,8 +10474,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
         settings = {
             **initial,
             "cloud": "Hub",
-            "workers": {"other": "@return"},
+            "workers": {**initial["workers"], "other": "@return"},
+            "vast": "",
             "destinations": [
+                *initial["destinations"],
                 {"name": "Hub", "kind": "hub", "repo": "team/model", "hub_token": "test-write"},
                 {"name": "Disk", "kind": "directory", "path": "local"},
             ],

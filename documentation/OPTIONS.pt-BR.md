@@ -2067,9 +2067,11 @@ Mapeamento de opcoes upstream (LayerSync → SimpleTuner):
 
 - **O que**: Especifica se e de onde retomar o treinamento. Aceita `latest`, um nome/caminho local de checkpoint ou um URI S3/R2.
 - **Por que**: Permite continuar de um estado salvo, manualmente ou do mais recente.
-- **Retomada remota**: Forneca um URI completo (`s3://bucket/jobs/.../checkpoint-100`) ou uma chave relativa ao bucket (`jobs/.../checkpoint-100`). `latest` so funciona com `output_dir` local.
-- **Requisitos**: A retomada remota precisa de uma entrada S3 em publishing_config (bucket + credenciais) que consiga ler o checkpoint.
+- **Retomada remota**: Forneca um URI completo (`s3://bucket/jobs/.../checkpoint-100`) ou uma chave relativa ao bucket (`jobs/.../checkpoint-100`).
+- **Requisitos**: A retomada a partir de um URI S3/R2 precisa de uma entrada S3 em publishing_config (bucket + credenciais) que consiga ler o checkpoint.
 - **Notas**: Checkpoints remotos devem incluir `checkpoint_manifest.json` (gerado por execucoes recentes do SimpleTuner). Um checkpoint e composto de um subdiretorio `unet` e opcionalmente `unet_ema`. O `unet` pode ser colocado em qualquer layout Diffusers SDXL para usar como modelo normal.
+
+Com armazenamento gerenciado, `latest` escolhe o maior passo da sua última execução no mesmo ambiente e destino. A primeira execução começa do zero. Se o checkpoint solicitado faltar ou o da execução correspondente estiver inutilizável, a inicialização para. Escolha None para começar do zero. O orquestrador transmite o estado recebido ao worker atribuído. Um diretório local exige o mesmo worker principal. Para Hub ou S3/R2, ative a publicação de checkpoints em um destino confiável com acesso de leitura e escrita. O Hub salva o estado completo em `simpletuner-checkpoints/<job-id>/`. Use um repositório privado, atualize o worker e mantenha a topologia e as configurações do conjunto de dados.
 
 > ℹ️ Modelos transformer como PixArt, SD3 ou Hunyuan usam os subdiretorios `transformer` e `transformer_ema`.
 

@@ -692,6 +692,12 @@ async def submit_worker_job(
             metadata["output_destination"] = prepare_worker_output(metadata["config"], user.id, workers, job_id)
         except StorageConflict as exc:
             return LocalJobSubmitResponse(success=False, storage_required=True, error=str(exc))
+        from ..services.worker_resume import prepare_worker_resume
+
+        try:
+            await prepare_worker_resume(manager.job_store, metadata, user.id, config_name, target_worker_id)
+        except StorageConflict as exc:
+            return LocalJobSubmitResponse(success=False, error=str(exc))
     if saved_config_revision is not None:
         metadata["saved_config_revision"] = saved_config_revision
     if group_check:

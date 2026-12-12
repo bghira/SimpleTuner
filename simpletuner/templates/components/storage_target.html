@@ -14,7 +14,8 @@
             <input class="form-control" type="password" autocomplete="new-password" x-model="draft.hub_token" {% if remote %}required{% endif %}>
         </label>
         <p class="small text-muted">Use a token scoped to this repository. Storage encrypts it and sends it to your selected workers. Local and Replicate runs use their existing Hub login.</p>
-        <label><input type="checkbox" x-model="draft.checkpoints"> Publish checkpoints</label>
+        <label><input type="checkbox" x-model="draft.checkpoints"> Publish full training checkpoints for worker resume</label>
+        <p class="small text-muted">Includes optimizer and training state. Use a private repository you trust.</p>
     </div>
 </template>
 <template x-if="draft.kind === 's3'">
