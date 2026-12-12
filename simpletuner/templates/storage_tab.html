@@ -1,49 +1,78 @@
+{% from 'partials/hero_cta.html' import hero_cta %}
 <link rel="stylesheet" href="/static/css/admin.css" id="css-admin-storage">
-<div class="tab-fragment" id="storage-tab-content" data-tab-name="storage" x-data="storagePage()">
-    <div class="admin-header">
-        <h4><i class="fas fa-hard-drive me-2"></i>Storage</h4>
-        <p class="text-muted mb-0">Choose where your training runs save results. Explicit publishing and return settings in a run take priority.</p>
+<div class="tab-fragment" id="storage-tab-content" data-tab-name="storage" x-data="storagePage()" x-cloak>
+    {{ hero_cta(
+        theme='indigo',
+        icon_class='fa-hard-drive',
+        title='Where should training results go?',
+        description='Keep the settings in each run, send results back to this server, or set up a directory, a Hub repository or an S3-compatible bucket.',
+        show_condition="showHeroCTA && tab === 'outputs'",
+        dismiss_method='dismissHeroCTA()',
+        cta_primary={'label': 'Set up a storage target', 'icon': 'fa-plus', 'action': "switchTab('targets')"},
+        cta_secondary={'label': 'Review defaults', 'action': 'dismissHeroCTA()'}
+    ) }}
+    <div class="settings-tabs" role="tablist" aria-label="Storage" @keydown="navigateSettingsTabs($event)">
+        {% for key, label, icon in [('outputs', 'Training outputs', 'fa-folder-open'), ('targets', 'Storage targets', 'fa-hard-drive'), ('cache', 'Model cache', 'fa-layer-group')] %}
+        <button type="button" role="tab" id="storage-tab-{{ key }}" aria-controls="storage-panel-{{ key }}"
+                :aria-selected="tab === '{{ key }}'" :tabindex="tab === '{{ key }}' ? 0 : -1"
+                @click="switchTab('{{ key }}')" :disabled="busy">
+            <i class="fas {{ icon }} me-2" aria-hidden="true"></i>{{ label }}
+        </button>
+        {% endfor %}
     </div>
+    <div class="my-2 text-success" role="status" x-show="notice" x-text="notice"></div>
+    <div class="my-2 text-danger" role="alert" x-show="error" x-text="error"></div>
     <template x-if="settings">
         <fieldset :disabled="busy">
-            <div class="card p-3 mb-3">
-                <div class="d-flex align-items-center justify-content-between mb-2">
-                    <h5>Output defaults</h5>
-                    <button type="button" id="storage-save" class="btn btn-primary" @click="save()">Save storage</button>
+            <section class="storage-panel" id="storage-panel-outputs" role="tabpanel" aria-labelledby="storage-tab-outputs"
+                     x-show="tab === 'outputs'">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                    <h5 class="mb-0">Output defaults</h5>
+                    <button type="button" id="storage-save" class="btn btn-primary" @click="saveDefaults()" :disabled="!changed">Save defaults</button>
                 </div>
-                <p class="small text-muted">A worker inherits its provider’s default unless you override it here. For a group, the first worker determines delivery. Returning a job transfers its completed output directory. Replicate needs a reachable webhook.</p>
+                <p>Publishing and return settings in a run take priority. For a group, the first worker determines where results go.</p>
                 <template x-for="row in rows" :key="row.key">
-                    <label class="row align-items-center gy-1 mb-2">
-                        <span class="col-md-5 text-break" x-text="row.name"></span>
-                        <span class="col-md-7">
-                            <select class="form-select" :id="'storage-' + row.key" @change="edit(row, $event.target.value)">
-                                <template x-for="option in choices(row)" :key="option.value">
-                                    <option :value="option.value" x-text="option.title"
-                                            :selected="((row.worker ? settings.workers : settings)[row.key] || '') === option.value"></option>
-                                </template>
-                            </select>
-                        </span>
-                    </label>
-                </template>
-            </div>
-            <div class="card p-3 mb-3">
-                <h5>Destinations</h5>
-                <template x-for="d in settings.destinations" :key="d.name">
-                    <div class="d-flex align-items-center flex-wrap mb-2 gap-2">
-                        <strong x-text="d.name"></strong>
-                        <span class="text-muted text-break" x-text="d.kind === 'hub' ? 'Hub · ' + d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
-                        <button type="button" class="btn btn-sm btn-outline-danger ms-auto" :disabled="!!draft"
-                                @click="if (confirm('Remove this destination and save the current defaults? Stored files will stay in place.')) save(d.name)">Remove</button>
+                    <div class="storage-row" :class="{'storage-provider': row.inherit}" x-data="{get options() { return this.choices(this.row); }}">
+                        <label :for="'storage-' + row.key" x-text="row.name"></label>
+                        <select class="form-select" :id="'storage-' + row.key" :aria-describedby="'storage-help-' + row.key"
+                                x-model="defaults[row.key]" @change="notice = ''">
+                            <template x-for="option in options" :key="option.value">
+                                <option :value="option.value" x-text="option.title" :selected="defaults[row.key] === option.value"></option>
+                            </template>
+                        </select>
+                        <span class="small" :id="'storage-help-' + row.key" x-text="options.find(o => o.value === defaults[row.key])?.help"></span>
                     </div>
                 </template>
-                <div class="d-flex flex-wrap gap-2" x-show="!draft">
-                    <button type="button" class="btn btn-outline-secondary" @click="start('directory')">+ Directory</button>
-                    <button type="button" class="btn btn-outline-secondary" @click="start('hub')">+ Hugging Face Hub</button>
-                    <button type="button" class="btn btn-outline-secondary" @click="start('s3')">+ S3 or R2</button>
+                <p class="storage-note mb-0"><i class="fas fa-server me-2" aria-hidden="true"></i>To override one GPU worker, open <strong>Configure Worker → Storage</strong>.</p>
+            </section>
+            <section class="storage-panel" id="storage-panel-targets" role="tabpanel" aria-labelledby="storage-tab-targets"
+                     x-show="tab === 'targets'">
+                <h5>Storage targets</h5>
+                <p>Save a destination here, then choose it in Training outputs or for an individual worker. Removing a target leaves its files in place.</p>
+                <template x-for="d in settings.destinations" :key="d.name">
+                    <div class="storage-target">
+                        <strong x-text="d.name"></strong>
+                        <span class="text-break" x-text="d.kind === 'hub' ? 'Hub · ' + d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
+                        <button type="button" class="btn btn-sm btn-outline-danger" :disabled="!!draft" @click="removeTarget(d.name)">Remove</button>
+                    </div>
+                </template>
+                <div class="storage-target-types" x-show="!draft">
+                    {% for kind, name, description, icon in [
+                        ('directory', 'Directory', 'Write a folder per run on the training machine.', 'fa-folder'),
+                        ('hub', 'Hugging Face Hub', 'Publish models to a Hub repository.', 'fa-cloud-arrow-up'),
+                        ('s3', 'S3 or R2', 'Upload results to an object storage bucket.', 'fa-database')
+                    ] %}
+                    <button type="button" @click="start('{{ kind }}')">
+                        <i class="fas {{ icon }}" aria-hidden="true"></i>
+                        <strong>+ {{ name }}</strong>
+                        <span class="small">{{ description }}</span>
+                    </button>
+                    {% endfor %}
                 </div>
                 <template x-if="draft">
-                    <div class="d-grid gap-2">
-                        <label>Destination name<input class="form-control" id="storage-name" x-model="draft.name"></label>
+                    <div class="storage-draft d-grid gap-3">
+                        <h6 x-text="({directory: 'Add directory', hub: 'Add Hugging Face Hub repository', s3: 'Add S3 or R2 bucket'})[draft.kind]"></h6>
+                        <label>Target name<input class="form-control" id="storage-name" x-model="draft.name"></label>
                         <template x-if="draft.kind === 'directory'">
                             <label>Directory on the training machine (one subdirectory per run)
                                 <input class="form-control" id="storage-path" x-model="draft.path">
@@ -75,14 +104,19 @@
                                 <label><input type="checkbox" x-model="draft.validations"> Publish validation samples during training</label>
                             </div>
                         </template>
-                        <button type="button" class="btn btn-outline-secondary" @click="draft = null">Cancel</button>
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-primary" id="storage-target-save" @click="saveTarget()">Save target</button>
+                            <button type="button" class="btn btn-outline-secondary" @click="draft = null; error = notice = ''">Cancel</button>
+                        </div>
                     </div>
                 </template>
-            </div>
-            <section class="card p-3 model-cache" x-show="localCache || cacheWorkers.length">
+            </section>
+            <section class="storage-panel model-cache" id="storage-panel-cache" role="tabpanel" aria-labelledby="storage-tab-cache"
+                     x-show="tab === 'cache'">
                 <h5>Hugging Face model cache</h5>
-                <p class="text-muted small">Review a machine’s cached revisions. Removal also affects other users of that cache. Stop jobs that share it before removing a revision.</p>
-                <div class="d-flex gap-2 flex-wrap">
+                <p x-show="!localCache && !cacheWorkers.length">Register a GPU worker to inspect its model cache. Only administrators can manage this server’s cache.</p>
+                <p class="small" x-show="localCache || cacheWorkers.length">Review a machine’s cached revisions. Removal also affects other users of that cache. Stop jobs that share it before removing a revision.</p>
+                <div class="d-flex gap-2 flex-wrap" x-show.important="localCache || cacheWorkers.length">
                     <select class="form-select w-auto" aria-label="Cache location" x-model="cacheWorker" @change="inventory = null; filterCache('')">
                         <template x-if="localCache"><option value="">This server</option></template>
                         <template x-for="w in cacheWorkers" :key="w.id">
@@ -153,6 +187,4 @@
             </section>
         </fieldset>
     </template>
-    <div class="mt-2 text-success" role="status" x-text="notice"></div>
-    <div class="mt-2 text-danger" role="alert" x-text="error"></div>
 </div>

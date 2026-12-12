@@ -23,6 +23,7 @@ global.navigator.clipboard = {
 };
 
 // Load the workers module
+require('../../simpletuner/static/js/modules/admin/storage.js');
 require('../../simpletuner/static/js/modules/admin/workers.js');
 
 describe('adminWorkerMethods', () => {
@@ -945,6 +946,34 @@ describe('adminWorkerMethods', () => {
                 expect(context.workerTokenModalOpen).toBe(false);
             }
         );
+
+        test('keeps the worker override separate and reports a storage conflict after saving other settings', async () => {
+            const settings = {
+                revision: 8, cloud: '@return', vast: 'Mount', workers: {other: '@return'},
+                destinations: [{kind: 'directory', name: 'Mount', path: 'results'}],
+            };
+            context.showConfigureWorkerModal({...worker, provider: 'vast'});
+            const form = context.workerConfig;
+            fetch.mockResolvedValueOnce({ok: true, json: async () => ({
+                settings, workers: [{id: worker.worker_id, provider: 'vast'}],
+            })});
+            await context.selectWorkerTab('Storage');
+            expect(form.storage.choices[0].title).toBe('Inherit · Mount');
+            form.storage.output = '@environment';
+            form.address = 'updated.internal';
+            fetch.mockResolvedValueOnce({ok: true}).mockResolvedValueOnce({
+                ok: false, json: async () => ({detail: 'Storage changed in another window.'}),
+            });
+            await context.saveWorkerConfiguration();
+            expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+                ...settings, workers: {other: '@return', 'gpu-1': '@environment'},
+            });
+            expect(form.error).toContain('Worker settings saved.');
+            expect(form.error).toContain('Storage changed');
+            expect(form.storage.changed).toBe(true);
+            expect(context.workerConfigChanges()).toEqual({});
+            expect(context.$refs.workerConfigDialog.close).not.toHaveBeenCalled();
+        });
 
         test('retains input on a rejected address and allows retry', async () => {
             context.workerConfig.address = 'invalid';

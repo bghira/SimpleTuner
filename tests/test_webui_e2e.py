@@ -752,7 +752,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 self.assertIn(reported, dialog.text)
                 self.assertEqual(
                     [tab.text for tab in dialog.find_elements(By.CSS_SELECTOR, '[role="tab"]')],
-                    ["Network", "GPUs", "Monitoring"],
+                    ["Network", "GPUs", "Monitoring", "Storage"],
                 )
                 return dialog, dialog.find_element(By.NAME, "distributed_address_override")
 
@@ -779,6 +779,12 @@ class ConfigureWorkerTestCase(WebUITestCase):
             threshold = dialog.find_element(By.NAME, "gpu_slowdown_polls")
             self.assertEqual(threshold.get_property("value"), "1")
             threshold.send_keys(Keys.END, Keys.BACKSPACE, "0")
+            self.select_config_tab(driver, "Storage")
+            output = (By.CSS_SELECTOR, "dialog[open] select.worker-storage")
+            picker = Select(wait.until(EC.element_to_be_clickable(output)))
+            self.assertIn("Inherit", picker.first_selected_option.text)
+            picker.select_by_value("@return")
+            self.assertIn("completed output directory", dialog.text)
             self.select_config_tab(driver, "Network")
             dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
             wait.until(EC.visibility_of(threshold))
@@ -795,6 +801,15 @@ class ConfigureWorkerTestCase(WebUITestCase):
             dialog, address = open_settings()
             self.select_config_tab(driver, "GPUs")
             self.assertTrue(dialog.find_element(By.CSS_SELECTOR, gpu).is_selected())
+            self.select_config_tab(driver, "Storage")
+            picker = Select(wait.until(EC.element_to_be_clickable(output)))
+            self.assertEqual(picker.first_selected_option.get_attribute("value"), "@return")
+            picker.select_by_value("")
+            dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
+            wait.until(EC.invisibility_of_element_located(dialog_locator))
+            settings = requests.get(f"{self.base_url}/api/storage", timeout=5).json()["settings"]
+            self.assertNotIn(worker["worker_id"], settings["workers"])
+            dialog, address = open_settings()
             self.select_config_tab(driver, "Network")
             self.assertEqual(address.get_property("value"), override)
             address.send_keys(Keys.END, Keys.BACKSPACE * len(override))
@@ -15192,12 +15207,21 @@ class StorageTestCase(WebUITestCase):
 
             def saved(_):
                 data = requests.get(f"{self.base_url}/api/storage", timeout=5).json()
-                return any(
-                    w["name"] == "Isolated GPU" and data["settings"]["workers"].get(w["id"]) == "@return"
-                    for w in data["workers"]
+                return next(
+                    (
+                        w["id"]
+                        for w in data["workers"]
+                        if w["name"] == "Isolated GPU" and data["settings"]["workers"].get(w["id"]) == "@return"
+                    ),
+                    None,
                 )
 
-            wait.until(saved)
+            worker_id = wait.until(saved)
+            self.addCleanup(requests.delete, f"{self.base_url}/api/admin/workers/{worker_id}", timeout=10)
+            driver.get(f"{self.base_url}/web/trainer?test=outputs#storage")
+            panel = wait.until(EC.visibility_of_element_located((By.ID, "storage-panel-outputs")))
+            self.assertNotIn("Isolated GPU", panel.text)
+            self.assertIn("Configure Worker", panel.text)
 
         self.for_each_browser("storage_registration", scenario)
 
@@ -15205,23 +15229,54 @@ class StorageTestCase(WebUITestCase):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#storage")
             wait = WebDriverWait(driver, 15)
-            button = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='+ Directory']")))
+            hero = (By.CSS_SELECTOR, "#storage-tab-content .hero-cta")
+            root = wait.until(EC.visibility_of_element_located((By.ID, "storage-tab-content")))
+            wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-targets")))
             self.dismiss_onboarding(driver)
             if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
                 driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
             wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".event-dock").size["height"] <= 57)
-            button.click()
+            self.assertEqual(
+                [tab.text for tab in root.find_elements(By.CSS_SELECTOR, '[role="tab"]')],
+                ["Training outputs", "Storage targets", "Model cache"],
+            )
+            self.assert_theme_styles(
+                driver,
+                root,
+                {
+                    '[role="tab"][aria-selected="true"]': {
+                        "color": "var(--text-primary)",
+                        "borderBottomColor": "var(--accent-purple)",
+                    },
+                    ".storage-row span": {"color": "var(--text-secondary)"},
+                    ".storage-panel": {"backgroundColor": "var(--panel-bg)"},
+                },
+            )
+            self.assertIn("output directory", driver.find_element(By.ID, "storage-help-local").text)
+            wait.until(EC.visibility_of_element_located(hero)).find_element(
+                By.CSS_SELECTOR, ".hero-actions .btn-primary"
+            ).click()
+            wait.until(EC.element_to_be_clickable((By.XPATH, "//button[strong='+ Directory']"))).click()
             wait.until(EC.visibility_of_element_located((By.ID, "storage-name"))).send_keys("Mounted")
             driver.find_element(By.ID, "storage-path").send_keys("outputs")
-            driver.find_element(By.ID, "storage-save").click()
-            wait.until(EC.invisibility_of_element_located((By.ID, "storage-name")))
-            Select(driver.find_element(By.ID, "storage-worker")).select_by_visible_text("Mounted")
+            driver.find_element(By.ID, "storage-tab-targets").send_keys(Keys.HOME)
+            wait.until(EC.visibility_of_element_located(hero)).find_element(By.CLASS_NAME, "hero-dismiss-btn").click()
+            wait.until(EC.invisibility_of_element_located(hero))
             Select(driver.find_element(By.ID, "storage-cloud")).select_by_value("@return")
+            driver.find_element(By.ID, "storage-tab-targets").click()
+            driver.find_element(By.ID, "storage-target-save").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "storage-name")))
+            self.assertEqual(requests.get(f"{self.base_url}/api/storage", timeout=5).json()["settings"]["cloud"], "")
+            driver.find_element(By.ID, "storage-tab-outputs").click()
+            Select(driver.find_element(By.ID, "storage-worker")).select_by_visible_text("Mounted")
+            self.assertIn("outputs", driver.find_element(By.ID, "storage-help-worker").text)
+            self.assertIn("webhook", driver.find_element(By.ID, "storage-help-replicate").text)
             self.assertNotIn("Mounted", driver.find_element(By.ID, "storage-replicate").text)
             driver.find_element(By.ID, "storage-save").click()
             wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#storage-tab-content [role=status]"), "saved"))
             driver.refresh()
             wait.until(EC.element_to_be_clickable((By.ID, "storage-worker")))
+            self.assertFalse(driver.find_element(*hero).is_displayed())
             self.assertEqual(Select(driver.find_element(By.ID, "storage-worker")).first_selected_option.text, "Mounted")
             self.assertIn(
                 "Return to orchestrator", Select(driver.find_element(By.ID, "storage-vast")).first_selected_option.text
@@ -15233,8 +15288,10 @@ class StorageTestCase(WebUITestCase):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#storage")
             wait = WebDriverWait(driver, 15)
-            scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
+            cache_tab = wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-cache")))
             self.dismiss_onboarding(driver)
+            cache_tab.click()
+            scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
             driver.execute_script(
                 """
                 const original = window.fetch;
@@ -15275,8 +15332,10 @@ class StorageTestCase(WebUITestCase):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#storage")
             wait = WebDriverWait(driver, 15)
-            scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
+            cache_tab = wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-cache")))
             self.dismiss_onboarding(driver)
+            cache_tab.click()
+            scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
             if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
                 driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
             wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".event-dock").size["height"] <= 57)
@@ -15404,7 +15463,8 @@ class StorageTestCase(WebUITestCase):
             click(panel.find_element(By.ID, "cache-select-all"))
             self.assertTrue(all(entry.is_selected() for entry in entries()))
             click(scan)
-            wait.until(lambda _: not panel.find_element(By.ID, "cache-remove-selected").is_enabled())
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cache-remove-selected"), "Remove selected (0)"))
+            self.assertFalse(panel.find_element(By.ID, "cache-remove-selected").is_enabled())
             self.assertFalse(any(entry.is_selected() for entry in entries()))
 
         self.for_each_browser("storage_cache_bulk", scenario)

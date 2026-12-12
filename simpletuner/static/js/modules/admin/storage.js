@@ -1,15 +1,73 @@
+window.navigateSettingsTabs = event => {
+    const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+    const index = tabs.indexOf(event.target);
+    const next = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0, End: tabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
+};
+
+function outputChoices(settings, scope, parent) {
+    const options = [{
+        value: parent ? '@environment' : '', title: 'Training configuration',
+        help: parent ? 'Use the run’s output directory and publishing settings, ignoring the inherited default.' : {
+            local: 'Save to the output directory in the training configuration on this server.',
+            worker: 'Leave results in the run’s output directory on the worker.',
+            cloud: 'Use the run’s own settings. Files on temporary disks can be lost when a rental ends.',
+        }[scope],
+    }];
+    if (scope !== 'local') {
+        options.push({
+            value: '@return', title: 'Return to orchestrator',
+            help: 'Send the completed output directory back to this server.' +
+                (['replicate', 'cloud'].includes(scope) ? ' Replicate needs a reachable webhook.' : ''),
+        });
+    }
+    for (const target of settings.destinations) {
+        if (target.kind === 'directory' && ['cloud', 'replicate'].includes(scope)) continue;
+        const help = {
+            directory: 'Save each run in its own folder under ' + target.path + ' on the training machine.',
+            hub: 'Publish to ' + target.repo + ' on Hugging Face Hub.',
+            s3: 'Upload each run to its own folder in s3://' + target.bucket + '/' + target.path,
+        }[target.kind];
+        options.push({value: target.name, title: target.name, help});
+    }
+    if (parent) {
+        const inherited = options.find(option => option.value === (parent.value || '@environment'));
+        options.unshift({value: '', title: 'Inherit · ' + inherited.title,
+            help: 'Follows ' + parent.name + '. ' + (inherited.value === '@environment' ?
+                'Use the run’s output directory and publishing settings.' : inherited.help)});
+    }
+    return options;
+}
+
+async function storageRequest(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(Array.isArray(data.detail) ? data.detail[0].msg : data.detail);
+    return data;
+}
+
+function saveStorage(settings) {
+    return storageRequest('/api/storage', {
+        method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(settings),
+    });
+}
+
 window.storagePage = () => ({
+    ...window.HintMixin.createSingleHint({useApi: false, storageKey: 'storage_hero_dismissed'}),
+    tab: 'outputs', defaults: {},
     settings: null, workers: [], error: '', notice: '', busy: false, draft: null, buckets: [],
-    async request(url, options, done) {
+    async request(send, done) {
         this.error = this.notice = '';
         this.busy = true;
         try {
-            const response = await fetch(url, options);
-            const data = await response.json();
-            if (!response.ok) {
-                throw new Error(Array.isArray(data.detail) ? data.detail[0].msg : data.detail);
-            }
-            done(data);
+            done(await send());
         } catch (err) {
             this.error = err.message;
         } finally {
@@ -17,8 +75,10 @@ window.storagePage = () => ({
         }
     },
     init() {
-        return this.request('/api/storage', {}, data => {
+        this.loadHeroCTAState();
+        return this.request(() => storageRequest('/api/storage'), data => {
             this.settings = data.settings;
+            for (const row of this.rows) this.defaults[row.key] = data.settings[row.key];
             this.workers = data.workers;
             this.localCache = data.local_cache;
             if (!this.localCache) this.cacheWorker = this.cacheWorkers[0]?.id || '';
@@ -80,7 +140,7 @@ window.storagePage = () => ({
         const request = {method:'POST', headers:{'Content-Type': 'application/json'},
             body:JSON.stringify({action, ...selection, confirmation})};
         let reply;
-        await this.request('/api/storage/model-cache' + query, request, data => { reply = data; });
+        await this.request(() => storageRequest('/api/storage/model-cache' + query, request), data => { reply = data; });
         if (!reply) return;
         if (action === 'list') {
             this.inventory = reply;
@@ -103,40 +163,28 @@ window.storagePage = () => ({
             await this.cache();
         }
     },
-    get rows() {
-        const settings = this.settings;
-        if (!settings) return [];
-        const label = value => value === '@return' ? 'Return to orchestrator' :
-            (!value || value === '@environment' ? 'Training configuration' : value);
-        const cloud = settings.cloud;
-        return [
-            {key: 'local', name: 'Local training'},
-            {key: 'worker', name: 'Self-managed GPU workers'},
-            {key: 'cloud', name: 'Cloud providers'},
-            {key: 'replicate', name: 'Replicate', inherit: label(cloud)},
-            {key: 'vast', name: 'Vast.ai', inherit: label(cloud)},
-            ...this.workers.map(w => ({
-                key: w.id, name: w.name, worker: true,
-                inherit: label(w.provider === 'worker' ? settings.worker :
-                    (w.provider === 'vast' && settings.vast) || cloud),
-            })),
-        ];
-    },
+    rows: [
+        {key: 'local', name: 'Local training'},
+        {key: 'worker', name: 'Self-managed GPU workers'},
+        {key: 'cloud', name: 'Cloud providers'},
+        {key: 'replicate', name: 'Replicate', inherit: true},
+        {key: 'vast', name: 'Vast.ai', inherit: true},
+    ],
     choices(row) {
-        const options = [{value: '', title: row.inherit ? 'Inherit · ' + row.inherit : 'Training configuration'}];
-        if (row.inherit) options.push({value: '@environment', title: 'Training configuration'});
-        if (row.key !== 'local') options.push({value: '@return', title: 'Return to orchestrator'});
-        for (const d of this.settings.destinations) {
-            if (d.kind === 'directory' && ['cloud', 'replicate'].includes(row.key)) continue;
-            options.push({value: d.name, title: d.name});
-        }
-        return options;
+        return outputChoices(this.settings, row.key, row.inherit && {name: 'Cloud providers', value: this.defaults.cloud});
     },
-    edit(row, value) {
-        this.notice = '';
-        if (!row.worker) this.settings[row.key] = value;
-        else if (value) this.settings.workers[row.key] = value;
-        else delete this.settings.workers[row.key];
+    switchTab(tab) {
+        this.tab = tab;
+        this.error = this.notice = '';
+    },
+    get changed() {
+        return this.rows.some(row => this.defaults[row.key] !== this.settings[row.key]);
+    },
+    saveDefaults() {
+        return this.request(() => saveStorage({...this.settings, ...this.defaults}), settings => {
+            this.settings = settings;
+            this.notice = 'Output defaults saved.';
+        });
     },
     start(kind) {
         this.buckets = [];
@@ -145,47 +193,78 @@ window.storagePage = () => ({
         this.notice = '';
     },
     discover() {
-        this.request('/api/system/remote-access/r2-buckets?jurisdiction=default', {
+        this.request(() => storageRequest('/api/system/remote-access/r2-buckets?jurisdiction=default', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
-        }, data => {
+        }), data => {
             this.buckets = data.buckets;
             Object.assign(this.draft, {endpoint: data.endpoint, region: 'auto', bucket: ''});
             if (!data.buckets.length) this.notice = 'No R2 buckets found.';
         });
     },
-    save(remove = null) {
-        const destinations = this.settings.destinations.filter(d => d.name !== remove);
-        if (this.draft) destinations.push(this.draft);
-        return this.request('/api/storage', {
-            method: 'PUT', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({...this.settings, destinations}),
-        }, settings => {
+    saveTarget() {
+        const destinations = [...this.settings.destinations, this.draft];
+        return this.request(() => saveStorage({...this.settings, destinations}), settings => {
             this.settings = settings;
             this.draft = null;
-            this.notice = 'Storage saved.';
+            this.notice = 'Target saved. Select it in Training outputs or Configure Worker → Storage.';
+        });
+    },
+    removeTarget(name) {
+        this.error = this.notice = '';
+        if (this.rows.some(row => this.settings[row.key] === name || this.defaults[row.key] === name)) {
+            this.error = 'Choose and save another destination in Training outputs first.';
+            return;
+        }
+        const workers = {...this.settings.workers};
+        const users = this.workers.filter(w => workers[w.id] === name);
+        const active = users.filter(w => !w.removed);
+        if (active.length) {
+            this.error = 'Change the target in Configure Worker → Storage for ' + active.map(w => w.name).join(', ') + '.';
+            return;
+        }
+        const cleanup = users.length ? ' This also clears references from deleted workers.' : '';
+        if (!confirm('Remove “' + name + '”? Stored files will stay in place.' + cleanup)) return;
+        for (const w of users) delete workers[w.id];
+        const destinations = this.settings.destinations.filter(d => d.name !== name);
+        return this.request(() => saveStorage({...this.settings, destinations, workers}), settings => {
+            this.settings = settings;
+            this.notice = 'Target removed.';
         });
     },
 });
 
-window.workerStoragePicker = provider => ({
-    choices: [],
-    message: '',
+window.workerStoragePicker = (provider, workerId) => ({
+    choices: [], message: '', settings: null, output: '',
     async init() {
         try {
-            const response = await fetch('/api/storage');
-            if (!response.ok) throw new Error('Unable to load storage defaults.');
-            const {settings} = await response.json();
-            const value = provider === 'vast' ? settings.vast || settings.cloud : settings.worker;
-            const inherited = value === '@return' ? 'Return to orchestrator' :
-                (!value || value === '@environment' ? 'Training configuration' : value);
-            this.choices = [
-                {value: '', title: 'Inherit · ' + inherited},
-                {value: '@environment', title: 'Training configuration'},
-                {value: '@return', title: 'Return to orchestrator'},
-                ...settings.destinations.map(d => ({value: d.name, title: d.name})),
-            ];
+            const {settings, workers} = await storageRequest('/api/storage');
+            const worker = workers.find(w => w.id === workerId && !w.removed);
+            if (workerId && !worker) {
+                this.message = 'Only the worker owner can change its output destination.';
+                return;
+            }
+            const scope = worker ? worker.provider : provider;
+            const parent = {
+                worker: {name: 'Self-managed GPU workers', value: settings.worker},
+                vast: {name: 'Vast.ai', value: settings.vast || settings.cloud},
+                replicate: {name: 'Replicate', value: settings.replicate || settings.cloud},
+            }[scope] || {name: 'Cloud providers', value: settings.cloud};
+            this.choices = outputChoices(settings, scope, parent);
+            if (workerId) {
+                this.settings = settings;
+                this.output = settings.workers[workerId] || '';
+            }
         } catch (error) {
-            this.message = error.message;
+            this.message = 'Unable to load storage defaults. ' + error.message;
         }
+    },
+    get changed() {
+        return this.settings && this.output !== (this.settings.workers[workerId] || '');
+    },
+    async save() {
+        const workers = {...this.settings.workers};
+        if (this.output) workers[workerId] = this.output;
+        else delete workers[workerId];
+        this.settings = await saveStorage({...this.settings, workers});
     },
 });
