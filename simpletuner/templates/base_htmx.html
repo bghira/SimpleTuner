@@ -417,6 +417,18 @@
             white-space: pre-line;
         }
 
+        .validation-toast progress {
+            display: block;
+            width: 100%;
+            height: 0.5rem;
+            margin-top: 0.5rem;
+            accent-color: var(--accent-blue);
+        }
+
+        .validation-toast.success progress {
+            accent-color: var(--toast-success);
+        }
+
         .toast-content .btn-close {
             flex: none;
             color: inherit;
@@ -595,6 +607,8 @@
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
 
+    <script src="/static/js/validation-toast.js?v={{ asset_version }}"></script>
+
     <!-- HTMX Configuration -->
     <script>
         // Configure HTMX defaults
@@ -718,9 +732,7 @@
             // training-progress custom events. Do NOT dispatch here to avoid
             // overwriting properly processed data with raw SSE payloads.
 
-            window.sseManager.addEventListener('validation_complete', function(data) {
-                showToast('Validation completed', 'success');
-            });
+            setupValidationToast(window.sseManager);
 
             window.sseManager.addEventListener('error', function(data) {
                 showToast(data.message || 'An error occurred', 'error');

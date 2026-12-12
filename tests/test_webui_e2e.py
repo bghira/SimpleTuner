@@ -8063,12 +8063,20 @@ class TabNavigationTestCase(_TrainerPageMixin, WebUITestCase):
 class ToastNotificationsTestCase(_TrainerPageMixin, WebUITestCase):
     """Test toast notification behavior."""
 
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def _open_trainer(self, driver):
+        driver.get(f"{self.base_url}/web/trainer")
+        wait = WebDriverWait(driver, 15)
+        wait.until(lambda d: d.execute_script("return !!window.Alpine?.store('trainer')?.defaults"))
+        self.dismiss_onboarding(driver)
+        wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+
     def test_optional_toast_title_and_close_button(self):
         self.seed_defaults()
 
         def scenario(driver, _):
-            driver.get(f"{self.base_url}/web/trainer")
-            self.dismiss_onboarding(driver)
+            self._open_trainer(driver)
             plain, titled = driver.execute_script(
                 """
                 return [window.showToast('Saved <draft>', 'success', 0, '   '),
@@ -8093,6 +8101,79 @@ class ToastNotificationsTestCase(_TrainerPageMixin, WebUITestCase):
             plain.find_element(By.CLASS_NAME, "btn-close").click()
 
         self.for_each_browser("optional_toast_title", scenario)
+
+    def test_validation_toast_tracks_one_cycle_and_respects_dismissal(self):
+        self.seed_defaults()
+
+        def scenario(driver, browser):
+            self._open_trainer(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
+            locator = (By.CSS_SELECTOR, "#toast-container .validation-toast")
+
+            def report(kind, **payload):
+                requests.post(
+                    f"{self.base_url}/callback",
+                    json={"job_id": f"toast-{browser}", "type": kind, **payload},
+                    timeout=5,
+                ).raise_for_status()
+
+            def stage(status):
+                report("lifecycle.stage", stage={"key": "validation", "status": status})
+
+            stage("running")
+            toast = wait.until(EC.visibility_of_element_located(locator))
+            bar = toast.find_element(By.TAG_NAME, "progress")
+            self.assertIsNone(bar.get_dom_attribute("value"))
+            report("validation.image", data={"step": 3, "total_steps": 10})
+            wait.until(lambda _: bar.get_property("value") == 30)
+            for prompt in ("first", "second"):
+                report("training.validation", message=f"Validation: {prompt}")
+            wait.until(lambda d: "Validation: second" in d.find_element(By.ID, "eventList").get_property("textContent"))
+            self.assertEqual(driver.find_elements(*locator), [toast])
+            self.assertNotIn("completed", toast.text)
+            stage("completed")
+            wait.until(lambda _: "Validation completed" in toast.text)
+            self.assertEqual(bar.get_property("value"), 100)
+            self.assertEqual(driver.find_elements(*locator), [toast])
+            wait.until(EC.staleness_of(toast))
+
+            stage("running")
+            toast = wait.until(EC.visibility_of_element_located(locator))
+            toast.find_element(By.CLASS_NAME, "btn-close").click()
+            stage("running")
+            stage("completed")
+            report("training.validation", message="Validation: dismissed")
+            wait.until(lambda d: "Validation: dismissed" in d.find_element(By.ID, "eventList").get_property("textContent"))
+            self.assertFalse(driver.find_elements(*locator))
+
+            stage("running")
+            toast = wait.until(EC.visibility_of_element_located(locator))
+            stage("cancelled")
+            wait.until(EC.staleness_of(toast))
+            self.assertFalse(driver.find_elements(*locator))
+
+            def worker_snapshot(status, validation=None):
+                driver.execute_script(
+                    """
+                    window.dispatchEvent(new CustomEvent('worker-training-runs', {detail: [{
+                        job_id: 'worker-toast', status: 'running', progress: {step: 1, total_steps: 10},
+                        validation_status: arguments[0], validation: arguments[1],
+                    }]}));
+                    """,
+                    status,
+                    validation,
+                )
+
+            worker_snapshot("completed")
+            self.assertFalse(driver.find_elements(*locator))
+            worker_snapshot("running", {"current": 1, "total": 4, "percent": 25})
+            toast = wait.until(EC.visibility_of_element_located(locator))
+            self.assertEqual(toast.find_element(By.TAG_NAME, "progress").get_property("value"), 25)
+            worker_snapshot("completed")
+            self.assertIn("Validation completed", toast.text)
+
+        self.for_each_browser("validation_toast", scenario)
 
     def test_toast_positioning(self) -> None:
         self.seed_defaults()
