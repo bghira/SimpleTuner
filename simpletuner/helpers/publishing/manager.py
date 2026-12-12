@@ -90,6 +90,8 @@ class PublishingManager:
                 result = provider.publish(path, artifact_name=resolved_artifact_name, metadata=metadata)
                 results.append(result)
             except Exception as exc:
+                if provider.config.get("required") and metadata.get("artifact_stage") == "final":
+                    raise RuntimeError(f"Required final upload to {provider.display_name} failed") from exc
                 self.logger.error("Publishing via %s failed: %s", provider.display_name, exc)
         return results
 

@@ -737,8 +737,16 @@ class Trainer:
             self.publishing_manager = PublishingManager(publishing_config)
             logger.info("Publishing manager initialised with %s provider(s).", len(self.publishing_manager.providers))
         except Exception as exc:
+            if self._requires_final_publishing():
+                raise
             logger.error("Failed to initialise publishing providers: %s", exc)
             self.publishing_manager = None
+
+    def _requires_final_publishing(self) -> bool:
+        targets = getattr(self.config, "publishing_config", None) or []
+        if isinstance(targets, dict):
+            targets = [targets]
+        return any(isinstance(target, dict) and target.get("required") for target in targets)
 
     def _publish_final_artifacts(self) -> List[Any]:
         """Publish the completed output directory through configured providers.
@@ -8031,9 +8039,10 @@ class Trainer:
                     self._finish_hub_uploads()
                 else:
                     self._run_post_upload_script(local_path=self.config.output_dir, remote_path=None)
-                if self.accelerator.is_main_process and os.environ.get(
-                    "SIMPLETUNER_PUBLISH_FINAL_ARTIFACTS", ""
-                ).lower() in {"1", "true", "yes", "on"}:
+                if self.accelerator.is_main_process and (
+                    self._requires_final_publishing()
+                    or os.environ.get("SIMPLETUNER_PUBLISH_FINAL_ARTIFACTS", "").lower() in {"1", "true", "yes", "on"}
+                ):
                     self._publish_final_artifacts()
                 # Mark model_save as completed
                 event = lifecycle_stage_event(

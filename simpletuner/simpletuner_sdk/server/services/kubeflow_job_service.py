@@ -9,10 +9,10 @@ import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
-from urllib.parse import urlparse
 
 from ..models.worker import WorkerType
 from .cloud.base import CloudJobStatus, JobType, UnifiedJob
+from .cloud.local_delivery import orchestrator_destination
 from .config_store import config_revision
 from .kubeflow import (
     KUBEFLOW_PROVIDER,
@@ -165,21 +165,7 @@ class KubeflowJobService:
         else:
             raise ValueError("Kubeflow jobs require publishing_config to be a mapping or list")
 
-        endpoint = f"{str(self.settings.orchestrator_url).rstrip('/')}/api/cloud/storage"
-        publishing.append(
-            {
-                "provider": "s3",
-                "bucket": LOCAL_UPLOAD_BUCKET,
-                "endpoint_url": endpoint,
-                "access_key": "local",
-                "secret_key": upload_token,
-                "base_path": job_id,
-                "use_ssl": urlparse(endpoint).scheme == "https",
-                "request_headers": {"X-SimpleTuner-Secret": upload_token},
-                "force_single_part": True,
-                "required": True,
-            }
-        )
+        publishing.append(orchestrator_destination(str(self.settings.orchestrator_url), job_id, upload_token))
         prepared["publishing_config"] = publishing
         return prepared
 
