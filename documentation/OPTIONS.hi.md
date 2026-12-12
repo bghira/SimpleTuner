@@ -732,6 +732,8 @@ Alternative attention mechanisms समर्थित हैं, जिनक�
 
 GPU worker को भेजे गए जॉब के लिए Publishing में **Return Remote Worker Outputs** चालू करें। ट्रेनिंग सफल होने पर worker अपने आउटपुट की फ़ाइलें मौजूदा प्रमाणित URL से हिस्सों में ऑर्केस्ट्रेटर को भेजता है। तैयार आर्काइव जॉब की जानकारी से डाउनलोड करें। इसके लिए ऑब्जेक्ट स्टोरेज की ज़रूरत नहीं है और ट्रेनिंग के दौरान checkpoints नहीं भेजे जाते। स्थानीय ट्रेनिंग पर इसका असर नहीं पड़ता।
 
+GPU worker शुरू करने से पहले WebUI नतीजों का गंतव्य जाँचता है। Vast.ai के लिए ऑर्केस्ट्रेटर को वापसी, लिखने के टोकन वाला Hub रिपॉज़िटरी या ऐक्सेस कुंजियों वाला S3/R2 बकेट चुनें। अपने प्रबंधित worker पर फ़ाइलें रखने का विकल्प भी चुन सकते हैं। ऑर्केस्ट्रेटर लौटाई गई फ़ाइलों को `output_dir/<job-id>` में निकालता है ताकि कनेक्शन टूटने के बाद भी Checkpoints उन्हें पढ़ सके। आर्काइव और निकाली गई फ़ाइलों, दोनों के लिए डिस्क पर जगह रखें।
+
 ### `--publishing_config`
 
 - **What**: non‑Hugging Face publishing targets (S3‑compatible storage, Backblaze B2, Azure Blob Storage, Dropbox) को वर्णित करने वाला optional JSON/dict/file path.

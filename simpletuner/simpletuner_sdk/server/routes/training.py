@@ -439,6 +439,11 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                 saved_config_revision=bundle.saved_config_revision,
             )
             if not result.success:
+                if result.storage_required:
+                    return HTMLResponse(
+                        f'<div class="alert alert-warning" data-output-required>{escape(result.error)}</div>',
+                        headers={"X-Worker-Storage": selected[0].provider or "worker"},
+                    )
                 if on_demand and selected[0].provider == "vast":
                     return _vast_launch_failure(
                         selected[0].worker_id,

@@ -1,0 +1,48 @@
+{% from 'components/storage_target.html' import target_fields %}
+<dialog class="training-launch-dialog border border-secondary rounded p-4" id="worker-output-dialog"
+        x-data="remoteOutputSetup()" x-ref="outputDialog" aria-labelledby="worker-output-heading"
+        @worker-output-required.window="open($event.detail)" @cancel="if (busy) $event.preventDefault()" @close="draft = null; hubToken = ''">
+    <h2 class="h5" id="worker-output-heading">Where should training results go?</h2>
+    <p class="small text-warning" x-text="reason"></p>
+    <p class="small" x-show="provider === 'vast'">Deleting a Vast.ai rental erases its disk. Save results somewhere you can access after the worker stops.</p>
+    <p x-show="error" role="alert" class="text-danger" x-text="error"></p>
+    <p x-show="notice" role="status" x-text="notice"></p>
+    <form @submit.prevent="submit()">
+        <template x-if="settings">
+            <fieldset class="d-grid gap-3" :disabled="busy">
+                <label>Destination
+                    <select id="worker-output-choice" class="form-select" :value="choice" @change="select($event.target.value)">
+                        <option value="@return">Return to orchestrator</option>
+                        <template x-for="target in targets" :key="target.name">
+                            <option :value="target.name" x-text="target.name"></option>
+                        </template>
+                        <option value="@hub">Add Hugging Face Hub repository</option>
+                        <option value="@s3">Add S3 or Cloudflare R2 bucket</option>
+                        <option value="@environment" x-show="provider === 'worker'" :disabled="provider !== 'worker'">Keep on worker · Training configuration</option>
+                    </select>
+                </label>
+                <small x-show="choice === '@return'">After training succeeds, the worker sends its output directory to this server. Each run gets its own folder under the configured output directory.</small>
+                <template x-if="targets.some(d => d.name === choice && d.kind === 'hub')">
+                    <label>Worker write token (leave blank to reuse a saved token)
+                        <input class="form-control" type="password" autocomplete="new-password" x-model="hubToken">
+                    </label>
+                </template>
+                <template x-if="draft">
+                    <div class="d-grid gap-2">{{ target_fields('launch-output', true) }}</div>
+                </template>
+                <label x-show="provider === 'vast' && !settings.workers[workerId]">Save as default for
+                    <select class="form-select" x-model="scope">
+                        <option value="vast">Vast.ai workers without overrides</option>
+                        <option value="worker" x-text="workerName"></option>
+                    </select>
+                </label>
+                <small x-show="provider !== 'vast' || settings.workers[workerId]" x-text="'This will update the output override for ' + workerName + '.'"></small>
+                <small class="text-warning" x-show="button?.dataset.onDemand">Starting this Vast.ai worker incurs GPU and transfer charges.</small>
+            </fieldset>
+        </template>
+        <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+            <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="$refs.outputDialog.close()">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="busy || !settings" x-text="busy ? 'Please wait…' : 'Save and submit job'"></button>
+        </div>
+    </form>
+</dialog>

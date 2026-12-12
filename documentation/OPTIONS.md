@@ -757,6 +757,8 @@ This is useful for monitoring tools receiving webhooks from multiple training ru
 
 Enable **Return Remote Worker Outputs** in Publishing for a job dispatched to a GPU worker. After training exits successfully, the worker sends the files in its output directory to the orchestrator in chunks over its existing authenticated URL. Download the completed archive from the job details. This does not require object storage and does not copy checkpoints while training is in progress. Local training ignores this option.
 
+Before a GPU worker starts, the WebUI checks where the results will go. For Vast.ai, choose return to the orchestrator, a Hub repository with a write token, or an S3/R2 bucket with access keys. Self-managed workers can also explicitly keep files on the worker. The orchestrator unpacks returned files into `output_dir/<job-id>` so Checkpoints can read them after disconnection. Allow disk space for both the archive and the unpacked files.
+
 ### `--publishing_config`
 
 - **What**: Optional JSON/dict/file path describing non-Hugging Face publishing targets (S3-compatible storage, Backblaze B2, Azure Blob Storage, Dropbox).

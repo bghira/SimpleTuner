@@ -623,6 +623,7 @@ class LocalJobSubmitResponse(BaseModel):
     status: Optional[str] = None  # "running", "queued", "rejected", "blocked", "dispatched"
     allocated_gpus: Optional[List[int]] = None
     allocated_worker_id: Optional[str] = None
+    storage_required: bool = False
     vast_repair_required: bool = False
     vast_quote_id: str | None = None
     vast_quote_details: dict[str, str] | None = Field(default=None, exclude=True)
@@ -678,7 +679,19 @@ async def submit_worker_job(
 
     job_id = f"wjob-{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc).isoformat()
-    metadata = {"config": config, "target": "worker"}
+    metadata = {"config": dict(config), "target": "worker"}
+    if not group_check and not user:
+        return LocalJobSubmitResponse(success=False, error="Sign in to configure worker output storage.")
+    if target_worker_id and not group_check:
+        from ..services.output_storage import StorageConflict, prepare_worker_output
+
+        workers = [await manager.worker_repository.get_worker(wid) for wid in (target_worker_ids or [target_worker_id])]
+        if not all(workers):
+            return LocalJobSubmitResponse(success=False, error="The selected worker is unavailable.")
+        try:
+            metadata["output_destination"] = prepare_worker_output(metadata["config"], user.id, workers, job_id)
+        except StorageConflict as exc:
+            return LocalJobSubmitResponse(success=False, storage_required=True, error=str(exc))
     if saved_config_revision is not None:
         metadata["saved_config_revision"] = saved_config_revision
     if group_check:

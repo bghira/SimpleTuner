@@ -524,6 +524,12 @@ if (!window.__trainerActionHTMXBound) {
     window.__handleTrainerRunAfterRequest = function(button, evt, allowCloud = false) {
         const trainer = window.Alpine.store('trainer');
         button.disabled = trainer.activeEnvironmentIsTraining || (!allowCloud && trainer.activeTab === 'cloud');
+        const provider = evt.detail.xhr.getResponseHeader('X-Worker-Storage');
+        if (provider) {
+            const reason = evt.detail.target.querySelector('[data-output-required]')?.textContent;
+            window.dispatchEvent(new CustomEvent('worker-output-required', {detail: {button, provider, reason}}));
+            return;
+        }
         if (evt.detail.successful) {
             trainer.refreshManualTargets();
             if (evt.detail.xhr.responseText.includes('data-local-training-started')) window.initSSE?.();

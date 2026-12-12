@@ -1282,14 +1282,24 @@ async def finish_worker_archive(
         return Response(status_code=204)
     if job.status not in WORKER_JOB_ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="This job is no longer accepting an archive.")
+    from pathlib import Path
+
+    from ..services.worker_artifact_store import install_worker_output
+
     path = archive_path(job_id, archive_id)
+    changes = {"worker_output_archive": archive}
     try:
         await asyncio.to_thread(seal_archive, path, receipt.size)
+        destination = job.metadata.get("output_destination") or {}
+        if destination.get("kind") == "return" and destination.get("return_root"):
+            changes["output_directory"] = await asyncio.to_thread(
+                install_worker_output, path, Path(destination["return_root"]), job_id
+            )
     except ArchiveConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not await get_job_repository().update(
         job_id,
-        {"metadata": {"worker_output_archive": archive}},
+        {"metadata": changes},
         worker_id=worker.worker_id,
         expected_status=job.status,
     ):

@@ -163,7 +163,12 @@ async def _list_checkpoints(
     for_resume: bool = False,
     names_only: bool = False,
 ) -> dict:
-    from ..services.worker_checkpoint_service import get_checkpoint_job, get_worker_checkpoints, lead_checkpoint_worker
+    from ..services.worker_checkpoint_service import (
+        get_checkpoint_job,
+        get_worker_checkpoints,
+        has_returned_output,
+        lead_checkpoint_worker,
+    )
 
     names_only = names_only or for_resume
     try:
@@ -171,6 +176,9 @@ async def _list_checkpoints(
         if job is not None and lead_checkpoint_worker(job):
             checkpoints = await get_worker_checkpoints(job, names_only=names_only)
             source = "worker"
+        elif job is not None and has_returned_output(job):
+            checkpoints = await run_in_threadpool(CHECKPOINTS_SERVICE.list_local_job_checkpoints, job, names_only=names_only)
+            source = "returned"
         elif job_id is None:
             if for_resume:
                 return await run_in_threadpool(_call_service, CHECKPOINTS_SERVICE.get_checkpoints_for_resume, environment)

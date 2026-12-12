@@ -1,0 +1,37 @@
+{% macro target_fields(prefix, remote=false) %}
+<label>Target name<input class="form-control" id="{{ prefix }}-name" x-model="draft.name"></label>
+<template x-if="draft.kind === 'directory'">
+    <label>Directory on the training machine (one subdirectory per run)
+        <input class="form-control" id="{{ prefix }}-path" x-model="draft.path">
+    </label>
+</template>
+<template x-if="draft.kind === 'hub'">
+    <div>
+        <label class="w-100">Repository
+            <input class="form-control" placeholder="owner/model" x-model="draft.repo">
+        </label>
+        <label class="w-100">Worker write token
+            <input class="form-control" type="password" autocomplete="new-password" x-model="draft.hub_token" {% if remote %}required{% endif %}>
+        </label>
+        <p class="small text-muted">Use a token scoped to this repository. Storage encrypts it and sends it to your selected workers. Local and Replicate runs use their existing Hub login.</p>
+        <label><input type="checkbox" x-model="draft.checkpoints"> Publish checkpoints</label>
+    </div>
+</template>
+<template x-if="draft.kind === 's3'">
+    <div class="d-grid gap-2">
+        <p class="small mb-0">Use keys scoped to the output bucket. The server encrypts them and sends them to the selected training machine for publishing.</p>
+        <button type="button" class="btn btn-outline-secondary" @click="discover()">List buckets using saved Cloudflare token</button>
+        <label>Bucket<input class="form-control" list="{{ prefix }}-buckets" x-model="draft.bucket"></label>
+        <datalist id="{{ prefix }}-buckets">
+            <template x-for="name in buckets"><option :value="name"></option></template>
+        </datalist>
+        <label>HTTPS endpoint (leave blank for AWS)<input class="form-control" x-model="draft.endpoint"></label>
+        <label>Region<input class="form-control" x-model="draft.region"></label>
+        <label>Key prefix<input class="form-control" x-model="draft.path"></label>
+        <label>Access key ID<input class="form-control" type="password" autocomplete="new-password" x-model="draft.access_key" required></label>
+        <label>Secret access key<input class="form-control" type="password" autocomplete="new-password" x-model="draft.secret_key" required></label>
+        <label><input type="checkbox" x-model="draft.checkpoints"> Publish completed checkpoints during training</label>
+        <label><input type="checkbox" x-model="draft.validations"> Publish validation samples during training</label>
+    </div>
+</template>
+{% endmacro %}

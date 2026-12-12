@@ -21,6 +21,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.auth import user_store
 from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_IMAGE_PREFIX, VastClient, worker_environment
+from simpletuner.simpletuner_sdk.server.services.output_storage import OutputStore, StorageSettings
 from simpletuner.simpletuner_sdk.server.services.worker_credentials import hash_token
 
 
@@ -28,6 +29,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
+        self.outputs = OutputStore(root / "storage.db")
+        self.outputs.save(7, StorageSettings(vast="@return"))
         self.repo = worker_repository.WorkerRepository(root / "workers.db")
         self.jobs = AsyncJobStore(root)
         await self.jobs._ensure_initialized()
@@ -321,6 +324,13 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("unavailable", stale.text)
                 self.assertEqual(self.actions, [])
                 headers["X-On-Demand-Worker"] = self.worker.worker_id
+                self.outputs.save(7, StorageSettings(revision=1))
+                blocked = await api.post("/api/training/start", headers=headers)
+                self.assertEqual(blocked.headers["X-Worker-Storage"], "vast")
+                self.assertIn("data-output-required", blocked.text)
+                self.assertFalse(await self.jobs.list_jobs(provider="worker"))
+                self.assertEqual(self.actions, [])
+                self.outputs.save(7, StorageSettings(revision=2, vast="@return"))
                 with patch.dict(self.instance, extra_env=[]):
                     missing = await api.post("/api/training/start", headers=headers)
                     self.assertIn("Repair worker</button>", missing.text)
@@ -352,6 +362,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             patch.object(config_store, "ConfigStore") as configs,
         ):
             state.return_value.load_defaults.return_value.configs_dir = "."
+            state.return_value.get_defaults_bundle.return_value = {"resolved": {"output_dir": "."}}
             configs.return_value.config_dir = Path(".")
             configs.return_value.load_config.return_value = (
                 {"model_family": "sdxl"},

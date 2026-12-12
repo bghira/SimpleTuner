@@ -14,13 +14,16 @@ window.navigateSettingsTabs = event => {
 
 function outputChoices(settings, scope, parent) {
     const options = [{
-        value: parent ? '@environment' : '', title: 'Training configuration',
+        value: parent || scope === 'worker' ? '@environment' : '', title: 'Training configuration',
         help: parent ? 'Use the run’s output directory and publishing settings, ignoring the inherited default.' : {
             local: 'Save to the output directory in the training configuration on this server.',
             worker: 'Leave results in the run’s output directory on the worker.',
             cloud: 'Use the run’s own settings. Files on temporary disks can be lost when a rental ends.',
         }[scope],
     }];
+    if (!parent && scope === 'worker') {
+        options.unshift({value: '', title: 'Ask before launch', help: 'Choose where results go when you submit a job.'});
+    }
     if (scope !== 'local') {
         options.push({
             value: '@return', title: 'Return to orchestrator',
@@ -29,7 +32,7 @@ function outputChoices(settings, scope, parent) {
         });
     }
     for (const target of settings.destinations) {
-        if (target.kind === 'directory' && ['cloud', 'replicate'].includes(scope)) continue;
+        if (target.kind === 'directory' && !['local', 'worker'].includes(scope)) continue;
         const help = {
             directory: 'Save each run in its own folder under ' + target.path + ' on the training machine.',
             hub: 'Publish to ' + target.repo + ' on Hugging Face Hub.',
@@ -38,7 +41,10 @@ function outputChoices(settings, scope, parent) {
         options.push({value: target.name, title: target.name, help});
     }
     if (parent) {
-        const inherited = options.find(option => option.value === (parent.value || '@environment'));
+        const inherited = !parent.value && scope === 'worker' ?
+            {title: 'Ask before launch', help: 'Choose a destination before training starts.'} :
+            options.find(option => option.value === (parent.value || '@environment')) ||
+            {title: 'Choose a durable target', help: 'This worker cannot keep results on its disk.'};
         options.unshift({value: '', title: 'Inherit · ' + inherited.title,
             help: 'Follows ' + parent.name + '. ' + (inherited.value === '@environment' ?
                 'Use the run’s output directory and publishing settings.' : inherited.help)});
@@ -59,10 +65,7 @@ function saveStorage(settings) {
     });
 }
 
-window.storagePage = () => ({
-    ...window.HintMixin.createSingleHint({useApi: false, storageKey: 'storage_hero_dismissed'}),
-    tab: 'outputs', defaults: {},
-    settings: null, workers: [], error: '', notice: '', busy: false, draft: null, buckets: [],
+const storageEditor = {
     async request(send, done) {
         this.error = this.notice = '';
         this.busy = true;
@@ -74,6 +77,28 @@ window.storagePage = () => ({
             this.busy = false;
         }
     },
+    start(kind) {
+        this.buckets = [];
+        this.draft = {kind, name: '', path: '', repo: '', endpoint: '', region: '', bucket: '',
+            access_key: null, secret_key: null, hub_token: null, checkpoints: false, validations: false};
+        this.notice = '';
+    },
+    discover() {
+        this.request(() => storageRequest('/api/system/remote-access/r2-buckets?jurisdiction=default', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+        }), data => {
+            this.buckets = data.buckets;
+            Object.assign(this.draft, {endpoint: data.endpoint, region: 'auto', bucket: ''});
+            if (!data.buckets.length) this.notice = 'No R2 buckets found.';
+        });
+    },
+};
+
+window.storagePage = () => ({
+    ...window.HintMixin.createSingleHint({useApi: false, storageKey: 'storage_hero_dismissed'}),
+    tab: 'outputs', defaults: {},
+    settings: null, workers: [], error: '', notice: '', busy: false, draft: null, buckets: [],
+    ...storageEditor,
     init() {
         this.loadHeroCTAState();
         return this.request(() => storageRequest('/api/storage'), data => {
@@ -186,21 +211,6 @@ window.storagePage = () => ({
             this.notice = 'Output defaults saved.';
         });
     },
-    start(kind) {
-        this.buckets = [];
-        this.draft = {kind, name: '', path: '', repo: '', endpoint: '', region: '', bucket: '',
-            access_key: null, secret_key: null, checkpoints: false, validations: false};
-        this.notice = '';
-    },
-    discover() {
-        this.request(() => storageRequest('/api/system/remote-access/r2-buckets?jurisdiction=default', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
-        }), data => {
-            this.buckets = data.buckets;
-            Object.assign(this.draft, {endpoint: data.endpoint, region: 'auto', bucket: ''});
-            if (!data.buckets.length) this.notice = 'No R2 buckets found.';
-        });
-    },
     saveTarget() {
         const destinations = [...this.settings.destinations, this.draft];
         return this.request(() => saveStorage({...this.settings, destinations}), settings => {
@@ -266,5 +276,67 @@ window.workerStoragePicker = (provider, workerId) => ({
         if (this.output) workers[workerId] = this.output;
         else delete workers[workerId];
         this.settings = await saveStorage({...this.settings, workers});
+    },
+});
+
+window.remoteOutputSetup = () => ({
+    ...storageEditor,
+    settings: null, workerId: '', workerName: '', provider: '', choice: '@return', scope: '',
+    reason: '', hubToken: '', busy: false, error: '', notice: '', draft: null, buckets: [], button: null,
+    async open({button, provider, reason}) {
+        this.button = button;
+        this.workerId = button.dataset.destination.split(',')[0];
+        this.provider = provider;
+        this.settings = null;
+        this.reason = reason;
+        this.hubToken = '';
+        this.choice = '@return';
+        this.draft = null;
+        this.$refs.outputDialog.showModal();
+        await this.request(() => storageRequest('/api/storage'), ({settings, workers}) => {
+            this.workerName = workers.find(row => row.id === this.workerId)?.name || this.workerId;
+            this.scope = provider === 'vast' && !settings.workers[this.workerId] ? 'vast' : 'worker';
+            this.settings = settings;
+        });
+    },
+    get targets() {
+        return this.settings.destinations.filter(d => this.provider === 'worker' || d.kind !== 'directory');
+    },
+    select(value) {
+        this.hubToken = '';
+        this.choice = value;
+        this.draft = null;
+        this.notice = this.error = '';
+        if (value === '@hub' || value === '@s3') {
+            this.start(value.slice(1));
+            this.draft.checkpoints = true;
+            this.draft.validations = this.draft.kind === 's3';
+        }
+    },
+    async submit() {
+        if (this.busy || !this.settings) return;
+        const button = this.button;
+        if (!button.isConnected || button.dataset.environment !== (this.$store.trainer.activeEnvironment || 'default')) {
+            this.error = 'The active environment changed. Cancel and choose your worker again.';
+            return;
+        }
+        const value = this.draft ? this.draft.name.trim() : this.choice;
+        if (!value) {
+            this.error = 'Enter a target name.';
+            return;
+        }
+        const updated = {...this.settings, workers: {...this.settings.workers}};
+        if (this.draft) updated.destinations = [...updated.destinations, this.draft];
+        if (this.hubToken) {
+            updated.destinations = this.settings.destinations.map(target => target.name === value ?
+                {...target, hub_token: this.hubToken} : target);
+        }
+        if (this.scope === 'vast') updated.vast = value;
+        else updated.workers[this.workerId] = value;
+        await this.request(() => saveStorage(updated), () => {
+            this.draft = null;
+            this.$refs.outputDialog.close();
+            htmx.trigger(button, 'launch-selected');
+        });
     },
 });

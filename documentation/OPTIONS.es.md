@@ -733,6 +733,8 @@ Esto es útil para herramientas de monitoreo que reciben webhooks de múltiples 
 
 Activa **Return Remote Worker Outputs** en Publishing para un trabajo enviado a un worker GPU. Cuando termina el entrenamiento, el worker envía los archivos de salida por partes al orquestador mediante su URL autenticada. Descarga el archivo completo desde los detalles del trabajo. No necesita almacenamiento de objetos ni copia checkpoints durante el entrenamiento. El entrenamiento local ignora esta opción.
 
+Antes de iniciar un worker GPU, la interfaz web comprueba el destino de los resultados. En Vast.ai, elige el retorno al orquestador, un repositorio de Hub con token de escritura o un bucket S3/R2 con claves de acceso. En workers autogestionados también puedes elegir guardar los archivos en el worker. El orquestador extrae los archivos en `output_dir/<job-id>` para que Checkpoints pueda leerlos tras la desconexión. Reserva espacio para el archivo y su contenido extraído.
+
 ### `--publishing_config`
 
 - **Qué**: JSON/dict/ruta de archivo opcional que describe destinos de publicación que no son de Hugging Face (almacenamiento compatible con S3, Backblaze B2, Azure Blob Storage, Dropbox).

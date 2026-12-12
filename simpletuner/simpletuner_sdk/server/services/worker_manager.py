@@ -18,7 +18,7 @@ from simpletuner.worker_protocol import bundled_dataloader
 
 from ..models.worker import WorkerType
 from .cloud.vast_client import VastOfferConflict, check_vast_worker_version, needs_embedded_files
-from .output_storage import OutputStore, StorageConflict, apply_output_default, output_credentials
+from .output_storage import OutputStore, StorageConflict, prepare_worker_output, worker_delivery
 
 logger = logging.getLogger(__name__)
 
@@ -393,26 +393,17 @@ class WorkerManager:
                 if worker.provider == "vast":
                     check_vast_worker_version(worker)
         if workers and job.provider == "worker" and not metadata.get("group_check") and not metadata.get("replay_inputs"):
-            first = workers[0]
             destination = metadata.get("output_destination")
-            if not destination:
-                destination = apply_output_default(
-                    config, job.user_id, first.provider or "worker", job.job_id, worker_id=first.worker_id
-                )
+            if not destination and job.user_id is not None:
+                destination = prepare_worker_output(config, job.user_id, workers, job.job_id)
             if destination:
-                if destination["kind"] in ("s3", "hub") and any(w.user_id != job.user_id for w in workers):
-                    raise StorageConflict("Publishing defaults require workers owned by the submitting user.")
-                try:
-                    delivery = output_credentials(job.user_id, destination)
-                except ValueError as exc:
-                    raise StorageConflict("Cannot unlock the saved output destination. Check Storage.") from exc
+                delivery = worker_delivery(job.user_id, destination, workers)
                 metadata.update(config=dict(config), output_destination=destination)
         if not wants_worker_outputs(config):
             config.pop("return_worker_outputs", None)
             config.pop("--return_worker_outputs", None)
         credentials = {} if metadata.get("group_check") else await dataset_token_environment(config, job.user_id)
         return {
-            **({"output_credentials": delivery} if delivery else {}),
             **({"dataset_token_env": credentials} if credentials else {}),
             "type": "job_submit",
             "job_id": job.job_id,
@@ -422,6 +413,7 @@ class WorkerManager:
             "upload_endpoint": "/api/cloud/storage",
             "upload_token": job.upload_token or "",
             "hf_token": metadata.get("hf_token"),
+            **delivery,
             **({"group_check": True} if metadata.get("group_check") else {}),
         }
 
@@ -629,6 +621,7 @@ class WorkerManager:
                         from ..routes.workers import worker_scheduling_lock
 
                         async with worker_scheduling_lock(worker_id):
+                            worker_delivery(job.user_id, metadata.get("output_destination"), [worker])
                             await start_for_job(self, worker, job, metadata["on_demand_instance"])
                     return None
                 if worker.scheduling_status == WorkerStatus.IDLE and not worker.current_job_id and not worker.is_job_bound:

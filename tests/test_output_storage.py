@@ -13,6 +13,8 @@ from simpletuner.simpletuner_sdk.server.services.output_storage import (
     StorageConflict,
     StorageSettings,
     apply_output_default,
+    prepare_worker_output,
+    worker_delivery,
 )
 
 
@@ -32,6 +34,55 @@ class StorageTest(unittest.TestCase):
             name="R2", kind="s3", bucket="weights", access_key="access-example", secret_key="secret-example"
         )
         self.policy = StorageSettings(destinations=[self.s3], cloud="@return", vast="R2", workers={"shared": "@environment"})
+
+    def test_worker_disk_requires_explicit_self_managed_choice(self):
+        worker = SimpleNamespace(worker_id="gpu", provider=None, user_id=1)
+        config = {"output_dir": "runs", "return_worker_outputs": False}
+        with self.assertRaises(StorageConflict):
+            prepare_worker_output(config.copy(), 1, [worker], "job")
+        disk = Destination(name="Disk", kind="directory", path="outputs")
+        settings = StorageSettings(destinations=[disk])
+        for choice, kind in [("@environment", "environment"), ("Disk", "directory")]:
+            settings.workers = {"gpu": choice}
+            settings = self.store.save(1, settings)
+            worker.provider = None
+            self.assertEqual(prepare_worker_output(config.copy(), 1, [worker], "job")["kind"], kind)
+            worker.provider = "vast"
+            with self.assertRaises(StorageConflict):
+                prepare_worker_output(config.copy(), 1, [worker], "job")
+
+    def test_worker_hub_credentials_required_and_encrypted(self):
+        worker = SimpleNamespace(worker_id="gpu", provider="vast", user_id=1)
+        hub = Destination(name="Hub", kind="hub", repo="team/model", checkpoints=True)
+        settings = self.store.save(1, StorageSettings(destinations=[hub], vast="Hub"))
+        with self.assertRaisesRegex(StorageConflict, "credentials"):
+            prepare_worker_output({}, 1, [worker], "job")
+        settings.destinations[0] = Destination(**hub.model_dump(), hub_token="write-example")
+        self.store.save(1, self.store.save(1, settings))
+        config = {}
+        receipt = prepare_worker_output(config, 1, [worker], "job")
+        self.assertTrue(config["--push_checkpoints_to_hub"])
+        self.assertNotIn("write-example", str((config, receipt)))
+        with self.store.transaction() as conn:
+            self.assertNotIn("write-example", str(tuple(conn.execute("SELECT * FROM output_settings").fetchone())))
+        self.assertEqual(worker_delivery(1, receipt, [worker]), {"hf_token": "write-example"})
+
+    def test_worker_return_uses_writable_configured_root(self):
+        worker = SimpleNamespace(worker_id="gpu", provider="vast", user_id=1)
+        self.store.save(1, StorageSettings(vast="@return"))
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch("simpletuner.simpletuner_sdk.server.services.webui_state.WebUIStateStore") as state,
+        ):
+            state.return_value.get_defaults_bundle.return_value = {"resolved": {"output_dir": root}}
+            config = {"output_dir": "model", "--return_worker_outputs": False}
+            receipt = prepare_worker_output(config, 1, [worker], "job")
+            self.assertEqual(Path(receipt["return_root"]), Path(root).resolve() / "model")
+            self.assertEqual(config, {"--output_dir": "output/job", "--return_worker_outputs": True})
+            (Path(root) / "file").touch()
+            for bad in ("../outside", "file"):
+                with self.assertRaises(StorageConflict):
+                    prepare_worker_output({"output_dir": bad}, 1, [worker], "job")
 
     def test_inheritance(self):
         self.assertEqual(self.policy.resolve("local"), "")

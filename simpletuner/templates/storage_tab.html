@@ -30,7 +30,7 @@
                     <h5 class="mb-0">Output defaults</h5>
                     <button type="button" id="storage-save" class="btn btn-primary" @click="saveDefaults()" :disabled="!changed">Save defaults</button>
                 </div>
-                <p>Publishing and return settings in a run take priority. For a group, the first worker determines where results go.</p>
+                <p>Worker overrides take priority over provider defaults. For a group, the first worker determines where results go.</p>
                 <template x-for="row in rows" :key="row.key">
                     <div class="storage-row" :class="{'storage-provider': row.inherit}" x-data="{get options() { return this.choices(this.row); }}">
                         <label :for="'storage-' + row.key" x-text="row.name"></label>
@@ -72,38 +72,8 @@
                 <template x-if="draft">
                     <div class="storage-draft d-grid gap-3">
                         <h6 x-text="({directory: 'Add directory', hub: 'Add Hugging Face Hub repository', s3: 'Add S3 or R2 bucket'})[draft.kind]"></h6>
-                        <label>Target name<input class="form-control" id="storage-name" x-model="draft.name"></label>
-                        <template x-if="draft.kind === 'directory'">
-                            <label>Directory on the training machine (one subdirectory per run)
-                                <input class="form-control" id="storage-path" x-model="draft.path">
-                            </label>
-                        </template>
-                        <template x-if="draft.kind === 'hub'">
-                            <div>
-                                <label class="w-100">Repository
-                                    <input class="form-control" placeholder="owner/model" x-model="draft.repo">
-                                </label>
-                                <p class="small text-muted">Runs update this repository using the trainer’s Hub login. Replicate uses the server’s Hub token.</p>
-                                <label><input type="checkbox" x-model="draft.checkpoints"> Publish checkpoints</label>
-                            </div>
-                        </template>
-                        <template x-if="draft.kind === 's3'">
-                            <div class="d-grid gap-2">
-                                <p class="small mb-0">Use keys scoped to the output bucket. The server encrypts them and sends them to the selected training machine for publishing.</p>
-                                <button type="button" class="btn btn-outline-secondary" @click="discover()">List buckets using saved Cloudflare token</button>
-                                <label>Bucket<input class="form-control" list="storage-buckets" x-model="draft.bucket"></label>
-                                <datalist id="storage-buckets">
-                                    <template x-for="name in buckets"><option :value="name"></option></template>
-                                </datalist>
-                                <label>HTTPS endpoint (leave blank for AWS)<input class="form-control" x-model="draft.endpoint"></label>
-                                <label>Region<input class="form-control" x-model="draft.region"></label>
-                                <label>Key prefix<input class="form-control" x-model="draft.path"></label>
-                                <label>Access key ID<input class="form-control" type="password" autocomplete="new-password" x-model="draft.access_key"></label>
-                                <label>Secret access key<input class="form-control" type="password" autocomplete="new-password" x-model="draft.secret_key"></label>
-                                <label><input type="checkbox" x-model="draft.checkpoints"> Publish completed checkpoints during training</label>
-                                <label><input type="checkbox" x-model="draft.validations"> Publish validation samples during training</label>
-                            </div>
-                        </template>
+                        {% from 'components/storage_target.html' import target_fields %}
+                        {{ target_fields('storage') }}
                         <div class="d-flex gap-2">
                             <button type="button" class="btn btn-primary" id="storage-target-save" @click="saveTarget()">Save target</button>
                             <button type="button" class="btn btn-outline-secondary" @click="draft = null; error = notice = ''">Cancel</button>

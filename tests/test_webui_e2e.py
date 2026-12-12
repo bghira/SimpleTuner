@@ -2194,6 +2194,14 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
         for theme, row_colors, theme_colors in colors:
             self.assertEqual(row_colors, theme_colors, f"Worker row colors in the {theme} theme")
 
+    def choose_worker_disk(self, wait):
+        dialog = wait.until(EC.visibility_of_element_located((By.ID, "worker-output-dialog")))
+        choice = Select(wait.until(EC.element_to_be_clickable((By.ID, "worker-output-choice"))))
+        self.assertEqual(choice.first_selected_option.get_attribute("value"), "@return")
+        choice.select_by_value("@environment")
+        dialog.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+        wait.until(EC.invisibility_of_element(dialog))
+
     def test_run_chooses_a_busy_worker_and_waits_for_its_idle_heartbeat(self):
         from contextlib import ExitStack
 
@@ -2271,6 +2279,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertIn("Rank 1", first.find_element(By.XPATH, "..").text)
                 self.assertIn("8 GPUs total", picker.text)
                 picker.find_element(By.XPATH, ".//button[normalize-space()='Run on selected workers']").click()
+                self.choose_worker_disk(wait)
+                wait.until(EC.text_to_be_present_in_element((By.ID, "training-status"), "queued for"))
                 status = wait.until(lambda d: d.find_element(By.ID, "training-status").get_attribute("textContent").strip())
                 self.assertIn("queued for H200-b, H200-a", status)
                 new_id = status.split("Job ID: ")[-1].strip()
@@ -2516,6 +2526,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertFalse(driver.find_element(By.ID, "training-status").text.strip())
                 run_selected = (By.XPATH, ".//button[normalize-space()='Run on selected workers']")
                 dialog.find_element(*run_selected).click()
+                self.choose_worker_disk(wait)
+                wait.until(EC.text_to_be_present_in_element((By.ID, "training-status"), "queued for"))
                 status = wait.until(lambda d: d.find_element(By.ID, "training-status").get_attribute("textContent").strip())
                 self.assertIn("queued for " + ", ".join(hosts[::-1]), status)
 
@@ -2526,6 +2538,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertEqual(checked_workers(dialog), ids[::-1])
                 dialog.find_element(By.CSS_SELECTOR, f"input[value='{ids[1]}']").click()
                 dialog.find_element(*run_selected).click()
+                self.choose_worker_disk(wait)
                 wait.until(lambda d: "queued for " + hosts[0] in d.find_element(By.ID, "training-status").text)
                 self.assertEqual(saved(), ids[::-1])
             wait.until(lambda _: requests.get(f"{self.base_url}/api/training/launch-workers", timeout=5).json() == [])
@@ -11173,6 +11186,22 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     "//*[@id='training-launch-picker-vast']//button[normalize-space()='Run on selected workers']",
                 )
                 wait.until(EC.element_to_be_clickable(run)).click()
+                output = wait.until(EC.visibility_of_element_located((By.ID, "worker-output-dialog")))
+                choice = Select(wait.until(EC.element_to_be_clickable((By.ID, "worker-output-choice"))))
+                self.assertEqual(choice.first_selected_option.get_attribute("value"), "@return")
+                choice.select_by_value("@s3")
+                wait.until(EC.element_to_be_clickable((By.ID, "launch-output-name"))).send_keys("Launch R2")
+                for label, value in [
+                    ("Bucket", "my-models"),
+                    ("HTTPS endpoint", "https://account.r2.cloudflarestorage.com"),
+                    ("Access key ID", "test-key"),
+                    ("Secret access key", "test-secret"),
+                ]:
+                    output.find_element(By.XPATH, f".//label[starts-with(normalize-space(.), '{label}')]/input").send_keys(
+                        value
+                    )
+                output.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+                wait.until(EC.invisibility_of_element(output))
                 status = (By.ID, "cloud-vast-training-status")
                 wait.until(EC.text_to_be_present_in_element(status, f"submitted to {name}"))
                 job_id = driver.find_element(*status).text.split("Job ID: ")[-1].strip()
@@ -11180,6 +11209,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 job.raise_for_status()
                 self.assertEqual(job.json()["job"]["metadata"]["worker_id"], worker["worker_id"])
 
+                storage = requests.get(f"{self.base_url}/api/storage", timeout=5)
+                storage.raise_for_status()
+                self.assertNotIn("test-secret", storage.text)
+                self.assertEqual(storage.json()["settings"]["workers"][worker["worker_id"]], "Launch R2")
+                self.assertNotIn("test-secret", job.text)
                 queue = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-job-queue']")
                 wait.until(EC.element_to_be_clickable(queue)).click()
                 history = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-job-queue a[href='#job_queue']")))
@@ -11190,6 +11224,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 requests.post(
                     f"{self.base_url}/api/workers/job/{job_id}/status", headers=auth, json={"status": "completed"}, timeout=5
                 ).raise_for_status()
+
+            driver.get(f"{self.base_url}/web/trainer?test=launch#storage")
+            wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-targets"))).click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "storage-panel-targets"), "Launch R2"))
 
         self.for_each_browser("vast_cloud_training_and_queue", scenario)
 

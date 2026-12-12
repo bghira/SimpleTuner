@@ -735,6 +735,8 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 向 GPU 工作节点提交任务时，在 Publishing 中启用 **Return Remote Worker Outputs**。训练成功后，工作节点会通过已有的认证 URL 分块将输出文件发送给协调器。可在任务详情中下载完整归档。此功能不需要对象存储，也不会在训练过程中复制检查点。本地训练不受此选项影响。
 
+启动 GPU 工作节点前，WebUI 会检查结果的保存位置。使用 Vast.ai 时，请选择返回协调器、带写入令牌的 Hub 仓库或带访问密钥的 S3/R2 存储桶。对于自管理的工作节点，还可以明确选择将文件保留在节点上。协调器将返回的文件解包到 `output_dir/<job-id>`，以便断开连接后仍能在 Checkpoints 中查看。请为归档及解包后的文件预留磁盘空间。
+
 ### `--publishing_config`
 
 - **内容**：可选 JSON/dict/文件路径，描述非 Hugging Face 的发布目标（S3 兼容存储、Backblaze B2、Azure Blob Storage、Dropbox）。

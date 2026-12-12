@@ -85,9 +85,14 @@ async def advance_worker_lifetime(worker, jobs, now: datetime) -> None:
     )
 
 
+def has_returned_output(job: UnifiedJob) -> bool:
+    metadata = job.metadata or {}
+    return bool(job.provider == "worker" and metadata.get("worker_output_archive") and metadata.get("output_directory"))
+
+
 def lead_checkpoint_worker(job: UnifiedJob) -> str | None:
     metadata = job.metadata or {}
-    if job.provider in WORKER_JOB_PROVIDERS and not metadata.get("group_check"):
+    if job.provider in WORKER_JOB_PROVIDERS and not metadata.get("group_check") and not has_returned_output(job):
         return metadata.get("worker_id")
     return None
 
@@ -183,6 +188,8 @@ async def get_checkpoint_assets(
             raise CheckpointsServiceError("The lead worker returned an invalid gallery page.", 502)
         job_id = job.job_id
     else:
+        if job and has_returned_output(job):
+            job_id = job.job_id
         output_dir = await run_in_threadpool(_local_gallery_output, environment, job if job_id else None)
         page = await run_in_threadpool(
             CHECKPOINTS_SERVICE.gallery_page,
@@ -211,7 +218,7 @@ def _gallery_assignment(job: UnifiedJob) -> str:
 def _local_gallery_output(environment: str, job: UnifiedJob | None) -> Path:
     if job is None:
         return Path(CHECKPOINTS_SERVICE._get_output_dir(environment, require_contained=True))
-    if job.provider in (None, "local") and job.job_type == JobType.LOCAL:
+    if has_returned_output(job) or (job.provider in (None, "local") and job.job_type == JobType.LOCAL):
         return CHECKPOINTS_SERVICE.local_job_output_dir(job)
     raise CheckpointsServiceError("Checkpoint gallery is unavailable for this training run.", 409)
 
