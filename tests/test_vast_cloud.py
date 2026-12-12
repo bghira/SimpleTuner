@@ -327,6 +327,13 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                     response = await self.client.put(path, json={"current": "old", "tag": "new"})
                     self.assertEqual(response.status_code, status)
 
+        os.environ["VAST_API_KEY"] = "test-key"
+        with (
+            patch.object(vast, "get_worker_repository", return_value=repo),
+            self.mock_vast(lambda request: httpx.Response(404)),
+        ):
+            self.assertEqual((await self.client.get(path)).status_code, 410)
+
     async def test_instance_inventory_only_exposes_hardware_and_state(self):
         os.environ["VAST_API_KEY"] = "test-key"
         instances = [

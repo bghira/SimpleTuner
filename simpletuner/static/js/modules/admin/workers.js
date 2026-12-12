@@ -13,7 +13,11 @@ async function fetchVastWorkerImage(workerId) {
     } catch {
         throw new Error('Could not load Docker image versions. Check your connection and try again.');
     }
-    if (!response.ok) throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
+    if (!response.ok) {
+        const error = new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
+        error.status = response.status;
+        throw error;
+    }
     return {
         url, instanceId: data.instance_id, current: data.current, selected: data.current, tags: data.tags.filter(tag => tag !== data.current),
         blocked: data.blocked, connectionError: data.connection_error,
@@ -335,7 +339,10 @@ window.adminWorkerMethods = {
     },
 
     showConfigureWorkerModal(worker) {
+        const tabs = ['Network', 'GPUs', 'Monitoring'];
+        if (worker.can_manage_vast_image || worker.delete_stopped != null) tabs.push('Storage');
         this.workerConfig = {
+            tabs, tab: tabs[0],
             worker, address: worker.distributed_address_override || '',
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
@@ -344,7 +351,28 @@ window.adminWorkerMethods = {
             image: null, saving: false, error: '',
         };
         this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
-        if (worker.can_manage_vast_image) this.loadVastWorkerImage();
+    },
+
+    selectWorkerTab(tab) {
+        const form = this.workerConfig;
+        form.tab = tab;
+        if (tab === 'Storage' && form.worker.can_manage_vast_image && !form.image && !form.deleted) {
+            this.loadVastWorkerImage();
+        }
+    },
+
+    navigateWorkerTabs(event) {
+        const tabs = this.workerConfig.tabs;
+        const index = tabs.indexOf(this.workerConfig.tab);
+        const next = {
+            ArrowLeft: (index + tabs.length - 1) % tabs.length,
+            ArrowRight: (index + 1) % tabs.length,
+            Home: 0, End: tabs.length - 1,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        this.selectWorkerTab(tabs[next]);
+        event.currentTarget.querySelectorAll('[role="tab"]')[next].focus();
     },
 
     async loadVastWorkerImage() {
@@ -353,7 +381,8 @@ window.adminWorkerMethods = {
         try {
             Object.assign(form.image, await fetchVastWorkerImage(form.worker.worker_id));
         } catch (error) {
-            form.image.error = error.message;
+            if (error.status === 410) form.image.missing = true;
+            else form.image.error = error.message;
         } finally {
             form.image.loading = false;
         }
@@ -393,9 +422,16 @@ window.adminWorkerMethods = {
         return changes;
     },
 
-    async saveWorkerConfiguration() {
+    async saveWorkerConfiguration(element) {
         const form = this.workerConfig;
         if (!form || form.saving) return;
+        const invalid = element?.querySelector('input:invalid');
+        if (invalid) {
+            this.selectWorkerTab(invalid.closest('[role="tabpanel"]').dataset.tab);
+            await this.$nextTick();
+            invalid.reportValidity();
+            return;
+        }
         form.saving = true;
         form.error = '';
         try {
