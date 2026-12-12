@@ -2167,6 +2167,21 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
 class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
+    def finish_worker_job(self, job_id):
+        requests.post(
+            f"{self.base_url}/api/workers/job/{job_id}/status",
+            headers={"X-Worker-Token": job_id + "-token"},
+            json={"status": "failed"},
+            timeout=5,
+        ).raise_for_status()
+
+    def finish_progress_report(self, job_id):
+        requests.post(
+            f"{self.base_url}/callback",
+            json={"type": "training.status", "job_id": job_id, "data": {"status": "completed"}},
+            timeout=5,
+        ).raise_for_status()
+
     def assert_worker_row_uses_theme(self, driver, row):
         colors = driver.execute_script(
             """
@@ -2276,8 +2291,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 first.click()
                 first.click()
                 self.assertFalse(boxes["worker-" + jobs[0]].is_enabled())
-                self.assertIn("Rank 0", second.find_element(By.XPATH, "..").text)
-                self.assertIn("Rank 1", first.find_element(By.XPATH, "..").text)
+                wait.until(lambda _: "Rank 0" in second.find_element(By.XPATH, "..").text)
+                wait.until(lambda _: "Rank 1" in first.find_element(By.XPATH, "..").text)
                 self.assertIn("8 GPUs total", picker.text)
                 picker.find_element(By.XPATH, ".//button[normalize-space()='Review worker launch']").click()
                 self.choose_worker_disk(wait)
@@ -2391,6 +2406,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                             "distributed_address": name,
                         },
                     )
+                    self.addCleanup(self.finish_worker_job, name)
                     stream = streams.enter_context(
                         requests.get(
                             f"{self.base_url}/api/workers/stream",
@@ -2583,6 +2599,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     self.register_job(
                         host, host, "H100", gpu_info={"count": 1, "accelerator": "cuda", "distributed_address": host}
                     )
+                    self.addCleanup(self.finish_worker_job, host)
                     response = context.enter_context(
                         requests.get(
                             f"{self.base_url}/api/workers/stream",
@@ -2919,6 +2936,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             toggle.click()
             assert_view(5, 2)
             self.assertFalse(driver.find_elements(By.CSS_SELECTOR, f'.training-run[aria-label="{jobs[0]["job_id"]}"]'))
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
             driver.set_window_size(650, 900)
             assert_view(5, 2)
             last = driver.find_elements(By.CSS_SELECTOR, ".training-run-dismiss")[-1]
@@ -3066,6 +3085,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     timeout=5,
                 ).raise_for_status()
 
+            self.addCleanup(self.finish_progress_report, remote)
             report_remote(1)
             driver.get(f"{self.base_url}/web")
             wait = WebDriverWait(driver, 20)
@@ -3190,7 +3210,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.dismiss_onboarding(driver)
                 driver.execute_script("window.confirm = () => true")
                 start = (By.CSS_SELECTOR, '[hx-post="/api/training/start"]')
-                self.assertFalse(driver.find_element(*start).is_enabled())
+                wait.until(lambda d: not d.find_element(*start).is_enabled())
                 stop.click()
                 picker = wait.until(EC.visibility_of_element_located((By.ID, "training-stop-picker-header")))
                 choices = picker.find_elements(By.CSS_SELECTOR, ".list-group-item")
@@ -3250,6 +3270,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     if index == 0:
                         group = {"worker_ids": [f"worker-{job}", "peer-worker"], "worker_names": [name, "Peer worker"]}
                     self.register_job(job, name, "Test GPU", config_name=environment, group=group)
+                    self.addCleanup(self.finish_worker_job, job)
                     requests.post(
                         f"{self.base_url}/api/workers/job/{job}/status",
                         headers={"X-Worker-Token": job + "-token"},
@@ -3341,6 +3362,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
         def scenario(driver, browser):
             first, second = f"l40s-{browser}", f"h200-{browser}"
+            self.addCleanup(self.finish_progress_report, first)
             environment = "large-batch-with-a-long-environment-name-for-responsive-layout"
             self.register_job(second, "large-batch", "H200", config_name=environment)
             worker_url = f"{self.base_url}/api/workers/job/{second}/status"
