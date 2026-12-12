@@ -538,6 +538,8 @@ class TrainingServiceTests(unittest.TestCase):
             "--num_validation_images": "5",
             "--configs_dir": "/custom/configs",
             "--datasets_dir": "/some/datasets",
+            "worker_removal_acknowledged": "on",
+            "--worker_removal_text": "DELETE",
             "--learning_rate": "1e-4",
             "--output_dir": "/output",
         }
@@ -550,6 +552,8 @@ class TrainingServiceTests(unittest.TestCase):
         self.assertNotIn("webhook_reporting_interval", bundle.save_config)
         self.assertNotIn("num_validation_images", bundle.save_config)
         self.assertNotIn("datasets_dir", bundle.save_config)
+        for config in (bundle.config_dict, bundle.complete_config, bundle.save_config):
+            self.assertFalse(any(key.lstrip("-").startswith("worker_removal_") for key in config))
 
         # User-provided webhook_config SHOULD be in save_config (users can save their webhooks)
         self.assertIn("webhook_config", bundle.save_config)

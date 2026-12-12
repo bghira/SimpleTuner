@@ -331,10 +331,15 @@ class WorkerManager:
 
     @staticmethod
     async def _submit_event(job):
+        from simpletuner.worker_artifacts import wants_worker_outputs
+
         from .dataset_credentials import dataset_token_environment
 
         metadata = job.metadata or {}
-        config = metadata.get("config", {})
+        config = dict(metadata.get("config", {}))
+        if not wants_worker_outputs(config):
+            config.pop("return_worker_outputs", None)
+            config.pop("--return_worker_outputs", None)
         credentials = {} if metadata.get("group_check") else await dataset_token_environment(config, job.user_id)
         return {
             **({"dataset_token_env": credentials} if credentials else {}),
