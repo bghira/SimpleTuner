@@ -41,6 +41,27 @@ async function confirmVastImageUpdate(name, image) {
     throw new Error(window.UIHelpers.extractErrorMessage(failure, 'Could not update the Docker image.'));
 }
 
+window.approveVastReplacement = async function(button) {
+    if (button.disabled) return;
+    const notice = button.closest('.alert');
+    const status = button.closest('[data-vast-replacement]').querySelector('[role="status"]');
+    button.disabled = true;
+    status.textContent = 'Checking rates and starting worker…';
+    const url = '/api/training/vast-replacement/' + encodeURIComponent(button.dataset.job) + '/' + encodeURIComponent(button.dataset.quote);
+    try {
+        const response = await fetch(url, {method: 'POST'});
+        if (!response.ok) {
+            status.textContent = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not approve this quote.');
+            button.disabled = false;
+            return;
+        }
+        notice.outerHTML = await response.text();
+        window.Alpine.store('trainer').refreshManualTargets();
+    } catch {
+        status.textContent = 'Could not confirm the launch. Check the job status before retrying.';
+    }
+};
+
 window.repairVastWorker = async function(button) {
     if (button.disabled) return;
     const notice = button.closest('.alert');

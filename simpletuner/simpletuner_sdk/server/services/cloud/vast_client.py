@@ -75,6 +75,10 @@ class VastOfferConflict(ValueError):
     """An offer or attachment changed since it was displayed."""
 
 
+class VastInstanceMissing(VastOfferConflict):
+    """Vast confirmed that the referenced instance is absent."""
+
+
 def _power_error(instance_id: int, state: str, status: int, payload: dict) -> VastOfferConflict:
     action = "start" if state == "running" else "stop"
     prefix = f"Vast.ai couldn't {action} instance #{instance_id}. "
@@ -279,7 +283,12 @@ class VastClient:
 
     async def _instances(self) -> list[dict]:
         result = json.loads(await self._request("GET", "instances/"))
-        if result.get("success") is False or not isinstance(result.get("instances"), list):
+        if (
+            not isinstance(result, dict)
+            or result.get("success") is False
+            or not isinstance(result.get("instances"), list)
+            or any(not isinstance(item, dict) or not item.get("id") for item in result["instances"])
+        ):
             raise ValueError("Unable to verify Vast inventory")
         return result["instances"]
 
@@ -293,13 +302,29 @@ class VastClient:
         return instance
 
     async def worker_instance(self, instance_id: int, worker_id: str) -> dict:
-        data = json.loads(await self._request("GET", f"instances/{instance_id}/"))
-        instance = data.get("instances")
-        if not instance:
-            raise VastOfferConflict("Vast instance no longer exists.")
+        try:
+            data = json.loads(await self._request("GET", f"instances/{instance_id}/"))
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            raise VastInstanceMissing("Vast instance no longer exists.") from exc
+        if not isinstance(data, dict) or data.get("success") is False or "instances" not in data:
+            raise VastOfferConflict("Could not verify the Vast instance.")
+        instance = data["instances"]
+        if instance is None:
+            raise VastInstanceMissing("Vast instance no longer exists.")
+        if not isinstance(instance, dict) or not instance.get("id"):
+            raise VastOfferConflict("Could not verify the Vast instance.")
         if int(instance["id"]) != instance_id or instance.get("label") != worker_id:
             raise VastOfferConflict("Vast instance no longer matches this worker.")
         return instance
+
+    async def replacement_candidate(self, previous_id: int, worker_id: str) -> int | None:
+        instances = await self._instances()
+        matches = [int(i["id"]) for i in instances if i.get("label") == worker_id]
+        if any(int(i["id"]) == previous_id for i in instances) or len(matches) > 1:
+            raise VastOfferConflict("Vast inventory changed. Check the existing rentals before retrying.")
+        return matches[0] if matches else None
 
     @staticmethod
     def worker_image_tag(instance: dict) -> str:
@@ -378,12 +403,20 @@ class VastClient:
         return False
 
     async def deploy(
-        self, *, offer_id: int, worker_id: str, token: str, url: str, storage_only: bool, volume_id: int | None
+        self,
+        *,
+        offer_id: int,
+        worker_id: str,
+        token: str,
+        url: str,
+        storage_only: bool,
+        volume_id: int | None,
+        image: str = VAST_WORKER_IMAGE,
     ) -> int:
         payload = {
             "client_id": "me",
             "label": worker_id,
-            "image": VAST_WORKER_IMAGE,
+            "image": image,
             "disk": VAST_WORKER_DISK_GB,
             "runtype": "args",
             "args": ["simpletuner", "worker"],

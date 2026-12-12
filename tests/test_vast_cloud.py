@@ -283,7 +283,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(updates, [])
             self.assertEqual((await self.client.put(path, json=body)).status_code, 200)
             self.assertEqual(updates, [{"id": 42, "image": "ghcr.io/bghira/simpletuner:" + target, "env": env}])
-            repo.update_worker.assert_not_awaited()
+            self.assertEqual(
+                repo.update_worker.await_args.args[1]["vast_rental"]["image"], "ghcr.io/bghira/simpletuner:" + target
+            )
 
     async def test_worker_image_requires_owned_inactive_standalone_instance(self):
         worker = Worker(
@@ -364,6 +366,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         repo = AsyncMock()
 
         def handler(request):
+            if request.url.path.endswith("/users/current/"):
+                return httpx.Response(200, json={"id": 9})
             payload = json.loads(request.content)
             if request.url.path.endswith("/bundles/"):
                 self.assertEqual(payload["ask_contract_id"], {"eq": 12})
@@ -422,6 +426,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             update = repo.update_worker.await_args.args[1]
             self.assertEqual(update["status"], "offline")
             self.assertEqual(update["labels"]["vast_instance"], "42")
+            self.assertEqual(update["vast_rental"]["account"], 9)
+            self.assertEqual(update["vast_rental"]["hourly"], 0.3)
+            self.assertEqual(update["vast_rental"]["filters"]["min_upload_mbps"], 300)
             await self.client.put(self.base + "/hosts/31/ban", json={"note": "Slow"})
             self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
             repo.create_worker.assert_awaited_once()

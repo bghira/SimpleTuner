@@ -44,6 +44,10 @@ Browse without a key. **Configuration → Test access** checks the active key. S
 
 For a standalone Vast.ai worker, open **GPU Workers → Configure Worker** and choose **Change image**. SimpleTuner pauses scheduling during the change and preserves any manual drain. If the worker lost its connection settings, stop the instance, connect Remote Access and choose **Repair worker** in the launch alert. Confirm the token replacement, then submit the job again when ready. Back up files outside attached volumes before either action. Vast.ai may recreate the container.
 
+Choose **Start paid GPU and run** to wake a stopped worker. If Vast declines the start, SimpleTuner checks for a pending GPU request and keeps trying to stop it until Vast confirms the stop. When the queue empties, the GPU stops and disk charges continue.
+
+If you deleted the instance, a paid launch can rent the same machine again within the saved GPU and disk rates. Older workers and higher rates require a fresh quote. Review the GPU count, image, volume and charges in the alert, then choose **Recreate and run** to approve those limits and start the submitted job. SimpleTuner checks the price again before renting. The new disk is empty. A saved volume must be available to reattach.
+
 ### Keep data between workers
 
 Open **Volumes** in the Vast.ai tab to list, rent, or delete volumes. SimpleTuner uses the server's `VAST_API_KEY` when set. Otherwise it uses the personal key saved in the Vast.ai tab. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.

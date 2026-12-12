@@ -1,73 +1,207 @@
-"""Power cycles for existing, individually rented GPU workers."""
+"""Power cycles and replacement of standalone Vast.ai workers."""
 
 import logging
 import time
+from uuid import uuid4
 
 import httpx
 
+from ..worker_credentials import generate_worker_token, hash_token
 from .pool_providers import VastPoolProvider
-from .vast_client import VastOfferConflict, worker_connection_error
+from .storage.worker_pools import WorkerPoolStore
+from .vast_client import (
+    VAST_WORKER_DISK_GB,
+    VAST_WORKER_IMAGE,
+    VastInstanceMissing,
+    VastOfferConflict,
+    search_vast_offers,
+    worker_connection_error,
+)
 
 logger = logging.getLogger(__name__)
 
 
+async def _replacement_terms(client, worker, job):
+    """Requote only this machine, with the original hardware and storage requirements."""
+    labels = worker.labels
+    host, machine = int(labels["vast_host"]), int(labels["vast_machine"])
+    saved = worker.vast_rental or {}
+    terms = job.metadata.get("approved_vast_rental") or saved
+    account = await client.account_id()
+    if terms.get("account", account) != account:
+        raise VastOfferConflict("The Vast.ai account changed. Restore the original API key before retrying.")
+    if await client.replacement_candidate(int(labels["vast_instance"]), worker.worker_id):
+        raise VastOfferConflict("An existing Vast rental has this worker’s name. Check it before renting another GPU.")
+    store = await WorkerPoolStore.get_instance()
+    prefs = await store.settings(worker.user_id)
+    if host in prefs.bans or ("vast_pool" in labels and host not in prefs.vast()["pools"].get(labels["vast_pool"], [])):
+        raise VastOfferConflict("This host no longer matches your host preferences.")
+    volume_id = terms.get("volume_id")
+    if volume_id:
+        volumes = (await client.list()).volumes
+        if not any(v.id == volume_id and v.machine_id == machine and not v.attached for v in volumes):
+            raise VastOfferConflict("The original Vast volume is unavailable. Check its attachment before retrying.")
+    filters = terms.get("filters") or {"num_gpus": worker.gpu_info.get("count") or 1, "min_hours": 1, "min_vram_gb": 1}
+    offers = await search_vast_offers(machine_id=machine, host_ids=[host], **filters)
+    offer = next(
+        (
+            o
+            for o in offers.offers
+            if o.host_id == host
+            and o.machine_id == machine
+            and o.num_gpus == filters["num_gpus"]
+            and o.vram_mib >= filters["min_vram_gb"] * 1000 - 128
+            and o.duration_seconds >= filters["min_hours"] * 3600
+            and o.gpu_name == terms.get("gpu_name", o.gpu_name)
+            and o.storage_usd_per_gb_month is not None
+            and o.storage_usd_per_gb_month >= 0
+            and o.usd_per_hour >= 0
+        ),
+        None,
+    )
+    if offer is None:
+        raise VastOfferConflict(
+            f"The old rental was deleted. Machine #{machine} has no matching offer right now. Retry later or choose another worker."
+        )
+    image = saved.get("image", VAST_WORKER_IMAGE)
+    if (
+        "hourly" in terms
+        and offer.usd_per_hour <= terms["hourly"]
+        and offer.storage_usd_per_gb_month <= terms["storage"]
+        and terms["image"] == image
+    ):
+        return offer, terms, None
+    quote = {
+        "account": account,
+        "image": image,
+        "gpu_name": offer.gpu_name,
+        "volume_id": volume_id,
+        "filters": filters,
+        "hourly": offer.usd_per_hour,
+        "storage": offer.storage_usd_per_gb_month,
+    }
+    volume = f"volume #{volume_id}" if volume_id else "no attached volume"
+    message = (
+        f"The previous rental was deleted. Recreate on host #{host}, machine #{machine} with "
+        f"{offer.num_gpus} × {offer.gpu_name} at ${offer.usd_per_hour}/hr plus transfers? "
+        f"New {VAST_WORKER_DISK_GB} GB disk at ${offer.storage_usd_per_gb_month}/GB/month, {volume}. "
+        f"Image {image}. Files on the deleted disk cannot be recovered. "
+        "Future launches can replace a deleted rental on this machine within these rates."
+    )
+    return offer, quote, message
+
+
+async def _bind_replacement(manager, worker, instance_id):
+    session = worker.power_session
+    active = {**session, "previous": session["instance"], "instance": str(instance_id)}
+    labels = {**worker.labels, "vast_instance": str(instance_id), "vast_offer": str(active.pop("creating"))}
+    return await manager.worker_repository.update_worker(
+        worker.worker_id, {"labels": labels, "power_session": active}, expected_power_session=session
+    )
+
+
+async def _release_session(manager, worker):
+    await manager.worker_repository.update_worker(
+        worker.worker_id,
+        {"power_session": None, "status": "offline"},
+        expected_job_id=None,
+        expected_power_session=worker.power_session,
+    )
+
+
 async def start_for_job(manager, worker, job, instance_id):
-    """Claim a stopped rental before sending the one billable start request."""
+    """Claim a stopped rental or its replacement before making a billable request."""
     claimed = None
+    offer = None
     try:
         remote = manager.remote_access
         if not remote or not remote.advertised_url:
             raise VastOfferConflict("Connect Remote Access before starting this worker.")
         client = await VastPoolProvider(worker.user_id).client()
-        instance = await client.worker_instance(int(instance_id), worker.worker_id)
-        error = worker_connection_error(
-            dict(instance.get("extra_env") or []), worker.worker_id, worker.token_hash, remote.advertised_url
-        )
-        if error:
-            await manager.job_store.update_job(
-                job.job_id,
-                {"status": "failed", "error_message": error, "metadata": {"vast_repair_required": True}},
-                expected_status="pending",
+        changes = {"status": "starting"}
+        try:
+            instance = await client.worker_instance(int(instance_id), worker.worker_id)
+        except VastInstanceMissing:
+            offer, terms, message = await _replacement_terms(client, worker, job)
+            if message:
+                await manager.job_store.update_job(
+                    job.job_id,
+                    {
+                        "status": "failed",
+                        "error_message": message,
+                        "metadata": {"vast_quote": terms, "vast_quote_id": uuid4().hex, "approved_vast_rental": None},
+                    },
+                    expected_status="pending",
+                )
+                return
+            token = generate_worker_token()
+            changes.update(token_hash=hash_token(token), vast_rental=terms)
+        else:
+            error = worker_connection_error(
+                dict(instance.get("extra_env") or []), worker.worker_id, worker.token_hash, remote.advertised_url
             )
-            return
-        if instance["intended_status"] != "stopped" or instance["cur_state"] != "stopped":
-            raise VastOfferConflict("Vast instance is not stopped. Check its status and wait for the worker to connect.")
+            if error:
+                await manager.job_store.update_job(
+                    job.job_id,
+                    {"status": "failed", "error_message": error, "metadata": {"vast_repair_required": True}},
+                    expected_status="pending",
+                )
+                return
+            if instance["intended_status"] != "stopped" or instance["cur_state"] != "stopped":
+                raise VastOfferConflict("Vast instance is not stopped. Check its status and wait for the worker to connect.")
         if (await manager.job_store.get_job(job.job_id)).status != "pending":
             return
-        session = {
+        changes["power_session"] = {
             "instance": instance_id,
             "deadline": time.time() + manager.connecting_timeout.total_seconds(),
             "stopping": False,
+            **({"creating": offer.id} if offer else {}),
         }
         claimed = await manager.worker_repository.update_worker(
             worker.worker_id,
-            {"power_session": session, "status": "starting"},
+            changes,
             expected_job_id=None,
             expected_power_session=None,
             expected_drain_requested=False,
+            expected_token_hash=worker.token_hash,
         )
         if not claimed:
             return
-        try:
-            await client.set_instance_state(int(instance_id), "running")
-        except VastOfferConflict:
-            await manager.worker_repository.update_worker(
-                worker.worker_id, {"power_session": None, "status": "offline"}, expected_power_session=session
+        if offer:
+            replacement = await client.deploy(
+                offer_id=offer.id,
+                worker_id=worker.worker_id,
+                token=token,
+                url=remote.advertised_url,
+                storage_only=False,
+                volume_id=terms.get("volume_id"),
+                image=terms["image"],
             )
-            raise
+            await _bind_replacement(manager, claimed, replacement)
+        else:
+            await client.set_instance_state(int(instance_id), "running")
         return
     except VastOfferConflict as exc:
         error = str(exc)
+        if claimed and offer:
+            await _release_session(manager, claimed)
+            claimed = None
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         if claimed:
             error = (
-                f"Vast.ai did not confirm whether instance #{instance_id} started. "
+                "Vast.ai did not confirm whether the replacement started. SimpleTuner will check for a new rental and stop it."
+                if offer
+                else f"Vast.ai did not confirm whether instance #{instance_id} started. "
                 "Training was not dispatched. Check the instance before retrying. "
                 "SimpleTuner will check for a running GPU and stop it when the queue is empty."
             )
+            # The provider may still apply the request after a timeout. Recheck on the next health tick.
+            claimed = None
         else:
             error = f"Could not verify Vast.ai instance #{instance_id}. Check the rental and API key before retrying."
     await manager.job_store.update_job(job.job_id, {"status": "failed", "error_message": error}, expected_status="pending")
+    if claimed:
+        await reconcile_power(manager, claimed, [])
 
 
 async def reconcile_power(manager, worker, pending):
@@ -88,24 +222,49 @@ async def reconcile_power(manager, worker, pending):
                     expected_status="pending",
                 )
         stopping = {**session, "stopping": True}
-        if not await manager.worker_repository.update_worker(
+        worker = await manager.worker_repository.update_worker(
             worker.worker_id, {"power_session": stopping}, expected_job_id=None, expected_power_session=session
-        ):
+        )
+        if not worker:
             return
         session = stopping
 
     try:
         client = await VastPoolProvider(worker.user_id).client()
         instance_id = int(session["instance"])
-        instance = await client.worker_instance(instance_id, worker.worker_id)
-        if instance["intended_status"] != "stopped":
+        if "creating" in session:
+            if await client.account_id() != worker.vast_rental["account"]:
+                raise VastOfferConflict("The Vast account changed.")
+            candidate = await client.replacement_candidate(instance_id, worker.worker_id)
+            if not candidate:
+                if time.time() >= session["deadline"]:
+                    await _release_session(manager, worker)
+                return
+            instance = await client.worker_instance(candidate, worker.worker_id)
+            env = dict(instance.get("extra_env") or [])
+            if hash_token(env.get("SIMPLETUNER_WORKER_TOKEN", "")) != worker.token_hash:
+                raise VastOfferConflict("Could not identify the replacement.")
+            worker = await _bind_replacement(manager, worker, candidate)
+            if not worker:
+                return
+            instance_id = candidate
+        else:
+            try:
+                instance = await client.worker_instance(instance_id, worker.worker_id)
+            except VastInstanceMissing:
+                account = (worker.vast_rental or {}).get("account")
+                if account is not None and await client.account_id() != account:
+                    raise VastOfferConflict("The Vast account changed.")
+                if not await client.replacement_candidate(instance_id, worker.worker_id):
+                    await _release_session(manager, worker)
+                return
+        if (
+            instance["intended_status"] != "stopped"
+            or instance["cur_state"] == "scheduling"
+            or instance.get("actual_status") in ("scheduling", "running")
+        ):
             await client.set_instance_state(instance_id, "stopped")
         elif instance["cur_state"] == "stopped" and not is_worker_connected(worker.worker_id):
-            await manager.worker_repository.update_worker(
-                worker.worker_id,
-                {"power_session": None, "status": "offline"},
-                expected_job_id=None,
-                expected_power_session=session,
-            )
+            await _release_session(manager, worker)
     except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
         logger.error("Could not confirm stop for Vast worker %s (%s). Retrying.", worker.worker_id, type(exc).__name__)

@@ -16,6 +16,7 @@ from ...services.cloud.auth.models import User
 from ...services.cloud.credential_resolver import get_credential_resolver
 from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
+    VAST_IMAGE_PREFIX,
     VAST_WORKER_IMAGE,
     VastClient,
     VastInstance,
@@ -261,6 +262,18 @@ async def register_vast_worker(
             or offer.storage_usd_per_gb_month > body.max_storage_usd_per_gb_month
         ):
             raise HTTPException(409, "The storage price changed or is unavailable. Search again.")
+        if client:
+            rental = {
+                "account": await client.account_id(),
+                "image": VAST_WORKER_IMAGE,
+                "gpu_name": offer.gpu_name,
+                "volume_id": body.volume_id,
+                "filters": body.model_dump(
+                    include={"num_gpus", "min_hours", "min_vram_gb", "min_download_mbps", "min_upload_mbps"}
+                ),
+                "hourly": body.max_usd_per_hour,
+                "storage": body.max_storage_usd_per_gb_month,
+            }
         worker_id = f"vast-{user.id}-{body.request_id.hex}"
         repo = get_worker_repository()
         labels = {"vast_host": str(body.host_id), "vast_machine": str(body.machine_id), "vast_offer": str(body.offer_id)}
@@ -300,7 +313,7 @@ async def register_vast_worker(
                 502, f"Rental result unknown. Check Vast instances for {worker_id} before retrying."
             ) from exc
         labels["vast_instance"] = str(instance_id)
-        updates = {"labels": labels}
+        updates = {"labels": labels, "vast_rental": rental}
         if body.deployment == "stopped":
             updates["status"] = "offline"
         await repo.update_worker(worker_id, updates)
@@ -418,8 +431,11 @@ async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Re
                     dict(updated.get("extra_env") or []), worker_id, token_hash, url
                 ):
                     raise HTTPException(409, "Could not verify the image and worker connection settings. Reload versions.")
-                if body.repair and not await get_worker_repository().update_worker(
-                    worker_id, {"token_hash": token_hash}, expected_token_hash=worker.token_hash, expected_job_id=None
+                changes = {"vast_rental": {**(worker.vast_rental or {}), "image": VAST_IMAGE_PREFIX + body.tag}}
+                if body.repair:
+                    changes["token_hash"] = token_hash
+                if not await get_worker_repository().update_worker(
+                    worker_id, changes, expected_token_hash=worker.token_hash, expected_job_id=None
                 ):
                     raise HTTPException(409, "Worker credentials changed during repair. Reopen Configure Worker.")
     return {"success": True}

@@ -31,7 +31,7 @@
                         Running price <strong x-text="workerOffer.cells.base"></strong>/hr plus transfers.
                         Estimated <strong x-text="workerOffer.cells.estimatedUsdPerHour"></strong>/hr.
                     </p>
-                    <p class="small">Manage and destroy the instance in Vast.ai to end billing.</p>
+                    <p class="small">Destroy the instance in Vast.ai to end billing. A later paid launch can recreate it on this machine within these rates, with a fresh disk.</p>
                     <button class="btn btn-primary w-100" type="button" @click="registerVastWorker(storageOnly ? 'stopped' : 'running')"
                             x-text="storageOnly ? 'Register and rent storage' : 'Register and start paid GPU'"></button>
                 </fieldset>

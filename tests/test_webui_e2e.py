@@ -797,6 +797,16 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             wait.until(lambda _: "Invalid <config>" in cloud.text)
             self.assertNotIn("is starting", cloud.text)
             self.assertNotIn("Repair worker", cloud.text)
+            asyncio.run(
+                repo.update(failed_id, {"metadata": {"vast_quote_id": "updated"}, "error_message": "New disk at $0.3/hr"})
+            )
+            driver.execute_script(
+                "arguments[0].innerHTML = arguments[1]", cloud, _vast_launch_notice(failed_id, "Other GPU", "worker-other")
+            )
+            driver.execute_script("Alpine.store('trainer').refreshManualTargets()")
+            wait.until(lambda _: "Recreate and run" in cloud.text)
+            self.assertIn("New disk at $0.3/hr", cloud.text)
+            self.assertEqual(cloud.find_element(By.CSS_SELECTOR, "[data-quote]").get_attribute("data-quote"), "updated")
             self.assertIn("is starting on Vast.ai", status.text)
             self.assertNotIn("Repair worker", status.text)
             asyncio.run(repo.update(job_id, {"status": "running"}))
@@ -10587,6 +10597,46 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertFalse(driver.find_element(*dismiss).is_displayed())
 
         self.for_each_browser("vast_hero", scenario)
+
+    def test_deleted_vast_worker_can_be_recreated_from_launch_alert(self):
+        from simpletuner.simpletuner_sdk.server.routes.training import _vast_launch_failure, _vast_launch_notice
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            status = (By.ID, "cloud-vast-training-status")
+            driver.execute_script(
+                """
+                const [quote, started] = arguments;
+                const original = window.fetch.bind(window);
+                window.approvals = [];
+                window.fetch = async (url, options) => {
+                    if (url === '/api/training/vast-replacement/wjob-replace/quote1') {
+                        window.approvals.push(options.method);
+                        return new Response(started, {headers:{'Content-Type':'text/html'}});
+                    }
+                    if (String(url).endsWith('/api/cloud/jobs/wjob-replace')) return Response.json({job:{status:'pending'}});
+                    return original(url, options);
+                };
+                document.getElementById('cloud-vast-training-status').innerHTML = quote;
+                """,
+                _vast_launch_failure(
+                    "vast-7-test", "Vast #31", "1 × RTX 3090 at $0.3/hr. New disk.", False, "wjob-replace", "quote1"
+                ),
+                _vast_launch_notice("wjob-replace", "Vast #31", "vast-7-test"),
+            )
+            wait.until(EC.text_to_be_present_in_element(status, "$0.3/hr"))
+            self.assertEqual(driver.execute_script("return window.approvals"), [])
+            button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-vast-training-status [data-quote]")))
+            self.assertEqual(button.text, "Recreate and run")
+            button.click()
+            wait.until(EC.text_to_be_present_in_element(status, "is starting on Vast.ai"))
+            self.assertEqual(driver.execute_script("return window.approvals"), ["POST"])
+            self.assertEqual(driver.execute_script("return location.hash"), "#cloud")
+
+        self.for_each_browser("vast_replacement", scenario)
 
     def test_stopped_vast_worker_is_an_explicit_paid_launch(self):
         from simpletuner.simpletuner_sdk.server.routes.training import _vast_launch_failure

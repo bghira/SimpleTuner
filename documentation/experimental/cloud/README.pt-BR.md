@@ -44,6 +44,10 @@ Pesquise sem chave. **Configuration → Test access** verifica a chave ativa. Se
 
 Para um worker independente da Vast.ai, abra **GPU Workers → Configure Worker** e selecione **Change image**. O SimpleTuner pausa o agendamento durante a troca e mantém as pausas manuais. Se o worker perdeu as configurações de conexão, pare a instância, conecte o Remote Access e selecione **Repair worker** no aviso de falha na inicialização. Confirme a substituição do token e envie o trabalho novamente quando quiser. Antes de qualquer uma das ações, faça backup dos arquivos fora dos volumes anexados. A Vast.ai pode recriar o contêiner.
 
+Escolha **Start paid GPU and run** para iniciar um worker parado. Se a Vast recusar a inicialização, o SimpleTuner verifica se há uma solicitação de GPU pendente e tenta interrompê-la até a Vast confirmar. Quando a fila esvazia, a GPU para e a cobrança pelo disco continua.
+
+Se você excluiu a instância, uma inicialização paga pode alugar a mesma máquina novamente dentro das tarifas salvas de GPU e disco. Workers antigos e tarifas maiores exigem uma nova cotação. Confira a quantidade de GPUs, a imagem, o volume e os custos no aviso. Escolha **Recreate and run** para aprovar esses limites e iniciar o trabalho enviado. O SimpleTuner verifica o preço novamente antes de alugar. O disco novo está vazio. O volume salvo precisa estar disponível para ser reconectado.
+
 Abra **Volumes** na aba Vast.ai para listar, alugar ou excluir volumes. O SimpleTuner usa `VAST_API_KEY` quando a variável está definida no servidor. Caso contrário, usa a chave pessoal salva na aba Vast.ai. **Find GPUs on this host** restringe a busca à máquina física do volume. Ao alugar a GPU no Vast.ai, vincule o volume e monte-o em `/workspace`. Excluir a instância não encerra a cobrança do volume.
 
 Para continuar em outro host, publique um checkpoint completo, com manifesto e estado de treinamento, no Cloudflare R2. Use `provider: s3`, `region: auto`, o bucket privado e o endpoint S3 do R2. Forneça as credenciais S3 ao novo worker e a URI do checkpoint em `resume_from_checkpoint`. Mantenha o modelo, a configuração do dataset e a topologia de treinamento.
