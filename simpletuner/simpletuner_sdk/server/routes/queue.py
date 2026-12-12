@@ -699,6 +699,17 @@ async def submit_worker_job(
         workers = [await manager.worker_repository.get_worker(wid) for wid in (target_worker_ids or [target_worker_id])]
         if not all(workers):
             return LocalJobSubmitResponse(success=False, error="The selected worker is unavailable.")
+        if launch and launch.dataset_copy:
+            import asyncio
+
+            from ..services.worker_dataset_copy import approved_inventory, check_copy_workers
+
+            try:
+                check_copy_workers(workers, user.id, starting=bool(on_demand_instance))
+                inventory = await asyncio.to_thread(approved_inventory, dataloader, launch.dataset_copy.fingerprint)
+            except StorageConflict as exc:
+                return LocalJobSubmitResponse(success=False, error=str(exc))
+            metadata["dataset_copy"] = {**inventory.plan(), "hours": launch.dataset_copy.hours}
         try:
             metadata["output_destination"] = prepare_worker_output(
                 metadata["config"], user.id, workers, job_id, launch=launch

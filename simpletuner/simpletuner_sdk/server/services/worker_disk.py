@@ -2,9 +2,7 @@
 
 import json
 import math
-import os
 import re
-import time
 from pathlib import Path
 
 from huggingface_hub import snapshot_download
@@ -16,6 +14,7 @@ from simpletuner.helpers.models.registry import ModelRegistry
 
 from .configs_service import ConfigsService
 from .worker_config import resolve_worker_dataset_snapshot
+from .worker_dataset_copy import DatasetInventory
 
 GB = 10**9
 
@@ -72,40 +71,6 @@ def _trainable_parameters(config, files):
     return params or None
 
 
-def _local_size(paths, root):
-    # Bound interactive previews even when a dataset contains millions of files.
-    deadline = time.monotonic() + 1
-    size = 0
-    complete = True
-    visited = set()
-    pending = list(paths)
-    count = 0
-    while pending:
-        path = pending.pop()
-        try:
-            path = path.resolve(strict=True)
-            if not root or not path.is_relative_to(root):
-                complete = False
-                continue
-            if path in visited:
-                continue
-            visited.add(path)
-            with os.scandir(path) as entries:
-                for entry in entries:
-                    count += 1
-                    if count > 20000 or time.monotonic() > deadline:
-                        return size, False
-                    if entry.is_dir(follow_symlinks=False):
-                        pending.append(Path(entry.path))
-                    elif entry.is_file(follow_symlinks=False):
-                        size += entry.stat(follow_symlinks=False).st_size
-                    else:
-                        complete = False
-        except (OSError, RuntimeError):
-            complete = False
-    return size, complete
-
-
 def _checkpoint_counts(config, notes):
     steps = int(config.get("max_train_steps") or 0)
     legacy = config.get("checkpointing_steps")
@@ -148,12 +113,12 @@ def _checkpoint_counts(config, notes):
 
 
 class WorkerDiskEstimator:
-    def __init__(self, config, config_dir, dataset_root):
+    def __init__(self, config, config_dir, dataset_root, *, unrestricted=False):
         self.config, self.datasets = resolve_worker_dataset_snapshot(config, config_dir)
         self.root = dataset_root
+        self.unrestricted = unrestricted
 
     def _datasets(self, notes):
-        paths = set()
         webshart = 0
         has_webshart = False
         if self.datasets is None:
@@ -163,10 +128,6 @@ class WorkerDiskEstimator:
                 raise ValueError("Expected a dataset object")
             if ConfigsService._is_truthy(dataset.get("disabled")):
                 continue
-            if dataset.get("type") in ("local", None, "") and dataset.get("instance_data_dir"):
-                directories = dataset["instance_data_dir"]
-                for directory in directories if isinstance(directories, list) else [directories]:
-                    paths.add(Path(directory).expanduser())
             if dataset.get("type") == "webshart":
                 block = dataset.get("webshart") or {}
                 if not isinstance(block, dict):
@@ -179,12 +140,14 @@ class WorkerDiskEstimator:
                 has_webshart = True
         if has_webshart:
             notes.append("Webshart index and local geometry databases need space beyond the shard cache.")
-        local, complete = _local_size(paths, self.root)
+        inventory = DatasetInventory(self.datasets, self.root, unrestricted=self.unrestricted)
         return {
             "webshart_bytes": webshart,
-            "local_directories": len(paths),
-            "local_bytes": local,
-            "local_complete": complete,
+            "local_directories": len(inventory.paths),
+            "local_bytes": inventory.local_bytes,
+            "local_complete": inventory.complete,
+            "copy": inventory.plan(),
+            "copy_error": inventory.error,
         }
 
     def _model(self, model_gb, trainable_millions, notes):
@@ -238,6 +201,15 @@ class WorkerDiskEstimator:
 
         def buffered(size):
             return (size * 115 + 99) // 100
+
+        if plan := datasets["copy"]:
+            with_copy = subtotal + plan["bytes"]
+            plan.update(
+                datasets=[self.datasets[int(i)].get("id") or f"Dataset {int(i)+1}" for i in plan["slots"]],
+                disk_gb=math.ceil(buffered(with_copy) / GB),
+                resume_disk_gb=math.ceil(buffered(with_copy + checkpoint) / GB),
+                buffer_bytes=buffered(with_copy) - with_copy,
+            )
 
         return {
             "mode": "LoRA" if adapter else "Full model",

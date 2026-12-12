@@ -38,6 +38,7 @@ from simpletuner.code_version import get_code_version
 from simpletuner.helpers.training.system_metrics import SystemMetricsSampler
 from simpletuner.worker_artifacts import return_worker_outputs, wants_worker_outputs
 from simpletuner.worker_checkpoint import checkpoint_receipt_path
+from simpletuner.worker_dataset_copy import DatasetCopy, expire_dataset_copies
 from simpletuner.worker_enrollment import WorkerEnrollmentError, worker_token_from_file
 from simpletuner.worker_protocol import (
     GPU_CIRCUIT_BREAKER_ENABLED_ENV,
@@ -168,6 +169,9 @@ class WorkerAgent:
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
         self._resume_directory: TemporaryDirectory | None = None
+        self._dataset_copy: DatasetCopy | None = None
+        self._copy_start: asyncio.Task | None = None
+        self._expiry_task: asyncio.Task | None = None
         self._stopping_job: dict | None = None
         self.shutdown_requested = False
         self.training_process: Optional[Any] = None
@@ -260,6 +264,7 @@ class WorkerAgent:
         gpu_info["worker_replay_protocol"] = 1
         gpu_info["durable_worker_checkpoints"] = True
         gpu_info["checkpoint_storage"] = True
+        gpu_info["dataset_copy"] = True
         gpu_info["independent_checkpoint_source"] = True
         gpu_info["worker_rollover_protocol"] = 1
         logger.info(f"Detected GPU: {gpu_info}")
@@ -369,14 +374,12 @@ class WorkerAgent:
         logger.debug(f"Received event: {event_type}")
 
         if event_type == "job_submit":
-            try:
-                await self._start_job(event)
-            except Exception as exc:
-                logger.exception("Could not start training")
-                await self._report_job_status("failed", error=str(exc))
-                self._release_resume_directory()
-                self.current_job = None
-                self.training_process = None
+            if event.get("dataset_copy") and not self.current_job:
+                # Keep receiving cancellation requests during a large download.
+                self._copy_start = self._start_response(self._receive_job(event))
+                await asyncio.sleep(0)
+            else:
+                await self._receive_job(event)
         elif event_type == "worker_update":
             await self._update_source(event)
         elif event_type == "runtime_config":
@@ -592,9 +595,15 @@ class WorkerAgent:
 
         return redact_dataset_config(datasets)
 
+    def _reported_datasets(self, job, config_path):
+        if job.get("dataset_copy"):
+            # Saved history must reference the source folders after the worker cache expires.
+            return redact_dataset_config(job["dataloader"])
+        return self._read_dataset_config(config_path)
+
     async def _send_dataset_config(self, job: dict, config_path: Path, request_id: str) -> None:
         try:
-            dataloader = await asyncio.to_thread(self._read_dataset_config, config_path)
+            dataloader = await asyncio.to_thread(self._reported_datasets, job, config_path)
         except (OSError, ValueError):
             dataloader = None
         if self.current_job is not job:
@@ -829,6 +838,8 @@ class WorkerAgent:
                 local_data = None
             dataset_bytes = local_data
         if dataset_bytes is not None:
+            if plan := event.get("dataset_copy"):
+                dataset_bytes += plan["fingerprint"].encode()
             details["dataset_sha256"] = sha256(dataset_bytes).hexdigest()
         launch_settings = [sorted(args.items()), str(output_dir), os.environ.get("CUDA_VISIBLE_DEVICES")]
         inputs = {key: config[key] for key in WORKER_JSON_INPUTS if isinstance(config.get(key), dict)}
@@ -863,6 +874,24 @@ class WorkerAgent:
         if self._resume_directory is not None:
             self._resume_directory.cleanup()
             self._resume_directory = None
+
+    async def _receive_job(self, event):
+        try:
+            await self._start_job(event)
+        except Exception as exc:
+            if self._stopping_job is self.current_job and self.current_job:
+                return
+            logger.exception("Could not start training")
+            await self._report_job_status("failed", error=str(exc))
+            self._release_inputs()
+            self.current_job = None
+            self.training_process = None
+
+    def _release_inputs(self):
+        if self._dataset_copy:
+            self._dataset_copy.release()
+            self._dataset_copy = None
+        self._release_resume_directory()
 
     async def _start_job(self, event: Dict[str, Any]):
         """Start a training job received from the orchestrator.
@@ -906,6 +935,7 @@ class WorkerAgent:
         checkpoint = None
         if event.get("provider") == "worker" and not event.get("group_check"):
             checkpoint = await asyncio.to_thread(self._prepare_replay_inputs, event, job_config, job_dir)
+            self.current_job["launch_input"] = event["launch_input"]
         if event.get("checkpoint_source") and not event.get("worker_resume"):
             from simpletuner.checkpoint_storage import restore_worker_checkpoint
 
@@ -930,6 +960,16 @@ class WorkerAgent:
                 path.write_text(json.dumps(job_config[key]), encoding="utf-8")
                 job_config[key] = str(path)
         dataloader = event.get("dataloader")
+        if plan := event.get("dataset_copy"):
+            job = self.current_job
+            lease = DatasetCopy(self.config.orchestrator_url, self.worker_id, plan)
+            logger.info("Preparing %d local dataset files (%d bytes)", plan["count"], plan["bytes"])
+            dataloader = await asyncio.to_thread(
+                lease.prepare, self.config, job_id, dataloader, lambda: self._stopping_job is job or self.shutdown_requested
+            )
+            self._dataset_copy = lease
+            if self._stopping_job is job or self.shutdown_requested:
+                return
         if event.get("provider") in ("kubeflow", "worker") and dataloader is not None:
             dataloader_path = job_dir / "dataloader.json"
             with dataloader_path.open("w", encoding="utf-8") as handle:
@@ -1024,6 +1064,8 @@ class WorkerAgent:
 
         # Report starting status
         await self._report_job_status("starting")
+        if self._stopping_job or self.shutdown_requested:
+            return
 
         # Launch training subprocess
         # Use the same Python interpreter
@@ -1113,7 +1155,7 @@ class WorkerAgent:
                 self._runtime_relay = None
         if self.current_job is not job or self._stopping_job is job:
             return
-        self._release_resume_directory()
+        self._release_inputs()
         await self._report_durable_checkpoint()
         if self.current_job is not job or self._stopping_job is job:
             return
@@ -1175,6 +1217,9 @@ class WorkerAgent:
     async def _stop_current_job(self, *, report_cancelled: bool = True):
         """Stop the current training job"""
         self._stopping_job = self.current_job
+        if self._copy_start:
+            await self._copy_start
+            self._copy_start = None
         process = self.training_process
         if process and self._is_process_running(process):
             logger.info("Stopping current job")
@@ -1198,7 +1243,7 @@ class WorkerAgent:
         if self.current_job and report_cancelled:
             await self._report_job_status("cancelled")
 
-        self._release_resume_directory()
+        self._release_inputs()
         self.current_job = None
         self.training_process = None
         self._stopping_job = None
@@ -1225,7 +1270,7 @@ class WorkerAgent:
             and (job.get("distributed") or {}).get("node_rank", 0) == 0
         ):
             try:
-                payload["dataloader"] = await asyncio.to_thread(self._read_dataset_config, config_path)
+                payload["dataloader"] = await asyncio.to_thread(self._reported_datasets, job, config_path)
             except (OSError, ValueError):
                 pass
         if status in ("completed", "failed", "cancelled") and self._log_tail:
@@ -1253,6 +1298,8 @@ class WorkerAgent:
         """Send periodic heartbeats"""
         while not self.shutdown_requested:
             await self._send_heartbeat()
+            if not self._expiry_task or self._expiry_task.done():
+                self._expiry_task = self._start_response(asyncio.to_thread(expire_dataset_copies))
             await asyncio.sleep(WORKER_HEARTBEAT_SECONDS)
 
     async def _send_heartbeat(self):

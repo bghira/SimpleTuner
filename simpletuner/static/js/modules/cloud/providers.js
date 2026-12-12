@@ -366,8 +366,10 @@ window.cloudVastMarketplace = function() {
         ...searchDefaults,
         disk: null,
         estimatingDisk: false,
+        copyDatasets: false,
         async estimateDisk(form) {
             this.estimatingDisk = true;
+            this.copyDatasets = false;
             this.disk = null;
             const inputs = {};
             for (const [key, value] of new FormData(form)) {

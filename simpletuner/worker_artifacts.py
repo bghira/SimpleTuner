@@ -22,25 +22,35 @@ def archive_chunks(directory: Path, *, members: list[str] | None = None) -> Iter
     if not directory.is_dir():
         raise FileNotFoundError("The training output directory does not exist.")
 
-    def blocks() -> Iterator[bytes]:
-        found = False
+    def sources():
         paths = sorted(directory.rglob("*")) if members is None else (directory / name for name in members)
         for path in paths:
             if path.is_symlink() or not path.is_file():
                 continue
-            found = True
-            info = tarfile.TarInfo(path.relative_to(directory).as_posix())
-            info.size = path.stat().st_size
-            yield info.tobuf(format=tarfile.PAX_FORMAT)
             with path.open("rb") as handle:
-                remaining = info.size
-                while remaining:
-                    block = handle.read(min(1024 * 1024, remaining))
-                    if not block:
-                        raise OSError("A training output changed during archive creation.")
-                    yield block
-                    remaining -= len(block)
-            if padding := (-info.size) % tarfile.BLOCKSIZE:
+                yield path.relative_to(directory).as_posix(), path.stat().st_size, handle
+
+    yield from tar_chunks(sources())
+
+
+def tar_chunks(sources) -> Iterator[bytes]:
+    """Stream regular files without staging an archive on either host."""
+
+    def blocks():
+        found = False
+        for name, size, handle in sources:
+            found = True
+            info = tarfile.TarInfo(name)
+            info.size = size
+            yield info.tobuf(format=tarfile.PAX_FORMAT)
+            remaining = size
+            while remaining:
+                block = handle.read(min(1024 * 1024, remaining))
+                if not block:
+                    raise OSError("A file changed during archive creation.")
+                yield block
+                remaining -= len(block)
+            if padding := (-size) % tarfile.BLOCKSIZE:
                 yield bytes(padding)
         if not found:
             raise FileNotFoundError("The training output directory has no regular files.")

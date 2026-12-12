@@ -246,6 +246,10 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 打开环境的 **Hardware** 标签页。如果显示介绍，请先关闭，然后在 **Multi-node setup** 中勾选主机，用 **Move up** 和 **Move down** 调整排名，确认数据路径及共享输出目录后点击 **Save**。**Run** 将使用保存的主机。**Change workers for this run** 仅更改本次运行的主机。若有主机忙碌，整组任务会排队；不可用的主机需要重新连接或替换。本地复制环境时会保留该组，导出的配置会省略工作节点 ID。
 
+默认情况下，工作节点使用各自的数据集路径。对于小型本地数据集，在 **Review worker launch** 中选择 **Local datasets → Copy from this server**。查看每个节点的传输大小，并设置训练结束后保留文件的小时数或天数，默认为一天。每个分配到任务的节点都会下载媒体文件及对应的 `.txt` 和 `.caption` 文件。其他路径需要预先可访问。**Test datasets** 仍会检查原始路径。
+
+请更新自己拥有的工作节点上的代理，并使用服务器所配置数据集目录下的非隐藏子目录。扫描不完整或存在符号链接时无法复制。所有节点下载完成前，请勿更改源文件。复用副本会重置计时，使用中的副本不会被删除。离线代理会在重新连接时删除过期副本。删除租用实例可能会提前清除副本。
+
 训练前，可在 **Hardware → Multi-node setup** 中选中一个或多个工作节点，然后点击 **Test datasets**。检查会使用环境中已保存的数据集配置，按界面中的排名顺序检查各主机。如有数据集编辑，请先保存。**Datasets → Test connection** 则从协调服务器检查连接。
 
 也可以运行 `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`。用于脚本时可添加 `--format json`。任一主机检查失败或不可用时，命令会返回非零退出码。存在托管数据集快照时，工作节点使用该快照，否则读取节点自身的数据集配置。检查内容包括数据源访问及本地缓存权限，并会检查新缓存路径最近的现有父目录。只读检查可能无法确认远程缓存的写入权限。检查不会启动训练或创建本地缓存目录。
@@ -490,6 +494,7 @@ curl -s -X DELETE http://localhost:8001/api/admin/workers/w_abc123
 | `/api/workers/job/{id}/status` | POST | 上报任务进度 |
 | `/api/workers/job/{id}/validation` | POST | 发布验证结果 |
 | `/api/workers/job/{id}/datasets` | POST | 上报任务的数据集配置 |
+| `/api/workers/job/{id}/dataset-copy` | GET | 下载当前任务获准使用的数据集文件 |
 
 ### 管理端点（需要 `admin.workers` 权限）
 

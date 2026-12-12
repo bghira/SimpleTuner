@@ -11392,8 +11392,18 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
         from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+        from simpletuner.worker_agent import WorkerConfig
+        from simpletuner.worker_dataset_copy import DatasetCopy
         from tests.test_checkpoint_storage import save
 
+        self.seed_defaults(active_config="test-config", datasets_dir=self.home_path)
+        images = self.home_path / "launch-images"
+        images.mkdir(exist_ok=True)
+        (images / "training.jpg").write_bytes(b"photo")
+        (images / "training.txt").write_bytes(b"caption")
+        (self.config_dir / "test-config" / "multidatabackend.json").write_text(
+            json.dumps([{"id": "photos", "type": "local", "instance_data_dir": str(images)}])
+        )
         owner = requests.get(f"{self.base_url}/api/auth/me", timeout=5).json()["id"]
         with patch.dict(JobRepository._instances, clear=True):
             jobs = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
@@ -11451,7 +11461,13 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 json={
                     "name": name,
                     "persistent": True,
-                    "gpu_info": {"name": "RTX 3090", "accelerator": "cuda", "count": 1, "checkpoint_storage": True},
+                    "gpu_info": {
+                        "name": "RTX 3090",
+                        "accelerator": "cuda",
+                        "count": 1,
+                        "checkpoint_storage": True,
+                        "dataset_copy": True,
+                    },
                 },
                 timeout=5,
             ).raise_for_status()
@@ -11475,6 +11491,23 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 )
                 wait.until(EC.element_to_be_clickable(run)).click()
                 output = wait.until(EC.visibility_of_element_located((By.ID, "worker-output-dialog")))
+                copy = Select(
+                    wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#worker-output-dialog .dataset-copy-mode")))
+                )
+                self.assertEqual(copy.first_selected_option.text, "Use existing worker paths")
+                self.assertIn("Dataset transfer · 0 B", output.text)
+                self.assertIn("12 B per worker", output.text)
+                copy.select_by_value("true")
+                retention = wait.until(EC.element_to_be_clickable((By.ID, "dataset-copy-retention")))
+                unit = Select(output.find_element(By.CSS_SELECTOR, "[aria-label='Retention unit']"))
+                unit.select_by_visible_text("Hours")
+                retention.clear()
+                retention.send_keys("0")
+                self.assertFalse(output.find_element(By.CSS_SELECTOR, "button[type=submit]").is_enabled())
+                retention.clear()
+                retention.send_keys("2")
+                unit.select_by_visible_text("Days")
+                self.assertNotIn("Dataset transfer · 0 B", output.text)
                 choice = Select(wait.until(EC.element_to_be_clickable((By.ID, "worker-output-choice"))))
                 self.assertEqual(choice.first_selected_option.get_attribute("value"), "@return")
                 source = Select(output.find_element(By.ID, "worker-resume-source"))
@@ -11509,6 +11542,17 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 job = requests.get(f"{self.base_url}/api/cloud/jobs/{job_id}", timeout=5)
                 job.raise_for_status()
                 self.assertEqual(job.json()["job"]["metadata"]["worker_id"], worker["worker_id"])
+                self.assertEqual(job.json()["job"]["metadata"]["dataset_copy"]["hours"], 48)
+                metadata = job.json()["job"]["metadata"]
+                with patch("simpletuner.worker_dataset_copy.cache_root", return_value=self.home_path / "worker-cache"):
+                    worker_config = WorkerConfig(orchestrator_url=self.base_url, worker_token=worker["token"], name=name)
+                    lease = DatasetCopy(self.base_url, worker["worker_id"], {**metadata["dataset_copy"], "owner": owner})
+                    copied = lease.prepare(worker_config, job_id, metadata["dataloader"], lambda: False)
+                    self.addCleanup(lease.release)
+                    local = Path(copied[0]["instance_data_dir"])
+                    self.assertNotEqual(local, images)
+                    self.assertEqual((local / "training.jpg").read_bytes(), b"photo")
+                    self.assertEqual((local / "training.txt").read_text(), "caption")
 
                 storage = requests.get(f"{self.base_url}/api/storage", timeout=5)
                 storage.raise_for_status()

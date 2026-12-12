@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 from safetensors.numpy import save_file
 
-from simpletuner.simpletuner_sdk.server.services import worker_disk
+from simpletuner.simpletuner_sdk.server.services import worker_dataset_copy, worker_disk
 from simpletuner.simpletuner_sdk.server.services.worker_disk import GB, WorkerDiskEstimator
 
 
@@ -127,7 +127,7 @@ class WorkerDiskTest(unittest.TestCase):
         result = self.estimate()
         self.assertTrue(result["local_complete"])
         self.assertEqual(result["local_bytes"], 7)
-        with patch.object(worker_disk.time, "monotonic", side_effect=[1, 3]):
+        with patch.object(worker_dataset_copy.time, "monotonic", side_effect=[1, 3]):
             limited = self.estimate()
         self.assertFalse(limited["local_complete"])
         self.assertEqual(limited["disk_gb"], result["disk_gb"])

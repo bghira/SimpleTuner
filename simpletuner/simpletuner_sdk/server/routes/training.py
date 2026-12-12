@@ -377,9 +377,7 @@ def _worker_disk(config, store, inputs):
     directory, unrestricted = _dataset_browse_scope()
     try:
         root = Path(directory).expanduser().resolve() if directory else None
-        if unrestricted:
-            root = Path(Path.cwd().anchor)
-        return WorkerDiskEstimator(config, store.config_dir, root).estimate(**inputs)
+        return WorkerDiskEstimator(config, store.config_dir, root, unrestricted=unrestricted).estimate(**inputs)
     except (ValueError, OSError, TypeError, OverflowError) as exc:
         logger.info("Worker disk preview unavailable: %s", exc)
         return {"error": "Could not estimate disk usage. Check model and dataset settings."}
@@ -427,6 +425,16 @@ async def review_worker_launch(user, workers, environment, config, store):
         None,
     )
     disk = await asyncio.to_thread(_worker_disk, config, store, {})
+    if disk.get("copy"):
+        from ..services.worker_dataset_copy import check_copy_workers
+
+        try:
+            check_copy_workers(workers, user.id, starting=bool(lead.on_demand_instance(user)))
+        except StorageConflict as exc:
+            disk["copy"] = None
+            disk["copy_error"] = str(exc)
+        else:
+            disk["copy"]["workers"] = len(workers)
     disk["allocations"] = []
     for worker in workers:
         if worker.provider == "vast":
