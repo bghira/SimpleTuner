@@ -793,6 +793,7 @@
 }
 
 #cloud-worker-pools .form-select,
+#cloud-vast-hosts .form-select,
 #cloud-vast-offers .form-select {
     appearance: auto;
 }
@@ -1045,7 +1046,8 @@
     align-items: end;
 }
 
-#cloud-worker-pools .pool-inline-link {
+#cloud-worker-pools .pool-inline-link,
+#cloud-vast-hosts .pool-inline-link {
     background: none;
     color: var(--text-primary);
     border: 0;

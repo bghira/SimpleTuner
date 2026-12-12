@@ -18,6 +18,7 @@ from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
     VAST_WORKER_IMAGE,
     VastClient,
+    VastInstance,
     VastMutationResult,
     VastOfferConflict,
     VastOffers,
@@ -82,6 +83,15 @@ async def test_vast_access(client: VastClient = Depends(get_vast_client)):
     with vast_api_errors():
         await client.test_access()
         return {"success": True}
+
+
+@router.get("/instances", dependencies=[Depends(manage_workers)])
+async def list_vast_instances(client: VastClient = Depends(get_vast_client)) -> list[VastInstance]:
+    with vast_api_errors():
+        try:
+            return await client.list_instances()
+        except ValueError as exc:
+            raise HTTPException(502, detail="Could not read the Vast.ai instance list.") from exc
 
 
 class PoolChange(BaseModel):

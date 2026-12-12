@@ -190,6 +190,15 @@ class VastMutationResult(BaseModel):
     success: bool
 
 
+class VastInstance(BaseModel):
+    id: PositiveInt
+    host_id: PositiveInt | None = None
+    gpu_name: str | None = None
+    num_gpus: int | None = None
+    actual_status: str | None = None
+    cur_state: str | None = None
+
+
 class VastInstanceCreated(BaseModel):
     success: bool
     new_contract: PositiveInt | None = None
@@ -217,11 +226,17 @@ class VastClient:
     async def account_id(self) -> int:
         return int(json.loads(await self._request("GET", "users/current/"))["id"])
 
-    async def _find_worker_instance(self, instance_id: int, worker_id: str) -> dict | None:
+    async def _instances(self) -> list[dict]:
         result = json.loads(await self._request("GET", "instances/"))
-        if result.get("success") is False or not isinstance(result["instances"], list):
+        if result.get("success") is False or not isinstance(result.get("instances"), list):
             raise ValueError("Unable to verify Vast inventory")
-        instance = next((item for item in result["instances"] if int(item["id"]) == instance_id), None)
+        return result["instances"]
+
+    async def list_instances(self) -> list[VastInstance]:
+        return [VastInstance.model_validate(item) for item in await self._instances()]
+
+    async def _find_worker_instance(self, instance_id: int, worker_id: str) -> dict | None:
+        instance = next((item for item in await self._instances() if int(item["id"]) == instance_id), None)
         if instance is not None and instance.get("label") != worker_id:
             raise ValueError("Instance no longer matches this worker")
         return instance

@@ -342,7 +342,11 @@ window.cloudVastMarketplace = function() {
         hostError: '',
         ...searchDefaults,
         poolName: '',
+        instances: [],
+        instancesBusy: false,
+        instancesError: '',
         banId: '',
+        manualBan: false,
         banNote: '',
         searchFilters: null,
         selectedOfferId: null,
@@ -435,6 +439,7 @@ window.cloudVastMarketplace = function() {
                     method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
                 });
                 this.poolName = '';
+                this.manualBan = false;
                 this.banId = '';
                 this.banNote = '';
                 if (this.hostPool && !Object.hasOwn(this.preferences.pools, this.hostPool)) this.hostPool = '';
@@ -451,6 +456,29 @@ window.cloudVastMarketplace = function() {
             } finally {
                 this.hostBusy = false;
             }
+        },
+
+        get knownHosts() {
+            const hosts = new Map();
+            const add = (id, source) => {
+                if (!id || this.preferences.bans[id]) return;
+                if (!hosts.has(id)) hosts.set(id, new Set());
+                hosts.get(id).add(source);
+            };
+            for (const [pool, ids] of Object.entries(this.preferences.pools)) {
+                for (const id of ids) add(id, pool);
+            }
+            for (const instance of this.instances) add(instance.host_id, 'Instance #' + instance.id);
+            for (const offer of this.offers) add(offer.host_id, offer.gpu_name);
+            return Array.from(hosts, ([id, sources]) => ({id, label: 'Host #' + id + ' · ' + [...sources].join(', ')}));
+        },
+
+        prepareBan(id) {
+            this.banId = id;
+            this.manualBan = false;
+            this.banNote = '';
+            this.openVastPanel('hosts');
+            this.$nextTick(() => this.$refs.banNote.focus());
         },
 
         hostAllowed(hostId) {
@@ -634,8 +662,24 @@ window.cloudVastMarketplace = function() {
             return `Showing ${first}–${last} of ${count} offer${count === 1 ? '' : 's'}${filtered}`;
         },
 
+        async loadInstances() {
+            if (this.instancesBusy) return;
+            this.instancesBusy = true;
+            this.instancesError = '';
+            this.instances = [];
+            try {
+                this.instances = await this.vastRequest('/api/cloud/providers/vast/instances', {cache: 'no-store'});
+            } catch (error) {
+                this.instancesError = error.message;
+            } finally {
+                this.instancesBusy = false;
+            }
+        },
+
         openVastPanel(panel) {
             this.vastPanel = panel;
+            if (panel === 'instances' || (panel === 'hosts' && !this.banId && this.settings?.can_register &&
+                (this.settings.server_key || this.settings.saved_key))) this.loadInstances();
             this.volumeConfirmation = null;
             if (panel === 'volumes' && !this.volumeLoaded) this.loadVolumes();
             this.$nextTick(() => this.$root.querySelector(`#cloud-vast-${panel}-heading`)?.focus());
@@ -693,7 +737,7 @@ window.cloudVastMarketplace = function() {
             const response = await fetch(path, options);
             const payload = await response.json();
             if (!response.ok) {
-                const fallback = 'Vast.ai volume request failed. Try again shortly.';
+                const fallback = 'Vast.ai request failed. Try again shortly.';
                 const error = new Error(typeof payload.detail === 'string' ? payload.detail : fallback);
                 error.status = response.status;
                 throw error;
@@ -712,7 +756,7 @@ window.cloudVastMarketplace = function() {
                 if (error.status === 412) {
                     this.volumeNeedsKey = true;
                 } else {
-                    this.volumeError = error.message || 'Vast.ai volume request failed.';
+                    this.volumeError = error.message || 'Vast.ai request failed.';
                 }
             } finally {
                 this.volumeBusy = false;

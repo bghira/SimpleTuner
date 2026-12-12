@@ -3,32 +3,27 @@
 </datalist>
 <section id="cloud-vast-hosts" class="cloud-card" x-show="vastPanel === 'hosts'">
     <div class="cloud-card-header">
-        <h3 class="h6 mb-0" tabindex="-1" id="cloud-vast-hosts-heading">Host pools</h3>
+        <h3 class="h6 mb-0" tabindex="-1" id="cloud-vast-hosts-heading">Host bans</h3>
     </div>
     <div class="cloud-card-body">
-        <p class="small text-muted">Add hosts from a selected GPU offer. Choose a pool when searching for a worker.</p>
-        <template x-for="[name, members] in Object.entries(preferences.pools)" :key="name">
-            <div class="mb-3">
-                <strong x-text="name"></strong>
-                <button class="btn btn-link btn-sm" type="button" :disabled="loading"
-                        @click="hostPool = name; clearVolumeFilter(); openVastPanel('offers'); search()">Find GPUs</button>
-                <template x-for="id in members" :key="id">
-                    <div class="d-flex gap-3 align-items-center">
-                        <span x-text="'Host #' + id"></span>
-                        <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="hostBusy"
-                                @click="updateHosts('hosts/' + id + '/pool?pool=' + encodeURIComponent(name), 'DELETE')">Remove</button>
-                        <button class="btn btn-sm btn-link text-danger" type="button"
-                                @click="banId = id; banNote = ''; $refs.banNote.focus()">Ban host…</button>
-                    </div>
-                </template>
-            </div>
-        </template>
-        <h4 class="h6 mt-3">Banned hosts</h4>
-        <p class="small text-muted">Banning a host removes it from all your pools and excludes its machines from future GPU searches.</p>
-        <form class="row g-2 align-items-end mb-3" @submit.prevent="updateHosts('hosts/' + banId + '/ban', 'PUT', {note: banNote.trim()})">
-            <div class="col-sm-3">
-                <label for="vast-ban-id" class="form-label">Vast host ID</label>
-                <input class="form-control" type="number" min="1" required id="vast-ban-id" x-model.number="banId" @input.stop @change.stop>
+        <p class="small text-muted">A ban removes the host from all your pools and future searches. Existing rentals stay active.</p>
+        <form class="row g-2 align-items-end mb-3" @input.stop @change.stop
+              @submit.prevent="updateHosts('hosts/' + banId + '/ban', 'PUT', {note: banNote.trim()})">
+            <div class="col-md-5">
+                <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
+                    <label class="form-label mb-0" :for="manualBan ? 'vast-ban-id' : 'vast-ban-host'" x-text="manualBan ? 'Host ID' : 'Known host'"></label>
+                    <button type="button" class="pool-inline-link small" @click="manualBan = !manualBan; banId = ''; banNote = ''"
+                            x-text="manualBan ? 'Choose a known host' : 'Enter ID manually'"></button>
+                </div>
+                <select class="form-select" id="vast-ban-host" x-show="!manualBan" :disabled="manualBan" required
+                        x-model.number="banId" @change="banNote = ''">
+                    <option value="">Choose a host</option>
+                    <template x-for="host in knownHosts" :key="host.id">
+                        <option :value="host.id" x-text="host.label"></option>
+                    </template>
+                </select>
+                <input class="form-control" type="number" min="1" required id="vast-ban-id" x-model.number="banId"
+                       x-show="manualBan" :disabled="!manualBan">
             </div>
             <div class="col-sm">
                 <label for="vast-ban-note" class="form-label">Reason</label>
@@ -36,9 +31,14 @@
                        x-model="banNote" @input.stop @change.stop placeholder="e.g. Unreliable network">
             </div>
             <div class="col-sm-auto">
-                <button type="submit" class="btn btn-outline-danger" :disabled="hostBusy || !banNote.trim()">Ban host</button>
+                <button type="submit" class="btn btn-outline-danger" :disabled="hostBusy || !banId || !banNote.trim()">Ban host</button>
             </div>
         </form>
+        <p class="small text-muted" x-show="!knownHosts.length && !manualBan">Select a host from a pool, an instance or a search in the
+            <button class="pool-inline-link" type="button" @click="openVastPanel('offers')">GPU Marketplace</button>.
+        </p>
+        <h4 class="h6 border-top pt-3">Banned hosts</h4>
+        <p class="small text-muted" x-show="!Object.keys(preferences.bans).length">No banned hosts.</p>
         <template x-for="[id, note] in Object.entries(preferences.bans)" :key="id">
             <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
                 <strong x-text="'#' + id"></strong>
