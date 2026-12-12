@@ -12580,48 +12580,23 @@ class EasyModeFormDirtyTestCase(_TrainerPageMixin, WebUITestCase):
         def scenario(driver, _browser):
             trainer_page = self._trainer_page(driver)
 
-            trainer_page.navigate_to_trainer()
+            driver.get(f"{self.base_url}/web/trainer#model")
             self.dismiss_onboarding(driver)
-            trainer_page.switch_to_model_tab()
             trainer_page.wait_for_tab("model")
-            trainer_page.wait_for_htmx()
-
-            # Wait for Easy Mode component to initialize
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script("return document.querySelector('.ez-mode-form select') !== null;")
+            wait = WebDriverWait(driver, 10)
+            wait.until(
+                lambda d: d.execute_script(
+                    "const s = window.Alpine?.store('trainer');"
+                    "return s?.activeEnvironmentConfig?.['--job_id'] === 'test-model' && !s._suppressDirtyTracking"
+                )
             )
-
-            # Verify formDirty starts false
-            initial_dirty = driver.execute_script(
-                "const store = window.Alpine?.store?.('trainer');" "return store ? store.formDirty : null;"
+            save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
+            self.assertFalse(driver.find_element(*save).is_enabled())
+            family = wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '.ez-mode-form select[x-model="model_family"]'))
             )
-            self.assertFalse(initial_dirty, "formDirty should start as false")
-
-            # Change model type in Easy Mode (click the Full Model radio)
-            driver.execute_script(
-                """
-                const fullModelRadio = document.querySelector('input[type="radio"][value="full"]');
-                if (fullModelRadio) {
-                    fullModelRadio.click();
-                }
-                """
-            )
-
-            # Wait a moment for Alpine reactivity
-            time.sleep(0.2)
-
-            # Verify formDirty is now true
-            dirty_after_change = driver.execute_script(
-                "const store = window.Alpine?.store?.('trainer');" "return store ? store.formDirty : null;"
-            )
-            self.assertTrue(dirty_after_change, "formDirty should be true after Easy Mode change")
-
-            # Verify save button is enabled
-            save_button_disabled = driver.execute_script(
-                "const btn = document.querySelector('.header-actions .trainer-action-btn');"
-                "return btn ? btn.disabled : null;"
-            )
-            self.assertFalse(save_button_disabled, "Save button should be enabled after Easy Mode change")
+            Select(family).select_by_value("sdxl")
+            wait.until(EC.element_to_be_clickable(save))
 
         self.for_each_browser("test_easy_mode_enables_save_on_direct_load", scenario)
 
