@@ -243,6 +243,16 @@ async def worker_group_check_status(job_id: str, user: User = Depends(get_curren
     }
 
 
+def _vast_launch_notice(job_id: str, worker_name: str) -> str:
+    return (
+        f'<div class="alert alert-info alert-dismissible" role="status" data-vast-launch="{escape(job_id)}">'
+        f"<span><strong>{escape(worker_name)}</strong> is starting on Vast.ai. "
+        "Training is queued until the worker connects.</span>"
+        f'<br><small>Job ID: {escape(job_id)} · <a class="alert-link" href="#job_queue">Job Queue</a></small>'
+        '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss"></button></div>'
+    )
+
+
 @router.post("/start", response_class=HTMLResponse)
 async def start_training(request: Request, _user: User = Depends(get_current_user)):
     """Start training with current configuration."""
@@ -329,12 +339,9 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                         'target="_blank" rel="noopener noreferrer">Manage Vast instances</a></div>'
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
-            names = ", ".join(escape(w.name) for w in selected)
             if on_demand and result.status == "queued" and selected[0].provider == "vast":
-                return (
-                    f'<div class="alert alert-info" role="status"><strong>{names}</strong> is starting on Vast.ai. '
-                    f"Training is queued until the worker connects.<br><small>Job ID: {escape(result.job_id)}</small></div>"
-                )
+                return _vast_launch_notice(result.job_id, selected[0].name)
+            names = ", ".join(escape(w.name) for w in selected)
             state = "queued for" if result.status == "queued" else "submitted to"
             return (
                 f'<div class="alert alert-info">Training {state} <strong>{names}</strong>.'

@@ -304,7 +304,7 @@
 
         let alert = container.querySelector('.startup-progress-alert');
         if (!alert) {
-            alert = container.querySelector('.alert.alert-info');
+            alert = container.querySelector('.alert.alert-info:not([data-vast-launch])');
             if (alert) {
                 alert.classList.add('startup-progress-alert');
                 alert.dataset.startupConverted = 'true';

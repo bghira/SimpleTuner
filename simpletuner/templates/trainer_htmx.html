@@ -3719,12 +3719,48 @@ function trainerComponent() {
                 const targets = await response.json();
                 if (request !== this._manualTargetsRequest) return;
                 this.trainingControlTargets = targets;
+                for (const notice of document.querySelectorAll('[data-vast-launch]')) {
+                    this.refreshVastLaunch(notice, request);
+                }
             } catch (error) {
                 if (request !== this._manualTargetsRequest) return;
                 console.warn('Could not load training nodes:', error);
                 this.trainingControlTargets = [];
             }
             if (!this.manualTargets.length) this.manualMenu = null;
+        },
+        async refreshVastLaunch(notice, request) {
+            const id = notice.dataset.vastLaunch;
+            if (this.trainingControlTargets.some(target => target.job_id === id)) {
+                notice.hidden = true;
+                return;
+            }
+
+            // A launch can fail between two control-target refreshes.
+            try {
+                const response = await ApiClient.fetch(
+                    '/api/cloud/jobs/' + encodeURIComponent(id), {cache: 'no-store'}, {forceApi: true}
+                );
+                if (response.status === 404) {
+                    notice.remove();
+                    return;
+                }
+                if (!response.ok) throw new Error(response.statusText);
+                const {job} = await response.json();
+                if (request !== this._manualTargetsRequest || !notice.isConnected) return;
+                if (job.status === 'failed') {
+                    delete notice.dataset.vastLaunch;
+                    notice.classList.replace('alert-info', 'alert-danger');
+                    notice.querySelector('span').textContent = 'Training failed. ' + (job.error_message || 'Check the job logs.');
+                    notice.hidden = false;
+                } else if (['completed', 'cancelled'].includes(job.status)) {
+                    notice.remove();
+                } else {
+                    notice.hidden = !['pending', 'queued'].includes(job.status);
+                }
+            } catch (error) {
+                console.warn('Could not refresh Vast launch:', error);
+            }
         },
         toggleManualAction(action, button) {
             if (this.manualTargets.length === 1 && !this.manualTargets[0].provider) {
