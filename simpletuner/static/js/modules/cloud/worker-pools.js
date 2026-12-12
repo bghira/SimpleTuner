@@ -15,9 +15,35 @@ window.cloudWorkerPools = function() {
 
     return {
         pools: {}, profiles: [], versions: null, deployments: [],
-        name: '', provider: 'vast', host: '', profile: 'h100', version: '',
-        page: 'deploy', error: '', busy: false, preview: null, limit: null, timeout: 15,
-        filters: {num_gpus: 1, min_vram_gb: 24, min_hours: 6, download_tib: 0, upload_tib: 0},
+        name: '', newName: '', provider: '', host: '', profile: 'h100', version: '',
+        page: 'members', error: '', busy: false, preview: null, limit: null, timeout: 15,
+        filters: {},
+
+        get members() { return this.pools[this.name] || []; },
+        get hasVast() { return this.members.some(m => m.provider === 'vast'); },
+        get hasReplicate() { return this.members.some(m => m.provider === 'replicate'); },
+        get target() {
+            return this.provider === 'vast' ? this.host.trim() : this.profile + ':' + this.version;
+        },
+        get duplicate() {
+            return this.members.some(m => m.provider === this.provider && m.target === this.target);
+        },
+        get canAdd() {
+            if (this.duplicate) return false;
+            if (!this.name && (!this.newName.trim() || Object.hasOwn(this.pools, this.newName.trim()))) return false;
+            return this.provider === 'vast' ? /^[1-9][0-9]*$/.test(this.host.trim()) : !!this.version;
+        },
+
+        selectPool(name, filters) {
+            this.name = name;
+            this.newName = '';
+            this.preview = null;
+            const first = this.members[0];
+            this.filters = {
+                num_gpus: first && !this.hasVast ? this.hardware(first).num_gpus : 1,
+                min_vram_gb: 24, min_hours: 6, download_tib: 0, upload_tib: 0, ...filters,
+            };
+        },
 
         async action(fn) {
             if (this.busy) return;
@@ -34,20 +60,27 @@ window.cloudWorkerPools = function() {
 
         async open(detail) {
             this.preview = null;
+            this.provider = this.selectedProviderTab.id;
+            this.host = detail?.host ? String(detail.host) : '';
+            this.versions = null;
+            this.version = '';
             this.$refs.poolDialog.showModal();
             await this.action(async () => {
                 const data = await request('');
                 this.pools = data.pools;
                 this.profiles = data.profiles;
-                this.name = detail?.pool || Object.keys(this.pools)[0] || '';
-                if (detail?.filters) this.filters = {...detail.filters};
-                this.page = this.name ? 'deploy' : 'members';
+                const names = Object.keys(this.pools);
+                const matching = names.find(name => this.pools[name].some(m => m.provider === this.provider));
+                this.selectPool(detail?.pool || matching || names[0] || '', detail?.filters);
+                this.page = matching && !this.host ? 'deploy' : 'members';
             });
+            if (!this.error && this.page === 'members') this.loadVersions();
         },
 
         async loadVersions() {
             this.version = '';
             this.versions = null;
+            this.error = '';
             if (this.provider === 'replicate') await this.action(async () => {
                 this.versions = await request('/replicate/versions?profile=' + encodeURIComponent(this.profile));
                 this.version = this.versions[0] || '';
@@ -55,22 +88,26 @@ window.cloudWorkerPools = function() {
         },
 
         async member(remove) {
-            const target = this.provider === 'vast' ? String(this.host).trim() : this.profile + ':' + this.version;
             await this.action(async () => {
-                this.name = this.name.trim();
+                const pool = this.name || this.newName.trim();
                 this.pools = await request('/members', remove ? 'DELETE' : 'PUT', {
-                    pool: this.name, member: remove || {provider: this.provider, target},
+                    pool, member: remove || {provider: this.provider, target: this.target},
                 });
                 this.host = '';
-                this.preview = null;
+                this.selectPool(Object.hasOwn(this.pools, pool) ? pool : Object.keys(this.pools)[0] || '');
                 this.$dispatch('worker-pools-changed');
             });
         },
 
+        hardware(member) {
+            const [profile] = member.target.split(':');
+            return this.profiles.find(p => p.id === profile);
+        },
+
         describe(member) {
             if (member.provider === 'vast') return 'Vast.ai · Host #' + member.target;
-            const [profile, version] = member.target.split(':');
-            return 'Replicate · ' + profile + ' · ' + version.slice(0, 12);
+            const [, version] = member.target.split(':');
+            return 'Replicate · ' + this.hardware(member).label + ' · ' + version.slice(0, 12);
         },
 
         async compare() {
@@ -108,6 +145,7 @@ window.cloudWorkerPools = function() {
             clearTimeout(timer);
             this.error = '';
             this.page = page;
+            if (page === 'members' && !this.versions) this.loadVersions();
             if (page === 'history') this.refresh();
         },
 

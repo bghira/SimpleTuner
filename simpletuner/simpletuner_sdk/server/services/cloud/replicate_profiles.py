@@ -17,6 +17,10 @@ class ReplicateHardwareProfile:
     label: str
     hardware_type: str
 
+    @property
+    def num_gpus(self) -> int:
+        return int(self.id.partition("-x")[2] or 1)
+
 
 REPLICATE_HARDWARE_PROFILES: Dict[str, ReplicateHardwareProfile] = {
     "h100": ReplicateHardwareProfile(
@@ -78,6 +82,7 @@ def list_replicate_hardware_profiles() -> List[Dict[str, Any]]:
             "model": profile.model,
             "label": profile.label,
             "hardware_type": profile.hardware_type,
+            "num_gpus": profile.num_gpus,
         }
         for profile in REPLICATE_HARDWARE_PROFILES.values()
     ]

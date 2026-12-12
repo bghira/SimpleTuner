@@ -9767,6 +9767,69 @@ class _CloudProviderPageMixin(_TrainerPageMixin):
 class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def test_replicate_first_pool_and_launch_history(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def field(element_id):
+                return wait.until(EC.element_to_be_clickable((By.ID, element_id)))
+
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const base = '/api/cloud/worker-pools';
+                const pools = {};
+                window.fetch = async (url, options={}) => {
+                    if (!url.startsWith?.(base)) return original(url, options);
+                    const path = url.slice(base.length);
+                    if (!path) return Response.json({pools, profiles:[
+                        {id:'h100', label:'H100', num_gpus:1}, {id:'h100-x4', label:'4x H100', num_gpus:4}]});
+                    if (path.startsWith('/replicate/versions?')) return Response.json(['a'.repeat(64)]);
+                    if (path === '/members') {
+                        const {pool, member} = JSON.parse(options.body);
+                        pools[pool] = [member];
+                        return Response.json(pools);
+                    }
+                    if (path === '/deployments') return Response.json([{request_id:'abc',pool:'Training',
+                        selected:{member:pools.Training[0]}, resource:'abc123', phase:'ready',attempts:1}]);
+                    throw new Error('Unexpected pool request');
+                };
+                """
+            )
+            field("cloud-open-pools").click()
+            dialog = (By.ID, "cloud-worker-pools")
+            field("pool-new-name").send_keys("Training")
+            self.assertFalse(driver.find_element(By.ID, "pool-name").is_displayed())
+            self.assertFalse(driver.find_element(By.ID, "pool-deploy").is_enabled())
+            self.assertEqual(field("pool-provider").get_property("value"), "replicate")
+            Select(field("pool-profile")).select_by_value("h100-x4")
+            field("pool-add").click()
+            wait.until(EC.text_to_be_present_in_element(dialog, "4x H100 ·"))
+            self.assertFalse(driver.find_element(By.ID, "pool-add").is_enabled())
+            field("pool-deploy").click()
+            self.assertEqual(field("pool-num_gpus").get_property("value"), "4")
+            self.assertFalse(driver.find_element(By.ID, "pool-min_download_mbps").is_displayed())
+            field("pool-history").click()
+            wait.until(EC.text_to_be_present_in_element(dialog, "Prediction abc123"))
+            field("pool-members").click()
+            field("pool-new").click()
+            field("pool-new-name").send_keys("Second")
+            Select(field("pool-provider")).select_by_value("vast")
+            field("pool-host").send_keys("31")
+            field("pool-add").click()
+            self.assertEqual(field("pool-name").get_property("value"), "Second")
+            Select(field("pool-name")).select_by_visible_text("Training")
+            self.assertFalse(driver.find_element(By.ID, "pool-new-name").is_displayed())
+            driver.find_element(By.CSS_SELECTOR, "[aria-label='Close worker pools']").click()
+            driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='vast']").click()
+            field("cloud-open-pools").click()
+            field("pool-min_download_mbps")
+            self.assertEqual(field("pool-name").get_property("value"), "Second")
+
+        self.for_each_browser("replicate_pool", scenario)
+
     def test_mixed_pool_approval_and_cancel_from_either_provider(self):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
@@ -9787,7 +9850,7 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 window.fetch = async (url, options={}) => {
                     if (!url.startsWith?.(base)) return original(url, options);
                     const path = url.slice(base.length);
-                    if (!path) return Response.json({pools, profiles:[{id:'h100', label:'H100'}]});
+                    if (!path) return Response.json({pools, profiles:[{id:'h100', label:'H100', num_gpus:1}]});
                     if (path === '/members') {
                         const {pool, member} = JSON.parse(options.body);
                         (pools[pool] ||= []).push(member);
@@ -9811,14 +9874,14 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 """
             )
             click("#cloud-open-pools")
-            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[aria-label='New pool name']"))).send_keys("fast")
+            wait.until(EC.visibility_of_element_located((By.ID, "pool-new-name"))).send_keys("fast")
             driver.find_element(By.ID, "pool-host").send_keys("31")
             click("#pool-add")
             dialog = (By.ID, "cloud-worker-pools")
             wait.until(EC.text_to_be_present_in_element(dialog, "Host #31"))
             Select(driver.find_element(By.ID, "pool-provider")).select_by_value("replicate")
             click("#pool-add")
-            wait.until(EC.text_to_be_present_in_element(dialog, "Replicate · h100"))
+            wait.until(EC.text_to_be_present_in_element(dialog, "Replicate · H100"))
             click("[aria-label='Close worker pools']")
             click("[data-provider-tab='replicate']")
             click("#cloud-open-pools")
@@ -10200,6 +10263,52 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.execute_script("return window.vastSearchCount"), 1)
 
         self.for_each_browser("vast_offer_table", scenario)
+
+    def test_instance_inventory_and_host_actions(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def click(selector):
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector))).click()
+
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                let calls = 0;
+                window.fetch = async (url, options) => {
+                    if (url !== '/api/cloud/providers/vast/instances') return original(url, options);
+                    return Response.json(++calls > 1 ? [] : [
+                        {id:99,host_id:52,gpu_name:'H100',num_gpus:2,actual_status:'running'},
+                        {id:101,host_id:55,gpu_name:'L40S',num_gpus:1,cur_state:'stopped'}]);
+                };
+                """
+            )
+            click("[data-provider-tab='vast']")
+            click("[aria-controls='cloud-vast-instances']")
+            panel = (By.ID, "cloud-vast-instances")
+            rows = (By.CSS_SELECTOR, "#cloud-vast-instances tbody")
+            wait.until(EC.text_to_be_present_in_element(rows, "stopped"))
+            self.assertIn("running", driver.find_element(*rows).text)
+            click("#cloud-vast-instances tbody .btn-outline-secondary")
+            host = wait.until(EC.visibility_of_element_located((By.ID, "pool-host")))
+            self.assertEqual(host.get_property("value"), "52")
+            click("[aria-label='Close worker pools']")
+            click("#cloud-vast-instances tbody .btn-outline-danger")
+            selected = wait.until(EC.visibility_of_element_located((By.ID, "vast-ban-host")))
+            self.assertIn("Instance #99", Select(selected).first_selected_option.text)
+            self.assertFalse(driver.find_element(By.ID, "vast-ban-id").is_displayed())
+            driver.find_element(By.ID, "vast-ban-note").send_keys("Connection failed", Keys.ENTER)
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-vast-hosts"), "Connection failed"))
+            click("#cloud-open-pools")
+            click("#pool-history")
+            click("#cloud-worker-pools > section .pool-inline-link")
+            wait.until(EC.text_to_be_present_in_element(panel, "no instances"))
+            click("[data-provider-tab='replicate']")
+            wait.until(EC.invisibility_of_element_located(panel))
+
+        self.for_each_browser("vast_instances", scenario)
 
     def test_host_pool_bans_and_storage_confirmation(self):
         def scenario(driver, _browser):

@@ -125,8 +125,9 @@ class ReplicatePoolProvider:
         available = {}
         for target in targets:
             profile, version = target.split(":")
-            gpu, _, count = profile.partition("-x")
-            count = int(count or 1)
+            hardware = REPLICATE_HARDWARE_PROFILES[profile]
+            gpu = profile.partition("-x")[0]
+            count = hardware.num_gpus
             if count != requirements.num_gpus or requirements.min_vram_gb > {"l40s": 48, "h100": 80}[gpu]:
                 continue
             if profile not in available:
@@ -137,7 +138,7 @@ class ReplicatePoolProvider:
                 Offer(
                     member=Member(provider="replicate", target=target),
                     offer_id=version,
-                    hardware=REPLICATE_HARDWARE_PROFILES[profile].label,
+                    hardware=hardware.label,
                     usd_per_hour=rates[f"gpu-{gpu}"]["cost_per_second"] * count * 3600,
                     labels={"replicate_profile": profile, "replicate_version": version},
                 )
