@@ -3270,6 +3270,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     )
                     stream.raise_for_status()
                     streams.append(stream.iter_lines(chunk_size=1))
+                size = driver.get_window_size()
+                self.addCleanup(driver.set_window_size, size["width"], size["height"])
                 driver.set_window_size(720, 900)
                 driver.get(f"{self.base_url}/web")
                 self.dismiss_onboarding(driver)
@@ -3327,6 +3329,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
         self.for_each_browser("manual_training_target", scenario)
 
     def test_interleaved_workers_survive_reload_and_terminal_status(self):
+        from datetime import datetime, timezone
+
         def report(job, status, progress, **data):
             response = requests.post(
                 f"{self.base_url}/callback",
@@ -3337,12 +3341,29 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
         def scenario(driver, browser):
             first, second = f"l40s-{browser}", f"h200-{browser}"
-            report(
-                first,
-                "running",
-                {"current": 7, "total": 10, "metrics": {"loss": 1.125, "step_speed_seconds": 2, "effective_batch_size": 16}},
-                worker="L40S",
+            environment = "large-batch-with-a-long-environment-name-for-responsive-layout"
+            self.register_job(second, "large-batch", "H200", config_name=environment)
+            worker_url = f"{self.base_url}/api/workers/job/{second}/status"
+            headers = {"X-Worker-Token": second + "-token"}
+
+            def callback(kind, **payload):
+                requests.post(
+                    f"{self.base_url}/callback", json={"job_id": first, "type": kind, **payload}, timeout=5
+                ).raise_for_status()
+
+            callback(
+                "lifecycle.stage", stage={"key": "init_text_encoder", "label": "Loading text encoder", "status": "running"}
             )
+            stage = {
+                "key": "init_text_embed_cache",
+                "label": "Caching text embeddings",
+                "status": "running",
+                "progress": {"current": 3, "total": 12},
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            requests.post(worker_url, headers=headers, json={"stage": stage}, timeout=5).raise_for_status()
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
             driver.set_window_size(1000, 900)
             driver.get(f"{self.base_url}/web")
             wait = WebDriverWait(driver, 20)
@@ -3350,21 +3371,31 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             def row(job):
                 return driver.find_element(By.CSS_SELECTOR, f'.training-run[aria-label="{job}"]')
 
+            def check_preparation():
+                wait.until(lambda _: "Loading text encoder" in row(first).text)
+                self.assertIsNone(row(first).find_element(By.TAG_NAME, "progress").get_dom_attribute("value"))
+                wait.until(lambda _: "Caching text embeddings" in row(second).text)
+                self.assertIn("3 / 12", row(second).text)
+                self.assertIn("25%", row(second).text)
+                self.assertNotIn("Step", row(second).text)
+
+            check_preparation()
+            driver.refresh()
+            check_preparation()
+            report(
+                first,
+                "running",
+                {"current": 7, "total": 10, "metrics": {"loss": 1.125, "step_speed_seconds": 2, "effective_batch_size": 16}},
+                worker="L40S",
+            )
             wait.until(lambda _: "8 samples/s" in row(first).text)
-            environment = "large-batch-with-a-long-environment-name-for-responsive-layout"
-            self.register_job(second, "large-batch", "H200", config_name=environment)
-            worker_url = f"{self.base_url}/api/workers/job/{second}/status"
-            headers = {"X-Worker-Token": second + "-token"}
+            self.assertNotIn("Loading text encoder", row(first).text)
             requests.post(
                 worker_url, headers=headers, json={"progress": {"current": 0, "total": 200, "learning_rate": 0}}, timeout=5
             ).raise_for_status()
             wait.until(lambda _: "Step 0 / 200" in row(second).text)
 
-            def callback(kind, **payload):
-                requests.post(
-                    f"{self.base_url}/callback", json={"job_id": first, "type": kind, **payload}, timeout=5
-                ).raise_for_status()
-
+            self.assertNotIn("Caching text embeddings", row(second).text)
             callback("lifecycle.stage", stage={"key": "validation", "status": "running"})
             wait.until(lambda _: "Running validation…" in row(first).text)
             self.assertIsNone(row(first).find_element(By.TAG_NAME, "progress").get_dom_attribute("value"))
@@ -3375,7 +3406,6 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             driver.refresh()
             wait.until(lambda _: "Validation step 3 / 10" in row(first).text)
             self.assertIn("Step 0 / 200", row(second).text)
-            from datetime import datetime, timezone
 
             def worker_validation(status, **progress):
                 requests.post(

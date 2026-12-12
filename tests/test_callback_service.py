@@ -397,7 +397,43 @@ class CallbackServiceTestCase(unittest.TestCase):
         )
         local, remote = self.service.training_runs_since(-1)[1]
         self.assertEqual((local["worker"], local["status"], local["is_local"]), ("Local", "starting", True))
+        self.assertEqual(local["stage"]["key"], "loading_model")
+        self.assertIsNone(local["stage"]["percent"])
+        self.assertIsNone(remote["stage"])
         self.assertEqual((remote["worker"], remote["is_local"]), ("Local", False))
+
+    def test_cache_progress_is_separate_from_steps_and_ignores_late_updates(self):
+        def send(timestamp, **payload):
+            self.service.handle_incoming(
+                {"type": "lifecycle.stage", "job_id": "remote", "timestamp": timestamp, **payload},
+                assigned_worker={"assigned_worker": True, "worker": "H200"},
+            )
+
+        def snapshot():
+            return self.service.training_runs_since(-1)[1][0]
+
+        cache = {
+            "key": "init_vae_cache",
+            "label": "Caching latents",
+            "status": "running",
+            "progress": {"current": 3, "total": 12},
+        }
+        send(10, stage=cache)
+        self.assertEqual(
+            snapshot()["stage"],
+            {"key": "init_vae_cache", "label": "Caching latents", "current": 3, "total": 12, "percent": 25},
+        )
+        self.assertEqual(snapshot()["progress"]["step"], 0)
+        send(11, stage={"key": "init_vae", "status": "completed"})
+        self.assertEqual(snapshot()["stage"]["key"], "init_vae_cache")
+        send(12, type="training.progress", progress={"step": 1, "total": 50})
+        send(10, stage=cache)
+        self.assertIsNone(snapshot()["stage"])
+        self.assertEqual(snapshot()["progress"]["step"], 1)
+        send(13, stage={**cache, "progress": {"current": 999, "total": 1000}})
+        self.assertEqual(snapshot()["stage"]["percent"], 99.9)
+        send(14, stage={**cache, "status": "completed"})
+        self.assertIsNone(snapshot()["stage"])
 
     def test_active_snapshots_outlive_event_history_and_respect_ownership(self):
         owner = Mock(id=9)

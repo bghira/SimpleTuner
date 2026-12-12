@@ -2214,7 +2214,7 @@ class VAECache(WebhookMixin):
                                 if self.webhook_handler is not None:
                                     last_reported_index = statistics["total"] // self.webhook_progress_interval
                                     self.send_progress_update(
-                                        type="vaecache",
+                                        type="init_vae_cache",
                                         readable_type=f"VAE Caching (bucket {bucket})",
                                         progress=int(statistics["total"] / len(relevant_files) * 100),
                                         total=len(relevant_files),
@@ -2277,7 +2277,7 @@ class VAECache(WebhookMixin):
                             tqdm.write(log_msg)
                         if self.webhook_handler is not None:
                             self.send_progress_update(
-                                type="init_cache_vae_processing_complete",
+                                type="init_vae_cache",
                                 progress=100,
                                 total=statistics["total"],
                                 current=statistics["total"],
