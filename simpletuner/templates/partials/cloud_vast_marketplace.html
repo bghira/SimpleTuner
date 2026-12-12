@@ -2,6 +2,7 @@
 
 <section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
          x-effect="if (workerMarketplace === 'vast') loadVastSettings()"
+         @open-vast-panel.window="workerMarketplace = 'vast'; openVastPanel($event.detail)"
          x-cloak aria-label="Vast.ai marketplace">
     <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Vast.ai resources">
         {% for panel, label, icon in [('offers', 'GPU Marketplace', 'microchip'), ('volumes', 'Volumes', 'database'), ('hosts', 'Host pools', 'server')] %}
@@ -112,7 +113,7 @@
                 <button type="button" class="btn btn-sm btn-primary" id="vast-deploy-pool"
                         x-show="settings?.can_register && searchFilters?.pool && !volumeId"
                         @click="$dispatch('open-worker-pools', {pool: searchFilters.pool,
-                            filters: {...searchFilters, download_tib: downloadTiB ?? 0, upload_tib: uploadTiB ?? 0}})">Deploy from pool</button>
+                            filters: {...searchFilters, download_tib: downloadTiB ?? 0, upload_tib: uploadTiB ?? 0}})">Compare pool offers</button>
                 <span class="small text-muted me-auto" x-show="offers.length">Select an offer for costs, host details and worker setup.</span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="$store.trainer.activateTab('workers')">GPU Workers</button>
             </div>
