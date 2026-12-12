@@ -20,7 +20,7 @@ class CacheAction(BaseModel, extra="forbid"):
     action: Literal["list", "preview", "delete"] = "list"
     model: str = Field(default="", max_length=256)
     revision: str = Field(default="", max_length=128)
-    targets: list[CacheTarget] | None = Field(default=None, min_length=1, max_length=100)
+    targets: list[CacheTarget] | None = Field(default=None, min_length=1)
     confirmation: str = Field(default="", max_length=64)
 
 
