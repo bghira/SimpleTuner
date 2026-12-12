@@ -2976,6 +2976,7 @@ class MiniMaxH3Tests(unittest.TestCase):
         from peft.utils import get_peft_model_state_dict
 
         source = tiny_h3_transformer(time_embed_dim=3, adaln_curve_grid=5)
+        source.adaln_t_table.copy_(torch.arange(15, dtype=torch.float32).view(5, 3))
         source.enable_flowmap_time_conditioning(gate_value=0.4, deltatime_type="r")
         source.add_adapter(
             LoraConfig(
