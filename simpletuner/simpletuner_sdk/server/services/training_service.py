@@ -458,6 +458,17 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
         save_options["create_backup"] = ConfigsService._is_truthy(raw_backup)
     save_options["merge_environment_defaults"] = merge_environment_defaults
 
+    removed_fields = form_dict.pop("__removed_config_fields__", [])
+    if isinstance(removed_fields, str):
+        removed_fields = [removed_fields]
+    if not isinstance(removed_fields, list) or not all(
+        isinstance(key, str) and key.startswith("--") for key in removed_fields
+    ):
+        raise ValueError("Removed configuration fields must be CLI argument names.")
+    for key in removed_fields:
+        form_dict.pop(key, None)
+        form_dict.pop(key.removeprefix("--"), None)
+
     directory_fields = ["--output_dir", "--instance_data_dir"]
 
     config_dict = ConfigsService.normalize_form_to_config(
@@ -635,6 +646,9 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
             existing_config_cli.pop(key, None)
             config_dict.pop(key, None)
 
+    for key in removed_fields:
+        _register_cleared_field(key)
+
     if _field_was_cleared("--deepspeed_config"):
         logger.debug("User cleared --deepspeed_config; removing from existing config merge.")
         for variant in ("--deepspeed_config", "deepspeed_config"):
@@ -741,6 +755,12 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
         complete_config = {**base_config, **config_dict}
     else:
         complete_config = {**base_config, **existing_config_cli, **config_dict}
+
+    if (
+        "--lycoris_config" not in explicit_launch_fields
+        and str(complete_config.get("--lora_type", "standard")).lower() == "standard"
+    ):
+        complete_config.pop("--lycoris_config", None)
 
     fallback_complete = sanitize_optimizer_mapping(complete_config)
     if fallback_complete:

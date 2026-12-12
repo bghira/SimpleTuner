@@ -46,6 +46,8 @@ def resolve_worker_dataset_snapshot(config: dict, config_dir: Path) -> tuple[dic
 
 def resolve_worker_config_snapshot(config: dict, config_dir: Path) -> tuple[dict, list[dict] | None]:
     config, dataloader = resolve_worker_dataset_snapshot(config, config_dir)
+    if str(config.get("lora_type", "standard")).lower() == "standard":
+        config.pop("lycoris_config", None)
     for field in WORKER_JSON_INPUTS:
         if field in config:
             config[field] = _managed_json(config[field], config_dir, field, dict)

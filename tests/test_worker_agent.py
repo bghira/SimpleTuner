@@ -281,13 +281,24 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         external = root / "external.json"
         external.write_text('{"private":true}')
         (managed / "link.json").symlink_to(external)
-        config = {"lycoris_config": "link.json", "user_prompt_library": "/worker/prompts.json"}
+        config = {"lora_type": "lycoris", "lycoris_config": "link.json", "user_prompt_library": "/worker/prompts.json"}
         self.assertEqual(resolve_worker_config_snapshot(config, managed), (config, None))
         config["lycoris_config"] = str(managed / "adapter.json")
         for value in ("[]", "invalid"):
             (managed / "adapter.json").write_text(value)
             with self.assertRaisesRegex(ValueError, "lycoris_config"):
                 resolve_worker_config_snapshot(config, managed)
+
+    def test_worker_snapshot_reads_lycoris_config_only_when_selected(self):
+        from simpletuner.simpletuner_sdk.server.services.worker_config import resolve_worker_config_snapshot
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        missing = str(root / "lycoris_config.json")
+        for selection in ({}, {"--lora_type": "standard"}):
+            snapshot, _ = resolve_worker_config_snapshot({**selection, "--lycoris_config": missing}, root)
+            self.assertNotIn("lycoris_config", snapshot)
+        with self.assertRaisesRegex(ValueError, "Missing managed lycoris_config file"):
+            resolve_worker_config_snapshot({"lora_type": "lycoris", "lycoris_config": missing}, root)
 
     async def test_start_job_materializes_dataloader_json(self) -> None:
         """Verify dispatched dataset content becomes the active config path."""
@@ -311,7 +322,12 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         adapter = root / "adapter.json"
         adapter.write_text('{"algo":"lokr"}')
         (root / "ds.json").write_text('{"zero_optimization":{"stage":2}}')
-        source = {"--lycoris_config": str(adapter), "user_prompt_library": {"a": "Hello"}, "deepspeed_config": "ds.json"}
+        source = {
+            "--lora_type": "lycoris",
+            "--lycoris_config": str(adapter),
+            "user_prompt_library": {"a": "Hello"},
+            "deepspeed_config": "ds.json",
+        }
         snapshot, _ = resolve_worker_config_snapshot(source, root)
         event["config"].update(snapshot)
         adapter.write_text('{"algo":"changed"}')
@@ -356,10 +372,11 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(dataloader_path.read_text(encoding="utf-8")), event["dataloader"])
             self.assertEqual(written_config["data_backend_config"], str(dataloader_path))
             self.assertEqual(snapshot["lycoris_config"], {"algo": "lokr"})
-            for key, expected in snapshot.items():
+            self.assertEqual(written_config["lora_type"], "lycoris")
+            for key in ("lycoris_config", "user_prompt_library", "deepspeed_config"):
                 path = Path(written_config[key])
                 self.assertEqual(path.parent, job_dir)
-                self.assertEqual(json.loads(path.read_text()), expected)
+                self.assertEqual(json.loads(path.read_text()), snapshot[key])
             self.assertEqual(agent._read_dataset_config(agent._job_config_path), event["dataloader"])
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)

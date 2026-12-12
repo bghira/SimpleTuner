@@ -578,6 +578,13 @@ class TrainingServiceTests(unittest.TestCase):
         self.assertIn("--learning_rate", bundle.complete_config)
         self.assertIn("--output_dir", bundle.complete_config)
 
+    def test_omitted_lycoris_path_stays_absent_for_standard_lora(self):
+        field_defaults = {"--lycoris_config": "config/lycoris_config.json", "--lora_type": "standard"}
+        bundle = self._build_bundle({}, field_defaults=field_defaults)
+        self.assertNotIn("--lycoris_config", bundle.complete_config)
+        lycoris = self._build_bundle({"--lora_type": "lycoris"}, field_defaults=field_defaults)
+        self.assertEqual(lycoris.complete_config["--lycoris_config"], field_defaults["--lycoris_config"])
+
     def test_preserve_defaults_excludes_default_values(self) -> None:
         """
         Regression test: preserve_defaults should consistently exclude fields matching default

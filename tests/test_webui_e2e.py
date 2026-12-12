@@ -4521,6 +4521,64 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("test_form_fields_maintain_independent_values", scenario)
 
+    def test_json_deletions_survive_reopen_and_save(self):
+        self.with_sample_environment()
+        path = self.config_dir / "test-config" / "config.json"
+        config = json.loads(path.read_text())
+        config.update(
+            {
+                "--lora_type": "standard",
+                "--lycoris_config": str(path.with_name("lycoris_config.json")),
+                "--validation_negative_prompt": "remove this prompt",
+            }
+        )
+        path.write_text(json.dumps(config))
+
+        def scenario(driver, _browser):
+            page = self._trainer_page(driver)
+            page.navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            page.wait_for_tab("basic")
+            page.open_config_json_modal()
+            draft = json.loads(page.get_config_json_text())
+            del draft["lycoris_config"]
+            del draft["validation_negative_prompt"]
+            draft["lora_rank"] = 32
+            driver.execute_script(
+                "const el = arguments[0]; el.value = arguments[1]; el.dispatchEvent(new Event('input', {bubbles: true}));",
+                driver.find_element(*page.CONFIG_JSON_TEXTAREA),
+                json.dumps(draft),
+            )
+            driver.find_element(By.CSS_SELECTOR, ".config-json-modal button.btn-primary").click()
+            wait = WebDriverWait(driver, 10)
+            wait.until(EC.invisibility_of_element_located(page.CONFIG_JSON_MODAL))
+            self.assertEqual(json.loads(path.read_text()), config)
+            page.open_config_json_modal()
+            self.assertEqual(json.loads(page.get_config_json_text()), draft)
+            page.close_config_json_modal()
+
+            page.switch_to_model_tab()
+            page.wait_for_tab("model")
+            rank = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ez-mode-form input[type=range]")))
+            wait.until(lambda _: rank.get_property("value") == "4")  # rank 32
+            wait.until(lambda d: not d.execute_script("return Alpine.store('trainer')._suppressDirtyTracking"))
+            rank.send_keys(Keys.ARROW_RIGHT)  # rank 64
+            wait.until(lambda _: rank.get_property("value") == "5")
+            save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+            wait.until(lambda d: not d.find_element(*save).is_enabled())
+            page.open_config_json_modal()
+            saved = json.loads(page.get_config_json_text())
+            self.assertNotIn("lycoris_config", saved)
+            self.assertNotIn("validation_negative_prompt", saved)
+            self.assertEqual(int(saved["lora_rank"]), 64)
+            self.assertEqual(saved["model_family"], draft["model_family"])
+            for key in json.loads(path.read_text()):
+                self.assertNotIn(key.removeprefix("--"), {"lycoris_config", "validation_negative_prompt"})
+
+        self.for_each_browser("test_json_deletions_survive_reopen_and_save", scenario)
+
     def test_config_json_modal_reflects_blank_fields(self) -> None:
         """Ensure the Config JSON modal reflects cleared text fields after saving."""
 
