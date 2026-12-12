@@ -40,6 +40,25 @@ class WorkerCostTests(unittest.IsolatedAsyncioTestCase):
         for state in ("running", "scheduling", None):
             self.assertFalse(VastInstance(**stopped, actual_status=state, next_state="stopped").stopped)
 
+    def test_container_state_and_hourly_rates_during_start_and_stop(self):
+        for actual in ("loading", "scheduling", "running"):
+            instance = VastInstance(
+                id=42, cur_state="running", actual_status=actual, intended_status="running", dph_total=0.28, dph_base=0.27
+            )
+            self.assertEqual(instance.cost.state, actual)
+            self.assertEqual((instance.cost.current, instance.cost.compute), (0.28, 0.27))
+            instance.intended_status = "stopped"
+            self.assertEqual(instance.cost.state, "stopping")
+        recycled = VastInstance(
+            id=42,
+            cur_state="stopped",
+            intended_status="stopped",
+            next_state="stopped",
+            actual_status="loading",
+            storage_total_cost=0.01,
+        )
+        self.assertEqual((recycled.cost.state, recycled.cost.current), ("stopped", 0.01))
+
     async def test_stopped_inventory_does_not_allow_deletion_during_start_or_stop(self):
         client = AsyncMock()
         client.list_instances.return_value = [

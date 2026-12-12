@@ -279,6 +279,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 """
                 const fetch = window.fetch;
                 window.workerRows = [{worker_id:'manual',name:'Manual GPU',status:'idle'}];
+                window.vastCost = {resource_id:'42',state:'loading',current:0.2778};
                 window.fetch = (...args) => {
                     if (args[0] === '/api/admin/workers') return Promise.resolve(Response.json({workers:window.workerRows}));
                     if (args[0] === '/api/admin/workers/rental/instances/42') {
@@ -286,7 +287,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                         return Promise.resolve(Response.json({success:true}));
                     }
                     if (args[0] === '/api/admin/workers/costs') return Promise.resolve(Response.json({
-                        rental:{resource_id:'42',state:'stopped',can_delete:true,delete_at:2000000000,compute:0,current:0.0111,running:0.2778,storage:0.0111,disk_gb:60},
+                        rental:window.vastCost,
                         cog:{resource_id:'prediction',state:'processing',estimated:true,current:14.4}
                     }));
                     return fetch(...args);
@@ -299,9 +300,25 @@ class ConfigureWorkerTestCase(WebUITestCase):
             self.assertNotIn("COST/HR", table.text)
             driver.execute_script(
                 """
-                window.workerRows.push({worker_id:'rental',name:'Vast GPU',status:'offline',provider:'vast'},
+                window.workerRows.push({worker_id:'rental',name:'Vast GPU',status:'starting',provider:'vast'},
                                      {worker_id:'cog',name:'Cog GPU',status:'busy',provider:'replicate'});
             """
+            )
+            click(refresh)
+            wait.until(lambda _: "loading" in table.text)
+            rental = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
+            self.assertIn("starting", rental.text)
+            self.assertIn("$0.2778", rental.text)
+            driver.execute_script("workerRows[1].status = 'stopping'; vastCost.state = 'stopping'")
+            click(refresh)
+            wait.until(lambda _: rental.text.count("stopping") == 2)
+            self.assertFalse(rental.find_element(By.CSS_SELECTOR, "button.btn-outline-warning").is_displayed())
+            driver.execute_script(
+                """
+                workerRows[1].status = 'offline';
+                window.vastCost = {resource_id:'42',state:'stopped',can_delete:true,delete_at:2000000000,
+                                   compute:0,current:0.0111,running:0.2778,storage:0.0111,disk_gb:60};
+                """
             )
             click(refresh)
             wait.until(lambda _: "$0.0111" in table.text)
@@ -316,7 +333,6 @@ class ConfigureWorkerTestCase(WebUITestCase):
             cog.send_keys(Keys.ENTER)
             wait.until(lambda _: "live prediction status" in table.text)
             self.assertNotIn("Delete stopped instance", table.text)
-            rental = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
             click(rental)
             wait.until(lambda _: "60 GB" in table.text)
             self.assert_theme_styles(

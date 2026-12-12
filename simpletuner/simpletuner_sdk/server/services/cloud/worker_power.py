@@ -27,6 +27,8 @@ from .worker_costs import RentalConflict
 logger = logging.getLogger(__name__)
 
 
+VAST_LOADING_SECONDS = 15 * 60
+CONNECTION_TIMEOUT_MESSAGE = "The Vast worker did not connect in time. Check the worker logs and Remote Access connection."
 STOPPED_RETENTION_SECONDS = 15 * 60
 
 
@@ -296,6 +298,7 @@ async def start_for_job(manager, worker, job, instance_id):
             rental.pop("delete_at", None)
             changes["vast_rental"] = rental
         changes["power_session"] = manager.new_power_session(instance_id)
+        changes["power_session"]["loading_deadline"] = time.time() + VAST_LOADING_SECONDS
         if offer:
             changes["power_session"]["creating"] = offer.id
         claimed = await manager.worker_repository.update_worker(
@@ -346,6 +349,44 @@ async def start_for_job(manager, worker, job, instance_id):
         await reconcile_power(manager, claimed, [])
 
 
+async def _startup_timeout(manager, worker) -> str | None:
+    """Start the connection clock once, when Vast reports the container running."""
+    session = worker.power_session
+    if "loading_deadline" not in session or "creating" in session:
+        if time.time() < session["deadline"]:
+            return None
+        return CONNECTION_TIMEOUT_MESSAGE
+
+    try:
+        client = await VastPoolProvider(worker.user_id).client()
+        instance = await client.worker_instance(int(session["instance"]), worker.worker_id)
+        state = VastInstance.model_validate(instance).provider_state
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Could not check Vast startup for %s (%s).", worker.worker_id, type(exc).__name__)
+        if time.time() < session["loading_deadline"]:
+            return None
+        return "Could not verify Vast startup within 15 minutes. Check the instance and Vast API access."
+
+    now = time.time()
+    if state == "running":
+        connecting = dict(session)
+        limit = connecting.pop("loading_deadline")
+        connecting["deadline"] = min(now, limit) + manager.connecting_timeout.total_seconds()
+        if now < connecting["deadline"]:
+            await manager.worker_repository.update_worker(
+                worker.worker_id, {"power_session": connecting}, expected_job_id=None, expected_power_session=session
+            )
+            return None
+        return CONNECTION_TIMEOUT_MESSAGE
+    if state in ("loading", "scheduling"):
+        if now < session["loading_deadline"]:
+            return None
+        return f"Vast still reported {state} after 15 minutes. The container did not finish starting."
+    if now >= session["deadline"]:
+        return "Vast did not report a running container. Check the instance status and host logs."
+    return None
+
+
 async def reconcile_power(manager, worker, pending):
     """Retain ownership until Vast confirms the GPU stopped, even after a restart."""
     from ...routes.workers import is_worker_connected
@@ -355,20 +396,14 @@ async def reconcile_power(manager, worker, pending):
         return
     if not session["stopping"]:
         if pending:
-            if is_worker_connected(worker.worker_id) or time.time() < session["deadline"]:
+            if is_worker_connected(worker.worker_id):
+                return
+            error = await _startup_timeout(manager, worker)
+            if not error or is_worker_connected(worker.worker_id):
                 return
             for job in pending:
                 await manager.job_store.update_job(
-                    job.job_id,
-                    {
-                        "status": "failed",
-                        "error_message": (
-                            "Vast worker did not connect in time. Check instance logs. If the worker reports "
-                            "an invalid token after an image change or repair, use GPU Workers → Configure Worker "
-                            "→ Rebuild container."
-                        ),
-                    },
-                    expected_status="pending",
+                    job.job_id, {"status": "failed", "error_message": error}, expected_status="pending"
                 )
         stopping = {**session, "stopping": True}
         worker = await manager.worker_repository.update_worker(

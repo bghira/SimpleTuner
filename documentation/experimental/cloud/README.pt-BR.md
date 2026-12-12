@@ -46,6 +46,8 @@ Para um worker independente da Vast.ai, abra **GPU Workers → Configure Worker*
 
 Escolha **Start paid GPU and run** para iniciar um worker parado. Se a Vast recusar a inicialização, o SimpleTuner verifica se há uma solicitação de GPU pendente e tenta interrompê-la até a Vast confirmar. Quando a fila esvazia, a GPU para e a cobrança pelo disco continua.
 
+Para um worker independente, o SimpleTuner aguarda até 15 minutos para que a Vast aloque os recursos e carregue o contêiner. Quando a Vast informa que o contêiner está em execução, o worker tem cinco minutos para se conectar. Se o prazo de qualquer uma das etapas expirar, o SimpleTuner marca as tarefas em espera como falhas e solicita a parada da instância. Em **GPU Workers**, o estado do contêiner aparece abaixo do valor por hora. O worker exibe **stopping** até a Vast confirmar a parada.
+
 Se você excluiu a instância, uma inicialização paga pode alugar a mesma máquina novamente dentro das tarifas salvas de GPU e disco. Workers antigos e tarifas maiores exigem uma nova cotação. Confira a quantidade de GPUs, a imagem, o volume e os custos no aviso. Escolha **Recreate and run** para aprovar esses limites e iniciar o trabalho enviado. O SimpleTuner verifica o preço novamente antes de alugar. O disco novo está vazio. O volume salvo precisa estar disponível para ser reconectado.
 
 Em **GPU Workers**, expanda uma linha para ver a conexão e os custos por hora. As tarifas da Replicate são estimativas. Em uma instância independente da Vast parada, **Delete stopped instance** apaga o disco permanentemente e mantém o worker registrado. Volumes alugados separadamente continuam sendo cobrados.

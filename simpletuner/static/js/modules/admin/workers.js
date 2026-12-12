@@ -143,6 +143,7 @@ window.adminWorkerMethods = {
             'offline': 'bg-secondary',
             'connecting': 'bg-warning',
             'starting': 'text-bg-warning',
+            'stopping': 'text-bg-warning',
             'draining': 'bg-warning',
         };
         return classes[status] || 'bg-secondary';

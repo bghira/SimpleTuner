@@ -290,17 +290,25 @@ class VastInstance(BaseModel):
             return self.next_state == "stopped"
         return self.actual_status in ("exited", "stopped")
 
+    @property
+    def provider_state(self) -> str:
+        if self.intended_status == "stopped":
+            if self.cur_state == "stopped" and self.actual_status not in ("running", "scheduling"):
+                return "stopped"
+            return "stopping"
+        return self.actual_status or self.cur_state or "unknown"
+
     @computed_field
     @property
     def cost(self) -> WorkerCost:
-        state = self.cur_state or self.actual_status or "unknown"
-        stopped = state == "stopped"
+        billing_state = self.cur_state or self.actual_status
+        stopped = billing_state == "stopped"
         return WorkerCost(
             resource_id=str(self.id),
-            state=state,
-            current=self.storage_total_cost if stopped else self.dph_total if state == "running" else None,
+            state=self.provider_state,
+            current=self.storage_total_cost if stopped else self.dph_total if billing_state == "running" else None,
             running=self.dph_total,
-            compute=0 if stopped else self.dph_base if state == "running" else None,
+            compute=0 if stopped else self.dph_base if billing_state == "running" else None,
             storage=self.storage_total_cost,
             disk_gb=self.disk_space,
             download_per_tib=self.internet_down_cost_per_tb,
