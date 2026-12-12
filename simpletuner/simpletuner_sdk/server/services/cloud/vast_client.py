@@ -94,6 +94,8 @@ def _power_error(instance_id: int, state: str, status: int, payload: dict) -> Va
         reason = "The rental could not be found. Check the account or choose another worker."
     elif status == 429 or "rate limit" in detail:
         reason = "Vast.ai is rate limiting requests. Wait a moment and try again."
+    elif state == "running" and "required resources are currently unavailable" in detail:
+        reason = "This host lacks the resources to restart the instance. Retry later or select another worker."
     elif (
         state == "running"
         and "gpu" in detail

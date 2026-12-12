@@ -363,6 +363,11 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_rejections_explain_the_next_step_without_leaking_provider_text(self):
         for status, body, expected in (
             (200, {"success": False}, "doesn't reserve a GPU"),
+            (
+                200,
+                {"success": False, "msg": "Required resources are currently unavailable, state change queued."},
+                "lacks the resources",
+            ),
             (200, {"success": False, "error": "insufficient_credit", "msg": "secret"}, "billing"),
             (400, {"msg": "Insufficient funds secret"}, "billing"),
             (400, {"error": "no_gpus_available", "msg": "secret"}, "no free GPU"),
@@ -383,6 +388,17 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(record.power_session)
                 self.assertEqual(record.status, WorkerStatus.OFFLINE)
                 self.assertEqual((await self.jobs.get_job(result.job_id)).error_message, result.error)
+
+    async def test_stop_cancels_queued_start_even_when_current_state_is_stopped(self):
+        result = await self.submit()
+        await self.jobs.update_job(result.job_id, {"status": "cancelled"})
+        self.instance.update(cur_state="stopped", intended_status="stopped", next_state="running")
+        await self.manager._check_all_workers()
+        self.assertEqual(self.actions, ["running", "stopped"])
+        self.assertTrue((await self.repo.get_worker(self.worker.worker_id)).stopping)
+        self.instance["next_state"] = "stopped"
+        await self.manager._check_all_workers()
+        self.assertIsNone((await self.repo.get_worker(self.worker.worker_id)).power_session)
 
     async def test_unknown_start_result_keeps_cleanup_ownership(self):
         self.refusal = httpx.Response(502, text="secret")
