@@ -24,7 +24,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -70,6 +70,7 @@ class WorkerRepository(BaseSQLiteStore):
                     update_enabled INTEGER NOT NULL DEFAULT 0,
                     source_update TEXT,
                     power_session TEXT,
+                    vast_rental TEXT,
                     gpu_circuit_breaker_enabled INTEGER NOT NULL DEFAULT 1,
                     gpu_slowdown_polls INTEGER NOT NULL DEFAULT 1
                 )
@@ -176,6 +177,11 @@ class WorkerRepository(BaseSQLiteStore):
             if "power_session" not in columns:
                 cursor.execute("ALTER TABLE workers ADD COLUMN power_session TEXT")
 
+        if from_version < 11 <= to_version:
+            columns = {row["name"] for row in cursor.execute("PRAGMA table_info(workers)")}
+            if "vast_rental" not in columns:
+                cursor.execute("ALTER TABLE workers ADD COLUMN vast_rental TEXT")
+
     def issue_enrollment(self, name: str, user_id: int) -> tuple[str, str]:
         """Issue a ten-minute ticket. Unused tickets never appear in the worker inventory."""
         ticket = "st_enroll_" + secrets.token_urlsafe(32)
@@ -246,8 +252,8 @@ class WorkerRepository(BaseSQLiteStore):
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
                         distributed_address_override, gpu_ids, drain_requested, revision, session_id, update_enabled,
-                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls, package_version, code_revision
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls, package_version, code_revision, vast_rental
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -274,6 +280,7 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.gpu_slowdown_polls,
                         worker.package_version,
                         worker.code_revision,
+                        json.dumps(worker.vast_rental) if worker.vast_rental else None,
                     ),
                 )
                 conn.commit()
@@ -426,6 +433,7 @@ class WorkerRepository(BaseSQLiteStore):
                         "gpu_ids",
                         "source_update",
                         "power_session",
+                        "vast_rental",
                     ) and isinstance(value, (dict, list)):
                         set_clauses.append(f"{key} = ?")
                         values.append(json.dumps(value))
@@ -684,6 +692,7 @@ class WorkerRepository(BaseSQLiteStore):
             session_id=row["session_id"],
             update_enabled=bool(row["update_enabled"]),
             source_update=json.loads(row["source_update"]) if row["source_update"] is not None else None,
+            vast_rental=json.loads(row["vast_rental"]) if row["vast_rental"] else None,
             power_session=json.loads(row["power_session"]) if row["power_session"] else None,
             token_hash=row["token_hash"],
             user_id=row["user_id"],

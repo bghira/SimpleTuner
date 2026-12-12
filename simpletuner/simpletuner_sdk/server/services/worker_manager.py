@@ -401,8 +401,11 @@ class WorkerManager:
                 ids, inventory, allow_mixed_gpu_models=job.metadata.get("allow_mixed_gpu_models") is True
             )
             instance = job.metadata.get("on_demand_instance")
-            if instance and not workers[0].current_job_id and workers[0].on_demand_instance(user) != instance:
-                raise ValueError("The selected on-demand worker is no longer available.")
+            if instance and not workers[0].current_job_id:
+                selected = workers[0].on_demand_instance(user)
+                previous = (workers[0].power_session or {}).get("previous")
+                if not selected or instance not in (selected, previous):
+                    raise ValueError("The selected on-demand worker is no longer available.")
             return workers
         except ValueError as exc:
             await self.job_store.update_job(

@@ -42,7 +42,11 @@ Expand an offer to see host and machine IDs, the rental window and disk and netw
 
 Browse without a key. **Configuration → Test access** checks the active key. Select **Register GPU worker** on an offer. **Register only** creates a token for [manual setup](../../DOCKER.md). With Remote Access connected and a Vast key configured, you can start a paid instance or check **Deploy storage only** to request a stopped instance with the trainer image. The first start may still download the trainer image. Storage and transfers are billable. Start a stopped instance in Vast.ai when GPUs are available. Keep the dialog open to check the worker’s connection. Use **Submit Job** when it says the worker is ready for jobs. Destroy the instance in Vast.ai to end its charges. Removing the worker or banning the host leaves existing rentals running.
 
-For a standalone Vast.ai worker, open **GPU Workers → Configure Worker** and choose **Change image**. SimpleTuner pauses scheduling during the change and preserves any manual drain. If the worker lost its connection settings, stop the instance, connect Remote Access and choose **Repair worker** to issue a new token for the same image. Back up files outside attached volumes before either action. Vast.ai may recreate the container.
+For a standalone Vast.ai worker, open **GPU Workers → Configure Worker** and choose **Change image**. SimpleTuner pauses scheduling during the change and preserves any manual drain. If the worker lost its connection settings, stop the instance, connect Remote Access and choose **Repair worker** in the launch alert. Confirm the token replacement, then submit the job again when ready. Back up files outside attached volumes before either action. Vast.ai may recreate the container.
+
+Choose **Start paid GPU and run** to wake a stopped worker. If Vast declines the start, SimpleTuner checks for a pending GPU request and keeps trying to stop it until Vast confirms the stop. When the queue empties, the GPU stops and disk charges continue.
+
+If you deleted the instance, a paid launch can rent the same machine again within the saved GPU and disk rates. Older workers and higher rates require a fresh quote. Review the GPU count, image, volume and charges in the alert, then choose **Recreate and run** to approve those limits and start the submitted job. SimpleTuner checks the price again before renting. The new disk is empty. A saved volume must be available to reattach.
 
 ### Keep data between workers
 

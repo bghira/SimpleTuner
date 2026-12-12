@@ -135,7 +135,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.instance["extra_env"] = [["CONTAINER_RUNTIME", "nvidia"]]
         failed = await self.submit()
         self.assertFalse(failed.success)
-        self.assertIn("Repair worker", failed.error)
+        self.assertTrue(failed.vast_repair_required)
+        self.assertNotIn("GPU Workers", failed.error)
         self.assertNotIn("different Remote Access URL", failed.error)
 
         async def update(data):
@@ -242,10 +243,18 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("unavailable", stale.text)
                 self.assertEqual(self.actions, [])
                 headers["X-On-Demand-Worker"] = self.worker.worker_id
+                with patch.dict(self.instance, extra_env=[]):
+                    missing = await api.post("/api/training/start", headers=headers)
+                    self.assertIn("Repair worker</button>", missing.text)
+                    self.assertIn(f'data-worker-id="{self.worker.worker_id}"', missing.text)
+                    self.assertNotIn("GPU Workers", missing.text)
+                    self.assertNotIn("Manage Vast instances", missing.text)
+                    self.assertEqual(self.actions, [])
                 self.refusal = httpx.Response(200, json={"success": False, "msg": "<secret> No available GPUs"})
                 refused = await api.post("/api/training/start", headers=headers)
                 self.assertIn("Training did not start on Vast #31", refused.text)
                 self.assertIn("select another worker", refused.text)
+                self.assertNotIn("Repair worker", refused.text)
                 self.assertIn("https://console.vast.ai/instances/", refused.text)
                 self.assertNotIn("secret", refused.text)
                 self.assertEqual(self.actions, ["running"])
@@ -385,6 +394,222 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.instance.update(cur_state="running", intended_status="running")
         await self.manager._check_all_workers()
         self.assertEqual(self.actions, ["running", "stopped"])
+
+    async def test_declined_gpu_start_cancels_scheduling_and_verifies_stop_after_restart(self):
+        def scheduling(request):
+            if request.method == "PUT" and json.loads(request.content)["state"] == "running":
+                self.actions.append("running")
+                self.instance.update(actual_status="scheduling", intended_status="running")
+                return httpx.Response(200, json={"success": False, "error": "no_gpus_available"})
+            return self.vast(request)
+
+        httpx.AsyncClient.side_effect = lambda **kw: self.http_client(transport=httpx.MockTransport(scheduling), **kw)
+        self.decline = True
+        result = await self.submit()
+        self.assertFalse(result.success)
+        self.assertIn("no free GPU", result.error)
+        self.assertEqual(self.actions, ["running", "stopped"])
+        self.assertTrue((await self.repo.get_worker(self.worker.worker_id)).stopping)
+        self.decline = False
+        await self.new_manager()._check_all_workers()
+        self.assertEqual(self.actions, ["running", "stopped", "stopped"])
+        self.instance.update(actual_status="exited")
+        await self.new_manager()._check_all_workers()
+        self.assertIsNone((await self.repo.get_worker(self.worker.worker_id)).power_session)
+
+    async def deleted_rental(self, legacy=False):
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
+
+        self.prefs = PoolSettings()
+        store = AsyncMock()
+        store.settings.return_value = self.prefs
+        self.enterContext(patch.object(WorkerPoolStore, "get_instance", return_value=store))
+        self.terms = {
+            "account": 8,
+            "image": VAST_IMAGE_PREFIX + "5.1.1-cu132-vast.1",
+            "gpu_name": "RTX 3090",
+            "volume_id": None,
+            "filters": {"num_gpus": 1, "min_hours": 6, "min_vram_gb": 24},
+            "hourly": 0.3,
+            "storage": 0.12,
+        }
+        await self.repo.update_worker(
+            self.worker.worker_id,
+            {
+                "labels": {**self.worker.labels, "vast_machine": "55"},
+                "vast_rental": None if legacy else self.terms,
+            },
+        )
+        self.offer = dict(
+            id=11,
+            host_id=31,
+            machine_id=55,
+            num_gpus=1,
+            gpu_name="RTX 3090",
+            gpu_ram=23900,
+            duration=86400,
+            storage_cost=0.12,
+            dph_total=0.3,
+        )
+        self.contracts = []
+        self.inventory = []
+        self.lost_response = False
+        self.detail = {"instances": None}
+        self.account = 8
+
+        def handler(request):
+            path = request.url.path
+            if path == "/api/v0/instances/42/":
+                self.assertEqual(request.method, "GET")
+                return httpx.Response(200, json=self.detail)
+            if path == "/api/v0/users/current/":
+                return httpx.Response(200, json={"id": self.account})
+            if path == "/api/v0/instances/":
+                return httpx.Response(200, json={"instances": self.inventory})
+            if path == "/api/v0/bundles/":
+                query = json.loads(request.content)
+                self.assertEqual(query["machine_id"], {"eq": 55})
+                self.assertEqual(query["host_id"], {"in": [31]})
+                return httpx.Response(200, json={"offers": [self.offer]})
+            if path == "/api/v0/asks/11/":
+                data = json.loads(request.content)
+                self.contracts.append(data)
+                self.inventory.append(
+                    {
+                        "id": 43,
+                        "label": data["label"],
+                        "extra_env": list(data["env"].items()),
+                        "intended_status": "running",
+                        "cur_state": "running",
+                    }
+                )
+                if self.lost_response:
+                    raise httpx.ReadTimeout("lost")
+                return httpx.Response(200, json={"success": True, "new_contract": 43})
+            self.assertEqual(path, "/api/v0/instances/43/")
+            if request.method == "PUT":
+                state = json.loads(request.content)["state"]
+                self.actions.append(state)
+                self.inventory[0].update(cur_state=state, intended_status=state)
+                return httpx.Response(200, json={"success": True})
+            return httpx.Response(200, json={"instances": self.inventory[0] if self.inventory else None})
+
+        httpx.AsyncClient.side_effect = lambda **kw: self.http_client(transport=httpx.MockTransport(handler), **kw)
+
+    async def test_deleted_rental_auto_replaced_once_and_original_job_runs(self):
+        await self.deleted_rental()
+        result = await self.submit()
+        self.assertEqual(result.status, "queued", result.error)
+        self.assertEqual(len(self.contracts), 1)
+        contract = self.contracts[0]
+        self.assertEqual(contract["image"], self.terms["image"])
+        self.assertTrue(contract["cancel_unavail"])
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        self.assertEqual(worker.labels["vast_instance"], "43")
+        self.assertEqual(worker.labels["vast_offer"], "11")
+        self.assertEqual(worker.token_hash, hash_token(contract["env"]["SIMPLETUNER_WORKER_TOKEN"]))
+        self.assertNotEqual(worker.token_hash, self.worker.token_hash)
+        events = workers.worker_streams[worker.worker_id] = asyncio.Queue()
+        await self.repo.update_worker(worker.worker_id, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
+        await self.new_manager().dispatch_pending_jobs()
+        self.assertEqual(events.get_nowait()["job_id"], result.job_id)
+        await self.jobs.update_job(result.job_id, {"status": "completed"})
+        await self.repo.update_worker(worker.worker_id, {"status": "offline", "current_job_id": None})
+        del workers.worker_streams[worker.worker_id]
+        await self.manager._check_all_workers()
+        await self.manager._check_all_workers()
+        self.assertEqual(self.actions, ["stopped"])
+        self.assertIsNone((await self.repo.get_worker(worker.worker_id)).power_session)
+        self.assertEqual(len(self.contracts), 1)
+
+    async def test_deleted_legacy_worker_requires_one_owner_approval_and_requotes_higher_rate(self):
+        from fastapi import FastAPI
+
+        from simpletuner.simpletuner_sdk.server.routes import training
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage import job_repository
+
+        await self.deleted_rental(legacy=True)
+        result = await self.submit()
+        self.assertFalse(result.success)
+        self.assertIn("$0.3/hr", result.error)
+        self.assertIn("no attached volume", result.error)
+        self.assertEqual(self.contracts, [])
+        app = FastAPI()
+        app.include_router(training.router)
+        app.dependency_overrides[training.get_current_user] = lambda: self.user
+        self.enterContext(patch.object(job_repository, "get_job_repository", return_value=self.jobs._jobs))
+        url = f"/api/training/vast-replacement/{result.job_id}/"
+        async with self.http_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+            self.assertEqual((await api.post(url + "stale")).status_code, 409)
+            with patch.object(self.user, "id", 99):
+                self.assertEqual((await api.post(url + result.vast_quote_id)).status_code, 404)
+            self.offer["dph_total"] = 0.4
+            higher = await api.post(url + result.vast_quote_id)
+            self.assertIn("Recreate and run", higher.text)
+            self.assertIn("$0.4/hr", higher.text)
+            self.assertEqual((await api.post(url + result.vast_quote_id)).status_code, 409)
+            self.assertEqual(self.contracts, [])
+            job = await self.jobs.get_job(result.job_id)
+            path = url + job.metadata["vast_quote_id"]
+            approved = await api.post(path)
+            self.assertIn("is starting on Vast.ai", approved.text)
+            self.assertEqual((await api.post(path)).status_code, 409)
+            self.assertEqual(len(self.contracts), 1)
+            self.assertEqual((await self.repo.get_worker(self.worker.worker_id)).vast_rental["hourly"], 0.4)
+            self.assertEqual((await self.jobs.get_job(result.job_id)).status, "pending")
+
+    async def test_replacement_requires_unambiguous_absence_and_original_terms(self):
+        await self.deleted_rental()
+        for detail in (
+            {},
+            {"success": False, "instances": None},
+            {"instances": {}},
+            {"instances": {"id": 42, "label": "other"}},
+        ):
+            self.detail = detail
+            self.assertFalse((await self.submit()).success)
+        self.detail = {"instances": None}
+        self.inventory = [{"id": 43, "label": self.worker.worker_id}]
+        self.assertFalse((await self.submit()).success)
+        self.inventory.clear()
+        self.account = 9
+        self.assertFalse((await self.submit()).success)
+        self.account = 8
+        self.prefs.bans[31] = "slow"
+        self.assertFalse((await self.submit()).success)
+        self.prefs.bans.clear()
+        for key, value in (("gpu_name", "other"), ("machine_id", 999), ("host_id", 99), ("num_gpus", 2), ("duration", 30)):
+            with patch.dict(self.offer, {key: value}):
+                self.assertIn("no matching offer", (await self.submit()).error)
+        with patch.dict(self.offer, storage_cost=0.13):
+            self.assertIsNotNone((await self.submit()).vast_quote_id)
+        self.assertEqual(self.contracts, [])
+
+    async def test_replacement_requires_the_original_volume_and_mounts_it(self):
+        await self.deleted_rental()
+        self.terms["volume_id"] = 52
+        await self.repo.update_worker(self.worker.worker_id, {"vast_rental": self.terms})
+        volume = SimpleNamespace(id=52, machine_id=55, attached=True)
+        with patch.object(VastClient, "list", return_value=SimpleNamespace(volumes=[volume])):
+            self.assertIn("volume is unavailable", (await self.submit()).error)
+            self.assertFalse(self.contracts)
+            volume.attached = False
+            self.assertTrue((await self.submit()).success)
+        self.assertEqual(
+            self.contracts[0]["volume_info"], {"mount_path": "/workspace", "create_new": False, "volume_id": 52}
+        )
+
+    async def test_lost_create_response_reconciles_by_identity_and_stops_without_duplicate(self):
+        await self.deleted_rental()
+        self.lost_response = True
+        result = await self.submit()
+        self.assertFalse(result.success)
+        await self.new_manager()._check_all_workers()
+        self.assertEqual(self.actions, ["stopped"])
+        self.inventory.clear()
+        await self.new_manager()._check_all_workers()
+        self.assertIsNone((await self.repo.get_worker(self.worker.worker_id)).power_session)
+        self.assertEqual(len(self.contracts), 1)
 
     async def test_no_takeover_or_replacement(self):
         for field, bad in (("label", "different"), ("intended_status", "running"), ("extra_env", [])):

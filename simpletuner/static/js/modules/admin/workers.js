@@ -4,6 +4,99 @@
  * Handles GPU worker CRUD, status monitoring, and token management.
  */
 
+async function fetchVastWorkerImage(workerId) {
+    const url = '/api/cloud/providers/vast/workers/' + encodeURIComponent(workerId) + '/image';
+    let response, data;
+    try {
+        response = await fetch(url, {cache: 'no-store'});
+        data = await response.json();
+    } catch {
+        throw new Error('Could not load Docker image versions. Check your connection and try again.');
+    }
+    if (!response.ok) throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
+    return {
+        url, current: data.current, selected: data.current, tags: data.tags.filter(tag => tag !== data.current),
+        blocked: data.blocked, connectionError: data.connection_error,
+    };
+}
+
+async function confirmVastImageUpdate(name, image) {
+    const repair = !!image.connectionError;
+    const action = repair
+        ? `Repair ${name} using ${image.selected} and replace its worker token?`
+        : `Change ${name} to ${image.selected}?`;
+    if (!confirm(`${action} Vast.ai may recreate the container and erase files outside attached volumes. Back up your files first.`)) return false;
+    let failure;
+    try {
+        const response = await fetch(image.url, {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({current: image.current, tag: image.selected, repair}),
+        });
+        if (response.ok) return true;
+        failure = await response.json();
+    } catch {
+        throw new Error('Could not confirm the image update. Check the instance in Vast.ai before retrying.');
+    }
+    throw new Error(window.UIHelpers.extractErrorMessage(failure, 'Could not update the Docker image.'));
+}
+
+window.approveVastReplacement = async function(button) {
+    if (button.disabled) return;
+    const notice = button.closest('.alert');
+    const status = button.closest('[data-vast-replacement]').querySelector('[role="status"]');
+    button.disabled = true;
+    status.textContent = 'Checking rates and starting worker…';
+    const url = '/api/training/vast-replacement/' + encodeURIComponent(button.dataset.job) + '/' + encodeURIComponent(button.dataset.quote);
+    try {
+        const response = await fetch(url, {method: 'POST'});
+        if (!response.ok) {
+            status.textContent = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not approve this quote.');
+            button.disabled = false;
+            return;
+        }
+        notice.outerHTML = await response.text();
+        window.Alpine.store('trainer').refreshManualTargets();
+    } catch {
+        status.textContent = 'Could not confirm the launch. Check the job status before retrying.';
+    }
+};
+
+window.repairVastWorker = async function(button) {
+    if (button.disabled) return;
+    const notice = button.closest('.alert');
+    const action = button.closest('[data-vast-repair]');
+    const status = action.querySelector('[role="status"]');
+    button.disabled = true;
+    status.textContent = 'Checking worker settings…';
+    try {
+        const image = await fetchVastWorkerImage(button.dataset.workerId);
+        if (!notice.isConnected) return;
+        if (image.blocked) {
+            status.textContent = image.blocked;
+            return;
+        }
+        if (image.connectionError) {
+            status.textContent = '';
+            const pending = confirmVastImageUpdate(button.dataset.workerName, image);
+            status.textContent = 'Repairing worker…';
+            if (!await pending) {
+                status.textContent = '';
+                return;
+            }
+        }
+        notice.classList.replace('alert-danger', 'alert-success');
+        notice.querySelector('span').textContent = image.connectionError
+            ? 'Worker connection settings restored. Submit the job again when ready.'
+            : 'Worker connection settings are already current. Submit the job again when ready.';
+        action.remove();
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+};
+
 window.adminWorkerMethods = {
     async loadWorkers() {
         this.workersLoading = true;
@@ -200,22 +293,11 @@ window.adminWorkerMethods = {
 
     async loadVastWorkerImage() {
         const form = this.workerConfig;
-        const url = '/api/cloud/providers/vast/workers/' + encodeURIComponent(form.worker.worker_id) + '/image';
-        form.image = {url, loading: true, error: '', current: '', selected: '', tags: []};
+        form.image = {loading: true, error: '', current: '', selected: '', tags: []};
         try {
-            const response = await fetch(url, {cache: 'no-store'});
-            const data = await response.json();
-            if (!response.ok) {
-                form.image.error = window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.');
-                return;
-            }
-            form.image.tags = data.tags.filter(tag => tag !== data.current);
-            form.image.blocked = data.blocked;
-            form.image.connectionError = data.connection_error;
-            form.image.current = data.current;
-            form.image.selected = data.current;
-        } catch {
-            form.image.error = 'Could not load Docker image versions. Check your connection and try again.';
+            Object.assign(form.image, await fetchVastWorkerImage(form.worker.worker_id));
+        } catch (error) {
+            form.image.error = error.message;
         } finally {
             form.image.loading = false;
         }
@@ -224,27 +306,13 @@ window.adminWorkerMethods = {
     async updateVastWorkerImage() {
         const form = this.workerConfig;
         const image = form.image;
-        const repair = !!image.connectionError;
-        if (form.saving || image.blocked || (!repair && !image.tags.includes(image.selected))) return;
-        const action = repair
-            ? `Repair ${form.worker.name} using ${image.selected} and replace its worker token?`
-            : `Change ${form.worker.name} to ${image.selected}?`;
-        if (!confirm(`${action} Vast.ai may recreate the container and erase files outside attached volumes. Back up your files first.`)) return;
+        if (form.saving || image.blocked || (!image.connectionError && !image.tags.includes(image.selected))) return;
         form.saving = true;
         image.error = '';
         try {
-            const response = await fetch(image.url, {
-                method: 'PUT',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({current: image.current, tag: image.selected, repair}),
-            });
-            if (!response.ok) {
-                image.error = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not update the Docker image.');
-                return;
-            }
-            image.updated = true;
-        } catch {
-            image.error = 'Could not confirm the image update. Check the instance in Vast.ai before retrying.';
+            image.updated = await confirmVastImageUpdate(form.worker.name, image);
+        } catch (error) {
+            image.error = error.message;
         } finally {
             form.saving = false;
         }

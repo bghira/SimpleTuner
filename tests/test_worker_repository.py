@@ -882,14 +882,14 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 10)
+            self.assertEqual(version["version"], 11)
         finally:
             conn.close()
 
     def test_worker_system_sample_round_trips_and_v2_database_migrates(self) -> None:
         asyncio.run(self.repo.create_worker(self.test_worker))
         with self.repo.transaction() as conn:
-            for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update"):
+            for column in ("drain_requested", "revision", "session_id", "update_enabled", "source_update", "vast_rental"):
                 conn.execute(f"ALTER TABLE workers DROP COLUMN {column}")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_ids")
             conn.execute("ALTER TABLE workers DROP COLUMN gpu_circuit_breaker_enabled")

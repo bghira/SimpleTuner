@@ -243,14 +243,102 @@ async def worker_group_check_status(job_id: str, user: User = Depends(get_curren
     }
 
 
-def _vast_launch_notice(job_id: str, worker_name: str) -> str:
+def _vast_repair_action(worker_id: str, worker_name: str, *, hidden: bool = False) -> str:
+    return (
+        f'<div data-vast-repair class="mt-2"{" hidden" if hidden else ""}>'
+        f'<button type="button" class="btn btn-sm btn-primary" data-worker-id="{escape(worker_id)}" '
+        f'data-worker-name="{escape(worker_name)}" @click="repairVastWorker($el)">Repair worker</button>'
+        '<small class="ms-2" role="status"></small></div>'
+    )
+
+
+def _vast_quote_action(job_id: str, quote_id: str | None = None) -> str:
+    return (
+        f'<div data-vast-replacement class="mt-2"{"" if quote_id else " hidden"}>'
+        f'<button type="button" class="btn btn-sm btn-primary" data-job="{escape(job_id)}" '
+        f'data-quote="{escape(quote_id or "")}" @click="approveVastReplacement($el)">Recreate and run</button>'
+        '<small class="ms-2" role="status"></small></div>'
+    )
+
+
+def _vast_launch_failure(
+    worker_id: str, worker_name: str, error: str, repair_required: bool, job_id=None, quote_id=None
+) -> str:
+    if quote_id:
+        return (
+            '<div class="alert alert-warning" role="alert">'
+            f"<strong>Review replacement for {escape(worker_name)}</strong>"
+            f'<p class="mb-2 text-break">{escape(error)}</p>'
+            f"{_vast_quote_action(job_id, quote_id)}</div>"
+        )
+    action = (
+        _vast_repair_action(worker_id, worker_name)
+        if repair_required
+        else '<a class="alert-link" href="https://console.vast.ai/instances/" '
+        'target="_blank" rel="noopener noreferrer">Manage Vast instances</a>'
+    )
+    return (
+        '<div class="alert alert-danger" role="alert">'
+        f"<span><strong>Training did not start on {escape(worker_name)}.</strong> {escape(error)}</span> "
+        f"{action}</div>"
+    )
+
+
+def _vast_launch_notice(job_id: str, worker_name: str, worker_id: str) -> str:
     return (
         f'<div class="alert alert-info alert-dismissible" role="status" data-vast-launch="{escape(job_id)}">'
         f"<span><strong>{escape(worker_name)}</strong> is starting on Vast.ai. "
         "Training is queued until the worker connects.</span>"
+        f"{_vast_repair_action(worker_id, worker_name, hidden=True)}"
+        f"{_vast_quote_action(job_id)}"
         f'<br><small>Job ID: {escape(job_id)} · <a class="alert-link" href="#job_queue">Job Queue</a></small>'
         '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss"></button></div>'
     )
+
+
+@router.post("/vast-replacement/{job_id}/{quote_id}", response_class=HTMLResponse)
+async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depends(get_current_user)):
+    """Apply one server-side quote to the original, unlaunched training snapshot."""
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.worker_manager import get_worker_manager
+
+    manager = get_worker_manager()
+    if not manager:
+        raise HTTPException(503, "Worker scheduler unavailable.")
+    job = await manager.job_store.get_job(job_id)
+    if not job or job.user_id != user.id or job.provider != "worker":
+        raise HTTPException(404, "Job not found.")
+    meta = job.metadata
+    if job.status != "failed" or meta.get("vast_quote_id") != quote_id or not meta.get("vast_quote"):
+        raise HTTPException(409, "This quote is no longer current. Submit again for a fresh quote.")
+    workers = await _launch_workers(user, allow_on_demand=True)
+    worker = next((w for w in workers if w.worker_id == meta["target_worker_id"]), None)
+    if not worker or worker.power_session or worker.on_demand_instance(user) != meta["on_demand_instance"]:
+        raise HTTPException(409, "The worker changed. Submit again to check availability.")
+    if await get_job_repository().list_active_training_jobs(job.config_name):
+        raise HTTPException(409, "This environment already has an active training run.")
+    if not await manager.job_store.update_job(
+        job_id,
+        {
+            "status": "pending",
+            "error_message": None,
+            "metadata": {"approved_vast_rental": meta["vast_quote"], "vast_quote": None, "vast_quote_id": None},
+        },
+        expected_status="failed",
+    ):
+        raise HTTPException(409, "This request was already processed.")
+    await manager.dispatch_pending_jobs()
+    job = await manager.job_store.get_job(job_id)
+    if job.status == "failed":
+        return _vast_launch_failure(
+            worker.worker_id,
+            worker.name,
+            job.error_message,
+            job.metadata.get("vast_repair_required"),
+            job_id,
+            job.metadata.get("vast_quote_id"),
+        )
+    return _vast_launch_notice(job_id, worker.name, worker.worker_id)
 
 
 @router.post("/start", response_class=HTMLResponse)
@@ -331,16 +419,17 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
             )
             if not result.success:
                 if on_demand and selected[0].provider == "vast":
-                    return (
-                        '<div class="alert alert-danger" role="alert">'
-                        f"<strong>Training did not start on {escape(selected[0].name)}.</strong> "
-                        f"{escape(result.error)} "
-                        '<a class="alert-link" href="https://console.vast.ai/instances/" '
-                        'target="_blank" rel="noopener noreferrer">Manage Vast instances</a></div>'
+                    return _vast_launch_failure(
+                        selected[0].worker_id,
+                        selected[0].name,
+                        result.error,
+                        result.vast_repair_required,
+                        result.job_id,
+                        result.vast_quote_id,
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
             if on_demand and result.status == "queued" and selected[0].provider == "vast":
-                return _vast_launch_notice(result.job_id, selected[0].name)
+                return _vast_launch_notice(result.job_id, selected[0].name, selected[0].worker_id)
             names = ", ".join(escape(w.name) for w in selected)
             state = "queued for" if result.status == "queued" else "submitted to"
             return (

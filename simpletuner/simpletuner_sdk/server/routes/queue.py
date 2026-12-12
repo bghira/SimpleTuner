@@ -623,6 +623,8 @@ class LocalJobSubmitResponse(BaseModel):
     status: Optional[str] = None  # "running", "queued", "rejected", "blocked", "dispatched"
     allocated_gpus: Optional[List[int]] = None
     allocated_worker_id: Optional[str] = None
+    vast_repair_required: bool = False
+    vast_quote_id: str | None = None
     queue_position: Optional[int] = None
     requires_approval: bool = False
     error: Optional[str] = None
@@ -711,6 +713,8 @@ async def submit_worker_job(
         job_id=job_id,
         status="queued" if job.status == "pending" else job.status,
         allocated_worker_id=job.metadata.get("worker_id"),
+        vast_quote_id=job.metadata.get("vast_quote_id"),
+        vast_repair_required=job.metadata.get("vast_repair_required", False),
     )
 
 

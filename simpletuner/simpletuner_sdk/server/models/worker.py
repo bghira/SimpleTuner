@@ -77,6 +77,7 @@ class Worker:
     package_version: str | None = None
     code_revision: str | None = None
     power_session: dict | None = None
+    vast_rental: dict | None = None
 
     @property
     def stopping(self) -> bool:
