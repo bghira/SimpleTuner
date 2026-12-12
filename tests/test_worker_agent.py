@@ -390,6 +390,10 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             "job_id": job_id,
             "provider": "worker",
             "hf_token": "fixture-download",
+            "output_credentials": {
+                "SIMPLETUNER_OUTPUT_ACCESS_KEY": "fixture-key",
+                "SIMPLETUNER_OUTPUT_SECRET_KEY": "fixture-secret",
+            },
             "config": {"model_family": "cosmos2"},
             "upload_endpoint": "/upload",
         }
@@ -403,6 +407,10 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             await agent._handle_sse_line("data: " + json.dumps({"type": "job_submit", **event}))
             self.assertEqual(os.environ["HF_TOKEN"], "worker-default")
         self.assertEqual(popen.call_args.kwargs["env"]["HF_TOKEN"], "fixture-download")
+        self.assertEqual(popen.call_args.kwargs["env"]["SIMPLETUNER_OUTPUT_ACCESS_KEY"], "fixture-key")
+        self.assertEqual(popen.call_args.kwargs["env"]["SIMPLETUNER_OUTPUT_SECRET_KEY"], "fixture-secret")
+        for destination in (popen.call_args.args, agent.current_job, (job_dir / "config.json").read_text(), logs.mock_calls):
+            self.assertNotIn("fixture-secret", repr(destination))
         self.assertNotIn("fixture-download", repr(popen.call_args.args))
         self.assertNotIn("fixture-download", repr(agent.current_job))
         self.assertNotIn("fixture-download", (job_dir / "config.json").read_text())
