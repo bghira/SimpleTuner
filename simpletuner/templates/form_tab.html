@@ -404,6 +404,7 @@ if (!window.hardwareHeroCTA) {
                 if (el) {
                     if (el.type === 'checkbox') { el.checked = Boolean(value); }
                     else { el.value = value; }
+                    trainerStore?.updateStoredValue(el);
                 }
             },
 

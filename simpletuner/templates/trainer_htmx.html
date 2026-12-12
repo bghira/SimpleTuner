@@ -917,6 +917,7 @@ function trainerComponent() {
         configValues: {},
         showConfigJsonModal: false,
         configJsonDraft: '',
+        removedConfigFields: new Set(),
         configJsonError: '',
         _modelDetailsCache: {},
          overlayVisible: false,
@@ -1016,6 +1017,7 @@ function trainerComponent() {
                 this.formDirty = false;
                 this._skipNextClean = false;
                 this.changedFieldNames.clear();
+                this.removedConfigFields.clear();
                 delete this._preservingFormState;
 
                 // Broadcast environment change event for other components
@@ -1147,11 +1149,8 @@ function trainerComponent() {
                 return;
             }
 
-            // Always refresh configuration to ensure we have the latest values
-            try {
+            if (!this.formDirty || !this.activeEnvironmentConfig) {
                 await this.fetchActiveEnvironmentConfig();
-            } catch (error) {
-                console.error('Failed to fetch active configuration before opening JSON modal:', error);
             }
 
             if (!this.activeEnvironmentConfig || typeof this.activeEnvironmentConfig !== 'object') {
@@ -1300,6 +1299,15 @@ function trainerComponent() {
             }
 
             const normalized = this.normalizeConfigInput(parsed);
+            for (const key of Object.keys(this.activeEnvironmentConfig || {})) {
+                const canonical = this.canonicalizeKey(key);
+                if (canonical && !Object.hasOwn(normalized, canonical)) {
+                    this.removedConfigFields.add(canonical);
+                }
+            }
+            for (const key of Object.keys(normalized)) {
+                this.removedConfigFields.delete(key);
+            }
             this.activeEnvironmentConfig = normalized;
             this.formValueStore = {};
             this.configValues = { ...normalized };
@@ -5185,7 +5193,9 @@ function trainerComponent() {
             if (!formElement) return;
 
             const formData = new FormData(formElement);
-            let isDirty = this.workerGroupDraft?.environment === this.activeEnvironment || this.localGpuDraft?.environment === this.activeEnvironment;
+            let isDirty = this.removedConfigFields.size > 0 ||
+                this.workerGroupDraft?.environment === this.activeEnvironment ||
+                this.localGpuDraft?.environment === this.activeEnvironment;
 
             // Check for changes
             for (const [key, value] of formData.entries()) {
@@ -5387,6 +5397,17 @@ function trainerComponent() {
                 }
             });
 
+            for (const key of this.removedConfigFields) {
+                if (Object.hasOwn(this.activeEnvironmentConfig || {}, key)) continue;
+                const bare = this.cssEscape(this.toBareConfigKey(key));
+                form.querySelectorAll(`[name="--${bare}"], [name="${bare}"]`).forEach(node => {
+                    if (node.type === 'checkbox' || node.type === 'radio') {
+                        node.checked = false;
+                    } else {
+                        node.value = '';
+                    }
+                });
+            }
             window.dispatchEvent(new CustomEvent('trainer-form-values-applied'));
         },
 
@@ -5396,6 +5417,9 @@ function trainerComponent() {
                 // Track this field as changed for visual highlighting
                 const canonicalName = this.canonicalizeKey(event.target.name) || event.target.name;
                 this.changedFieldNames.add(canonicalName);
+                if (!this._suppressDirtyTracking) {
+                    this.removedConfigFields.delete(canonicalName);
+                }
             }
             this.checkFormDirty();
         },
@@ -5470,6 +5494,23 @@ function trainerComponent() {
                     formData.append(name, entry.value != null ? String(entry.value) : '');
                 }
             });
+        },
+
+        mergeConfigFormData(formData, forceFields = []) {
+            this.normalizeCheckboxFormData(formData);
+            this.ensureCompleteFormData(formData);
+            for (const field of forceFields) {
+                formData.delete(this.canonicalizeKey(field));
+                formData.delete(this.toBareConfigKey(field));
+            }
+            this.appendConfigValuesToFormData(formData, this.activeEnvironmentConfig || {});
+            this.normalizeCheckboxFormData(formData);
+            for (const key of this.removedConfigFields) {
+                if (Object.hasOwn(this.activeEnvironmentConfig || {}, key)) continue;
+                formData.delete(key);
+                formData.delete(this.toBareConfigKey(key));
+                formData.append('__removed_config_fields__', key);
+            }
         },
 
         normalizeCheckboxFormData(formData) {
@@ -5864,13 +5905,6 @@ function trainerComponent() {
                     // Signal server to replace the config instead of merging
                     formData.append('__replace_active_config__', 'true');
 
-                    if (options.preserveDefaults) {
-                        formData.append('preserve_defaults', 'true');
-                    }
-                    if (options.createBackup) {
-                        formData.append('create_backup', 'true');
-                    }
-
                     console.log('[TRAINER] Saving config in replace mode (ignoring form DOM)');
                     this.appendConfigValuesToFormData(formData, this.activeEnvironmentConfig);
 
@@ -5885,49 +5919,13 @@ function trainerComponent() {
                 } else {
                     // Normal mode: Merge form DOM with config
                     formData = new FormData(formElement);
-
-                    // Normalize checkboxes to single true/false entries
-                    this.normalizeCheckboxFormData(formData);
-
-                    // Ensure values from other tabs are included
-                    this.ensureCompleteFormData(formData);
-
-                    // Remove forced fields from FormData so they are repopulated from the active config
-                    // This is used by the wizard to ensure its changes take precedence over stale DOM values
-                    if (options.forceFields && Array.isArray(options.forceFields)) {
-                        const variants = new Set();
-                        options.forceFields.forEach(field => {
-                            if (!field) return;
-                            variants.add(field);
-                            if (!field.startsWith('--')) {
-                                variants.add(`--${field}`);
-                            } else {
-                                variants.add(field.substring(2));
-                            }
-                        });
-
-                        // Remove all variants from formData
-                        variants.forEach(variant => {
-                            if (formData.has(variant)) {
-                                console.log(`[TRAINER] forcing update for ${variant} (removing from FormData)`);
-                                formData.delete(variant);
-                            }
-                        });
-                    }
-
-                    // Add save options
-                    if (options.preserveDefaults) {
-                        formData.append('preserve_defaults', 'true');
-                    }
-                    if (options.createBackup) {
-                        formData.append('create_backup', 'true');
-                    }
-
-                    // Ensure values from the active config are present
-                    this.appendConfigValuesToFormData(formData, this.activeEnvironmentConfig);
-
-                    // Final checkbox normalization after all merges
-                    this.normalizeCheckboxFormData(formData);
+                    this.mergeConfigFormData(formData, options.forceFields);
+                }
+                if (options.preserveDefaults) {
+                    formData.append('preserve_defaults', 'true');
+                }
+                if (options.createBackup) {
+                    formData.append('create_backup', 'true');
                 }
 
                 Object.entries(this.localGpuFormFields).forEach(([key, value]) => formData.set(key, value));
@@ -6061,6 +6059,7 @@ function trainerComponent() {
                     if (response.ok) {
                         this.workerGroupDraft = null;
                         this.localGpuDraft = null;
+                        this.removedConfigFields.clear();
                         this.markFormClean();
                         window.showToast('Configuration saved', 'success');
 
@@ -7370,10 +7369,7 @@ function trainerComponent() {
                          // filling in anything not materialized in the DOM.
                          const formData = new FormData(formElement);
                          if (trainerStore) {
-                             trainerStore.normalizeCheckboxFormData?.(formData);
-                             trainerStore.ensureCompleteFormData?.(formData);
-                             trainerStore.appendConfigValuesToFormData?.(formData, trainerStore.activeEnvironmentConfig || {});
-                             trainerStore.normalizeCheckboxFormData?.(formData);
+                             trainerStore.mergeConfigFormData(formData);
                          }
 
                          const config = {};
@@ -8177,22 +8173,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             if (trainerStore) {
                 try {
-                    if (typeof trainerStore.normalizeCheckboxFormData === 'function') {
-                        trainerStore.normalizeCheckboxFormData.call(trainerStore, formData);
-                    }
-                    if (typeof trainerStore.ensureCompleteFormData === 'function') {
-                        trainerStore.ensureCompleteFormData.call(trainerStore, formData);
-                    }
-                    if (typeof trainerStore.appendConfigValuesToFormData === 'function') {
-                        trainerStore.appendConfigValuesToFormData.call(
-                            trainerStore,
-                            formData,
-                            trainerStore.activeEnvironmentConfig || {},
-                        );
-                    }
-                    if (typeof trainerStore.normalizeCheckboxFormData === 'function') {
-                        trainerStore.normalizeCheckboxFormData.call(trainerStore, formData);
-                    }
+                    trainerStore.mergeConfigFormData(formData);
                 } catch (error) {
                     console.warn('Unable to prepare complete trainer form data for HTMX request:', error);
                 }
@@ -8218,7 +8199,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             const existingParameters = event.detail.parameters || {};
             for (const [key, value] of Object.entries(existingParameters)) {
-                if (!(key in mergedParameters)) {
+                if (!(key in mergedParameters) && !trainerStore?.removedConfigFields.has(trainerStore.canonicalizeKey(key))) {
                     mergedParameters[key] = value;
                 }
             }
