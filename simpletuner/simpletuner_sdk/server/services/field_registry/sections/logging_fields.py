@@ -1,7 +1,7 @@
 import logging
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
-from ..types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ValidationRule, ValidationRuleType
+from ..types import ConfigField, FieldDependency, FieldType, ImportanceLevel, ParserType, ValidationRule, ValidationRuleType
 
 if TYPE_CHECKING:
     from ..registry import FieldRegistry
@@ -87,6 +87,7 @@ def register_logging_fields(registry: "FieldRegistry") -> None:
         ConfigField(
             name="checkpoint_step_interval",
             arg_name="--checkpoint_step_interval",
+            parser_type=ParserType.INTEGER,
             aliases=["--checkpointing_steps"],
             ui_label="Checkpoint Every N Steps",
             field_type=FieldType.NUMBER,
@@ -107,6 +108,7 @@ def register_logging_fields(registry: "FieldRegistry") -> None:
         ConfigField(
             name="checkpoint_epoch_interval",
             arg_name="--checkpoint_epoch_interval",
+            parser_type=ParserType.INTEGER,
             ui_label="Checkpoint Every N Epochs",
             field_type=FieldType.NUMBER,
             tab="training",

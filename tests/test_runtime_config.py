@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,10 +22,49 @@ def request(**changes):
     return dict(request_id="sample", expected_revision=0, changes=changes)
 
 
+class RuntimeImportTests(unittest.TestCase):
+    def test_worker_relay_does_not_load_torch(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; import simpletuner.helpers.training.runtime_config.relay; assert 'torch' not in sys.modules",
+            ],
+            env=dict(os.environ, SIMPLETUNER_SKIP_TORCH="1"),
+            check=True,
+        )
+
+
 class RuntimeConfigTests(unittest.TestCase):
     def setUp(self):
         self.trainer = trainer()
         self.controller = RuntimeConfigController(self.trainer)
+
+    def test_interval_metadata_matches_startup_fields(self):
+        from simpletuner.simpletuner_sdk.server.services.field_registry import ValidationRuleType, field_registry
+
+        settings = self.controller.snapshot()["settings"]
+        self.assertEqual(
+            set(settings),
+            {
+                "checkpoint_step_interval",
+                "checkpoint_epoch_interval",
+                "validation_step_interval",
+                "validation_epoch_interval",
+            },
+        )
+        for key, description in settings.items():
+            field = field_registry.get_field(key)
+            self.assertEqual(description["type"], field.parser_type.value)
+            minimum = next(rule.value for rule in field.validation_rules if rule.rule_type == ValidationRuleType.MIN)
+            self.assertEqual(description["constraint"], f">= {minimum}")
+            aliases = [f"--{description['alias']}"] if description["alias"] else []
+            self.assertEqual(aliases, field.aliases or [])
+            for value in (minimum - 1, float(minimum), True):
+                self.assertEqual(self.controller.execute(request(**{key: value}), 1)["status"], "rejected")
+            self.assertEqual(
+                self.controller.execute(dict(request(**{key: minimum}), dry_run=True), 1)["status"], "validated"
+            )
 
     def test_aliases_and_readback_at_step_boundary(self):
         channel = self.controller.channel = Mock()

@@ -116,21 +116,26 @@ def connect_controller(controller):
     if not path:
         return
     accelerator = controller.trainer.accelerator
-    journal = RuntimeJournal(path, os.environ["SIMPLETUNER_RUNTIME_EXECUTION"]) if accelerator.is_main_process else None
+    execution = os.environ["SIMPLETUNER_RUNTIME_EXECUTION"]
+    recovery = [
+        change
+        for change in json.loads(os.environ.get("SIMPLETUNER_RUNTIME_RECOVERY", "[]"))
+        if change["revision"] > controller.revision
+    ]
     if accelerator.num_processes > 1:
+        from ..multi_process import gather_across_processes
         from .distributed import DistributedChannel
 
+        state = (execution, controller.checkpoint_state(), recovery)
+        if any(peer != state for peer in gather_across_processes(state)):
+            raise RuntimeError("Ranks disagree about the runtime checkpoint or pending recovery")
+        journal = RuntimeJournal(path, execution) if accelerator.is_main_process else None
         controller.channel = DistributedChannel(journal, accelerator)
         controller.consensus = controller.channel.agree
-        revisions = controller.consensus(controller.revision)
-        if len(set(revisions)) != 1:
-            raise RuntimeError("Ranks resumed different runtime configuration revisions")
     else:
-        controller.channel = journal
+        journal = controller.channel = RuntimeJournal(path, execution)
 
-    for change in json.loads(os.environ.get("SIMPLETUNER_RUNTIME_RECOVERY", "[]")):
-        if change["revision"] <= controller.revision:
-            continue
+    for change in recovery:
         result = controller.execute(change["request"], change["global_step"])
         if result["status"] != "applied" or result["revision"] != change["revision"]:
             raise RuntimeError("Cannot reconcile runtime configuration with the last checkpoint")
