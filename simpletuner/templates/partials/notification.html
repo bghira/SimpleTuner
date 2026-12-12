@@ -2,7 +2,7 @@
 {% set notification_id = id or 'notification-' + (timestamp | string) %}
 {% set notification_type = type or 'info' %}
 {% set notification_message = message or 'Notification' %}
-{% set notification_title = title or (notification_type | capitalize) %}
+{% set notification_title = (title or '') | trim %}
 {% set auto_hide = auto_hide if auto_hide is defined else true %}
 {% set duration = duration or 5000 %}
 
@@ -48,17 +48,12 @@ function notificationComponent(duration, autoHide) {
      x-transition:leave-start="opacity-100 transform scale-100 translate-x-0"
      x-transition:leave-end="opacity-0 transform scale-95 translate-x-full">
 
-    <div class="toast-header">
-        <i class="{{ icon_map[notification_type] }} me-2"></i>
-        <strong class="me-auto">{{ notification_title }}</strong>
-        <small class="text-muted">just now</small>
-        <button type="button"
-                class="btn-close btn-close-white"
-                @click="hide()"
-                aria-label="Close"></button>
-    </div>
-
-    <div class="toast-body">
-        {{ notification_message }}
+    <div class="toast-content">
+        <i class="{{ icon_map[notification_type] }}" aria-hidden="true"></i>
+        <div class="toast-copy">
+            {% if notification_title %}<strong class="toast-header">{{ notification_title }}</strong>{% endif %}
+            <div class="toast-body">{{ notification_message }}</div>
+        </div>
+        <button type="button" class="btn-close btn-link" aria-label="Close" @click="hide()">&times;</button>
     </div>
 </div>

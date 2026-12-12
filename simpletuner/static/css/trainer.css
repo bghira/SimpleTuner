@@ -1894,7 +1894,7 @@ body {
 }
 
 .toast-body {
-    padding: var(--spacing-sm-md) var(--spacing-md) !important;
+    padding: var(--spacing-sm-md) var(--spacing-md);
 }
 
 /* JSON editor more compact */

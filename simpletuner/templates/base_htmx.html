@@ -387,10 +387,45 @@
             border-left: 4px solid var(--toast-info);
         }
 
-        .toast-header {
-            background-color: transparent;
-            border-bottom: 1px solid var(--toast-border);
-            padding: 0.5rem 0.75rem;
+        .toast .toast-content {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.625rem;
+            padding: 0.75rem;
+        }
+
+        .toast-content > i {
+            line-height: 1.5;
+        }
+
+        .toast-copy {
+            flex: 1;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .toast-copy .toast-header {
+            display: block;
+            color: inherit;
+            background: transparent;
+            border: 0;
+            padding: 0 0 0.25rem;
+        }
+
+        .toast-copy .toast-body {
+            padding: 0;
+            white-space: pre-line;
+        }
+
+        .toast-content .btn-close {
+            flex: none;
+            color: inherit;
+            background: none;
+            filter: none;
+            font-size: 1.125rem;
+            line-height: 1;
+            margin: -0.25rem;
+            padding: 0.375rem;
         }
     </style>
 
@@ -592,45 +627,40 @@
             }
         });
 
-        // Toast notification function
-        window.showToast = function(message, type = 'info', duration = 3000) {
-            const container = document.getElementById('toast-container');
-            const toastId = 'toast-' + Date.now();
-
-            const iconMap = {
-                success: 'fas fa-check-circle',
-                error: 'fas fa-exclamation-circle',
-                warning: 'fas fa-exclamation-triangle',
-                info: 'fas fa-info-circle'
+        window.showToast = function(message, type = 'info', duration = 3000, title = '') {
+            const icons = {
+                success: 'fa-check-circle',
+                error: 'fa-exclamation-circle',
+                warning: 'fa-exclamation-triangle',
+                info: 'fa-info-circle'
             };
-
             const toast = document.createElement('div');
-            toast.id = toastId;
             toast.className = `toast ${type} show`;
+            toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
             toast.innerHTML = `
-                <div class="toast-header">
-                    <i class="${iconMap[type]} me-2"></i>
-                    <strong class="me-auto">${type.charAt(0).toUpperCase() + type.slice(1)}</strong>
-                </div>
-                <div class="toast-body">
-                    ${message}
-                </div>
-            `;
-
-            container.appendChild(toast);
-
-            // Auto-remove after duration
-            if (duration > 0) {
-                setTimeout(() => removeToast(toastId), duration);
+                <div class="toast-content">
+                    <i class="fas ${icons[type] || icons.info}" aria-hidden="true"></i>
+                    <div class="toast-copy">
+                        <div class="toast-body"></div>
+                    </div>
+                    <button type="button" class="btn-close btn-link" aria-label="Close">&times;</button>
+                </div>`;
+            const body = toast.querySelector('.toast-body');
+            body.textContent = message;
+            if (title?.trim()) {
+                const header = document.createElement('strong');
+                header.className = 'toast-header';
+                header.textContent = title.trim();
+                body.before(header);
             }
-        }
-
-        function removeToast(toastId) {
-            const toast = document.getElementById(toastId);
-            if (toast) {
+            const timeout = duration > 0 ? setTimeout(() => toast.remove(), duration) : null;
+            toast.querySelector('.btn-close').addEventListener('click', () => {
+                clearTimeout(timeout);
                 toast.remove();
-            }
-        }
+            });
+            document.getElementById('toast-container').appendChild(toast);
+            return toast;
+        };
 
         // Connection monitoring - single source of truth for connection status
         // Updates Alpine store first, then dispatches event for non-Alpine components

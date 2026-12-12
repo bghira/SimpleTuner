@@ -1281,9 +1281,8 @@ function dataloaderSectionComponent() {
 
                     // Show detailed error messages
                     if (errorMessages.length > 0) {
-                        const errorList = errorMessages.map(msg => `• ${msg}`).join('<br>');
-                        const errorHtml = `<div style="text-align: left;"><strong>Validation errors:</strong><br>${errorList}</div>`;
-                        window.showToast(errorHtml, 'error', 8000);
+                        const errorList = errorMessages.map(msg => `• ${msg}`).join('\n');
+                        window.showToast(errorList, 'error', 8000, 'Validation errors');
                     } else {
                         window.showToast('Failed to save: validation errors', 'error');
                     }
