@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 from fastapi import FastAPI
 
+from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.routes.cloud import router, vast
 from simpletuner.simpletuner_sdk.server.services.cloud.provider_registry import get_available_provider_ids, get_provider_ids
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastClient
@@ -195,6 +196,111 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(status.json()["saved_key"])
             self.assertNotIn("server-token", status.text)
             self.assertEqual((await self.client.post(self.base + "/test-access")).json(), {"success": True})
+
+    async def test_worker_image_versions_and_confirmed_change(self):
+        worker = Worker(
+            "vast-test",
+            "GPU",
+            WorkerType.PERSISTENT,
+            WorkerStatus.IDLE,
+            "hash",
+            7,
+            provider="vast",
+            labels={"vast_instance": "42"},
+            drain_requested=True,
+        )
+        repo = AsyncMock()
+        repo.get_worker.return_value = worker
+        path = self.base + "/workers/vast-test/image"
+        current = "5.1.0-cu132-vast.1"
+        target = "5.1.1-cu132-vast.1"
+        instance = {"id": 42, "label": worker.worker_id, "image_uuid": "ghcr.io/bghira/simpletuner:" + current}
+        updates = []
+
+        def handler(request):
+            if request.url.host == "ghcr.io":
+                if request.url.path == "/token":
+                    self.assertNotIn("authorization", request.headers)
+                    self.assertEqual(request.url.params["scope"], "repository:bghira/simpletuner:pull")
+                    return httpx.Response(200, json={"token": "public"})
+                self.assertEqual(request.headers["authorization"], "Bearer public")
+                self.assertEqual(request.url.path, "/v2/bghira/simpletuner/tags/list")
+                return httpx.Response(
+                    200,
+                    json={
+                        "tags": [
+                            "latest",
+                            current,
+                            target,
+                            "5.1.0-cu132-vast.10",
+                            "5.1.0-cu132-vast.2",
+                            "5.1.1-cu132",
+                            "5.1.2-cu139-vast.1",
+                            "other/" + target,
+                        ]
+                    },
+                )
+            self.assertEqual(request.headers["authorization"], "Bearer vast-key")
+            if request.method == "GET":
+                self.assertEqual(request.url.path, "/api/v0/instances/42/")
+                return httpx.Response(200, json={"instances": instance})
+            self.assertEqual(request.method, "PUT")
+            self.assertEqual(request.url.path, "/api/v0/instances/update_template/42/")
+            updates.append(json.loads(request.content))
+            return httpx.Response(200, json={"success": True})
+
+        with (
+            patch.dict(os.environ, {"VAST_API_KEY": "vast-key"}),
+            patch.object(vast, "get_worker_repository", return_value=repo),
+            self.mock_vast(handler),
+        ):
+            response = await self.client.get(path)
+            self.assertEqual(
+                response.json(), {"current": current, "tags": [target, "5.1.0-cu132-vast.10", "5.1.0-cu132-vast.2", current]}
+            )
+            for tag in (current, "latest", "6.0.0-cu132-vast.1", "other/image:" + target):
+                self.assertEqual((await self.client.put(path, json={"current": current, "tag": tag})).status_code, 422)
+            body = {"current": current, "tag": target}
+            self.assertEqual((await self.client.put(path, json={**body, "current": "stale"})).status_code, 409)
+            instance["label"] = "another-worker"
+            self.assertEqual((await self.client.put(path, json=body)).status_code, 409)
+            instance["label"] = worker.worker_id
+            self.assertEqual(updates, [])
+            self.assertEqual((await self.client.put(path, json=body)).status_code, 200)
+            self.assertEqual(updates, [{"id": 42, "image": "ghcr.io/bghira/simpletuner:" + target}])
+
+    async def test_worker_image_requires_owned_drained_standalone_instance(self):
+        worker = Worker(
+            "vast-test",
+            "GPU",
+            WorkerType.PERSISTENT,
+            WorkerStatus.OFFLINE,
+            "hash",
+            7,
+            provider="vast",
+            labels={"vast_instance": "42"},
+            drain_requested=True,
+        )
+        repo = AsyncMock()
+        repo.get_worker.return_value = worker
+        path = self.base + "/workers/vast-test/image"
+        with (
+            patch.object(vast, "get_worker_repository", return_value=repo),
+            self.mock_vast(lambda request: self.fail("Ineligible worker reached an external service")),
+        ):
+            for changes, status in [
+                ({"user_id": 8}, 404),
+                ({"provider": "replicate"}, 409),
+                ({"labels": {}}, 409),
+                ({"labels": {"vast_instance": "42", "worker_pool": "pool"}}, 409),
+                ({"drain_requested": False}, 409),
+                ({"current_job_id": "active"}, 409),
+                ({"status": WorkerStatus.STARTING}, 409),
+                ({"power_session": {"stopping": True}}, 409),
+            ]:
+                with self.subTest(changes=changes), patch.multiple(worker, **changes):
+                    response = await self.client.put(path, json={"current": "old", "tag": "new"})
+                    self.assertEqual(response.status_code, status)
 
     async def test_confirmed_worker_rechecks_host_and_price_before_renting(self):
         body = dict(

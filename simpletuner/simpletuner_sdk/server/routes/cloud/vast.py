@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, StringConstraints, ValidationError
 
-from ...models.worker import WorkerType
+from ...models.worker import WorkerStatus, WorkerType
 from ...services.cloud.auth import require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.credential_resolver import get_credential_resolver
@@ -24,6 +24,7 @@ from ...services.cloud.vast_client import (
     VastVolumeCreated,
     VastVolumeOffers,
     VastVolumes,
+    published_vast_tags,
     search_vast_offers,
     vast_api_token,
 )
@@ -292,6 +293,65 @@ async def register_vast_worker(
             updates["status"] = "offline"
         await repo.update_worker(worker_id, updates)
         return {"worker_id": worker_id, "instance_id": instance_id, "deployment": body.deployment}
+
+
+async def _worker_tags() -> list[str]:
+    try:
+        return await published_vast_tags()
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        raise HTTPException(502, "Could not load Docker image versions from GHCR.") from exc
+
+
+async def _vast_instance(worker_id: str, user: User, *, updating: bool = False) -> int:
+    worker = await get_worker_repository().get_worker(worker_id)
+    if not worker or worker.user_id != user.id:
+        raise HTTPException(404, "Worker not found.")
+    instance = worker.managed_vast_instance(user)
+    if not instance or not instance.isdecimal():
+        raise HTTPException(409, "This worker has no standalone Vast.ai instance.")
+    if updating and (
+        not worker.drain_requested
+        or worker.current_job_id
+        or worker.power_session
+        or worker.status not in (WorkerStatus.IDLE, WorkerStatus.OFFLINE)
+    ):
+        raise HTTPException(
+            409, "Drain this worker and wait for jobs and power changes to finish before updating its image."
+        )
+    return int(instance)
+
+
+@router.get("/workers/{worker_id}/image")
+async def get_worker_image(worker_id: str, user: User = Depends(manage_workers)):
+    instance_id = await _vast_instance(worker_id, user)
+    client = await get_vast_client(user)
+    with vast_api_errors():
+        current = await client.worker_image_tag(instance_id, worker_id)
+    return {"current": current, "tags": await _worker_tags()}
+
+
+class VastImageUpdate(BaseModel):
+    current: str
+    tag: str
+
+
+@router.put("/workers/{worker_id}/image")
+async def update_worker_image(worker_id: str, body: VastImageUpdate, user: User = Depends(manage_workers)):
+    from ..workers import worker_scheduling_lock
+
+    instance_id = await _vast_instance(worker_id, user, updating=True)
+    if body.tag == body.current or body.tag not in await _worker_tags():
+        raise HTTPException(422, "Select a different published SimpleTuner Vast image.")
+    client = await get_vast_client(user)
+    with vast_api_errors():
+        async with worker_scheduling_lock(worker_id):
+            if instance_id != await _vast_instance(worker_id, user, updating=True):
+                raise HTTPException(409, "The worker instance changed. Reopen Configure Worker.")
+            current = await client.worker_image_tag(instance_id, worker_id)
+            if current != body.current:
+                raise HTTPException(409, "The image has changed. Reopen Configure Worker.")
+            await client.update_worker_image(instance_id, body.tag)
+    return {"success": True}
 
 
 class CreateVastVolume(BaseModel):

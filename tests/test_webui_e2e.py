@@ -407,6 +407,57 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_drain_resume", scenario)
 
+    def test_change_vast_worker_image(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            wait.until(lambda _: "No workers registered" in table.text)
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                const worker = {worker_id: 'vast-7-test', name: 'Vast GPU', worker_type: 'persistent',
+                                status: 'draining', provider: 'vast', can_manage_vast_image: true};
+                window.imageUpdates = [];
+                window.fetch = async (url, options) => {
+                    if (url === '/api/admin/workers') return Response.json({workers: [worker]});
+                    if (url === '/api/cloud/providers/vast/workers/vast-7-test/image') {
+                        if (options.method === 'PUT') {
+                            window.imageUpdates.push(JSON.parse(options.body));
+                            return Response.json({success: true});
+                        }
+                        return Response.json({current: '5.1.0-cu132-vast.1',
+                                              tags: ['5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
+                    }
+                    return fetch(url, options);
+                };
+                """
+            )
+            driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]').click()
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '#workers-tab-content button[title="Configure Worker"]'))
+            ).click()
+            versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
+            self.assertEqual(len(versions.options), 2)
+            self.assertEqual(versions.first_selected_option.text, "5.1.0-cu132-vast.1 (current)")
+            action = driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Change image']")
+            self.assertFalse(action.is_enabled())
+            versions.select_by_value("5.1.1-cu132-vast.1")
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, 'dialog[open] button[type="submit"]').is_enabled())
+            action.click()
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertEqual(driver.execute_script("return window.imageUpdates"), [])
+            action.click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda d: "Vast.ai accepted" in d.find_element(By.CSS_SELECTOR, "dialog[open]").text)
+            self.assertEqual(
+                driver.execute_script("return window.imageUpdates"),
+                [{"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1"}],
+            )
+
+        self.for_each_browser("configure_vast_image", scenario)
+
     def test_save_and_reopen_worker_launch_settings(self):
         name = "Rendezvous test worker"
         reported = "agent.internal"
@@ -449,6 +500,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 button.click()
                 dialog = wait.until(EC.visibility_of_element_located(dialog_locator))
                 self.assertIn(reported, dialog.text)
+                self.assertNotIn("Vast.ai Docker image", dialog.text)
                 return dialog, dialog.find_element(By.NAME, "distributed_address_override")
 
             driver.get(f"{self.base_url}/web/trainer#workers")

@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Dict, Literal, Optional
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -345,6 +346,7 @@ class WorkerListItem(BaseModel):
     distributed_address_override: str | None = None
     gpu_circuit_breaker_enabled: bool = True
     gpu_slowdown_polls: int = 1
+    can_manage_vast_image: bool = False
     code_status: CodeStatus = "unknown"
     worker_code: str | None = None
     orchestrator_code: str | None = None
@@ -1472,6 +1474,7 @@ async def list_workers(
                     else None
                 ),
                 distributed_address_override=worker.distributed_address_override,
+                can_manage_vast_image=bool(worker.managed_vast_instance(user)),
                 **asdict(code),
                 **worker.gpu_breaker_options(),
             )
@@ -1831,7 +1834,11 @@ class WorkerUpdate:
         return {"status": "pending", "error": None}
 
 
-worker_scheduling_lock = asyncio.Lock()
+_scheduling_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def worker_scheduling_lock(worker_id: str) -> asyncio.Lock:
+    return _scheduling_locks.setdefault(worker_id, asyncio.Lock())
 
 
 def _enqueue_pending_update(worker: Worker, stream: WorkerStream) -> None:
@@ -1910,7 +1917,7 @@ async def get_worker_revision(worker_id: str, user: User | None = Depends(worker
 
 @admin_router.post("/{worker_id}/update", status_code=202)
 async def request_worker_update(worker_id: str, body: WorkerUpdateRequest, user: User | None = Depends(worker_operator)):
-    async with worker_scheduling_lock:
+    async with worker_scheduling_lock(worker_id):
         repo, worker = await _get_admin_worker(worker_id, user)
         state = _revision_state(worker)
         agent_run_id = _source_update_agent(user)
@@ -1994,7 +2001,7 @@ async def _set_drain(worker_id: str, requested: bool, request: Request, user: Us
     if not user or not user.has_permission("admin.workers"):
         raise HTTPException(403, "Permission denied: admin.workers")
     repo = get_worker_repository()
-    async with worker_scheduling_lock:
+    async with worker_scheduling_lock(worker_id):
         worker = await repo.get_worker(worker_id)
         if worker is None:
             raise HTTPException(404, "Worker not found")
