@@ -1,5 +1,6 @@
 {% from 'partials/hero_cta.html' import hero_cta %}
 <link rel="stylesheet" href="/static/css/admin.css" id="css-admin-storage">
+<link rel="stylesheet" href="/static/css/dataset-wizard.css" id="css-storage-directory-browser">
 <div class="tab-fragment" id="storage-tab-content" data-tab-name="storage" x-data="storagePage()" x-cloak>
     {{ hero_cta(
         theme='indigo',
@@ -47,24 +48,12 @@
                      x-show="tab === 'targets'">
                 <h5>Storage targets</h5>
                 <p>Save a destination here, then choose it in Training outputs or for an individual worker. Removing a target leaves its files in place.</p>
-                <template x-for="d in settings.destinations" :key="d.name">
-                    <div class="storage-target">
-                        <strong x-text="d.name"></strong>
-                        <span class="text-break">
-                            <span x-text="d.kind === 'hub' ? 'Hub · ' + d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
-                            <small class="d-block" x-show="d.kind === 'hub'" x-text="d.full_training_state ? 'Full training state enabled' : 'Full training state off'"></small>
-                        </span>
-                        <div class="d-flex gap-2">
-                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!draft" @click="start(d.kind); draft = {...d}; editing = true">Edit</button>
-                            <button type="button" class="btn btn-sm btn-outline-danger" :disabled="!!draft" @click="removeTarget(d.name)">Remove</button>
-                        </div>
-                    </div>
-                </template>
                 <div class="storage-target-types" x-show="!draft">
                     {% for kind, name, description, icon in [
                         ('directory', 'Directory', 'Write a folder per run on the training machine.', 'fa-folder'),
                         ('hub', 'Hugging Face Hub', 'Publish models to a Hub repository.', 'fa-cloud-arrow-up'),
-                        ('s3', 'S3 or R2', 'Upload results to an object storage bucket.', 'fa-database')
+                        ('s3', 'S3', 'Connect an AWS or S3-compatible bucket.', 'fa-database'),
+                        ('r2', 'Cloudflare R2', 'Select or create a bucket in your account.', 'fa-cloud')
                     ] %}
                     <button type="button" @click="start('{{ kind }}')">
                         <i class="fas {{ icon }}" aria-hidden="true"></i>
@@ -75,16 +64,37 @@
                 </div>
                 <template x-if="draft">
                     <div class="storage-draft d-grid gap-3">
-                        <h6 x-text="editing ? 'Edit ' + draft.name : ({directory: 'Add directory', hub: 'Add Hugging Face Hub repository', s3: 'Add S3 or R2 bucket'})[draft.kind]"></h6>
+                        <h6 x-text="editing ? 'Edit ' + draft.name : ({directory: 'Add directory', hub: 'Add Hugging Face Hub repository', s3: 'Add S3 bucket', r2: 'Add Cloudflare R2 bucket'})[setupKind]"></h6>
                         {% from 'components/storage_target.html' import target_fields %}
                         {{ target_fields('storage') }}
-                        <small x-show="editing && draft.kind !== 'directory'">Leave credentials blank to reuse them for the same destination.</small>
+                        <small x-show="editing && ['hub', 's3'].includes(setupKind)">Leave credentials blank to reuse them for the same destination.</small>
                         <div class="d-flex gap-2">
-                            <button type="button" class="btn btn-primary" id="storage-target-save" @click="saveTarget()">Save target</button>
-                            <button type="button" class="btn btn-outline-secondary" @click="draft = null; error = notice = ''">Cancel</button>
+                            <button type="button" class="btn btn-primary" id="storage-target-save" @click="saveTarget()" :disabled="!editing && setupKind === 'r2' && !draft.bucket">Save target</button>
+                            <button type="button" class="btn btn-outline-secondary" @click="draft = null; hubAccountToken = accountToken = ''; error = notice = ''">Cancel</button>
                         </div>
                     </div>
                 </template>
+                <div class="table-responsive mt-4">
+                    <table class="table align-middle" aria-label="Saved storage targets">
+                        <thead><tr><th>Name</th><th>Type</th><th>Destination</th><th>Actions</th></tr></thead>
+                        <tbody>
+                            <tr x-show="!settings.destinations.length"><td colspan="4">No saved storage targets.</td></tr>
+                            <template x-for="d in settings.destinations" :key="d.name">
+                                <tr>
+                                    <th scope="row" x-text="d.name"></th>
+                                    <td x-text="d.r2_jurisdiction ? 'Cloudflare R2' : {hub: 'Hub', s3: 'S3', directory: 'Directory'}[d.kind]"></td>
+                                    <td class="text-break"><span x-text="d.kind === 'hub' ? d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
+                                        <small class="d-block" x-show="d.kind === 'hub'" x-text="d.full_training_state ? 'Full training state enabled' : 'Full training state off'"></small>
+                                    </td>
+                                    <td><div class="d-flex gap-2">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!draft" @click="start(d.kind, d)">Edit</button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger" :disabled="!!draft" @click="removeTarget(d.name)">Remove</button>
+                                    </div></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
             </section>
             <section class="storage-panel model-cache" id="storage-panel-cache" role="tabpanel" aria-labelledby="storage-tab-cache"
                      x-show="tab === 'cache'">

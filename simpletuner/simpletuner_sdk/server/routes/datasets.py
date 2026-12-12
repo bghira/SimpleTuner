@@ -453,9 +453,12 @@ async def browse_directories(path: Optional[str] = None, _user: User = Depends(g
     try:
         path_obj, datasets_dir, allow_outside = _resolve_datasets_dir_and_validate_path(path)
 
+        datasets_root = Path(datasets_dir).resolve() if datasets_dir and not allow_outside else None
         directories = []
 
         for item in sorted(path_obj.iterdir()):
+            if datasets_root and item.is_symlink() and not item.resolve().is_relative_to(datasets_root):
+                continue
             if not item.is_dir():
                 continue
 
@@ -488,13 +491,9 @@ async def browse_directories(path: Optional[str] = None, _user: User = Depends(g
 
         # Check if we can go up (don't allow going above datasets_dir unless override)
         can_go_up = parent_path is not None
-        if can_go_up and not allow_outside and datasets_dir:
-            datasets_root = Path(datasets_dir).resolve()
-            try:
-                Path(parent_path).resolve().relative_to(datasets_root)
-            except ValueError:
-                can_go_up = False
-                parent_path = None
+        if can_go_up and datasets_root and not path_obj.parent.is_relative_to(datasets_root):
+            can_go_up = False
+            parent_path = None
 
         return {
             "directories": directories,

@@ -313,11 +313,11 @@
     border-radius: 0 0 .75rem .75rem;
 }
 
-.storage-panel :is(p, .storage-row span, .storage-target span, .storage-target-types span) {
+.storage-panel :is(p, .storage-row span, .storage-target-types span) {
     color: var(--text-secondary);
 }
 
-.storage-row, .storage-target {
+.storage-row {
     display: grid;
     grid-template-columns: minmax(10rem, 1fr) minmax(14rem, 1.25fr) minmax(0, 1.65fr);
     align-items: center;
@@ -343,10 +343,6 @@
     background: var(--field-bg);
     border-radius: .5rem;
     font-size: .875rem;
-}
-
-.storage-target {
-    grid-template-columns: 1fr 2fr auto;
 }
 
 .storage-target-types {
@@ -395,15 +391,6 @@
     .storage-provider label {
         padding: 0;
         border: none;
-    }
-
-    .storage-target {
-        grid-template-columns: minmax(0, 1fr) auto;
-    }
-
-    .storage-target span {
-        grid-row: 2;
-        grid-column: 1 / -1;
     }
 }
 

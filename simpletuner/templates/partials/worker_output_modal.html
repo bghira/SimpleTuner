@@ -1,7 +1,7 @@
 {% from 'components/storage_target.html' import target_fields %}
 <dialog class="training-launch-dialog border border-secondary rounded p-4" id="worker-output-dialog"
         x-data="remoteOutputSetup()" x-ref="outputDialog" aria-labelledby="worker-output-heading"
-        @worker-launch-result.window="finish($event.detail)" @worker-output-required.window="open($event.detail)" @cancel="if (busy) $event.preventDefault()" @close="draft = null; hubToken = ''">
+        @worker-launch-result.window="finish($event.detail)" @worker-output-required.window="open($event.detail)" @cancel="if (busy) $event.preventDefault()" @close="draft = null; hubAccountToken = accountToken = hubToken = ''">
     <h2 class="h5" id="worker-output-heading">Review worker launch</h2>
     <p class="small text-warning" x-text="reason"></p>
     <p class="small" x-show="provider === 'vast'">Deleting a Vast.ai rental erases its disk. Save results somewhere you can access after the worker stops.</p>
@@ -35,7 +35,8 @@
                             <option :value="target.name" :selected="choice === target.name" x-text="target.name"></option>
                         </template>
                         <option value="@hub">Add Hugging Face Hub repository</option>
-                        <option value="@s3">Add S3 or Cloudflare R2 bucket</option>
+                        <option value="@s3">Add S3 bucket</option>
+                        <option value="@r2">Add Cloudflare R2 bucket</option>
                         <option value="@environment" :selected="choice === '@environment'" x-show="provider === 'worker'" :disabled="provider !== 'worker'">Keep on worker · Training configuration</option>
                     </select>
                 </label>
