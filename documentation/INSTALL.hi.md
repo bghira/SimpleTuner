@@ -7,7 +7,7 @@
 Linux x86-64 मशीन पर, जहाँ Docker को NVIDIA GPU के लिए कॉन्फ़िगर किया गया है और ड्राइवर CUDA 13.2 का समर्थन करता है, [SimpleTuner की तैयार इमेज](https://ghcr.io/bghira/simpletuner) डाउनलोड करें।
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
 ```
 
 WebUI शुरू करने के लिए [Docker गाइड](DOCKER.hi.md) देखें। Windows पर Docker को WSL2 के साथ चलाएँ।

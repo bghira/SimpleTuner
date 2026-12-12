@@ -409,6 +409,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                     },
                 )
             self.assertTrue(request.url.path.endswith("/asks/12/"))
+            self.assertEqual(payload["image"], "ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1")
             self.assertEqual(payload["target_state"], "stopped")
             self.assertEqual(payload["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
             self.assertTrue(payload["env"]["SIMPLETUNER_WORKER_TOKEN"])
@@ -443,6 +444,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             update = repo.update_worker.await_args.args[1]
             self.assertEqual(update["status"], "offline")
             self.assertEqual(update["labels"]["vast_instance"], "42")
+            self.assertEqual(update["vast_rental"]["image"], "ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1")
             self.assertTrue(update["vast_rental"]["delete_stopped"])
             self.assertEqual(update["vast_rental"]["account"], 9)
             self.assertEqual(update["vast_rental"]["hourly"], 0.3)

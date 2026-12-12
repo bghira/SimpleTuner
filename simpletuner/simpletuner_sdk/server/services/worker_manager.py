@@ -17,6 +17,7 @@ from typing import Optional
 from simpletuner.worker_protocol import bundled_dataloader
 
 from ..models.worker import WorkerType
+from .cloud.vast_client import VastOfferConflict, check_vast_worker_version, needs_embedded_files
 from .output_storage import OutputStore, StorageConflict, apply_output_default, output_credentials
 
 logger = logging.getLogger(__name__)
@@ -359,7 +360,7 @@ class WorkerManager:
                     worker = await self._find_available_worker(job)
                     if worker:
                         await self._dispatch_job_to_worker(job, worker)
-                except (DatasetCredentialError, StorageConflict) as exc:
+                except (DatasetCredentialError, StorageConflict, VastOfferConflict) as exc:
                     await self.job_store.update_job(
                         job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
                     )
@@ -387,6 +388,10 @@ class WorkerManager:
         metadata = job.metadata or {}
         config = dict(metadata.get("config", {}))
         delivery = {}
+        if job.provider == "worker" and not metadata.get("group_check") and needs_embedded_files(config):
+            for worker in workers:
+                if worker.provider == "vast":
+                    check_vast_worker_version(worker)
         if workers and job.provider == "worker" and not metadata.get("group_check") and not metadata.get("replay_inputs"):
             first = workers[0]
             destination = metadata.get("output_destination")

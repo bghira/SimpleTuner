@@ -11,11 +11,14 @@ from ..worker_credentials import generate_worker_token, hash_token
 from .pool_providers import VastPoolProvider, pool_providers
 from .storage.worker_pools import WorkerPoolStore
 from .vast_client import (
+    VAST_IMAGE_UPDATE_MESSAGE,
+    VAST_LEGACY_IMAGE,
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
     VastInstance,
     VastInstanceMissing,
     VastOfferConflict,
+    needs_embedded_files,
     search_vast_offers,
     worker_connection_error,
 )
@@ -180,6 +183,8 @@ async def _replacement_terms(client, worker, job):
             f"The old rental was deleted. Machine #{machine} has no matching offer right now. Retry later or choose another worker."
         )
     image = saved.get("image", VAST_WORKER_IMAGE)
+    if image == VAST_LEGACY_IMAGE and needs_embedded_files(job.metadata["config"]):
+        image = VAST_WORKER_IMAGE
     if (
         "hourly" in terms
         and offer.usd_per_hour <= terms["hourly"]
@@ -270,6 +275,8 @@ async def start_for_job(manager, worker, job, instance_id):
             token = generate_worker_token()
             changes.update(token_hash=hash_token(token), vast_rental=terms)
         else:
+            if instance.get("image_uuid") == VAST_LEGACY_IMAGE and needs_embedded_files(job.metadata["config"]):
+                raise VastOfferConflict(VAST_IMAGE_UPDATE_MESSAGE)
             error = worker_connection_error(
                 dict(instance.get("extra_env") or []), worker.worker_id, worker.token_hash, remote.advertised_url
             )

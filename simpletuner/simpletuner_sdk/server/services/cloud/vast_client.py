@@ -19,8 +19,24 @@ VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
 VAST_WORKER_DISK_GB = 60
 VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
 VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
-VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
+VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.1-cu132-vast.1"
+VAST_LEGACY_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
+VAST_IMAGE_UPDATE_MESSAGE = (
+    "The 5.1.0 Vast worker cannot load embedded LyCORIS or prompt library files. "
+    "In GPU Workers → Configure Worker → Storage, change the image to 5.1.1 or newer. "
+    "If already selected, use Rebuild container. Back up container files first."
+)
 VAST_IMAGE_TAG = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)-cu132-vast\.([0-9]+)")
+
+
+def needs_embedded_files(config: dict) -> bool:
+    """The 5.1.0 Vast worker drops these objects when building trainer arguments."""
+    return any(isinstance(config.get(key), dict) for key in ("lycoris_config", "user_prompt_library"))
+
+
+def check_vast_worker_version(worker) -> None:
+    if worker.package_version == "5.1.0" and not worker.code_revision and not worker.revision:
+        raise VastOfferConflict(VAST_IMAGE_UPDATE_MESSAGE)
 
 
 def worker_environment(worker_id: str, token: str, url: str) -> dict[str, str]:

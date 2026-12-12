@@ -7,8 +7,8 @@ This Docker configuration provides a comprehensive environment for running the S
 The following commands download the CUDA 13.2 image and start the WebUI on a Linux x86-64 host with NVIDIA GPU support in Docker.
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
 ```
 
 Open [the WebUI](http://localhost:8001) on the Docker host. For other published tags, see [GitHub Container Registry](https://ghcr.io/bghira/simpletuner).
