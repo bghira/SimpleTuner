@@ -179,7 +179,7 @@
                                 <button type="button" class="btn btn-outline-secondary" aria-haspopup="dialog"
                                         aria-controls="worker-logs-dialog" @click="showWorkerLogs(worker)"
                                         title="View logs" :aria-label="'View logs for ' + worker.name">
-                                    <span aria-hidden="true">📜</span>
+                                    <i class="fas fa-file-alt" aria-hidden="true"></i>
                                 </button>
                                 <button type="button" class="btn btn-outline-secondary"
                                         x-show="canConfigureWorker(worker)" @click="showConfigureWorkerModal(worker)"
