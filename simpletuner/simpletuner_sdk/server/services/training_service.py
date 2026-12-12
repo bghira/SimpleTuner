@@ -481,16 +481,14 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
     # Also remove non-registry WebUI-only fields
     non_registry_webui_fields = {
         "datasets_dir",
-        "--datasets_dir",
         "allow_dataset_paths_outside_dir",
-        "--allow_dataset_paths_outside_dir",
         "uploadMode",
-        "--uploadMode",
         "ui-accelerate-mode",
-        "--ui-accelerate-mode",
+        "worker_removal_text",
+        "worker_removal_acknowledged",
     }
     for key in config_dict.keys():
-        if key in non_registry_webui_fields:
+        if key.removeprefix("--") in non_registry_webui_fields:
             webui_only_keys_to_remove.append(key)
             logger.debug(f"Filtering non-registry webui_only field from config_dict: {key}")
 

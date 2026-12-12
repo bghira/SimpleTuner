@@ -557,6 +557,15 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(updates["metadata"]["retry_count"], 2)
         self.assertEqual(updates["metadata"]["some_key"], "some_value")
 
+    async def test_disabled_output_return_is_omitted_from_worker_configs(self):
+        for key in ("return_worker_outputs", "--return_worker_outputs"):
+            for value in (False, "false", True):
+                config = {key: value, "model_family": "sdxl"}
+                job = self._create_job(metadata={"config": config})
+                event = await self.worker_manager._submit_event(job)
+                self.assertEqual(event["config"], config if value is True else {"model_family": "sdxl"})
+                self.assertIn(key, job.metadata["config"])
+
     async def test_dispatch_pending_jobs(self) -> None:
         """Test dispatching pending jobs to workers."""
         job = self._create_job(job_id="job-1", status="pending", provider="worker")

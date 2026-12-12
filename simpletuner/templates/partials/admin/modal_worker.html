@@ -184,13 +184,13 @@
                     <template x-if="requiresDeleteText()">
                         <label class="form-label w-100">
                             Type <strong>DELETE</strong> to confirm removal.
-                            <input type="text" name="worker_removal_text" class="form-control form-control-sm"
+                            <input type="text" class="form-control form-control-sm"
                                    x-model="workerRemoval.text" autocomplete="off" spellcheck="false">
                         </label>
                     </template>
                     <template x-if="!requiresDeleteText()">
                         <label class="form-check">
-                            <input type="checkbox" name="worker_removal_acknowledged" class="form-check-input"
+                            <input type="checkbox" class="form-check-input"
                                    x-model="workerRemoval.acknowledged">
                             <span class="form-check-label">I want to remove this worker.</span>
                         </label>
