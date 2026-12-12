@@ -1,0 +1,114 @@
+<link rel="stylesheet" href="/static/css/admin.css" id="css-admin-storage">
+<div class="tab-fragment" id="storage-tab-content" data-tab-name="storage" x-data="storagePage()">
+    <div class="admin-header">
+        <h4><i class="fas fa-hard-drive me-2"></i>Storage</h4>
+        <p class="text-muted mb-0">Choose where your training runs save results. Explicit publishing and return settings in a run take priority.</p>
+    </div>
+    <template x-if="settings">
+        <fieldset :disabled="busy">
+            <div class="card p-3 mb-3">
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <h5>Output defaults</h5>
+                    <button type="button" id="storage-save" class="btn btn-primary" @click="save()">Save storage</button>
+                </div>
+                <p class="small text-muted">A worker inherits its provider’s default unless you override it here. For a group, the first worker determines delivery. Returning a job transfers its completed output directory. Replicate needs a reachable webhook.</p>
+                <template x-for="row in rows" :key="row.key">
+                    <label class="row align-items-center gy-1 mb-2">
+                        <span class="col-md-5 text-break" x-text="row.name"></span>
+                        <span class="col-md-7">
+                            <select class="form-select" :id="'storage-' + row.key" @change="edit(row, $event.target.value)">
+                                <template x-for="option in choices(row)" :key="option.value">
+                                    <option :value="option.value" x-text="option.title"
+                                            :selected="((row.worker ? settings.workers : settings)[row.key] || '') === option.value"></option>
+                                </template>
+                            </select>
+                        </span>
+                    </label>
+                </template>
+            </div>
+            <div class="card p-3 mb-3">
+                <h5>Destinations</h5>
+                <template x-for="d in settings.destinations" :key="d.name">
+                    <div class="d-flex align-items-center flex-wrap mb-2 gap-2">
+                        <strong x-text="d.name"></strong>
+                        <span class="text-muted text-break" x-text="d.kind === 'hub' ? 'Hub · ' + d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
+                        <button type="button" class="btn btn-sm btn-outline-danger ms-auto" :disabled="!!draft"
+                                @click="if (confirm('Remove this destination and save the current defaults? Stored files will stay in place.')) save(d.name)">Remove</button>
+                    </div>
+                </template>
+                <div class="d-flex flex-wrap gap-2" x-show="!draft">
+                    <button type="button" class="btn btn-outline-secondary" @click="start('directory')">+ Directory</button>
+                    <button type="button" class="btn btn-outline-secondary" @click="start('hub')">+ Hugging Face Hub</button>
+                    <button type="button" class="btn btn-outline-secondary" @click="start('s3')">+ S3 or R2</button>
+                </div>
+                <template x-if="draft">
+                    <div class="d-grid gap-2">
+                        <label>Destination name<input class="form-control" id="storage-name" x-model="draft.name"></label>
+                        <template x-if="draft.kind === 'directory'">
+                            <label>Directory on the training machine (one subdirectory per run)
+                                <input class="form-control" id="storage-path" x-model="draft.path">
+                            </label>
+                        </template>
+                        <template x-if="draft.kind === 'hub'">
+                            <div>
+                                <label class="w-100">Repository
+                                    <input class="form-control" placeholder="owner/model" x-model="draft.repo">
+                                </label>
+                                <p class="small text-muted">Runs update this repository using the trainer’s Hub login. Replicate uses the server’s Hub token.</p>
+                                <label><input type="checkbox" x-model="draft.checkpoints"> Publish checkpoints</label>
+                            </div>
+                        </template>
+                        <template x-if="draft.kind === 's3'">
+                            <div class="d-grid gap-2">
+                                <p class="small mb-0">Use keys scoped to the output bucket. The server encrypts them and sends them to the selected training machine for publishing.</p>
+                                <button type="button" class="btn btn-outline-secondary" @click="discover()">List buckets using saved Cloudflare token</button>
+                                <label>Bucket<input class="form-control" list="storage-buckets" x-model="draft.bucket"></label>
+                                <datalist id="storage-buckets">
+                                    <template x-for="name in buckets"><option :value="name"></option></template>
+                                </datalist>
+                                <label>HTTPS endpoint (leave blank for AWS)<input class="form-control" x-model="draft.endpoint"></label>
+                                <label>Region<input class="form-control" x-model="draft.region"></label>
+                                <label>Key prefix<input class="form-control" x-model="draft.path"></label>
+                                <label>Access key ID<input class="form-control" type="password" autocomplete="new-password" x-model="draft.access_key"></label>
+                                <label>Secret access key<input class="form-control" type="password" autocomplete="new-password" x-model="draft.secret_key"></label>
+                                <label><input type="checkbox" x-model="draft.checkpoints"> Publish completed checkpoints during training</label>
+                                <label><input type="checkbox" x-model="draft.validations"> Publish validation samples during training</label>
+                            </div>
+                        </template>
+                        <button type="button" class="btn btn-outline-secondary" @click="draft = null">Cancel</button>
+                    </div>
+                </template>
+            </div>
+            <section class="card p-3" x-show="localCache || cacheWorkers.length">
+                <h5>Hugging Face model cache</h5>
+                <p class="text-muted small">Review a machine’s cached revisions. Removal also affects other users of that cache. Stop jobs that share it before removing a revision.</p>
+                <div class="d-flex gap-2 flex-wrap">
+                    <select class="form-select w-auto" aria-label="Cache location" x-model="cacheWorker" @change="inventory = null">
+                        <template x-if="localCache"><option value="">This server</option></template>
+                        <template x-for="w in cacheWorkers" :key="w.id">
+                            <option :value="w.id" x-text="w.name" :selected="cacheWorker === w.id"></option>
+                        </template>
+                    </select>
+                    <button type="button" class="btn btn-outline-secondary" id="cache-scan" @click="cache()">Scan cache</button>
+                </div>
+                <template x-if="inventory">
+                    <div class="mt-2">
+                        <span x-show="inventory.warnings" class="text-warning">Some cache entries could not be read.</span>
+                        <p x-show="!inventory.revisions.length">No cached model revisions.</p>
+                        <template x-for="row in inventory.revisions" :key="row.model + '/' + row.revision">
+                            <div class="d-flex align-items-center gap-2 flex-wrap py-2 border-bottom">
+                                <span class="text-break" x-text="row.model"></span>
+                                <code :title="row.revision" x-text="row.revision.slice(0, 12)"></code>
+                                <span class="text-muted small" x-text="row.refs.join(', ')"></span>
+                                <span class="ms-auto" x-text="size(row.size)"></span>
+                                <button type="button" class="btn btn-sm btn-outline-danger" @click="cache('preview', row)">Review removal</button>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+            </section>
+        </fieldset>
+    </template>
+    <div class="mt-2 text-success" role="status" x-text="notice"></div>
+    <div class="mt-2 text-danger" role="alert" x-text="error"></div>
+</div>

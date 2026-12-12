@@ -1172,6 +1172,11 @@ def start_training_job(
 
     job_id = str(uuid.uuid4())[:8]
 
+    from .output_storage import apply_output_default, output_credentials
+
+    runtime_config = dict(runtime_config)
+    destination = apply_output_default(runtime_config, user_id, "local", job_id)
+
     # Extract GPU requirements
     num_processes, preferred_gpus = get_gpu_requirements(runtime_config)
 
@@ -1210,6 +1215,7 @@ def start_training_job(
             return _queue_training_job(
                 job_id=job_id,
                 runtime_config=runtime_config,
+                destination=destination,
                 saved_config_revision=saved_config_revision,
                 env_name=env_name,
                 num_processes=num_processes,
@@ -1232,6 +1238,7 @@ def start_training_job(
             saved_config_revision=saved_config_revision,
             job_id=job_id,
             runtime_config=runtime_config,
+            destination=destination,
             env_name=env_name,
             num_processes=num_processes,
             preferred_gpus=preferred_gpus,
@@ -1274,6 +1281,7 @@ def start_training_job(
             now = datetime.now(timezone.utc).isoformat()
             metadata = {
                 "runtime_config": runtime_config,
+                **({"output_destination": destination} if destination else {}),
                 "saved_config_revision": saved_config_revision,
                 "output_directory": output_directory,
                 "env_name": env_name,
@@ -1301,6 +1309,7 @@ def start_training_job(
             from .dataset_credentials import dataset_token_environment
 
             credentials = await dataset_token_environment(runtime_config, user_id)
+            credentials.update(output_credentials(user_id, destination))
             await job_repo.add(job)
             return credentials
 
@@ -1460,6 +1469,7 @@ def _queue_training_job(
     user_id: Optional[int] = None,
     requires_approval: bool = False,
     approval_reason: Optional[str] = None,
+    destination: dict | None = None,
     saved_config_revision: str | None = None,
 ) -> TrainingJobResult:
     """Queue a training job when GPUs are not immediately available.
@@ -1520,6 +1530,7 @@ def _queue_training_job(
                 hardware_type=_detect_local_hardware(),
                 metadata={
                     "runtime_config": runtime_config,
+                    **({"output_destination": destination} if destination else {}),
                     "saved_config_revision": saved_config_revision,
                     "output_directory": output_directory,
                     "env_name": env_name,

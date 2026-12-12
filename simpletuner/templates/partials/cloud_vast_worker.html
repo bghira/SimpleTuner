@@ -12,6 +12,8 @@
             <p x-show="searchFilters?.volume_id" x-text="'Mount volume #' + searchFilters?.volume_id + ' at /workspace'"></p>
             <p class="small text-break">Image <code x-text="settings?.worker_image"></code></p>
             <div x-show="!workerResult">
+                {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
+                {{ worker_storage_picker('vast', 'workerOutput') }}
                 <p class="small">Register for manual setup at no charge, or deploy through Vast.ai.</p>
                 <p class="small text-warning" x-show="!settings?.orchestrator_url">Connect Remote Access for automatic deployment.</p>
                 <p class="small text-warning" x-show="!settings?.server_key && !settings?.saved_key">Set up a Vast.ai API key in Configuration to deploy.</p>

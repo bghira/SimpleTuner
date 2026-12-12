@@ -31,7 +31,6 @@
  *   onboarding.js
  *   utilities.js
  *   job-notifications.js
- *   s3_config.js
  *
  * Main component:
  *   index.js (this file)
@@ -594,7 +593,6 @@ if (!window.cloudDashboardComponent) {
             ...(window.cloudOnboardingMethods || {}),
             ...(window.cloudUtilityMethods || {}),
             ...(window.cloudJobNotificationMethods || {}),
-            ...(window.cloudS3ConfigMethods || {}),
             get selectedProviderTab() {
                 return this.providers.find(provider => provider.id === (this.workerMarketplace || this.activeProvider));
             },

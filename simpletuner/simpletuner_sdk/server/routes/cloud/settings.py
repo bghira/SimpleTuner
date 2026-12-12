@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse, urlunparse
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
+from ...services.cloud.auth import User, get_current_user
 from ._shared import get_job_store, get_local_upload_dir
 
 logger = logging.getLogger(__name__)
@@ -489,49 +490,52 @@ class PublishingStatusResponse(BaseModel):
     s3_configured: bool = False
     s3_bucket: Optional[str] = None
     local_upload_configured: bool = False
+    local_upload_available: bool = False
+    output_destination: str = ""
 
 
 @router.get("/publishing-status", response_model=PublishingStatusResponse)
-async def get_publishing_status_compat() -> PublishingStatusResponse:
+async def get_publishing_status_compat(user: User = Depends(get_current_user)) -> PublishingStatusResponse:
     """Get current publishing/output configuration status."""
     from ._shared import get_active_config
 
     try:
-        config_resp = await get_active_config()
+        from ...services.output_storage import apply_output_default
 
-        push_to_hub = False
-        hub_model_id = None
-        s3_configured = False
-        s3_bucket = None
-
-        if config_resp:
-            push_to_hub = config_resp.get("push_to_hub") or config_resp.get("--push_to_hub", False)
-            hub_model_id = config_resp.get("hub_model_id") or config_resp.get("--hub_model_id")
-            publishing_config = config_resp.get("publishing_config") or config_resp.get("--publishing_config")
-            if publishing_config:
-                try:
-                    if isinstance(publishing_config, str):
-                        configs = json.loads(publishing_config)
-                    else:
-                        configs = publishing_config
-                    if isinstance(configs, list) and len(configs) > 0:
-                        s3_configured = True
-                        s3_bucket = configs[0].get("bucket")
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-        # Check local upload config
-        store = get_job_store()
-        provider_config = await store.get_provider_config(get_default_provider())
-        webhook_url = provider_config.get("webhook_url")
-        local_upload_configured = bool(webhook_url)
+        config_resp = dict(await get_active_config() or {})
+        destination = apply_output_default(config_resp, user.id, "replicate", "preview")
+        options = {key.removeprefix("--"): value for key, value in config_resp.items()}
+        push_to_hub = str(options.get("push_to_hub")).lower() in ("true", "1", "on", "yes")
+        hub_model_id = options.get("hub_model_id") or options.get("tracker_project_name")
+        publishers = options.get("publishing_config")
+        if isinstance(publishers, str):
+            if publishers.lstrip().startswith(("[", "{")):
+                publishers = json.loads(publishers)
+            elif publishers == "None":
+                publishers = None
+        first = publishers[0] if isinstance(publishers, list) and publishers else publishers
+        bucket = first.get("bucket") if isinstance(first, dict) else None
+        provider_config = await get_job_store().get_provider_config("replicate")
+        webhook = bool(provider_config.get("webhook_url"))
+        if push_to_hub:
+            label = f"Hub · {hub_model_id}" if hub_model_id else "Set a Hub repository"
+        elif publishers:
+            label = f"s3://{bucket}" if bucket else "Configured publisher"
+        elif webhook:
+            label = "Return to orchestrator"
+        elif destination:
+            label = "Set a public webhook URL to return results"
+        else:
+            label = "No delivery configured"
 
         return PublishingStatusResponse(
-            push_to_hub=bool(push_to_hub),
+            push_to_hub=push_to_hub,
             hub_model_id=hub_model_id if push_to_hub else None,
-            s3_configured=s3_configured,
-            s3_bucket=s3_bucket,
-            local_upload_configured=local_upload_configured,
+            s3_configured=bool(publishers),
+            s3_bucket=bucket,
+            local_upload_configured=webhook,
+            local_upload_available=webhook and not (push_to_hub or publishers),
+            output_destination=label,
         )
     except Exception as e:
         logger.warning("Failed to get publishing status: %s", e)

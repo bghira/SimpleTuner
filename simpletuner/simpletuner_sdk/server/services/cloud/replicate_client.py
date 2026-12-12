@@ -360,6 +360,7 @@ class ReplicateCogClient(CloudTrainerService):
         lycoris_config: Optional[Dict[str, Any]] = None,
         hardware_profile: Optional[str] = None,
         *,
+        output_credentials: dict | None = None,
         credential: ReplicateCredential | None = None,
     ) -> CloudJobInfo:
         """Submit a new training job to Replicate.
@@ -415,6 +416,9 @@ class ReplicateCogClient(CloudTrainerService):
             # Add HuggingFace Hub params if provided
             if hf_token:
                 prediction_input["hf_token"] = hf_token
+            if output_credentials:
+                prediction_input["s3_access_key"] = output_credentials["SIMPLETUNER_OUTPUT_ACCESS_KEY"]
+                prediction_input["s3_secret_key"] = output_credentials["SIMPLETUNER_OUTPUT_SECRET_KEY"]
             if hub_model_id:
                 prediction_input["hub_model_id"] = hub_model_id
 

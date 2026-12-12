@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -29,6 +30,9 @@ class S3PublishingProvider(PublishingProvider):
             "aws_session_token": config.get("session_token") or config.get("aws_session_token"),
             "region_name": config.get("region") or config.get("region_name"),
         }
+        if config.get("managed_credentials"):
+            session_kwargs["aws_access_key_id"] = os.environ["SIMPLETUNER_OUTPUT_ACCESS_KEY"]
+            session_kwargs["aws_secret_access_key"] = os.environ["SIMPLETUNER_OUTPUT_SECRET_KEY"]
         profile = config.get("profile")
         if profile:
             session_kwargs["profile_name"] = profile
@@ -40,9 +44,15 @@ class S3PublishingProvider(PublishingProvider):
         self.public_base_url = config.get("public_base_url")
         self.use_ssl = bool(config.get("use_ssl", True))
         self._session = boto3.session.Session(**{k: v for k, v in session_kwargs.items() if v is not None})
-        self._client = self._session.client("s3", endpoint_url=self.endpoint_url, use_ssl=self.use_ssl)
         self.request_headers = {str(name): str(value) for name, value in (config.get("request_headers") or {}).items()}
         self.force_single_part = bool(config.get("force_single_part", False))
+        options = {}
+        if self.force_single_part and self.request_headers:
+            from botocore.config import Config
+
+            # The orchestrator accepts raw files and cannot decode AWS chunked trailers.
+            options["config"] = Config(request_checksum_calculation="when_required")
+        self._client = self._session.client("s3", endpoint_url=self.endpoint_url, use_ssl=self.use_ssl, **options)
         if self.request_headers:
             self._client.meta.events.register("before-sign.s3", self._inject_request_headers)
 

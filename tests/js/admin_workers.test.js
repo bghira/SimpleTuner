@@ -882,6 +882,7 @@ describe('adminWorkerMethods', () => {
 
             expect(context.workerFormOpen).toBe(true);
             expect(context.workerForm).toEqual({
+                output: '',
                 name: '',
                 worker_type: 'persistent',
                 labels_str: '',
@@ -898,6 +899,7 @@ describe('adminWorkerMethods', () => {
             context.showAddWorkerModal();
 
             expect(context.workerForm).toEqual({
+                output: '',
                 name: '',
                 worker_type: 'persistent',
                 labels_str: '',
@@ -985,7 +987,7 @@ describe('workersPageComponent', () => {
         const component = window.workersPageComponent();
 
         expect(component.workerFormOpen).toBe(false);
-        expect(component.workerForm).toEqual({ name: '', worker_type: 'persistent', labels_str: '' });
+        expect(component.workerForm).toEqual({ output: '', name: '', worker_type: 'persistent', labels_str: '' });
         expect(component.workerTokenModalOpen).toBe(false);
         expect(component.workerToken).toBe('');
         expect(component.workerConnectionCommand).toBe('');

@@ -10179,11 +10179,14 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-offer button")
             click(".vast-offer-details .btn-primary")
             check_dialog_theme(".vast-worker-dialog")
+            select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".vast-worker-dialog .worker-storage")))
+            Select(select).select_by_value("@return")
             self.assertIsNone(driver.execute_script("return window.vastWorker"))
             click(".vast-worker-dialog input[type=checkbox]")
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
+            self.assertEqual(body["output_destination"], "@return")
             self.assertEqual((body["deployment"], body["pool"], body["host_id"]), ("stopped", "fast", 31))
             self.assertEqual((body["min_download_mbps"], body["min_upload_mbps"]), (1250.5, 600))
             connection = (By.CSS_SELECTOR, ".vast-worker-dialog [role=status]")
@@ -14402,3 +14405,102 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             wait.until(EC.text_to_be_present_in_element(history, "Conversation carried over."))
 
         self.for_each_browser("floating_agent_chat", scenario)
+
+
+class StorageTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_register_with_output_override(self):
+        self.seed_defaults()
+        state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
+        state.raise_for_status()
+        steps = {step["id"]: {"completed_version": step["version"]} for step in state.json()["onboarding"]["steps"]}
+        (self.state_dir / "onboarding.json").write_text(json.dumps({"steps": steps}), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Add Worker']"))).click()
+            select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#workers-tab-content .worker-storage")))
+            Select(select).select_by_value("@return")
+            driver.find_element(By.CSS_SELECTOR, "input[placeholder='e.g., gpu-server-1']").send_keys("Isolated GPU")
+            driver.find_element(By.XPATH, "//button[normalize-space()='Create Worker']").click()
+
+            def saved(_):
+                data = requests.get(f"{self.base_url}/api/storage", timeout=5).json()
+                return any(
+                    w["name"] == "Isolated GPU" and data["settings"]["workers"].get(w["id"]) == "@return"
+                    for w in data["workers"]
+                )
+
+            wait.until(saved)
+
+        self.for_each_browser("storage_registration", scenario)
+
+    def test_storage_directory_default(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#storage")
+            wait = WebDriverWait(driver, 15)
+            button = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='+ Directory']")))
+            self.dismiss_onboarding(driver)
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+            wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".event-dock").size["height"] <= 57)
+            button.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "storage-name"))).send_keys("Mounted")
+            driver.find_element(By.ID, "storage-path").send_keys("outputs")
+            driver.find_element(By.ID, "storage-save").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "storage-name")))
+            Select(driver.find_element(By.ID, "storage-worker")).select_by_visible_text("Mounted")
+            Select(driver.find_element(By.ID, "storage-cloud")).select_by_value("@return")
+            self.assertNotIn("Mounted", driver.find_element(By.ID, "storage-replicate").text)
+            driver.find_element(By.ID, "storage-save").click()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#storage-tab-content [role=status]"), "saved"))
+            driver.refresh()
+            wait.until(EC.element_to_be_clickable((By.ID, "storage-worker")))
+            self.assertEqual(Select(driver.find_element(By.ID, "storage-worker")).first_selected_option.text, "Mounted")
+            self.assertIn(
+                "Return to orchestrator", Select(driver.find_element(By.ID, "storage-vast")).first_selected_option.text
+            )
+
+        self.for_each_browser("storage_directory", scenario)
+
+    def test_review_cache_removal(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#storage")
+            wait = WebDriverWait(driver, 15)
+            scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const original = window.fetch;
+                window.cacheCommands = [];
+                window.fetch = (url, options) => {
+                    if (typeof url !== 'string' || !url.startsWith('/api/storage/model-cache')) return original(url, options);
+                    const data = JSON.parse(options.body);
+                    window.cacheCommands.push(data);
+                    const revisions = window.cacheCommands.some(c => c.action === 'delete') ? [] :
+                        [{model:'team/model',revision:'a'.repeat(40),size:2**30, refs:['main']}];
+                    return Promise.resolve(Response.json({revisions,confirmation:'approved',bytes:2**30}));
+                };
+            """
+            )
+
+            def click(button):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+                button.click()
+
+            click(scan)
+            review = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Review removal']")))
+            click(review)
+            alert = wait.until(EC.alert_is_present())
+            self.assertIn("team/model", alert.text)
+            alert.dismiss()
+            self.assertEqual(driver.execute_script("return window.cacheCommands.map(c=>c.action)"), ["list", "preview"])
+            click(review)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "storage-tab-content"), "No cached model revisions"))
+            self.assertEqual(driver.execute_script("return window.cacheCommands[3].confirmation"), "approved")
+
+        self.for_each_browser("storage_cache_removal", scenario)

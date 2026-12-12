@@ -143,8 +143,16 @@ class JobSubmissionService:
             if not credential:
                 return SubmissionResult(success=False, error="No effective Replicate credential. Check My API Credentials.")
 
+        from ..output_storage import apply_output_default, output_credentials
+
         config = dict(ctx.config)
         try:
+            destination = apply_output_default(config, ctx.user_id, ctx.provider, uuid.uuid4().hex)
+            delivery = output_credentials(ctx.user_id, destination)
+            if destination:
+                if destination["kind"] == "return" and not ctx.webhook_url:
+                    raise ValueError("Returning Replicate outputs requires a public webhook URL.")
+                ctx.tracker_metadata["output_destination"] = destination
             hub_destination, hf_token = await self._prepare_hub_publishing(config)
         except ValueError as exc:
             return SubmissionResult(success=False, error=str(exc))
@@ -186,6 +194,7 @@ class JobSubmissionService:
                 data_archive_url=data_url,
                 webhook_url=ctx.webhook_url,
                 hf_token=hf_token,
+                **({"output_credentials": delivery} if delivery else {}),
                 hub_model_id=hub_destination.repo_id if hub_destination else None,
                 lycoris_config=lycoris_config_data,
                 hardware_profile=ctx.hardware_profile,
@@ -503,48 +512,26 @@ class JobSubmissionService:
         Returns:
             Tuple of (local_output_url, upload_token)
         """
-        from pathlib import Path
+        import secrets
 
-        from ..webui_state import WebUIStateStore
+        from ...routes.cloud.helpers import get_local_upload_dir
+        from .local_delivery import orchestrator_destination
 
-        push_to_hub = config.get("--push_to_hub", False)
-        existing_publishing_config = config.get("publishing_config") or config.get("--publishing_config")
-        has_publishing = push_to_hub or existing_publishing_config
+        if (
+            not webhook_url
+            or config.get("--push_to_hub")
+            or config.get("publishing_config")
+            or config.get("--publishing_config")
+        ):
+            return None, None
 
-        local_output_url = None
-        upload_token = None
-
-        if webhook_url and not has_publishing:
-            import secrets as secrets_mod
-            from urllib.parse import urlparse, urlunparse
-
-            parsed = urlparse(webhook_url)
-            s3_endpoint = urlunparse((parsed.scheme, parsed.netloc, "/api/cloud/storage", "", "", ""))
-            upload_token = secrets_mod.token_urlsafe(32)
-
-            local_publishing_config = [
-                {
-                    "provider": "s3",
-                    "bucket": "outputs",
-                    "endpoint_url": s3_endpoint,
-                    "access_key": "local",
-                    "secret_key": upload_token,
-                    "use_ssl": parsed.scheme == "https",
-                }
-            ]
-
-            config["publishing_config"] = local_publishing_config
-            logger.info("Auto-injected local publishing config with per-job token: %s", s3_endpoint)
-
-            try:
-                defaults = WebUIStateStore().load_defaults()
-                if defaults.cloud_upload_dir:
-                    upload_dir = Path(defaults.cloud_upload_dir).expanduser()
-                    local_output_url = str(upload_dir / "outputs")
-            except Exception:
-                pass
-
-        return local_output_url, upload_token
+        token = secrets.token_urlsafe(32)
+        prefix = uuid.uuid4().hex
+        destination = orchestrator_destination(webhook_url, prefix, token)
+        config["publishing_config"] = [destination]
+        config.pop("output_dir", None)
+        config.pop("--output_dir", None)
+        return str(get_local_upload_dir() / destination["bucket"] / prefix), token
 
     def _get_hf_token(self) -> Optional[str]:
         """Get the token sent to the provider for Hub publishing."""

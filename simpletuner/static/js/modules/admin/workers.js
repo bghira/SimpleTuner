@@ -127,6 +127,7 @@ window.adminWorkerMethods = {
 
     showAddWorkerModal() {
         this.workerForm = {
+            output: '',
             name: '',
             worker_type: 'persistent',
             labels_str: '',
@@ -145,6 +146,7 @@ window.adminWorkerMethods = {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     name: this.workerForm.name,
+                    output_destination: this.workerForm.output || undefined,
                     worker_type: this.workerForm.worker_type,
                     labels: this.parseWorkerLabels(this.workerForm.labels_str),
                 }),
@@ -430,7 +432,7 @@ window.workersPageComponent = function() {
         // Modal state
         workerConfig: null,
         workerFormOpen: false,
-        workerForm: { name: '', worker_type: 'persistent', labels_str: '' },
+        workerForm: { output: '', name: '', worker_type: 'persistent', labels_str: '' },
         workerTokenModalOpen: false,
         workerToken: '',
         workerConnectionCommand: '',

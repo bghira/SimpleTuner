@@ -94,7 +94,14 @@ async def retry_worker_job(
     now = datetime.now(timezone.utc).isoformat()
     metadata = {
         key: original[key]
-        for key in ("config", "target", "dataloader", "allow_mixed_gpu_models", "saved_config_revision")
+        for key in (
+            "config",
+            "output_destination",
+            "target",
+            "dataloader",
+            "allow_mixed_gpu_models",
+            "saved_config_revision",
+        )
         if key in original
     }
     metadata.update(

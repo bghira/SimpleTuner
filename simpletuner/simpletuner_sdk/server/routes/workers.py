@@ -68,6 +68,7 @@ from ..services.worker_dataset_preflight import (
 from ..services.worker_latency import LatencyRequest, LatencyResult, accept_latency_result, measure_worker_latency
 from ..services.worker_run_metrics import WORKER_RUN_METRICS, DatasetRuntimeSample
 from ..services.worker_throughput import ThroughputReply, ThroughputRequest, accept_reply, measure_throughput
+from .output_storage import CacheReply, accept_cache_reply
 
 logger = logging.getLogger(__name__)
 
@@ -84,10 +85,12 @@ class WorkerStream(asyncio.Queue):
         dataset_preflight: bool = False,
         session_id: str | None = None,
         checkpoint_gallery: bool = False,
+        model_cache: bool = False,
     ):
         super().__init__()
         self.session_id = session_id
         self.checkpoint_gallery = checkpoint_gallery
+        self.model_cache = model_cache
         self.update_request_id: str | None = None
         self.throughput_test = throughput_test
         self.dataset_preflight = dataset_preflight
@@ -285,6 +288,7 @@ class CreateWorkerRequest(BaseModel):
     """Create worker request."""
 
     name: str
+    output_destination: str = ""
     worker_type: Literal["persistent", "ephemeral", "peer"] = "persistent"
     job_id: str | None = None
     labels: Dict[str, str] = Field(default_factory=dict)
@@ -683,6 +687,7 @@ async def worker_stream(
     dataset_preflight: bool = False,
     session_id: str | None = None,
     checkpoint_gallery: bool = False,
+    model_cache: bool = False,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -716,6 +721,7 @@ async def worker_stream(
         dataset_preflight and worker.worker_type != WorkerType.PEER,
         session_id,
         checkpoint_gallery=checkpoint_gallery and worker.worker_type != WorkerType.PEER,
+        model_cache=model_cache and worker.worker_type != WorkerType.PEER,
     )
     previous = worker_streams.get(worker_id)
     if previous is not None:
@@ -1538,7 +1544,10 @@ async def create_worker(
         created_at=datetime.now(timezone.utc),
     )
 
+    from .output_storage import set_initial_destination
+
     await worker_repo.create_worker(worker)
+    await set_initial_destination(worker_repo, user.id, worker_id, body.output_destination)
 
     logger.info(
         "Worker %s created by user %s from IP %s",
@@ -1573,6 +1582,13 @@ async def worker_throughput_test(body: ThroughputRequest, user: Optional[User] =
     if not user or not user.has_permission("admin.workers"):
         raise HTTPException(403, "Permission denied: admin.workers")
     return await measure_throughput(body)
+
+
+@router.post("/model-cache-result")
+async def worker_cache_result(body: CacheReply, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    worker = await validate_worker_token(x_worker_token)
+    accept_cache_reply(worker.worker_id, body)
+    return {"success": True}
 
 
 @router.post("/dataset-preflight-result")

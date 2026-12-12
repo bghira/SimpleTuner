@@ -256,13 +256,18 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
             repo.create_worker.assert_not_awaited()
             body["min_upload_mbps"] = 300
+            body["output_destination"] = "@return"
             result = await self.client.post(path, json=body)
             self.assertEqual(result.status_code, 201)
             self.assertEqual(result.json()["instance_id"], 42)
             self.assertNotIn("private", result.text)
             repo.delete_worker.assert_not_awaited()
             self.assertNotIn("token", result.json())
-            self.assertEqual(repo.create_worker.await_args.args[0].provider, "vast")
+            from simpletuner.simpletuner_sdk.server.services.output_storage import OutputStore
+
+            worker = repo.create_worker.await_args.args[0]
+            self.assertEqual(OutputStore().read(worker.user_id).resolve("vast", worker.worker_id), "@return")
+            self.assertEqual(worker.provider, "vast")
             update = repo.update_worker.await_args.args[1]
             self.assertEqual(update["status"], "offline")
             self.assertEqual(update["labels"]["vast_instance"], "42")

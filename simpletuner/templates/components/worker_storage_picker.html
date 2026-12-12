@@ -1,0 +1,12 @@
+{% macro worker_storage_picker(provider, model) %}
+<label class="d-block mb-3 small" x-data="workerStoragePicker('{{ provider }}')">
+    Training outputs
+    <select class="form-select form-select-sm worker-storage" x-model="{{ model }}" :disabled="!choices.length">
+        <template x-for="choice in choices" :key="choice.value">
+            <option :value="choice.value" x-text="choice.title"></option>
+        </template>
+    </select>
+    <span class="text-warning" x-text="message"></span>
+    <span class="text-muted">Manage destinations in Administration → Storage.</span>
+</label>
+{% endmacro %}

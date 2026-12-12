@@ -183,6 +183,7 @@ async def list_vast_offers(
 
 
 class VastWorkerRequest(BaseModel):
+    output_destination: str = ""
     request_id: UUID
     offer_id: PositiveInt
     host_id: PositiveInt
@@ -264,6 +265,9 @@ async def register_vast_worker(
             )
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "This registration already exists. Check GPU Workers and Vast instances.") from exc
+        from ..output_storage import set_initial_destination
+
+        await set_initial_destination(repo, user.id, worker_id, body.output_destination)
         if not client:
             return {"worker_id": worker_id, "token": credentials.token}
         try:

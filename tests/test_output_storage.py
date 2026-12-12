@@ -1,0 +1,146 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from cryptography.fernet import Fernet
+
+from simpletuner.simpletuner_sdk.server.services.output_storage import (
+    Destination,
+    OutputStore,
+    StorageConflict,
+    StorageSettings,
+    apply_output_default,
+)
+
+
+class StorageTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.auth.credential_encryption._get_fernet",
+                return_value=Fernet(Fernet.generate_key()),
+            )
+        )
+        OutputStore.reset_instance()
+        self.store = OutputStore(Path(directory) / "settings.db")
+        self.addCleanup(OutputStore.reset_instance)
+        self.s3 = Destination(
+            name="R2", kind="s3", bucket="weights", access_key="access-example", secret_key="secret-example"
+        )
+        self.policy = StorageSettings(destinations=[self.s3], cloud="@return", vast="R2", workers={"shared": "@environment"})
+
+    def test_inheritance(self):
+        self.assertEqual(self.policy.resolve("local"), "")
+        self.assertEqual(self.policy.resolve("worker", "self-managed"), "")
+        self.assertEqual(self.policy.resolve("replicate"), "@return")
+        self.assertEqual(self.policy.resolve("other"), "@return")
+        self.assertEqual(self.policy.resolve("vast", "new"), "R2")
+        self.assertEqual(self.policy.resolve("vast", "shared"), "@environment")
+
+    def test_encrypted_write_only_keys(self):
+        saved = self.store.save(1, self.policy)
+        self.assertNotIn("secret-example", saved.model_dump_json())
+        with self.store.transaction() as conn:
+            row = conn.execute("select settings, credentials from output_settings").fetchone()
+            for column in row:
+                self.assertNotIn("access-example", column)
+                self.assertNotIn("secret-example", column)
+        settings = self.store.read(1)
+        self.store.save(1, settings)
+        self.assertEqual(self.store.keys(1, settings.destinations[0]), ["access-example", "secret-example"])
+        self.assertEqual(self.store.read(2), StorageSettings())
+        with self.assertRaises(ValueError):
+            self.store.keys(2, settings.destinations[0])
+        with self.assertRaises(StorageConflict):
+            self.store.save(1, settings)
+        changed = self.store.read(1)
+        changed.destinations[0].endpoint = "https://other.example"
+        with self.assertRaises(ValueError):
+            self.store.save(1, changed)
+
+    def test_invalid_choices(self):
+        directory = Destination(name="Disk", kind="directory", path="outputs")
+        for values in (
+            {"cloud": "Disk"},
+            {"replicate": "Disk"},
+            {"local": "@return"},
+            {"worker": "removed"},
+            {"workers": {"gpu": "removed"}},
+        ):
+            with self.assertRaises(ValueError):
+                StorageSettings(destinations=[directory], **values)
+
+    def test_local_hub_and_explicit_publishing(self):
+        hub = Destination(name="Hub", kind="hub", repo="team/model", checkpoints=True)
+        disk = Destination(name="Disk", kind="directory", path="outputs")
+        self.store.save(1, StorageSettings(destinations=[hub, disk], local="Disk", cloud="Hub"))
+        config = {"output_dir": "old"}
+        apply_output_default(config, 1, "local", "run")
+        self.assertEqual(config, {"--output_dir": "outputs/run"})
+        apply_output_default(config, 1, "replicate", "run")
+        self.assertEqual(config, {"--hub_model_id": "team/model", "--push_to_hub": True, "--push_checkpoints_to_hub": True})
+        for explicit in ({"--return_worker_outputs": True}, {"publishing_config": "other.json"}, {"push_to_hub": "true"}):
+            self.assertIsNone(apply_output_default(explicit, 1, "local", "run"))
+            self.assertNotIn("--output_dir", explicit)
+
+    def test_worker_credentials_are_separate_and_owner_scoped(self):
+        from simpletuner.simpletuner_sdk.server.services.worker_manager import WorkerManager
+
+        self.store.save(1, self.policy)
+        worker = SimpleNamespace(worker_id="new", provider="vast", user_id=1)
+        job = SimpleNamespace(
+            job_id="run", provider="worker", metadata={"config": {"output_dir": "old"}}, user_id=1, upload_token=None
+        )
+        event = asyncio.run(WorkerManager._submit_event(job, [worker]))
+        self.assertEqual(event["output_credentials"]["SIMPLETUNER_OUTPUT_ACCESS_KEY"], "access-example")
+        self.assertNotIn("secret-example", str(job.metadata))
+        self.assertEqual(event["config"]["--publishing_config"][0]["bucket"], "weights")
+        self.assertEqual(event["config"]["--output_dir"], "output/run")
+        worker.user_id = 2
+        with self.assertRaises(StorageConflict):
+            asyncio.run(WorkerManager._submit_event(job, [worker]))
+        worker.provider = "other"
+        job.metadata = {"config": {}}
+        event = asyncio.run(WorkerManager._submit_event(job, [worker]))
+        self.assertTrue(job.metadata["config"]["--return_worker_outputs"])
+        self.assertNotIn("output_credentials", event)
+
+    def test_replicate_preview(self):
+        from unittest.mock import AsyncMock
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud import settings
+
+        self.policy.replicate = "R2"
+        self.store.save(1, self.policy)
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.cloud._shared.get_active_config", AsyncMock(return_value={})),
+            patch.object(settings, "get_job_store") as store,
+        ):
+            store.return_value.get_provider_config = AsyncMock(return_value={"webhook_url": "https://example.test"})
+            status = asyncio.run(settings.get_publishing_status_compat(SimpleNamespace(id=1)))
+            self.assertEqual(status.output_destination, "s3://weights")
+            self.assertFalse(status.local_upload_available)
+            self.assertNotIn("secret-example", status.model_dump_json())
+
+    def test_artifact_stages(self):
+        from simpletuner.helpers.publishing.manager import PublishingManager
+
+        provider = Mock(config={"managed_credentials": True, "required": True})
+        manager = PublishingManager(None)
+        manager.providers = [provider]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "validation_images").mkdir()
+            for stage in ("checkpoint", "validation"):
+                manager.publish(root, metadata={"artifact_stage": stage})
+            provider.publish.assert_not_called()
+            provider.config.update(checkpoints=True, validations=True)
+            manager.publish(root, metadata={"artifact_stage": "validation"})
+            self.assertEqual(provider.publish.call_args.args[0], root / "validation_images")
+            provider.publish.side_effect = OSError
+            with self.assertRaisesRegex(RuntimeError, "Required checkpoint"):
+                manager.publish(root, metadata={"artifact_stage": "checkpoint"})
