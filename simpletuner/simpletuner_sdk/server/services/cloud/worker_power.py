@@ -12,6 +12,7 @@ from .storage.worker_pools import WorkerPoolStore
 from .vast_client import (
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
+    VastInstance,
     VastInstanceMissing,
     VastOfferConflict,
     search_vast_offers,
@@ -23,6 +24,33 @@ logger = logging.getLogger(__name__)
 
 
 STOPPED_RETENTION_SECONDS = 15 * 60
+
+
+async def rental_cleanup_changes(worker, enabled: bool) -> dict:
+    """Start the grace period now only for a confirmed, already stopped rental."""
+    rental = {**(worker.vast_rental or {}), "delete_stopped": enabled}
+    changes = {"vast_rental": rental}
+    if not enabled:
+        rental.pop("delete_at", None)
+    elif not worker.power_session and worker.current_job_id:
+        from ..worker_manager import get_worker_manager
+
+        manager = get_worker_manager()
+        if not manager:
+            raise RentalConflict("Worker scheduler unavailable.")
+        changes["power_session"] = manager.new_power_session(worker.labels["vast_instance"])
+    elif not worker.power_session and worker.status.value == "offline" and not rental.get("delete_at"):
+        try:
+            client = await VastPoolProvider(worker.user_id).client()
+            instance = await client.worker_instance(int(worker.labels["vast_instance"]), worker.worker_id)
+            if VastInstance.model_validate(instance).stopped:
+                rental["delete_at"] = time.time() + STOPPED_RETENTION_SECONDS
+        except VastInstanceMissing:
+            # The setting still applies to the next rental for this worker.
+            return changes
+        except (httpx.HTTPError, ValueError) as exc:
+            raise RentalConflict("Could not verify the Vast.ai rental. Check the instance and API key.") from exc
+    return changes
 
 
 async def expire_stopped_rental(manager, worker):
@@ -153,7 +181,7 @@ async def _replacement_terms(client, worker, job):
         and offer.storage_usd_per_gb_month <= terms["storage"]
         and terms["image"] == image
     ):
-        return offer, terms, None
+        return offer, {**terms, "delete_stopped": saved.get("delete_stopped", False)}, None
     quote = {
         "account": account,
         "image": image,
@@ -186,13 +214,14 @@ async def _bind_replacement(manager, worker, instance_id):
 
 async def _release_session(manager, worker, *, stopped=False):
     changes = {"power_session": None, "status": "offline"}
-    if stopped and "delete_at" in worker.power_session:
-        changes["vast_rental"] = {**worker.vast_rental, "delete_at": worker.power_session["delete_at"]}
+    if stopped and (worker.vast_rental or {}).get("delete_stopped"):
+        changes["vast_rental"] = {**worker.vast_rental, "delete_at": time.time() + STOPPED_RETENTION_SECONDS}
     await manager.worker_repository.update_worker(
         worker.worker_id,
         changes,
         expected_job_id=None,
         expected_power_session=worker.power_session,
+        expected_vast_rental=worker.vast_rental,
     )
 
 
@@ -242,12 +271,9 @@ async def start_for_job(manager, worker, job, instance_id):
             rental = dict(changes.get("vast_rental", worker.vast_rental))
             rental.pop("delete_at", None)
             changes["vast_rental"] = rental
-        changes["power_session"] = {
-            "instance": instance_id,
-            "deadline": time.time() + manager.connecting_timeout.total_seconds(),
-            "stopping": False,
-            **({"creating": offer.id} if offer else {}),
-        }
+        changes["power_session"] = manager.new_power_session(instance_id)
+        if offer:
+            changes["power_session"]["creating"] = offer.id
         claimed = await manager.worker_repository.update_worker(
             worker.worker_id,
             changes,
@@ -255,6 +281,7 @@ async def start_for_job(manager, worker, job, instance_id):
             expected_power_session=None,
             expected_drain_requested=False,
             expected_token_hash=worker.token_hash,
+            expected_vast_rental=worker.vast_rental,
         )
         if not claimed:
             return
@@ -320,8 +347,6 @@ async def reconcile_power(manager, worker, pending):
                     expected_status="pending",
                 )
         stopping = {**session, "stopping": True}
-        if (worker.vast_rental or {}).get("delete_stopped"):
-            stopping["delete_at"] = time.time() + STOPPED_RETENTION_SECONDS
         worker = await manager.worker_repository.update_worker(
             worker.worker_id, {"power_session": stopping}, expected_job_id=None, expected_power_session=session
         )

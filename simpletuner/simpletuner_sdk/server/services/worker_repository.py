@@ -398,6 +398,7 @@ class WorkerRepository(BaseSQLiteStore):
         expected_idle_session: str | None = None,
         expected_source_update: dict | None | EllipsisType = ...,
         expected_power_session: dict | None | EllipsisType = ...,
+        expected_vast_rental: dict | None | EllipsisType = ...,
         expected_drain_requested: bool | None = None,
         expected_token_hash: str | None = None,
     ) -> Optional[Worker]:
@@ -470,6 +471,9 @@ class WorkerRepository(BaseSQLiteStore):
                 if expected_power_session is not ...:
                     query += " AND power_session IS ?"
                     values.append(json.dumps(expected_power_session) if expected_power_session is not None else None)
+                if expected_vast_rental is not ...:
+                    query += " AND vast_rental IS ?"
+                    values.append(json.dumps(expected_vast_rental) if expected_vast_rental is not None else None)
                 if expected_token_hash is not None:
                     query += " AND token_hash = ?"
                     values.append(expected_token_hash)

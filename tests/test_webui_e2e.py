@@ -499,6 +499,69 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_drain_resume", scenario)
 
+    def test_configure_vast_cleanup_and_delete_stopped_instance(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                const worker = {worker_id:'rental', name:'Cleanup GPU', worker_type:'persistent', status:'draining',
+                    provider:'vast', labels:{vast_instance:'42'}, delete_stopped:false, can_manage_vast_image:true};
+                window.cleanupRequests = [];
+                window.fetch = async (url, opts = {}) => {
+                    if (url === '/api/admin/workers') return Response.json({workers:[worker]});
+                    if (url === '/api/admin/workers/costs') return Response.json({
+                        rental:{resource_id:'42', state:'stopped', can_delete:true, delete_at:worker.delete_stopped ? 2000000000 : null}
+                    });
+                    if (url === '/api/cloud/providers/vast/workers/rental/image') return Response.json({}, {status:502});
+                    if (url === '/api/admin/workers/rental' && opts.method === 'PATCH') {
+                        const changes = JSON.parse(opts.body);
+                        window.cleanupRequests.push(changes);
+                        Object.assign(worker, changes);
+                        return Response.json(changes);
+                    }
+                    if (url === '/api/admin/workers/rental/instances/42') {
+                        window.cleanupRequests.push(opts.method);
+                        return Response.json({success:true});
+                    }
+                    return fetch(url, opts);
+                };
+                """
+            )
+            driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]').click()
+            configure = (By.CSS_SELECTOR, 'button[aria-label="Configure Cleanup GPU"]')
+            dialog = (By.CSS_SELECTOR, 'dialog[open][aria-label="Configure Worker"]')
+            toggle = (By.CSS_SELECTOR, 'dialog[open] input[name="delete_stopped"]')
+            save = (By.CSS_SELECTOR, 'dialog[open] button[type="submit"]')
+            wait.until(EC.element_to_be_clickable(configure)).click()
+            switch = wait.until(EC.element_to_be_clickable(toggle))
+            self.assertFalse(switch.is_selected())
+            self.assertFalse(driver.find_element(*save).is_enabled())
+            switch.click()
+            wait.until(EC.text_to_be_present_in_element(dialog, "Saving starts the timer"))
+            wait.until(EC.element_to_be_clickable(save)).click()
+            wait.until(EC.invisibility_of_element_located(dialog))
+            self.assertEqual(driver.execute_script("return window.cleanupRequests"), [{"delete_stopped": True}])
+            wait.until(EC.element_to_be_clickable(configure)).click()
+            wait.until(EC.text_to_be_present_in_element(dialog, "Scheduled deletion"))
+            self.assertTrue(driver.find_element(*toggle).is_selected())
+            remove = wait.until(EC.element_to_be_clickable((By.XPATH, "//dialog//button[.='Delete stopped instance']")))
+            remove.click()
+            confirmation = wait.until(EC.alert_is_present())
+            self.assertIn("Delete instance #42", confirmation.text)
+            confirmation.dismiss()
+            self.assertEqual(driver.execute_script("return window.cleanupRequests.length"), 1)
+            remove.click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element(dialog, "still registered"))
+            self.assertEqual(driver.execute_script("return window.cleanupRequests[1]"), "DELETE")
+            self.assertFalse(remove.is_displayed())
+
+        self.for_each_browser("configure_vast_cleanup", scenario)
+
     def test_change_vast_worker_image(self):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")

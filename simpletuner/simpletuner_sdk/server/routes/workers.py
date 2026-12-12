@@ -310,6 +310,7 @@ class ConfigureWorkerRequest(BaseModel):
     gpu_ids: Annotated[list[Annotated[int, Field(strict=True, ge=0)]], Field(min_length=1)] | None = None
     gpu_circuit_breaker_enabled: Annotated[bool, Field(strict=True)] = True
     gpu_slowdown_polls: Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)] = 1
+    delete_stopped: Annotated[bool, Field(strict=True)] = False
 
     @field_validator("gpu_ids")
     @classmethod
@@ -347,6 +348,7 @@ class WorkerListItem(BaseModel):
     gpu_circuit_breaker_enabled: bool = True
     gpu_slowdown_polls: int = 1
     can_manage_vast_image: bool = False
+    delete_stopped: bool | None = None
     code_status: CodeStatus = "unknown"
     worker_code: str | None = None
     orchestrator_code: str | None = None
@@ -1487,6 +1489,11 @@ async def list_workers(
                 ),
                 distributed_address_override=worker.distributed_address_override,
                 can_manage_vast_image=bool(worker.managed_vast_instance(user)),
+                delete_stopped=(
+                    bool((worker.vast_rental or {}).get("delete_stopped"))
+                    if worker.managed_vast_instance(user) and user.has_permission("api.access")
+                    else None
+                ),
                 **asdict(code),
                 **worker.gpu_breaker_options(),
             )
@@ -1643,29 +1650,44 @@ async def configure_worker(
     http_request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Configure the GPUs and rendezvous host for future worker launches."""
+    """Configure launch settings and the cleanup policy for a standalone Vast rental."""
     from ..services.cloud.audit import AuditEventType, audit_log
-    from ..services.worker_repository import get_worker_repository
+    from ..services.cloud.worker_costs import RentalConflict
+    from ..services.cloud.worker_power import rental_cleanup_changes
 
-    if not user or not user.has_permission("admin.workers"):
-        raise HTTPException(403, "Permission denied: admin.workers")
-    repo = get_worker_repository()
-    worker = await repo.get_worker(worker_id)
-    if worker is None:
-        raise HTTPException(404, "Worker not found")
-    if worker.worker_type == WorkerType.PEER or worker.is_job_bound:
-        raise HTTPException(409, "This worker cannot be selected for multi-node launches.")
-    changes = body.model_dump(exclude_unset=True)
-    if not changes:
-        raise HTTPException(422, "Provide a worker setting to update.")
-    if body.gpu_ids:
-        try:
-            worker.validate_gpu_ids(body.gpu_ids)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-    updated = await repo.update_worker(worker_id, changes)
-    if updated is None:
-        raise HTTPException(404, "Worker not found")
+    async with worker_scheduling_lock(worker_id):
+        repo, worker = await _get_admin_worker(worker_id, user)
+        if worker.worker_type == WorkerType.PEER or worker.is_job_bound:
+            raise HTTPException(409, "This worker cannot be selected for multi-node launches.")
+        changes = body.model_dump(exclude_unset=True)
+        if not changes:
+            raise HTTPException(422, "Provide a worker setting to update.")
+        if body.gpu_ids:
+            try:
+                worker.validate_gpu_ids(body.gpu_ids)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+        if "delete_stopped" in changes:
+            if not worker.managed_vast_instance(user) or not user.has_permission("api.access"):
+                raise HTTPException(403, "Only the owner of a standalone Vast.ai worker can configure instance deletion.")
+            try:
+                changes.update(await rental_cleanup_changes(worker, changes.pop("delete_stopped")))
+            except RentalConflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+            updated = await repo.update_worker(
+                worker_id,
+                changes,
+                expected_job_id=worker.current_job_id,
+                expected_power_session=worker.power_session,
+                expected_vast_rental=worker.vast_rental,
+            )
+            if updated is None:
+                raise HTTPException(409, "The rental changed. Reopen Configure Worker and try again.")
+        else:
+            updated = await repo.update_worker(worker_id, changes)
+            if updated is None:
+                raise HTTPException(404, "Worker not found")
     await audit_log(
         AuditEventType.CONFIG_CHANGED,
         f"Worker '{worker_id}' launch settings updated",
@@ -1674,9 +1696,10 @@ async def configure_worker(
         actor_ip=get_client_ip(http_request),
         target_type="worker",
         target_id=worker_id,
-        details=changes,
+        details=body.model_dump(exclude_unset=True),
     )
     return ConfigureWorkerRequest(
+        delete_stopped=bool((updated.vast_rental or {}).get("delete_stopped")),
         distributed_address_override=updated.distributed_address_override,
         gpu_ids=updated.gpu_ids,
         **updated.gpu_breaker_options(),
