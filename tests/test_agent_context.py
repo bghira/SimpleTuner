@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -143,6 +144,38 @@ class TestAgentContext(unittest.TestCase):
             self.assertEqual(provider_environment("opencode")["OPENCODE_DB"], ":memory:")
             self.assertEqual(provider_environment("opencode", repair=True)["OPENCODE_DB"], ":memory:")
             self.assertNotIn("OPENCODE_DB", provider_environment("codex"))
+
+    def test_unattended_job_permissions(self):
+        for backend in ("codex", "ollama", "claude", "gemini", "opencode", "custom"):
+            with self.subTest(backend=backend):
+                cfg = AgentConfig(backend=backend, binary="custom-agent", arguments="--prompt {template}")
+                argv, _ = build_invocation(cfg, "job", ".", outcomes=True, unattended=True)
+                chat, _ = build_invocation(cfg, "chat", ".", chat_reply=Path("reply"))
+                if backend == "codex":
+                    self.assertIn("--approve-for-me", argv)
+                    self.assertNotIn("--sandbox", argv)
+                    self.assertNotIn("--approve-for-me", chat)
+                elif backend == "ollama":
+                    self.assertEqual(argv[:4], ["codex", "--ask-for-approval", "never", "exec"])
+                    self.assertEqual(argv[argv.index("--sandbox") + 1], "workspace-write")
+                    self.assertNotIn("--ask-for-approval", chat)
+                elif backend == "claude":
+                    self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
+                    self.assertEqual(chat[chat.index("--permission-mode") + 1], "acceptEdits")
+                elif backend == "gemini":
+                    policy = Path(argv[argv.index("--policy") + 1])
+                    (rule,) = tomllib.loads(policy.read_text())["rule"]
+                    self.assertFalse(rule["interactive"])
+                    self.assertEqual(rule["decision"], "allow")
+                    self.assertEqual(
+                        rule["commandPrefix"], ["simpletuner jobs get", "simpletuner jobs logs", "simpletuner jobs retry"]
+                    )
+                    self.assertNotIn("--policy", chat)
+                elif backend == "opencode":
+                    self.assertIn("--auto", argv)
+                    self.assertNotIn("--auto", chat)
+                else:
+                    self.assertEqual(argv, ["custom-agent", "--prompt", "job"])
 
     def test_native_no_persistence_applies_to_repair_and_interact(self):
         for backend, flag in (("codex", "--ephemeral"), ("ollama", "--ephemeral"), ("claude", "--no-session-persistence")):

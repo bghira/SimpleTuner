@@ -1,0 +1,6 @@
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["simpletuner jobs get", "simpletuner jobs logs", "simpletuner jobs retry"]
+decision = "allow"
+priority = 1
+interactive = false
