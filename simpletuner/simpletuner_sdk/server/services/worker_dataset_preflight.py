@@ -12,8 +12,8 @@ from simpletuner.worker_dataset_preflight import PREFLIGHT_WORKER_TIMEOUT, Datas
 from simpletuner.worker_latency import MAX_WORKERS
 from simpletuner.worker_protocol import bundled_dataloader
 
-from .dataset_connection_service import resolve_worker_dataset_snapshot
 from .dataset_credentials import DatasetCredentialError, dataset_token_environment
+from .worker_config import resolve_worker_dataset_snapshot
 from .worker_groups import launch_inventory, worker_processes_per_node
 
 

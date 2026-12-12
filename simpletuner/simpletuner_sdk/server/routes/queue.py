@@ -633,9 +633,9 @@ async def submit_selected_worker_job(
     name, config, store, user, ids, *, allow_mixed_gpu_models=False, saved_config_revision=None, on_demand_instance=None
 ):
     """Send the same environment and managed dataset snapshot through either submission API."""
-    from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
+    from ..services.worker_config import resolve_worker_config_snapshot
 
-    config, dataloader = resolve_worker_dataset_snapshot(config, store.config_dir)
+    config, dataloader = resolve_worker_config_snapshot(config, store.config_dir)
     return await submit_worker_job(
         name,
         config,
@@ -777,6 +777,7 @@ async def submit_local_job(
                 job = await service.submit(
                     config_name=request.config_name,
                     config=config,
+                    config_dir=config_store.config_dir,
                     user_id=user.id if user else None,
                 )
             except Exception as exc:
@@ -873,9 +874,9 @@ async def submit_local_job(
 
         # Dispatch to worker if requested/available
         if use_worker:
-            from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
+            from ..services.worker_config import resolve_worker_config_snapshot
 
-            config, dataloader = resolve_worker_dataset_snapshot(config, config_store.config_dir)
+            config, dataloader = resolve_worker_config_snapshot(config, config_store.config_dir)
             return await submit_worker_job(
                 request.config_name, config, user, dataloader=dataloader, saved_config_revision=saved_revision
             )
