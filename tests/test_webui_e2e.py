@@ -262,6 +262,47 @@ class ApiKeysModalTestCase(WebUITestCase):
 class ConfigureWorkerTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 
+    def test_worker_costs_appear_only_for_managed_hosts(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                window.workerRows = [{worker_id:'manual',name:'Manual GPU',status:'idle'}];
+                window.fetch = (...args) => {
+                    if (args[0] === '/api/admin/workers') return Promise.resolve(Response.json({workers:window.workerRows}));
+                    if (args[0] === '/api/admin/workers/costs') return Promise.resolve(Response.json({
+                        rental:{resource_id:'42',state:'stopped',current:0.0111,running:0.2778,storage:0.0111,disk_gb:60},
+                        cog:{resource_id:'prediction',state:'processing',estimated:true,current:14.4}
+                    }));
+                    return fetch(...args);
+                };
+                """
+            )
+            refresh = driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]')
+            refresh.click()
+            wait.until(lambda _: "Manual GPU" in table.text)
+            self.assertNotIn("COST/HR", table.text)
+            driver.execute_script(
+                """
+                window.workerRows.push({worker_id:'rental',name:'Vast GPU',status:'offline',provider:'vast'},
+                                     {worker_id:'cog',name:'Cog GPU',status:'busy',provider:'replicate'});
+            """
+            )
+            refresh.click()
+            wait.until(lambda _: "$0.0111" in table.text)
+            self.assertIn("COST/HR", table.text)
+            self.assertIn("≈ $14.4000", table.text)
+            self.assertIn("—", table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Manual GPU']]").text)
+            driver.execute_script("window.workerRows.length=1")
+            refresh.click()
+            wait.until(lambda _: "COST/HR" not in table.text)
+
+        self.for_each_browser("worker_costs", scenario)
+
     def test_worker_table_stays_visible_during_refresh(self):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")
@@ -10374,7 +10415,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     if (url !== '/api/cloud/providers/vast/instances') return original(url, options);
                     return Response.json(++calls > 1 ? [] : [
                         {id:99,host_id:52,gpu_name:'H100',num_gpus:2,actual_status:'running'},
-                        {id:101,host_id:55,gpu_name:'L40S',num_gpus:1,cur_state:'stopped'}]);
+                        {id:101,host_id:55,gpu_name:'L40S',num_gpus:1,cur_state:'stopped',cost:{current:0.0111,running:0.2778,storage:0.0111,state:'stopped'}}]);
                 };
                 """
             )
@@ -10384,6 +10425,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             rows = (By.CSS_SELECTOR, "#cloud-vast-instances tbody")
             wait.until(EC.text_to_be_present_in_element(rows, "stopped"))
             self.assertIn("running", driver.find_element(*rows).text)
+            self.assertIn("0.0111", driver.find_element(*rows).text)
+            self.assertIn("0.2778", driver.find_element(*rows).text)
             click("#cloud-vast-instances tbody .btn-outline-secondary")
             host = wait.until(EC.visibility_of_element_located((By.ID, "pool-host")))
             self.assertEqual(host.get_property("value"), "52")

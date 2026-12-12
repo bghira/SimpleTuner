@@ -109,6 +109,7 @@ window.adminWorkerMethods = {
                 this.workerUptimeLoadedAt = now;
                 this.workerUptimeTick = now;
                 this.updateWorkerStats();
+                if (this.loadWorkerCosts) await this.loadWorkerCosts();
             } else {
                 console.error('Failed to load workers:', response.statusText);
                 if (window.showToast) window.showToast('Failed to load workers', 'error');
@@ -523,7 +524,7 @@ window.adminWorkerMethods = {
             clearInterval(this.workerRefreshInterval);
         }
         this.workerRefreshInterval = setInterval(() => {
-            if (this.activeTab === 'workers') {
+            if (this.activeTab === 'workers' || this.$root?.id === 'workers-tab-content') {
                 this.loadWorkers();
             }
         }, 30000);
@@ -549,6 +550,30 @@ window.workersPageComponent = function() {
         workerStats: { total: 0, idle: 0, busy: 0, offline: 0 },
         saving: false,
         error: null,
+
+        costs: {},
+        get showWorkerCosts() {
+            return this.workers.some(worker => this.costs[worker.worker_id]);
+        },
+        async loadWorkerCosts() {
+            const workers = this.workers;
+            if (!workers.some(worker => worker.provider)) {
+                this.costs = {};
+                return;
+            }
+            let costs = {};
+            try {
+                const response = await fetch('/api/admin/workers/costs', {cache: 'no-store'});
+                if (response.ok) costs = await response.json();
+            } catch {
+                // Rates refresh independently of worker health.
+            }
+            if (this.workers === workers) this.costs = costs;
+        },
+        workerRate(cost) {
+            if (cost?.current == null) return '—';
+            return (cost.estimated ? '≈ ' : '') + '$' + cost.current.toFixed(4);
+        },
 
         // Modal state
         workerConfig: null,

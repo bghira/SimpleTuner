@@ -1,5 +1,6 @@
 """Translate provider inventory and allocation handles into worker pool offers."""
 
+import asyncio
 import json
 from decimal import Decimal
 
@@ -10,7 +11,9 @@ from .container import get_job_store
 from .credential_resolver import get_credential_resolver
 from .replicate_client import REPLICATE_API_BASE, ReplicateCogClient, get_hardware_info_async
 from .replicate_profiles import REPLICATE_HARDWARE_PROFILES
+from .storage.worker_pools import WorkerPoolStore
 from .vast_client import VastClient, VastOfferConflict, search_vast_offers, vast_api_token
+from .worker_costs import WorkerCost
 from .worker_pools import Member, Offer, Rejected, Rental, Requirements
 
 
@@ -25,6 +28,25 @@ class VastPoolProvider:
         if not token:
             raise ValueError("Missing Vast credential")
         return VastClient(token)
+
+    async def worker_costs(self, workers):
+        rentals = {
+            w.worker_id: w.labels.get("pool_resource" if "worker_pool" in w.labels else "vast_instance") for w in workers
+        }
+        if not any(rentals.values()):
+            return {}
+        client = await self.client()
+        inventory = {str(i.id): i for i in await client.list_instances()}
+        costs = {}
+        for key, rental in rentals.items():
+            if not rental:
+                continue
+            instance = inventory.get(rental)
+            if not instance:
+                costs[key] = WorkerCost(resource_id=rental, state="not found")
+            elif instance.label == key:
+                costs[key] = instance.cost
+        return costs
 
     async def quotes(self, targets: list[str], requirements: Requirements):
         await self.client()
@@ -139,7 +161,7 @@ class ReplicatePoolProvider:
                     member=Member(provider="replicate", target=target),
                     offer_id=version,
                     hardware=hardware.label,
-                    usd_per_hour=rates[f"gpu-{gpu}"]["cost_per_second"] * count * 3600,
+                    usd_per_hour=self.hourly_rate(profile, rates),
                     labels={"replicate_profile": profile, "replicate_version": version},
                 )
             )
@@ -169,6 +191,43 @@ class ReplicatePoolProvider:
         if prediction["id"] != resource.id:
             raise ValueError("Prediction mismatch")
         return prediction
+
+    @staticmethod
+    def hourly_rate(profile, rates):
+        gpu = profile.partition("-x")[0]
+        return rates[f"gpu-{gpu}"]["cost_per_second"] * REPLICATE_HARDWARE_PROFILES[profile].num_gpus * 3600
+
+    async def worker_costs(self, workers):
+        store = await WorkerPoolStore.get_instance()
+        rates = await get_hardware_info_async(get_job_store())
+        costs = {}
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {await self.token()}"}, timeout=8) as client:
+
+            async def read(worker):
+                profile = worker.labels.get("replicate_profile")
+                if profile not in REPLICATE_HARDWARE_PROFILES:
+                    return
+                rental = await store.worker_rental(worker)
+                if not rental:
+                    return
+                try:
+                    prediction = await self._prediction(client, f"{REPLICATE_API_BASE}/predictions/{rental.id}", rental)
+                    state = prediction["status"]
+                    rate = self.hourly_rate(profile, rates)
+                    ended = state in ("succeeded", "failed", "canceled")
+                    costs[worker.worker_id] = WorkerCost(
+                        resource_id=rental.id,
+                        state=state,
+                        current=0 if ended else rate if state == "processing" else None,
+                        running=rate,
+                        estimated=True,
+                        hardware=REPLICATE_HARDWARE_PROFILES[profile].label,
+                    )
+                except (httpx.HTTPError, ValueError, KeyError):
+                    return
+
+            await asyncio.gather(*(read(worker) for worker in workers))
+        return costs
 
     async def worker_logs(self, resource):
         async with httpx.AsyncClient(headers={"Authorization": f"Bearer {await self.token()}"}) as client:

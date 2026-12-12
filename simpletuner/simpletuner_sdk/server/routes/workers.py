@@ -1390,6 +1390,18 @@ async def update_job_status(
 # Admin-facing endpoints
 
 
+@admin_router.get("/costs")
+async def current_worker_costs(user: Optional[User] = Depends(get_optional_user)):
+    """Read only this admin's provider allocations, separately from the connection inventory."""
+    from ..services.cloud.worker_costs import worker_costs
+    from ..services.worker_repository import get_worker_repository
+
+    if not user or not user.has_permission("admin.workers"):
+        raise HTTPException(403, "Permission denied: admin.workers")
+    workers = await get_worker_repository().list_workers(user_id=user.id)
+    return await worker_costs(workers, user.id)
+
+
 @admin_router.get("", response_model=WorkerListResponse)
 async def list_workers(
     request: Request,

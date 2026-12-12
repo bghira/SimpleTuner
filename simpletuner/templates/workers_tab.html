@@ -112,6 +112,7 @@
                     <th>Name</th>
                     <th>Status</th>
                     <th>GPU</th>
+                    <th x-show="showWorkerCosts" x-cloak title="Current USD per hour excluding transfers">Cost/hr</th>
                     <th class="d-none d-md-table-cell">Type</th>
                     <th class="d-none d-lg-table-cell">Current Job</th>
                     <th title="Time since the current command connection opened">Connection uptime</th>
@@ -150,6 +151,10 @@
                             <div class="text-muted small" x-show="worker.gpu_info?.vram_gb">
                                 <span x-text="worker.gpu_info?.vram_gb"></span> GB VRAM
                             </div>
+                        </td>
+                        <td x-show="showWorkerCosts" x-cloak class="text-nowrap">
+                            <span x-text="workerRate(costs[worker.worker_id])"></span>
+                            <div class="text-muted small" x-text="costs[worker.worker_id]?.estimated ? 'Estimate' : costs[worker.worker_id]?.state"></div>
                         </td>
                         <td class="d-none d-md-table-cell">
                             <span class="badge bg-secondary" x-text="worker.worker_type"></span>

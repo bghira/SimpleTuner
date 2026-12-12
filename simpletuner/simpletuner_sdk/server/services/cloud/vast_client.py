@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, PositiveInt, computed_field
 from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
 
 from ..worker_credentials import hash_token
+from .worker_costs import Rate, WorkerCost
 
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
@@ -252,6 +253,32 @@ class VastInstance(BaseModel):
     num_gpus: int | None = None
     actual_status: str | None = None
     cur_state: str | None = None
+    label: str | None = Field(default=None, exclude=True)
+    intended_status: str | None = Field(default=None, exclude=True)
+    dph_total: Rate | None = Field(default=None, exclude=True)
+    dph_base: Rate | None = Field(default=None, exclude=True)
+    storage_total_cost: Rate | None = Field(default=None, exclude=True)
+    disk_space: float | None = Field(default=None, exclude=True)
+    internet_down_cost_per_tb: Rate | None = Field(default=None, exclude=True)
+    internet_up_cost_per_tb: Rate | None = Field(default=None, exclude=True)
+
+    @computed_field
+    @property
+    def cost(self) -> WorkerCost:
+        state = self.cur_state or self.actual_status or "unknown"
+        stopped = state == "stopped"
+        return WorkerCost(
+            resource_id=str(self.id),
+            state=state,
+            current=self.storage_total_cost if stopped else self.dph_total if state == "running" else None,
+            running=self.dph_total,
+            compute=0 if stopped else self.dph_base if state == "running" else None,
+            storage=self.storage_total_cost,
+            disk_gb=self.disk_space,
+            download_per_tib=self.internet_down_cost_per_tb,
+            upload_per_tib=self.internet_up_cost_per_tb,
+            hardware=f"{self.num_gpus} × {self.gpu_name}" if self.num_gpus and self.gpu_name else self.gpu_name,
+        )
 
 
 class VastInstanceCreated(BaseModel):

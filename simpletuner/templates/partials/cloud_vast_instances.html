@@ -6,19 +6,22 @@
         </button>
     </div>
     <div class="cloud-card-body">
-        <p class="small text-muted">All rentals on the connected Vast.ai account, including stopped instances. Check GPU Workers for connections to SimpleTuner.</p>
+        <p class="small text-muted">All rentals on the connected Vast.ai account, including stopped instances. Running rates include disk. Stopped instances still incur disk charges. Transfers and separate volumes are billed separately.</p>
         <p role="alert" class="alert alert-warning" x-show="instancesError" x-text="instancesError"></p>
         <p role="status" x-show="instancesBusy">Loading instances…</p>
         <p x-show="!instancesBusy && !instancesError && !instances.length">This account has no instances.</p>
         <div class="table-responsive" x-show="instances.length">
             <table class="table align-middle mb-0">
-                <thead><tr><th>Instance</th><th>GPU</th><th>Vast.ai status</th><th>Host</th><th>Host actions</th></tr></thead>
+                <thead><tr><th>Instance</th><th>GPU</th><th>Vast.ai status</th><th>Current $/hr</th><th>Running $/hr</th><th>Disk $/hr</th><th>Host</th><th>Host actions</th></tr></thead>
                 <tbody>
                     <template x-for="instance in instances" :key="instance.id">
                         <tr>
                             <td x-text="'#' + instance.id"></td>
                             <td x-text="(instance.num_gpus > 1 ? instance.num_gpus + ' × ' : '') + (instance.gpu_name || '—')"></td>
-                            <td x-text="instance.actual_status || instance.cur_state || 'Unknown'"></td>
+                            <td x-text="instance.cost?.state || instance.actual_status || instance.cur_state || 'Unknown'"></td>
+                            <td class="fw-semibold" x-text="instance.cost?.current?.toFixed(4) ?? '—'"></td>
+                            <td x-text="instance.cost?.running?.toFixed(4) ?? '—'"></td>
+                            <td x-text="instance.cost?.storage?.toFixed(4) ?? '—'"></td>
                             <td x-text="instance.host_id ? '#' + instance.host_id : '—'"></td>
                             <td>
                                 <span class="text-warning" x-show="preferences.bans[instance.host_id]" :title="preferences.bans[instance.host_id]">Banned</span>

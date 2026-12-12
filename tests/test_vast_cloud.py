@@ -341,7 +341,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         with self.mock_vast(handler):
             response = await self.client.get(self.base + "/instances")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([{k: v for k, v in row.items() if v is not None} for row in response.json()], instances)
+        rows = response.json()
+        self.assertEqual([row.pop("cost")["state"] for row in rows], ["running", "stopped"])
+        self.assertEqual([{k: v for k, v in row.items() if v is not None} for row in rows], instances)
 
     async def test_invalid_inventory_does_not_look_empty(self):
         os.environ["VAST_API_KEY"] = "test-key"
