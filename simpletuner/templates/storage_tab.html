@@ -109,21 +109,26 @@
                                  x-show.important="inventory.supports_bulk && cacheMatches.length">
                                 <label class="d-inline-flex align-items-center gap-2 mb-0">
                                     <input id="cache-select-all" type="checkbox" class="form-check-input m-0"
-                                           :checked="cacheSelection.length > 0 && cacheSelection.length === visibleCache.length"
-                                           x-effect="$el.indeterminate = cacheSelection.length > 0 && cacheSelection.length < visibleCache.length"
+                                           :checked="pageSelected"
+                                           x-effect="$el.indeterminate = selectedOnPage > 0 && !pageSelected"
                                            @change="selectVisibleCache($event.target.checked)">
                                     Select all on this page
                                 </label>
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="cache-select-matches"
+                                        x-show="pageSelected && cacheSelection.size < cacheMatches.length" @click="selectAllMatches()"
+                                        x-text="'Select all ' + cacheMatches.length + (cacheFilter.trim() ? ' matches' : ' revisions')"></button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="cache-clear-selection"
+                                        x-show="cacheSelection.size" @click="cacheSelection.clear()">Clear selection</button>
                                 <button type="button" class="btn btn-sm btn-outline-danger ms-auto" id="cache-remove-selected"
-                                        :disabled="!cacheSelection.length" @click="reviewSelectedCache()"
-                                        x-text="'Remove selected (' + cacheSelection.length + ')'"></button>
+                                        :disabled="!cacheSelection.size" @click="reviewSelectedCache()"
+                                        x-text="'Remove selected (' + cacheSelection.size + ')'"></button>
                             </div>
                             <template x-for="row in visibleCache" :key="cacheKey(row)">
                                 <div class="cache-entry">
                                     <label class="d-flex align-items-center gap-2 mb-0">
                                         <input type="checkbox" class="form-check-input m-0" x-show.important="inventory.supports_bulk"
                                                :disabled="!inventory.supports_bulk" :aria-label="'Select ' + row.model + ' at ' + row.revision"
-                                               :checked="cacheSelection.includes(cacheKey(row))" @change="toggleCacheRow(row, $event.target.checked)">
+                                               :checked="cacheSelection.has(cacheKey(row))" @change="toggleCacheRow(row, $event.target.checked)">
                                         <span class="text-break" x-text="row.model"></span>
                                     </label>
                                     <span class="cache-meta small text-break">
@@ -137,10 +142,10 @@
                             <nav aria-label="Cached revisions" class="d-flex align-items-center justify-content-center gap-3 mt-3"
                                  x-show.important="cachePages > 1">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="cachePage === 1"
-                                        @click="changeCachePage(cachePage - 1)">Previous</button>
+                                        @click="cachePage--">Previous</button>
                                 <span class="small" aria-live="polite" x-text="'Page ' + cachePage + ' of ' + cachePages"></span>
                                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="cachePage === cachePages"
-                                        @click="changeCachePage(cachePage + 1)">Next</button>
+                                        @click="cachePage++">Next</button>
                             </nav>
                         </div>
                     </div>

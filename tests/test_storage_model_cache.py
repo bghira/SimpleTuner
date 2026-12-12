@@ -73,6 +73,20 @@ class ModelCacheTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.blob.is_file())
         self.assertEqual([r["revision"] for r in model_cache(CacheAction())["revisions"]], ["b" * 40])
 
+    def test_remove_all_matches_across_more_than_ten_pages(self):
+        targets = []
+        for index in range(101):
+            revision = f"{index:040x}"
+            snapshot = self.repo / "snapshots" / revision
+            snapshot.mkdir()
+            (snapshot / "file").symlink_to(self.blob)
+            targets.append({"model": "team/model", "revision": revision})
+        plan = model_cache(CacheAction(action="preview", targets=targets))
+        self.assertEqual(plan["bytes"], 0)
+        model_cache(CacheAction(action="delete", confirmation=plan["confirmation"], targets=targets))
+        self.assertEqual([row["revision"] for row in model_cache(CacheAction())["revisions"]], ["a" * 40, "b" * 40])
+        self.assertTrue(self.blob.is_file())
+
     def test_bulk_rejects_changed_missing_duplicate_or_mismatched_targets(self):
         second = {"model": "team/model", "revision": "b" * 40}
         for invalid in (self.target, dict(second, model="team/other"), dict(second, revision="c" * 40)):

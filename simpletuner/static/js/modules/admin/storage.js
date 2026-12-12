@@ -31,13 +31,19 @@ window.storagePage = () => ({
     size(bytes) {
         return new Intl.NumberFormat(undefined, {maximumFractionDigits: 2}).format(bytes / 2 ** 30) + ' GiB';
     },
-    cacheFilter: '', cachePage: 1, cachePageSize: 10, cacheMatches: [], cacheSelection: [],
+    cacheFilter: '', cachePage: 1, cachePageSize: 10, cacheMatches: [], cacheSelection: new Set(),
     get cachePages() {
         return Math.max(1, Math.ceil(this.cacheMatches.length / this.cachePageSize));
     },
     get visibleCache() {
         const start = (this.cachePage - 1) * this.cachePageSize;
         return this.cacheMatches.slice(start, start + this.cachePageSize);
+    },
+    get selectedOnPage() {
+        return this.visibleCache.filter(row => this.cacheSelection.has(this.cacheKey(row))).length;
+    },
+    get pageSelected() {
+        return this.visibleCache.length > 0 && this.selectedOnPage === this.visibleCache.length;
     },
     cacheKey(row) {
         return row.model + '/' + row.revision;
@@ -49,22 +55,22 @@ window.storagePage = () => ({
         this.cacheMatches = term ? rows.filter(row =>
             [row.model, row.revision, ...row.refs].some(text => text.toLowerCase().includes(term))
         ) : rows;
-        this.changeCachePage(Math.min(page, this.cachePages));
-    },
-    changeCachePage(page) {
-        this.cacheSelection = [];
-        this.cachePage = page;
+        this.cacheSelection.clear();
+        this.cachePage = Math.min(page, this.cachePages);
     },
     selectVisibleCache(checked) {
-        this.cacheSelection = checked ? this.visibleCache.map(row => this.cacheKey(row)) : [];
+        for (const row of this.visibleCache) this.toggleCacheRow(row, checked);
+    },
+    selectAllMatches() {
+        this.cacheSelection = new Set(this.cacheMatches.map(row => this.cacheKey(row)));
     },
     toggleCacheRow(row, checked) {
         const key = this.cacheKey(row);
-        if (checked) this.cacheSelection.push(key);
-        else this.cacheSelection = this.cacheSelection.filter(value => value !== key);
+        if (checked) this.cacheSelection.add(key);
+        else this.cacheSelection.delete(key);
     },
     reviewSelectedCache() {
-        const selected = this.visibleCache.filter(row => this.cacheSelection.includes(this.cacheKey(row)));
+        const selected = this.cacheMatches.filter(row => this.cacheSelection.has(this.cacheKey(row)));
         if (selected.length) return this.cache('preview', selected);
     },
     async cache(action = 'list', rows = [], confirmation) {
@@ -84,15 +90,16 @@ window.storagePage = () => ({
             const host = this.cacheWorkers.find(w => w.id === this.cacheWorker)?.name || 'this server';
             const summary = targets.length === 1 ? targets[0].model + ' at ' + targets[0].revision :
                 targets.length + ' cached revisions';
-            const details = targets.length > 1 ?
-                '\n\n' + targets.map(t => t.model + ' · ' + t.revision.slice(0, 12)).join('\n') : '';
+            const preview = targets.slice(0, this.cachePageSize).map(t => t.model + ' · ' + t.revision.slice(0, 12));
+            if (preview.length < targets.length) preview.push('… and ' + (targets.length - preview.length) + ' more');
+            const details = targets.length > 1 ? '\n\n' + preview.join('\n') : '';
             const message = 'Remove ' + summary + ' from ' + host + '?\n' +
                 'Estimated space freed · ' + this.size(reply.bytes) + '. The next run may need to download these files again.' + details;
             if (confirm(message)) await this.cache('delete', targets, reply.confirmation);
         }
         if (action === 'delete') {
             this.inventory = null;
-            this.cacheSelection = [];
+            this.cacheSelection.clear();
             await this.cache();
         }
     },
