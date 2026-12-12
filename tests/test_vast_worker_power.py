@@ -91,7 +91,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def submit(self, name="sdxl-test"):
         return await submit_worker_job(name, {}, self.user, target_worker_id=self.worker.worker_id, on_demand_instance="42")
 
-    def image_api(self, update):
+    def image_api(self, update, *, recycle_accepted=True):
         from fastapi import FastAPI
 
         app = FastAPI()
@@ -104,6 +104,13 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(vast, "_worker_tags", return_value=["5.1.0-cu132-vast.1", "5.1.1-cu132-vast.1"]))
 
         async def handler(request):
+            if request.url.path == "/api/v0/instances/recycle/42/":
+                self.assertEqual(request.method, "PUT")
+                worker = await self.repo.get_worker(self.worker.worker_id)
+                self.assertTrue(worker.drain_requested)
+                self.assertEqual(worker.token_hash, hash_token(dict(self.instance["extra_env"])["SIMPLETUNER_WORKER_TOKEN"]))
+                self.actions.append("recycle")
+                return httpx.Response(200, json={"success": recycle_accepted, "msg": "provider-secret"})
             if request.url.path != "/api/v0/instances/update_template/42/":
                 return self.vast(request)
             self.assertEqual(request.method, "PUT")
@@ -118,18 +125,51 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.aclose)
         return client, "/providers/vast/workers/vast-7-test/image"
 
+    async def test_rebuild_stale_container_uses_configured_image_and_valid_token(self):
+        update = AsyncMock()
+        client, path = self.image_api(update)
+        settings = (await client.get(path)).json()
+        body = {"current": settings["current"], "tag": settings["current"]}
+        self.assertEqual((await client.put(path, json=body)).status_code, 422)
+        self.assertEqual((await client.put(path, json={**body, "recycle_instance_id": 43})).status_code, 409)
+        self.assertEqual(self.actions, [])
+        response = await client.put(path, json={**body, "recycle_instance_id": settings["instance_id"]})
+        self.assertEqual(response.status_code, 200)
+        update.assert_not_awaited()
+        self.assertEqual(self.actions, ["recycle"])
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        self.assertFalse(worker.drain_requested)
+        self.assertEqual(worker.token_hash, self.worker.token_hash)
+
+    async def test_declined_rebuild_keeps_repaired_token_and_releases_scheduling(self):
+        self.instance["extra_env"] = []
+        update = AsyncMock(return_value=httpx.Response(200, json={"success": True}))
+        client, path = self.image_api(update, recycle_accepted=False)
+        tag = "5.1.0-cu132-vast.1"
+        response = await client.put(path, json={"current": tag, "tag": tag, "repair": True, "recycle_instance_id": 42})
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("not confirmed", response.text)
+        self.assertNotIn("provider-secret", response.text)
+        self.assertEqual(self.actions, ["recycle"])
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        self.assertFalse(worker.drain_requested)
+        self.assertNotEqual(worker.token_hash, self.worker.token_hash)
+        self.assertIsNone((await client.get(path)).json()["connection_error"])
+
     async def test_stopped_worker_image_update_then_job_submission(self):
         async def update(data):
             self.assertEqual(data["env"]["SIMPLETUNER_WORKER_TOKEN"], "worker-secret")
             return httpx.Response(200, json={"success": True})
 
         client, path = self.image_api(update)
-        result = await client.put(path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1"})
+        result = await client.put(
+            path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1", "recycle_instance_id": 42}
+        )
         self.assertEqual(result.status_code, 200)
         self.assertFalse((await self.repo.get_worker(self.worker.worker_id)).drain_requested)
-        self.assertEqual(self.actions, [])
+        self.assertEqual(self.actions, ["recycle"])
         self.assertEqual((await self.submit()).status, "queued")
-        self.assertEqual(self.actions, ["running"])
+        self.assertEqual(self.actions, ["recycle", "running"])
 
     async def test_repair_missing_connection_after_failed_submission(self):
         self.instance["extra_env"] = [["CONTAINER_RUNTIME", "nvidia"]]
@@ -147,8 +187,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         client, path = self.image_api(update)
         settings = (await client.get(path)).json()
         self.assertIn("missing", settings["connection_error"])
-        body = {"current": settings["current"], "tag": settings["current"], "repair": True}
-        self.assertEqual((await client.put(path, json={**body, "repair": False})).status_code, 422)
+        body = {"current": settings["current"], "tag": settings["current"], "repair": True, "recycle_instance_id": 42}
+        self.assertEqual((await client.put(path, json={**body, "repair": False})).status_code, 409)
         with patch.dict(self.instance, cur_state="running"):
             self.assertEqual((await client.put(path, json=body)).status_code, 409)
         result = await client.put(path, json=body)
@@ -160,10 +200,10 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker.token_hash, hash_token(token))
         self.assertNotEqual(worker.token_hash, self.worker.token_hash)
         self.assertFalse(worker.drain_requested)
-        self.assertEqual(self.actions, [])
+        self.assertEqual(self.actions, ["recycle"])
         job = await self.submit()
         self.assertEqual(job.status, "queued")
-        self.assertEqual(self.actions, ["running"])
+        self.assertEqual(self.actions, ["recycle", "running"])
         events = workers.worker_streams[worker.worker_id] = asyncio.Queue()
         await self.repo.update_worker(worker.worker_id, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
         await self.manager.dispatch_pending_jobs()
@@ -179,7 +219,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
 
         client, path = self.image_api(update)
         response = await client.put(
-            path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True}
+            path,
+            json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True, "recycle_instance_id": 42},
         )
         self.assertEqual(response.status_code, 409)
         worker = await self.repo.get_worker(self.worker.worker_id)
@@ -206,7 +247,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
 
         client, path = self.image_api(update)
         response = await client.put(
-            path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True}
+            path,
+            json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True, "recycle_instance_id": 42},
         )
         self.assertEqual(response.status_code, 409)
         worker = await self.repo.get_worker(self.worker.worker_id)

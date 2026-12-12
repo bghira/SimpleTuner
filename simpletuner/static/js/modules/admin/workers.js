@@ -15,7 +15,7 @@ async function fetchVastWorkerImage(workerId) {
     }
     if (!response.ok) throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
     return {
-        url, current: data.current, selected: data.current, tags: data.tags.filter(tag => tag !== data.current),
+        url, instanceId: data.instance_id, current: data.current, selected: data.current, tags: data.tags.filter(tag => tag !== data.current),
         blocked: data.blocked, connectionError: data.connection_error,
     };
 }
@@ -24,14 +24,14 @@ async function confirmVastImageUpdate(name, image) {
     const repair = !!image.connectionError;
     const action = repair
         ? `Repair ${name} using ${image.selected} and replace its worker token?`
-        : `Change ${name} to ${image.selected}?`;
-    if (!confirm(`${action} Vast.ai may recreate the container and erase files outside attached volumes. Back up your files first.`)) return false;
+        : `Rebuild ${name} using ${image.selected}?`;
+    if (!confirm(`${action} Vast.ai will recreate container #${image.instanceId} and erase files outside attached volumes. Back up your files first.`)) return false;
     let failure;
     try {
         const response = await fetch(image.url, {
             method: 'PUT',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({current: image.current, tag: image.selected, repair}),
+            body: JSON.stringify({current: image.current, tag: image.selected, repair, recycle_instance_id: image.instanceId}),
         });
         if (response.ok) return true;
         failure = await response.json();
@@ -87,7 +87,7 @@ window.repairVastWorker = async function(button) {
         }
         notice.classList.replace('alert-danger', 'alert-success');
         notice.querySelector('span').textContent = image.connectionError
-            ? 'Worker connection settings restored. Submit the job again when ready.'
+            ? 'Vast.ai accepted the rebuild. Submit the job again once the instance is ready.'
             : 'Worker connection settings are already current. Submit the job again when ready.';
         action.remove();
     } catch (error) {
@@ -307,7 +307,7 @@ window.adminWorkerMethods = {
     async updateVastWorkerImage() {
         const form = this.workerConfig;
         const image = form.image;
-        if (form.saving || image.blocked || (!image.connectionError && !image.tags.includes(image.selected))) return;
+        if (form.saving || image.blocked) return;
         form.saving = true;
         image.error = '';
         try {

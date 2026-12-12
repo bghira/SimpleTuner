@@ -374,6 +374,12 @@ class VastClient:
         if not VastMutationResult.model_validate_json(result).success:
             raise VastOfferConflict("Vast.ai declined the Docker image update. Check the instance in Vast.ai.")
 
+    async def recycle_instance(self, instance_id: int) -> None:
+        # Updating the template alone can leave the host restarting the original container.
+        result = await self._request("PUT", f"instances/recycle/{instance_id}/")
+        if not VastMutationResult.model_validate_json(result).success:
+            raise VastOfferConflict("Vast.ai declined the container rebuild. Check the instance in Vast.ai.")
+
     async def set_instance_state(self, instance_id: int, state: Literal["running", "stopped"]):
         try:
             raw = await self._request("PUT", f"instances/{instance_id}/", json={"state": state})

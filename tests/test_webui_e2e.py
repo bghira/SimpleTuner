@@ -518,7 +518,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                             window.imageUpdates.push(JSON.parse(options.body));
                             return Response.json({success: true});
                         }
-                        return Response.json({current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
+                        return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
                                               tags: ['5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
                     }
                     return fetch(url, options);
@@ -534,9 +534,15 @@ class ConfigureWorkerTestCase(WebUITestCase):
             ).click()
             versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
             self.assertEqual(len(versions.options), 2)
-            self.assertEqual(versions.first_selected_option.text, "5.1.0-cu132-vast.1 (current)")
-            action = driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Change image']")
-            self.assertFalse(action.is_enabled())
+            self.assertEqual(versions.first_selected_option.text, "5.1.0-cu132-vast.1 (configured)")
+            action = driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Rebuild container']")
+            action.click()
+            confirmation = wait.until(EC.alert_is_present())
+            self.assertIn("recreate container #42", confirmation.text)
+            self.assertIn("erase files outside attached volumes", confirmation.text)
+            self.assertNotIn("replace its worker token", confirmation.text)
+            confirmation.dismiss()
+            self.assertEqual(driver.execute_script("return window.imageUpdates"), [])
             for width in (390, 1280):
                 driver.set_window_size(width, 950)
                 self.assertTrue(
@@ -550,6 +556,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                     )
                 )
             versions.select_by_value("5.1.1-cu132-vast.1")
+            wait.until(lambda _: action.text == "Change image")
             self.assertFalse(driver.find_element(By.CSS_SELECTOR, 'dialog[open] button[type="submit"]').is_enabled())
             action.click()
             wait.until(EC.alert_is_present()).dismiss()
@@ -559,7 +566,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             wait.until(lambda d: "Vast.ai accepted" in d.find_element(By.CSS_SELECTOR, "dialog[open]").text)
             self.assertEqual(
                 driver.execute_script("return window.imageUpdates"),
-                [{"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1", "repair": False}],
+                [{"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1", "repair": False, "recycle_instance_id": 42}],
             )
             driver.find_element(By.CSS_SELECTOR, "dialog[open] button.btn-secondary").click()
             driver.execute_script(
@@ -576,10 +583,10 @@ class ConfigureWorkerTestCase(WebUITestCase):
             confirmation = wait.until(EC.alert_is_present())
             self.assertIn("replace its worker token", confirmation.text)
             confirmation.accept()
-            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "dialog[open]"), "connection settings restored"))
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "dialog[open]"), "Vast.ai accepted the rebuild"))
             self.assertEqual(
                 driver.execute_script("return window.imageUpdates[1]"),
-                {"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True},
+                {"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True, "recycle_instance_id": 42},
             )
 
         self.for_each_browser("configure_vast_image", scenario)
@@ -10865,7 +10872,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 window.fetch = async (url, options) => {
                     if (url !== '/api/cloud/providers/vast/workers/vast-7-test/image') return originalFetch(url, options);
                     if (options.method !== 'PUT') {
-                        return Response.json({current: 'stable', tags: ['newer', 'stable'], connection_error:'Missing settings'});
+                        return Response.json({instance_id: 42, current: 'stable', tags: ['newer', 'stable'], connection_error:'Missing settings'});
                     }
                     window.repairs.push(JSON.parse(options.body));
                     if (window.repairs.length === 1) return Response.json({detail:'Instance is busy'}, {status:409});
@@ -10916,7 +10923,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(status, "Submit the job again"))
             self.assertEqual(driver.execute_script("return window.launchCount"), 1)
             self.assertEqual(
-                driver.execute_script("return window.repairs"), [{"current": "stable", "tag": "stable", "repair": True}] * 2
+                driver.execute_script("return window.repairs"),
+                [{"current": "stable", "tag": "stable", "repair": True, "recycle_instance_id": 42}] * 2,
             )
             self.assertEqual(driver.execute_script("return location.hash"), "#cloud")
             self.assertNotIn("Repair worker", driver.find_element(*status).text)
