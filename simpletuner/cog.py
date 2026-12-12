@@ -24,16 +24,10 @@ from typing import Any, Dict, List, Optional
 
 os.environ.setdefault("SIMPLETUNER_DISABLE_COLORS", "1")
 
-from simpletuner.cog_config import cog_training_config
+from simpletuner.cog_config import COG_NSFW_CLASSIFIER_MODELS, cog_nsfw_model_dir, cog_training_config
 from simpletuner.helpers.configuration.loader import load_config
 from simpletuner.helpers.training.trainer import run_trainer_job
 
-COG_NSFW_CLASSIFIER_MODELS = {
-    "hf_falconsai": "Falconsai/nsfw_image_detection",
-    "hf_adamcodd": "AdamCodd/vit-base-nsfw-detector",
-    "hf_hoangtrung": "hoangtrung1801/nsfw-vit-model",
-}
-COG_NSFW_BAKED_ROOT = "/opt/nsfw-classifier-comparison"
 COG_NSFW_SCORE_THRESHOLD = 0.5
 COG_NSFW_VOTE_THRESHOLD = 2
 COG_NSFW_BACKEND_TYPES = "all"
@@ -45,8 +39,7 @@ def _has_hf_model_files(model_dir: Path) -> bool:
 
 
 def _resolve_cog_nsfw_model_path(model_key: str, model_id: str) -> str:
-    baked_root = Path(os.environ.get("NSFW_CLASSIFIER_MODEL_DIR", COG_NSFW_BAKED_ROOT))
-    baked_dir = baked_root / model_key
+    baked_dir = cog_nsfw_model_dir(model_key)
     if _has_hf_model_files(baked_dir):
         return str(baked_dir)
     return model_id
