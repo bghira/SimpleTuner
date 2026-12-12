@@ -155,10 +155,23 @@ class HeartbeatRequest(BaseModel):
     )
 
 
-class WorkerValidationUpdate(BaseModel):
+class WorkerStageUpdate(BaseModel):
+    key: str = Field(pattern=r"^[a-z0-9_]+$", max_length=128)
+    label: str | None = Field(default=None, max_length=512)
     status: StageStatus
     progress: Optional[Dict[str, Any]] = None
     timestamp: datetime
+
+    @field_validator("key")
+    @classmethod
+    def check_stage_key(cls, key: str) -> str:
+        if key in {"training_complete", "training_abort"}:
+            raise ValueError("Report job completion through the worker status field.")
+        return key
+
+
+class WorkerValidationUpdate(WorkerStageUpdate):
+    key: Literal["validation"] = "validation"
 
 
 class JobStatusUpdate(BaseModel):
@@ -169,6 +182,7 @@ class JobStatusUpdate(BaseModel):
     error: Optional[str] = None
     log_tail: str | None = Field(default=None, max_length=WORKER_LOG_TAIL_SIZE)
     validation: WorkerValidationUpdate | None = None
+    stage: WorkerStageUpdate | None = None
     dataloader: list[dict[str, Any]] | None = None
     dataset_runtime: list[DatasetRuntimeSample] | None = Field(default=None, max_length=8)
 
@@ -909,7 +923,7 @@ async def _record_worker_stats(
     worker,
     status: str,
     progress: dict | None,
-    validation: WorkerValidationUpdate | None = None,
+    stage: WorkerStageUpdate | None = None,
     *,
     dataset_runtime=None,
 ):
@@ -925,11 +939,11 @@ async def _record_worker_stats(
         "data": {"status": status, "worker": worker.name},
         "progress": progress,
     }
-    if validation is not None:
+    if stage is not None:
         event.update(
             type="lifecycle.stage",
-            timestamp=validation.timestamp.isoformat(),
-            stage={"key": "validation", "status": validation.status, "progress": validation.progress},
+            timestamp=stage.timestamp.isoformat(),
+            stage=stage.model_dump(exclude={"timestamp"}),
         )
     get_default_callback_service().handle_incoming(
         event,
@@ -1421,11 +1435,12 @@ async def update_job_status(
     session = job.metadata.get("worker_session_id")
     if session and (x_worker_session != session or worker.session_id != session):
         raise HTTPException(409, "Job update belongs to a different worker process session.")
+    stage = request.stage or request.validation
     if request.rank_observation is not None:
         await asyncio.to_thread(
             job_repo.record_rank_observation, job_id, worker.worker_id, request.rank_observation.model_dump()
         )
-        if not request.status and not request.progress and request.validation is None:
+        if not request.status and not request.progress and stage is None:
             return {"success": True}
     if request.status == "starting" and request.launch_input and not job.metadata.get("group_check"):
         await job_repo.record_worker_launch_input(
@@ -1457,11 +1472,11 @@ async def update_job_status(
     if (job.metadata or {}).get("group_check"):
         return {"success": True}
     if not request.status:
-        if not request.progress and request.validation is None:
-            raise HTTPException(status_code=422, detail="Expected worker status, progress, or validation")
+        if not request.progress and stage is None:
+            raise HTTPException(status_code=422, detail="Expected worker status, progress, stage, or validation")
         if not job.is_terminal:
             await _record_worker_stats(
-                job, worker, "running", request.progress, request.validation, dataset_runtime=request.dataset_runtime
+                job, worker, "running", request.progress, stage, dataset_runtime=request.dataset_runtime
             )
         return {"success": True}
 

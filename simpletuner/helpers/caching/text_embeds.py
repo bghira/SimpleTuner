@@ -753,8 +753,8 @@ class TextEmbeddingCache(WebhookMixin):
             last_reported_index = 0
             self.send_progress_update(
                 type="init_cache_text_embeds_status_update",
-                readable_type="Text Embedding Caching in Progress",
-                progress=int(0 // len(local_records)),
+                readable_type="Caching text embeddings",
+                progress=0,
                 total=len(local_records),
                 current=0,
             )
@@ -862,6 +862,7 @@ class TextEmbeddingCache(WebhookMixin):
                     ):
                         self.send_progress_update(
                             type="init_cache_text_embeds_status_update",
+                            readable_type="Caching text embeddings",
                             progress=int(current_idx / len(local_records) * 100),
                             total=len(local_records),
                             current=current_idx,

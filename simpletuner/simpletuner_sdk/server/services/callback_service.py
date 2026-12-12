@@ -477,7 +477,7 @@ class CallbackService:
         should_remove = stage.status == StageStatus.COMPLETED or stage.status == StageStatus.FAILED
         # Sampling progress can reach 100% for each prompt in a validation run.
         if stage.key != "validation":
-            should_remove = should_remove or (total and current >= total) or percent_value >= 100
+            should_remove = should_remove or (total and current >= total) or percent == 100
 
         if should_remove and stage.status != StageStatus.FAILED:
             state["status"] = StageStatus.COMPLETED.value
@@ -549,6 +549,31 @@ class CallbackService:
             else None
         )
 
+    @staticmethod
+    def _update_stage(run: dict, event: CallbackEvent, stage: dict | None, training_resumed: bool, terminal: bool) -> None:
+        timestamp = event.timestamp.timestamp()
+        if not terminal and timestamp < run.get("stage_at", 0):
+            return
+        if terminal or training_resumed or run.get("validation") is not None:
+            run["stage"] = None
+        elif stage and event.stage.key != "validation":
+            if stage["status"] in {StageStatus.PENDING, StageStatus.RUNNING}:
+                progress = event.stage.progress or ProgressData()
+                run["stage"] = {
+                    "key": event.stage.key,
+                    "label": stage["label"],
+                    "current": progress.current,
+                    "total": progress.total,
+                    "percent": progress.normalized_percent,
+                }
+            elif run.get("stage") and run["stage"]["key"] != event.stage.key:
+                return
+            else:
+                run["stage"] = None
+        else:
+            return
+        run["stage_at"] = timestamp
+
     def _update_training_state(
         self,
         event: CallbackEvent,
@@ -590,7 +615,10 @@ class CallbackService:
             progress = self._merge_progress_state(progress, event.progress, event.data)
             run["progress"] = progress
         terminal = status in TERMINAL_STATUSES
-        self._update_validation(run, event, progress is not None and progress["step"] > previous_step, terminal)
+        training_resumed = progress is not None and progress["step"] > previous_step
+        stage = self._stage_state(event.stage) if event.stage else None
+        self._update_validation(run, event, training_resumed, terminal)
+        self._update_stage(run, event, stage, training_resumed, terminal)
         failed = terminal and status not in {"completed", "success"}
         if terminal:
             run["terminal_index"] = event.index
@@ -602,7 +630,6 @@ class CallbackService:
         run["status"] = self._job_status[job_id] = status
         self._runs_revision += 1
 
-        stage = self._stage_state(event.stage) if event.stage else None
         if local and not replay and event.type != EventType.VALIDATION_IMAGE:
             APIState.set_state("training_status", status)
             if progress is not None or terminal:
@@ -679,7 +706,7 @@ class CallbackService:
                 local = not run.get("assigned_worker") and bool(run.get("local_worker") or run.get("local"))
                 progress = run.get("progress")
                 if progress is None:
-                    if run.get("validation") is None and not (local and run["status"] == "starting"):
+                    if not (run.get("stage") or run.get("validation") or (local and run["status"] == "starting")):
                         continue
                     progress = self._merge_progress_state(None, ProgressData())
                 metrics = progress.get("metrics", {})
@@ -708,6 +735,8 @@ class CallbackService:
                         "received_at",
                         "validation",
                         "validation_at",
+                        "stage",
+                        "stage_at",
                         "validation_status",
                     )
                 }

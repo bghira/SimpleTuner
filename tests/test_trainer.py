@@ -976,6 +976,21 @@ class TestTrainer(unittest.TestCase):
         for weight in lora_weights:
             self.assertEqual(weight.device, device)
 
+    def test_preprocessing_reports_loading_and_propagates_errors(self):
+        trainer = object.__new__(Trainer)
+        trainer.job_id = "load"
+        trainer.init_vae = Mock()
+        trainer.init_text_encoder = Mock()
+        trainer._emit_event = Mock()
+        trainer.init_preprocessing_models()
+        trainer.init_text_encoder.side_effect = RuntimeError("encoder unavailable")
+        with self.assertRaisesRegex(RuntimeError, "encoder unavailable"):
+            trainer.init_preprocessing_models()
+        events = [call.args[0] for call in trainer._emit_event.call_args_list]
+        self.assertEqual([event["stage"]["status"] for event in events], ["running", "completed", "running", "failed"])
+        self.assertEqual(events[0]["stage"]["label"], "Loading text encoder")
+        self.assertEqual(events[0]["job_id"], "load")
+
     def test_init_text_encoder_disables_fsdp_cpu_ram_efficient_loading_during_load(self):
         trainer = object.__new__(Trainer)
         observed_env_values = []

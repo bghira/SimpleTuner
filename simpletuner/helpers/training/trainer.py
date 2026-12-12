@@ -2663,17 +2663,30 @@ class Trainer:
         if hasattr(log_format, "configure_third_party_loggers"):
             log_format.configure_third_party_loggers()
 
-        # image embeddings
         self.init_vae(move_to_accelerator=move_to_accelerator)
-        # text embeds
-        self.init_text_encoder(move_to_accelerator=move_to_accelerator)
+        with self._loading_stage("init_text_encoder", "Loading text encoder"):
+            self.init_text_encoder(move_to_accelerator=move_to_accelerator)
+
+    @contextmanager
+    def _loading_stage(self, key: str, label: str):
+        def report(status):
+            self._emit_event(lifecycle_stage_event(key=key, label=label, status=status, job_id=self.job_id))
+
+        report("running")
+        try:
+            yield
+        except Exception:
+            report("failed")
+            raise
+        report("completed")
 
     def init_vae(self, move_to_accelerator: bool = True):
         if getattr(self.model, "AUTOENCODER_CLASS", None) is None:
             logger.debug(f"Model {self.model.NAME} does not have a VAE.")
             return
         logger.info(f"Load VAE: {self.config.pretrained_vae_model_name_or_path}")
-        self.model.load_vae(move_to_device=move_to_accelerator)
+        with self._loading_stage("init_vae", "Loading VAE"):
+            self.model.load_vae(move_to_device=move_to_accelerator)
         StateTracker.set_vae_dtype(self.model.vae.dtype)
         StateTracker.set_vae(self.model.vae)
 

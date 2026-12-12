@@ -661,6 +661,16 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
         self.client.close()
         super().tearDown()
 
+    def test_stage_cannot_impersonate_a_terminal_job_update(self):
+        for key in ("training_complete", "training_abort"):
+            response = self.client.post(
+                "/api/workers/job/job-456/status",
+                headers={"X-Worker-Token": self.token},
+                json={"stage": {"key": key, "status": "completed", "timestamp": datetime.now(timezone.utc).isoformat()}},
+            )
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json()["detail"][0]["loc"], ["body", "stage", "key"])
+
     def test_cuda_rank_reports_worker_visible_device_and_checkpoint_name(self):
         import os
         from types import SimpleNamespace
