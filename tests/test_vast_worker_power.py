@@ -749,6 +749,19 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone((await self.repo.get_worker(worker.worker_id)).power_session)
         self.assertEqual(len(self.contracts), 1)
 
+    async def test_replacement_quote_formats_rates_without_changing_approval_limits(self):
+        await self.deleted_rental(legacy=True)
+        self.offer.update(dph_total=0.24333333333333335, storage_cost=0.19999999999999998)
+        result = await self.submit()
+        self.assertEqual(result.vast_quote_details["Running rate"], "$0.243333/hr plus transfers")
+        self.assertEqual(result.vast_quote_details["New disk"], "60 GB at $0.20/GB/month")
+        self.assertIn("\nRunning rate: $0.243333/hr plus transfers\n", result.error)
+        self.assertNotIn("9999999", result.error)
+        job = await self.jobs.get_job(result.job_id)
+        self.assertEqual(job.metadata["vast_quote"]["hourly"], self.offer["dph_total"])
+        self.assertEqual(job.metadata["vast_quote"]["storage"], self.offer["storage_cost"])
+        self.assertFalse(self.contracts)
+
     async def test_deleted_legacy_worker_requires_one_owner_approval_and_requotes_higher_rate(self):
         from fastapi import FastAPI
 
@@ -758,8 +771,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         await self.deleted_rental(legacy=True)
         result = await self.submit()
         self.assertFalse(result.success)
-        self.assertIn("$0.3/hr", result.error)
-        self.assertIn("no attached volume", result.error)
+        self.assertIn("$0.30/hr", result.error)
+        self.assertIn("No attached volume", result.error)
         self.assertEqual(self.contracts, [])
         app = FastAPI()
         app.include_router(training.router)
@@ -773,7 +786,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             self.offer["dph_total"] = 0.4
             higher = await api.post(url + result.vast_quote_id)
             self.assertIn("Recreate and run", higher.text)
-            self.assertIn("$0.4/hr", higher.text)
+            self.assertIn("$0.40/hr", higher.text)
             self.assertEqual((await api.post(url + result.vast_quote_id)).status_code, 409)
             self.assertEqual(self.contracts, [])
             job = await self.jobs.get_job(result.job_id)
@@ -783,7 +796,9 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await api.post(path)).status_code, 409)
             self.assertEqual(len(self.contracts), 1)
             self.assertEqual((await self.repo.get_worker(self.worker.worker_id)).vast_rental["hourly"], 0.4)
-            self.assertEqual((await self.jobs.get_job(result.job_id)).status, "pending")
+            resumed = await self.jobs.get_job(result.job_id)
+            self.assertEqual(resumed.status, "pending")
+            self.assertNotIn("vast_quote_details", resumed.metadata)
 
     async def test_replacement_requires_unambiguous_absence_and_original_terms(self):
         await self.deleted_rental()

@@ -252,24 +252,37 @@ def _vast_repair_action(worker_id: str, worker_name: str, *, hidden: bool = Fals
     )
 
 
-def _vast_quote_action(job_id: str, quote_id: str | None = None) -> str:
-    return (
-        f'<div data-vast-replacement class="mt-2"{"" if quote_id else " hidden"}>'
-        f'<button type="button" class="btn btn-sm btn-primary" data-job="{escape(job_id)}" '
-        f'data-quote="{escape(quote_id or "")}" @click="approveVastReplacement($el)">Recreate and run</button>'
-        '<small class="ms-2" role="status"></small></div>'
-    )
+def _vast_quote_action(
+    job_id: str, worker_name: str, quote_id: str | None = None, details: dict[str, str] | None = None
+) -> str:
+    return f"""
+        <div data-vast-replacement {"" if quote_id else "hidden"}
+             data-details="{escape(json.dumps(details or {}, ensure_ascii=False))}"
+             x-data="{{ details: JSON.parse($el.dataset.details) }}" @vast-quote="details = $event.detail">
+            <h6>Review replacement for {escape(worker_name)}</h6>
+            <p>The previous rental was deleted. Files on its disk cannot be recovered.</p>
+            <dl>
+                <template x-for="(value, label) in details" :key="label">
+                    <div><dt x-text="label"></dt><dd x-text="value"></dd></div>
+                </template>
+            </dl>
+            <p>You also approve future replacements on this machine at these rates or lower.</p>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <button type="button" class="btn btn-sm btn-primary" data-job="{escape(job_id)}"
+                        data-quote="{escape(quote_id or "")}" @click="approveVastReplacement($el)">Recreate and run</button>
+                <small role="status"></small>
+            </div>
+        </div>
+    """
 
 
 def _vast_launch_failure(
-    worker_id: str, worker_name: str, error: str, repair_required: bool, job_id=None, quote_id=None
+    worker_id: str, worker_name: str, error: str, repair_required: bool, job_id=None, quote_id=None, details=None
 ) -> str:
-    if quote_id:
+    if quote_id and details:
         return (
             '<div class="alert alert-warning" role="alert">'
-            f"<strong>Review replacement for {escape(worker_name)}</strong>"
-            f'<p class="mb-2 text-break">{escape(error)}</p>'
-            f"{_vast_quote_action(job_id, quote_id)}</div>"
+            f"{_vast_quote_action(job_id, worker_name, quote_id, details)}</div>"
         )
     action = (
         _vast_repair_action(worker_id, worker_name)
@@ -290,7 +303,7 @@ def _vast_launch_notice(job_id: str, worker_name: str, worker_id: str) -> str:
         f"<span><strong>{escape(worker_name)}</strong> is starting on Vast.ai. "
         "Training is queued until the worker connects.</span>"
         f"{_vast_repair_action(worker_id, worker_name, hidden=True)}"
-        f"{_vast_quote_action(job_id)}"
+        f"{_vast_quote_action(job_id, worker_name)}"
         f'<br><small>Job ID: {escape(job_id)} · <a class="alert-link" href="#job_queue">Job Queue</a></small>'
         '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss"></button></div>'
     )
@@ -322,7 +335,12 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
         {
             "status": "pending",
             "error_message": None,
-            "metadata": {"approved_vast_rental": meta["vast_quote"], "vast_quote": None, "vast_quote_id": None},
+            "metadata": {
+                "approved_vast_rental": meta["vast_quote"],
+                "vast_quote": None,
+                "vast_quote_id": None,
+                "vast_quote_details": None,
+            },
         },
         expected_status="failed",
     ):
@@ -337,6 +355,7 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
             job.metadata.get("vast_repair_required"),
             job_id,
             job.metadata.get("vast_quote_id"),
+            job.metadata.get("vast_quote_details"),
         )
     return _vast_launch_notice(job_id, worker.name, worker.worker_id)
 
@@ -426,6 +445,7 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                         result.vast_repair_required,
                         result.job_id,
                         result.vast_quote_id,
+                        result.vast_quote_details,
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
             if on_demand and result.status == "queued" and selected[0].provider == "vast":
