@@ -311,6 +311,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             worker("unknown", "Unknown GPU", "unknown", None),
             worker("offline", "Offline GPU", "outdated", "2.0.0", connected=False),
             worker("new-token", "New GPU token", "unknown", None, connected=False),
+            {**worker("vast", "Vast GPU", "unknown", None, connected=False), "status": "starting"},
         ]
 
         def scenario(driver, _):
@@ -332,6 +333,15 @@ class ConfigureWorkerTestCase(WebUITestCase):
             refresh = driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]')
             refresh.click()
             wait.until(lambda _: "New GPU token" in table.text)
+
+            vast_row = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
+            self.assertIn("starting", vast_row.text.lower())
+            self.assertNotIn("offline", vast_row.text.lower())
+            self.assertIn("1 starting", driver.find_element(By.ID, "workers-tab-content").text)
+            driver.execute_script("window.workerRows.at(-1).status = 'busy'; window.workerRows.at(-1).connected = true;")
+            refresh.click()
+            wait.until(lambda _: "busy" in vast_row.text.lower())
+            self.assertNotIn("starting", vast_row.text.lower())
 
             def indicator_for(name):
                 row = table.find_element(By.XPATH, f".//tr[td/div[normalize-space()='{name}']]")
@@ -10263,6 +10273,55 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertFalse(driver.find_element(*dismiss).is_displayed())
 
         self.for_each_browser("vast_hero", scenario)
+
+    def test_stopped_vast_worker_is_an_explicit_paid_launch(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            driver.execute_script(
+                """
+                const original = ApiClient.fetch.bind(ApiClient);
+                ApiClient.fetch = async (url, options) => {
+                    if (url.startsWith('/api/training/launch-workers?')) {
+                        return Response.json({default_worker_ids: [], workers: [
+                            {id:'vast-7-test', name:'Vast #31', status:'on_demand', multinode_gpus:0},
+                            {id:'vast-7-starting', name:'Vast #32', status:'starting', multinode_gpus:0},
+                            {id:'offline', name:'Offline host', status:'offline'},
+                            {id:'busy', name:'Connected host', status:'busy', multinode_gpus:1}
+                        ]});
+                    }
+                    return original(url, options);
+                };
+                document.body.addEventListener('htmx:beforeRequest', event => {
+                    if (event.detail.requestConfig.path === '/api/training/start') {
+                        event.preventDefault();
+                        window.launchHeaders = event.detail.requestConfig.headers;
+                    }
+                });
+            """
+            )
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn"))).click()
+            picker = (By.ID, "training-launch-picker-vast")
+            dialog = wait.until(EC.visibility_of_element_located(picker))
+            wait.until(EC.text_to_be_present_in_element(picker, "On demand"))
+            self.assertNotIn("Offline host", dialog.text)
+            self.assertNotIn("Disk storage stays billable", dialog.text)
+            self.assertIn("Starting · queue here", dialog.text)
+            starting = dialog.find_element(By.CSS_SELECTOR, "input[value='vast-7-starting']")
+            starting.click()
+            wait.until(EC.text_to_be_present_in_element(picker, "Queue on starting GPU"))
+            starting.click()
+            dialog.find_element(By.CSS_SELECTOR, "input[value='vast-7-test']").click()
+            wait.until(EC.text_to_be_present_in_element(picker, "Disk storage stays billable"))
+            self.assertFalse(dialog.find_element(By.CSS_SELECTOR, "input[value='busy']").is_enabled())
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Start paid GPU and run']").click()
+            headers = wait.until(lambda d: d.execute_script("return window.launchHeaders"))
+            self.assertEqual(headers["X-Training-Destination"], "vast-7-test")
+            self.assertEqual(headers["X-On-Demand-Worker"], "vast-7-test")
+
+        self.for_each_browser("vast_on_demand", scenario)
 
     def test_toolbar_submits_to_the_selected_worker_and_opens_the_queue(self):
 

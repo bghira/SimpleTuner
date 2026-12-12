@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, Field, PositiveInt, computed_field
@@ -21,6 +22,50 @@ class VastContainerMissing(Exception):
 
 class VastOfferConflict(ValueError):
     """An offer or attachment changed since it was displayed."""
+
+
+def _power_error(instance_id: int, state: str, status: int, payload: dict) -> VastOfferConflict:
+    action = "start" if state == "running" else "stop"
+    prefix = f"Vast.ai couldn't {action} instance #{instance_id}. "
+    # Provider text can include credentials. Only return known explanations to the job log.
+    detail = " ".join(str(payload.get(key, "")) for key in ("error", "msg", "message")).lower()
+    detail = " ".join(detail.replace("_", " ").replace("-", " ").split())
+    if status == 402 or any(term in detail for term in ("credit", "funds", "balance", "payment", "billing")):
+        reason = "Check your Vast.ai billing and available credit before trying again."
+    elif status in (401, 403) or any(term in detail for term in ("api key", "permission", "unauthorized")):
+        reason = "Check the API key and its instance management permissions in Vast.ai."
+    elif status == 404 or "instance not found" in detail:
+        reason = "The rental could not be found. Check the account or choose another worker."
+    elif status == 429 or "rate limit" in detail:
+        reason = "Vast.ai is rate limiting requests. Wait a moment and try again."
+    elif (
+        state == "running"
+        and "gpu" in detail
+        and any(
+            term in detail
+            for term in (
+                "unavailable",
+                "not available",
+                "not enough",
+                "no free",
+                "no available",
+                "no gpu",
+                "insufficient",
+                "in use",
+                "already rented",
+                "busy",
+                "not free",
+            )
+        )
+    ):
+        reason = "This machine has no free GPU for the rental. Retry later or select another worker."
+    elif "offline" in detail:
+        reason = "The host is offline. Wait for it to reconnect or choose another worker."
+    else:
+        reason = "Open Instances in Vast.ai to check the rental."
+        if state == "running":
+            reason += " A stopped instance keeps the disk but doesn't reserve a GPU. Retry later or select another worker."
+    return VastOfferConflict(prefix + reason)
 
 
 class VastOffer(BaseModel):
@@ -180,6 +225,33 @@ class VastClient:
         if instance is not None and instance.get("label") != worker_id:
             raise ValueError("Instance no longer matches this worker")
         return instance
+
+    async def worker_instance(self, instance_id: int, worker_id: str) -> dict:
+        data = json.loads(await self._request("GET", f"instances/{instance_id}/"))
+        instance = data.get("instances")
+        if not instance:
+            raise VastOfferConflict("Vast instance no longer exists.")
+        if int(instance["id"]) != instance_id or instance.get("label") != worker_id:
+            raise VastOfferConflict("Vast instance no longer matches this worker.")
+        return instance
+
+    async def set_instance_state(self, instance_id: int, state: Literal["running", "stopped"]):
+        try:
+            raw = await self._request("PUT", f"instances/{instance_id}/", json={"state": state})
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            if not response.is_client_error or response.status_code == 408:
+                raise
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = {}
+            raise _power_error(
+                instance_id, state, response.status_code, payload if isinstance(payload, dict) else {}
+            ) from exc
+        payload = json.loads(raw)
+        if not VastMutationResult.model_validate(payload).success:
+            raise _power_error(instance_id, state, 200, payload)
 
     async def worker_logs(self, instance_id: int, worker_id: str) -> str:
         instance = await self._find_worker_instance(instance_id, worker_id)

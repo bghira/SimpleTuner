@@ -588,7 +588,7 @@ async def register_worker(
 
     # Update worker with registration info
     updates = {
-        "name": request.name,
+        "name": worker.name if worker.provider == "vast" and request.name == worker.worker_id else request.name,
         "gpu_info": request.gpu_info,
         "revision": request.revision,
         "package_version": request.package_version,
@@ -1736,6 +1736,8 @@ async def delete_worker(
     """Remove a worker. A reviewed removal must match the current impact."""
     worker_repo, worker = await _get_admin_worker(worker_id, user)
     client_ip = get_client_ip(http_request)
+    if worker.power_session:
+        raise HTTPException(409, "Wait for the on-demand GPU to stop before removing this worker.")
 
     if confirmation is not None:
         impact = await _worker_removal_impact(worker)

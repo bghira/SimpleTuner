@@ -18,11 +18,12 @@
                 <fieldset :disabled="workerBusy || !settings?.orchestrator_url || !(settings?.server_key || settings?.saved_key) || workerOffer.storage_usd_per_gb_month == null">
                     <label class="d-flex align-items-center gap-2 mb-2">
                         <input type="checkbox" class="form-check-input" x-model="storageOnly" @change.stop @input.stop>
-                        Deploy storage only
+                        Deploy on demand (storage only until a job starts)
                     </label>
                     <p class="small text-muted" x-show="storageOnly">
                         Request a stopped instance with 60 GB of disk at <strong x-text="workerOffer.cells.storageHour"></strong>/hr.
-                        Start it in Vast.ai when GPUs are available. The first start may still download the trainer image. Storage and transfer charges apply.
+                        Select this worker in Run or Submit Job to start the paid GPU when available. It stops when its queue empties.
+                        The first start may download the trainer image. Storage and transfer charges apply.
                     </p>
                     <p class="small text-muted" x-show="!storageOnly">
                         Running price <strong x-text="workerOffer.cells.base"></strong>/hr plus transfers.

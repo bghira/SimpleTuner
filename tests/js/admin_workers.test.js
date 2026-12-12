@@ -195,11 +195,13 @@ describe('adminWorkerMethods', () => {
                 { status: 'busy' },
                 { status: 'offline' },
                 { status: 'draining' },
+                { status: 'starting' },
             ];
 
             context.updateWorkerStats();
 
-            expect(context.workerStats.total).toBe(5);
+            expect(context.workerStats.total).toBe(6);
+            expect(context.workerStats.starting).toBe(1);
             expect(context.workerStats.idle).toBe(2);
             expect(context.workerStats.busy).toBe(1);
             expect(context.workerStats.offline).toBe(1);

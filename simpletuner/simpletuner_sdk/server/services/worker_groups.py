@@ -3,7 +3,7 @@
 from ..models.worker import WorkerStatus, WorkerType
 
 
-async def launch_inventory(user, *, include_offline=False, repository=None):
+async def launch_inventory(user, *, include_offline=False, allow_on_demand=False, repository=None):
     from ..routes.workers import is_worker_connected
     from .worker_repository import get_worker_repository
 
@@ -19,9 +19,20 @@ async def launch_inventory(user, *, include_offline=False, repository=None):
         and w.worker_type != WorkerType.PEER
         and (
             include_offline
+            or (allow_on_demand and w.on_demand_instance(user))
             or (is_worker_connected(w.worker_id) and w.scheduling_status in (WorkerStatus.IDLE, WorkerStatus.BUSY))
         )
     ]
+
+
+def launch_status(worker, user):
+    from ..routes.workers import is_worker_connected
+
+    if is_worker_connected(worker.worker_id) or worker.stopping:
+        return worker.scheduling_status.value
+    if not worker.on_demand_instance(user):
+        return "offline"
+    return "starting" if worker.status == WorkerStatus.STARTING else "on_demand"
 
 
 def resolve_worker_group(ids, inventory, *, allow_mixed_gpu_models=False):

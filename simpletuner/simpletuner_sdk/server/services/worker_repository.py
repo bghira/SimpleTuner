@@ -24,7 +24,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -69,6 +69,7 @@ class WorkerRepository(BaseSQLiteStore):
                     session_id TEXT,
                     update_enabled INTEGER NOT NULL DEFAULT 0,
                     source_update TEXT,
+                    power_session TEXT,
                     gpu_circuit_breaker_enabled INTEGER NOT NULL DEFAULT 1,
                     gpu_slowdown_polls INTEGER NOT NULL DEFAULT 1
                 )
@@ -169,6 +170,11 @@ class WorkerRepository(BaseSQLiteStore):
             for column in ("package_version", "code_revision"):
                 if column not in columns:
                     cursor.execute(f"ALTER TABLE workers ADD COLUMN {column} TEXT")
+
+        if from_version < 10 <= to_version:
+            columns = {row["name"] for row in cursor.execute("PRAGMA table_info(workers)")}
+            if "power_session" not in columns:
+                cursor.execute("ALTER TABLE workers ADD COLUMN power_session TEXT")
 
     def issue_enrollment(self, name: str, user_id: int) -> tuple[str, str]:
         """Issue a ten-minute ticket. Unused tickets never appear in the worker inventory."""
@@ -384,6 +390,7 @@ class WorkerRepository(BaseSQLiteStore):
         expected_job_id: str | None | EllipsisType = ...,
         expected_idle_session: str | None = None,
         expected_source_update: dict | None | EllipsisType = ...,
+        expected_power_session: dict | None | EllipsisType = ...,
         expected_drain_requested: bool | None = None,
     ) -> Optional[Worker]:
         """Update an existing worker.
@@ -410,9 +417,14 @@ class WorkerRepository(BaseSQLiteStore):
                 values = []
                 for key, value in updates.items():
                     # Handle special types
-                    if key in ("gpu_info", "labels", "system_sample", "gpu_ids", "source_update") and isinstance(
-                        value, (dict, list)
-                    ):
+                    if key in (
+                        "gpu_info",
+                        "labels",
+                        "system_sample",
+                        "gpu_ids",
+                        "source_update",
+                        "power_session",
+                    ) and isinstance(value, (dict, list)):
                         set_clauses.append(f"{key} = ?")
                         values.append(json.dumps(value))
                     elif key == "last_heartbeat" and isinstance(value, datetime):
@@ -445,6 +457,9 @@ class WorkerRepository(BaseSQLiteStore):
                 if expected_source_update is not ...:
                     query += " AND source_update IS ?"
                     values.append(json.dumps(expected_source_update) if expected_source_update is not None else None)
+                if expected_power_session is not ...:
+                    query += " AND power_session IS ?"
+                    values.append(json.dumps(expected_power_session) if expected_power_session is not None else None)
                 if expected_drain_requested is not None:
                     query += " AND drain_requested = ?"
                     values.append(expected_drain_requested)
@@ -473,6 +488,7 @@ class WorkerRepository(BaseSQLiteStore):
                 placeholders = ",".join("?" for _ in worker_ids)
                 cursor = conn.execute(
                     f"UPDATE workers SET status = 'busy', current_job_id = ? WHERE worker_id IN ({placeholders})"
+                    " AND COALESCE(json_extract(power_session, '$.stopping'), 0) = 0"
                     " AND drain_requested = 0 AND status = 'idle' AND current_job_id IS NULL AND worker_type != 'peer'",
                     (job_id, *worker_ids),
                 )
@@ -503,7 +519,7 @@ class WorkerRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                query = "DELETE FROM workers WHERE worker_id = ?"
+                query = "DELETE FROM workers WHERE worker_id = ? AND power_session IS NULL"
                 parameters = (worker_id,)
                 if expected_job_id is not ...:
                     query += " AND current_job_id IS ?"
@@ -556,6 +572,8 @@ class WorkerRepository(BaseSQLiteStore):
             if is_connected is not None and not is_connected(row["worker_id"]):
                 continue
             worker = self._row_to_worker(row)
+            if worker.power_session:
+                continue
             if gpu_requirements and "vram_gb" in gpu_requirements:
                 if worker.gpu_info.get("vram_gb", 0) < gpu_requirements["vram_gb"]:
                     continue
@@ -661,6 +679,7 @@ class WorkerRepository(BaseSQLiteStore):
             session_id=row["session_id"],
             update_enabled=bool(row["update_enabled"]),
             source_update=json.loads(row["source_update"]) if row["source_update"] is not None else None,
+            power_session=json.loads(row["power_session"]) if row["power_session"] else None,
             token_hash=row["token_hash"],
             user_id=row["user_id"],
             gpu_info=gpu_info,

@@ -882,7 +882,7 @@ class TestWorkerRepository(unittest.TestCase):
             cursor.execute("SELECT version FROM schema_version LIMIT 1")
             version = cursor.fetchone()
             self.assertIsNotNone(version)
-            self.assertEqual(version["version"], 9)
+            self.assertEqual(version["version"], 10)
         finally:
             conn.close()
 

@@ -26,6 +26,7 @@ class WorkerType(str, Enum):
 class WorkerStatus(str, Enum):
     """Status of a GPU worker."""
 
+    STARTING = "starting"  # A paid instance is starting, before agent registration
     CONNECTING = "connecting"  # Created but not yet registered
     IDLE = "idle"  # Ready to accept jobs
     BUSY = "busy"  # Currently running a job
@@ -75,10 +76,29 @@ class Worker:
     source_update: dict[str, Any] | None = None
     package_version: str | None = None
     code_revision: str | None = None
+    power_session: dict | None = None
+
+    @property
+    def stopping(self) -> bool:
+        return bool(self.power_session and self.power_session["stopping"])
+
+    def on_demand_instance(self, user) -> str | None:
+        if (
+            self.provider == "vast"
+            and self.persistent
+            and user.id == self.user_id
+            and user.has_permission("admin.workers")
+            and not self.drain_requested
+            and not self.stopping
+            and not self.current_job_id
+            and "worker_pool" not in self.labels
+        ):
+            return self.labels.get("vast_instance")
+        return None
 
     @property
     def scheduling_status(self) -> WorkerStatus:
-        return WorkerStatus.DRAINING if self.drain_requested else self.status
+        return WorkerStatus.DRAINING if self.drain_requested or self.stopping else self.status
 
     def validate_gpu_ids(self, ids: list[int]) -> None:
         available = {device["index"] for device in self.gpu_info.get("devices", [])}

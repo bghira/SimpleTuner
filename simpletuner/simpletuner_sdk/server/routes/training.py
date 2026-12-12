@@ -27,7 +27,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import ge
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
 
 from ..services.worker_groups import launch_inventory as _launch_workers
-from ..services.worker_groups import resolve_worker_group
+from ..services.worker_groups import launch_status, resolve_worker_group
 
 logger = logging.getLogger(__name__)
 
@@ -144,20 +144,20 @@ async def save_config(request: Request, _user: User = Depends(get_current_user))
 async def list_launch_workers(
     _user: User = Depends(get_current_user), include_offline: bool = False, environment: str | None = None
 ):
-    from .workers import is_worker_connected
-
-    workers = [
-        {
-            "id": worker.worker_id,
-            "name": worker.name,
-            "gpu": worker.gpu_info.get("name"),
-            "status": worker.scheduling_status.value if is_worker_connected(worker.worker_id) else "offline",
-            "multinode_gpus": worker.multinode_gpus,
-            "address": worker.distributed_address,
-            "group_check": bool(worker.gpu_info.get("nccl_group_check")),
-        }
-        for worker in await _launch_workers(_user, include_offline=include_offline)
-    ]
+    workers = []
+    for worker in await _launch_workers(_user, include_offline=include_offline, allow_on_demand=True):
+        status = launch_status(worker, _user)
+        workers.append(
+            {
+                "id": worker.worker_id,
+                "name": worker.name,
+                "gpu": worker.gpu_info.get("name"),
+                "status": status,
+                "multinode_gpus": 0 if status in ("on_demand", "starting") else worker.multinode_gpus,
+                "address": worker.distributed_address,
+                "group_check": bool(worker.gpu_info.get("nccl_group_check")),
+            }
+        )
     if environment is None:
         return workers
     store = training_service.get_config_store()
@@ -262,9 +262,12 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
     else:
         ids = [] if destination == "local" else destination.split(",")
     if ids:
+        on_demand = ids == [destination] and request.headers.get("X-On-Demand-Worker") == destination
         try:
             selected = resolve_worker_group(
-                ids, await _launch_workers(_user), allow_mixed_gpu_models=bundle.allow_mixed_gpu_models
+                ids,
+                await _launch_workers(_user, allow_on_demand=on_demand),
+                allow_mixed_gpu_models=bundle.allow_mixed_gpu_models,
             )
         except ValueError as exc:
             return f'<div class="alert alert-danger">{escape(str(exc))}</div>'
@@ -303,13 +306,27 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                 bundle.store,
                 _user,
                 ids,
+                on_demand_instance=selected[0].on_demand_instance(_user) if on_demand else None,
                 allow_mixed_gpu_models=bundle.allow_mixed_gpu_models,
                 saved_config_revision=bundle.saved_config_revision,
             )
             if not result.success:
+                if on_demand and selected[0].provider == "vast":
+                    return (
+                        '<div class="alert alert-danger" role="alert">'
+                        f"<strong>Training did not start on {escape(selected[0].name)}.</strong> "
+                        f"{escape(result.error)} "
+                        '<a class="alert-link" href="https://console.vast.ai/instances/" '
+                        'target="_blank" rel="noopener noreferrer">Manage Vast instances</a></div>'
+                    )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
-            state = "queued for" if result.status == "queued" else "submitted to"
             names = ", ".join(escape(w.name) for w in selected)
+            if on_demand and result.status == "queued" and selected[0].provider == "vast":
+                return (
+                    f'<div class="alert alert-info" role="status"><strong>{names}</strong> is starting on Vast.ai. '
+                    f"Training is queued until the worker connects.<br><small>Job ID: {escape(result.job_id)}</small></div>"
+                )
+            state = "queued for" if result.status == "queued" else "submitted to"
             return (
                 f'<div class="alert alert-info">Training {state} <strong>{names}</strong>.'
                 f"<br><small>Job ID: {escape(result.job_id)}</small></div>"

@@ -479,7 +479,14 @@ if (!window.__trainerActionHTMXBound) {
     });
 
     window.trainingLaunchPicker = (remoteOnly = false) => ({
-        ...window.workerGroupSelection(),
+        ...window.workerGroupSelection(true),
+        get startsOnDemand() {
+            return this.selected.length === 1 && ['on_demand', 'starting'].includes(this.lookup(this.selected[0])?.status);
+        },
+        get launchLabel() {
+            if (!this.startsOnDemand) return 'Run on selected workers';
+            return this.lookup(this.selected[0]).status === 'starting' ? 'Queue on starting GPU' : 'Start paid GPU and run';
+        },
         get canLaunchSelected() {
             return this.selected.length > 0 && this.selected.every(id => {
                 const worker = this.lookup(id);
@@ -508,6 +515,7 @@ if (!window.__trainerActionHTMXBound) {
         launch(destination) {
             this.$refs.picker.close();
             this.$refs.run.dataset.destination = destination;
+            this.$refs.run.dataset.onDemand = this.startsOnDemand && destination === this.selected[0] ? destination : '';
             this.$refs.run.dataset.allowMixedGpuModels = String(this.allowMixedGpuModels);
             htmx.trigger(this.$refs.run, 'launch-selected');
         },

@@ -154,10 +154,14 @@ class WorkerManager:
             self._health_checks_resumed_at = now
             logger.warning("Health checks resumed after a pause. Allowing workers time to reconnect.")
         self._last_health_check = now
-        workers = await self.worker_repository.list_workers()
+        workers = await self.worker_repository.list_workers(limit=-1)
 
         for worker in workers:
             await self._check_worker(worker, now)
+
+        powered = [w.worker_id for w in workers if w.power_session]
+        if powered:
+            await self.dispatch_pending_jobs(reconcile=powered)
 
     async def _check_worker(self, worker, now: datetime):
         """Check individual worker health."""
@@ -171,7 +175,7 @@ class WorkerManager:
 
         if worker.status == WorkerStatus.CONNECTING:
             # The pool scheduler enforces the approved connection deadline and verifies teardown.
-            if "worker_pool" in worker.labels:
+            if "worker_pool" in worker.labels or worker.power_session:
                 return
             time_since_created = now - worker.created_at
             if time_since_created > self.connecting_timeout:
@@ -306,7 +310,7 @@ class WorkerManager:
         logger.info(f"Cleaning up ephemeral worker {worker.worker_id}")
         await self.worker_repository.delete_worker(worker.worker_id)
 
-    async def dispatch_pending_jobs(self):
+    async def dispatch_pending_jobs(self, *, reconcile=()):
         """Try to dispatch pending jobs to idle workers."""
         async with self._dispatch_lock:
             try:
@@ -328,6 +332,20 @@ class WorkerManager:
                     await self.job_store.update_job(
                         job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
                     )
+
+            if reconcile:
+                from .cloud.worker_power import reconcile_power
+
+                for worker_id in reconcile:
+                    worker = await self.worker_repository.get_worker(worker_id)
+                    if worker and worker.power_session:
+                        waiting = [
+                            job
+                            for job in pending_jobs
+                            if (job.metadata or {}).get("target_worker_id") == worker_id
+                            or worker_id in (job.metadata or {}).get("target_worker_ids", [])
+                        ]
+                        await reconcile_power(self, worker, waiting)
 
     @staticmethod
     async def _submit_event(job):
@@ -361,9 +379,13 @@ class WorkerManager:
         user = await UserStore().get_user(job.user_id)
         inventory = await launch_inventory(user, include_offline=True, repository=self.worker_repository)
         try:
-            return resolve_worker_group(
+            workers = resolve_worker_group(
                 ids, inventory, allow_mixed_gpu_models=job.metadata.get("allow_mixed_gpu_models") is True
             )
+            instance = job.metadata.get("on_demand_instance")
+            if instance and not workers[0].current_job_id and workers[0].on_demand_instance(user) != instance:
+                raise ValueError("The selected on-demand worker is no longer available.")
+            return workers
         except ValueError as exc:
             await self.job_store.update_job(
                 job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
@@ -501,6 +523,8 @@ class WorkerManager:
 
     async def _find_available_worker(self, job):
         """Find an idle worker that can handle the job."""
+        from ..routes.workers import is_worker_connected
+
         metadata = job.metadata or {}
         if worker_id := metadata.get("target_worker_id"):
             from ..models.worker import WorkerStatus
@@ -508,13 +532,17 @@ class WorkerManager:
             workers = await self._resolve_selected_workers(job, [worker_id])
             if workers:
                 (worker,) = workers
+                if metadata.get("on_demand_instance") and not is_worker_connected(worker_id):
+                    from .cloud.worker_power import start_for_job
+
+                    if not worker.current_job_id and not worker.power_session:
+                        await start_for_job(self, worker, job, metadata["on_demand_instance"])
+                    return None
                 if worker.scheduling_status == WorkerStatus.IDLE and not worker.current_job_id:
                     return worker
             return None
 
         from simpletuner.helpers.data_backend.hub_credentials import config_names
-
-        from ..routes.workers import is_worker_connected
 
         owner = {"user_id": job.user_id} if config_names(metadata.get("config", {})) else {}
         required_gpu = metadata.get("required_gpu", {})

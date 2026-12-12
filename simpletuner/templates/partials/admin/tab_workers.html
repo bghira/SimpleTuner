@@ -22,6 +22,7 @@
                         <div>
                             <div class="text-muted small">Total Workers</div>
                             <div class="h4 mb-0" x-text="workerStats.total">0</div>
+                            <small class="text-warning" x-show="workerStats.starting" x-text="workerStats.starting + ' starting'"></small>
                         </div>
                         <i class="fas fa-server fa-2x text-muted"></i>
                     </div>
