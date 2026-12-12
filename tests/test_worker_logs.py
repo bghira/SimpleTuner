@@ -90,6 +90,47 @@ class WorkerLogsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await worker_logs.get_worker_logs(self.worker, self.user))["source"], "submitted")
             self.assertEqual(service.get_logs.await_count, 2)
 
+    async def test_missing_vast_container_explains_instance_state_without_hiding_logs(self):
+        instance = {
+            "id": 123,
+            "label": "node",
+            "cur_state": "stopped",
+            "intended_status": "stopped",
+            "actual_status": "loading",
+        }
+        missing = "Error response from daemon: No such container: C.123"
+        output = missing + "\n"
+
+        def handler(request):
+            if request.url.path == "/api/v0/instances/":
+                return httpx.Response(200, json={"instances": [instance]})
+            if request.url.path == "/api/v0/instances/request_logs/123/":
+                return httpx.Response(200, json={"success": True, "result_url": "https://example.test/log"})
+            self.assertEqual(str(request.url), "https://example.test/log")
+            return httpx.Response(206, text=output)
+
+        client = httpx.AsyncClient
+        with (
+            patch.object(worker_logs.VastPoolProvider, "client", return_value=VastClient("test-token")),
+            patch.object(
+                httpx, "AsyncClient", side_effect=lambda **kw: client(transport=httpx.MockTransport(handler), **kw)
+            ),
+        ):
+            result = await worker_logs.get_worker_logs(self.worker, self.user)
+            self.assertIn("instance #123 is stopped", result["notice"])
+            self.assertEqual(result["logs"], "")
+            await self.add_job("last", 7, 11, "node", "saved output")
+            result = await worker_logs.get_worker_logs(self.worker, self.user)
+            self.assertEqual((result["source"], result["job_id"], result["logs"]), ("submitted", "last", "saved output"))
+            self.assertIn("stopped", result["notice"])
+            instance["intended_status"] = "running"
+            self.assertIn("starting", (await worker_logs.get_worker_logs(self.worker, self.user))["notice"])
+            instance.update(cur_state="running", actual_status="running")
+            self.assertIn("Docker could not find", (await worker_logs.get_worker_logs(self.worker, self.user))["notice"])
+            for output in (missing + "4", "trainer output\n" + missing):
+                result = await worker_logs.get_worker_logs(self.worker, self.user)
+                self.assertEqual(result, {"source": "vast", "logs": output, "job_id": None})
+
     async def test_vast_download_waits_for_container_output_without_forwarding_token(self):
         url = "https://s3.amazonaws.com/vast.ai/instance_logs/demo.log"
         downloads = iter([404, 206])

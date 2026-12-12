@@ -15,6 +15,10 @@ VAST_WORKER_DISK_GB = 60
 VAST_WORKER_IMAGE = "ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1"
 
 
+class VastContainerMissing(Exception):
+    """Docker could not find the requested worker container."""
+
+
 class VastOfferConflict(ValueError):
     """An offer or attachment changed since it was displayed."""
 
@@ -168,19 +172,18 @@ class VastClient:
     async def account_id(self) -> int:
         return int(json.loads(await self._request("GET", "users/current/"))["id"])
 
-    async def _has_worker_instance(self, instance_id: int, worker_id: str) -> bool:
+    async def _find_worker_instance(self, instance_id: int, worker_id: str) -> dict | None:
         result = json.loads(await self._request("GET", "instances/"))
         if result.get("success") is False or not isinstance(result["instances"], list):
             raise ValueError("Unable to verify Vast inventory")
         instance = next((item for item in result["instances"] if int(item["id"]) == instance_id), None)
-        if instance is None:
-            return False
-        if instance.get("label") != worker_id:
+        if instance is not None and instance.get("label") != worker_id:
             raise ValueError("Instance no longer matches this worker")
-        return True
+        return instance
 
     async def worker_logs(self, instance_id: int, worker_id: str) -> str:
-        if not await self._has_worker_instance(instance_id, worker_id):
+        instance = await self._find_worker_instance(instance_id, worker_id)
+        if instance is None:
             return ""
         result = json.loads(await self._request("PUT", f"instances/request_logs/{instance_id}/", json={"tail": "1000"}))
         if result.get("success") is False or not result.get("result_url"):
@@ -196,13 +199,25 @@ class VastClient:
                 response = await client.get(url, headers={"Range": f"bytes=-{WORKER_LOG_TAIL_SIZE}"})
                 if response.status_code not in (403, 404):
                     response.raise_for_status()
-                    return response.text
+                    text = response.text
+                    if text.strip() == f"Error response from daemon: No such container: C.{instance_id}":
+                        name = f"Vast.ai instance #{instance_id}"
+                        if instance.get("cur_state") == instance.get("intended_status") == "stopped":
+                            raise VastContainerMissing(f"{name} is stopped. No container logs are available.")
+                        if instance.get("actual_status") in ("loading", "scheduling"):
+                            raise VastContainerMissing(
+                                f"{name} is starting. Check the logs again once the container starts."
+                            )
+                        raise VastContainerMissing(
+                            f"Docker could not find the container for {name}. Check the instance in Vast.ai."
+                        )
+                    return text
         return ""
 
     async def release_worker(self, instance_id: int, worker_id: str, account: int) -> bool:
         if await self.account_id() != account:
             raise ValueError("Vast account changed")
-        if not await self._has_worker_instance(instance_id, worker_id):
+        if await self._find_worker_instance(instance_id, worker_id) is None:
             return True
         await self._request("DELETE", f"instances/{instance_id}/")
         return False

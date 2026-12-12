@@ -13,6 +13,7 @@ from .cloud.job_logs import worker_log_lines
 from .cloud.pool_providers import ReplicatePoolProvider, VastPoolProvider
 from .cloud.storage.job_repository import get_job_repository
 from .cloud.storage.worker_pools import WorkerPoolStore
+from .cloud.vast_client import VastContainerMissing
 from .kubeflow_job_service import get_kubeflow_job_service
 
 logger = logging.getLogger(__name__)
@@ -44,10 +45,13 @@ async def _provider_logs(worker: Worker, user_scope: int | None) -> str | None:
 
 
 async def get_worker_logs(worker: Worker, user: User) -> dict:
+    notice = None
     user_scope = None if user.has_permission("job.view.all") else user.id
     if worker.provider and user_scope in (None, worker.user_id):
         try:
             logs = await _provider_logs(worker, user_scope)
+        except VastContainerMissing as exc:
+            notice = str(exc)
         except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError) as exc:
             # Upstream errors can include credentials in signed URLs.
             logger.warning("Could not retrieve %s logs for %s (%s)", worker.provider, worker.worker_id, type(exc).__name__)
@@ -58,7 +62,10 @@ async def get_worker_logs(worker: Worker, user: User) -> dict:
                     return {"source": worker.provider, "logs": text, "job_id": None}
 
     snapshot = await get_job_repository().latest_worker_log(worker.worker_id, user_scope)
+    result = {"source": "submitted", "logs": "", "job_id": None}
+    if notice:
+        result.update(source=worker.provider, notice=notice)
     if snapshot:
         job_id, tail = snapshot
-        return {"source": "submitted", "logs": "\n".join(worker_log_lines(tail)), "job_id": job_id}
-    return {"source": "submitted", "logs": "", "job_id": None}
+        result.update(source="submitted", logs="\n".join(worker_log_lines(tail)), job_id=job_id)
+    return result
