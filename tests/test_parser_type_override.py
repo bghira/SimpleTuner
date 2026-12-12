@@ -8,6 +8,21 @@ class TestParserTypeOverride(unittest.TestCase):
     def setUp(self):
         cmd_args._ARG_PARSER_CACHE = None
 
+    def test_z_image_family_spellings(self):
+        parser = cmd_args.get_argument_parser()
+        for family in ("z-image", "z_image"):
+            with self.subTest(family=family):
+                args = parser.parse_args(
+                    [
+                        f"--model_family={family}",
+                        "--model_type=lora",
+                        "--optimizer=adamw_bf16",
+                        "--output_dir=output",
+                        "--data_backend_config=config/multidatabackend.json",
+                    ]
+                )
+                self.assertEqual(args.model_family, "z_image")
+
     def test_optimizer_beta1_uses_float_type(self):
         parser = cmd_args.get_argument_parser()
         action = next(action for action in parser._actions if "--optimizer_beta1" in action.option_strings)
