@@ -58,6 +58,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         }
         self.actions = []
         self.decline = False
+        self.refusal = None
         self.http_client = client = httpx.AsyncClient
         self.enterContext(
             patch.object(
@@ -77,6 +78,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.method, "PUT")
         state = json.loads(request.content)["state"]
         self.actions.append(state)
+        if self.refusal is not None:
+            return self.refusal
         if self.decline:
             return httpx.Response(200, json={"success": False})
         self.instance.update(cur_state=state, intended_status=state)
@@ -114,9 +117,17 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("unavailable", stale.text)
                 self.assertEqual(self.actions, [])
                 headers["X-On-Demand-Worker"] = self.worker.worker_id
+                self.refusal = httpx.Response(200, json={"success": False, "msg": "<secret> No available GPUs"})
+                refused = await api.post("/api/training/start", headers=headers)
+                self.assertIn("Training did not start on Vast #31", refused.text)
+                self.assertIn("select another worker", refused.text)
+                self.assertIn("https://console.vast.ai/instances/", refused.text)
+                self.assertNotIn("secret", refused.text)
+                self.assertEqual(self.actions, ["running"])
+                self.refusal = None
                 response = await api.post("/api/training/start", headers=headers)
                 self.assertIn("Training queued for", response.text)
-                self.assertEqual(self.actions, ["running"])
+                self.assertEqual(self.actions, ["running", "running"])
                 local.assert_not_called()
 
     async def test_cli_preview_and_no_wait_leave_the_rental_stopped(self):
@@ -203,6 +214,39 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         job = await self.submit()
         await self.manager._check_all_workers()
         self.assertEqual((await self.jobs.get_job(job.job_id)).status, "failed")
+        self.assertEqual(self.actions, ["running", "stopped"])
+
+    async def test_start_rejections_explain_the_next_step_without_leaking_provider_text(self):
+        for status, body, expected in (
+            (200, {"success": False}, "doesn't reserve a GPU"),
+            (200, {"success": False, "error": "insufficient_credit", "msg": "secret"}, "billing"),
+            (400, {"msg": "Insufficient funds secret"}, "billing"),
+            (400, {"error": "no_gpus_available", "msg": "secret"}, "no free GPU"),
+            (200, {"success": False, "msg": "Not enough free GPUs on this machine"}, "no free GPU"),
+            (403, {"error": "secret"}, "permissions"),
+            (404, {"msg": "secret"}, "rental could not be found"),
+            (429, {"error": "secret"}, "rate limiting"),
+            (409, {"msg": "Host offline secret"}, "host is offline"),
+        ):
+            with self.subTest(status=status, expected=expected):
+                self.refusal = httpx.Response(status, json=body)
+                result = await self.submit()
+                self.assertFalse(result.success)
+                self.assertIn(expected, result.error)
+                self.assertIn("#42", result.error)
+                self.assertNotIn("secret", result.error)
+                self.assertIsNone((await self.repo.get_worker(self.worker.worker_id)).power_session)
+                self.assertEqual((await self.jobs.get_job(result.job_id)).error_message, result.error)
+
+    async def test_unknown_start_result_keeps_cleanup_ownership(self):
+        self.refusal = httpx.Response(502, text="secret")
+        result = await self.submit()
+        self.assertFalse(result.success)
+        self.assertIn("did not confirm", result.error)
+        self.assertNotIn("secret", result.error)
+        self.refusal = None
+        self.instance.update(cur_state="running", intended_status="running")
+        await self.manager._check_all_workers()
         self.assertEqual(self.actions, ["running", "stopped"])
 
     async def test_no_takeover_or_replacement(self):

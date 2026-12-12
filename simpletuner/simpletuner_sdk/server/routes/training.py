@@ -311,6 +311,14 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                 saved_config_revision=bundle.saved_config_revision,
             )
             if not result.success:
+                if on_demand and selected[0].provider == "vast":
+                    return (
+                        '<div class="alert alert-danger" role="alert">'
+                        f"<strong>Training did not start on {escape(selected[0].name)}.</strong> "
+                        f"{escape(result.error)} "
+                        '<a class="alert-link" href="https://console.vast.ai/instances/" '
+                        'target="_blank" rel="noopener noreferrer">Manage Vast instances</a></div>'
+                    )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
             state = "queued for" if result.status == "queued" else "submitted to"
             names = ", ".join(escape(w.name) for w in selected)

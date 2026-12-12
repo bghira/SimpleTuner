@@ -20,6 +20,50 @@ class VastOfferConflict(ValueError):
     """An offer or attachment changed since it was displayed."""
 
 
+def _power_error(instance_id: int, state: str, status: int, payload: dict) -> VastOfferConflict:
+    action = "start" if state == "running" else "stop"
+    prefix = f"Vast.ai couldn't {action} instance #{instance_id}. "
+    # Provider text can include credentials. Only return known explanations to the job log.
+    detail = " ".join(str(payload.get(key, "")) for key in ("error", "msg", "message")).lower()
+    detail = " ".join(detail.replace("_", " ").replace("-", " ").split())
+    if status == 402 or any(term in detail for term in ("credit", "funds", "balance", "payment", "billing")):
+        reason = "Check your Vast.ai billing and available credit before trying again."
+    elif status in (401, 403) or any(term in detail for term in ("api key", "permission", "unauthorized")):
+        reason = "Check the API key and its instance management permissions in Vast.ai."
+    elif status == 404 or "instance not found" in detail:
+        reason = "The rental could not be found. Check the account or choose another worker."
+    elif status == 429 or "rate limit" in detail:
+        reason = "Vast.ai is rate limiting requests. Wait a moment and try again."
+    elif (
+        state == "running"
+        and "gpu" in detail
+        and any(
+            term in detail
+            for term in (
+                "unavailable",
+                "not available",
+                "not enough",
+                "no free",
+                "no available",
+                "no gpu",
+                "insufficient",
+                "in use",
+                "already rented",
+                "busy",
+                "not free",
+            )
+        )
+    ):
+        reason = "This machine has no free GPU for the rental. Retry later or select another worker."
+    elif "offline" in detail:
+        reason = "The host is offline. Wait for it to reconnect or choose another worker."
+    else:
+        reason = "Open Instances in Vast.ai to check the rental."
+        if state == "running":
+            reason += " A stopped instance keeps the disk but doesn't reserve a GPU. Retry later or select another worker."
+    return VastOfferConflict(prefix + reason)
+
+
 class VastOffer(BaseModel):
     id: int
     host_id: int
@@ -190,11 +234,22 @@ class VastClient:
         return instance
 
     async def set_instance_state(self, instance_id: int, state: Literal["running", "stopped"]):
-        result = VastMutationResult.model_validate_json(
-            await self._request("PUT", f"instances/{instance_id}/", json={"state": state})
-        )
-        if not result.success:
-            raise VastOfferConflict(f"Vast declined the requested state ({state}). Check GPU availability.")
+        try:
+            raw = await self._request("PUT", f"instances/{instance_id}/", json={"state": state})
+        except httpx.HTTPStatusError as exc:
+            response = exc.response
+            if not response.is_client_error or response.status_code == 408:
+                raise
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = {}
+            raise _power_error(
+                instance_id, state, response.status_code, payload if isinstance(payload, dict) else {}
+            ) from exc
+        payload = json.loads(raw)
+        if not VastMutationResult.model_validate(payload).success:
+            raise _power_error(instance_id, state, 200, payload)
 
     async def worker_logs(self, instance_id: int, worker_id: str) -> str:
         if not await self._has_worker_instance(instance_id, worker_id):

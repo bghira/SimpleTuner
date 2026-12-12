@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 async def start_for_job(manager, worker, job, instance_id):
     """Claim a stopped rental before sending the one billable start request."""
+    claimed = None
     try:
         remote = manager.remote_access
         if not remote or not remote.advertised_url:
@@ -50,7 +51,14 @@ async def start_for_job(manager, worker, job, instance_id):
     except VastOfferConflict as exc:
         error = str(exc)
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
-        error = "Could not start the Vast worker. Check the instance and API key."
+        if claimed:
+            error = (
+                f"Vast.ai did not confirm whether instance #{instance_id} started. "
+                "Training was not dispatched. Check the instance before retrying. "
+                "SimpleTuner will check for a running GPU and stop it when the queue is empty."
+            )
+        else:
+            error = f"Could not verify Vast.ai instance #{instance_id}. Check the rental and API key before retrying."
     await manager.job_store.update_job(job.job_id, {"status": "failed", "error_message": error}, expected_status="pending")
 
 
