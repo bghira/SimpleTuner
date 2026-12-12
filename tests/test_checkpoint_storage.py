@@ -284,7 +284,7 @@ class WorkerResumeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200)
         agent = WorkerAgent(WorkerConfig(orchestrator_url=host, worker_token="replacement", name="new", persistent=True))
         job = await self.jobs.get("new")
-        worker = SimpleNamespace(worker_id="replacement", provider="vast", gpu_info={})
+        worker = SimpleNamespace(worker_id="replacement", user_id=1, provider="vast", gpu_info={})
         with self.assertRaisesRegex(StorageConflict, "Update all selected workers"):
             await WorkerManager._submit_event(job, [worker])
         worker.gpu_info["checkpoint_storage"] = True
