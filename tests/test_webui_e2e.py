@@ -680,6 +680,51 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def test_vast_launch_notice_follows_its_job_without_reloading(self):
+        import asyncio
+
+        from simpletuner.simpletuner_sdk.server.routes.training import _vast_launch_notice
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        job_id = "wjob-vast-launch"
+        self.register_job(job_id, "Vast GPU", "RTX 3090", status="pending")
+        failed_id = "wjob-fast-failure"
+        self.register_job(failed_id, "Other GPU", "A100", status="failed", error_message="Invalid <config>")
+        repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            wait = WebDriverWait(driver, 20)
+            vast = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']")))
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            vast.click()
+            cloud = wait.until(EC.presence_of_element_located((By.ID, "cloud-vast-training-status")))
+            driver.execute_script(
+                "arguments[0].innerHTML = arguments[1]", cloud, _vast_launch_notice(failed_id, "Other GPU")
+            )
+            status = driver.find_element(By.ID, "training-status")
+            driver.execute_script("arguments[0].innerHTML = arguments[1]", status, _vast_launch_notice(job_id, "Vast GPU"))
+            driver.execute_script("Alpine.store('trainer').refreshManualTargets()")
+            wait.until(lambda _: "Invalid <config>" in cloud.text)
+            self.assertNotIn("is starting", cloud.text)
+            self.assertIn("is starting on Vast.ai", status.text)
+            asyncio.run(repo.update(job_id, {"status": "running"}))
+            wait.until(lambda _: not status.text)
+            asyncio.run(repo.update(job_id, {"status": "failed", "error_message": "Training exited with code 1"}))
+            driver.execute_script(
+                "window.dispatchEvent(new CustomEvent('training-status', {detail: {job_id: arguments[0], status: 'failed'}}))",
+                job_id,
+            )
+            wait.until(lambda _: "Training exited with code 1" in status.text)
+            self.assertNotIn("is starting", status.text)
+            self.assertIn(job_id, status.text)
+            self.assertTrue(status.find_element(By.LINK_TEXT, "Job Queue").get_attribute("href").endswith("#job_queue"))
+            status.find_element(By.CSS_SELECTOR, "[aria-label='Dismiss']").click()
+            wait.until(lambda _: not status.text)
+
+        self.for_each_browser("vast_launch_notice", scenario)
+
     def test_job_details_link_to_the_received_worker_outputs(self):
         import asyncio
         from uuid import uuid4
