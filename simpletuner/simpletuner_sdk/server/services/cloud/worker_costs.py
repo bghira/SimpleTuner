@@ -12,6 +12,10 @@ Rate = Annotated[FiniteFloat, Field(ge=0)]
 logger = logging.getLogger(__name__)
 
 
+class RentalConflict(ValueError):
+    """The requested provider action is unsafe for the current rental."""
+
+
 class WorkerCost(BaseModel):
     resource_id: str
     state: str
@@ -22,6 +26,7 @@ class WorkerCost(BaseModel):
     disk_gb: float | None = None
     download_per_tib: Rate | None = None
     upload_per_tib: Rate | None = None
+    can_delete: bool = False
     estimated: bool = False
     hardware: str | None = None
 

@@ -395,6 +395,51 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         await self.manager._check_all_workers()
         self.assertEqual(self.actions, ["running", "stopped"])
 
+    async def test_stopped_instance_deletion_keeps_registration_and_checks_live_state(self):
+        from fastapi import HTTPException
+
+        deleted = []
+
+        def handler(request):
+            if request.method == "DELETE":
+                deleted.append(request.url.path)
+                return httpx.Response(200, json={"success": True})
+            return self.vast(request)
+
+        httpx.AsyncClient.side_effect = lambda **kw: self.http_client(transport=httpx.MockTransport(handler), **kw)
+        ident = self.worker.worker_id
+
+        async def reject(code=409, resource="42"):
+            with self.assertRaises(HTTPException) as exc:
+                await workers.delete_worker_instance(ident, resource, self.user)
+            self.assertEqual(exc.exception.status_code, code)
+
+        with patch.object(self.user, "id", 9):
+            await reject(403)
+        await reject(resource="99")
+        for key, value in (
+            ("label", "other"),
+            ("intended_status", "running"),
+            ("actual_status", "scheduling"),
+            ("cur_state", "running"),
+        ):
+            with patch.dict(self.instance, {key: value}):
+                await reject()
+        self.instance.update(actual_status="exited")
+        with patch.dict(workers.worker_streams, {ident: asyncio.Queue()}):
+            await reject()
+        await self.repo.update_worker(ident, {"current_job_id": "busy"})
+        await reject()
+        await self.repo.update_worker(ident, {"current_job_id": None})
+        with patch.object(self.jobs, "list_jobs", return_value=[SimpleNamespace(metadata={"target_worker_id": ident})]):
+            await reject()
+        self.assertFalse(deleted)
+        await workers.delete_worker_instance(ident, "42", self.user)
+        self.assertEqual(deleted, ["/api/v0/instances/42/"])
+        record = await self.repo.get_worker(ident)
+        self.assertEqual(record.on_demand_instance(self.user), "42")
+        self.assertEqual(record.token_hash, self.worker.token_hash)
+
     async def test_declined_gpu_start_cancels_scheduling_and_verifies_stop_after_restart(self):
         def scheduling(request):
             if request.method == "PUT" and json.loads(request.content)["state"] == "running":

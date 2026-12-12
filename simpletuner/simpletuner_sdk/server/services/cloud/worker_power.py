@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 
 from ..worker_credentials import generate_worker_token, hash_token
-from .pool_providers import VastPoolProvider
+from .pool_providers import VastPoolProvider, pool_providers
 from .storage.worker_pools import WorkerPoolStore
 from .vast_client import (
     VAST_WORKER_DISK_GB,
@@ -17,8 +17,42 @@ from .vast_client import (
     search_vast_offers,
     worker_connection_error,
 )
+from .worker_costs import RentalConflict
 
 logger = logging.getLogger(__name__)
+
+
+async def delete_stopped_rental(manager, worker, resource_id):
+    """Serialize with starts and image changes. Never remove the worker or its attached volume."""
+    from ...routes.workers import is_worker_connected, worker_scheduling_lock
+
+    async with worker_scheduling_lock(worker.worker_id):
+        latest = await manager.worker_repository.get_worker(worker.worker_id)
+        if (
+            not latest
+            or latest.user_id != worker.user_id
+            or latest.provider != worker.provider
+            or latest.status.value != "offline"
+            or latest.current_job_id
+            or latest.power_session
+            or is_worker_connected(worker.worker_id)
+        ):
+            raise RentalConflict("The worker is no longer offline and idle. Refresh and try again.")
+        provider = pool_providers(worker.user_id).get(worker.provider)
+        delete = getattr(provider, "delete_stopped", None)
+        if not delete:
+            raise RentalConflict("This provider does not support deleting stopped instances.")
+        pending = await manager.job_store.list_jobs(provider="worker", status="pending", limit=-1)
+        for job in pending:
+            meta = job.metadata or {}
+            if meta.get("target_worker_id") == worker.worker_id or worker.worker_id in meta.get("target_worker_ids", []):
+                raise RentalConflict("A queued job needs this worker.")
+        try:
+            await delete(latest, resource_id)
+        except RentalConflict:
+            raise
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RentalConflict("Could not verify the rental. Check the account and instance status.") from exc
 
 
 async def _replacement_terms(client, worker, job):

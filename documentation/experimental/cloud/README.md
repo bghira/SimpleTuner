@@ -48,6 +48,8 @@ Choose **Start paid GPU and run** to wake a stopped worker. If Vast declines the
 
 If you deleted the instance, a paid launch can rent the same machine again within the saved GPU and disk rates. Older workers and higher rates require a fresh quote. Review the GPU count, image, volume and charges in the alert, then choose **Recreate and run** to approve those limits and start the submitted job. SimpleTuner checks the price again before renting. The new disk is empty. A saved volume must be available to reattach.
 
+In **GPU Workers**, expand a row to see connection details and hourly charges. Replicate rates are estimates. For a stopped, standalone Vast instance, **Delete stopped instance** permanently erases its disk and keeps the worker registered. Separately rented volumes keep billing.
+
 ### Keep data between workers
 
 Open **Volumes** in the Vast.ai tab to list, rent, or delete volumes. SimpleTuner uses the server's `VAST_API_KEY` when set. Otherwise it uses the personal key saved in the Vast.ai tab. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.

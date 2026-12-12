@@ -558,7 +558,10 @@ class WorkerManager:
                     from .cloud.worker_power import start_for_job
 
                     if not worker.current_job_id and not worker.power_session:
-                        await start_for_job(self, worker, job, metadata["on_demand_instance"])
+                        from ..routes.workers import worker_scheduling_lock
+
+                        async with worker_scheduling_lock(worker_id):
+                            await start_for_job(self, worker, job, metadata["on_demand_instance"])
                     return None
                 if worker.scheduling_status == WorkerStatus.IDLE and not worker.current_job_id:
                     return worker

@@ -268,14 +268,25 @@ class ConfigureWorkerTestCase(WebUITestCase):
             wait = WebDriverWait(driver, 15)
             table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
             self.dismiss_onboarding(driver)
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+
+            def click(element):
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
             driver.execute_script(
                 """
                 const fetch = window.fetch;
                 window.workerRows = [{worker_id:'manual',name:'Manual GPU',status:'idle'}];
                 window.fetch = (...args) => {
                     if (args[0] === '/api/admin/workers') return Promise.resolve(Response.json({workers:window.workerRows}));
+                    if (args[0] === '/api/admin/workers/rental/instances/42') {
+                        window.deleted = args[1].method;
+                        return Promise.resolve(Response.json({success:true}));
+                    }
                     if (args[0] === '/api/admin/workers/costs') return Promise.resolve(Response.json({
-                        rental:{resource_id:'42',state:'stopped',current:0.0111,running:0.2778,storage:0.0111,disk_gb:60},
+                        rental:{resource_id:'42',state:'stopped',can_delete:true,compute:0,current:0.0111,running:0.2778,storage:0.0111,disk_gb:60},
                         cog:{resource_id:'prediction',state:'processing',estimated:true,current:14.4}
                     }));
                     return fetch(...args);
@@ -283,7 +294,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 """
             )
             refresh = driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]')
-            refresh.click()
+            click(refresh)
             wait.until(lambda _: "Manual GPU" in table.text)
             self.assertNotIn("COST/HR", table.text)
             driver.execute_script(
@@ -292,13 +303,39 @@ class ConfigureWorkerTestCase(WebUITestCase):
                                      {worker_id:'cog',name:'Cog GPU',status:'busy',provider:'replicate'});
             """
             )
-            refresh.click()
+            click(refresh)
             wait.until(lambda _: "$0.0111" in table.text)
             self.assertIn("COST/HR", table.text)
             self.assertIn("≈ $14.4000", table.text)
             self.assertIn("—", table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Manual GPU']]").text)
+            manual = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Manual GPU']]")
+            click(manual)
+            wait.until(lambda _: "Worker ID" in table.text)
+            self.assertNotIn("Instance charges", table.text)
+            cog = table.find_element(By.CSS_SELECTOR, "button[aria-label='Details for Cog GPU']")
+            cog.send_keys(Keys.ENTER)
+            wait.until(lambda _: "live prediction status" in table.text)
+            self.assertNotIn("Delete stopped instance", table.text)
+            rental = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
+            click(rental)
+            wait.until(lambda _: "60 GB" in table.text)
+            self.assertIn("$0.0000", table.text)
+            self.assertIn("$0.2778", table.text)
+            remove = table.find_element(By.CSS_SELECTOR, ".worker-detail .btn-outline-danger")
+            click(remove)
+            confirmation = wait.until(EC.alert_is_present())
+            self.assertIn("permanently erased", confirmation.text)
+            confirmation.dismiss()
+            self.assertIsNone(driver.execute_script("return window.deleted"))
+            click(remove)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: "still registered" in table.text)
+            self.assertEqual(driver.execute_script("return window.deleted"), "DELETE")
+            self.assertIn("Vast GPU", table.text)
+            click(rental)
+            wait.until(lambda _: "Instance charges" not in table.text)
             driver.execute_script("window.workerRows.length=1")
-            refresh.click()
+            click(refresh)
             wait.until(lambda _: "COST/HR" not in table.text)
 
         self.for_each_browser("worker_costs", scenario)

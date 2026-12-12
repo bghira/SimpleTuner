@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, PositiveInt, computed_field
 from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
 
 from ..worker_credentials import hash_token
-from .worker_costs import Rate, WorkerCost
+from .worker_costs import Rate, RentalConflict, WorkerCost
 
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
@@ -72,7 +72,7 @@ class VastContainerMissing(Exception):
     """Docker could not find the requested worker container."""
 
 
-class VastOfferConflict(ValueError):
+class VastOfferConflict(RentalConflict):
     """An offer or attachment changed since it was displayed."""
 
 
@@ -262,6 +262,10 @@ class VastInstance(BaseModel):
     internet_down_cost_per_tb: Rate | None = Field(default=None, exclude=True)
     internet_up_cost_per_tb: Rate | None = Field(default=None, exclude=True)
 
+    @property
+    def stopped(self) -> bool:
+        return self.cur_state == self.intended_status == "stopped" and self.actual_status in ("exited", "stopped")
+
     @computed_field
     @property
     def cost(self) -> WorkerCost:
@@ -420,6 +424,21 @@ class VastClient:
                         )
                     return text
         return ""
+
+    async def delete_stopped_instance(self, instance_id: int, worker_id: str, account: int | None):
+        if account is not None and await self.account_id() != account:
+            raise VastOfferConflict("The Vast account changed. Restore the original API key.")
+        try:
+            instance = await self.worker_instance(instance_id, worker_id)
+        except VastInstanceMissing:
+            if await self.replacement_candidate(instance_id, worker_id):
+                raise VastOfferConflict("The worker rental changed. Refresh the worker list.")
+            return
+        if not VastInstance.model_validate(instance).stopped:
+            raise VastOfferConflict("Vast has not confirmed that this instance is stopped.")
+        result = await self._request("DELETE", f"instances/{instance_id}/", json={})
+        if not VastMutationResult.model_validate_json(result).success:
+            raise VastOfferConflict("Vast declined the deletion. Refresh the instance status before retrying.")
 
     async def release_worker(self, instance_id: int, worker_id: str, account: int) -> bool:
         if await self.account_id() != account:

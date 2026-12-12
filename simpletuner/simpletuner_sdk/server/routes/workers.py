@@ -1749,6 +1749,29 @@ async def _worker_removal_impact(worker: Worker) -> WorkerRemovalImpact:
     )
 
 
+@admin_router.delete("/{worker_id}/instances/{resource_id}")
+async def delete_worker_instance(worker_id: str, resource_id: str, user: Optional[User] = Depends(get_optional_user)):
+    import httpx
+
+    from ..services.cloud.worker_costs import RentalConflict
+    from ..services.cloud.worker_power import delete_stopped_rental
+    from ..services.worker_manager import get_worker_manager
+
+    _, worker = await _get_admin_worker(worker_id, user)
+    if worker.user_id != user.id or not user.has_permission("api.access"):
+        raise HTTPException(403, "Only the owner can delete a rental.")
+    manager = get_worker_manager()
+    if not manager:
+        raise HTTPException(503, "Worker scheduler unavailable.")
+    try:
+        await delete_stopped_rental(manager, worker, resource_id)
+    except RentalConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "The provider could not confirm deletion. Refresh the worker list.") from exc
+    return {"success": True}
+
+
 @admin_router.get("/{worker_id}/removal-impact")
 async def worker_removal_impact(worker_id: str, user: User | None = Depends(get_optional_user)) -> WorkerRemovalImpact:
     """Review saved environment assignments and active jobs before removing a worker."""

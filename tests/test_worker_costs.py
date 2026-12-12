@@ -29,6 +29,7 @@ class WorkerCostTests(unittest.IsolatedAsyncioTestCase):
                 label="a",
                 cur_state="stopped",
                 actual_status="exited",
+                intended_status="stopped",
                 dph_total=0.28,
                 dph_base=0.27,
                 storage_total_cost=0.01,
@@ -56,6 +57,8 @@ class WorkerCostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(costs["gone"].current)
         self.assertEqual((costs["a"].current, costs["a"].compute, costs["a"].running), (0.01, 0, 0.28))
         self.assertEqual(costs["a"].download_per_tib, 0)
+        self.assertTrue(costs["a"].can_delete)
+        self.assertFalse(costs["b"].can_delete)
         self.assertEqual((costs["b"].current, costs["b"].compute), (0.34, 0.3))
 
     async def test_replicate_prediction_state_and_profile_estimate_isolated_from_vast_failure(self):

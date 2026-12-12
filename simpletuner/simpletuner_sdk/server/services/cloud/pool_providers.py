@@ -30,15 +30,14 @@ class VastPoolProvider:
         return VastClient(token)
 
     async def worker_costs(self, workers):
-        rentals = {
-            w.worker_id: w.labels.get("pool_resource" if "worker_pool" in w.labels else "vast_instance") for w in workers
-        }
-        if not any(rentals.values()):
+        rentals = [(w, w.labels.get("pool_resource" if "worker_pool" in w.labels else "vast_instance")) for w in workers]
+        if not any(rental for _, rental in rentals):
             return {}
         client = await self.client()
         inventory = {str(i.id): i for i in await client.list_instances()}
         costs = {}
-        for key, rental in rentals.items():
+        for worker, rental in rentals:
+            key = worker.worker_id
             if not rental:
                 continue
             instance = inventory.get(rental)
@@ -46,7 +45,14 @@ class VastPoolProvider:
                 costs[key] = WorkerCost(resource_id=rental, state="not found")
             elif instance.label == key:
                 costs[key] = instance.cost
+                costs[key].can_delete = instance.stopped and "worker_pool" not in worker.labels
         return costs
+
+    async def delete_stopped(self, worker, resource_id):
+        if not worker.persistent or "worker_pool" in worker.labels or worker.labels.get("vast_instance") != resource_id:
+            raise VastOfferConflict("This is not the current standalone Vast rental.")
+        client = await self.client()
+        await client.delete_stopped_instance(int(resource_id), worker.worker_id, (worker.vast_rental or {}).get("account"))
 
     async def quotes(self, targets: list[str], requirements: Requirements):
         await self.client()
