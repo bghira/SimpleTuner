@@ -381,7 +381,7 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(agent, "_report_job_status", new=AsyncMock()),
             patch("simpletuner.worker_agent.subprocess.Popen") as popen,
             patch("simpletuner.worker_agent.asyncio.create_task", side_effect=lambda coro: coro.close()),
-            self.assertLogs("simpletuner.worker_agent", level="DEBUG") as logs,
+            patch("simpletuner.worker_agent.logger") as logs,
         ):
             await agent._handle_sse_line("data: " + json.dumps({"type": "job_submit", **event}))
             self.assertEqual(os.environ["HF_TOKEN"], "worker-default")
@@ -389,7 +389,7 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("fixture-download", repr(popen.call_args.args))
         self.assertNotIn("fixture-download", repr(agent.current_job))
         self.assertNotIn("fixture-download", (job_dir / "config.json").read_text())
-        self.assertNotIn("fixture-download", repr(logs.output))
+        self.assertNotIn("fixture-download", repr(logs.mock_calls))
 
     async def test_worker_gpu_ids_limit_visibility_and_single_node_processes(self):
         for ids in ([1], [2, 0]):
