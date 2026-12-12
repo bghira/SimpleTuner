@@ -5,11 +5,11 @@ import inspect
 import os
 import subprocess
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache, partial
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, Optional, Tuple
 
 import torch
 
@@ -30,6 +30,23 @@ if TYPE_CHECKING:
     from sparse_linear_attention import SparseLinearAttention
 
 logger = get_logger("AttentionBackend")
+
+
+@contextmanager
+def use_native_sdpa() -> Iterator[None]:
+    """Use the saved PyTorch SDPA callable for the duration of a VAE decode."""
+    functional = torch.nn.functional
+    active = functional.scaled_dot_product_attention
+    native = getattr(functional, "scaled_dot_product_attention_sdpa", active)
+    if native is active:
+        yield
+        return
+
+    functional.scaled_dot_product_attention = native
+    try:
+        yield
+    finally:
+        functional.scaled_dot_product_attention = active
 
 
 @dataclass(frozen=True)
@@ -1751,8 +1768,6 @@ class AttentionBackendController:
                 return cls._call_original_sdpa(query, key, value, attn_mask, dropout_p, is_causal, scale, enable_gqa)
 
         torch.nn.functional.scaled_dot_product_attention = wrapper
-        if not hasattr(torch.nn.functional, "scaled_dot_product_attention_sage"):
-            setattr(torch.nn.functional, "scaled_dot_product_attention_sage", wrapper)
 
         if usage.allows_training:
             logger.warning(

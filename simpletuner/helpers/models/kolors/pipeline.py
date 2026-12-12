@@ -37,6 +37,7 @@ if is_torch_xla_available():
 else:
     XLA_AVAILABLE = False
 
+from simpletuner.helpers.training.attention_backend import use_native_sdpa
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
@@ -1132,15 +1133,8 @@ class KolorsImg2ImgPipeline(DiffusionPipeline, StableDiffusionMixin, StableDiffu
             # unscale/denormalize the latents
             latents = latents / self.vae.config.scaling_factor
 
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # we have SageAttention loaded. fallback to SDPA for decode.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sdpa
-
-            image = self.vae.decode(latents.to(device=self.vae.device), return_dict=False)[0]
-
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # reenable SageAttention for training.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sage
+            with use_native_sdpa():
+                image = self.vae.decode(latents.to(device=self.vae.device), return_dict=False)[0]
 
             # cast back to fp16 if needed
             if needs_upcasting:

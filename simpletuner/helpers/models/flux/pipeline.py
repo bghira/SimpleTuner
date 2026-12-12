@@ -65,6 +65,7 @@ from transformers import (
     T5TokenizerFast,
 )
 
+from simpletuner.helpers.training.attention_backend import use_native_sdpa
 from simpletuner.helpers.training.lora_format import (
     PEFTLoRAFormat,
     convert_comfyui_to_diffusers,
@@ -1702,15 +1703,8 @@ class FluxPipeline(DiffusionPipeline, FluxLoraLoaderMixin):
         else:
             latents = self._unpack_latents(latents, height, width, self.vae_scale_factor)
             latents = (latents / self.vae.config.scaling_factor) + self.vae.config.shift_factor
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # we have SageAttention loaded. fallback to SDPA for decode.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sdpa
-
-            image = self.vae.decode(latents.to(dtype=self.vae.dtype), return_dict=False)[0]
-
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # reenable SageAttention for training.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sage
+            with use_native_sdpa():
+                image = self.vae.decode(latents.to(dtype=self.vae.dtype), return_dict=False)[0]
 
             image = self.image_processor.postprocess(image, output_type=output_type)
 
@@ -2538,15 +2532,8 @@ class FluxKontextPipeline(DiffusionPipeline, FluxLoraLoaderMixin):
         else:
             latents = self._unpack_latents(latents, height, width, self.vae_scale_factor)
             latents = (latents / self.vae.config.scaling_factor) + self.vae.config.shift_factor
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # we have SageAttention loaded. fallback to SDPA for decode.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sdpa
-
-            image = self.vae.decode(latents.to(dtype=self.vae.dtype), return_dict=False)[0]
-
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # reenable SageAttention for training.
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sage
+            with use_native_sdpa():
+                image = self.vae.decode(latents.to(dtype=self.vae.dtype), return_dict=False)[0]
 
             image = self.image_processor.postprocess(image, output_type=output_type)
 

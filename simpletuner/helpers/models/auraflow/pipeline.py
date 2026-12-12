@@ -39,6 +39,7 @@ from diffusers.utils import (
 from diffusers.utils.torch_utils import randn_tensor
 from transformers import T5Tokenizer, UMT5EncoderModel
 
+from simpletuner.helpers.training.attention_backend import use_native_sdpa
 from simpletuner.helpers.training.lycoris import apply_tlora_inference_mask, clear_tlora_mask
 
 if is_torch_xla_available():
@@ -1313,19 +1314,11 @@ class AuraFlowPipeline(DiffusionPipeline, AuraFlowLoraLoaderMixin):
                 self.upcast_vae()
                 latents = latents.to(next(iter(self.vae.post_quant_conv.parameters())).dtype)
 
-            # handle sdpa attention types
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # sageattention loaded, fallback to sdpa for decode
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sdpa
-
-            image = self.vae.decode(
-                latents.to(device=self.vae.device, dtype=self.vae.dtype),
-                return_dict=False,
-            )[0]
-
-            if hasattr(torch.nn.functional, "scaled_dot_product_attention_sdpa"):
-                # reenable sageattention for training
-                torch.nn.functional.scaled_dot_product_attention = torch.nn.functional.scaled_dot_product_attention_sage
+            with use_native_sdpa():
+                image = self.vae.decode(
+                    latents.to(device=self.vae.device, dtype=self.vae.dtype),
+                    return_dict=False,
+                )[0]
 
             image = self.image_processor.postprocess(image, output_type=output_type)
 
