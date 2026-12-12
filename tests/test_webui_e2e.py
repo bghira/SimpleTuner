@@ -15189,6 +15189,31 @@ class StorageTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def open_storage(self, driver, action=".hero-dismiss-btn"):
+        driver.get(f"{self.base_url}/web/trainer#storage")
+        wait = WebDriverWait(driver, 15)
+        root = wait.until(EC.visibility_of_element_located((By.ID, "storage-tab-content")))
+        self.dismiss_onboarding(driver)
+        self.addCleanup(driver.execute_script, "localStorage.removeItem('storage_hero_dismissed')")
+        hero = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#storage-tab-content .hero-cta")))
+        wait.until(lambda d: d.execute_script("return !!Alpine.$data(arguments[0]).settings", root))
+        self.assertFalse(root.find_elements(By.CSS_SELECTOR, '[role="tablist"], [role="tabpanel"]'))
+        hero.find_element(By.CSS_SELECTOR, action).click()
+        wait.until(EC.invisibility_of_element(hero))
+        return root
+
+    def test_storage_dismissal_survives_refresh(self):
+        def scenario(driver, _browser):
+            self.open_storage(driver)
+            outputs = (By.ID, "storage-panel-outputs")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located(outputs))
+            driver.refresh()
+            wait.until(EC.visibility_of_element_located(outputs))
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, "#storage-tab-content .hero-cta").is_displayed())
+
+        self.for_each_browser("storage_hero", scenario)
+
     def test_register_with_output_override(self):
         self.seed_defaults()
         state = requests.get(f"{self.base_url}/api/webui/state", timeout=10)
@@ -15218,7 +15243,7 @@ class StorageTestCase(WebUITestCase):
 
             worker_id = wait.until(saved)
             self.addCleanup(requests.delete, f"{self.base_url}/api/admin/workers/{worker_id}", timeout=10)
-            driver.get(f"{self.base_url}/web/trainer?test=outputs#storage")
+            self.open_storage(driver, ".hero-actions .btn-outline-secondary")
             panel = wait.until(EC.visibility_of_element_located((By.ID, "storage-panel-outputs")))
             self.assertNotIn("Isolated GPU", panel.text)
             self.assertIn("Configure Worker", panel.text)
@@ -15227,12 +15252,9 @@ class StorageTestCase(WebUITestCase):
 
     def test_storage_directory_default(self):
         def scenario(driver, _browser):
-            driver.get(f"{self.base_url}/web/trainer#storage")
             wait = WebDriverWait(driver, 15)
-            hero = (By.CSS_SELECTOR, "#storage-tab-content .hero-cta")
-            root = wait.until(EC.visibility_of_element_located((By.ID, "storage-tab-content")))
-            wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-targets")))
-            self.dismiss_onboarding(driver)
+            root = self.open_storage(driver, ".hero-actions .btn-primary")
+            wait.until(EC.visibility_of_element_located((By.ID, "storage-panel-targets")))
             if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
                 driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
             wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".event-dock").size["height"] <= 57)
@@ -15252,16 +15274,13 @@ class StorageTestCase(WebUITestCase):
                     ".storage-panel": {"backgroundColor": "var(--panel-bg)"},
                 },
             )
-            self.assertIn("output directory", driver.find_element(By.ID, "storage-help-local").text)
-            wait.until(EC.visibility_of_element_located(hero)).find_element(
-                By.CSS_SELECTOR, ".hero-actions .btn-primary"
-            ).click()
             wait.until(EC.element_to_be_clickable((By.XPATH, "//button[strong='+ Directory']"))).click()
             wait.until(EC.visibility_of_element_located((By.ID, "storage-name"))).send_keys("Mounted")
             driver.find_element(By.ID, "storage-path").send_keys("outputs")
             driver.find_element(By.ID, "storage-tab-targets").send_keys(Keys.HOME)
-            wait.until(EC.visibility_of_element_located(hero)).find_element(By.CLASS_NAME, "hero-dismiss-btn").click()
-            wait.until(EC.invisibility_of_element_located(hero))
+            wait.until(EC.visibility_of_element_located((By.ID, "storage-panel-outputs")))
+            self.assertFalse(root.find_element(By.CLASS_NAME, "hero-cta").is_displayed())
+            self.assertIn("output directory", driver.find_element(By.ID, "storage-help-local").text)
             Select(driver.find_element(By.ID, "storage-cloud")).select_by_value("@return")
             driver.find_element(By.ID, "storage-tab-targets").click()
             driver.find_element(By.ID, "storage-target-save").click()
@@ -15276,7 +15295,6 @@ class StorageTestCase(WebUITestCase):
             wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#storage-tab-content [role=status]"), "saved"))
             driver.refresh()
             wait.until(EC.element_to_be_clickable((By.ID, "storage-worker")))
-            self.assertFalse(driver.find_element(*hero).is_displayed())
             self.assertEqual(Select(driver.find_element(By.ID, "storage-worker")).first_selected_option.text, "Mounted")
             self.assertIn(
                 "Return to orchestrator", Select(driver.find_element(By.ID, "storage-vast")).first_selected_option.text
@@ -15286,11 +15304,9 @@ class StorageTestCase(WebUITestCase):
 
     def test_review_cache_removal(self):
         def scenario(driver, _browser):
-            driver.get(f"{self.base_url}/web/trainer#storage")
+            self.open_storage(driver)
             wait = WebDriverWait(driver, 15)
-            cache_tab = wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-cache")))
-            self.dismiss_onboarding(driver)
-            cache_tab.click()
+            wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-cache"))).click()
             scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
             driver.execute_script(
                 """
@@ -15330,11 +15346,9 @@ class StorageTestCase(WebUITestCase):
 
     def test_filter_and_remove_cache_revisions_across_pages(self):
         def scenario(driver, _browser):
-            driver.get(f"{self.base_url}/web/trainer#storage")
+            self.open_storage(driver)
             wait = WebDriverWait(driver, 15)
-            cache_tab = wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-cache")))
-            self.dismiss_onboarding(driver)
-            cache_tab.click()
+            wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-cache"))).click()
             scan = wait.until(EC.element_to_be_clickable((By.ID, "cache-scan")))
             if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
                 driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
