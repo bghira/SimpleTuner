@@ -7,7 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
@@ -23,6 +23,25 @@ from cog import BasePredictor, Input, Path, Secret
 os.environ.setdefault("SIMPLETUNER_DISABLE_COLORS", "1")
 os.environ["HF_ENDPOINT"] = "https://huggingface.co"
 os.environ["HUGGINGFACE_HUB_ENDPOINT"] = "https://huggingface.co"
+
+
+@contextmanager
+def output_credentials(access, secret):
+    keys = ("SIMPLETUNER_OUTPUT_ACCESS_KEY", "SIMPLETUNER_OUTPUT_SECRET_KEY")
+    if not (access and secret):
+        yield
+        return
+    previous = {key: os.getenv(key) for key in keys}
+    try:
+        os.environ[keys[0]] = access.get_secret_value()
+        os.environ[keys[1]] = secret.get_secret_value()
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 class Predictor(BasePredictor):
@@ -311,12 +330,12 @@ class Predictor(BasePredictor):
             hub_destination = HubModelDestination.resolve(hub_model_id, token=token_value)
             config_overrides["--push_to_hub"] = True
             config_overrides["--hub_model_id"] = hub_destination.repo_id
-            config_overrides["--push_checkpoints_to_hub"] = True
+            config_overrides["--push_checkpoints_to_hub"] = (config_dict or {}).get("--push_checkpoints_to_hub", True)
 
         # Start the webhook receiver to capture training events in Cog logs
         from simpletuner.cog import CogWebhookReceiver
 
-        with CogWebhookReceiver() as webhook_receiver:
+        with CogWebhookReceiver() as webhook_receiver, output_credentials(s3_access_key, s3_secret_key):
             webhook_config = [CogWebhookReceiver.build_webhook_config(webhook_receiver.url)]
 
             run_result = self.runner.run(

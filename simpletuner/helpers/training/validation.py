@@ -5165,6 +5165,7 @@ class Validation:
             )
 
         metadata = {
+            "artifact_stage": "validation",
             "validation_type": validation_type,
             "job_id": StateTracker.get_job_id(),
             "tracker_project_name": getattr(self.config, "tracker_project_name", None),

@@ -120,7 +120,17 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("lycoris_config", prediction_input)
         self.assertNotIn("lycoris_json", prediction_input)
 
-        await client.run_job(config=config, dataloader=[], webhook_url="https://train.example.net/")
+        await client.run_job(
+            config=config,
+            dataloader=[],
+            webhook_url="https://train.example.net/",
+            output_credentials={
+                "SIMPLETUNER_OUTPUT_ACCESS_KEY": "access-example",
+                "SIMPLETUNER_OUTPUT_SECRET_KEY": "secret-example",
+            },
+        )
+        self.assertEqual(http_client.payload["input"]["s3_secret_key"], "secret-example")
+        self.assertNotIn("secret-example", http_client.payload["input"]["config_json"])
         self.assertEqual(http_client.payload["webhook"], "https://train.example.net/api/webhooks/replicate/prediction")
         self.assertEqual(http_client.payload["webhook_events_filter"], ["start", "completed"])
         self.assertNotIn("webhook_config", http_client.payload["input"])

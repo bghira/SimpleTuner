@@ -6796,6 +6796,8 @@ class Trainer:
         with agree_process_failure("Finalizing checkpoint directory", self.accelerator.process_index):
             if save_path != save_path_tmp and is_main_process:
                 os.rename(save_path_tmp, save_path)
+            if is_main_process and self.publishing_manager is not None:
+                self.publishing_manager.publish(save_path, metadata={"artifact_stage": "checkpoint", "job_id": self.job_id})
         if distributed_type != DistributedType.NO:
             self.accelerator.wait_for_everyone()
         event = lifecycle_stage_event(

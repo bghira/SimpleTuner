@@ -81,17 +81,28 @@ class PublishingManager:
             return []
 
         results: list[PublishingResult] = []
-        path = Path(artifact_path)
-        metadata = dict(metadata) if metadata else {}
-        resolved_artifact_name = artifact_name or path.name
+        metadata = dict(metadata or {})
 
+        stage = metadata.get("artifact_stage")
         for provider in self.providers:
+            if stage == "checkpoint" and not provider.config.get("checkpoints"):
+                continue
+            if stage == "validation" and provider.config.get("managed_credentials"):
+                if not provider.config.get("validations"):
+                    continue
+                path = Path(artifact_path) / "validation_images"
+                if not path.exists():
+                    continue
+                resolved_artifact_name = path.name
+            else:
+                path = Path(artifact_path)
+                resolved_artifact_name = artifact_name or path.name
             try:
                 result = provider.publish(path, artifact_name=resolved_artifact_name, metadata=metadata)
                 results.append(result)
             except Exception as exc:
-                if provider.config.get("required") and metadata.get("artifact_stage") == "final":
-                    raise RuntimeError(f"Required final upload to {provider.display_name} failed") from exc
+                if provider.config.get("required") and stage in ("checkpoint", "final"):
+                    raise RuntimeError(f"Required {stage} upload to {provider.display_name} failed") from exc
                 self.logger.error("Publishing via %s failed: %s", provider.display_name, exc)
         return results
 

@@ -634,8 +634,10 @@ class LocalGPUAllocator:
         from simpletuner.simpletuner_sdk import process_keeper
 
         from .dataset_credentials import dataset_token_environment
+        from .output_storage import output_credentials
 
         credentials = await dataset_token_environment(runtime_config, job.user_id)
+        credentials.update(output_credentials(job.user_id, metadata.get("output_destination")))
         process_keeper.submit_job(
             job.job_id,
             training_service.run_trainer_job,

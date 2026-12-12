@@ -17,6 +17,7 @@ from typing import Optional
 from simpletuner.worker_protocol import bundled_dataloader
 
 from ..models.worker import WorkerType
+from .output_storage import OutputStore, StorageConflict, apply_output_default, output_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -328,7 +329,7 @@ class WorkerManager:
                     worker = await self._find_available_worker(job)
                     if worker:
                         await self._dispatch_job_to_worker(job, worker)
-                except DatasetCredentialError as exc:
+                except (DatasetCredentialError, StorageConflict) as exc:
                     await self.job_store.update_job(
                         job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
                     )
@@ -348,18 +349,35 @@ class WorkerManager:
                         await reconcile_power(self, worker, waiting)
 
     @staticmethod
-    async def _submit_event(job):
+    async def _submit_event(job, workers=()):
         from simpletuner.worker_artifacts import wants_worker_outputs
 
         from .dataset_credentials import dataset_token_environment
 
         metadata = job.metadata or {}
         config = dict(metadata.get("config", {}))
+        delivery = {}
+        if workers and job.provider == "worker" and not metadata.get("group_check") and not metadata.get("replay_inputs"):
+            first = workers[0]
+            destination = metadata.get("output_destination")
+            if not destination:
+                destination = apply_output_default(
+                    config, job.user_id, first.provider or "worker", job.job_id, worker_id=first.worker_id
+                )
+            if destination:
+                if destination["kind"] in ("s3", "hub") and any(w.user_id != job.user_id for w in workers):
+                    raise StorageConflict("Publishing defaults require workers owned by the submitting user.")
+                try:
+                    delivery = output_credentials(job.user_id, destination)
+                except ValueError as exc:
+                    raise StorageConflict("Cannot unlock the saved output destination. Check Storage.") from exc
+                metadata.update(config=dict(config), output_destination=destination)
         if not wants_worker_outputs(config):
             config.pop("return_worker_outputs", None)
             config.pop("--return_worker_outputs", None)
         credentials = {} if metadata.get("group_check") else await dataset_token_environment(config, job.user_id)
         return {
+            **({"output_credentials": delivery} if delivery else {}),
             **({"dataset_token_env": credentials} if credentials else {}),
             "type": "job_submit",
             "job_id": job.job_id,
@@ -470,13 +488,14 @@ class WorkerManager:
             return
         delivered = False
         try:
-            event = await self._submit_event(job)
+            event = await self._submit_event(job, workers)
             claimed = await self.job_store.update_job(
                 job.job_id,
                 {
                     "status": "running",
                     "started_at": datetime.now(timezone.utc).isoformat(),
                     "metadata": {
+                        **{key: job.metadata[key] for key in ("config", "output_destination") if key in job.metadata},
                         "worker_id": ids[0],
                         "worker_ids": ids,
                         "worker_names": [w.name for w in workers],
@@ -544,7 +563,15 @@ class WorkerManager:
 
         from simpletuner.helpers.data_backend.hub_credentials import config_names
 
-        owner = {"user_id": job.user_id} if config_names(metadata.get("config", {})) else {}
+        scoped = False
+        if job.user_id is not None:
+            settings = OutputStore().read(job.user_id)
+            scoped = any(
+                d.kind in ("s3", "hub")
+                and d.name in (settings.worker, settings.cloud, settings.vast, *settings.workers.values())
+                for d in settings.destinations
+            )
+        owner = {"user_id": job.user_id} if scoped or config_names(metadata.get("config", {})) else {}
         required_gpu = metadata.get("required_gpu", {})
         required_labels = metadata.get("required_labels", {})
 
@@ -604,7 +631,7 @@ class WorkerManager:
 
         from datetime import datetime, timezone
 
-        event = await self._submit_event(job)
+        event = await self._submit_event(job, [worker])
         event.update(worker.gpu_breaker_options())
 
         if worker.gpu_ids:

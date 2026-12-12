@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -29,6 +30,9 @@ class S3PublishingProvider(PublishingProvider):
             "aws_session_token": config.get("session_token") or config.get("aws_session_token"),
             "region_name": config.get("region") or config.get("region_name"),
         }
+        if config.get("managed_credentials"):
+            session_kwargs["aws_access_key_id"] = os.environ["SIMPLETUNER_OUTPUT_ACCESS_KEY"]
+            session_kwargs["aws_secret_access_key"] = os.environ["SIMPLETUNER_OUTPUT_SECRET_KEY"]
         profile = config.get("profile")
         if profile:
             session_kwargs["profile_name"] = profile

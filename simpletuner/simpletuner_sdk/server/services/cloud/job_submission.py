@@ -143,8 +143,16 @@ class JobSubmissionService:
             if not credential:
                 return SubmissionResult(success=False, error="No effective Replicate credential. Check My API Credentials.")
 
+        from ..output_storage import apply_output_default, output_credentials
+
         config = dict(ctx.config)
         try:
+            destination = apply_output_default(config, ctx.user_id, ctx.provider, uuid.uuid4().hex)
+            delivery = output_credentials(ctx.user_id, destination)
+            if destination:
+                if destination["kind"] == "return" and not ctx.webhook_url:
+                    raise ValueError("Returning Replicate outputs requires a public webhook URL.")
+                ctx.tracker_metadata["output_destination"] = destination
             hub_destination, hf_token = await self._prepare_hub_publishing(config)
         except ValueError as exc:
             return SubmissionResult(success=False, error=str(exc))
@@ -186,6 +194,7 @@ class JobSubmissionService:
                 data_archive_url=data_url,
                 webhook_url=ctx.webhook_url,
                 hf_token=hf_token,
+                **({"output_credentials": delivery} if delivery else {}),
                 hub_model_id=hub_destination.repo_id if hub_destination else None,
                 lycoris_config=lycoris_config_data,
                 hardware_profile=ctx.hardware_profile,

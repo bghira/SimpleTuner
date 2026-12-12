@@ -786,6 +786,7 @@ class WorkerAgent:
                 raise ValueError("The worker checkout no longer matches the running process revision.")
 
         credentials = event.pop("dataset_token_env", {})
+        delivery = event.pop("output_credentials", {})
         self.current_job = event
         self._log_tail = ""
         job_id = event["job_id"]
@@ -876,6 +877,9 @@ class WorkerAgent:
                 key = token_env(name)
                 if key in credentials:
                     env[key] = credentials[key]
+        for key in ("SIMPLETUNER_OUTPUT_ACCESS_KEY", "SIMPLETUNER_OUTPUT_SECRET_KEY"):
+            if key in delivery:
+                env[key] = delivery[key]
         if event.get("hf_token"):
             env["HF_TOKEN"] = event["hf_token"]
         if is_kubeflow_job:

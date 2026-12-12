@@ -7054,6 +7054,17 @@ function trainerComponent() {
                     <i class="fas fa-server"></i> GPU Workers
                 </button>
                 <button type="button"
+                        class="tab-btn storage-btn"
+                        data-tab="storage"
+                        :class="{ 'active': activeTab === 'storage' }"
+                        hx-get="/web/trainer/tabs/storage"
+                        hx-target="#tab-content"
+                        hx-swap="innerHTML"
+                        @click="switchTab('storage'); closeSidebar()"
+                        title="Manage training output destinations">
+                    <i class="fas fa-hard-drive"></i> Storage
+                </button>
+                <button type="button"
                         class="tab-btn audit-btn"
                         data-tab="audit"
                         :class="{ 'active': activeTab === 'audit' }"

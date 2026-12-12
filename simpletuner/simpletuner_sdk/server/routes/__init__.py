@@ -37,6 +37,7 @@ from .database import router as database_router
 from .external_auth import router as external_auth_router
 from .metrics import router as metrics_router
 from .orgs import router as orgs_router
+from .output_storage import router as output_storage_router
 from .queue import router as queue_router
 from .quotas import router as quotas_router
 
@@ -63,6 +64,7 @@ global_router.include_router(metrics_router)
 global_router.include_router(webhooks_router)
 global_router.include_router(backup_router)
 global_router.include_router(database_router)
+global_router.include_router(output_storage_router)
 global_router.include_router(workers_router)
 global_router.include_router(workers_admin_router)
 

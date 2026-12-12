@@ -14383,3 +14383,36 @@ print(json.dumps({{"type":"result", "subtype":"success", "is_error":False, "resu
             wait.until(EC.text_to_be_present_in_element(history, "Conversation carried over."))
 
         self.for_each_browser("floating_agent_chat", scenario)
+
+
+class StorageTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_storage_directory_default(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#storage")
+            wait = WebDriverWait(driver, 15)
+            button = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='+ Directory']")))
+            self.dismiss_onboarding(driver)
+            if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+                driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+            wait.until(lambda browser: browser.find_element(By.CSS_SELECTOR, ".event-dock").size["height"] <= 57)
+            button.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "storage-name"))).send_keys("Mounted")
+            driver.find_element(By.ID, "storage-path").send_keys("outputs")
+            driver.find_element(By.ID, "storage-save").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "storage-name")))
+            Select(driver.find_element(By.ID, "storage-worker")).select_by_visible_text("Mounted")
+            Select(driver.find_element(By.ID, "storage-cloud")).select_by_value("@return")
+            self.assertNotIn("Mounted", driver.find_element(By.ID, "storage-replicate").text)
+            driver.find_element(By.ID, "storage-save").click()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#storage-tab-content [role=status]"), "saved"))
+            driver.refresh()
+            wait.until(EC.element_to_be_clickable((By.ID, "storage-worker")))
+            self.assertEqual(Select(driver.find_element(By.ID, "storage-worker")).first_selected_option.text, "Mounted")
+            self.assertIn(
+                "Return to orchestrator", Select(driver.find_element(By.ID, "storage-vast")).first_selected_option.text
+            )
+
+        self.for_each_browser("storage_directory", scenario)

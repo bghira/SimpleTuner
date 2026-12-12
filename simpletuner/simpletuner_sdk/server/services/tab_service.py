@@ -49,6 +49,7 @@ class TabType(str, Enum):
     NOTIFICATIONS = "notifications"
     AGENTS = "agents"
     QUOTAS = "quotas"
+    STORAGE = "storage"
     WORKERS = "workers"
 
 
@@ -238,6 +239,14 @@ class TabService:
                 description="Spending limits and job quotas",
                 extra_context_handler=None,
             ),
+            TabType.STORAGE: TabConfig(
+                id="storage-panel",
+                title="Storage",
+                icon="fas fa-hard-drive",
+                template="storage_tab.html",
+                description="Training output destinations",
+                extra_context_handler=None,
+            ),
             TabType.WORKERS: TabConfig(
                 id="workers-panel",
                 title="GPU Workers",
@@ -277,7 +286,15 @@ class TabService:
         # These tabs follow the same access rules as admin tab
         if (
             tab_type
-            in (TabType.USERS, TabType.AUDIT, TabType.NOTIFICATIONS, TabType.AGENTS, TabType.QUOTAS, TabType.WORKERS)
+            in (
+                TabType.USERS,
+                TabType.AUDIT,
+                TabType.NOTIFICATIONS,
+                TabType.AGENTS,
+                TabType.QUOTAS,
+                TabType.WORKERS,
+                TabType.STORAGE,
+            )
             and not self._admin_tab_enabled()
         ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Tab '{tab_name}' not found")
