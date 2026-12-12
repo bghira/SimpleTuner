@@ -50,6 +50,8 @@ Se você excluiu a instância, uma inicialização paga pode alugar a mesma máq
 
 Em **GPU Workers**, expanda uma linha para ver a conexão e os custos por hora. As tarifas da Replicate são estimativas. Em uma instância independente da Vast parada, **Delete stopped instance** apaga o disco permanentemente e mantém o worker registrado. Volumes alugados separadamente continuam sendo cobrados.
 
+A opção **Delete stopped instances** vem marcada em novos registros da Vast na interface web. Quando a fila esvazia, o SimpleTuner solicita a parada da instância e agenda a exclusão para 15 minutos depois. O orquestrador verifica o prazo ao conferir o estado dos workers. Iniciar outro trabalho cancela o temporizador. Desmarque a opção para manter o disco entre trabalhos. Os registros existentes permanecem inalterados.
+
 Abra **Volumes** na aba Vast.ai para listar, alugar ou excluir volumes. O SimpleTuner usa `VAST_API_KEY` quando a variável está definida no servidor. Caso contrário, usa a chave pessoal salva na aba Vast.ai. **Find GPUs on this host** restringe a busca à máquina física do volume. Ao alugar a GPU no Vast.ai, vincule o volume e monte-o em `/workspace`. Excluir a instância não encerra a cobrança do volume.
 
 Para continuar em outro host, publique um checkpoint completo, com manifesto e estado de treinamento, no Cloudflare R2. Use `provider: s3`, `region: auto`, o bucket privado e o endpoint S3 do R2. Forneça as credenciais S3 ao novo worker e a URI do checkpoint em `resume_from_checkpoint`. Mantenha o modelo, a configuração do dataset e a topologia de treinamento.

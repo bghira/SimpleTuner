@@ -46,13 +46,17 @@ class VastPoolProvider:
             elif instance.label == key:
                 costs[key] = instance.cost
                 costs[key].can_delete = instance.stopped and "worker_pool" not in worker.labels
+                if costs[key].can_delete:
+                    costs[key].delete_at = (worker.vast_rental or {}).get("delete_at")
         return costs
 
-    async def delete_stopped(self, worker, resource_id):
+    async def delete_stopped(self, worker, resource_id, check_idle):
         if not worker.persistent or "worker_pool" in worker.labels or worker.labels.get("vast_instance") != resource_id:
             raise VastOfferConflict("This is not the current standalone Vast rental.")
         client = await self.client()
-        await client.delete_stopped_instance(int(resource_id), worker.worker_id, (worker.vast_rental or {}).get("account"))
+        await client.delete_stopped_instance(
+            int(resource_id), worker.worker_id, (worker.vast_rental or {}).get("account"), check_idle
+        )
 
     async def quotes(self, targets: list[str], requirements: Requirements):
         await self.client()

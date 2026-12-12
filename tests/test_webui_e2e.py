@@ -286,7 +286,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                         return Promise.resolve(Response.json({success:true}));
                     }
                     if (args[0] === '/api/admin/workers/costs') return Promise.resolve(Response.json({
-                        rental:{resource_id:'42',state:'stopped',can_delete:true,compute:0,current:0.0111,running:0.2778,storage:0.0111,disk_gb:60},
+                        rental:{resource_id:'42',state:'stopped',can_delete:true,delete_at:2000000000,compute:0,current:0.0111,running:0.2778,storage:0.0111,disk_gb:60},
                         cog:{resource_id:'prediction',state:'processing',estimated:true,current:14.4}
                     }));
                     return fetch(...args);
@@ -319,6 +319,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             rental = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
             click(rental)
             wait.until(lambda _: "60 GB" in table.text)
+            self.assertIn("Scheduled deletion", table.text)
             self.assertIn("$0.0000", table.text)
             self.assertIn("$0.2778", table.text)
             remove = table.find_element(By.CSS_SELECTOR, ".worker-detail .btn-outline-danger")
@@ -10595,10 +10596,15 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             select = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".vast-worker-dialog .worker-storage")))
             Select(select).select_by_value("@return")
             self.assertIsNone(driver.execute_script("return window.vastWorker"))
+            cleanup = '.vast-worker-dialog [aria-describedby="vast-delete-help"]'
+            self.assertTrue(driver.find_element(By.CSS_SELECTOR, cleanup).is_selected())
+            self.assertIn("15 minutes", driver.find_element(By.ID, "vast-delete-help").text)
+            click(cleanup)
             click(".vast-worker-dialog input[type=checkbox]")
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
+            self.assertFalse(body["delete_stopped"])
             self.assertEqual(body["output_destination"], "@return")
             self.assertEqual((body["deployment"], body["pool"], body["host_id"]), ("stopped", "fast", 31))
             self.assertEqual((body["min_download_mbps"], body["min_upload_mbps"]), (1250.5, 600))
@@ -10609,6 +10615,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element(connection, "Waiting for the worker"))
             self.assertEqual(driver.execute_script("return window.vastWorker.deployment"), "running")
+            self.assertTrue(driver.execute_script("return window.vastWorker.delete_stopped"))
             driver.execute_script("window.vastConnected = true")
             wait.until(EC.text_to_be_present_in_element(connection, "ready for jobs"))
             click(".vast-worker-dialog button")

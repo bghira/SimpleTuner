@@ -356,6 +356,7 @@ window.cloudVastMarketplace = function() {
         workerError: '',
         workerBusy: false,
         storageOnly: false,
+        deleteStopped: true,
         workerRequestId: null,
         offers: [],
         offerQuery: '',
@@ -498,6 +499,7 @@ window.cloudVastMarketplace = function() {
             this.workerRequestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
             this.workerError = '';
             this.storageOnly = false;
+            this.deleteStopped = true;
             this.$refs.workerDialog.showModal();
         },
 
@@ -512,6 +514,7 @@ window.cloudVastMarketplace = function() {
                     body: JSON.stringify({
                         output_destination: this.workerOutput || undefined,
                         ...this.searchFilters, request_id: this.workerRequestId, deployment,
+                        delete_stopped: deployment === 'manual' ? undefined : this.deleteStopped,
                         offer_id: offer.id, host_id: offer.host_id, machine_id: offer.machine_id,
                         max_usd_per_hour: offer.usd_per_hour, max_storage_usd_per_gb_month: offer.storage_usd_per_gb_month,
                     }),

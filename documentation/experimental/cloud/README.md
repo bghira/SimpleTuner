@@ -50,6 +50,8 @@ If you deleted the instance, a paid launch can rent the same machine again withi
 
 In **GPU Workers**, expand a row to see connection details and hourly charges. Replicate rates are estimates. For a stopped, standalone Vast instance, **Delete stopped instance** permanently erases its disk and keeps the worker registered. Separately rented volumes keep billing.
 
+New Vast registrations in the WebUI have **Delete stopped instances** checked by default. Once the job queue drains, SimpleTuner requests a stop and schedules deletion for 15 minutes later. The orchestrator checks the deadline during worker health checks. Starting another job cancels the timer. Clear the checkbox to keep the disk between jobs. Existing registrations are unchanged.
+
 ### Keep data between workers
 
 Open **Volumes** in the Vast.ai tab to list, rent, or delete volumes. SimpleTuner uses the server's `VAST_API_KEY` when set. Otherwise it uses the personal key saved in the Vast.ai tab. **Find GPUs on this host** limits the GPU search to a volume's physical host. When renting that GPU in Vast.ai, link the volume and mount it at `/workspace` to preserve the SimpleTuner workspace and Hugging Face cache. Deleting the GPU instance does not delete the volume or stop its storage charges.

@@ -12,7 +12,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.worker_costs import worke
 
 
 def worker(name, provider=None, **labels):
-    return SimpleNamespace(worker_id=name, user_id=7, provider=provider, labels=labels)
+    return SimpleNamespace(worker_id=name, user_id=7, provider=provider, labels=labels, vast_rental=None)
 
 
 class WorkerCostTests(unittest.IsolatedAsyncioTestCase):

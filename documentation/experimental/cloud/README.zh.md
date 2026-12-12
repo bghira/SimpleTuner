@@ -50,6 +50,8 @@ Vast 最多返回基础价格最低的 20 条报价。表格默认按每小时�
 
 在 **GPU Workers** 中展开一行即可查看连接详情和每小时费用。Replicate 费率为估算值。对于已停止的独立 Vast 实例，**Delete stopped instance** 会永久清除实例磁盘，但保留工作节点注册。单独租用的卷仍会计费。
 
+在网页界面中新注册 Vast 工作节点时，默认勾选 **Delete stopped instances**。任务队列清空后，SimpleTuner 会请求停止实例，并安排在 15 分钟后删除。编排器会在工作节点健康检查时核对删除时间。启动新任务将取消计时。要在任务之间保留磁盘，请取消勾选。现有注册不受影响。
+
 在 Vast.ai 选项卡中打开 **Volumes**，即可查看、租用或删除存储卷。如果服务器设置了 `VAST_API_KEY`，SimpleTuner 会使用该密钥。否则，它会使用在 Vast.ai 选项卡中保存的个人密钥。点击 **Find GPUs on this host** 可只搜索卷所在物理主机的 GPU。在 Vast.ai 租用实例时，关联该卷并将其挂载到 `/workspace`。删除 GPU 实例不会停止存储卷计费。
 
 要更换主机后继续训练，可将包含清单和训练状态的完整检查点发布到 Cloudflare R2。设置 `provider: s3` 和 `region: auto`，并填写私有存储桶和 R2 的 S3 端点。给新工作节点提供 S3 凭据，并在 `resume_from_checkpoint` 中设置检查点 URI。保持模型、数据集配置和训练拓扑不变。

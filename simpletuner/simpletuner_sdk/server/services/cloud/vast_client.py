@@ -425,7 +425,7 @@ class VastClient:
                     return text
         return ""
 
-    async def delete_stopped_instance(self, instance_id: int, worker_id: str, account: int | None):
+    async def delete_stopped_instance(self, instance_id: int, worker_id: str, account: int | None, check_idle):
         if account is not None and await self.account_id() != account:
             raise VastOfferConflict("The Vast account changed. Restore the original API key.")
         try:
@@ -436,6 +436,7 @@ class VastClient:
             return
         if not VastInstance.model_validate(instance).stopped:
             raise VastOfferConflict("Vast has not confirmed that this instance is stopped.")
+        await check_idle()
         result = await self._request("DELETE", f"instances/{instance_id}/", json={})
         if not VastMutationResult.model_validate_json(result).success:
             raise VastOfferConflict("Vast declined the deletion. Refresh the instance status before retrying.")

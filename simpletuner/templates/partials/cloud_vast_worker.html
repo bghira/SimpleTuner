@@ -31,6 +31,16 @@
                         Running price <strong x-text="workerOffer.cells.base"></strong>/hr plus transfers.
                         Estimated <strong x-text="workerOffer.cells.estimatedUsdPerHour"></strong>/hr.
                     </p>
+                    <label class="d-flex align-items-center gap-2 mb-2">
+                        <input type="checkbox" class="form-check-input" x-model="deleteStopped"
+                               aria-describedby="vast-delete-help" @change.stop @input.stop>
+                        Delete stopped instances
+                    </label>
+                    <p class="small text-warning" id="vast-delete-help" x-show="deleteStopped">
+                        After jobs finish, SimpleTuner stops the GPU and deletes the instance after 15 minutes of inactivity.
+                        This erases the disk. The worker stays registered and separate volumes keep billing.
+                        A new job cancels the timer.
+                    </p>
                     <p class="small">Destroy the instance in Vast.ai to end billing. A later paid launch can recreate it on this machine within these rates, with a fresh disk.</p>
                     <button class="btn btn-primary w-100" type="button" @click="registerVastWorker(storageOnly ? 'stopped' : 'running')"
                             x-text="storageOnly ? 'Register and rent storage' : 'Register and start paid GPU'"></button>

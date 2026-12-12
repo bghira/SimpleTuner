@@ -164,6 +164,20 @@ class WorkerManager:
         if powered:
             await self.dispatch_pending_jobs(reconcile=powered)
 
+        for worker in workers:
+            rental = worker.vast_rental or {}
+            if (
+                worker.provider == "vast"
+                and rental.get("delete_stopped")
+                and rental.get("delete_at")
+                and rental["delete_at"] <= now.timestamp()
+                and not worker.power_session
+                and not worker.current_job_id
+            ):
+                from .cloud.worker_power import expire_stopped_rental
+
+                await expire_stopped_rental(self, worker)
+
     async def _check_worker(self, worker, now: datetime):
         """Check individual worker health."""
         from ..models.worker import WorkerStatus
@@ -453,6 +467,29 @@ class WorkerManager:
             "replay_output_nonce": job.metadata["replay_output_nonce"],
         }
 
+    async def _track_running_rental(self, worker, job_id):
+        """A worker deployed running has no start session until it receives its first job."""
+        if (
+            worker.provider == "vast"
+            and not worker.power_session
+            and (worker.vast_rental or {}).get("delete_stopped")
+            and "worker_pool" not in worker.labels
+            and worker.labels.get("vast_instance")
+        ):
+            rental = dict(worker.vast_rental)
+            rental.pop("delete_at", None)
+            session = {
+                "instance": worker.labels["vast_instance"],
+                "stopping": False,
+                "deadline": (datetime.now(timezone.utc) + self.connecting_timeout).timestamp(),
+            }
+            await self.worker_repository.update_worker(
+                worker.worker_id,
+                {"power_session": session, "vast_rental": rental},
+                expected_job_id=job_id,
+                expected_power_session=None,
+            )
+
     async def _dispatch_group(self, job):
         from ..routes.workers import is_worker_connected, push_group_commands
         from .worker_groups import worker_processes_per_node
@@ -512,6 +549,9 @@ class WorkerManager:
                 return
             from .runtime_config_service import prepare_worker_runtime
 
+            if not check:
+                for worker in workers:
+                    await self._track_running_rental(worker, job.job_id)
             prepare_worker_runtime(event, ids)
             delivered = push_group_commands(
                 {
@@ -690,6 +730,7 @@ class WorkerManager:
         from .runtime_config_service import prepare_worker_runtime
 
         if assigned_worker is not None:
+            await self._track_running_rental(worker, job.job_id)
             prepare_worker_runtime(event, [worker.worker_id])
         success = assigned_worker is not None and await push_to_worker(worker.worker_id, event)
 

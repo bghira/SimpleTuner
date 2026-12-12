@@ -27,6 +27,7 @@ class WorkerCost(BaseModel):
     download_per_tib: Rate | None = None
     upload_per_tib: Rate | None = None
     can_delete: bool = False
+    delete_at: float | None = None
     estimated: bool = False
     hardware: str | None = None
 

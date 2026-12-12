@@ -363,6 +363,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             max_usd_per_hour=0.2,
             max_storage_usd_per_gb_month=0.12,
             deployment="stopped",
+            delete_stopped=True,
         )
         self.app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
         repo = AsyncMock()
@@ -428,6 +429,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             update = repo.update_worker.await_args.args[1]
             self.assertEqual(update["status"], "offline")
             self.assertEqual(update["labels"]["vast_instance"], "42")
+            self.assertTrue(update["vast_rental"]["delete_stopped"])
             self.assertEqual(update["vast_rental"]["account"], 9)
             self.assertEqual(update["vast_rental"]["hourly"], 0.3)
             self.assertEqual(update["vast_rental"]["filters"]["min_upload_mbps"], 300)

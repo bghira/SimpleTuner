@@ -584,6 +584,7 @@ window.workersPageComponent = function() {
             return [
                 ['Resource ID', cost.resource_id],
                 ['Provider state', cost.state],
+                ['Scheduled deletion', cost.delete_at ? new Date(cost.delete_at * 1000).toLocaleString() : null],
                 ['Current / hr', dollars(cost.current)],
                 ['Compute / hr', dollars(cost.compute)],
                 ['Disk / hr', dollars(cost.storage)],
