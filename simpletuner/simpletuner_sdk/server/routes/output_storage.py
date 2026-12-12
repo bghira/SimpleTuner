@@ -6,16 +6,17 @@ from pydantic import BaseModel
 
 from simpletuner.model_cache import CacheAction, model_cache
 
-from ..services.cloud.auth import User, require_permission
+from ..services.cloud.auth import User, require_any_permission, require_permission
 from ..services.output_storage import OutputStore, StorageConflict, StorageSettings
 from ..services.worker_repository import get_worker_repository
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 operator = require_permission("admin.workers")
+output_user = require_any_permission(["admin.workers", "job.submit"])
 
 
 @router.get("")
-async def read_settings(user: User = Depends(operator)):
+async def read_settings(user: User = Depends(output_user)):
     workers = await get_worker_repository().list_workers(user_id=user.id, limit=-1)
     settings = OutputStore().read(user.id)
     rows = [{"id": w.worker_id, "name": w.name, "provider": w.provider or "worker"} for w in workers]
@@ -27,7 +28,7 @@ async def read_settings(user: User = Depends(operator)):
 
 
 @router.put("")
-def save_settings(settings: StorageSettings, user: User = Depends(operator)):
+def save_settings(settings: StorageSettings, user: User = Depends(output_user)):
     try:
         return OutputStore().save(user.id, settings).model_dump()
     except StorageConflict as exc:

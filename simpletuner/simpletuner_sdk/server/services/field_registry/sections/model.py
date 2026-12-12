@@ -340,7 +340,7 @@ def register_model_fields(registry: "FieldRegistry") -> None:
                 {"value": "", "label": "None (start from scratch)"},
             ],
             help_text="Select checkpoint to resume training from",
-            tooltip="Checkpoints will be dynamically loaded based on output directory. Use 'latest' to auto-resume from the most recent checkpoint.",
+            tooltip="Local training reads the output directory. For managed workers, review the source run and checkpoint at launch.",
             importance=ImportanceLevel.ADVANCED,
             allow_empty=True,
             order=11,

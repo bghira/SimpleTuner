@@ -21,6 +21,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.auth import user_store
 from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_IMAGE_PREFIX, VastClient, worker_environment
+from simpletuner.simpletuner_sdk.server.services.output_storage import Destination, OutputStore, StorageSettings
 from simpletuner.simpletuner_sdk.server.services.worker_credentials import hash_token
 
 
@@ -28,6 +29,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
+        self.outputs = OutputStore(root / "storage.db")
+        self.outputs.save(7, StorageSettings(vast="@return"))
         self.repo = worker_repository.WorkerRepository(root / "workers.db")
         self.jobs = AsyncJobStore(root)
         await self.jobs._ensure_initialized()
@@ -168,6 +171,46 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         result = await self.submit(config={"lycoris_config": "config/adapter.json"})
         self.assertEqual(result.status, "queued")
         self.assertEqual(self.actions, ["running"])
+
+    async def test_worker_override_survives_a_provider_change_during_startup(self):
+        ident = self.worker.worker_id
+        hub = Destination(name="Hub", kind="hub", repo="team/model")
+        settings = self.outputs.save(
+            7, StorageSettings(revision=1, vast="Hub", destinations=[hub], workers={ident: "@return"})
+        )
+        result = await self.submit(config={"return_worker_outputs": False, "--push_to_hub": True})
+        self.assertEqual(self.actions, ["running"])
+        self.assertEqual(result.status, "queued")
+        settings.workers.clear()
+        self.outputs.save(7, settings)
+        events = workers.worker_streams[ident] = asyncio.Queue()
+        await self.repo.update_worker(ident, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
+        await self.new_manager().dispatch_pending_jobs()
+        event = events.get_nowait()
+        self.assertEqual(event["job_id"], result.job_id)
+        self.assertTrue(event["config"]["--return_worker_outputs"])
+        self.assertNotIn("--push_to_hub", event["config"])
+
+    async def test_vast_publishing_precedes_cloud_default(self):
+        from cryptography.fernet import Fernet
+
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.auth.credential_encryption._get_fernet",
+                return_value=Fernet(Fernet.generate_key()),
+            )
+        )
+        target = Destination(name="R2", kind="s3", bucket="outputs", access_key="example-key", secret_key="example-secret")
+        self.outputs.save(7, StorageSettings(revision=1, cloud="@return", vast="R2", destinations=[target]))
+        ident = self.worker.worker_id
+        events = workers.worker_streams[ident] = asyncio.Queue()
+        await self.repo.update_worker(ident, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
+        result = await submit_worker_job("sdxl-test", {"--return_worker_outputs": True}, self.user, target_worker_id=ident)
+        event = events.get_nowait()
+        self.assertEqual(event["config"]["--publishing_config"][0]["base_path"], result.job_id)
+        self.assertNotIn("--return_worker_outputs", event["config"])
+        self.assertEqual(event["output_credentials"]["SIMPLETUNER_OUTPUT_SECRET_KEY"], "example-secret")
+        self.assertNotIn("example-secret", str((await self.jobs.get_job(result.job_id)).metadata))
 
     async def test_connected_worker_checks_running_version_even_after_template_update(self):
         ident = self.worker.worker_id
@@ -321,6 +364,28 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("unavailable", stale.text)
                 self.assertEqual(self.actions, [])
                 headers["X-On-Demand-Worker"] = self.worker.worker_id
+                self.outputs.save(7, StorageSettings(revision=1))
+                blocked = await api.post("/api/training/start", headers=headers)
+                self.assertEqual(blocked.headers["X-Worker-Storage"], "vast")
+                self.assertIn("data-output-required", blocked.text)
+                self.assertFalse(await self.jobs.list_jobs(provider="worker"))
+                self.assertEqual(self.actions, [])
+                saved = self.outputs.save(7, StorageSettings(revision=2, vast="@environment"))
+                choice = {
+                    "output": "@return",
+                    "mode": "source",
+                    "source_id": "missing",
+                    "checkpoint": "checkpoint-100",
+                    "remember": "vast",
+                    "revision": saved.revision,
+                }
+                headers["X-Worker-Launch"] = json.dumps(choice)
+                unavailable = await api.post("/api/training/start", headers=headers)
+                self.assertEqual(unavailable.headers["X-Launch-Error"], "1")
+                self.assertFalse(await self.jobs.list_jobs(provider="worker"))
+                self.assertEqual(self.actions, [])
+                self.assertEqual(self.outputs.read(7).vast, "@environment")
+                headers["X-Worker-Launch"] = json.dumps({**choice, "mode": "fresh", "source_id": None, "checkpoint": None})
                 with patch.dict(self.instance, extra_env=[]):
                     missing = await api.post("/api/training/start", headers=headers)
                     self.assertIn("Repair worker</button>", missing.text)
@@ -341,6 +406,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("is starting on Vast.ai", response.text)
                 self.assertIn("queued until the worker connects", response.text)
                 self.assertEqual(self.actions, ["running", "running"])
+                self.assertEqual(self.outputs.read(7).vast, "@return")
                 local.assert_not_called()
 
     async def test_cli_preview_and_no_wait_leave_the_rental_stopped(self):
@@ -352,6 +418,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             patch.object(config_store, "ConfigStore") as configs,
         ):
             state.return_value.load_defaults.return_value.configs_dir = "."
+            state.return_value.get_defaults_bundle.return_value = {"resolved": {"output_dir": "."}}
             configs.return_value.config_dir = Path(".")
             configs.return_value.load_config.return_value = (
                 {"model_family": "sdxl"},

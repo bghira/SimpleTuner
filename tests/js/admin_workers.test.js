@@ -949,8 +949,8 @@ describe('adminWorkerMethods', () => {
 
         test('keeps the worker override separate and reports a storage conflict after saving other settings', async () => {
             const settings = {
-                revision: 8, cloud: '@return', vast: 'Mount', workers: {other: '@return'},
-                destinations: [{kind: 'directory', name: 'Mount', path: 'results'}],
+                revision: 8, cloud: '@return', vast: 'R2', workers: {other: '@return'},
+                destinations: [{kind: 'directory', name: 'Mount', path: 'results'}, {kind: 's3', name: 'R2', bucket: 'models'}],
             };
             context.showConfigureWorkerModal({...worker, provider: 'vast'});
             const form = context.workerConfig;
@@ -958,15 +958,16 @@ describe('adminWorkerMethods', () => {
                 settings, workers: [{id: worker.worker_id, provider: 'vast'}],
             })});
             await context.selectWorkerTab('Storage');
-            expect(form.storage.choices[0].title).toBe('Inherit · Mount');
-            form.storage.output = '@environment';
+            expect(form.storage.choices[0].title).toBe('Inherit · R2');
+            expect(form.storage.choices.some(o => o.value === 'Mount')).toBe(false);
+            form.storage.output = '@return';
             form.address = 'updated.internal';
             fetch.mockResolvedValueOnce({ok: true}).mockResolvedValueOnce({
                 ok: false, json: async () => ({detail: 'Storage changed in another window.'}),
             });
             await context.saveWorkerConfiguration();
             expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
-                ...settings, workers: {other: '@return', 'gpu-1': '@environment'},
+                ...settings, workers: {other: '@return', 'gpu-1': '@return'},
             });
             expect(form.error).toContain('Worker settings saved.');
             expect(form.error).toContain('Storage changed');

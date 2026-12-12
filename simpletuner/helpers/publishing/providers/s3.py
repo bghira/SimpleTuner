@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -7,7 +8,8 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-from simpletuner.helpers.utils.checkpoint_manager import CHECKPOINT_MANIFEST_FILENAME, CheckpointManager
+from simpletuner.checkpoint_storage import S3CheckpointStore, checkpoint_members, verified_members
+from simpletuner.helpers.utils.checkpoint_manager import CHECKPOINT_MANIFEST_FILENAME
 
 from .base import PublishingProvider, PublishingResult
 
@@ -97,6 +99,16 @@ class S3PublishingProvider(PublishingProvider):
             return candidate.lstrip("/").rstrip("/")
         return candidate.rstrip("/")
 
+    def checkpoint_manifest(self, key_prefix, manifest_filename):
+        response = self._client.get_object(Bucket=self.bucket, Key=f"{key_prefix}/{manifest_filename}")
+        with contextlib.closing(response["Body"]) as body:
+            return body.read()
+
+    def verify_checkpoint_prefix(self, prefix):
+        manifest = json.loads(self.checkpoint_manifest(prefix, CHECKPOINT_MANIFEST_FILENAME))
+        for member in checkpoint_members(manifest):
+            self._client.head_object(Bucket=self.bucket, Key=f"{prefix}/{member}")
+
     def download_checkpoint(
         self,
         *,
@@ -105,17 +117,15 @@ class S3PublishingProvider(PublishingProvider):
         manifest_filename: str,
     ) -> dict[str, Any]:
         key_prefix = key_prefix.strip("/").rstrip("/")
-        manifest_key = f"{key_prefix}/{manifest_filename}"
         local_dir = Path(local_dir)
         local_dir.mkdir(parents=True, exist_ok=True)
         try:
-            response = self._client.get_object(Bucket=self.bucket, Key=manifest_key)
+            manifest_bytes = self.checkpoint_manifest(key_prefix, manifest_filename)
         except self._client.exceptions.NoSuchKey as exc:
             raise FileNotFoundError("Remote checkpoint manifest not found.") from exc
 
-        manifest_bytes = response["Body"].read()
         manifest = json.loads(manifest_bytes.decode("utf-8"))
-        files = self._checkpoint_members(manifest)
+        files = checkpoint_members(manifest)
         for entry in files:
             remote_key = f"{key_prefix}/{entry}"
             target_path = local_dir / entry
@@ -125,22 +135,17 @@ class S3PublishingProvider(PublishingProvider):
         manifest_path.write_bytes(manifest_bytes)
         return manifest
 
-    @staticmethod
-    def _checkpoint_members(manifest: Any) -> list[str]:
-        files = manifest.get("files") if isinstance(manifest, dict) else None
-        if not isinstance(files, list) or not files:
-            raise ValueError("Remote checkpoint manifest must list its files.")
-        for entry in files:
-            if (
-                not isinstance(entry, str)
-                or "\\" in entry
-                or any(part in {"", ".", ".."} for part in entry.split("/"))
-                or entry == CHECKPOINT_MANIFEST_FILENAME
-            ):
-                raise ValueError("Remote checkpoint manifest includes an unsafe or reserved path.")
-        if len(set(files)) != len(files):
-            raise ValueError("Remote checkpoint manifest lists duplicate files.")
-        return files
+    def checkpoint_key(self, name: str) -> str:
+        return self._build_destination_root(name)
+
+    def checkpoint_names(self):
+        prefix = self.checkpoint_key("")
+        prefix = prefix + "/" if prefix else ""
+        for page in self._client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+            for item in page.get("Contents", []):
+                parts = item["Key"].removeprefix(prefix).split("/")
+                if len(parts) == 2 and parts[1] == CHECKPOINT_MANIFEST_FILENAME:
+                    yield parts[0]
 
     def _upload_file(self, path: Path, key: str) -> None:
         if self.force_single_part:
@@ -149,29 +154,16 @@ class S3PublishingProvider(PublishingProvider):
         else:
             self._client.upload_file(str(path), self.bucket, key)
 
-    def publish_checkpoint(self, checkpoint_path: Path, *, request_id: str) -> str:
-        """Publish one finished checkpoint and return its resume URI after committing the manifest."""
+    def publish_checkpoint(self, checkpoint_path: Path, *, request_id: str | None = None) -> str:
+        """Commit the manifest last so interrupted uploads are never selected."""
         from uuid import UUID
 
-        request_prefix = UUID(request_id).hex
-        manager = CheckpointManager(str(checkpoint_path.parent))
-        if not manager.has_guard(checkpoint_path.name):
-            raise ValueError("Only completed checkpoints can be published for worker recovery.")
-        valid, reason = manager.validate_checkpoint(checkpoint_path.name)
-        if not valid:
-            raise ValueError(reason)
-        manifest_path = checkpoint_path / CHECKPOINT_MANIFEST_FILENAME
-        manifest = manager.load_manifest(str(checkpoint_path))
-        members = self._checkpoint_members(manifest)
-        root = checkpoint_path.resolve()
-        paths = [root / name for name in members]
-        for path in paths:
-            if path.resolve() != path or not path.is_file():
-                raise ValueError("Checkpoint contains a missing or symlinked manifest member.")
-        destination = self._build_destination_root(f"worker-checkpoints/{request_prefix}/{checkpoint_path.name}")
-        for path, member in zip(paths, members, strict=True):
-            self._upload_file(path, f"{destination}/{member}")
-        self._upload_file(manifest_path, f"{destination}/{CHECKPOINT_MANIFEST_FILENAME}")
+        name = checkpoint_path.name
+        if request_id is not None:
+            name = f"worker-checkpoints/{UUID(request_id).hex}/{name}"
+        destination = self.checkpoint_key(name)
+        for member in verified_members(checkpoint_path):
+            self._upload_file(checkpoint_path / member, f"{destination}/{member}")
         return self._build_uri(destination)
 
     def publish(
@@ -183,6 +175,9 @@ class S3PublishingProvider(PublishingProvider):
     ) -> PublishingResult:
         path = Path(artifact_path)
         metadata = dict(metadata) if metadata else {}
+        if metadata.get("artifact_stage") == "checkpoint" and self.config.get("managed_credentials"):
+            uri = S3CheckpointStore(self).write(path)
+            return self._record_result(artifact_path=path, uri=uri, metadata=metadata)
         files = self._iter_files(path)
         if not files:
             raise ValueError(f"No files found to publish under {path}")

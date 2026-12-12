@@ -731,6 +731,8 @@ Isso e util para ferramentas de monitoramento que recebem webhooks de varios tre
 
 Ative **Return Remote Worker Outputs** em Publishing para um job enviado a um worker GPU. Ao concluir o treinamento, o worker envia os arquivos de saída em partes ao orquestrador pela URL autenticada que já usa. Baixe o arquivo completo nos detalhes do job. A opção não precisa de armazenamento de objetos nem copia checkpoints durante o treino. Não afeta o treinamento local.
 
+Antes de iniciar um worker GPU, a interface web verifica o destino dos resultados. Para Vast.ai, escolha o retorno ao orquestrador, um repositório do Hub com token de escrita ou um bucket S3/R2 com chaves de acesso. Em workers autogerenciados, também é possível optar por manter os arquivos no worker. O orquestrador extrai os arquivos em `output_dir/<job-id>` para que Checkpoints possa acessá-los após a desconexão. Reserve espaço para o arquivo e o conteúdo extraído.
+
 ### `--publishing_config`
 
 - **O que**: JSON/dict/caminho de arquivo opcional descrevendo destinos de publicacao fora do Hugging Face (S3 compativel, Backblaze B2, Azure Blob Storage, Dropbox).
@@ -2065,9 +2067,13 @@ Mapeamento de opcoes upstream (LayerSync → SimpleTuner):
 
 - **O que**: Especifica se e de onde retomar o treinamento. Aceita `latest`, um nome/caminho local de checkpoint ou um URI S3/R2.
 - **Por que**: Permite continuar de um estado salvo, manualmente ou do mais recente.
-- **Retomada remota**: Forneca um URI completo (`s3://bucket/jobs/.../checkpoint-100`) ou uma chave relativa ao bucket (`jobs/.../checkpoint-100`). `latest` so funciona com `output_dir` local.
-- **Requisitos**: A retomada remota precisa de uma entrada S3 em publishing_config (bucket + credenciais) que consiga ler o checkpoint.
+- **Retomada remota**: Forneca um URI completo (`s3://bucket/jobs/.../checkpoint-100`) ou uma chave relativa ao bucket (`jobs/.../checkpoint-100`).
+- **Requisitos**: A retomada a partir de um URI S3/R2 precisa de uma entrada S3 em publishing_config (bucket + credenciais) que consiga ler o checkpoint.
 - **Notas**: Checkpoints remotos devem incluir `checkpoint_manifest.json` (gerado por execucoes recentes do SimpleTuner). Um checkpoint e composto de um subdiretorio `unet` e opcionalmente `unet_ema`. O `unet` pode ser colocado em qualquer layout Diffusers SDXL para usar como modelo normal.
+
+Com armazenamento gerenciado, `latest` escolhe o maior passo da sua última execução no mesmo ambiente e destino. A primeira execução começa do zero. Se o checkpoint solicitado faltar ou o da execução correspondente estiver inutilizável, a inicialização para. Escolha None para começar do zero. O orquestrador transmite o estado recebido ao worker atribuído. Um diretório local exige o mesmo worker principal. Para Hub ou S3/R2, ative a publicação de checkpoints em um destino confiável com acesso de leitura e escrita. O Hub salva o estado completo em `simpletuner-checkpoints/<job-id>/`. Use um repositório privado, atualize o worker e mantenha a topologia e as configurações do conjunto de dados.
+
+Na interface web, escolha os workers e confira a execução de origem, o passo do checkpoint e o destino dos resultados. Se o checkpoint estiver indisponível, escolha uma execução anterior ou comece do zero. Alterar o destino mantém a origem selecionada. O destino vale apenas para esta execução, a menos que você peça para lembrá-lo. Os resultados retornam ao orquestrador após a conclusão bem-sucedida. Para retomar um treinamento interrompido, publique checkpoints durante o treinamento no S3/R2 ou ative explicitamente o estado completo em um destino privado do Hub. Publicar apenas checkpoints do modelo não ativa o envio do estado completo.
 
 > ℹ️ Modelos transformer como PixArt, SD3 ou Hunyuan usam os subdiretorios `transformer` e `transformer_ema`.
 

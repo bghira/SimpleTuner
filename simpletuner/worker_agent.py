@@ -26,7 +26,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic, sleep, time
 from typing import Any, Dict, Optional
 from uuid import uuid4
@@ -167,6 +167,7 @@ class WorkerAgent:
         self._throughput = ThroughputEndpoint()
         self.worker_id: Optional[str] = None
         self.current_job: Optional[Dict[str, Any]] = None
+        self._resume_directory: TemporaryDirectory | None = None
         self._stopping_job: dict | None = None
         self.shutdown_requested = False
         self.training_process: Optional[Any] = None
@@ -258,6 +259,8 @@ class WorkerAgent:
         gpu_info["hostname"] = socket.gethostname()
         gpu_info["worker_replay_protocol"] = 1
         gpu_info["durable_worker_checkpoints"] = True
+        gpu_info["checkpoint_storage"] = True
+        gpu_info["independent_checkpoint_source"] = True
         gpu_info["worker_rollover_protocol"] = 1
         logger.info(f"Detected GPU: {gpu_info}")
 
@@ -371,6 +374,7 @@ class WorkerAgent:
             except Exception as exc:
                 logger.exception("Could not start training")
                 await self._report_job_status("failed", error=str(exc))
+                self._release_resume_directory()
                 self.current_job = None
                 self.training_process = None
         elif event_type == "worker_update":
@@ -855,6 +859,11 @@ class WorkerAgent:
         event["launch_input"] = details
         return checkpoint if replay is not None else None
 
+    def _release_resume_directory(self):
+        if self._resume_directory is not None:
+            self._resume_directory.cleanup()
+            self._resume_directory = None
+
     async def _start_job(self, event: Dict[str, Any]):
         """Start a training job received from the orchestrator.
 
@@ -898,6 +907,15 @@ class WorkerAgent:
         checkpoint = None
         if event.get("provider") == "worker" and not event.get("group_check"):
             checkpoint = await asyncio.to_thread(self._prepare_replay_inputs, event, job_config, job_dir)
+        if event.get("checkpoint_source") and not event.get("worker_resume"):
+            from simpletuner.checkpoint_storage import restore_worker_checkpoint
+
+            self._resume_directory = TemporaryDirectory(dir=job_dir, prefix="resume-")
+            checkpoint = await asyncio.to_thread(
+                restore_worker_checkpoint, event, delivery, self.config, Path(self._resume_directory.name)
+            )
+            job_config.pop("--resume_from_checkpoint", None)
+            job_config["resume_from_checkpoint"] = checkpoint.name
         if resume := event.get("worker_resume"):
             for kind in ("config", "dataset"):
                 digest = f"{kind}_sha256"
@@ -959,6 +977,9 @@ class WorkerAgent:
                 self._runtime_relay = RuntimeRelay(path, execution, job_id, self.config)
         env.pop("SIMPLETUNER_REPLAY_LOCAL_CHECKPOINT", None)
         env.pop("SIMPLETUNER_WORKER_RESUME_CHECKPOINT", None)
+        env.pop("SIMPLETUNER_CHECKPOINT_HUB", None)
+        if event.get("checkpoint_hub"):
+            env["SIMPLETUNER_CHECKPOINT_HUB"] = event["checkpoint_hub"]
         if event.get("worker_resume"):
             env["SIMPLETUNER_WORKER_RESUME_CHECKPOINT"] = "1"
         if checkpoint is not None:
@@ -1093,6 +1114,7 @@ class WorkerAgent:
                 self._runtime_relay = None
         if self.current_job is not job or self._stopping_job is job:
             return
+        self._release_resume_directory()
         await self._report_durable_checkpoint()
         if self.current_job is not job or self._stopping_job is job:
             return
@@ -1177,6 +1199,7 @@ class WorkerAgent:
         if self.current_job and report_cancelled:
             await self._report_job_status("cancelled")
 
+        self._release_resume_directory()
         self.current_job = None
         self.training_process = None
         self._stopping_job = None

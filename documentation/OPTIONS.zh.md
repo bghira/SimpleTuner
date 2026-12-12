@@ -735,6 +735,8 @@ TRAINING_DYNAMO_BACKEND=inductor
 
 向 GPU 工作节点提交任务时，在 Publishing 中启用 **Return Remote Worker Outputs**。训练成功后，工作节点会通过已有的认证 URL 分块将输出文件发送给协调器。可在任务详情中下载完整归档。此功能不需要对象存储，也不会在训练过程中复制检查点。本地训练不受此选项影响。
 
+启动 GPU 工作节点前，WebUI 会检查结果的保存位置。使用 Vast.ai 时，请选择返回协调器、带写入令牌的 Hub 仓库或带访问密钥的 S3/R2 存储桶。对于自管理的工作节点，还可以明确选择将文件保留在节点上。协调器将返回的文件解包到 `output_dir/<job-id>`，以便断开连接后仍能在 Checkpoints 中查看。请为归档及解包后的文件预留磁盘空间。
+
 ### `--publishing_config`
 
 - **内容**：可选 JSON/dict/文件路径，描述非 Hugging Face 的发布目标（S3 兼容存储、Backblaze B2、Azure Blob Storage、Dropbox）。
@@ -2072,9 +2074,13 @@ LayerSync 通过在同一 Transformer 内让“学生”层对齐更强的“教
 
 - **内容**：指定是否以及从何处恢复训练。接受 `latest`、本地检查点名称/路径或 S3/R2 URI。
 - **原因**：允许从已保存的状态继续训练，可手动指定或使用最新可用检查点。
-- **远程恢复**：提供完整 URI (`s3://bucket/jobs/.../checkpoint-100`) 或相对 bucket 的 key (`jobs/.../checkpoint-100`)。`latest` 仅适用于本地 `output_dir`。
-- **要求**：远程恢复需要在 publishing_config 中提供可读取检查点的 S3 配置（bucket + credentials）。
+- **远程恢复**：提供完整 URI (`s3://bucket/jobs/.../checkpoint-100`) 或相对 bucket 的 key (`jobs/.../checkpoint-100`)。
+- **要求**：从 S3/R2 URI 恢复需要在 publishing_config 中提供可读取检查点的 S3 配置（bucket + credentials）。
 - **注意**：远程检查点必须包含 `checkpoint_manifest.json`（由较新的 SimpleTuner 运行生成）。检查点由 `unet` 与可选 `unet_ema` 子目录组成。`unet` 可直接放入 Diffusers 布局的 SDXL 模型中，像普通模型一样使用。
+
+使用托管存储时，`latest` 选择同一环境和目标下本人最近一次运行中步数最大的检查点。首次运行从头开始。指定的检查点不存在或匹配运行的检查点不可用时，启动会中止。选择 None 可从头开始。协调器将返回的状态流式传输到分配的工作节点。使用节点目录时，主节点必须相同。使用 Hub 或 S3/R2 时，请启用检查点发布并选择可信且可读写的目标。Hub 将完整训练状态保存到 `simpletuner-checkpoints/<job-id>/`。请使用私有仓库，更新工作节点软件，并保持训练拓扑和数据集设置不变。
+
+在 WebUI 中选择工作节点后，可一起确认恢复来源、检查点步数和输出目标。如果找不到检查点，可以选择更早的运行或重新开始。更改输出目标会保留已选的恢复来源。默认仅将目标用于本次运行，也可选择记住它。只有训练成功结束后才会将输出传回编排器。要恢复中断的训练，请在训练期间将检查点发布到 S3/R2，或在私有 Hub 目标上明确启用完整训练状态上传。仅发布模型检查点不会启用完整状态上传。
 
 > ℹ️ PixArt、SD3、Hunyuan 等 Transformer 模型使用 `transformer` 与 `transformer_ema` 子目录名称。
 

@@ -17,6 +17,7 @@ from simpletuner.simpletuner_sdk.server.routes.cloud import jobs
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+from simpletuner.simpletuner_sdk.server.services.worker_artifact_store import ArchiveConflict, install_worker_output
 from simpletuner.worker_agent import WorkerAgent, WorkerConfig
 from simpletuner.worker_artifacts import ARTIFACT_CHUNK_BYTES, return_worker_outputs
 
@@ -36,6 +37,7 @@ class WorkerOutputArchiveTests(unittest.IsolatedAsyncioTestCase):
             user_id=7,
             metadata={"worker_id": "lead", "worker_ids": ["lead", "rank-1"], "config": {"return_worker_outputs": True}},
         )
+        self.job.metadata["output_destination"] = {"kind": "return", "return_root": str(self.root.resolve() / "returned")}
         await self.repository.add(self.job)
 
         async def worker_for_token(token):
@@ -109,6 +111,34 @@ class WorkerOutputArchiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sorted(archive.getnames()), ["checkpoint-4/optimizer.bin", "model.safetensors"])
             self.assertEqual(archive.extractfile("checkpoint-4/optimizer.bin").read(), optimizer)
             self.assertEqual(archive.extractfile("model.safetensors").read(), b"final model")
+
+        from simpletuner.simpletuner_sdk.server.routes.checkpoints import _list_checkpoints
+        from simpletuner.simpletuner_sdk.server.services import worker_checkpoint_service
+
+        output = self.root / "returned" / self.job.job_id
+        self.assertEqual((output / "checkpoint-4" / "optimizer.bin").read_bytes(), optimizer)
+        self.assertEqual((output / "model.safetensors").read_bytes(), b"final model")
+        with patch.object(worker_checkpoint_service, "get_job_repository", return_value=self.repository):
+            user = SimpleNamespace(id=7, has_permission=lambda _: False)
+            listing = await _list_checkpoints("test", "step-desc", user, job_id=self.job.job_id, names_only=True)
+            self.assertEqual(listing["source"], "returned")
+            self.assertEqual(listing["checkpoints"], [{"name": "checkpoint-4", "step": 4}])
+
+    def test_rejects_unsafe_archives_without_publishing_partial_files(self):
+        output = self.root.resolve() / "returned"
+        archive = self.root / "results.tar"
+        for unsafe in ("../outside", "/absolute", "duplicate", "link"):
+            with self.subTest(unsafe=unsafe):
+                with tarfile.open(archive, "w") as files:
+                    files.addfile(tarfile.TarInfo("duplicate"))
+                    member = tarfile.TarInfo(unsafe)
+                    if unsafe == "link":
+                        member.type = tarfile.SYMTYPE
+                        member.linkname = "../outside"
+                    files.addfile(member)
+                with self.assertRaises(ArchiveConflict):
+                    install_worker_output(archive, output, self.job.job_id)
+                self.assertFalse(list(output.iterdir()))
 
     async def test_private_incomplete_archive_cannot_finish_or_publish(self):
         lead = {"X-Worker-Token": "lead"}

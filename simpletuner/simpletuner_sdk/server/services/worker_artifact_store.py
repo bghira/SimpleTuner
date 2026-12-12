@@ -1,7 +1,10 @@
 """Stage and seal a worker archive without exposing partial files to downloads."""
 
 import hashlib
+import shutil
+import tarfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from uuid import UUID
 
@@ -64,3 +67,31 @@ def received_archive(job_id: str, metadata: dict) -> Path | None:
         return path if path.stat().st_size == receipt["size"] else None
     except FileNotFoundError:
         return None
+
+
+def install_worker_output(archive: Path, root: Path, job_id: str) -> str:
+    """Publish only complete, regular files under a fresh per-job directory."""
+    if not root.is_absolute() or root.resolve() != root or Path(job_id).name != job_id or job_id in ("", ".."):
+        raise ArchiveConflict("Invalid worker output directory.")
+    destination = root / job_id
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if destination.exists() or destination.is_symlink():
+            raise ArchiveConflict("The job output directory already exists.")
+        with TemporaryDirectory(dir=root) as staging, tarfile.open(archive, "r:") as files:
+            count = 0
+            for member in files:
+                name = Path(member.name)
+                if not member.isfile() or member.issparse() or name.is_absolute() or ".." in name.parts:
+                    raise ArchiveConflict("Only regular files inside the output directory are allowed.")
+                target = Path(staging) / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with files.extractfile(member) as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output)
+                count += 1
+            if not count:
+                raise ArchiveConflict("The worker returned no files.")
+            Path(staging).rename(destination)
+    except (tarfile.TarError, OSError) as exc:
+        raise ArchiveConflict("Could not unpack the worker outputs. Check disk space and permissions.") from exc
+    return str(destination)

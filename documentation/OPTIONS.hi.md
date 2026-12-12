@@ -732,6 +732,8 @@ Alternative attention mechanisms समर्थित हैं, जिनक�
 
 GPU worker को भेजे गए जॉब के लिए Publishing में **Return Remote Worker Outputs** चालू करें। ट्रेनिंग सफल होने पर worker अपने आउटपुट की फ़ाइलें मौजूदा प्रमाणित URL से हिस्सों में ऑर्केस्ट्रेटर को भेजता है। तैयार आर्काइव जॉब की जानकारी से डाउनलोड करें। इसके लिए ऑब्जेक्ट स्टोरेज की ज़रूरत नहीं है और ट्रेनिंग के दौरान checkpoints नहीं भेजे जाते। स्थानीय ट्रेनिंग पर इसका असर नहीं पड़ता।
 
+GPU worker शुरू करने से पहले WebUI नतीजों का गंतव्य जाँचता है। Vast.ai के लिए ऑर्केस्ट्रेटर को वापसी, लिखने के टोकन वाला Hub रिपॉज़िटरी या ऐक्सेस कुंजियों वाला S3/R2 बकेट चुनें। अपने प्रबंधित worker पर फ़ाइलें रखने का विकल्प भी चुन सकते हैं। ऑर्केस्ट्रेटर लौटाई गई फ़ाइलों को `output_dir/<job-id>` में निकालता है ताकि कनेक्शन टूटने के बाद भी Checkpoints उन्हें पढ़ सके। आर्काइव और निकाली गई फ़ाइलों, दोनों के लिए डिस्क पर जगह रखें।
+
 ### `--publishing_config`
 
 - **What**: non‑Hugging Face publishing targets (S3‑compatible storage, Backblaze B2, Azure Blob Storage, Dropbox) को वर्णित करने वाला optional JSON/dict/file path.
@@ -2067,9 +2069,13 @@ Upstream option mapping (LayerSync → SimpleTuner):
 
 - **What**: training resume करना है या नहीं और कहाँ से। `latest`, local checkpoint नाम/पथ, या S3/R2 URI स्वीकार करता है।
 - **Why**: saved state से training जारी रखने देता है, manual रूप से या latest उपलब्ध checkpoint से।
-- **Remote resume**: पूरा URI (`s3://bucket/jobs/.../checkpoint-100`) या bucket-relative key (`jobs/.../checkpoint-100`) दें। `latest` केवल local `output_dir` पर काम करता है。
-- **Requirements**: remote resume के लिए publishing_config में S3 entry (bucket + credentials) चाहिए जो checkpoint read कर सके।
+- **Remote resume**: पूरा URI (`s3://bucket/jobs/.../checkpoint-100`) या bucket-relative key (`jobs/.../checkpoint-100`) दें।
+- **Requirements**: S3/R2 URI से फिर शुरू करने के लिए publishing_config में S3 entry (bucket + credentials) चाहिए जो checkpoint read कर सके।
 - **Notes**: remote checkpoints में `checkpoint_manifest.json` होना चाहिए (हाल की SimpleTuner runs से generated)। एक checkpoint में `unet` और वैकल्पिक रूप से `unet_ema` subfolder होता है। `unet` को किसी भी Diffusers layout SDXL मॉडल में रखा जा सकता है, जिससे इसे सामान्य मॉडल की तरह उपयोग किया जा सकता है।
+
+प्रबंधित स्टोरेज में `latest` उसी एनवायरनमेंट और गंतव्य पर आपके सबसे हाल के रन का सबसे बड़ा चेकपॉइंट स्टेप चुनता है। पहला रन नए सिरे से शुरू होता है। नाम से चुना गया चेकपॉइंट न मिले या पिछले रन का चेकपॉइंट अनुपयोगी हो तो लॉन्च रुक जाता है। नए सिरे से शुरू करने के लिए None चुनें। ऑर्केस्ट्रेटर लौटाया गया स्टेट निर्धारित worker को स्ट्रीम करता है। स्थानीय डायरेक्टरी के लिए वही मुख्य worker चाहिए। Hub या S3/R2 पर चेकपॉइंट प्रकाशन चालू करें और पढ़ने व लिखने वाला विश्वसनीय गंतव्य चुनें। Hub पूरा ट्रेनिंग स्टेट `simpletuner-checkpoints/<job-id>/` में रखता है। निजी रिपॉज़िटरी इस्तेमाल करें, worker अपडेट करें और ट्रेनिंग टोपोलॉजी और डेटासेट सेटिंग न बदलें।
+
+वेब इंटरफ़ेस में worker चुनने के बाद स्रोत रन, चेकपॉइंट का स्टेप और आउटपुट का गंतव्य जाँचें। चेकपॉइंट न मिले तो कोई पुराना रन चुनें या नए सिरे से शुरू करें। आउटपुट गंतव्य बदलने पर चुना हुआ स्रोत वही रहता है। गंतव्य सिर्फ़ इसी रन के लिए है, जब तक कि आप उसे याद रखने का विकल्प न चुनें। ऑर्केस्ट्रेटर को आउटपुट सफल समापन पर ही मिलता है। बीच में रुके प्रशिक्षण को फिर शुरू करने के लिए प्रशिक्षण के दौरान S3/R2 पर चेकपॉइंट प्रकाशित करें या किसी निजी Hub गंतव्य पर पूरी प्रशिक्षण स्थिति सहेजने का विकल्प चालू करें। केवल मॉडल चेकपॉइंट प्रकाशित करने से यह विकल्प चालू नहीं होता।
 
 > ℹ️ PixArt, SD3, या Hunyuan जैसे transformer मॉडल `transformer` और `transformer_ema` subfolder नाम उपयोग करते हैं।
 

@@ -888,6 +888,37 @@ class JobRepository(BaseSQLiteStore):
 
         return await asyncio.to_thread(_list)
 
+    async def worker_resume_runs(self, owner, environment, source_id=None):
+        def lookup():
+            conn = self._get_connection()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT job_id, job_type, provider, status, config_name, created_at, started_at, user_id,
+                           json_object('output_destination', json_extract(metadata, '$.output_destination'),
+                                       'worker_id', json_extract(metadata, '$.worker_id'),
+                                       'worker_ids', json_extract(metadata, '$.worker_ids'),
+                                       'output_directory', json_extract(metadata, '$.output_directory'),
+                                       'worker_output_archive', json_extract(metadata, '$.worker_output_archive')) AS metadata
+                    FROM jobs
+                    WHERE user_id = ? AND config_name = ? AND provider = 'worker' AND (? IS NULL OR job_id = ?)
+                      AND started_at IS NOT NULL AND status IN ('completed', 'failed', 'cancelled')
+                      AND json_extract(metadata, '$.output_destination.kind') IN ('return', 'directory', 'hub', 's3')
+                    ORDER BY started_at DESC, job_id DESC
+                    """,
+                    (owner, environment, source_id, source_id),
+                )
+                return [
+                    UnifiedJob(
+                        **{**dict(row), "job_type": JobType(row["job_type"]), "metadata": json.loads(row["metadata"])}
+                    )
+                    for row in rows
+                ]
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(lookup)
+
     async def get_checkpoint_source_job(self, environment: str, user_id: int | None) -> UnifiedJob | None:
         """Prefer live training, then the last run that started in this environment."""
 

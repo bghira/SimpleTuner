@@ -679,7 +679,7 @@ if (!window.hardwareHeroCTA) {
                 this.checkpointListError = null;
                 try {
                     const checkpoints = await trainer.fetchResumeCheckpoints(environment);
-                    choices.push(...checkpoints.map(({ name, label }) => ({ value: name, label })));
+                    choices.push(...checkpoints.map(({ name, label, job }) => ({ value: name, label, job })));
                 } catch (error) {
                     if (this.getActiveEnvironment() === environment) this.checkpointListError = error.message;
                 }
@@ -1997,13 +1997,13 @@ if (!window.hardwareHeroCTA) {
                                 <label class="form-label">Resume from Checkpoint</label>
                                 <select class="form-select" data-testid="easy-resume-checkpoint"
                                         x-model="resume_from_checkpoint"
-                                        @change.stop="onResumeFromCheckpointChange($event.target.value)">
+                                        @change.stop="onResumeFromCheckpointChange($event.target.value); $store.trainer.rememberResumeChoice($event.target)">
                                     <template x-for="choice in checkpointChoices" :key="choice.value">
-                                        <option :value="choice.value" x-text="choice.label"></option>
+                                        <option :value="choice.value" :data-source-job="choice.job" x-text="choice.label"></option>
                                     </template>
                                 </select>
                                 <div class="form-text" role="status" x-show="checkpointListError" x-text="checkpointListError"></div>
-                                <div class="form-text">Resume from an accessible checkpoint. "Latest" selects the newest checkpoint in the training output directory.</div>
+                                <div class="form-text">Local training uses the output directory. For GPU workers, review the source run and checkpoint at launch.</div>
                             </div>
                         </div>
                     </div>

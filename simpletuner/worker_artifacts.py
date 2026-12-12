@@ -18,13 +18,14 @@ def wants_worker_outputs(config: dict) -> bool:
     return str(value).lower() in {"true", "1", "yes", "on"}
 
 
-def _archive_chunks(directory: Path) -> Iterator[bytes]:
+def archive_chunks(directory: Path, *, members: list[str] | None = None) -> Iterator[bytes]:
     if not directory.is_dir():
         raise FileNotFoundError("The training output directory does not exist.")
 
     def blocks() -> Iterator[bytes]:
         found = False
-        for path in sorted(directory.rglob("*")):
+        paths = sorted(directory.rglob("*")) if members is None else (directory / name for name in members)
+        for path in paths:
             if path.is_symlink() or not path.is_file():
                 continue
             found = True
@@ -78,7 +79,7 @@ async def return_worker_outputs(
     still_assigned: Callable[[], bool],
 ) -> None:
     url = f"{orchestrator}/api/workers/job/{quote(job_id, safe='')}/output-archive/{uuid4().hex}"
-    chunks = _archive_chunks(directory)
+    chunks = archive_chunks(directory)
     offset = 0
     async with httpx.AsyncClient(headers={"X-Worker-Token": worker_token}, timeout=60) as client:
         committed = False

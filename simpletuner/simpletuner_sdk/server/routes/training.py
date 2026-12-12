@@ -8,6 +8,7 @@ import logging
 from datetime import datetime
 from html import escape
 from typing import Any, Literal, Mapping
+from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 
@@ -362,6 +363,58 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
     return _vast_launch_notice(job_id, worker.name, worker.worker_id)
 
 
+async def review_worker_launch(user, workers, environment, config):
+    from simpletuner.worker_artifacts import wants_worker_outputs
+
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.output_storage import OutputStore, StorageConflict, return_directory
+    from ..services.worker_resume import target_identity
+
+    lead = workers[0]
+    provider = lead.provider or "worker"
+    settings = OutputStore().read(user.id)
+    choice = settings.resolve(provider, lead.worker_id)
+    if not choice or choice == "@environment" and (provider != "worker" or wants_worker_outputs(config)):
+        choice = "@return"
+    runs = await get_job_repository().worker_resume_runs(user.id, environment)
+    target = settings.destination(choice)
+    identity = target_identity(target.model_dump(), lead.worker_id) if target else None
+    output_error = ""
+    if choice == "@return":
+        try:
+            identity = ("return", str(return_directory(config.get("output_dir"))))
+        except StorageConflict as exc:
+            output_error = str(exc)
+    suggested = next(
+        (
+            run.job_id
+            for run in runs
+            if target_identity(run.metadata["output_destination"], run.metadata.get("worker_id")) == identity
+        ),
+        None,
+    )
+    review = {
+        "output": choice,
+        "output_error": output_error,
+        "source": suggested,
+        "requested": config.get("resume_from_checkpoint", "latest"),
+        "runs": [
+            {
+                "id": run.job_id,
+                "status": run.status,
+                "started": run.started_at,
+                "target": run.metadata["output_destination"].get("name") or run.metadata["output_destination"]["kind"],
+            }
+            for run in runs
+            if run.metadata["output_destination"]["kind"] != "directory" or run.metadata.get("worker_id") == lead.worker_id
+        ],
+    }
+    return HTMLResponse(
+        f'<span data-launch-review="{escape(json.dumps(review))}">Review the worker launch.</span>',
+        headers={"X-Worker-Storage": provider},
+    )
+
+
 @router.post("/start", response_class=HTMLResponse)
 async def start_training(request: Request, _user: User = Depends(get_current_user)):
     """Start training with current configuration."""
@@ -428,6 +481,25 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
             config = {key.removeprefix("--"): value for key, value in bundle.complete_config.items()}
             # The local launcher injects a loopback webhook into the form snapshot.
             config["webhook_config"] = bundle.save_config.get("webhook_config", [])
+            review = request.headers.get("X-Worker-Launch")
+            if review == "review":
+                return await review_worker_launch(_user, selected, bundle.active_config, config)
+            launch = None
+            if review:
+                from ..services.output_storage import WorkerLaunchChoice
+
+                try:
+                    launch = WorkerLaunchChoice.model_validate_json(unquote(review))
+                except ValueError:
+                    return HTMLResponse("Invalid launch selection.", status_code=422)
+                if launch.remember == "vast" and selected[0].provider != "vast":
+                    return HTMLResponse("Choose a worker default for this provider.", status_code=422)
+                if (
+                    launch.mode == "configured"
+                    and launch.output != "@environment"
+                    and not str(config.get("resume_from_checkpoint")).startswith(("s3://", "r2://", "https://"))
+                ):
+                    return HTMLResponse("Choose a source run or start fresh.", status_code=422)
             result = await submit_selected_worker_job(
                 bundle.active_config,
                 config,
@@ -437,8 +509,18 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                 on_demand_instance=selected[0].on_demand_instance(_user) if on_demand else None,
                 allow_mixed_gpu_models=bundle.allow_mixed_gpu_models,
                 saved_config_revision=bundle.saved_config_revision,
+                launch=launch,
             )
             if not result.success:
+                if launch and not result.job_id:
+                    return HTMLResponse(
+                        escape(result.error or "Review the launch settings."), headers={"X-Launch-Error": "1"}
+                    )
+                if result.storage_required:
+                    return HTMLResponse(
+                        f'<div class="alert alert-warning" data-output-required>{escape(result.error)}</div>',
+                        headers={"X-Worker-Storage": selected[0].provider or "worker"},
+                    )
                 if on_demand and selected[0].provider == "vast":
                     return _vast_launch_failure(
                         selected[0].worker_id,
@@ -450,13 +532,21 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                         result.vast_quote_details,
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
+            preference_message = ""
+            if launch and launch.remember != "run":
+                from ..services.output_storage import OutputStore
+
+                try:
+                    OutputStore().remember_output(_user.id, ids[0], launch)
+                except ValueError as exc:
+                    preference_message = f'<p role="alert">Job submitted. Default was not saved. {escape(str(exc))}</p>'
             if on_demand and result.status == "queued" and selected[0].provider == "vast":
-                return _vast_launch_notice(result.job_id, selected[0].name, selected[0].worker_id)
+                return _vast_launch_notice(result.job_id, selected[0].name, selected[0].worker_id) + preference_message
             names = ", ".join(escape(w.name) for w in selected)
             state = "queued for" if result.status == "queued" else "submitted to"
             return (
                 f'<div class="alert alert-info">Training {state} <strong>{names}</strong>.'
-                f"<br><small>Job ID: {escape(result.job_id)}</small></div>"
+                f"<br><small>Job ID: {escape(result.job_id)}</small></div>{preference_message}"
             )
 
         result = training_service.start_training_job(

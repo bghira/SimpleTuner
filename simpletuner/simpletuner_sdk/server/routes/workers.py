@@ -1231,6 +1231,41 @@ async def _job_output_worker(job_id: str, token: str, *, output: str):
     return job, worker
 
 
+@router.get("/job/{job_id}/resume-checkpoint")
+async def stream_resume_checkpoint(job_id: str, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    from simpletuner.checkpoint_storage import OrchestratorCheckpointStore, is_checkpoint_name
+
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.worker_resume import returned_checkpoint
+
+    worker = await validate_worker_token(x_worker_token)
+    jobs = get_job_repository()
+    job = await _assigned_job(jobs, job_id, worker, reports_progress=False)
+    plan = job.metadata.get("checkpoint_source") or {}
+    if (
+        job.provider != "worker"
+        or job.status not in WORKER_JOB_ACTIVE_STATUSES
+        or plan.get("kind") != "return"
+        or not is_checkpoint_name(plan["name"])
+    ):
+        raise HTTPException(409, "This assignment has no returned checkpoint to restore.")
+    source = await jobs.get(plan["job_id"])
+    if (
+        not source
+        or source.provider != "worker"
+        or source.user_id != job.user_id
+        or source.config_name != job.config_name
+        or source.metadata.get("output_destination", {}).get("kind") != "return"
+    ):
+        raise HTTPException(404, "Resume source unavailable.")
+    try:
+        checkpoint = await asyncio.to_thread(returned_checkpoint, source, plan["name"])
+        chunks = await asyncio.to_thread(OrchestratorCheckpointStore.write, checkpoint)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "The selected checkpoint is no longer available.") from exc
+    return StreamingResponse(chunks, media_type="application/x-tar")
+
+
 async def _archive_worker(job_id: str, token: str):
     job, worker = await _job_output_worker(job_id, token, output="an output archive")
     if not wants_worker_outputs(job.metadata.get("config") or {}):
@@ -1282,14 +1317,24 @@ async def finish_worker_archive(
         return Response(status_code=204)
     if job.status not in WORKER_JOB_ACTIVE_STATUSES:
         raise HTTPException(status_code=409, detail="This job is no longer accepting an archive.")
+    from pathlib import Path
+
+    from ..services.worker_artifact_store import install_worker_output
+
     path = archive_path(job_id, archive_id)
+    changes = {"worker_output_archive": archive}
     try:
         await asyncio.to_thread(seal_archive, path, receipt.size)
+        destination = job.metadata.get("output_destination") or {}
+        if destination.get("kind") == "return" and destination.get("return_root"):
+            changes["output_directory"] = await asyncio.to_thread(
+                install_worker_output, path, Path(destination["return_root"]), job_id
+            )
     except ArchiveConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not await get_job_repository().update(
         job_id,
-        {"metadata": {"worker_output_archive": archive}},
+        {"metadata": changes},
         worker_id=worker.worker_id,
         expected_status=job.status,
     ):

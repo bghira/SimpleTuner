@@ -5131,6 +5131,8 @@ class Trainer:
                     raise ValueError("The recorded replay checkpoint is unavailable.")
                 checkpoint_dir = replay_checkpoint
                 path = resume_value
+                manager = self.checkpoint_manager or CheckpointManager(self.config.output_dir)
+                self._validate_resume_manifest(manager.load_manifest(checkpoint_dir))
             elif os.environ.get("SIMPLETUNER_WORKER_RESUME_CHECKPOINT") == "1" or (
                 resume_value != "latest" and self._resume_path_is_remote(resume_value)
             ):
@@ -6808,6 +6810,10 @@ class Trainer:
                 os.rename(save_path_tmp, save_path)
             if is_main_process and self.publishing_manager is not None:
                 self.publishing_manager.publish(save_path, metadata={"artifact_stage": "checkpoint", "job_id": self.job_id})
+            if is_main_process and (repo := os.environ.get("SIMPLETUNER_CHECKPOINT_HUB")):
+                from simpletuner.checkpoint_storage import HubCheckpointStore
+
+                HubCheckpointStore(repo, self.job_id, os.environ["HF_TOKEN"]).write(Path(save_path))
         if distributed_type != DistributedType.NO:
             self.accelerator.wait_for_everyone()
         event = lifecycle_stage_event(

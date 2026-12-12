@@ -2194,6 +2194,15 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
         for theme, row_colors, theme_colors in colors:
             self.assertEqual(row_colors, theme_colors, f"Worker row colors in the {theme} theme")
 
+    def choose_worker_disk(self, wait):
+        dialog = wait.until(EC.visibility_of_element_located((By.ID, "worker-output-dialog")))
+        choice = Select(wait.until(EC.element_to_be_clickable((By.ID, "worker-output-choice"))))
+        self.assertEqual(choice.first_selected_option.get_attribute("value"), "@return")
+        choice.select_by_value("@environment")
+        Select(dialog.find_element(By.ID, "worker-resume-source")).select_by_value("")
+        wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#worker-output-dialog button[type=submit]"))).click()
+        wait.until(EC.invisibility_of_element(dialog))
+
     def test_run_chooses_a_busy_worker_and_waits_for_its_idle_heartbeat(self):
         from contextlib import ExitStack
 
@@ -2270,7 +2279,9 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertIn("Rank 0", second.find_element(By.XPATH, "..").text)
                 self.assertIn("Rank 1", first.find_element(By.XPATH, "..").text)
                 self.assertIn("8 GPUs total", picker.text)
-                picker.find_element(By.XPATH, ".//button[normalize-space()='Run on selected workers']").click()
+                picker.find_element(By.XPATH, ".//button[normalize-space()='Review worker launch']").click()
+                self.choose_worker_disk(wait)
+                wait.until(EC.text_to_be_present_in_element((By.ID, "training-status"), "queued for"))
                 status = wait.until(lambda d: d.find_element(By.ID, "training-status").get_attribute("textContent").strip())
                 self.assertIn("queued for H200-b, H200-a", status)
                 new_id = status.split("Job ID: ")[-1].strip()
@@ -2514,8 +2525,10 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 mixed.click()
                 peer.click()
                 self.assertFalse(driver.find_element(By.ID, "training-status").text.strip())
-                run_selected = (By.XPATH, ".//button[normalize-space()='Run on selected workers']")
+                run_selected = (By.XPATH, ".//button[normalize-space()='Review worker launch']")
                 dialog.find_element(*run_selected).click()
+                self.choose_worker_disk(wait)
+                wait.until(EC.text_to_be_present_in_element((By.ID, "training-status"), "queued for"))
                 status = wait.until(lambda d: d.find_element(By.ID, "training-status").get_attribute("textContent").strip())
                 self.assertIn("queued for " + ", ".join(hosts[::-1]), status)
 
@@ -2526,6 +2539,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertEqual(checked_workers(dialog), ids[::-1])
                 dialog.find_element(By.CSS_SELECTOR, f"input[value='{ids[1]}']").click()
                 dialog.find_element(*run_selected).click()
+                self.choose_worker_disk(wait)
                 wait.until(lambda d: "queued for " + hosts[0] in d.find_element(By.ID, "training-status").text)
                 self.assertEqual(saved(), ids[::-1])
             wait.until(lambda _: requests.get(f"{self.base_url}/api/training/launch-workers", timeout=5).json() == [])
@@ -10449,6 +10463,79 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
 class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def test_vast_publishing_uses_account_storage(self):
+        url = f"{self.base_url}/api/storage"
+        initial = requests.get(url, timeout=5).json()["settings"]
+
+        def restore():
+            revision = requests.get(url, timeout=5).json()["settings"]["revision"]
+            requests.put(url, json={**initial, "revision": revision}, timeout=5).raise_for_status()
+
+        self.addCleanup(restore)
+        settings = {
+            **initial,
+            "cloud": "Hub",
+            "workers": {**initial["workers"], "other": "@return"},
+            "vast": "",
+            "destinations": [
+                *initial["destinations"],
+                {"name": "Hub", "kind": "hub", "repo": "team/model", "hub_token": "test-write"},
+                {"name": "Disk", "kind": "directory", "path": "local"},
+            ],
+        }
+        requests.put(url, json=settings, timeout=5).raise_for_status()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            configure = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
+            wait.until(EC.element_to_be_clickable(configure)).click()
+            picker = (By.ID, "vast-output")
+            select = Select(wait.until(EC.element_to_be_clickable(picker)))
+            self.assertEqual(select.first_selected_option.text, "Inherit · Hub")
+            self.assertNotIn("Disk", [option.text for option in select.options])
+            select.select_by_value("@return")
+            wait.until(EC.element_to_be_clickable((By.ID, "vast-save-output"))).click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-settings-panel"), "Vast.ai destination saved."))
+            saved = requests.get(url, timeout=5).json()["settings"]
+            self.assertEqual(saved["vast"], "@return")
+            for key in ("workers", "cloud", "replicate"):
+                self.assertEqual(saved[key], settings[key])
+            driver.find_element(By.CSS_SELECTOR, "[aria-label='Close configuration']").click()
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-settings-panel")))
+            wait.until(EC.element_to_be_clickable(configure)).click()
+            self.assertEqual(
+                Select(wait.until(EC.element_to_be_clickable(picker))).first_selected_option.text, "Return to orchestrator"
+            )
+            driver.find_element(
+                By.XPATH,
+                "//*[@id='cloud-settings-panel']//button[normalize-space()='Manage storage defaults' and ancestor::section]",
+            ).click()
+            wait.until(lambda d: d.find_element(By.ID, "storage-vast").get_attribute("value") == "@return")
+            driver.find_element(By.ID, "storage-tab-targets").click()
+            row = wait.until(EC.visibility_of_element_located((By.XPATH, "//div[@class='storage-target'][strong='Hub']")))
+            self.assertIn("Full training state off", row.text)
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", row)
+            row.find_element(By.XPATH, ".//button[.='Edit']").click()
+            toggle = wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '#storage-panel-targets [x-model="draft.full_training_state"]'))
+            )
+            self.assertFalse(toggle.is_selected())
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", toggle)
+            toggle.click()
+            save_target = driver.find_element(By.ID, "storage-target-save")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", save_target)
+            save_target.click()
+            wait.until(lambda _: "Full training state enabled" in row.text)
+            saved = requests.get(url, timeout=5).json()["settings"]
+            self.assertTrue(
+                next(target for target in saved["destinations"] if target["name"] == "Hub")["full_training_state"]
+            )
+
+        self.for_each_browser("vast_publishing", scenario)
+
     def test_direct_cloud_load_search_and_provider_switch(self):
 
         def scenario(driver, _browser):
@@ -11104,12 +11191,12 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertIn("Starting · queue here", dialog.text)
             starting = dialog.find_element(By.CSS_SELECTOR, "input[value='vast-7-starting']")
             starting.click()
-            wait.until(EC.text_to_be_present_in_element(picker, "Queue on starting GPU"))
+            wait.until(EC.text_to_be_present_in_element(picker, "Review queued GPU launch"))
             starting.click()
             dialog.find_element(By.CSS_SELECTOR, "input[value='vast-7-test']").click()
             wait.until(EC.text_to_be_present_in_element(picker, "Disk storage stays billable"))
             self.assertFalse(dialog.find_element(By.CSS_SELECTOR, "input[value='busy']").is_enabled())
-            dialog.find_element(By.XPATH, ".//button[normalize-space()='Start paid GPU and run']").click()
+            dialog.find_element(By.XPATH, ".//button[normalize-space()='Review worker launch']").click()
             headers = wait.until(lambda d: d.execute_script("return window.launchHeaders"))
             self.assertEqual(headers["X-Training-Destination"], "vast-7-test")
             self.assertEqual(headers["X-On-Demand-Worker"], "vast-7-test")
@@ -11139,6 +11226,41 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
     def test_toolbar_submits_to_the_selected_worker_and_opens_the_queue(self):
 
+        import asyncio
+        from unittest.mock import patch
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+        from tests.test_checkpoint_storage import save
+
+        owner = requests.get(f"{self.base_url}/api/auth/me", timeout=5).json()["id"]
+        with patch.dict(JobRepository._instances, clear=True):
+            jobs = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        for day, run in enumerate(("first", "second", "cancelled"), 1):
+            root = (self.home_path / run).resolve()
+            output = root / run
+            metadata = {"output_destination": {"kind": "return", "return_root": str(root), "name": run}}
+            if run != "cancelled":
+                save(output, 100)
+                metadata.update(output_directory=str(output), worker_output_archive={"size": 20})
+            when = f"2026-01-0{day}T00:00:00+00:00"
+            asyncio.run(
+                jobs.add(
+                    UnifiedJob(
+                        job_id=run,
+                        job_type=JobType.LOCAL,
+                        provider="worker",
+                        status="cancelled" if run == "cancelled" else "completed",
+                        config_name="test-config",
+                        started_at=when,
+                        created_at=when,
+                        user_id=owner,
+                        metadata=metadata,
+                    )
+                )
+            )
+            self.addCleanup(lambda job=run: asyncio.run(jobs.delete(job)))
+
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
             self.dismiss_onboarding(driver)
@@ -11150,7 +11272,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             dialog = wait.until(EC.visibility_of_element_located(picker))
             self.assertIn("No GPU workers are available", dialog.text)
             self.assertFalse(
-                dialog.find_element(By.XPATH, ".//button[normalize-space()='Run on selected workers']").is_enabled()
+                dialog.find_element(By.XPATH, ".//button[normalize-space()='Review worker launch']").is_enabled()
             )
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
 
@@ -11165,7 +11287,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             requests.post(
                 f"{self.base_url}/api/workers/register",
                 headers=auth,
-                json={"name": name, "persistent": True, "gpu_info": {"name": "RTX 3090", "accelerator": "cuda", "count": 1}},
+                json={
+                    "name": name,
+                    "persistent": True,
+                    "gpu_info": {"name": "RTX 3090", "accelerator": "cuda", "count": 1, "checkpoint_storage": True},
+                },
                 timeout=5,
             ).raise_for_status()
 
@@ -11184,9 +11310,38 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 dialog.find_element(By.CSS_SELECTOR, ".worker-group-list input[type='checkbox']").click()
                 run = (
                     By.XPATH,
-                    "//*[@id='training-launch-picker-vast']//button[normalize-space()='Run on selected workers']",
+                    "//*[@id='training-launch-picker-vast']//button[normalize-space()='Review worker launch']",
                 )
                 wait.until(EC.element_to_be_clickable(run)).click()
+                output = wait.until(EC.visibility_of_element_located((By.ID, "worker-output-dialog")))
+                choice = Select(wait.until(EC.element_to_be_clickable((By.ID, "worker-output-choice"))))
+                self.assertEqual(choice.first_selected_option.get_attribute("value"), "@return")
+                source = Select(output.find_element(By.ID, "worker-resume-source"))
+                source.select_by_value("cancelled")
+                wait.until(EC.text_to_be_present_in_element((By.ID, "worker-output-dialog"), "did not return"))
+                self.assertFalse(output.find_element(By.CSS_SELECTOR, "button[type=submit]").is_enabled())
+                for run in ("second", "first"):
+                    source.select_by_value(run)
+                    wait.until(
+                        lambda _: Select(
+                            output.find_element(By.ID, "worker-resume-step")
+                        ).first_selected_option.get_attribute("value")
+                        == "checkpoint-100"
+                    )
+                choice.select_by_value("@s3")
+                self.assertEqual(source.first_selected_option.get_attribute("value"), "first")
+                wait.until(EC.element_to_be_clickable((By.ID, "launch-output-name"))).send_keys("Launch R2")
+                for label, value in [
+                    ("Bucket", "my-models"),
+                    ("HTTPS endpoint", "https://account.r2.cloudflarestorage.com"),
+                    ("Access key ID", "test-key"),
+                    ("Secret access key", "test-secret"),
+                ]:
+                    output.find_element(By.XPATH, f".//label[starts-with(normalize-space(.), '{label}')]/input").send_keys(
+                        value
+                    )
+                output.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+                wait.until(EC.invisibility_of_element(output))
                 status = (By.ID, "cloud-vast-training-status")
                 wait.until(EC.text_to_be_present_in_element(status, f"submitted to {name}"))
                 job_id = driver.find_element(*status).text.split("Job ID: ")[-1].strip()
@@ -11194,6 +11349,16 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 job.raise_for_status()
                 self.assertEqual(job.json()["job"]["metadata"]["worker_id"], worker["worker_id"])
 
+                storage = requests.get(f"{self.base_url}/api/storage", timeout=5)
+                storage.raise_for_status()
+                self.assertNotIn("test-secret", storage.text)
+                self.assertNotIn(worker["worker_id"], storage.json()["settings"]["workers"])
+                self.assertEqual(job.json()["job"]["metadata"]["output_destination"]["name"], "Launch R2")
+                self.assertEqual(
+                    job.json()["job"]["metadata"]["checkpoint_source"],
+                    {"kind": "return", "name": "checkpoint-100", "job_id": "first"},
+                )
+                self.assertNotIn("test-secret", job.text)
                 queue = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-job-queue']")
                 wait.until(EC.element_to_be_clickable(queue)).click()
                 history = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-job-queue a[href='#job_queue']")))
@@ -11204,6 +11369,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 requests.post(
                     f"{self.base_url}/api/workers/job/{job_id}/status", headers=auth, json={"status": "completed"}, timeout=5
                 ).raise_for_status()
+
+            driver.get(f"{self.base_url}/web/trainer?test=launch#storage")
+            wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-targets"))).click()
+            wait.until(EC.text_to_be_present_in_element((By.ID, "storage-panel-targets"), "Launch R2"))
 
         self.for_each_browser("vast_cloud_training_and_queue", scenario)
 

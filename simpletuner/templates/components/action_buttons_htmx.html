@@ -484,8 +484,7 @@ if (!window.__trainerActionHTMXBound) {
             return this.selected.length === 1 && ['on_demand', 'starting'].includes(this.lookup(this.selected[0])?.status);
         },
         get launchLabel() {
-            if (!this.startsOnDemand) return 'Run on selected workers';
-            return this.lookup(this.selected[0]).status === 'starting' ? 'Queue on starting GPU' : 'Start paid GPU and run';
+            return this.lookup(this.selected[0])?.status === 'starting' ? 'Review queued GPU launch' : 'Review worker launch';
         },
         get canLaunchSelected() {
             return this.selected.length > 0 && this.selected.every(id => {
@@ -514,8 +513,10 @@ if (!window.__trainerActionHTMXBound) {
         },
         launch(destination) {
             this.$refs.picker.close();
+            delete this.$refs.run.dataset.workerLaunch;
             this.$refs.run.dataset.destination = destination;
             this.$refs.run.dataset.onDemand = this.startsOnDemand && destination === this.selected[0] ? destination : '';
+            this.$refs.run.dataset.starting = String(this.lookup(destination)?.status === 'starting');
             this.$refs.run.dataset.allowMixedGpuModels = String(this.allowMixedGpuModels);
             htmx.trigger(this.$refs.run, 'launch-selected');
         },
@@ -524,6 +525,24 @@ if (!window.__trainerActionHTMXBound) {
     window.__handleTrainerRunAfterRequest = function(button, evt, allowCloud = false) {
         const trainer = window.Alpine.store('trainer');
         button.disabled = trainer.activeEnvironmentIsTraining || (!allowCloud && trainer.activeTab === 'cloud');
+        const provider = evt.detail.xhr.getResponseHeader('X-Worker-Storage');
+        if (provider) {
+            const response = new DOMParser().parseFromString(evt.detail.xhr.responseText, 'text/html');
+            const reason = response.querySelector('[data-output-required]')?.textContent;
+            const data = response.querySelector('[data-launch-review]')?.dataset.launchReview;
+            const review = data ? JSON.parse(data) : null;
+            window.dispatchEvent(new CustomEvent('worker-output-required', {detail: {button, provider, reason, review}}));
+            return;
+        }
+        if (button.dataset.workerLaunch) {
+            delete button.dataset.workerLaunch;
+            const xhr = evt.detail.xhr;
+            window.dispatchEvent(new CustomEvent('worker-launch-result', {detail: {
+                button, error: xhr.getResponseHeader('X-Launch-Error') || !evt.detail.successful ?
+                    (new DOMParser().parseFromString(xhr.responseText, 'text/html').body.textContent ||
+                    'Submission failed. Review the launch and try again.') : ''
+            }}));
+        }
         if (evt.detail.successful) {
             trainer.refreshManualTargets();
             if (evt.detail.xhr.responseText.includes('data-local-training-started')) window.initSSE?.();
