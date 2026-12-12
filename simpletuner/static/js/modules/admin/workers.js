@@ -445,9 +445,10 @@ window.workersPageComponent = function() {
                     cache: 'no-store',
                 });
                 if (!response.ok) throw new Error();
-                const {source, logs, job_id} = await response.json();
+                const {source, logs, job_id, notice} = await response.json();
                 const labels = {vast: 'Vast.ai container logs', replicate: 'Replicate prediction logs', kubeflow: 'Kubeflow pod logs'};
-                view.status = logs ? (labels[source] || 'Submitted logs · ' + job_id) : 'No logs available for this worker.';
+                const label = logs && (labels[source] || 'Submitted logs · ' + job_id);
+                view.status = [notice, label].filter(Boolean).join(' ') || 'No logs available for this worker.';
                 view.text = logs;
             } catch {
                 view.status = 'Could not load logs. Close and reopen to try again.';

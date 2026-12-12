@@ -529,6 +529,28 @@ class WorkerLogsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 dialog.find_element(By.TAG_NAME, "button").click()
                 wait.until(EC.invisibility_of_element_located((By.ID, "worker-logs-dialog")))
 
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                window.fetch = (url, ...args) => {
+                    if (String(url).endsWith('/logs')) {
+                        return Response.json({
+                            notice: 'Vast.ai instance #123 is stopped. No container logs are available.',
+                            source: 'submitted', logs: 'saved output', job_id: 'last'
+                        });
+                    }
+                    return original(url, ...args);
+                };
+                """
+            )
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[aria-label="View logs for Offline GPU"]'))
+            ).click()
+            dialog = wait.until(EC.visibility_of_element_located((By.ID, "worker-logs-dialog")))
+            wait.until(lambda _: "Submitted logs · last" in dialog.text)
+            self.assertIn("instance #123 is stopped", dialog.text)
+            wait.until(lambda _: dialog.find_element(By.TAG_NAME, "pre").text == "saved output")
+
         self.for_each_browser("worker_logs", scenario)
 
 
