@@ -236,7 +236,7 @@
                                                     <div><dt x-text="fact[0]"></dt><dd x-text="fact[1]"></dd></div>
                                                 </template>
                                             </dl>
-                                            <p class="small text-muted mb-0" x-show="costs[worker.worker_id]?.estimated">Estimated from the configured hardware rate and live prediction status.</p>
+                                            <p class="small mb-0" x-show="costs[worker.worker_id]?.estimated">Estimated from the configured hardware rate and live prediction status.</p>
                                             <div class="d-flex flex-wrap gap-2 align-items-center" x-show.important="costs[worker.worker_id]?.can_delete && !worker.connected && !worker.current_job_id && worker.status === 'offline'">
                                                 <button type="button" class="btn btn-sm btn-outline-danger" :disabled="deletingInstance !== null"
                                                         @click="deleteStoppedInstance(worker)">Delete stopped instance</button>

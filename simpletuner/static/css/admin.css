@@ -216,9 +216,10 @@
     position: sticky;
     left: 0;
     max-width: 100cqi;
-    border-inline-start: 3px solid var(--bs-primary);
+    border-inline-start: 3px solid var(--accent-purple);
     padding: 1rem;
-    background: rgba(var(--bs-primary-rgb), .08);
+    background: var(--panel-bg);
+    color: var(--text-primary);
     overflow-wrap: anywhere;
 }
 
@@ -231,7 +232,7 @@
 
 .worker-facts dt {
     font-size: .78rem;
-    color: var(--bs-secondary-color);
+    color: var(--text-secondary);
 }
 
 .worker-facts dd {
@@ -241,7 +242,7 @@
 
 .worker-billing {
     margin-top: 1rem;
-    border-top: 1px solid var(--bs-border-color);
+    border-top: 1px solid var(--border-soft);
     padding-top: 1rem;
 }
 

@@ -319,6 +319,19 @@ class ConfigureWorkerTestCase(WebUITestCase):
             rental = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
             click(rental)
             wait.until(lambda _: "60 GB" in table.text)
+            self.assert_theme_styles(
+                driver,
+                table,
+                {
+                    ".worker-detail-panel": {
+                        "backgroundColor": "var(--panel-bg)",
+                        "borderInlineStartColor": "var(--accent-purple)",
+                    },
+                    ".worker-facts dt": {"color": "var(--text-secondary)"},
+                    ".worker-detail-panel :is(dd, h6, small, p)": {"color": "var(--text-primary)"},
+                    ".worker-billing": {"borderTopColor": "var(--border-soft)"},
+                },
+            )
             self.assertIn("Scheduled deletion", table.text)
             self.assertIn("$0.0000", table.text)
             self.assertIn("$0.2778", table.text)
@@ -5175,46 +5188,32 @@ class RemoteWorkerTrainingMetricsTestCase(_TrainingWorkerFixture, WebUITestCase)
     MAX_BROWSERS = 1
 
     def assert_timing_panels_use_theme(self, driver):
-        colors = driver.execute_script(
-            """
-            const root = document.getElementById('metrics-tab-content');
-            const initialTheme = document.body.dataset.theme;
-            const sample = document.createElement('span');
-            sample.hidden = true;
-            root.append(sample);
-            const properties = ['backgroundColor', 'color', 'borderTopColor'];
-            const panel = ['var(--panel-bg)', 'var(--text-primary)', 'var(--panel-border)'];
-            const field = ['var(--field-bg)', 'var(--text-primary)', 'var(--field-border)'];
-            const header = ['var(--panel-bg)', 'var(--text-heading)', 'var(--field-border)'];
-            const cell = ['transparent', 'var(--text-primary)', 'var(--field-border)'];
-            const checks = [
-                ['[data-testid="training-timings"]', panel],
-                ['[data-testid="dataset-runtime"]', panel],
-                ['.training-timings-grid > div', field],
-                ['.training-dataset-details', field],
-                ['.training-dataset-table :is(caption, thead th)', header],
-                ['.training-dataset-table tbody :is(th, td)', cell],
-            ];
-            const palette = element => properties.map(name => getComputedStyle(element)[name]);
-            try {
-                return ['dark', 'light', 'tron'].map(theme => {
-                    window.applyTheme(theme);
-                    return [theme, checks.map(([selector, tokens]) => {
-                        properties.forEach((name, index) => { sample.style[name] = tokens[index]; });
-                        return [selector, Array.from(root.querySelectorAll(selector), palette), palette(sample)];
-                    })];
-                });
-            } finally {
-                sample.remove();
-                window.applyTheme(initialTheme);
-            }
-            """
+        panel = {
+            "backgroundColor": "var(--panel-bg)",
+            "color": "var(--text-primary)",
+            "borderTopColor": "var(--panel-border)",
+        }
+        field = {
+            "backgroundColor": "var(--field-bg)",
+            "color": "var(--text-primary)",
+            "borderTopColor": "var(--field-border)",
+        }
+        self.assert_theme_styles(
+            driver,
+            driver.find_element(By.ID, "metrics-tab-content"),
+            {
+                '[data-testid="training-timings"]': panel,
+                '[data-testid="dataset-runtime"]': panel,
+                ".training-timings-grid > div": field,
+                ".training-dataset-details": field,
+                ".training-dataset-table :is(caption, thead th)": {
+                    **field,
+                    "backgroundColor": "var(--panel-bg)",
+                    "color": "var(--text-heading)",
+                },
+                ".training-dataset-table tbody :is(th, td)": {**field, "backgroundColor": "transparent"},
+            },
         )
-        for theme, checks in colors:
-            for selector, rendered_colors, theme_colors in checks:
-                with self.subTest(theme=theme, selector=selector):
-                    self.assertTrue(rendered_colors, "No elements matched")
-                    self.assertEqual(rendered_colors, [theme_colors] * len(rendered_colors))
 
     def _complete_run(self, job_id):
         requests.post(
