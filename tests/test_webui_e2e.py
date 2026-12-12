@@ -765,6 +765,25 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             button.click()
             log = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#jobLogsModal .logs-content")))
             self.assertEqual(log.get_property("textContent"), log_text)
+            copy = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#jobLogsModal [aria-label='Copy job logs']")))
+            self.assertEqual(copy.text, "Copy")
+            driver.execute_script(
+                """
+                Object.defineProperty(navigator, 'clipboard', {
+                    configurable: true,
+                    value: {writeText: async text => { window.copiedJobLogs = text; }}
+                });
+                """
+            )
+            copy.click()
+            wait.until(lambda d: d.execute_script("return window.copiedJobLogs") == log_text)
+            self.assertTrue(log.is_displayed())
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(390, 800)
+            wait.until(lambda _: not copy.text)
+            self.assertTrue(copy.find_element(By.CSS_SELECTOR, ".fa-copy").is_displayed())
+            self.assertEqual(copy.accessible_name, "Copy job logs")
 
         self.for_each_browser("remote_worker_job_logs", scenario)
 

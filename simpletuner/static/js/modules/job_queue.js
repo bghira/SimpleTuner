@@ -41,6 +41,7 @@ window.jobQueueManager = function jobQueueManager() {
 
         // Logs modal
         logs: '',
+        logsError: '',
         logsJobId: '',
         logsLoading: false,
         logsModal: null,
@@ -282,6 +283,7 @@ window.jobQueueManager = function jobQueueManager() {
         async viewLogs(jobId) {
             this.logsJobId = jobId;
             this.logs = '';
+            this.logsError = '';
             this.logsLoading = true;
 
             // Show modal
@@ -297,17 +299,31 @@ window.jobQueueManager = function jobQueueManager() {
 
             try {
                 const response = await fetch(`/api/cloud/jobs/${jobId}/logs`);
-                if (response.ok) {
-                    const data = await response.json();
-                    this.logs = data.logs || 'No logs available';
-                } else {
-                    this.logs = 'Failed to load logs';
+                if (!response.ok) {
+                    throw new Error(response.statusText || String(response.status));
+                }
+                const data = await response.json();
+                if (this.logsJobId === jobId) {
+                    this.logs = data.logs || '';
                 }
             } catch (error) {
-                console.error('Failed to load logs:', error);
-                this.logs = 'Failed to load logs: ' + error.message;
+                if (this.logsJobId === jobId) {
+                    this.logsError = 'Failed to load logs: ' + error.message;
+                }
             } finally {
-                this.logsLoading = false;
+                if (this.logsJobId === jobId) {
+                    this.logsLoading = false;
+                }
+            }
+        },
+
+        async copyLogs() {
+            if (this.logsLoading || !this.logs) return;
+            try {
+                await window.UIHelpers.writeToClipboard(this.logs);
+                window.showToast('Job logs copied', 'success');
+            } catch {
+                window.showToast('Could not copy job logs. Select the text and copy it manually.', 'error');
             }
         },
 

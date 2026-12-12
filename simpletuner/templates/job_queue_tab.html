@@ -451,11 +451,17 @@
         <div class="modal-dialog modal-lg modal-dialog-scrollable">
             <div class="modal-content bg-dark">
                 <div class="modal-header border-secondary">
-                    <h5 class="modal-title">
+                    <h5 class="modal-title me-auto text-break">
                         <i class="fas fa-file-alt me-2"></i>Job Logs
                         <small class="text-muted ms-2" x-text="logsJobId"></small>
                     </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn btn-sm btn-outline-light d-inline-flex align-items-center gap-1 ms-2"
+                            aria-label="Copy job logs" title="Copy job logs to clipboard"
+                            :disabled="logsLoading || !logs" @click="copyLogs()">
+                        <i class="fas fa-copy" aria-hidden="true"></i>
+                        <span class="copy-button-label">Copy</span>
+                    </button>
+                    <button type="button" class="btn-close btn-close-white ms-2" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <template x-if="logsLoading">
@@ -469,7 +475,7 @@
                     <template x-if="!logsLoading && !logs">
                         <div class="text-center py-4 text-muted">
                             <i class="fas fa-file-alt fa-2x mb-3"></i>
-                            <p>No logs available</p>
+                            <p x-text="logsError || 'No logs available'"></p>
                         </div>
                     </template>
                 </div>
