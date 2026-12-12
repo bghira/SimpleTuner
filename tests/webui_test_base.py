@@ -81,6 +81,42 @@ class WebUITestCase(SeleniumTestCase):
         (default_env_dir / "config.json").write_text(json.dumps(default_config), encoding="utf-8")
         (default_env_dir / "multidatabackend.json").write_text("[]", encoding="utf-8")
 
+    def assert_theme_styles(self, driver, root, checks: dict[str, dict[str, str]]) -> None:
+        """Compare computed CSS properties with theme values for every matching element."""
+        results = driver.execute_script(
+            """
+            const [root, checks] = arguments;
+            const initial = document.body.dataset.theme;
+            const sample = document.createElement('span');
+            sample.hidden = true;
+            root.append(sample);
+            try {
+                return ['dark', 'light', 'tron'].flatMap(theme => {
+                    window.applyTheme(theme);
+                    return Object.entries(checks).map(([selector, styles]) => {
+                        sample.style.cssText = '';
+                        Object.assign(sample.style, styles);
+                        const palette = element => {
+                            const style = getComputedStyle(element);
+                            return Object.keys(styles).map(key => style[key]);
+                        };
+                        return [theme, selector, palette(sample), Array.from(root.querySelectorAll(selector), palette)];
+                    });
+                });
+            } finally {
+                sample.remove();
+                window.applyTheme(initial);
+            }
+            """,
+            root,
+            checks,
+        )
+        for theme, selector, expected, rendered in results:
+            with self.subTest(theme=theme, selector=selector):
+                self.assertTrue(rendered, "No elements matched")
+                for actual in rendered:
+                    self.assertEqual(actual, expected)
+
     @staticmethod
     def dismiss_onboarding(driver) -> None:
         """Hide the onboarding overlay if it is currently visible."""
