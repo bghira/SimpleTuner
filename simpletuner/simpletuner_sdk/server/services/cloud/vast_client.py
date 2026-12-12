@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 from typing import Literal
 
 import httpx
@@ -13,7 +14,32 @@ from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
 VAST_WORKER_DISK_GB = 60
-VAST_WORKER_IMAGE = "ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1"
+VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
+VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
+VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
+VAST_IMAGE_TAG = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)-cu132-vast\.([0-9]+)")
+
+
+async def published_vast_tags() -> list[str]:
+    """Only offer published SimpleTuner builds compatible with the Vast host filters."""
+    async with httpx.AsyncClient(base_url="https://ghcr.io", timeout=8) as client:
+        token = await client.get(
+            "/token", params={"service": "ghcr.io", "scope": f"repository:{VAST_IMAGE_REPOSITORY}:pull"}
+        )
+        token.raise_for_status()
+        headers = {"Authorization": f"Bearer {token.json()['token']}"}
+        tags = {}
+        params = {"n": "1000"}
+        while True:
+            response = await client.get(f"/v2/{VAST_IMAGE_REPOSITORY}/tags/list", params=params, headers=headers)
+            response.raise_for_status()
+            page = response.json()["tags"]
+            for tag in page:
+                if match := VAST_IMAGE_TAG.fullmatch(tag):
+                    tags[tag] = tuple(map(int, match.groups()))
+            if "next" not in response.links:
+                return sorted(tags, key=tags.get, reverse=True)
+            params["last"] = page[-1]
 
 
 class VastContainerMissing(Exception):
@@ -249,6 +275,20 @@ class VastClient:
         if int(instance["id"]) != instance_id or instance.get("label") != worker_id:
             raise VastOfferConflict("Vast instance no longer matches this worker.")
         return instance
+
+    async def worker_image_tag(self, instance_id: int, worker_id: str) -> str:
+        instance = await self.worker_instance(instance_id, worker_id)
+        image = instance.get("image_uuid")
+        if not image or not image.startswith(VAST_IMAGE_PREFIX):
+            raise VastOfferConflict("This instance does not use the SimpleTuner Docker image.")
+        return image.removeprefix(VAST_IMAGE_PREFIX)
+
+    async def update_worker_image(self, instance_id: int, tag: str) -> None:
+        result = await self._request(
+            "PUT", f"instances/update_template/{instance_id}/", json={"id": instance_id, "image": VAST_IMAGE_PREFIX + tag}
+        )
+        if not VastMutationResult.model_validate_json(result).success:
+            raise VastOfferConflict("Vast.ai declined the Docker image update. Check the instance in Vast.ai.")
 
     async def set_instance_state(self, instance_id: int, state: Literal["running", "stopped"]):
         try:

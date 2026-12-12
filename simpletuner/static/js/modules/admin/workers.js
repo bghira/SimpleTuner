@@ -192,9 +192,56 @@ window.adminWorkerMethods = {
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
             slowdownPolls: worker.gpu_slowdown_polls ?? 1,
-            saving: false, error: '',
+            image: null, saving: false, error: '',
         };
         this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
+        if (worker.can_manage_vast_image) this.loadVastWorkerImage();
+    },
+
+    async loadVastWorkerImage() {
+        const form = this.workerConfig;
+        const url = '/api/cloud/providers/vast/workers/' + encodeURIComponent(form.worker.worker_id) + '/image';
+        form.image = {url, loading: true, error: '', current: '', selected: '', tags: []};
+        try {
+            const response = await fetch(url, {cache: 'no-store'});
+            const data = await response.json();
+            if (!response.ok) {
+                form.image.error = window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.');
+                return;
+            }
+            form.image.tags = data.tags.filter(tag => tag !== data.current);
+            form.image.current = data.current;
+            form.image.selected = data.current;
+        } catch {
+            form.image.error = 'Could not load Docker image versions. Check your connection and try again.';
+        } finally {
+            form.image.loading = false;
+        }
+    },
+
+    async updateVastWorkerImage() {
+        const form = this.workerConfig;
+        const image = form.image;
+        if (form.saving || !image.tags.includes(image.selected)) return;
+        if (!confirm(`Change ${form.worker.name} to ${image.selected}? Vast.ai may recreate the container and erase files outside attached volumes. Back up your files first.`)) return;
+        form.saving = true;
+        image.error = '';
+        try {
+            const response = await fetch(image.url, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({current: image.current, tag: image.selected}),
+            });
+            if (!response.ok) {
+                image.error = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not update the Docker image.');
+                return;
+            }
+            image.updated = true;
+        } catch {
+            image.error = 'Could not confirm the image update. Check the instance in Vast.ai before retrying.';
+        } finally {
+            form.saving = false;
+        }
     },
 
     workerConfigChanges() {

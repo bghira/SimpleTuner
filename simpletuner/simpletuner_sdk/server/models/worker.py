@@ -82,19 +82,21 @@ class Worker:
     def stopping(self) -> bool:
         return bool(self.power_session and self.power_session["stopping"])
 
-    def on_demand_instance(self, user) -> str | None:
+    def managed_vast_instance(self, user) -> str | None:
         if (
             self.provider == "vast"
             and self.persistent
             and user.id == self.user_id
             and user.has_permission("admin.workers")
-            and not self.drain_requested
-            and not self.stopping
-            and not self.current_job_id
             and "worker_pool" not in self.labels
         ):
             return self.labels.get("vast_instance")
         return None
+
+    def on_demand_instance(self, user) -> str | None:
+        if self.drain_requested or self.stopping or self.current_job_id:
+            return None
+        return self.managed_vast_instance(user)
 
     @property
     def scheduling_status(self) -> WorkerStatus:

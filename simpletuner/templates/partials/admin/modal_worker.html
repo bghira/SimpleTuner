@@ -50,6 +50,40 @@
         <form @submit.prevent="saveWorkerConfiguration()" x-id="['worker-address-help']">
             <h2 class="h5">Configure Worker</h2>
             <p class="fw-semibold" x-text="workerConfig.worker.name"></p>
+            <template x-if="workerConfig.image">
+                <fieldset class="mb-3" x-data="{ get image() { return this.workerConfig.image; } }">
+                    <legend class="form-label float-none">Vast.ai Docker image</legend>
+                    <div class="form-text" role="status" x-show="image.loading">Loading versions…</div>
+                    <template x-if="image.current && !image.updated">
+                        <div>
+                            <div class="d-flex gap-2">
+                                <select name="vast_image_tag" class="form-select form-select-sm" aria-label="Docker image version"
+                                        x-model="image.selected" :disabled="workerConfig.saving || !image.tags.length">
+                                    <option :value="image.current" x-text="image.current + ' (current)'"></option>
+                                    <template x-for="tag in image.tags" :key="tag">
+                                        <option :value="tag" x-text="tag"></option>
+                                    </template>
+                                </select>
+                                <button type="button" class="btn btn-sm btn-outline-warning text-nowrap"
+                                        :disabled="workerConfig.saving || image.selected === image.current ||
+                                                   workerConfig.worker.status !== 'draining' || !!workerConfig.worker.current_job_id"
+                                        @click="updateVastWorkerImage()">Change image</button>
+                            </div>
+                            <div class="form-text" x-show="!image.tags.length">No other versions are published.</div>
+                            <div class="form-text" x-show="image.tags.length && workerConfig.worker.status !== 'draining'">
+                                Drain this worker from GPU Workers before changing its image.
+                            </div>
+                            <div class="form-text" x-show="workerConfig.worker.current_job_id">Wait for the current job to finish.</div>
+                        </div>
+                    </template>
+                    <div class="form-text" role="status" x-show="image.updated">
+                        Vast.ai accepted the change to <code x-text="image.selected"></code>. Check the instance before resuming scheduling.
+                    </div>
+                    <div class="small text-danger" role="alert" x-show="image.error" x-text="image.error"></div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" x-show="image.error"
+                            @click="loadVastWorkerImage()">Reload versions</button>
+                </fieldset>
+            </template>
             <p class="small">Agent-reported address:
                 <code x-text="workerConfig.worker.gpu_info?.distributed_address || 'Unavailable'"></code>
             </p>

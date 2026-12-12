@@ -162,7 +162,9 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_owner_can_wake_a_standalone_rental(self):
         self.assertEqual((await list_launch_workers(self.user))[0]["status"], "on_demand")
         self.assertEqual(self.actions, [])
+        self.assertTrue((await workers.list_workers(None, self.user)).workers[0].can_manage_vast_image)
         self.user.id = 8
+        self.assertFalse((await workers.list_workers(None, self.user)).workers[0].can_manage_vast_image)
         self.assertEqual(await list_launch_workers(self.user), [])
         self.user.id = 7
         for updates in ({"drain_requested": True}, {"drain_requested": False, "labels": {"vast_host": "31"}}):
