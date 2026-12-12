@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore
+from simpletuner.simpletuner_sdk.server.services.config_store import ConfigStore, config_revision
 from simpletuner.simpletuner_sdk.server.services.configs_service import ConfigServiceError, ConfigsService
 
 
@@ -42,6 +42,39 @@ class ConfigStoreSaveBehaviourTests(unittest.TestCase):
         self.assertEqual(saved["--model_family"], "flux")
         self.assertEqual(saved["--model_type"], "lora")
         self.assertEqual(saved["--output_dir"], "output/example")
+
+    def test_z_image_config_and_metadata_agree(self):
+        store = ConfigStore(config_dir=self.config_root)
+        for name, key, family in (("flat", "--model_family", "z-image"), ("folder", "model_family", "z_image")):
+            with self.subTest(name=name):
+                if name == "folder":
+                    (self.config_root / name).mkdir()
+                path = store._get_config_path(name)
+                saved = {key: family, "model_flavour": "turbo-ostris-v2"}
+                path.write_text(json.dumps(saved))
+                sidecar = {
+                    "name": name,
+                    "created_at": "",
+                    "modified_at": "",
+                    "model_family": "z-image",
+                    "model_flavour": None,
+                }
+                store._metadata_file_path(path).write_text(json.dumps(sidecar))
+
+                config, metadata = store.load_config(name)
+                self.assertEqual(store.validate_config(saved).warnings, [])
+                self.assertEqual(config[key], "z_image")
+                self.assertEqual(config_revision(config), config_revision(saved))
+                listed = next(row for row in store.list_configs() if row["name"] == name)
+                for row in (listed, metadata.model_dump()):
+                    self.assertEqual(row["model_family"], "z_image")
+                    self.assertEqual(row["model_flavour"], "turbo-ostris-v2")
+                self.assertEqual(self._read_json(path), saved)
+                self.assertEqual(self._read_json(store._metadata_file_path(path)), sidecar)
+
+                store.save_config(name, {**saved, key: "z-image"}, metadata, overwrite=True)
+                self.assertEqual(self._read_json(path)[key], "z_image")
+                self.assertEqual(self._read_json(store._metadata_file_path(path))["model_family"], "z_image")
 
     def test_worker_defaults_follow_local_environments_and_stay_out_of_exports(self):
         store = ConfigStore(config_dir=self.config_root)

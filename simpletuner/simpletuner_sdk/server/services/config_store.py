@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field, NonNegativeInt, field_validator
 
+from simpletuner.helpers.configuration.cli_utils import normalize_model_family
 from simpletuner.helpers.configuration.cmd_args import get_argument_parser as _get_cli_argument_parser
 from simpletuner.helpers.models.all import get_all_model_flavours as _get_all_model_flavours
 from simpletuner.helpers.models.all import get_model_flavour_choices as _cli_get_model_flavour_choices
@@ -25,6 +26,7 @@ from simpletuner.simpletuner_sdk.server.utils.paths import get_simpletuner_root
 def config_revision(saved: dict) -> str:
     """Fingerprint the saved model settings before launch-specific overrides."""
     settings = {key.removeprefix("--"): value for key, value in saved.items()}
+    _normalize_config_family(settings)
     return hashlib.sha256(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -111,6 +113,28 @@ _MODEL_TYPE_SET = set(_MODEL_TYPE_CHOICES)
 
 _MODEL_FLAVOUR_CHOICES = _load_model_flavour_choices()
 _MODEL_FLAVOUR_SET = set(_MODEL_FLAVOUR_CHOICES)
+
+
+def _normalize_config_family(config: dict) -> None:
+    for key in ("model_family", "--model_family"):
+        value = config.get(key)
+        if isinstance(value, str):
+            family = normalize_model_family(value)
+            if family in _MODEL_FAMILY_SET:
+                config[key] = family
+
+
+def _model_identity(config: dict, metadata: dict) -> dict:
+    identity = {}
+    for key in ("model_family", "model_flavour"):
+        if f"--{key}" in config:
+            identity[key] = config[f"--{key}"]
+        elif key in config:
+            identity[key] = config[key]
+        elif key in metadata:
+            identity[key] = metadata[key]
+    _normalize_config_family(identity)
+    return identity
 
 
 class LocalGPUSelection(BaseModel):
@@ -494,20 +518,10 @@ class ConfigStore:
                                 }
                                 # Extract model info from config data
                                 if isinstance(config_data, dict):
-                                    if "--model_family" in config_data:
-                                        metadata["model_family"] = config_data["--model_family"]
-                                    elif "model_family" in config_data:
-                                        metadata["model_family"] = config_data["model_family"]
-
                                     if "--model_type" in config_data:
                                         metadata["model_type"] = config_data["--model_type"]
                                     elif "model_type" in config_data:
                                         metadata["model_type"] = config_data["model_type"]
-
-                                    if "--model_flavour" in config_data:
-                                        metadata["model_flavour"] = config_data["--model_flavour"]
-                                    elif "model_flavour" in config_data:
-                                        metadata["model_flavour"] = config_data["model_flavour"]
 
                                     if "--lora_type" in config_data:
                                         metadata["lora_type"] = config_data["--lora_type"]
@@ -519,6 +533,8 @@ class ConfigStore:
                                     elif "webhook_config" in config_data:
                                         metadata["webhook_config"] = config_data["webhook_config"]
 
+                            if isinstance(config_data, dict):
+                                metadata.update(_model_identity(config_data, metadata))
                             if backend_path:
                                 metadata.setdefault("dataloader_path", backend_path)
                                 metadata.setdefault("data_backend_config", backend_path)
@@ -580,20 +596,10 @@ class ConfigStore:
                                 ).isoformat(),
                             }
                             if isinstance(config_data, dict):
-                                if "--model_family" in config_data:
-                                    metadata["model_family"] = config_data["--model_family"]
-                                elif "model_family" in config_data:
-                                    metadata["model_family"] = config_data["model_family"]
-
                                 if "--model_type" in config_data:
                                     metadata["model_type"] = config_data["--model_type"]
                                 elif "model_type" in config_data:
                                     metadata["model_type"] = config_data["model_type"]
-
-                                if "--model_flavour" in config_data:
-                                    metadata["model_flavour"] = config_data["--model_flavour"]
-                                elif "model_flavour" in config_data:
-                                    metadata["model_flavour"] = config_data["model_flavour"]
 
                                 if "--lora_type" in config_data:
                                     metadata["lora_type"] = config_data["--lora_type"]
@@ -605,6 +611,8 @@ class ConfigStore:
                                 elif "webhook_config" in config_data:
                                     metadata["webhook_config"] = config_data["webhook_config"]
 
+                        if isinstance(config_data, dict):
+                            metadata.update(_model_identity(config_data, metadata))
                         if backend_path:
                             metadata.setdefault("dataloader_path", backend_path)
                             metadata.setdefault("data_backend_config", backend_path)
@@ -919,20 +927,10 @@ class ConfigStore:
 
             # Extract model info from legacy config for model configs
             if self.config_type == "model" and isinstance(config, dict):
-                if "--model_family" in config:
-                    metadata.model_family = config["--model_family"]
-                elif "model_family" in config:
-                    metadata.model_family = config["model_family"]
-
                 if "--model_type" in config:
                     metadata.model_type = config["--model_type"]
                 elif "model_type" in config:
                     metadata.model_type = config["model_type"]
-
-                if "--model_flavour" in config:
-                    metadata.model_flavour = config["--model_flavour"]
-                elif "model_flavour" in config:
-                    metadata.model_flavour = config["model_flavour"]
 
                 if "--lora_type" in config:
                     metadata.lora_type = config["--lora_type"]
@@ -940,6 +938,9 @@ class ConfigStore:
                     metadata.lora_type = config["lora_type"]
 
         if self.config_type == "model" and isinstance(config, dict):
+            config = config.copy()
+            _normalize_config_family(config)
+            metadata = metadata.model_copy(update=_model_identity(config, metadata.model_dump()))
             if "data_backend_config" in config and "--data_backend_config" not in config:
                 config["--data_backend_config"] = config["data_backend_config"]
             elif "--data_backend_config" in config and "data_backend_config" not in config:
@@ -1010,14 +1011,13 @@ class ConfigStore:
             ):
                 prepared_config["data_backend_config"] = config["--data_backend_config"]
 
-            # Extract model info from config if not already present in metadata
             source_dict = prepared_config if isinstance(prepared_config, dict) else {}
-            if not metadata.model_family:
-                metadata.model_family = source_dict.get("--model_family") or source_dict.get("model_family")
+            _normalize_config_family(source_dict)
+            identity = _model_identity(source_dict, metadata.model_dump())
+            metadata.model_family = identity["model_family"]
+            metadata.model_flavour = identity["model_flavour"]
             if not metadata.model_type:
                 metadata.model_type = source_dict.get("--model_type") or source_dict.get("model_type")
-            if not metadata.model_flavour:
-                metadata.model_flavour = source_dict.get("--model_flavour") or source_dict.get("model_flavour")
             if not metadata.lora_type:
                 metadata.lora_type = source_dict.get("--lora_type") or source_dict.get("lora_type")
 
@@ -1073,6 +1073,8 @@ class ConfigStore:
 
             webui_only_fields = FieldService._WEBUI_ONLY_FIELDS
             config = {k: v for k, v in config.items() if k not in webui_only_fields}
+            if self.config_type == "model":
+                _normalize_config_family(config)
 
         # Create parent directory if it doesn't exist (for subdirectory configs)
         config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1373,7 +1375,9 @@ class ConfigStore:
                     validation.is_valid = False
 
             # Model family validation
-            model_family = config.get("--model_family")
+            model_family = config.get("--model_family", config.get("model_family"))
+            if isinstance(model_family, str):
+                model_family = normalize_model_family(model_family)
             if model_family and _MODEL_FAMILY_SET and model_family not in _MODEL_FAMILY_SET:
                 validation.warnings.append(f"Unknown model family: {model_family}")
 
@@ -1383,7 +1387,7 @@ class ConfigStore:
                 validation.warnings.append(f"Unknown model type: {model_type}")
 
             # Model flavour validation
-            model_flavour = config.get("--model_flavour")
+            model_flavour = config.get("--model_flavour", config.get("model_flavour"))
             if model_flavour:
                 valid_flavours = _get_flavour_choices_for_family(model_family)
                 if not valid_flavours and _MODEL_FLAVOUR_SET:

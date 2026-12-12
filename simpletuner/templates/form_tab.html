@@ -75,8 +75,6 @@ if (!window.hardwareHeroCTA) {
     function modelEzModeComponent() {
         return {
             loading: true,
-            error: null,
-            modelFamilies: [],
             modelFlavours: [],
             model_family: '',
             model_flavour: '',
@@ -131,10 +129,8 @@ if (!window.hardwareHeroCTA) {
                     this.hints.ez_mode = stored.ez_mode !== false;
                 } catch (e) { }
 
-                await this.loadModelFamilies();
-
                 // Initial sync attempt
-                this.syncFromForm();
+                await this.syncFromForm();
                 this.setupFormWatchers();
                 this.watchEnvironmentChanges();
                 this.watchTrainerStore();
@@ -192,21 +188,6 @@ if (!window.hardwareHeroCTA) {
                     document.removeEventListener('environment-switched', handler);
                     document.body.removeEventListener('htmx:afterSettle', htmxHandler);
                 });
-            },
-
-            async loadModelFamilies() {
-                try {
-                    const response = await fetch('/api/models/wizard');
-                    if (!response.ok) throw new Error('Failed to load model families');
-                    const data = await response.json();
-                    this.modelFamilies = (data.models || []).map(m => ({
-                        value: m.family,
-                        label: m.name
-                    }));
-                } catch (err) {
-                    console.error('[EZ MODE] Failed to load model families:', err);
-                    this.error = 'Failed to load model families';
-                }
             },
 
             async loadModelFlavours(family) {
@@ -1797,7 +1778,7 @@ if (!window.hardwareHeroCTA) {
      id="{{ tab_name }}-tab-content"
      data-tab-name="{{ tab_name }}"
      data-danger-mode="{{ 'true' if danger_mode_enabled | default(false) else 'false' }}"
-     {% if tab_name == 'publishing' %}x-data="publishingHeroCTA()" x-init="init()"{% elif tab_name == 'hardware' %}x-data="hardwareHeroCTA()" x-init="init()"{% elif tab_name == 'model' %}x-data="modelEzModeComponent()" x-init="init()"{% elif tab_name == 'basic' %}x-data="basicEzModeComponent()" x-init="init()"{% elif tab_name == 'training' %}x-data="trainingEzModeComponent()" x-init="init()"{% elif tab_name == 'validation' %}x-data="validationEzModeComponent()" x-init="init()"{% endif %}>
+     {% if tab_name == 'publishing' %}x-data="publishingHeroCTA()" x-init="init()"{% elif tab_name == 'hardware' %}x-data="hardwareHeroCTA()" x-init="init()"{% elif tab_name == 'model' %}x-data="modelEzModeComponent()"{% elif tab_name == 'basic' %}x-data="basicEzModeComponent()" x-init="init()"{% elif tab_name == 'training' %}x-data="trainingEzModeComponent()" x-init="init()"{% elif tab_name == 'validation' %}x-data="validationEzModeComponent()" x-init="init()"{% endif %}>
 
     {% if tab_name == 'publishing' %}
     <!-- Hero CTA - Introduction to publishing -->
@@ -2760,9 +2741,11 @@ if (!window.hardwareHeroCTA) {
                                         x-model="model_family"
                                         @change.stop="onModelFamilyChange($event.target.value)">
                                     <option value="">Select a model family...</option>
-                                    <template x-for="fam in modelFamilies" :key="fam.value">
-                                        <option :value="fam.value" x-text="fam.label"></option>
-                                    </template>
+                                    {% for field in fields if field.name == 'model_family' %}
+                                        {% for option in field.options %}
+                                        <option value="{{ option.value }}">{{ option.label }}</option>
+                                        {% endfor %}
+                                    {% endfor %}
                                 </select>
                             </div>
                             <div class="col-md-6">

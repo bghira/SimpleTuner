@@ -4269,6 +4269,28 @@ class BasicConfigurationFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
+    def test_z_image_environment_model_selection(self) -> None:
+        env_dir = self.config_dir / "z-image-turbo"
+        env_dir.mkdir()
+        (env_dir / "config.json").write_text(
+            json.dumps({"model_family": "z-image", "model_flavour": "turbo-ostris-v2", "model_type": "lora"}),
+            encoding="utf-8",
+        )
+        self.seed_defaults(active_config=env_dir.name)
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#model")
+            self.dismiss_onboarding(driver)
+            self._trainer_page(driver).wait_for_tab("model")
+            for field, expected in (("model_family", "z_image"), ("model_flavour", "turbo-ostris-v2")):
+                for selector in (f"#{field}", f".ez-mode-form select[x-model='{field}']"):
+                    WebDriverWait(driver, 10).until(
+                        lambda d: d.find_element(By.CSS_SELECTOR, selector).get_property("value") == expected,
+                        f"{selector} should select {expected}",
+                    )
+
+        self.for_each_browser("test_z_image_environment_model_selection", scenario)
+
     def test_ez_mode_resume_checkpoint_options(self) -> None:
         output_dir = self.home_path / "ez-output"
         output_dir.mkdir(parents=True, exist_ok=True)

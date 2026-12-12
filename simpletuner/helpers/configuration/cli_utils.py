@@ -46,7 +46,8 @@ _LEGACY_ARG_HANDLERS: dict[str, Callable[[object, list[str], dict[str, object]],
 
 
 def normalize_model_family(value: str) -> str:
-    return (value or "").strip().lower()
+    normalized = (value or "").strip().lower()
+    return "z_image" if normalized == "z-image" else normalized
 
 
 def normalize_lr_scheduler_value(value: object, warmup_steps: object | None = None) -> object:

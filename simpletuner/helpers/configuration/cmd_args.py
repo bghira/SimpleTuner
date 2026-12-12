@@ -468,6 +468,8 @@ def _infer_numeric_type(field: ConfigField, choice_values: List[Any]):
 
 
 def _determine_cli_type(field: ConfigField, choice_values: List[Any]):
+    if field.name == "model_family":
+        return normalize_model_family
     if field.parser_type is not None:
         parser_type_map = {
             ParserType.STRING: str,
@@ -634,17 +636,6 @@ def parse_cmdline_args(input_args=None, exit_on_error: bool = False):
             if arg in ("--lr_scheduler", "--lr-scheduler") and idx + 1 < len(raw_args):
                 normalized_args.append(arg)
                 normalized_args.append(normalize_lr_scheduler_value(raw_args[idx + 1]))
-                skip_next = True
-                continue
-
-            if arg.startswith(("--model_family=", "--model-family=")):
-                prefix, value = arg.split("=", 1)
-                normalized_args.append(f"{prefix}={normalize_model_family(value)}")
-                continue
-
-            if arg in ("--model_family", "--model-family") and idx + 1 < len(raw_args):
-                normalized_args.append(arg)
-                normalized_args.append(normalize_model_family(raw_args[idx + 1]))
                 skip_next = True
                 continue
 
