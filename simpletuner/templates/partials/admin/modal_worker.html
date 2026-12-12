@@ -60,7 +60,7 @@
                 <h2 class="h5 mb-1">Configure Worker</h2>
                 <p class="mb-0 text-break" x-text="workerConfig.worker.name"></p>
             </header>
-            <div role="tablist" aria-label="Worker settings" @keydown="navigateWorkerTabs($event)">
+            <div class="settings-tabs" role="tablist" aria-label="Worker settings" @keydown="navigateSettingsTabs($event)">
                 <template x-for="tab in workerConfig.tabs" :key="tab">
                     <button type="button" role="tab" :id="$id('worker-tab', tab)"
                             :aria-controls="$id('worker-panel', tab)" :aria-selected="workerConfig.tab === tab"
@@ -114,18 +114,23 @@
                     <p class="worker-hint">The agent checks every 5 seconds. Only consecutive slowdown readings on the same GPU count toward the threshold. Changes apply on the next launch.</p>
                 </fieldset>
             {% endcall %}
-            <template x-if="workerConfig.tabs.includes('Storage')">
-                {% call worker_panel('Storage') %}
-                    {% include 'partials/admin/worker_vast_storage.html' %}
-                {% endcall %}
-            </template>
+            {% call worker_panel('Storage') %}
+                <template x-if="workerConfig.storage">
+                    <fieldset :disabled="workerConfig.saving">
+                        <legend>Training outputs</legend>
+                        {% from 'components/worker_storage_picker.html' import output_select %}
+                        {{ output_select('workerConfig.storage.output', 'workerConfig.storage.') }}
+                    </fieldset>
+                </template>
+                {% include 'partials/admin/worker_vast_storage.html' %}
+            {% endcall %}
             <footer>
                 <p role="alert" class="text-danger small mb-2" x-show="workerConfig.error" x-text="workerConfig.error"></p>
                 <div class="d-flex gap-2 justify-content-end">
                     <button type="button" class="btn btn-sm btn-secondary" :disabled="workerConfig.saving"
                             @click="$refs.workerConfigDialog.close()">Cancel</button>
                     <button type="submit" class="btn btn-sm btn-primary"
-                            :disabled="workerConfig.saving || !Object.keys(workerConfigChanges()).length">Save</button>
+                            :disabled="workerConfig.saving || (!workerConfig.storage?.changed && !Object.keys(workerConfigChanges()).length)">Save</button>
                 </div>
             </footer>
         </form>

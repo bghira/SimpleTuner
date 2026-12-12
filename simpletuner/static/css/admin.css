@@ -17,7 +17,7 @@
 .worker-settings {
     width: min(38rem, calc(100% - 1.5rem));
     max-width: none;
-    --tab-offset: max(1rem, 50dvh - 17.5rem);
+    --tab-offset: max(1rem, 50dvh - 22.5rem);
     margin-block: var(--tab-offset) auto;
     max-height: none;
     padding: 0;
@@ -50,13 +50,13 @@
     padding-bottom: .875rem;
 }
 
-.worker-settings [role="tablist"] {
+.settings-tabs {
     display: flex;
     border-bottom: 1px solid var(--border-soft);
     padding-inline: .75rem;
 }
 
-.worker-settings [role="tab"] {
+.settings-tabs [role="tab"] {
     flex: 1;
     transition: none;
     padding: .625rem .125rem;
@@ -68,13 +68,13 @@
     border-bottom: 2px solid transparent;
 }
 
-.worker-settings [role="tab"]:hover,
-.worker-settings [role="tab"][aria-selected="true"] {
+.settings-tabs [role="tab"]:hover,
+.settings-tabs [role="tab"][aria-selected="true"] {
     background: var(--indigo-bg);
     color: var(--text-primary);
 }
 
-.worker-settings [role="tab"][aria-selected="true"] {
+.settings-tabs [role="tab"][aria-selected="true"] {
     border-color: var(--accent-purple);
 }
 
@@ -156,7 +156,9 @@
     gap: 0.5rem;
 }
 
-.worker-settings .worker-image-actions select {
+.worker-settings .worker-image-actions select,
+.tab-fragment select.worker-storage,
+.storage-panel select.form-select {
     min-width: 0;
     appearance: auto;
     background-image: none;
@@ -174,10 +176,6 @@
 }
 
 @media (max-width: 480px) {
-    .worker-settings {
-        --tab-offset: max(1rem, 50dvh - 22.5rem);
-    }
-
     .worker-image-actions {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -305,8 +303,114 @@
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.model-cache {
+.storage-panel {
     container-type: inline-size;
+    padding: clamp(.875rem, 2vw, 1.5rem);
+    color: var(--text-primary);
+    background: var(--panel-bg);
+    border: 1px solid var(--border-soft);
+    border-top: 0;
+    border-radius: 0 0 .75rem .75rem;
+}
+
+.storage-panel :is(p, .storage-row span, .storage-target span, .storage-target-types span) {
+    color: var(--text-secondary);
+}
+
+.storage-row, .storage-target {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1fr) minmax(14rem, 1.25fr) minmax(0, 1.65fr);
+    align-items: center;
+    gap: .5rem 1.25rem;
+    padding-block: .9rem;
+    border-top: 1px solid var(--border-soft);
+    overflow-wrap: anywhere;
+}
+
+#storage-tab-content .storage-row label {
+    color: var(--text-primary);
+    font-weight: 600;
+    margin: 0;
+}
+
+.storage-provider label {
+    padding-left: 1.25rem;
+    border-left: 2px solid var(--border-soft);
+}
+
+.storage-note {
+    padding: .875rem;
+    background: var(--field-bg);
+    border-radius: .5rem;
+    font-size: .875rem;
+}
+
+.storage-target {
+    grid-template-columns: 1fr 2fr auto;
+}
+
+.storage-target-types {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 1rem;
+    margin-top: 1.25rem;
+}
+
+.storage-target-types button {
+    display: grid;
+    align-content: start;
+    gap: .5rem;
+    padding: 1.25rem;
+    text-align: left;
+    color: var(--text-primary);
+    background: var(--field-bg);
+    border: 1px solid var(--border-soft);
+    border-radius: .625rem;
+}
+
+.storage-target-types button:is(:hover, :focus-visible) {
+    border-color: var(--accent-purple);
+    background: var(--indigo-bg);
+}
+
+.storage-target-types i {
+    color: var(--accent-purple);
+    font-size: 1.25rem;
+}
+
+.storage-draft {
+    max-width: 40rem;
+    margin-top: 1.5rem;
+}
+
+.storage-draft .form-control {
+    margin-top: .375rem;
+}
+
+@container (max-width: 48rem) {
+    .storage-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .storage-provider label {
+        padding: 0;
+        border: none;
+    }
+
+    .storage-target {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .storage-target span {
+        grid-row: 2;
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 40rem) {
+    .settings-tabs [role="tab"] i {
+        display: none;
+    }
 }
 
 .model-cache :is(.cache-entry, .cache-toolbar, nav) {

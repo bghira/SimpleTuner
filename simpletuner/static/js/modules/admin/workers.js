@@ -340,10 +340,8 @@ window.adminWorkerMethods = {
     },
 
     showConfigureWorkerModal(worker) {
-        const tabs = ['Network', 'GPUs', 'Monitoring'];
-        if (worker.can_manage_vast_image || worker.delete_stopped != null) tabs.push('Storage');
         this.workerConfig = {
-            tabs, tab: tabs[0],
+            tabs: ['Network', 'GPUs', 'Monitoring', 'Storage'], tab: 'Network', storage: null,
             worker, address: worker.distributed_address_override || '',
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
@@ -357,23 +355,14 @@ window.adminWorkerMethods = {
     selectWorkerTab(tab) {
         const form = this.workerConfig;
         form.tab = tab;
-        if (tab === 'Storage' && form.worker.can_manage_vast_image && !form.image && !form.deleted) {
+        if (tab !== 'Storage') return;
+        if (form.worker.can_manage_vast_image && !form.image && !form.deleted) {
             this.loadVastWorkerImage();
         }
-    },
-
-    navigateWorkerTabs(event) {
-        const tabs = this.workerConfig.tabs;
-        const index = tabs.indexOf(this.workerConfig.tab);
-        const next = {
-            ArrowLeft: (index + tabs.length - 1) % tabs.length,
-            ArrowRight: (index + 1) % tabs.length,
-            Home: 0, End: tabs.length - 1,
-        }[event.key];
-        if (next === undefined) return;
-        event.preventDefault();
-        this.selectWorkerTab(tabs[next]);
-        event.currentTarget.querySelectorAll('[role="tab"]')[next].focus();
+        if (!form.storage) {
+            form.storage = window.workerStoragePicker(form.worker.provider, form.worker.worker_id);
+            return form.storage.init();
+        }
     },
 
     async loadVastWorkerImage() {
@@ -436,15 +425,28 @@ window.adminWorkerMethods = {
         form.saving = true;
         form.error = '';
         try {
-            const response = await fetch('/api/admin/workers/' + encodeURIComponent(form.worker.worker_id), {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(this.workerConfigChanges()),
-            });
-            if (!response.ok) {
-                const data = await response.json();
-                form.error = window.UIHelpers.extractErrorMessage(data, 'Could not save worker configuration.');
-                return;
+            const changes = this.workerConfigChanges();
+            const saveWorker = Object.keys(changes).length > 0;
+            if (saveWorker) {
+                const response = await fetch('/api/admin/workers/' + encodeURIComponent(form.worker.worker_id), {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(changes),
+                });
+                if (!response.ok) {
+                    const data = await response.json();
+                    form.error = window.UIHelpers.extractErrorMessage(data, 'Could not save worker configuration.');
+                    return;
+                }
+                Object.assign(form.worker, changes);
+            }
+            if (form.storage?.changed) {
+                try {
+                    await form.storage.save();
+                } catch (error) {
+                    form.error = (saveWorker ? 'Worker settings saved. ' : '') + 'Output destination not saved. ' + error.message;
+                    return;
+                }
             }
             this.$refs.workerConfigDialog.close();
             window.showToast?.('Worker configuration saved', 'success');
