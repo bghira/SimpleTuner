@@ -1,26 +1,7 @@
 import logging
 import os
-from functools import partial
 
-import numpy as np
 import torch
-from PIL import Image
-
-try:
-    from torchmetrics.functional.multimodal import clip_score
-
-    _clip_available = True
-except Exception:  # pragma: no cover - optional dependency
-    clip_score = None  # type: ignore[assignment]
-    _clip_available = False
-
-try:
-    from torchvision import transforms
-
-    _transforms_available = True
-except Exception:  # pragma: no cover - optional dependency
-    transforms = None  # type: ignore[assignment]
-    _transforms_available = False
 
 from simpletuner.helpers.training.state_tracker import StateTracker
 
@@ -52,8 +33,6 @@ class ModelEvaluator:
             return None
         evaluation_type = getattr(args, "evaluation_type", None)
         if evaluation_type is not None and evaluation_type.lower() != "" and evaluation_type.lower() != "none":
-            if not (_clip_available and _transforms_available):
-                raise RuntimeError("CLIP evaluation requires torchmetrics[vision] and torchvision to be installed.")
             model_evaluator = model_evaluator_map[evaluation_type]
             pretrained_model_path = getattr(args, "pretrained_evaluation_model_name_or_path", None)
             return globals()[model_evaluator](pretrained_model_path)
@@ -61,17 +40,34 @@ class ModelEvaluator:
         return None
 
 
+class _CLIPFeatureTensors(torch.nn.Module):
+    """Expose Transformers 5's projected features to TorchMetrics as tensors."""
+
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+        self.config = model.config
+
+    def get_image_features(self, pixel_values):
+        return self.model.get_image_features(pixel_values=pixel_values, return_dict=True).pooler_output
+
+    def get_text_features(self, input_ids, attention_mask):
+        features = self.model.get_text_features(input_ids=input_ids, attention_mask=attention_mask, return_dict=True)
+        return features.pooler_output
+
+
 class CLIPModelEvaluator(ModelEvaluator):
     def __init__(self, pretrained_model_name_or_path="openai/clip-vit-large-patch14-336"):
-        if not (_clip_available and _transforms_available):
-            raise RuntimeError("CLIP evaluation requires torchmetrics[vision] and torchvision to be installed.")
-        self.clip_score_fn = partial(clip_score, model_name_or_path=pretrained_model_name_or_path)
-        self.preprocess = transforms.Compose([transforms.ToTensor()])
+        self.pretrained_model_name_or_path = pretrained_model_name_or_path
 
     def evaluate(self, images, prompts):
-        # Preprocess images
-        images_tensor = torch.stack([self.preprocess(img) * 255 for img in images])
-        # Compute CLIP scores
-        result = self.clip_score_fn(images_tensor, prompts).detach().cpu()
+        from torchmetrics.multimodal.clip_score import CLIPScore
+        from torchvision.transforms.functional import to_tensor
+        from transformers import CLIPModel
 
-        return result
+        metric = CLIPScore(model_name_or_path=self.pretrained_model_name_or_path, sync_on_compute=False)
+        if isinstance(metric.model, CLIPModel):
+            metric.model = _CLIPFeatureTensors(metric.model)
+        images_tensor = torch.stack([to_tensor(image) * 255 for image in images])
+        metric.update(images_tensor, prompts)
+        return metric.compute().detach().cpu()
