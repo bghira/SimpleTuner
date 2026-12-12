@@ -263,6 +263,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             repo.delete_worker.assert_not_awaited()
             self.assertNotIn("token", result.json())
             self.assertEqual(repo.create_worker.await_args.args[0].provider, "vast")
+            update = repo.update_worker.await_args.args[1]
+            self.assertEqual(update["status"], "offline")
+            self.assertEqual(update["labels"]["vast_instance"], "42")
             await self.client.put(self.base + "/hosts/31/ban", json={"note": "Slow"})
             self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
             repo.create_worker.assert_awaited_once()

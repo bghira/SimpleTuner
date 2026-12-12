@@ -396,6 +396,7 @@ class TestSubmitLocalJob(AsyncAPITestCase, unittest.IsolatedAsyncioTestCase):
                 stores.return_value,
                 user,
                 ["b", "a"],
+                on_demand_instance=None,
                 allow_mixed_gpu_models=False,
                 saved_config_revision=config_revision(config),
             )

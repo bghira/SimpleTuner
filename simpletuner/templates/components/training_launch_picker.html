@@ -1,7 +1,7 @@
 {% macro launch_htmx(status_target) %}
     hx-trigger="launch-selected"
     hx-sync="this:drop"
-    hx-on::config-request="event.detail.headers['X-Training-Destination'] = this.dataset.destination; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
+    hx-on::config-request="event.detail.headers['X-Training-Destination'] = this.dataset.destination; if (this.dataset.onDemand) event.detail.headers['X-On-Demand-Worker'] = this.dataset.onDemand; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
     hx-vals="js:{...Alpine.store('trainer').localGpuFormFields}"
     hx-post="/api/training/start"
     hx-include="#trainer-form"
@@ -35,9 +35,14 @@
             <p class="small text-warning" role="status" x-show="selected.length && !canLaunchSelected">
                 {{ 'Review the selected workers.' if remote_only else 'Review the selected workers or choose Local to start on this machine.' }}
             </p>
+            <p class="small text-warning" role="status" x-show="startsOnDemand">
+                Starting this Vast.ai instance incurs GPU and transfer charges. SimpleTuner stops it when its queue empties.
+                Disk storage stays billable.
+            </p>
             <div class="d-flex flex-wrap gap-2">
                 <button type="button" class="btn btn-primary btn-sm" :disabled="!canLaunchSelected" autofocus
-                        @click="launch(selected.join(','))">Run on selected workers</button>
+                        @click="launch(selected.join(','))"
+                        x-text="startsOnDemand ? 'Start paid GPU and run' : 'Run on selected workers'">Run on selected workers</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="$refs.picker.close()">Cancel</button>
             </div>
         </dialog>

@@ -283,7 +283,10 @@ async def register_vast_worker(
                 502, f"Rental result unknown. Check Vast instances for {worker_id} before retrying."
             ) from exc
         labels["vast_instance"] = str(instance_id)
-        await repo.update_worker(worker_id, {"labels": labels})
+        updates = {"labels": labels}
+        if body.deployment == "stopped":
+            updates["status"] = "offline"
+        await repo.update_worker(worker_id, updates)
         return {"worker_id": worker_id, "instance_id": instance_id, "deployment": body.deployment}
 
 

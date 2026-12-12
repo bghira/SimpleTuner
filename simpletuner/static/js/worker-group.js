@@ -1,4 +1,4 @@
-window.workerGroupSelection = function () {
+window.workerGroupSelection = function (allowOnDemand = false) {
     return {
         workers: [],
         selected: [],
@@ -10,7 +10,7 @@ window.workerGroupSelection = function () {
             return this.workers.find(worker => worker.id === id);
         },
         isAvailable(worker) {
-            return worker?.status === 'idle' || worker?.status === 'busy';
+            return worker?.status === 'idle' || worker?.status === 'busy' || (allowOnDemand && worker?.status === 'on_demand');
         },
         modelsMatch(first, second) {
             return this.allowMixedGpuModels || first.gpu === second.gpu;

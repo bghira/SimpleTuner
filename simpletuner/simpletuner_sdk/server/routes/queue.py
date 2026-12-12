@@ -630,7 +630,7 @@ class LocalJobSubmitResponse(BaseModel):
 
 
 async def submit_selected_worker_job(
-    name, config, store, user, ids, *, allow_mixed_gpu_models=False, saved_config_revision=None
+    name, config, store, user, ids, *, allow_mixed_gpu_models=False, saved_config_revision=None, on_demand_instance=None
 ):
     """Send the same environment and managed dataset snapshot through either submission API."""
     from ..services.dataset_connection_service import resolve_worker_dataset_snapshot
@@ -642,6 +642,7 @@ async def submit_selected_worker_job(
         user,
         saved_config_revision=saved_config_revision,
         target_worker_id=ids[0],
+        on_demand_instance=on_demand_instance,
         target_worker_ids=ids if len(ids) > 1 else None,
         dataloader=dataloader,
         allow_mixed_gpu_models=allow_mixed_gpu_models,
@@ -654,6 +655,7 @@ async def submit_worker_job(
     user: Optional[User],
     *,
     target_worker_id: Optional[str] = None,
+    on_demand_instance: str | None = None,
     target_worker_ids: Optional[list[str]] = None,
     group_check: bool = False,
     saved_config_revision: str | None = None,
@@ -682,6 +684,8 @@ async def submit_worker_job(
         metadata["target_worker_ids"] = target_worker_ids
         if allow_mixed_gpu_models:
             metadata["allow_mixed_gpu_models"] = True
+    if on_demand_instance:
+        metadata["on_demand_instance"] = on_demand_instance
     if target_worker_id:
         metadata["target_worker_id"] = target_worker_id
     if dataloader is not None:
@@ -787,18 +791,27 @@ async def submit_local_job(
 
         ids = request.worker_ids or metadata.default_worker_ids
         if request.target in ("worker", "auto") and ids:
-            from ..services.worker_groups import launch_inventory, resolve_worker_group
+            from ..services.worker_groups import launch_inventory, launch_status, resolve_worker_group
 
             mixed = (
                 metadata.allow_mixed_gpu_models if request.allow_mixed_gpu_models is None else request.allow_mixed_gpu_models
             )
-            hosts = resolve_worker_group(ids, await launch_inventory(user), allow_mixed_gpu_models=mixed)
+            hosts = resolve_worker_group(
+                ids,
+                await launch_inventory(user, allow_on_demand=len(request.worker_ids) == 1 and not request.no_wait),
+                allow_mixed_gpu_models=mixed,
+            )
+            on_demand = len(hosts) == 1 and launch_status(hosts[0], user) == "on_demand"
             if request.preview_workers:
                 available = all(host.status.value == "idle" and not host.current_job_id for host in hosts)
                 return LocalJobSubmitResponse(
                     success=True,
-                    status="idle" if available else "busy",
-                    reason=", ".join(f"rank {rank}: {host.name} ({host.status.value})" for rank, host in enumerate(hosts)),
+                    status="on_demand" if on_demand else "idle" if available else "busy",
+                    reason=(
+                        f"{hosts[0].name} (on demand, starts a paid GPU)"
+                        if on_demand
+                        else ", ".join(f"rank {rank}: {host.name} ({host.status.value})" for rank, host in enumerate(hosts))
+                    ),
                 )
             if (
                 request.worker_ids
@@ -814,6 +827,7 @@ async def submit_local_job(
                 ids,
                 allow_mixed_gpu_models=mixed,
                 saved_config_revision=saved_revision,
+                on_demand_instance=hosts[0].on_demand_instance(user) if on_demand else None,
             )
 
         # Always initialize worker repository to ensure consistent state

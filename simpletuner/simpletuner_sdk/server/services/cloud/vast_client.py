@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, Field, PositiveInt, computed_field
@@ -178,6 +179,22 @@ class VastClient:
         if instance.get("label") != worker_id:
             raise ValueError("Instance no longer matches this worker")
         return True
+
+    async def worker_instance(self, instance_id: int, worker_id: str) -> dict:
+        data = json.loads(await self._request("GET", f"instances/{instance_id}/"))
+        instance = data.get("instances")
+        if not instance:
+            raise VastOfferConflict("Vast instance no longer exists.")
+        if int(instance["id"]) != instance_id or instance.get("label") != worker_id:
+            raise VastOfferConflict("Vast instance no longer matches this worker.")
+        return instance
+
+    async def set_instance_state(self, instance_id: int, state: Literal["running", "stopped"]):
+        result = VastMutationResult.model_validate_json(
+            await self._request("PUT", f"instances/{instance_id}/", json={"state": state})
+        )
+        if not result.success:
+            raise VastOfferConflict(f"Vast declined the requested state ({state}). Check GPU availability.")
 
     async def worker_logs(self, instance_id: int, worker_id: str) -> str:
         if not await self._has_worker_instance(instance_id, worker_id):

@@ -512,7 +512,7 @@ window.cloudVastMarketplace = function() {
                         } else if (worker.connected) {
                             this.message = 'Worker connected. Status: ' + worker.status + '.';
                         } else if (deployment === 'stopped') {
-                            this.message = 'Worker offline. Start the storage-only instance in Vast.ai to connect.';
+                            this.message = 'Worker offline. Select it in Run or Submit Job to start the GPU on demand.';
                         } else {
                             this.message = 'Waiting for the worker to connect…';
                         }
