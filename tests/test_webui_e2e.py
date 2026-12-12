@@ -499,6 +499,16 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_drain_resume", scenario)
 
+    def select_config_tab(self, driver, name):
+        wait = WebDriverWait(driver, 10)
+        tab = wait.until(EC.element_to_be_clickable((By.XPATH, f"//dialog[@open]//button[@role='tab' and .='{name}']")))
+        tab.click()
+        panel = wait.until(EC.visibility_of_element_located((By.ID, tab.get_attribute("aria-controls"))))
+        self.assertEqual(panel.get_attribute("aria-labelledby"), tab.get_attribute("id"))
+        self.assertEqual(tab.get_attribute("aria-selected"), "true")
+        self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, 'dialog[open] [role="tabpanel"]:not([hidden])')), 1)
+        return tab
+
     def test_configure_vast_cleanup_and_delete_stopped_instance(self):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")
@@ -537,15 +547,18 @@ class ConfigureWorkerTestCase(WebUITestCase):
             toggle = (By.CSS_SELECTOR, 'dialog[open] input[name="delete_stopped"]')
             save = (By.CSS_SELECTOR, 'dialog[open] button[type="submit"]')
             wait.until(EC.element_to_be_clickable(configure)).click()
+            self.select_config_tab(driver, "Storage")
             switch = wait.until(EC.element_to_be_clickable(toggle))
             self.assertFalse(switch.is_selected())
             self.assertFalse(driver.find_element(*save).is_enabled())
+            wait.until(EC.text_to_be_present_in_element(dialog, "Reload versions"))
             switch.click()
             wait.until(EC.text_to_be_present_in_element(dialog, "Saving starts the timer"))
             wait.until(EC.element_to_be_clickable(save)).click()
             wait.until(EC.invisibility_of_element_located(dialog))
             self.assertEqual(driver.execute_script("return window.cleanupRequests"), [{"delete_stopped": True}])
             wait.until(EC.element_to_be_clickable(configure)).click()
+            self.select_config_tab(driver, "Storage")
             wait.until(EC.text_to_be_present_in_element(dialog, "Scheduled deletion"))
             self.assertTrue(driver.find_element(*toggle).is_selected())
             remove = wait.until(EC.element_to_be_clickable((By.XPATH, "//dialog//button[.='Delete stopped instance']")))
@@ -572,8 +585,9 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 """
                 const fetch = window.fetch;
                 const worker = {worker_id: 'vast-7-test', name: 'Image update fixture', worker_type: 'persistent',
-                                status: 'offline', provider: 'vast', can_manage_vast_image: true};
+                                status: 'offline', provider: 'vast', can_manage_vast_image: true, delete_stopped:true};
                 window.imageUpdates = [];
+                window.imageLoads = 0;
                 window.fetch = async (url, options) => {
                     if (url === '/api/admin/workers') return Response.json({workers: [worker]});
                     if (url === '/api/cloud/providers/vast/workers/vast-7-test/image') {
@@ -581,6 +595,8 @@ class ConfigureWorkerTestCase(WebUITestCase):
                             window.imageUpdates.push(JSON.parse(options.body));
                             return Response.json({success: true});
                         }
+                        window.imageLoads++;
+                        if (window.missing) return Response.json({detail:'Vast instance no longer exists.'}, {status:410});
                         return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
                                               tags: ['5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
                     }
@@ -595,10 +611,29 @@ class ConfigureWorkerTestCase(WebUITestCase):
             wait.until(
                 EC.element_to_be_clickable((By.CSS_SELECTOR, '#workers-tab-content button[title="Configure Worker"]'))
             ).click()
+            self.assertEqual(driver.execute_script("return window.imageLoads"), 0)
+            network = driver.find_element(By.CSS_SELECTOR, 'dialog[open] [role="tab"][aria-selected="true"]')
+            position = network.rect["y"]
+            network.send_keys(Keys.END)
             versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
+            self.assertAlmostEqual(network.rect["y"], position, delta=1)
             self.assertEqual(len(versions.options), 2)
             self.assertEqual(versions.first_selected_option.text, "5.1.0-cu132-vast.1 (configured)")
             action = driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Rebuild container']")
+            for width in (390, 1280):
+                driver.set_window_size(width, 950)
+                self.assertTrue(
+                    driver.execute_script(
+                        """
+                        const button = arguments[0], dialog = button.closest("dialog");
+                        const panel = button.closest('[role="tabpanel"]');
+                        return panel.scrollWidth <= panel.clientWidth && button.scrollWidth <= button.clientWidth &&
+                            dialog.scrollWidth <= dialog.clientWidth &&
+                            button.getBoundingClientRect().right <= dialog.getBoundingClientRect().right;
+                        """,
+                        action,
+                    )
+                )
             action.click()
             confirmation = wait.until(EC.alert_is_present())
             self.assertIn("recreate container #42", confirmation.text)
@@ -606,20 +641,12 @@ class ConfigureWorkerTestCase(WebUITestCase):
             self.assertNotIn("replace its worker token", confirmation.text)
             confirmation.dismiss()
             self.assertEqual(driver.execute_script("return window.imageUpdates"), [])
-            for width in (390, 1280):
-                driver.set_window_size(width, 950)
-                self.assertTrue(
-                    driver.execute_script(
-                        """
-                        const button = arguments[0], dialog = button.closest("dialog");
-                        return button.scrollWidth <= button.clientWidth && dialog.scrollWidth <= dialog.clientWidth &&
-                            button.getBoundingClientRect().right <= dialog.getBoundingClientRect().right;
-                        """,
-                        action,
-                    )
-                )
             versions.select_by_value("5.1.1-cu132-vast.1")
             wait.until(lambda _: action.text == "Change image")
+            self.select_config_tab(driver, "Network")
+            self.select_config_tab(driver, "Storage")
+            self.assertEqual(driver.execute_script("return window.imageLoads"), 1)
+            self.assertEqual(versions.first_selected_option.text, "5.1.1-cu132-vast.1")
             self.assertFalse(driver.find_element(By.CSS_SELECTOR, 'dialog[open] button[type="submit"]').is_enabled())
             action.click()
             wait.until(EC.alert_is_present()).dismiss()
@@ -638,6 +665,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             wait.until(
                 EC.element_to_be_clickable((By.CSS_SELECTOR, '#workers-tab-content button[title="Configure Worker"]'))
             ).click()
+            self.select_config_tab(driver, "Storage")
             repair = (By.XPATH, "//dialog//button[normalize-space()='Repair worker']")
             self.assertFalse(wait.until(EC.visibility_of_element_located(repair)).is_enabled())
             driver.execute_script("window.blocked = null")
@@ -651,6 +679,16 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 driver.execute_script("return window.imageUpdates[1]"),
                 {"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True, "recycle_instance_id": 42},
             )
+
+            driver.find_element(By.CSS_SELECTOR, "dialog[open] button.btn-secondary").click()
+            driver.execute_script("window.missing = true")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="Configure Worker"]'))).click()
+            self.select_config_tab(driver, "Storage")
+            dialog = driver.find_element(By.CSS_SELECTOR, "dialog[open]")
+            wait.until(lambda _: "no longer exists" in dialog.text)
+            self.assertNotIn("Reload versions", dialog.text)
+            self.assertNotIn("Delete stopped instance", dialog.text)
+            self.assertFalse(dialog.find_elements(By.NAME, "vast_image_tag"))
 
         self.for_each_browser("configure_vast_image", scenario)
 
@@ -696,17 +734,39 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 button.click()
                 dialog = wait.until(EC.visibility_of_element_located(dialog_locator))
                 self.assertIn(reported, dialog.text)
-                self.assertNotIn("Vast.ai Docker image", dialog.text)
+                self.assertEqual(
+                    [tab.text for tab in dialog.find_elements(By.CSS_SELECTOR, '[role="tab"]')],
+                    ["Network", "GPUs", "Monitoring"],
+                )
                 return dialog, dialog.find_element(By.NAME, "distributed_address_override")
 
             driver.get(f"{self.base_url}/web/trainer#workers")
             dialog, address = open_settings()
             self.assertEqual(address.get_property("value"), "")
-            gpu = "fieldset label:nth-of-type(4) input"
-            dialog.find_element(By.CSS_SELECTOR, gpu).click()
+            self.assert_theme_styles(
+                driver,
+                dialog,
+                {
+                    '[role="tab"][aria-selected="true"]': {
+                        "color": "var(--text-primary)",
+                        "borderBottomColor": "var(--accent-purple)",
+                    },
+                    ".worker-hint": {"color": "var(--text-secondary)"},
+                },
+            )
+            gpu = ".gpu-id-options label:nth-of-type(4) input"
             address.send_keys(override)
+            network = dialog.find_element(By.CSS_SELECTOR, '[role="tab"][aria-selected="true"]')
+            network.send_keys(Keys.ARROW_RIGHT)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, gpu))).click()
+            self.select_config_tab(driver, "Monitoring")
             threshold = dialog.find_element(By.NAME, "gpu_slowdown_polls")
             self.assertEqual(threshold.get_property("value"), "1")
+            threshold.send_keys(Keys.END, Keys.BACKSPACE, "0")
+            self.select_config_tab(driver, "Network")
+            dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
+            wait.until(EC.visibility_of(threshold))
+            self.assertFalse(driver.execute_script("return arguments[0].validity.valid", threshold))
             threshold.send_keys(Keys.END, Keys.BACKSPACE, "3")
             dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
             wait.until(EC.invisibility_of_element_located(dialog_locator))
@@ -717,7 +777,9 @@ class ConfigureWorkerTestCase(WebUITestCase):
             self.assertEqual(saved["gpu_slowdown_polls"], 3)
             driver.refresh()
             dialog, address = open_settings()
+            self.select_config_tab(driver, "GPUs")
             self.assertTrue(dialog.find_element(By.CSS_SELECTOR, gpu).is_selected())
+            self.select_config_tab(driver, "Network")
             self.assertEqual(address.get_property("value"), override)
             address.send_keys(Keys.END, Keys.BACKSPACE * len(override))
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
@@ -727,6 +789,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             dialog, address = open_settings()
             self.assertEqual(address.get_property("value"), override)
             address.send_keys(Keys.END, Keys.BACKSPACE * len(override))
+            self.select_config_tab(driver, "Monitoring")
             dialog.find_element(By.NAME, "gpu_circuit_breaker_enabled").click()
             self.assertFalse(dialog.find_element(By.NAME, "gpu_slowdown_polls").is_enabled())
             dialog.find_element(By.CSS_SELECTOR, 'button[type="submit"]').click()
@@ -735,6 +798,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
             driver.refresh()
             dialog, _ = open_settings()
+            self.select_config_tab(driver, "Monitoring")
             enabled = dialog.find_element(By.NAME, "gpu_circuit_breaker_enabled")
             self.assertFalse(enabled.is_selected())
             enabled.click()

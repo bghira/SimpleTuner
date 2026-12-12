@@ -14,18 +14,170 @@
     width: min(30rem, calc(100% - 2rem));
 }
 
+.worker-settings {
+    width: min(38rem, calc(100% - 1.5rem));
+    max-width: none;
+    --tab-offset: max(1rem, 50dvh - 17.5rem);
+    margin-block: var(--tab-offset) auto;
+    max-height: none;
+    padding: 0;
+    color: var(--text-primary);
+    background: var(--modal-surface);
+    border: 1px solid var(--modal-border);
+    border-radius: .875rem;
+    box-shadow: var(--shadow-panel);
+}
+
+.worker-settings::backdrop {
+    background: var(--modal-backdrop);
+}
+
+.worker-settings form {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - var(--tab-offset) - 1.25rem);
+    margin: 0;
+}
+
+.worker-settings header,
+.worker-settings footer,
+.worker-settings [role="tabpanel"] {
+    padding: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+.worker-settings header {
+    padding-bottom: .875rem;
+}
+
+.worker-settings [role="tablist"] {
+    display: flex;
+    border-bottom: 1px solid var(--border-soft);
+    padding-inline: .75rem;
+}
+
+.worker-settings [role="tab"] {
+    flex: 1;
+    transition: none;
+    padding: .625rem .125rem;
+    font-size: clamp(.78rem, 3.4vw, .9rem);
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+}
+
+.worker-settings [role="tab"]:hover,
+.worker-settings [role="tab"][aria-selected="true"] {
+    background: var(--indigo-bg);
+    color: var(--text-primary);
+}
+
+.worker-settings [role="tab"][aria-selected="true"] {
+    border-color: var(--accent-purple);
+}
+
+.worker-settings [role="tabpanel"] {
+    overflow-y: auto;
+    min-height: 0;
+}
+
+.worker-settings fieldset {
+    min-width: 0;
+    margin: 0;
+}
+
+.worker-settings fieldset:has(~ fieldset) {
+    margin-bottom: 1.25rem;
+    padding-bottom: 1.25rem;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.worker-settings legend {
+    float: none;
+    width: auto;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.worker-settings .worker-hint,
+.worker-settings header p,
+.worker-settings .worker-address {
+    color: var(--text-secondary);
+    font-size: .875rem;
+    line-height: 1.5;
+}
+
+.worker-settings .worker-hint {
+    margin: .5rem 0 0;
+}
+
+.worker-settings .worker-address {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem 1rem;
+    justify-content: space-between;
+    background: var(--field-bg);
+    padding: .75rem;
+    border-radius: .375rem;
+    margin-top: 1rem;
+}
+
+.worker-settings .worker-address strong {
+    color: var(--text-primary);
+}
+
+.worker-settings label.worker-check {
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: .625rem;
+    cursor: pointer;
+}
+
+.worker-settings .worker-check input[type="checkbox"] {
+    appearance: auto;
+    accent-color: var(--accent-purple);
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0;
+}
+
+.worker-settings footer {
+    border-top: 1px solid var(--border-soft);
+    padding-block: .875rem;
+}
+
 .worker-image-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr) max-content;
     gap: 0.5rem;
 }
 
-.worker-image-actions select {
+.worker-settings .worker-image-actions select {
     min-width: 0;
     appearance: auto;
+    background-image: none;
+    padding-right: .5rem;
+}
+
+.worker-settings .worker-image-actions button {
+    justify-content: center;
+}
+
+.worker-settings .btn-outline-danger {
+    border: 1px solid var(--error);
+    color: var(--text-primary);
+    background: var(--error-bg);
 }
 
 @media (max-width: 480px) {
+    .worker-settings {
+        --tab-offset: max(1rem, 50dvh - 22.5rem);
+    }
+
     .worker-image-actions {
         grid-template-columns: minmax(0, 1fr);
     }

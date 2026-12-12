@@ -20,6 +20,7 @@ from ...services.cloud.vast_client import (
     VAST_WORKER_IMAGE,
     VastClient,
     VastInstance,
+    VastInstanceMissing,
     VastMutationResult,
     VastOfferConflict,
     VastOffers,
@@ -386,7 +387,10 @@ async def get_worker_image(worker_id: str, request: Request, user: User = Depend
     worker, instance_id = await _vast_worker(worker_id, user)
     client = await get_vast_client(user)
     with vast_api_errors():
-        instance = await client.worker_instance(instance_id, worker_id)
+        try:
+            instance = await client.worker_instance(instance_id, worker_id)
+        except VastInstanceMissing as exc:
+            raise HTTPException(410, str(exc)) from exc
         current = client.worker_image_tag(instance)
         _, _, issue, blocked = _image_settings(request, worker, instance)
     return {
