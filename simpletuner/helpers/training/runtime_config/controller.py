@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 
-from .registry import HANDLERS, normalize
+from .registry import handlers, normalize
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 class RuntimeConfigController:
     def __init__(self, trainer):
         self.trainer = trainer
+        self.handlers = handlers()
         self.revision = 0
         self.applied_step = None
         self.overrides = {}
@@ -22,13 +23,13 @@ class RuntimeConfigController:
         return {
             "revision": self.revision,
             "applied_step": self.applied_step,
-            "settings": {key: h.describe(self.trainer) for key, h in HANDLERS.items() if h.available(self.trainer)},
+            "settings": {key: h.describe(self.trainer) for key, h in self.handlers.items() if h.available(self.trainer)},
         }
 
     def _prepare(self, changes):
         prepared = []
         for key, value in normalize(changes).items():
-            handler = HANDLERS[key]
+            handler = self.handlers[key]
             if not handler.available(self.trainer):
                 raise ValueError(f"{key} is unavailable for this run")
             prepared.append(handler.prepare(self.trainer, value))
@@ -40,7 +41,7 @@ class RuntimeConfigController:
         try:
             for change in prepared:
                 attempted.append(change)
-                handler = HANDLERS[change.name]
+                handler = self.handlers[change.name]
                 handler.apply(self.trainer, change)
                 if handler.read(self.trainer) != change.value:
                     raise RuntimeError(f"Could not verify {change.name}")
@@ -53,7 +54,7 @@ class RuntimeConfigController:
             rollback_failed = False
             for change in reversed(attempted):
                 try:
-                    HANDLERS[change.name].rollback(self.trainer, change)
+                    self.handlers[change.name].rollback(self.trainer, change)
                 except Exception:
                     logger.exception("Runtime rollback failed")
                     rollback_failed = True
@@ -95,15 +96,17 @@ class RuntimeConfigController:
             result = self.execute(request, step)
             self.channel.complete(result, self.snapshot())
 
+    def checkpoint_state(self):
+        return {
+            "schema_version": 1,
+            "revision": self.revision,
+            "applied_step": self.applied_step,
+            "overrides": self.overrides,
+        }
+
     def save(self, directory):
         if self.revision:
-            state = {
-                "schema_version": 1,
-                "revision": self.revision,
-                "applied_step": self.applied_step,
-                "overrides": self.overrides,
-            }
-            (Path(directory) / "runtime_config.json").write_text(json.dumps(state))
+            (Path(directory) / "runtime_config.json").write_text(json.dumps(self.checkpoint_state()))
 
     def restore(self, directory):
         path = Path(directory) / "runtime_config.json"
