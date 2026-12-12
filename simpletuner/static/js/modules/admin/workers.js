@@ -210,6 +210,8 @@ window.adminWorkerMethods = {
                 return;
             }
             form.image.tags = data.tags.filter(tag => tag !== data.current);
+            form.image.blocked = data.blocked;
+            form.image.connectionError = data.connection_error;
             form.image.current = data.current;
             form.image.selected = data.current;
         } catch {
@@ -222,15 +224,19 @@ window.adminWorkerMethods = {
     async updateVastWorkerImage() {
         const form = this.workerConfig;
         const image = form.image;
-        if (form.saving || !image.tags.includes(image.selected)) return;
-        if (!confirm(`Change ${form.worker.name} to ${image.selected}? Vast.ai may recreate the container and erase files outside attached volumes. Back up your files first.`)) return;
+        const repair = !!image.connectionError;
+        if (form.saving || image.blocked || (!repair && !image.tags.includes(image.selected))) return;
+        const action = repair
+            ? `Repair ${form.worker.name} using ${image.selected} and replace its worker token?`
+            : `Change ${form.worker.name} to ${image.selected}?`;
+        if (!confirm(`${action} Vast.ai may recreate the container and erase files outside attached volumes. Back up your files first.`)) return;
         form.saving = true;
         image.error = '';
         try {
             const response = await fetch(image.url, {
                 method: 'PUT',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({current: image.current, tag: image.selected}),
+                body: JSON.stringify({current: image.current, tag: image.selected, repair}),
             });
             if (!response.ok) {
                 image.error = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not update the Docker image.');

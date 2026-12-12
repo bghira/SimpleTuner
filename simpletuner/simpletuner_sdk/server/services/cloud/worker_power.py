@@ -6,7 +6,7 @@ import time
 import httpx
 
 from .pool_providers import VastPoolProvider
-from .vast_client import VastOfferConflict
+from .vast_client import VastOfferConflict, worker_connection_error
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +20,11 @@ async def start_for_job(manager, worker, job, instance_id):
             raise VastOfferConflict("Connect Remote Access before starting this worker.")
         client = await VastPoolProvider(worker.user_id).client()
         instance = await client.worker_instance(int(instance_id), worker.worker_id)
-        if dict(instance["extra_env"]).get("SIMPLETUNER_ORCHESTRATOR_URL") != remote.advertised_url:
-            raise VastOfferConflict("This Vast instance was configured for a different Remote Access URL.")
+        error = worker_connection_error(
+            dict(instance.get("extra_env") or []), worker.worker_id, worker.token_hash, remote.advertised_url
+        )
+        if error:
+            raise VastOfferConflict(f"{error} In GPU Workers, open Configure Worker and select Repair worker.")
         if instance["intended_status"] != "stopped" or instance["cur_state"] != "stopped":
             raise VastOfferConflict("Vast instance is not stopped. Check its status and wait for the worker to connect.")
         if (await manager.job_store.get_job(job.job_id)).status != "pending":

@@ -418,7 +418,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 """
                 const fetch = window.fetch;
                 const worker = {worker_id: 'vast-7-test', name: 'Vast GPU', worker_type: 'persistent',
-                                status: 'draining', provider: 'vast', can_manage_vast_image: true};
+                                status: 'offline', provider: 'vast', can_manage_vast_image: true};
                 window.imageUpdates = [];
                 window.fetch = async (url, options) => {
                     if (url === '/api/admin/workers') return Response.json({workers: [worker]});
@@ -427,7 +427,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
                             window.imageUpdates.push(JSON.parse(options.body));
                             return Response.json({success: true});
                         }
-                        return Response.json({current: '5.1.0-cu132-vast.1',
+                        return Response.json({current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
                                               tags: ['5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
                     }
                     return fetch(url, options);
@@ -443,6 +443,18 @@ class ConfigureWorkerTestCase(WebUITestCase):
             self.assertEqual(versions.first_selected_option.text, "5.1.0-cu132-vast.1 (current)")
             action = driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Change image']")
             self.assertFalse(action.is_enabled())
+            for width in (390, 1280):
+                driver.set_window_size(width, 950)
+                self.assertTrue(
+                    driver.execute_script(
+                        """
+                        const button = arguments[0], dialog = button.closest("dialog");
+                        return button.scrollWidth <= button.clientWidth && dialog.scrollWidth <= dialog.clientWidth &&
+                            button.getBoundingClientRect().right <= dialog.getBoundingClientRect().right;
+                        """,
+                        action,
+                    )
+                )
             versions.select_by_value("5.1.1-cu132-vast.1")
             self.assertFalse(driver.find_element(By.CSS_SELECTOR, 'dialog[open] button[type="submit"]').is_enabled())
             action.click()
@@ -453,7 +465,27 @@ class ConfigureWorkerTestCase(WebUITestCase):
             wait.until(lambda d: "Vast.ai accepted" in d.find_element(By.CSS_SELECTOR, "dialog[open]").text)
             self.assertEqual(
                 driver.execute_script("return window.imageUpdates"),
-                [{"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1"}],
+                [{"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1", "repair": False}],
+            )
+            driver.find_element(By.CSS_SELECTOR, "dialog[open] button.btn-secondary").click()
+            driver.execute_script(
+                "window.connectionIssue = 'Missing settings'; window.blocked = 'Wait for the current job.'"
+            )
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '#workers-tab-content button[title="Configure Worker"]'))
+            ).click()
+            repair = (By.XPATH, "//dialog//button[normalize-space()='Repair worker']")
+            self.assertFalse(wait.until(EC.visibility_of_element_located(repair)).is_enabled())
+            driver.execute_script("window.blocked = null")
+            driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Reload versions']").click()
+            wait.until(EC.element_to_be_clickable(repair)).click()
+            confirmation = wait.until(EC.alert_is_present())
+            self.assertIn("replace its worker token", confirmation.text)
+            confirmation.accept()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "dialog[open]"), "connection settings restored"))
+            self.assertEqual(
+                driver.execute_script("return window.imageUpdates[1]"),
+                {"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True},
             )
 
         self.for_each_browser("configure_vast_image", scenario)

@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -10,7 +10,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, StringConstraints, ValidationError
 
-from ...models.worker import WorkerStatus, WorkerType
+from ...models.worker import Worker, WorkerStatus, WorkerType
 from ...services.cloud.auth import require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.credential_resolver import get_credential_resolver
@@ -28,9 +28,11 @@ from ...services.cloud.vast_client import (
     published_vast_tags,
     search_vast_offers,
     vast_api_token,
+    worker_connection_error,
+    worker_environment,
 )
 from ...services.cloud.worker_pools import Member, PoolName
-from ...services.worker_credentials import create_worker_credentials
+from ...services.worker_credentials import create_worker_credentials, generate_worker_token, hash_token
 from ...services.worker_repository import get_worker_repository
 from .pools import get_pool_store
 
@@ -312,55 +314,114 @@ async def _worker_tags() -> list[str]:
         raise HTTPException(502, "Could not load Docker image versions from GHCR.") from exc
 
 
-async def _vast_instance(worker_id: str, user: User, *, updating: bool = False) -> int:
+async def _vast_worker(worker_id: str, user: User) -> tuple[Worker, int]:
     worker = await get_worker_repository().get_worker(worker_id)
     if not worker or worker.user_id != user.id:
         raise HTTPException(404, "Worker not found.")
     instance = worker.managed_vast_instance(user)
     if not instance or not instance.isdecimal():
         raise HTTPException(409, "This worker has no standalone Vast.ai instance.")
-    if updating and (
-        not worker.drain_requested
-        or worker.current_job_id
-        or worker.power_session
-        or worker.status not in (WorkerStatus.IDLE, WorkerStatus.OFFLINE)
-    ):
-        raise HTTPException(
-            409, "Drain this worker and wait for jobs and power changes to finish before updating its image."
-        )
-    return int(instance)
+    return worker, int(instance)
+
+
+def _image_blocker(worker: Worker) -> str | None:
+    if worker.current_job_id or worker.status == WorkerStatus.BUSY:
+        return "Wait for the current job to finish."
+    if worker.power_session or worker.status not in (WorkerStatus.IDLE, WorkerStatus.OFFLINE):
+        return "Wait for the worker to finish starting or stopping."
+    return None
+
+
+@asynccontextmanager
+async def _pause_for_image_change(worker: Worker):
+    if worker.drain_requested:
+        yield
+        return
+    repo = get_worker_repository()
+    reserved = await repo.update_worker(
+        worker.worker_id,
+        {"drain_requested": True},
+        expected_job_id=None,
+        expected_power_session=None,
+        expected_drain_requested=False,
+    )
+    if not reserved:
+        raise HTTPException(409, "Worker activity changed. Reopen Configure Worker.")
+    try:
+        yield
+    finally:
+        await repo.update_worker(worker.worker_id, {"drain_requested": False}, expected_drain_requested=True)
+
+
+def _image_settings(request: Request, worker: Worker, instance: dict):
+    remote = getattr(request.app.state, "remote_access", None)
+    url = remote.advertised_url if remote else None
+    env = dict(instance.get("extra_env") or [])
+    issue = worker_connection_error(env, worker.worker_id, worker.token_hash, url) if url else None
+    blocked = _image_blocker(worker)
+    if not blocked and not url:
+        blocked = "Connect Remote Access and reload versions."
+    if not blocked and issue and (instance["cur_state"] != "stopped" or instance["intended_status"] != "stopped"):
+        blocked = "Stop the instance in Vast.ai before repairing its worker connection."
+    return url, env, issue, blocked
 
 
 @router.get("/workers/{worker_id}/image")
-async def get_worker_image(worker_id: str, user: User = Depends(manage_workers)):
-    instance_id = await _vast_instance(worker_id, user)
+async def get_worker_image(worker_id: str, request: Request, user: User = Depends(manage_workers)):
+    worker, instance_id = await _vast_worker(worker_id, user)
     client = await get_vast_client(user)
     with vast_api_errors():
-        current = await client.worker_image_tag(instance_id, worker_id)
-    return {"current": current, "tags": await _worker_tags()}
+        instance = await client.worker_instance(instance_id, worker_id)
+        current = client.worker_image_tag(instance)
+        _, _, issue, blocked = _image_settings(request, worker, instance)
+    return {"current": current, "tags": await _worker_tags(), "connection_error": issue, "blocked": blocked}
 
 
 class VastImageUpdate(BaseModel):
     current: str
     tag: str
+    repair: bool = False
 
 
 @router.put("/workers/{worker_id}/image")
-async def update_worker_image(worker_id: str, body: VastImageUpdate, user: User = Depends(manage_workers)):
+async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Request, user: User = Depends(manage_workers)):
     from ..workers import worker_scheduling_lock
 
-    instance_id = await _vast_instance(worker_id, user, updating=True)
-    if body.tag == body.current or body.tag not in await _worker_tags():
-        raise HTTPException(422, "Select a different published SimpleTuner Vast image.")
+    worker, instance_id = await _vast_worker(worker_id, user)
+    if blocked := _image_blocker(worker):
+        raise HTTPException(409, blocked)
+    if (body.tag == body.current and not body.repair) or body.tag not in await _worker_tags():
+        raise HTTPException(422, "Select a published SimpleTuner Vast image.")
     client = await get_vast_client(user)
     with vast_api_errors():
         async with worker_scheduling_lock(worker_id):
-            if instance_id != await _vast_instance(worker_id, user, updating=True):
+            worker, latest_id = await _vast_worker(worker_id, user)
+            if instance_id != latest_id:
                 raise HTTPException(409, "The worker instance changed. Reopen Configure Worker.")
-            current = await client.worker_image_tag(instance_id, worker_id)
-            if current != body.current:
+            instance = await client.worker_instance(instance_id, worker_id)
+            if client.worker_image_tag(instance) != body.current:
                 raise HTTPException(409, "The image has changed. Reopen Configure Worker.")
-            await client.update_worker_image(instance_id, body.tag)
+            url, env, issue, blocked = _image_settings(request, worker, instance)
+            if blocked:
+                raise HTTPException(409, blocked)
+            if bool(issue) != body.repair:
+                raise HTTPException(409, "Worker connection settings changed. Reopen Configure Worker.")
+            token_hash = worker.token_hash
+            if body.repair:
+                token = generate_worker_token()
+                token_hash = hash_token(token)
+                env.update(worker_environment(worker_id, token, url))
+            async with _pause_for_image_change(worker):
+                await client.update_worker_image(instance_id, body.tag, env)
+                updated = await client.worker_instance(instance_id, worker_id)
+                if client.worker_image_tag(updated) != body.tag or worker_connection_error(
+                    dict(updated.get("extra_env") or []), worker_id, token_hash, url
+                ):
+                    raise HTTPException(409, "Could not verify the image and worker connection settings. Reload versions.")
+                if body.repair and not await get_worker_repository().update_worker(
+                    worker_id, {"token_hash": token_hash}, expected_token_hash=worker.token_hash, expected_job_id=None
+                ):
+                    raise HTTPException(409, "Worker credentials changed during repair. Reopen Configure Worker.")
     return {"success": True}
 
 
