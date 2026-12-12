@@ -344,6 +344,18 @@ class CallbackServiceTestCase(unittest.TestCase):
             self.assertEqual({run["job_id"]: run["received_at"] for run in runs}, {"quiet": 100, "busy": 110})
             self.assertEqual({run["updated_at"] for run in runs}, {10})
 
+    @patch("simpletuner.simpletuner_sdk.server.services.callback_service.get_sse_manager")
+    def test_last_sampling_step_does_not_end_the_validation_stage(self, get_manager):
+        self.service.handle_incoming(
+            {
+                "type": "lifecycle.stage",
+                "job_id": "sample",
+                "stage": {"key": "validation", "status": "running", "progress": {"current": 5, "total": 5}},
+            }
+        )
+        stage = get_manager.return_value.broadcast_threadsafe.call_args.args[0]["stage"]
+        self.assertEqual((stage["status"], stage["percent"]), ("running", 100))
+
     def test_validation_can_precede_training_and_ends_on_skip_cancel_or_training(self):
         def stage(status):
             self.service.handle_incoming(
@@ -369,6 +381,11 @@ class CallbackServiceTestCase(unittest.TestCase):
         self.assertEqual(row["progress"]["step"], 12)
         self.service.handle_incoming({"type": "training.progress", "job_id": "sample", "progress": {"step": 13}})
         self.assertIsNone(self.service.training_runs_since(-1)[1][0]["validation"])
+        for status in ("completed", "cancelled"):
+            stage("running")
+            stage(status)
+            (row,) = self.service.training_runs_since(-1)[1]
+            self.assertEqual(row["validation_status"], status)
 
     def test_local_startup_is_visible_before_the_first_step(self):
         stage = {"type": "lifecycle.stage", "stage": {"key": "loading_model", "status": "running"}}

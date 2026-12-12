@@ -475,7 +475,9 @@ class CallbackService:
         }
 
         should_remove = stage.status == StageStatus.COMPLETED or stage.status == StageStatus.FAILED
-        should_remove = should_remove or (total and current >= total) or percent_value >= 100
+        # Sampling progress can reach 100% for each prompt in a validation run.
+        if stage.key != "validation":
+            should_remove = should_remove or (total and current >= total) or percent_value >= 100
 
         if should_remove and stage.status != StageStatus.FAILED:
             state["status"] = StageStatus.COMPLETED.value
@@ -540,6 +542,7 @@ class CallbackService:
         else:
             return
         run["validation_at"] = timestamp
+        run["validation_status"] = event.stage.status.value if event.stage else None
         run["validation"] = (
             {"current": progress.current, "total": progress.total, "percent": progress.normalized_percent}
             if active
@@ -705,6 +708,7 @@ class CallbackService:
                         "received_at",
                         "validation",
                         "validation_at",
+                        "validation_status",
                     )
                 }
                 status = run["status"]

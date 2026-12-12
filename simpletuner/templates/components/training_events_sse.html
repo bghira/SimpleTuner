@@ -1531,9 +1531,6 @@
         trackListener('lifecycle.stage', lifecycleStageHandler);
         console.log('[SSE-DEBUG] Registered lifecycle.stage listener');
 
-        var validationCompleteHandler = function(_data) {};
-        trackListener('validation_complete', validationCompleteHandler);
-
         var notificationHandler = function(data) {
             // Notifications are displayed in the event dock, not as toasts
             // Toast notifications are reserved for errors and important alerts
