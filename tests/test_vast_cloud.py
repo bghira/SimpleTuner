@@ -123,6 +123,19 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_requested_disk_must_fit_and_be_a_positive_whole_number(self):
+        base = dict(host_id=31, machine_id=123, gpu_name="4090", num_gpus=1, gpu_ram=24576, dph_total=0.3, duration=86400)
+        offers = [dict(base, id=1, disk_space=239.9), dict(base, id=2, disk_space=240)]
+        with self.mock_vast(lambda request: httpx.Response(200, json={"offers": offers})):
+            response = await self.client.get(self.path, params={"disk_gb": 240})
+            self.assertEqual([offer["id"] for offer in response.json()["offers"]], [2])
+        handler = Mock()
+        with self.mock_vast(handler):
+            for disk in (0, -1, 1.5):
+                response = await self.client.get(self.path, params={"disk_gb": disk})
+                self.assertEqual(response.status_code, 422)
+        handler.assert_not_called()
+
     async def test_minimum_speeds_filter_the_catalog_and_exclude_unknown_measurements(self):
         base = dict(host_id=31, machine_id=123, gpu_name="4090", num_gpus=1, gpu_ram=24576, dph_total=0.3, duration=86400)
         offers = [
@@ -373,6 +386,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             host_id=31,
             num_gpus=1,
             min_hours=6,
+            disk_gb=240,
             min_vram_gb=24,
             max_usd_per_hour=0.2,
             max_storage_usd_per_gb_month=0.12,
@@ -388,6 +402,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(request.content)
             if request.url.path.endswith("/bundles/"):
                 self.assertEqual(payload["ask_contract_id"], {"eq": 12})
+                self.assertEqual(payload["allocated_storage"], 240)
+                self.assertEqual(payload["disk_space"], {"gte": 240})
                 return httpx.Response(
                     200,
                     json={
@@ -411,6 +427,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(request.url.path.endswith("/asks/12/"))
             self.assertEqual(payload["image"], "ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1")
             self.assertEqual(payload["target_state"], "stopped")
+            self.assertEqual(payload["disk"], 240)
             self.assertEqual(payload["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
             self.assertTrue(payload["env"]["SIMPLETUNER_WORKER_TOKEN"])
             self.assertEqual(payload["args"], ["simpletuner", "worker"])

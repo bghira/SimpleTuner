@@ -39,6 +39,24 @@
         </div>
         <div class="cloud-card-body">
             <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
+            <details class="mb-3 border rounded p-2" id="vast-disk-estimator">
+                <summary>Estimate disk for the saved training environment</summary>
+                <p class="small mt-2">Use cached model files on this server or enter your own figures. Allow space for local caches, dataset indexes and any files already on the disk. Shared mounts need no copy.</p>
+                <form class="row g-2 align-items-end mb-2" @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>
+                    {% for key, label in [('model_gb', 'Model files (GB)'), ('trainable_millions', 'Trainable parameters (millions)'), ('extra_gb', 'Extra disk and caches (GB)')] %}
+                        <div class="col-12 col-md-4">
+                            <label for="vast-{{ key }}" class="form-label">{{ label }}</label>
+                            <input type="number" class="form-control" id="vast-{{ key }}" name="{{ key }}" :disabled="estimatingDisk"
+                                   min="{{ '0' if key == 'extra_gb' else '0.000001' }}" step="any" placeholder="{{ '0' if key == 'extra_gb' else 'Detect from cache' }}">
+                        </div>
+                    {% endfor %}
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-sm btn-outline-secondary" :disabled="estimatingDisk"
+                                x-text="estimatingDisk ? 'Estimating…' : 'Estimate disk'"></button>
+                    </div>
+                </form>
+                {% with marketplace = true %}{% include 'partials/worker_disk_preview.html' %}{% endwith %}
+            </details>
             <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="rememberSearch(); search()">
                 <p class="small text-info mb-0" x-show="volumeId">
                     Searching the host for volume #<span x-text="volumeId"></span>.
@@ -84,6 +102,11 @@
                                placeholder="Any" x-model.number="min{{ label }}Mbps" :disabled="loading" @input.stop @change.stop>
                     </div>
                 {% endfor %}
+                <div class="col-6 col-lg-3">
+                    <label class="form-label" for="cloud-vast-disk">Instance disk (GB)</label>
+                    <input class="form-control" id="cloud-vast-disk" type="number" min="1" step="1" required
+                           x-model.number="diskGB" :disabled="loading" @input.stop @change.stop>
+                </div>
                 <div class="col-lg-auto">
                     <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
                 </div>

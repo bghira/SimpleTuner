@@ -204,13 +204,20 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
     async def test_vast_transfer_requirement_and_missing_rates(self):
         provider = pool_providers.VastPoolProvider(7)
         provider.client = AsyncMock()
+        self.start.disk_gb = 240
         self.start.download_tib = 0.5
         entry = dict(
             id=123, host_id=31, machine_id=5, gpu_name="4090", num_gpus=1, gpu_ram=23900, dph_total=0.3, duration=21600
         )
         inventory = VastOffers(offers=[entry, dict(entry, id=124, internet_down_cost_per_tb=2)])
-        with patch.object(pool_providers, "search_vast_offers", return_value=inventory):
+        with patch.object(pool_providers, "search_vast_offers", return_value=inventory) as search:
             quotes = await provider.quotes(["31"], self.start)
+            self.assertEqual(search.await_args.kwargs["disk_gb"], 240)
+            client = provider.client.return_value
+            client.deploy.return_value = 123
+            client.account_id.return_value = 7
+            await provider.launch(quotes[0], "worker", "token", "https://example.test")
+            self.assertEqual(client.deploy.await_args.kwargs["disk_gb"], 240)
             self.assertEqual([(q.offer_id, q.usd_per_hour) for q in quotes], [("124", 1.3)])
 
     async def test_pool_search_keeps_speed_requirements_and_excludes_unmeasured_profiles(self):

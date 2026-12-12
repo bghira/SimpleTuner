@@ -844,7 +844,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             "image": VAST_IMAGE_PREFIX + "5.1.1-cu132-vast.1",
             "gpu_name": "RTX 3090",
             "volume_id": None,
-            "filters": {"num_gpus": 1, "min_hours": 6, "min_vram_gb": 24},
+            "filters": {"num_gpus": 1, "min_hours": 6, "min_vram_gb": 24, "disk_gb": 240},
             "hourly": 0.3,
             "storage": 0.12,
         }
@@ -918,6 +918,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.contracts), 1)
         contract = self.contracts[0]
         self.assertEqual(contract["image"], self.terms["image"])
+        self.assertEqual(contract["disk"], 240)
         self.assertTrue(contract["cancel_unavail"])
         worker = await self.repo.get_worker(self.worker.worker_id)
         self.assertEqual(worker.labels["vast_instance"], "43")

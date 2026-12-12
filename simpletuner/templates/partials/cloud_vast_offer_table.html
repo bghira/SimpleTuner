@@ -146,5 +146,5 @@
                     :disabled="offerPage === offerPages" @click="offerPage++">Next</button>
         </nav>
     </div>
-    <p class="text-muted mb-1">Vast returns up to 20 offers by lowest base price. Estimates include 60 GB of disk and your expected transfers.</p>
+    <p class="text-muted mb-1">Vast returns up to 20 offers by lowest base price. Estimates include <span x-text="searchFilters?.disk_gb"></span> GB of disk and your expected transfers.</p>
 </div>

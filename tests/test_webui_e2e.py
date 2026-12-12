@@ -2211,6 +2211,12 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
     def choose_worker_disk(self, wait):
         dialog = wait.until(EC.visibility_of_element_located((By.ID, "worker-output-dialog")))
+        self.assertIn("Dataset transfer · 0 B", dialog.text)
+        summary = dialog.find_element(By.CSS_SELECTOR, "details summary")
+        self.assertIn("per worker", summary.text)
+        summary.click()
+        self.assertIn("rolling checkpoints", dialog.text)
+        summary.click()
         choice = Select(wait.until(EC.element_to_be_clickable((By.ID, "worker-output-choice"))))
         self.assertEqual(choice.first_selected_option.get_attribute("value"), "@return")
         choice.select_by_value("@environment")
@@ -10595,6 +10601,12 @@ class CloudTabVisibilityTestCase(_TrainerPageMixin, WebUITestCase):
 class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def dismiss_storage_intro(self, driver, wait):
+        self.addCleanup(driver.execute_script, "localStorage.removeItem('storage_hero_dismissed')")
+        wait.until(
+            EC.element_to_be_clickable((By.CSS_SELECTOR, "#storage-tab-content .hero-actions .btn-outline-secondary"))
+        ).click()
+
     def test_vast_publishing_uses_account_storage(self):
         url = f"{self.base_url}/api/storage"
         initial = requests.get(url, timeout=5).json()["settings"]
@@ -10645,9 +10657,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 By.XPATH,
                 "//*[@id='cloud-settings-panel']//button[normalize-space()='Manage storage defaults' and ancestor::section]",
             ).click()
-            wait.until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, "#storage-tab-content .hero-actions .btn-outline-secondary"))
-            ).click()
+            self.dismiss_storage_intro(driver, wait)
             wait.until(lambda d: d.find_element(By.ID, "storage-vast").get_attribute("value") == "@return")
             driver.find_element(By.ID, "storage-tab-targets").click()
             row = wait.until(
@@ -10780,7 +10790,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 1)
             self.assertEqual(
                 driver.execute_script("return window.vastSearches[0]"),
-                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12", "disk_gb": "60"},
             )
 
             replicate_button = driver.find_element(*replicate)
@@ -10793,7 +10803,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(panel, "No offers match these filters"))
             self.assertEqual(
                 driver.execute_script("return window.vastSearches[1]"),
-                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12"},
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12", "disk_gb": "60"},
             )
             configuration = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
             driver.find_element(*configuration).click()
@@ -11064,13 +11074,26 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             pool.send_keys("fast", Keys.ENTER)
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-host-pool"), "fast"))
             Select(driver.find_element(By.ID, "vast-host-pool")).select_by_visible_text("fast")
+            click("#vast-disk-estimator > summary")
+            for key, value in (("model_gb", "20"), ("trainable_millions", "1"), ("extra_gb", "188")):
+                driver.find_element(By.ID, f"vast-{key}").send_keys(value)
+            click("#vast-disk-estimator button[type=submit]")
+            wait.until(EC.text_to_be_present_in_element((By.ID, "vast-disk-estimator"), "Use 240 GB"))
+            disk = driver.find_element(By.ID, "cloud-vast-disk")
+            self.assertEqual(disk.get_property("value"), "60")
+            click("#vast-disk-estimator button[type=button]")
+            wait.until(lambda _driver: disk.get_property("value") == "240")
+            click("#vast-disk-estimator > summary")
             driver.find_element(By.ID, "cloud-vast-min-download").send_keys("1250.5")
             driver.find_element(By.ID, "cloud-vast-min-upload").send_keys("600")
             driver.execute_script("arguments[0].requestSubmit()", form)
             wait.until(lambda d: d.execute_script("return window.offerFilters.pool === 'fast'"))
             filters = driver.execute_script("return window.offerFilters")
+            self.assertEqual(filters["disk_gb"], "240")
             self.assertEqual((filters["min_download_mbps"], filters["min_upload_mbps"]), ("1250.5", "600"))
             click("#vast-deploy-pool")
+            pool_disk = wait.until(EC.element_to_be_clickable((By.ID, "pool-disk_gb")))
+            self.assertEqual(pool_disk.get_property("value"), "240")
             for name, speed in (("download", "1250.5"), ("upload", "600")):
                 field = wait.until(EC.element_to_be_clickable((By.ID, f"pool-min_{name}_mbps")))
                 wait.until(lambda _driver: field.get_property("value") == speed)
@@ -11090,6 +11113,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
+            self.assertEqual(body["disk_gb"], 240)
             self.assertFalse(body["delete_stopped"])
             self.assertEqual(body["output_destination"], "@return")
             self.assertEqual((body["deployment"], body["pool"], body["host_id"]), ("stopped", "fast", 31))
@@ -11508,6 +11532,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 ).raise_for_status()
 
             driver.get(f"{self.base_url}/web/trainer?test=launch#storage")
+            self.dismiss_storage_intro(driver, wait)
             wait.until(EC.element_to_be_clickable((By.ID, "storage-tab-targets"))).click()
             wait.until(EC.text_to_be_present_in_element((By.ID, "storage-panel-targets"), "Launch R2"))
 

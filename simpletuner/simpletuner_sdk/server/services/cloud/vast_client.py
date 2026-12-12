@@ -169,6 +169,7 @@ async def search_vast_offers(
     num_gpus: int,
     min_vram_gb: int,
     min_hours: int,
+    disk_gb: int = VAST_WORKER_DISK_GB,
     min_download_mbps: float = 0,
     min_upload_mbps: float = 0,
     machine_id: int | None = None,
@@ -189,8 +190,8 @@ async def search_vast_offers(
         "num_gpus": {"eq": num_gpus},
         # Allow for driver-reserved memory on nominal-capacity cards.
         "gpu_ram": {"gte": min_vram_gb * 1000 - 128},
-        "disk_space": {"gte": VAST_WORKER_DISK_GB},
-        "allocated_storage": VAST_WORKER_DISK_GB,
+        "disk_space": {"gte": disk_gb},
+        "allocated_storage": disk_gb,
         "duration": {"gte": min_hours * 3600},
         "order": [["dph_total", "asc"]],
         "limit": 20,
@@ -219,6 +220,7 @@ async def search_vast_offers(
         for offer in results.offers
         if (host_ids is None or offer.host_id in host_ids)
         and (not banned_hosts or offer.host_id not in banned_hosts)
+        and (offer.disk_space_gb is None or offer.disk_space_gb >= disk_gb)
         and (not min_download_mbps or (offer.download_mbps is not None and offer.download_mbps >= min_download_mbps))
         and (not min_upload_mbps or (offer.upload_mbps is not None and offer.upload_mbps >= min_upload_mbps))
     ]
@@ -497,12 +499,13 @@ class VastClient:
         storage_only: bool,
         volume_id: int | None,
         image: str = VAST_WORKER_IMAGE,
+        disk_gb: int = VAST_WORKER_DISK_GB,
     ) -> int:
         payload = {
             "client_id": "me",
             "label": worker_id,
             "image": image,
-            "disk": VAST_WORKER_DISK_GB,
+            "disk": disk_gb,
             "runtype": "args",
             "args": ["simpletuner", "worker"],
             "env": worker_environment(worker_id, token, url),

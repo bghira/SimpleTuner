@@ -7,6 +7,7 @@ import json
 import logging
 from datetime import datetime
 from html import escape
+from pathlib import Path
 from typing import Any, Literal, Mapping
 from urllib.parse import unquote
 
@@ -363,7 +364,39 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
     return _vast_launch_notice(job_id, worker.name, worker.worker_id)
 
 
-async def review_worker_launch(user, workers, environment, config):
+class WorkerDiskInputs(BaseModel):
+    model_gb: float | None = Field(None, gt=0, le=10**6)
+    trainable_millions: float | None = Field(None, gt=0, le=10**7)
+    extra_gb: float = Field(0, ge=0, le=10**6)
+
+
+def _worker_disk(config, store, inputs):
+    from ..services.worker_disk import WorkerDiskEstimator
+    from .datasets import _dataset_browse_scope
+
+    directory, unrestricted = _dataset_browse_scope()
+    try:
+        root = Path(directory).expanduser().resolve() if directory else None
+        if unrestricted:
+            root = Path(Path.cwd().anchor)
+        return WorkerDiskEstimator(config, store.config_dir, root).estimate(**inputs)
+    except (ValueError, OSError, TypeError, OverflowError) as exc:
+        logger.info("Worker disk preview unavailable: %s", exc)
+        return {"error": "Could not estimate disk usage. Check model and dataset settings."}
+
+
+@router.post("/worker-disk")
+def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(get_current_user)):
+    store = training_service.get_config_store()
+    environment = store.get_active_config() or "default"
+    try:
+        config, _ = store.load_config(environment)
+    except FileNotFoundError:
+        raise HTTPException(404, "Save your training environment before estimating disk usage.") from None
+    return {"environment": environment, **_worker_disk(config, store, inputs.model_dump())}
+
+
+async def review_worker_launch(user, workers, environment, config, store):
     from simpletuner.worker_artifacts import wants_worker_outputs
 
     from ..services.cloud.storage.job_repository import get_job_repository
@@ -393,7 +426,16 @@ async def review_worker_launch(user, workers, environment, config):
         ),
         None,
     )
+    disk = await asyncio.to_thread(_worker_disk, config, store, {})
+    disk["allocations"] = []
+    for worker in workers:
+        if worker.provider == "vast":
+            filters = (worker.vast_rental or {}).get("filters") or {}
+            capacity = filters.get("disk_gb") or worker.labels.get("vast_disk_gb")
+            if capacity:
+                disk["allocations"].append({"name": worker.name, "gb": capacity})
     review = {
+        "disk": disk,
         "output": choice,
         "output_error": output_error,
         "source": suggested,
@@ -483,7 +525,7 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
             config["webhook_config"] = bundle.save_config.get("webhook_config", [])
             review = request.headers.get("X-Worker-Launch")
             if review == "review":
-                return await review_worker_launch(_user, selected, bundle.active_config, config)
+                return await review_worker_launch(_user, selected, bundle.active_config, config, bundle.store)
             launch = None
             if review:
                 from ..services.output_storage import WorkerLaunchChoice

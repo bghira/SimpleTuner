@@ -12,7 +12,7 @@ from .credential_resolver import get_credential_resolver
 from .replicate_client import REPLICATE_API_BASE, ReplicateCogClient, get_hardware_info_async
 from .replicate_profiles import REPLICATE_HARDWARE_PROFILES
 from .storage.worker_pools import WorkerPoolStore
-from .vast_client import VastClient, VastOfferConflict, search_vast_offers, vast_api_token
+from .vast_client import VAST_WORKER_DISK_GB, VastClient, VastOfferConflict, search_vast_offers, vast_api_token
 from .worker_costs import WorkerCost
 from .worker_pools import Member, Offer, Rejected, Rental, Requirements
 
@@ -70,6 +70,7 @@ class VastPoolProvider:
             num_gpus=requirements.num_gpus,
             min_vram_gb=requirements.min_vram_gb,
             min_hours=requirements.min_hours,
+            disk_gb=requirements.disk_gb or VAST_WORKER_DISK_GB,
             min_download_mbps=requirements.min_download_mbps,
             min_upload_mbps=requirements.min_upload_mbps,
             host_ids=list(map(int, targets)),
@@ -102,6 +103,7 @@ class VastPoolProvider:
                             "vast_host": str(item.host_id),
                             "vast_machine": str(item.machine_id),
                             "vast_offer": str(item.id),
+                            "vast_disk_gb": str(requirements.disk_gb or VAST_WORKER_DISK_GB),
                         },
                     )
                 )
@@ -112,7 +114,13 @@ class VastPoolProvider:
         account = await client.account_id()
         try:
             instance = await client.deploy(
-                offer_id=int(offer.offer_id), worker_id=worker_id, token=token, url=url, storage_only=False, volume_id=None
+                offer_id=int(offer.offer_id),
+                worker_id=worker_id,
+                token=token,
+                url=url,
+                storage_only=False,
+                volume_id=None,
+                disk_gb=int(offer.labels["vast_disk_gb"]),
             )
         except VastOfferConflict as exc:
             raise Rejected from exc
