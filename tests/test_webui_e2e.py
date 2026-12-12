@@ -412,12 +412,11 @@ class ConfigureWorkerTestCase(WebUITestCase):
             driver.get(f"{self.base_url}/web/trainer#workers")
             wait = WebDriverWait(driver, 15)
             table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
-            wait.until(lambda _: "No workers registered" in table.text)
             self.dismiss_onboarding(driver)
             driver.execute_script(
                 """
                 const fetch = window.fetch;
-                const worker = {worker_id: 'vast-7-test', name: 'Vast GPU', worker_type: 'persistent',
+                const worker = {worker_id: 'vast-7-test', name: 'Image update fixture', worker_type: 'persistent',
                                 status: 'offline', provider: 'vast', can_manage_vast_image: true};
                 window.imageUpdates = [];
                 window.fetch = async (url, options) => {
@@ -434,7 +433,10 @@ class ConfigureWorkerTestCase(WebUITestCase):
                 };
                 """
             )
-            driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]').click()
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]'))
+            ).click()
+            wait.until(lambda _: "Image update fixture" in table.text)
             wait.until(
                 EC.element_to_be_clickable((By.CSS_SELECTOR, '#workers-tab-content button[title="Configure Worker"]'))
             ).click()
@@ -785,22 +787,40 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             vast.click()
             cloud = wait.until(EC.presence_of_element_located((By.ID, "cloud-vast-training-status")))
             driver.execute_script(
-                "arguments[0].innerHTML = arguments[1]", cloud, _vast_launch_notice(failed_id, "Other GPU")
+                "arguments[0].innerHTML = arguments[1]", cloud, _vast_launch_notice(failed_id, "Other GPU", "worker-other")
             )
             status = driver.find_element(By.ID, "training-status")
-            driver.execute_script("arguments[0].innerHTML = arguments[1]", status, _vast_launch_notice(job_id, "Vast GPU"))
+            driver.execute_script(
+                "arguments[0].innerHTML = arguments[1]", status, _vast_launch_notice(job_id, "Vast GPU", "worker-vast")
+            )
             driver.execute_script("Alpine.store('trainer').refreshManualTargets()")
             wait.until(lambda _: "Invalid <config>" in cloud.text)
             self.assertNotIn("is starting", cloud.text)
+            self.assertNotIn("Repair worker", cloud.text)
             self.assertIn("is starting on Vast.ai", status.text)
+            self.assertNotIn("Repair worker", status.text)
             asyncio.run(repo.update(job_id, {"status": "running"}))
             wait.until(lambda _: not status.text)
-            asyncio.run(repo.update(job_id, {"status": "failed", "error_message": "Training exited with code 1"}))
+            asyncio.run(
+                repo.update(
+                    job_id,
+                    {
+                        "status": "failed",
+                        "error_message": "Missing worker settings",
+                        "metadata": {"vast_repair_required": True},
+                    },
+                )
+            )
             driver.execute_script(
                 "window.dispatchEvent(new CustomEvent('training-status', {detail: {job_id: arguments[0], status: 'failed'}}))",
                 job_id,
             )
-            wait.until(lambda _: "Training exited with code 1" in status.text)
+            wait.until(lambda _: "Missing worker settings" in status.text)
+            wait.until(lambda _: "Repair worker" in status.text)
+            self.assertEqual(
+                status.find_element(By.CSS_SELECTOR, "[data-vast-repair] button").get_attribute("data-worker-id"),
+                "worker-vast",
+            )
             self.assertNotIn("is starting", status.text)
             self.assertIn(job_id, status.text)
             self.assertTrue(status.find_element(By.LINK_TEXT, "Job Queue").get_attribute("href").endswith("#job_queue"))
@@ -10569,6 +10589,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
         self.for_each_browser("vast_hero", scenario)
 
     def test_stopped_vast_worker_is_an_explicit_paid_launch(self):
+        from simpletuner.simpletuner_sdk.server.routes.training import _vast_launch_failure
+
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
             self.dismiss_onboarding(driver)
@@ -10588,13 +10610,29 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     }
                     return original(url, options);
                 };
+                const alertHtml = arguments[0];
+                window.repairs = [];
+                window.launchCount = 0;
+                const originalFetch = window.fetch.bind(window);
+                window.fetch = async (url, options) => {
+                    if (url !== '/api/cloud/providers/vast/workers/vast-7-test/image') return originalFetch(url, options);
+                    if (options.method !== 'PUT') {
+                        return Response.json({current: 'stable', tags: ['newer', 'stable'], connection_error:'Missing settings'});
+                    }
+                    window.repairs.push(JSON.parse(options.body));
+                    if (window.repairs.length === 1) return Response.json({detail:'Instance is busy'}, {status:409});
+                    return Response.json({success:true});
+                };
                 document.body.addEventListener('htmx:beforeRequest', event => {
                     if (event.detail.requestConfig.path === '/api/training/start') {
                         event.preventDefault();
+                        window.launchCount++;
                         window.launchHeaders = event.detail.requestConfig.headers;
+                        event.detail.target.innerHTML = alertHtml;
                     }
                 });
-            """
+            """,
+                _vast_launch_failure("vast-7-test", 'Vast #31 "test"', "Missing settings", True),
             )
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn"))).click()
             picker = (By.ID, "training-launch-picker-vast")
@@ -10614,6 +10652,26 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             headers = wait.until(lambda d: d.execute_script("return window.launchHeaders"))
             self.assertEqual(headers["X-Training-Destination"], "vast-7-test")
             self.assertEqual(headers["X-On-Demand-Worker"], "vast-7-test")
+            status = (By.ID, "cloud-vast-training-status")
+            repair = (By.CSS_SELECTOR, "#cloud-vast-training-status .alert-danger [data-vast-repair] button")
+            wait.until(EC.element_to_be_clickable(repair)).click()
+            confirmation = wait.until(EC.alert_is_present())
+            self.assertIn('Vast #31 "test"', confirmation.text)
+            self.assertIn("replace its worker token", confirmation.text)
+            confirmation.dismiss()
+            self.assertEqual(driver.execute_script("return window.repairs"), [])
+            wait.until(EC.element_to_be_clickable(repair)).click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element(status, "Instance is busy"))
+            wait.until(EC.element_to_be_clickable(repair)).click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.text_to_be_present_in_element(status, "Submit the job again"))
+            self.assertEqual(driver.execute_script("return window.launchCount"), 1)
+            self.assertEqual(
+                driver.execute_script("return window.repairs"), [{"current": "stable", "tag": "stable", "repair": True}] * 2
+            )
+            self.assertEqual(driver.execute_script("return location.hash"), "#cloud")
+            self.assertNotIn("Repair worker", driver.find_element(*status).text)
 
         self.for_each_browser("vast_on_demand", scenario)
 

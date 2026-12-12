@@ -243,11 +243,35 @@ async def worker_group_check_status(job_id: str, user: User = Depends(get_curren
     }
 
 
-def _vast_launch_notice(job_id: str, worker_name: str) -> str:
+def _vast_repair_action(worker_id: str, worker_name: str, *, hidden: bool = False) -> str:
+    return (
+        f'<div data-vast-repair class="mt-2"{" hidden" if hidden else ""}>'
+        f'<button type="button" class="btn btn-sm btn-primary" data-worker-id="{escape(worker_id)}" '
+        f'data-worker-name="{escape(worker_name)}" @click="repairVastWorker($el)">Repair worker</button>'
+        '<small class="ms-2" role="status"></small></div>'
+    )
+
+
+def _vast_launch_failure(worker_id: str, worker_name: str, error: str, repair_required: bool) -> str:
+    action = (
+        _vast_repair_action(worker_id, worker_name)
+        if repair_required
+        else '<a class="alert-link" href="https://console.vast.ai/instances/" '
+        'target="_blank" rel="noopener noreferrer">Manage Vast instances</a>'
+    )
+    return (
+        '<div class="alert alert-danger" role="alert">'
+        f"<span><strong>Training did not start on {escape(worker_name)}.</strong> {escape(error)}</span> "
+        f"{action}</div>"
+    )
+
+
+def _vast_launch_notice(job_id: str, worker_name: str, worker_id: str) -> str:
     return (
         f'<div class="alert alert-info alert-dismissible" role="status" data-vast-launch="{escape(job_id)}">'
         f"<span><strong>{escape(worker_name)}</strong> is starting on Vast.ai. "
         "Training is queued until the worker connects.</span>"
+        f"{_vast_repair_action(worker_id, worker_name, hidden=True)}"
         f'<br><small>Job ID: {escape(job_id)} · <a class="alert-link" href="#job_queue">Job Queue</a></small>'
         '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss"></button></div>'
     )
@@ -331,16 +355,12 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
             )
             if not result.success:
                 if on_demand and selected[0].provider == "vast":
-                    return (
-                        '<div class="alert alert-danger" role="alert">'
-                        f"<strong>Training did not start on {escape(selected[0].name)}.</strong> "
-                        f"{escape(result.error)} "
-                        '<a class="alert-link" href="https://console.vast.ai/instances/" '
-                        'target="_blank" rel="noopener noreferrer">Manage Vast instances</a></div>'
+                    return _vast_launch_failure(
+                        selected[0].worker_id, selected[0].name, result.error, result.vast_repair_required
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
             if on_demand and result.status == "queued" and selected[0].provider == "vast":
-                return _vast_launch_notice(result.job_id, selected[0].name)
+                return _vast_launch_notice(result.job_id, selected[0].name, selected[0].worker_id)
             names = ", ".join(escape(w.name) for w in selected)
             state = "queued for" if result.status == "queued" else "submitted to"
             return (

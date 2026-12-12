@@ -24,7 +24,12 @@ async def start_for_job(manager, worker, job, instance_id):
             dict(instance.get("extra_env") or []), worker.worker_id, worker.token_hash, remote.advertised_url
         )
         if error:
-            raise VastOfferConflict(f"{error} In GPU Workers, open Configure Worker and select Repair worker.")
+            await manager.job_store.update_job(
+                job.job_id,
+                {"status": "failed", "error_message": error, "metadata": {"vast_repair_required": True}},
+                expected_status="pending",
+            )
+            return
         if instance["intended_status"] != "stopped" or instance["cur_state"] != "stopped":
             raise VastOfferConflict("Vast instance is not stopped. Check its status and wait for the worker to connect.")
         if (await manager.job_store.get_job(job.job_id)).status != "pending":

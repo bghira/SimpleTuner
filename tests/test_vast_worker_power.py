@@ -135,7 +135,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.instance["extra_env"] = [["CONTAINER_RUNTIME", "nvidia"]]
         failed = await self.submit()
         self.assertFalse(failed.success)
-        self.assertIn("Repair worker", failed.error)
+        self.assertTrue(failed.vast_repair_required)
+        self.assertNotIn("GPU Workers", failed.error)
         self.assertNotIn("different Remote Access URL", failed.error)
 
         async def update(data):
@@ -242,10 +243,18 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("unavailable", stale.text)
                 self.assertEqual(self.actions, [])
                 headers["X-On-Demand-Worker"] = self.worker.worker_id
+                with patch.dict(self.instance, extra_env=[]):
+                    missing = await api.post("/api/training/start", headers=headers)
+                    self.assertIn("Repair worker</button>", missing.text)
+                    self.assertIn(f'data-worker-id="{self.worker.worker_id}"', missing.text)
+                    self.assertNotIn("GPU Workers", missing.text)
+                    self.assertNotIn("Manage Vast instances", missing.text)
+                    self.assertEqual(self.actions, [])
                 self.refusal = httpx.Response(200, json={"success": False, "msg": "<secret> No available GPUs"})
                 refused = await api.post("/api/training/start", headers=headers)
                 self.assertIn("Training did not start on Vast #31", refused.text)
                 self.assertIn("select another worker", refused.text)
+                self.assertNotIn("Repair worker", refused.text)
                 self.assertIn("https://console.vast.ai/instances/", refused.text)
                 self.assertNotIn("secret", refused.text)
                 self.assertEqual(self.actions, ["running"])

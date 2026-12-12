@@ -3752,6 +3752,7 @@ function trainerComponent() {
                     delete notice.dataset.vastLaunch;
                     notice.classList.replace('alert-info', 'alert-danger');
                     notice.querySelector('span').textContent = 'Training failed. ' + (job.error_message || 'Check the job logs.');
+                    if (job.metadata?.vast_repair_required) notice.querySelector('[data-vast-repair]').hidden = false;
                     notice.hidden = false;
                 } else if (['completed', 'cancelled'].includes(job.status)) {
                     notice.remove();
