@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import httpx
 
-from ...models.worker import WorkerType
+from ...models.worker import WorkerStatus, WorkerType
 from .container import get_job_store
 from .credential_resolver import get_credential_resolver
 from .replicate_client import REPLICATE_API_BASE, ReplicateCogClient, get_hardware_info_async
@@ -45,7 +45,13 @@ class VastPoolProvider:
                 costs[key] = WorkerCost(resource_id=rental, state="not found")
             elif instance.label == key:
                 costs[key] = instance.cost
-                costs[key].can_delete = instance.stopped and "worker_pool" not in worker.labels
+                costs[key].can_delete = (
+                    instance.stopped
+                    and "worker_pool" not in worker.labels
+                    and worker.status == WorkerStatus.OFFLINE
+                    and not worker.power_session
+                    and not worker.current_job_id
+                )
                 if costs[key].can_delete:
                     costs[key].delete_at = (worker.vast_rental or {}).get("delete_at")
         return costs

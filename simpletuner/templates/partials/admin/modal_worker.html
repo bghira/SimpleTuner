@@ -50,7 +50,33 @@
         <form @submit.prevent="saveWorkerConfiguration()" x-id="['worker-address-help']">
             <h2 class="h5">Configure Worker</h2>
             <p class="fw-semibold" x-text="workerConfig.worker.name"></p>
-            <template x-if="workerConfig.image">
+            <template x-if="workerConfig.worker.delete_stopped != null">
+                <fieldset class="mb-3" :disabled="workerConfig.saving"
+                          x-data="{ get cost() { return this.costs[this.workerConfig.worker.worker_id]; } }">
+                    <legend class="form-label float-none">Vast.ai instance</legend>
+                    <label class="form-check form-switch mb-1">
+                        <input type="checkbox" class="form-check-input" name="delete_stopped" x-model="workerConfig.deleteStopped">
+                        <span class="form-check-label">Auto-delete stopped instances after 15 minutes</span>
+                    </label>
+                    <p class="form-text mb-2" x-show="workerConfig.deleteStopped">
+                        The GPU stops when the queue empties. A new job cancels the timer.
+                        <span x-show="!workerConfig.worker.delete_stopped && cost?.can_delete && !workerConfig.deleted">
+                            Saving starts the timer for this stopped instance.
+                        </span>
+                        <span x-show="cost?.delete_at && !workerConfig.deleted"
+                              x-text="cost?.delete_at ? 'Scheduled deletion: ' + new Date(cost.delete_at * 1000).toLocaleString() : ''"></span>
+                    </p>
+                    <button type="button" class="btn btn-sm btn-outline-danger" x-show="!workerConfig.deleted"
+                            :disabled="deletingInstance !== null || !canDeleteInstance(workerConfig.worker)"
+                            @click="deleteStoppedInstance(workerConfig.worker)">Delete stopped instance</button>
+                    <p class="form-text mb-0" x-show="!workerConfig.deleted && !canDeleteInstance(workerConfig.worker)">
+                        Deletion requires an offline worker and a confirmed stopped instance.
+                    </p>
+                    <p class="form-text mb-0">Deletion erases the instance disk. The worker stays registered. Attached volumes keep billing.</p>
+                    <p class="small mt-2 mb-0" role="status" x-show="workerConfig.rentalMessage" x-text="workerConfig.rentalMessage"></p>
+                </fieldset>
+            </template>
+            <template x-if="workerConfig.image && !workerConfig.deleted">
                 <fieldset class="mb-3" x-data="{ get image() { return this.workerConfig.image; } }">
                     <legend class="form-label float-none">Vast.ai Docker image</legend>
                     <div class="form-text" role="status" x-show="image.loading">Loading versions…</div>

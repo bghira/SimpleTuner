@@ -467,6 +467,13 @@ class WorkerManager:
             "replay_output_nonce": job.metadata["replay_output_nonce"],
         }
 
+    def new_power_session(self, instance_id: str) -> dict:
+        return {
+            "instance": instance_id,
+            "stopping": False,
+            "deadline": (datetime.now(timezone.utc) + self.connecting_timeout).timestamp(),
+        }
+
     async def _track_running_rental(self, worker, job_id):
         """A worker deployed running has no start session until it receives its first job."""
         if (
@@ -478,16 +485,13 @@ class WorkerManager:
         ):
             rental = dict(worker.vast_rental)
             rental.pop("delete_at", None)
-            session = {
-                "instance": worker.labels["vast_instance"],
-                "stopping": False,
-                "deadline": (datetime.now(timezone.utc) + self.connecting_timeout).timestamp(),
-            }
+            session = self.new_power_session(worker.labels["vast_instance"])
             await self.worker_repository.update_worker(
                 worker.worker_id,
                 {"power_session": session, "vast_rental": rental},
                 expected_job_id=job_id,
                 expected_power_session=None,
+                expected_vast_rental=worker.vast_rental,
             )
 
     async def _dispatch_group(self, job):

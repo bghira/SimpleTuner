@@ -109,7 +109,7 @@ window.adminWorkerMethods = {
                 this.workerUptimeLoadedAt = now;
                 this.workerUptimeTick = now;
                 this.updateWorkerStats();
-                if (this.loadWorkerCosts) await this.loadWorkerCosts();
+                await this.loadWorkerCosts();
             } else {
                 console.error('Failed to load workers:', response.statusText);
                 if (window.showToast) window.showToast('Failed to load workers', 'error');
@@ -275,6 +275,60 @@ window.adminWorkerMethods = {
         }
     },
 
+    costs: {},
+    deletingInstance: null,
+    async loadWorkerCosts() {
+        const workers = this.workers;
+        if (!workers.some(worker => worker.provider)) {
+            this.costs = {};
+            return;
+        }
+        let costs = {};
+        try {
+            const response = await fetch('/api/admin/workers/costs', {cache: 'no-store'});
+            if (response.ok) costs = await response.json();
+        } catch {
+            // Rates refresh independently of worker health.
+        }
+        if (this.workers === workers) this.costs = costs;
+    },
+
+    canDeleteInstance(worker) {
+        const cost = this.costs[worker.worker_id];
+        return !!cost?.can_delete && !worker.connected && !worker.current_job_id &&
+            (!worker.labels?.vast_instance || cost.resource_id === worker.labels.vast_instance);
+    },
+
+    async deleteStoppedInstance(worker) {
+        const cost = this.costs[worker.worker_id];
+        const form = this.workerConfig;
+        if (!this.canDeleteInstance(worker) || this.deletingInstance || form?.saving) return;
+        if (!confirm(`Delete instance #${cost.resource_id} for ${worker.name}? Its disk and all files on it will be permanently erased. The worker stays registered. Attached volumes are kept and billed separately.`)) return;
+        this.deletingInstance = worker.worker_id;
+        if (form) form.saving = true;
+        let message;
+        try {
+            const url = '/api/admin/workers/' + encodeURIComponent(worker.worker_id) + '/instances/' + encodeURIComponent(cost.resource_id);
+            const response = await fetch(url, {method: 'DELETE'});
+            if (response.ok) {
+                message = 'Deletion requested. The worker is still registered.';
+                if (form) form.deleted = true;
+            } else {
+                message = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not delete the instance.');
+            }
+        } catch {
+            message = 'Could not confirm deletion. Check the provider status before retrying.';
+        } finally {
+            if (form) {
+                form.rentalMessage = message;
+                form.saving = false;
+            }
+            if (this.expandedWorker === worker.worker_id) this.rentalMessage = message;
+            await this.loadWorkerCosts();
+            this.deletingInstance = null;
+        }
+    },
+
     canConfigureWorker(worker) {
         return worker.worker_type !== 'peer' &&
             !(worker.worker_type === 'ephemeral' && worker.provider === 'kubeflow' && worker.current_job_id);
@@ -286,6 +340,7 @@ window.adminWorkerMethods = {
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
             slowdownPolls: worker.gpu_slowdown_polls ?? 1,
+            deleteStopped: worker.delete_stopped, deleted: false, rentalMessage: '',
             image: null, saving: false, error: '',
         };
         this.$nextTick(() => this.$refs.workerConfigDialog.showModal());
@@ -322,6 +377,9 @@ window.adminWorkerMethods = {
     workerConfigChanges() {
         const {worker, address, ids, breakerEnabled, slowdownPolls} = this.workerConfig;
         const changes = {};
+        if (worker.delete_stopped != null && this.workerConfig.deleteStopped !== worker.delete_stopped) {
+            changes.delete_stopped = this.workerConfig.deleteStopped;
+        }
         if (address.trim() !== (worker.distributed_address_override || '')) {
             changes.distributed_address_override = address.trim() || null;
         }
@@ -552,7 +610,6 @@ window.workersPageComponent = function() {
         error: null,
 
         expandedWorker: null,
-        deletingInstance: null,
         rentalMessage: '',
         toggleWorker(worker) {
             this.expandedWorker = this.expandedWorker === worker.worker_id ? null : worker.worker_id;
@@ -594,43 +651,8 @@ window.workersPageComponent = function() {
                 ['Upload / TiB', dollars(cost.upload_per_tib)],
             ].filter(([,value]) => value != null);
         },
-        async deleteStoppedInstance(worker) {
-            const cost = this.costs[worker.worker_id];
-            if (!cost?.can_delete || this.deletingInstance) return;
-            if (!confirm(`Delete instance #${cost.resource_id} for ${worker.name}? Its disk and all files on it will be permanently erased. The worker stays registered. Attached volumes are kept and billed separately.`)) return;
-            this.deletingInstance = worker.worker_id;
-            let message;
-            try {
-                const url = '/api/admin/workers/' + encodeURIComponent(worker.worker_id) + '/instances/' + encodeURIComponent(cost.resource_id);
-                const response = await fetch(url, {method: 'DELETE'});
-                message = response.ok ? 'Deletion requested. The worker is still registered.'
-                    : window.UIHelpers.extractErrorMessage(await response.json(), 'Could not delete the instance.');
-            } catch {
-                message = 'Could not confirm deletion. Check the provider status before retrying.';
-            } finally {
-                await this.loadWorkerCosts();
-                if (this.expandedWorker === worker.worker_id) this.rentalMessage = message;
-                this.deletingInstance = null;
-            }
-        },
-        costs: {},
         get showWorkerCosts() {
             return this.workers.some(worker => this.costs[worker.worker_id]);
-        },
-        async loadWorkerCosts() {
-            const workers = this.workers;
-            if (!workers.some(worker => worker.provider)) {
-                this.costs = {};
-                return;
-            }
-            let costs = {};
-            try {
-                const response = await fetch('/api/admin/workers/costs', {cache: 'no-store'});
-                if (response.ok) costs = await response.json();
-            } catch {
-                // Rates refresh independently of worker health.
-            }
-            if (this.workers === workers) this.costs = costs;
         },
         workerRate(cost) {
             if (cost?.current == null) return '—';

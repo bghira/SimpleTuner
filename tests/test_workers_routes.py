@@ -1714,6 +1714,64 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.assertIsNone(response.json()["gpu_ids"])
         self.assertEqual(response.json()["distributed_address_override"], "leader")
 
+    def test_vast_cleanup_for_existing_stopped_worker(self):
+        import time
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
+
+        def listed():
+            return self.client.get("/api/admin/workers").json()["workers"][0]["delete_stopped"]
+
+        def rental():
+            return run_async(self.repo.get_worker("node")).vast_rental
+
+        body = {"delete_stopped": True}
+        self.assertIsNone(listed())
+        self.assertEqual(self.client.patch(self.url, json=body).status_code, 403)
+        labels = {"vast_instance": "42"}
+        run_async(self.repo.update_worker("node", {"provider": "vast", "labels": labels, "status": "offline"}))
+        self.assertFalse(listed())
+        for invalid in (1, "true", None):
+            self.assertEqual(self.client.patch(self.url, json={"delete_stopped": invalid}).status_code, 422)
+        client = AsyncMock()
+        client.worker_instance.return_value = dict(
+            id=42,
+            label="node",
+            cur_state="stopped",
+            intended_status="stopped",
+            next_state="stopped",
+            actual_status="loading",
+        )
+        with patch.object(VastPoolProvider, "client", return_value=client):
+            before = time.time()
+            response = self.client.patch(self.url, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["delete_stopped"])
+            self.assertTrue(listed())
+            deadline = rental()["delete_at"]
+            self.assertGreaterEqual(deadline, before + 900)
+            self.assertLessEqual(deadline, time.time() + 900)
+            self.assertEqual(self.client.patch(self.url, json={"gpu_slowdown_polls": 2}).status_code, 200)
+            self.assertEqual(rental()["delete_at"], deadline)
+            self.assertEqual(self.client.patch(self.url, json={"delete_stopped": False}).status_code, 200)
+            self.assertEqual(rental(), {"delete_stopped": False})
+            client.worker_instance.assert_awaited_once_with(42, "node")
+
+    def test_only_owner_of_standalone_vast_worker_can_change_cleanup(self):
+        labels = {"vast_instance": "42"}
+        for owner, provider, tags in (
+            (2, "vast", labels),
+            (1, "replicate", labels),
+            (1, "vast", {**labels, "worker_pool": "shared"}),
+            (1, "vast", {}),
+        ):
+            run_async(self.repo.update_worker("node", {"provider": provider, "user_id": owner, "labels": tags}))
+            response = self.client.patch(self.url, json={"delete_stopped": True, "gpu_slowdown_polls": 2})
+            self.assertEqual(response.status_code, 403)
+            item = self.client.get("/api/admin/workers").json()["workers"][0]
+            self.assertIsNone(item["delete_stopped"])
+            self.assertEqual(item["gpu_slowdown_polls"], 1)
+
     def test_gpu_breaker_settings_round_trip_and_partial_updates(self):
         for changes in (
             {"gpu_slowdown_polls": 0},

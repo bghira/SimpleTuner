@@ -237,7 +237,7 @@
                                                 </template>
                                             </dl>
                                             <p class="small mb-0" x-show="costs[worker.worker_id]?.estimated">Estimated from the configured hardware rate and live prediction status.</p>
-                                            <div class="d-flex flex-wrap gap-2 align-items-center" x-show.important="costs[worker.worker_id]?.can_delete && !worker.connected && !worker.current_job_id && worker.status === 'offline'">
+                                            <div class="d-flex flex-wrap gap-2 align-items-center" x-show.important="canDeleteInstance(worker)">
                                                 <button type="button" class="btn btn-sm btn-outline-danger" :disabled="deletingInstance !== null"
                                                         @click="deleteStoppedInstance(worker)">Delete stopped instance</button>
                                                 <small>Erases the instance disk. The worker stays registered. Separate volumes keep billing.</small>

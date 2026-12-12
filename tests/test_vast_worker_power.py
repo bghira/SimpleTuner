@@ -531,6 +531,30 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.actions, ["running", "stopped"])
         self.assertGreater((await self.repo.get_worker(ident)).vast_rental["delete_at"], 1)
 
+    async def test_enable_cleanup_during_job_and_cancel_during_stop(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.worker_power import reconcile_power, rental_cleanup_changes
+
+        ident = self.worker.worker_id
+        busy = await self.repo.update_worker(
+            ident, {"status": "busy", "current_job_id": "active", "vast_rental": {"image": "keep"}}
+        )
+        await self.repo.update_worker(ident, await rental_cleanup_changes(busy, True))
+        self.instance.update(cur_state="running", intended_status="running", actual_status="running")
+        await self.manager._check_all_workers()
+        self.assertEqual(self.actions, [])
+        await self.repo.update_worker(ident, {"status": "idle", "current_job_id": None})
+        await self.manager._check_all_workers()
+        self.assertEqual(self.actions, ["stopped"])
+
+        stopping = await self.repo.get_worker(ident)
+        await self.repo.update_worker(ident, await rental_cleanup_changes(stopping, False))
+        self.instance.update(actual_status="exited")
+        await reconcile_power(self.manager, stopping, [])
+        await self.manager._check_all_workers()
+        worker = await self.repo.get_worker(ident)
+        self.assertIsNone(worker.power_session)
+        self.assertEqual(worker.vast_rental, {"image": "keep", "delete_stopped": False})
+
     async def test_initial_running_rental_joins_on_demand_lifecycle_after_first_job(self):
         ident = self.worker.worker_id
         self.instance.update(cur_state="running", intended_status="running")
@@ -580,7 +604,10 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         ):
             with patch.dict(self.instance, {key: value}):
                 await reject()
-        self.instance.update(actual_status="exited")
+        await reject()
+        self.instance.update(next_state="running")
+        await reject()
+        self.instance.update(next_state="stopped")
         with patch.dict(workers.worker_streams, {ident: asyncio.Queue()}):
             await reject()
         await self.repo.update_worker(ident, {"current_job_id": "busy"})

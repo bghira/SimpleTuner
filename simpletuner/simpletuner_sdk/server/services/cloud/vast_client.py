@@ -257,6 +257,7 @@ class VastInstance(BaseModel):
     cur_state: str | None = None
     label: str | None = Field(default=None, exclude=True)
     intended_status: str | None = Field(default=None, exclude=True)
+    next_state: str | None = Field(default=None, exclude=True)
     dph_total: Rate | None = Field(default=None, exclude=True)
     dph_base: Rate | None = Field(default=None, exclude=True)
     storage_total_cost: Rate | None = Field(default=None, exclude=True)
@@ -266,7 +267,12 @@ class VastInstance(BaseModel):
 
     @property
     def stopped(self) -> bool:
-        return self.cur_state == self.intended_status == "stopped" and self.actual_status in ("exited", "stopped")
+        if self.cur_state != "stopped" or self.intended_status != "stopped" or self.next_state not in (None, "stopped"):
+            return False
+        # After recycling a stopped rental Vast reports loading until the next GPU start.
+        if self.actual_status == "loading":
+            return self.next_state == "stopped"
+        return self.actual_status in ("exited", "stopped")
 
     @computed_field
     @property

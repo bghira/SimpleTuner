@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import HTTPException
 
+from simpletuner.simpletuner_sdk.server.models.worker import WorkerStatus
 from simpletuner.simpletuner_sdk.server.routes.workers import current_worker_costs
 from simpletuner.simpletuner_sdk.server.services.cloud import pool_providers as providers
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VastInstance
@@ -12,7 +13,16 @@ from simpletuner.simpletuner_sdk.server.services.cloud.worker_costs import worke
 
 
 def worker(name, provider=None, **labels):
-    return SimpleNamespace(worker_id=name, user_id=7, provider=provider, labels=labels, vast_rental=None)
+    return SimpleNamespace(
+        worker_id=name,
+        user_id=7,
+        provider=provider,
+        labels=labels,
+        vast_rental=None,
+        status=WorkerStatus.OFFLINE,
+        power_session=None,
+        current_job_id=None,
+    )
 
 
 class WorkerCostTests(unittest.IsolatedAsyncioTestCase):
@@ -20,6 +30,30 @@ class WorkerCostTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as error:
             await current_worker_costs(SimpleNamespace(has_permission=lambda _: False))
         self.assertEqual(error.exception.status_code, 403)
+
+    def test_recycled_container_requires_confirmed_stop_and_no_pending_start(self):
+        stopped = dict(id=42, cur_state="stopped", intended_status="stopped")
+        self.assertTrue(VastInstance(**stopped, actual_status="loading", next_state="stopped").stopped)
+        self.assertFalse(VastInstance(**stopped, actual_status="loading").stopped)
+        for state in ("exited", "stopped", "loading"):
+            self.assertFalse(VastInstance(**stopped, actual_status=state, next_state="running").stopped)
+        for state in ("running", "scheduling", None):
+            self.assertFalse(VastInstance(**stopped, actual_status=state, next_state="stopped").stopped)
+
+    async def test_stopped_inventory_does_not_allow_deletion_during_start_or_stop(self):
+        client = AsyncMock()
+        client.list_instances.return_value = [
+            VastInstance(id=1, label="a", cur_state="stopped", intended_status="stopped", actual_status="exited")
+        ]
+        node = worker("a", "vast", vast_instance="1")
+        with patch.object(providers.VastPoolProvider, "client", return_value=client):
+            for field, value in (
+                ("status", WorkerStatus.STARTING),
+                ("power_session", {"stopping": True}),
+                ("current_job_id", "job"),
+            ):
+                with patch.object(node, field, value):
+                    self.assertFalse((await worker_costs([node], 7))["a"].can_delete)
 
     async def test_batch_inventory_scoped_by_owner_and_resource(self):
         client = AsyncMock()
