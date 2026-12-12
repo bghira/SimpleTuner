@@ -388,7 +388,10 @@ class WorkerRepository(BaseSQLiteStore):
                     query += " AND user_id = ?"
                     params.append(user_id)
                 if status:
-                    query += " AND (CASE WHEN drain_requested THEN 'draining' ELSE status END) = ?"
+                    query += (
+                        " AND (CASE WHEN json_extract(power_session, '$.stopping') THEN 'stopping'"
+                        " WHEN drain_requested THEN 'draining' ELSE status END) = ?"
+                    )
                     params.append(status.value)
 
                 query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"

@@ -46,6 +46,8 @@ For a standalone Vast.ai worker, open **GPU Workers → Configure Worker** and c
 
 Choose **Start paid GPU and run** to wake a stopped worker. If Vast declines the start, SimpleTuner checks for a pending GPU request and keeps trying to stop it until Vast confirms the stop. When the queue empties, the GPU stops and disk charges continue.
 
+For a standalone worker, SimpleTuner allows up to 15 minutes for Vast to schedule and load the container. Once Vast reports it running, the worker has five minutes to connect. If either phase times out, SimpleTuner fails the waiting jobs and requests a stop. In **GPU Workers**, the state under the hourly rate shows the container status. The worker shows **stopping** until Vast confirms the stop.
+
 If you deleted the instance, a paid launch can rent the same machine again within the saved GPU and disk rates. Older workers and higher rates require a fresh quote. Review the GPU count, image, volume and charges in the alert, then choose **Recreate and run** to approve those limits and start the submitted job. SimpleTuner checks the price again before renting. The new disk is empty. A saved volume must be available to reattach.
 
 In **GPU Workers**, expand a row to see connection details and hourly charges. Replicate rates are estimates. For a stopped, standalone Vast instance, **Delete stopped instance** permanently erases its disk and keeps the worker registered. Separately rented volumes keep billing.

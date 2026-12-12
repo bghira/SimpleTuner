@@ -27,6 +27,7 @@ class WorkerStatus(str, Enum):
     """Status of a GPU worker."""
 
     STARTING = "starting"  # A paid instance is starting, before agent registration
+    STOPPING = "stopping"  # Waiting for the provider to confirm a stop
     CONNECTING = "connecting"  # Created but not yet registered
     IDLE = "idle"  # Ready to accept jobs
     BUSY = "busy"  # Currently running a job
@@ -111,10 +112,10 @@ class Worker:
 
     @property
     def scheduling_status(self) -> WorkerStatus:
-        if (
-            self.drain_requested
-            or self.stopping
-            or (self.status in {WorkerStatus.IDLE, WorkerStatus.BUSY} and self.lifetime_elapsed(datetime.now(timezone.utc)))
+        if self.stopping:
+            return WorkerStatus.STOPPING
+        if self.drain_requested or (
+            self.status in {WorkerStatus.IDLE, WorkerStatus.BUSY} and self.lifetime_elapsed(datetime.now(timezone.utc))
         ):
             return WorkerStatus.DRAINING
         return self.status

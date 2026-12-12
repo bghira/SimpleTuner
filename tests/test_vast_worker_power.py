@@ -15,6 +15,7 @@ from simpletuner.simpletuner_sdk.server.routes.cloud import vast
 from simpletuner.simpletuner_sdk.server.routes.queue import submit_worker_job
 from simpletuner.simpletuner_sdk.server.routes.training import list_launch_workers
 from simpletuner.simpletuner_sdk.server.services import worker_manager, worker_repository
+from simpletuner.simpletuner_sdk.server.services.cloud import worker_power
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth import user_store
 from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
@@ -428,13 +429,95 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         await self.manager._check_all_workers()
         self.assertEqual(self.actions, ["running", "stopped", "stopped"])
 
-    async def test_connect_timeout_fails_the_job_and_stops(self):
-        from datetime import timedelta
+    async def check_at(self, now):
+        with patch.object(worker_power, "time") as clock:
+            clock.time.return_value = now
+            await self.manager._check_all_workers()
 
-        self.manager.connecting_timeout = timedelta(0)
+    async def test_slow_start_gets_one_connection_window_across_restarts(self):
         job = await self.submit()
-        await self.manager._check_all_workers()
+        ident = self.worker.worker_id
+        session = (await self.repo.get_worker(ident)).power_session
+        start = session["loading_deadline"] - 900
+        self.assertAlmostEqual(start + 300, session["deadline"], delta=1)
+        self.instance["actual_status"] = "scheduling"
+        await self.check_at(start + 360)
+        self.instance["actual_status"] = "loading"
+        await self.check_at(start + 780)
+        self.manager = self.new_manager()
+        self.instance["actual_status"] = "running"
+        await self.check_at(start + 840)
+        self.assertEqual((await self.repo.get_worker(ident)).power_session["deadline"], start + 1140)
+        self.manager = self.new_manager()
+        await self.check_at(start + 1139)
+        self.assertEqual((await self.jobs.get_job(job.job_id)).status, "pending")
+        self.assertEqual(self.actions, ["running"])
+        await self.check_at(start + 1140)
+        failed = await self.jobs.get_job(job.job_id)
+        self.assertEqual(failed.status, "failed")
+        self.assertIn("did not connect", failed.error_message)
+        self.assertNotIn("token", failed.error_message)
+        self.assertEqual(self.actions, ["running", "stopped"])
+        stopping = await workers.list_workers(None, self.user, status_filter="stopping")
+        self.assertEqual(stopping.workers[0].status, "stopping")
+        self.assertFalse((await workers.list_workers(None, self.user, status_filter="starting")).workers)
+
+    async def test_late_worker_connection_wins_during_final_status_check(self):
+        job = await self.submit()
+        ident = self.worker.worker_id
+        deadline = (await self.repo.get_worker(ident)).power_session["loading_deadline"]
+        events = asyncio.Queue()
+
+        async def connect(*args):
+            workers.worker_streams[ident] = events
+            await self.repo.update_worker(ident, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
+            return self.instance
+
+        with patch.object(VastClient, "worker_instance", side_effect=connect):
+            await self.check_at(deadline)
+        await self.manager.dispatch_pending_jobs()
+        self.assertEqual(events.get_nowait()["job_id"], job.job_id)
+        self.assertEqual(self.actions, ["running"])
+
+    async def test_loading_timeout_stops_replacement_with_all_queued_jobs(self):
+        await self.deleted_rental()
+        first = await self.submit()
+        self.inventory[0]["actual_status"] = "loading"
+        ident = self.worker.worker_id
+        deadline = (await self.repo.get_worker(ident)).power_session["loading_deadline"]
+        await self.check_at(deadline - 1)
+        self.assertFalse(self.actions)
+        second = await submit_worker_job("other", {}, self.user, target_worker_id=ident, on_demand_instance="43")
+        self.manager = self.new_manager()
+        await self.check_at(deadline)
+        for job in (first, second):
+            failed = await self.jobs.get_job(job.job_id)
+            self.assertEqual(failed.status, "failed")
+            self.assertIn("loading after 15 minutes", failed.error_message)
+        self.assertEqual(self.actions, ["stopped"])
+        self.assertEqual(len(self.contracts), 1)
+
+    async def test_prompt_start_does_not_wait_for_loading_timeout(self):
+        job = await self.submit()
+        session = (await self.repo.get_worker(self.worker.worker_id)).power_session
+        start = session["loading_deadline"] - 900
+        self.instance["actual_status"] = "running"
+        await self.check_at(start + 30)
+        await self.check_at(start + 330)
         self.assertEqual((await self.jobs.get_job(job.job_id)).status, "failed")
+        self.assertEqual(self.actions, ["running", "stopped"])
+
+    async def test_failed_status_checks_cannot_extend_loading_indefinitely(self):
+        job = await self.submit()
+        deadline = (await self.repo.get_worker(self.worker.worker_id)).power_session["loading_deadline"]
+        with patch.object(VastClient, "worker_instance", side_effect=httpx.ReadTimeout("private")):
+            await self.check_at(deadline - 1)
+            self.assertEqual((await self.jobs.get_job(job.job_id)).status, "pending")
+            await self.check_at(deadline)
+            failed = await self.jobs.get_job(job.job_id)
+            self.assertIn("Could not verify Vast startup", failed.error_message)
+            self.assertNotIn("private", failed.error_message)
+        await self.manager._check_all_workers()
         self.assertEqual(self.actions, ["running", "stopped"])
 
     async def test_start_rejections_explain_the_next_step_without_leaking_provider_text(self):
