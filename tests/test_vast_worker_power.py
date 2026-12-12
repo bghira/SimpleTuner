@@ -11,6 +11,7 @@ import httpx
 
 from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.routes import workers
+from simpletuner.simpletuner_sdk.server.routes.cloud import vast
 from simpletuner.simpletuner_sdk.server.routes.queue import submit_worker_job
 from simpletuner.simpletuner_sdk.server.routes.training import list_launch_workers
 from simpletuner.simpletuner_sdk.server.services import worker_manager, worker_repository
@@ -18,7 +19,8 @@ from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import As
 from simpletuner.simpletuner_sdk.server.services.cloud.auth import user_store
 from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
-from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VastClient
+from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_IMAGE_PREFIX, VastClient, worker_environment
+from simpletuner.simpletuner_sdk.server.services.worker_credentials import hash_token
 
 
 class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
@@ -35,7 +37,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             "Vast #31",
             WorkerType.PERSISTENT,
             WorkerStatus.OFFLINE,
-            "hash",
+            hash_token("worker-secret"),
             7,
             provider="vast",
             labels={"vast_instance": "42", "vast_host": "31"},
@@ -54,7 +56,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             "cur_state": "stopped",
             "intended_status": "stopped",
             "actual_status": "loading",
-            "extra_env": [["SIMPLETUNER_ORCHESTRATOR_URL", "https://example.test"]],
+            "extra_env": list(worker_environment(self.worker.worker_id, "worker-secret", "https://example.test").items()),
+            "image_uuid": VAST_IMAGE_PREFIX + "5.1.0-cu132-vast.1",
         }
         self.actions = []
         self.decline = False
@@ -87,6 +90,128 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
 
     async def submit(self, name="sdxl-test"):
         return await submit_worker_job(name, {}, self.user, target_worker_id=self.worker.worker_id, on_demand_instance="42")
+
+    def image_api(self, update):
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        app.include_router(vast.router)
+        app.state.remote_access = self.manager.remote_access
+        app.dependency_overrides[vast.manage_workers] = lambda: self.user
+        app.dependency_overrides[vast.check_vast_access] = lambda: self.user
+        self.enterContext(patch.object(vast, "get_worker_repository", return_value=self.repo))
+        self.enterContext(patch.object(vast, "get_vast_client", return_value=VastClient("test")))
+        self.enterContext(patch.object(vast, "_worker_tags", return_value=["5.1.0-cu132-vast.1", "5.1.1-cu132-vast.1"]))
+
+        async def handler(request):
+            if request.url.path != "/api/v0/instances/update_template/42/":
+                return self.vast(request)
+            self.assertEqual(request.method, "PUT")
+            worker = await self.repo.get_worker(self.worker.worker_id)
+            self.assertTrue(worker.drain_requested)
+            data = json.loads(request.content)
+            self.instance.update(image_uuid=data["image"], extra_env=list(data["env"].items()))
+            return await update(data)
+
+        httpx.AsyncClient.side_effect = lambda **kw: self.http_client(transport=httpx.MockTransport(handler), **kw)
+        client = self.http_client(transport=httpx.ASGITransport(app=app), base_url="http://test")
+        self.addAsyncCleanup(client.aclose)
+        return client, "/providers/vast/workers/vast-7-test/image"
+
+    async def test_stopped_worker_image_update_then_job_submission(self):
+        async def update(data):
+            self.assertEqual(data["env"]["SIMPLETUNER_WORKER_TOKEN"], "worker-secret")
+            return httpx.Response(200, json={"success": True})
+
+        client, path = self.image_api(update)
+        result = await client.put(path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1"})
+        self.assertEqual(result.status_code, 200)
+        self.assertFalse((await self.repo.get_worker(self.worker.worker_id)).drain_requested)
+        self.assertEqual(self.actions, [])
+        self.assertEqual((await self.submit()).status, "queued")
+        self.assertEqual(self.actions, ["running"])
+
+    async def test_repair_missing_connection_after_failed_submission(self):
+        self.instance["extra_env"] = [["CONTAINER_RUNTIME", "nvidia"]]
+        failed = await self.submit()
+        self.assertFalse(failed.success)
+        self.assertIn("Repair worker", failed.error)
+        self.assertNotIn("different Remote Access URL", failed.error)
+
+        async def update(data):
+            self.assertEqual(data["env"]["SIMPLETUNER_WORKER_NAME"], self.worker.worker_id)
+            self.assertEqual(data["env"]["SIMPLETUNER_ORCHESTRATOR_URL"], "https://example.test")
+            return httpx.Response(200, json={"success": True})
+
+        client, path = self.image_api(update)
+        settings = (await client.get(path)).json()
+        self.assertIn("missing", settings["connection_error"])
+        body = {"current": settings["current"], "tag": settings["current"], "repair": True}
+        self.assertEqual((await client.put(path, json={**body, "repair": False})).status_code, 422)
+        with patch.dict(self.instance, cur_state="running"):
+            self.assertEqual((await client.put(path, json=body)).status_code, 409)
+        result = await client.put(path, json=body)
+        self.assertEqual(result.status_code, 200)
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        token = dict(self.instance["extra_env"])["SIMPLETUNER_WORKER_TOKEN"]
+        self.assertNotIn(token, result.text)
+        self.assertNotIn(token, (await client.get(path)).text)
+        self.assertEqual(worker.token_hash, hash_token(token))
+        self.assertNotEqual(worker.token_hash, self.worker.token_hash)
+        self.assertFalse(worker.drain_requested)
+        self.assertEqual(self.actions, [])
+        job = await self.submit()
+        self.assertEqual(job.status, "queued")
+        self.assertEqual(self.actions, ["running"])
+        events = workers.worker_streams[worker.worker_id] = asyncio.Queue()
+        await self.repo.update_worker(worker.worker_id, {"status": "idle", "last_heartbeat": datetime.now(timezone.utc)})
+        await self.manager.dispatch_pending_jobs()
+        self.assertEqual(events.get_nowait()["job_id"], job.job_id)
+
+    async def test_repair_cannot_overwrite_a_concurrent_token_rotation(self):
+        self.instance["extra_env"] = []
+        replacement = hash_token("separately-rotated")
+
+        async def update(data):
+            await self.repo.update_worker(self.worker.worker_id, {"token_hash": replacement})
+            return httpx.Response(200, json={"success": True})
+
+        client, path = self.image_api(update)
+        response = await client.put(
+            path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True}
+        )
+        self.assertEqual(response.status_code, 409)
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        self.assertEqual(worker.token_hash, replacement)
+        self.assertFalse(worker.drain_requested)
+        self.assertFalse((await self.submit()).success)
+        self.assertEqual(self.actions, [])
+
+    async def test_changed_url_needs_explicit_repair(self):
+        self.manager.remote_access.advertised_url = "https://new.example.test"
+        failed = await self.submit()
+        self.assertIn("different Remote Access URL", failed.error)
+        client, path = self.image_api(AsyncMock())
+        response = await client.put(path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.1-cu132-vast.1"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.actions, [])
+
+    async def test_failed_readback_preserves_token_and_restores_scheduling(self):
+        self.instance["extra_env"] = []
+
+        async def update(data):
+            self.instance["extra_env"] = []
+            return httpx.Response(200, json={"success": True})
+
+        client, path = self.image_api(update)
+        response = await client.put(
+            path, json={"current": "5.1.0-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "repair": True}
+        )
+        self.assertEqual(response.status_code, 409)
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        self.assertFalse(worker.drain_requested)
+        self.assertEqual(worker.token_hash, self.worker.token_hash)
+        self.assertEqual(self.actions, [])
 
     async def test_training_start_needs_an_explicit_on_demand_choice(self):
         from fastapi import FastAPI

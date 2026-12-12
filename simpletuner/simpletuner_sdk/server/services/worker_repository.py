@@ -392,6 +392,7 @@ class WorkerRepository(BaseSQLiteStore):
         expected_source_update: dict | None | EllipsisType = ...,
         expected_power_session: dict | None | EllipsisType = ...,
         expected_drain_requested: bool | None = None,
+        expected_token_hash: str | None = None,
     ) -> Optional[Worker]:
         """Update an existing worker.
 
@@ -402,6 +403,7 @@ class WorkerRepository(BaseSQLiteStore):
             expected_idle_session: Require an idle, unassigned worker with this session ID.
             expected_source_update: Require the current persisted source update record.
             expected_drain_requested: Require the current drain setting.
+            expected_token_hash: Reject a concurrent credential rotation.
 
         Returns:
             The updated worker if found, None otherwise.
@@ -460,6 +462,9 @@ class WorkerRepository(BaseSQLiteStore):
                 if expected_power_session is not ...:
                     query += " AND power_session IS ?"
                     values.append(json.dumps(expected_power_session) if expected_power_session is not None else None)
+                if expected_token_hash is not None:
+                    query += " AND token_hash = ?"
+                    values.append(expected_token_hash)
                 if expected_drain_requested is not None:
                     query += " AND drain_requested = ?"
                     values.append(expected_drain_requested)

@@ -42,6 +42,8 @@ Vast 最多返回基础价格最低的 20 条报价。表格默认按每小时�
 
 搜索无需密钥。通过 **Configuration → Test access** 验证当前密钥。选择报价中的 **Register GPU worker**。**Register only** 会创建用于[手动设置](../../DOCKER.zh.md)的令牌。连接 Remote Access 并配置 Vast 密钥后，可启动付费实例，或勾选 **Deploy storage only** 申请使用训练镜像的已停止实例。首次启动时仍可能需要下载训练镜像。存储和数据传输会计费。GPU 可用时在 Vast.ai 启动实例。保持对话框打开，查看工作节点的连接状态。当对话框显示工作节点已准备好接收任务时，选择 **Submit Job**。请在 Vast.ai 销毁实例以结束计费。移除工作节点或封禁主机后，已有租约仍会继续。
 
+对于独立的 Vast.ai 工作节点，打开 **GPU Workers → Configure Worker** 并选择 **Change image**。SimpleTuner 会在更换镜像时暂停调度，并保留手动暂停状态。如果连接设置丢失，请先停止实例，连接 Remote Access，再选择 **Repair worker**，为同一镜像签发新令牌。Vast.ai 可能会重建容器，执行任一操作前请备份挂载卷以外的文件。
+
 在 Vast.ai 选项卡中打开 **Volumes**，即可查看、租用或删除存储卷。如果服务器设置了 `VAST_API_KEY`，SimpleTuner 会使用该密钥。否则，它会使用在 Vast.ai 选项卡中保存的个人密钥。点击 **Find GPUs on this host** 可只搜索卷所在物理主机的 GPU。在 Vast.ai 租用实例时，关联该卷并将其挂载到 `/workspace`。删除 GPU 实例不会停止存储卷计费。
 
 要更换主机后继续训练，可将包含清单和训练状态的完整检查点发布到 Cloudflare R2。设置 `provider: s3` 和 `region: auto`，并填写私有存储桶和 R2 的 S3 端点。给新工作节点提供 S3 凭据，并在 `resume_from_checkpoint` 中设置检查点 URI。保持模型、数据集配置和训练拓扑不变。

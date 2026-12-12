@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field, PositiveInt, computed_field
 
 from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
 
+from ..worker_credentials import hash_token
+
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
 VAST_WORKER_DISK_GB = 60
@@ -18,6 +20,29 @@ VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
 VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
 VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
 VAST_IMAGE_TAG = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)-cu132-vast\.([0-9]+)")
+
+
+def worker_environment(worker_id: str, token: str, url: str) -> dict[str, str]:
+    return {
+        "SIMPLETUNER_ORCHESTRATOR_URL": url,
+        "SIMPLETUNER_WORKER_TOKEN": token,
+        "SIMPLETUNER_WORKER_NAME": worker_id,
+        "SIMPLETUNER_WORKER_PERSISTENT": "true",
+    }
+
+
+def worker_connection_error(env: dict, worker_id: str, token_hash: str, url: str) -> str | None:
+    if not env.get("SIMPLETUNER_ORCHESTRATOR_URL") or not env.get("SIMPLETUNER_WORKER_TOKEN"):
+        return "The Vast instance is missing its worker connection settings."
+    if env["SIMPLETUNER_ORCHESTRATOR_URL"] != url:
+        return "This Vast instance was configured for a different Remote Access URL."
+    if (
+        hash_token(env["SIMPLETUNER_WORKER_TOKEN"]) != token_hash
+        or env.get("SIMPLETUNER_WORKER_NAME") != worker_id
+        or env.get("SIMPLETUNER_WORKER_PERSISTENT") != "true"
+    ):
+        return "The Vast instance has outdated worker credentials or settings."
+    return None
 
 
 async def published_vast_tags() -> list[str]:
@@ -276,16 +301,19 @@ class VastClient:
             raise VastOfferConflict("Vast instance no longer matches this worker.")
         return instance
 
-    async def worker_image_tag(self, instance_id: int, worker_id: str) -> str:
-        instance = await self.worker_instance(instance_id, worker_id)
+    @staticmethod
+    def worker_image_tag(instance: dict) -> str:
         image = instance.get("image_uuid")
         if not image or not image.startswith(VAST_IMAGE_PREFIX):
             raise VastOfferConflict("This instance does not use the SimpleTuner Docker image.")
         return image.removeprefix(VAST_IMAGE_PREFIX)
 
-    async def update_worker_image(self, instance_id: int, tag: str) -> None:
+    async def update_worker_image(self, instance_id: int, tag: str, env: dict[str, str]) -> None:
+        # Vast replaces the instance environment even when only the image changes.
         result = await self._request(
-            "PUT", f"instances/update_template/{instance_id}/", json={"id": instance_id, "image": VAST_IMAGE_PREFIX + tag}
+            "PUT",
+            f"instances/update_template/{instance_id}/",
+            json={"id": instance_id, "image": VAST_IMAGE_PREFIX + tag, "env": env},
         )
         if not VastMutationResult.model_validate_json(result).success:
             raise VastOfferConflict("Vast.ai declined the Docker image update. Check the instance in Vast.ai.")
@@ -359,12 +387,7 @@ class VastClient:
             "disk": VAST_WORKER_DISK_GB,
             "runtype": "args",
             "args": ["simpletuner", "worker"],
-            "env": {
-                "SIMPLETUNER_ORCHESTRATOR_URL": url,
-                "SIMPLETUNER_WORKER_TOKEN": token,
-                "SIMPLETUNER_WORKER_NAME": worker_id,
-                "SIMPLETUNER_WORKER_PERSISTENT": "true",
-            },
+            "env": worker_environment(worker_id, token, url),
             "target_state": "stopped" if storage_only else "running",
             "cancel_unavail": not storage_only,
         }

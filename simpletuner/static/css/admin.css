@@ -14,6 +14,23 @@
     width: min(30rem, calc(100% - 2rem));
 }
 
+.worker-image-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 0.5rem;
+}
+
+.worker-image-actions select {
+    min-width: 0;
+    appearance: auto;
+}
+
+@media (max-width: 480px) {
+    .worker-image-actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 .worker-logs-dialog {
     width: min(64rem, calc(100% - 2rem));
     max-height: 85vh;

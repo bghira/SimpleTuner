@@ -13,7 +13,8 @@ from fastapi import FastAPI
 from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.routes.cloud import router, vast
 from simpletuner.simpletuner_sdk.server.services.cloud.provider_registry import get_available_provider_ids, get_provider_ids
-from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastClient
+from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastClient, worker_environment
+from simpletuner.simpletuner_sdk.server.services.worker_credentials import hash_token
 
 
 class VastCloudTests(unittest.IsolatedAsyncioTestCase):
@@ -203,7 +204,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             "GPU",
             WorkerType.PERSISTENT,
             WorkerStatus.IDLE,
-            "hash",
+            hash_token("worker-secret"),
             7,
             provider="vast",
             labels={"vast_instance": "42"},
@@ -214,7 +215,14 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         path = self.base + "/workers/vast-test/image"
         current = "5.1.0-cu132-vast.1"
         target = "5.1.1-cu132-vast.1"
-        instance = {"id": 42, "label": worker.worker_id, "image_uuid": "ghcr.io/bghira/simpletuner:" + current}
+        self.app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
+        env = {**worker_environment(worker.worker_id, "worker-secret", "https://example.test"), "KEEP": "other"}
+        instance = {
+            "id": 42,
+            "label": worker.worker_id,
+            "image_uuid": "ghcr.io/bghira/simpletuner:" + current,
+            "extra_env": list(env.items()),
+        }
         updates = []
 
         def handler(request):
@@ -247,6 +255,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.method, "PUT")
             self.assertEqual(request.url.path, "/api/v0/instances/update_template/42/")
             updates.append(json.loads(request.content))
+            instance.update(image_uuid=updates[-1]["image"], extra_env=list(updates[-1]["env"].items()))
             return httpx.Response(200, json={"success": True})
 
         with (
@@ -256,7 +265,13 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await self.client.get(path)
             self.assertEqual(
-                response.json(), {"current": current, "tags": [target, "5.1.0-cu132-vast.10", "5.1.0-cu132-vast.2", current]}
+                response.json(),
+                {
+                    "current": current,
+                    "tags": [target, "5.1.0-cu132-vast.10", "5.1.0-cu132-vast.2", current],
+                    "blocked": None,
+                    "connection_error": None,
+                },
             )
             for tag in (current, "latest", "6.0.0-cu132-vast.1", "other/image:" + target):
                 self.assertEqual((await self.client.put(path, json={"current": current, "tag": tag})).status_code, 422)
@@ -267,9 +282,10 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             instance["label"] = worker.worker_id
             self.assertEqual(updates, [])
             self.assertEqual((await self.client.put(path, json=body)).status_code, 200)
-            self.assertEqual(updates, [{"id": 42, "image": "ghcr.io/bghira/simpletuner:" + target}])
+            self.assertEqual(updates, [{"id": 42, "image": "ghcr.io/bghira/simpletuner:" + target, "env": env}])
+            repo.update_worker.assert_not_awaited()
 
-    async def test_worker_image_requires_owned_drained_standalone_instance(self):
+    async def test_worker_image_requires_owned_inactive_standalone_instance(self):
         worker = Worker(
             "vast-test",
             "GPU",
@@ -293,7 +309,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 ({"provider": "replicate"}, 409),
                 ({"labels": {}}, 409),
                 ({"labels": {"vast_instance": "42", "worker_pool": "pool"}}, 409),
-                ({"drain_requested": False}, 409),
+                ({"status": WorkerStatus.BUSY}, 409),
                 ({"current_job_id": "active"}, 409),
                 ({"status": WorkerStatus.STARTING}, 409),
                 ({"power_session": {"stopping": True}}, 409),
@@ -301,6 +317,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(changes=changes), patch.multiple(worker, **changes):
                     response = await self.client.put(path, json={"current": "old", "tag": "new"})
                     self.assertEqual(response.status_code, status)
+
     async def test_instance_inventory_only_exposes_hardware_and_state(self):
         os.environ["VAST_API_KEY"] = "test-key"
         instances = [
