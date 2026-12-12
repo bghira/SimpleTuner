@@ -7,7 +7,7 @@
 En un equipo Linux x86-64 con Docker configurado para usar una GPU NVIDIA y un controlador compatible con CUDA 13.2, descarga la [imagen precompilada de SimpleTuner](https://ghcr.io/bghira/simpletuner).
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
 ```
 
 Consulta la [guía de Docker](DOCKER.es.md) para iniciar la interfaz web. En Windows, usa Docker con WSL2.

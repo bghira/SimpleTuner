@@ -88,8 +88,10 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.instance.update(cur_state=state, intended_status=state)
         return httpx.Response(200, json={"success": True})
 
-    async def submit(self, name="sdxl-test"):
-        return await submit_worker_job(name, {}, self.user, target_worker_id=self.worker.worker_id, on_demand_instance="42")
+    async def submit(self, name="sdxl-test", *, config=None):
+        return await submit_worker_job(
+            name, config or {}, self.user, target_worker_id=self.worker.worker_id, on_demand_instance="42"
+        )
 
     def image_api(self, update, *, recycle_accepted=True):
         from fastapi import FastAPI
@@ -156,6 +158,37 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(worker.token_hash, self.worker.token_hash)
         self.assertIsNone((await client.get(path)).json()["connection_error"])
 
+    async def test_old_image_rejects_embedded_files_before_start_but_accepts_worker_paths(self):
+        for key in ("lycoris_config", "user_prompt_library"):
+            failed = await self.submit(config={key: {"algo": "lokr"}})
+            self.assertFalse(failed.success)
+            self.assertIn("5.1.1", failed.error)
+        self.assertEqual(self.actions, [])
+        result = await self.submit(config={"lycoris_config": "config/adapter.json"})
+        self.assertEqual(result.status, "queued")
+        self.assertEqual(self.actions, ["running"])
+
+    async def test_connected_worker_checks_running_version_even_after_template_update(self):
+        ident = self.worker.worker_id
+        events = workers.worker_streams[ident] = asyncio.Queue()
+        await self.repo.update_worker(
+            ident,
+            {
+                "status": "idle",
+                "last_heartbeat": datetime.now(timezone.utc),
+                "package_version": "5.1.0",
+                "vast_rental": {"image": VAST_IMAGE_PREFIX + "5.1.1-cu132-vast.1"},
+            },
+        )
+        config = {"lycoris_config": {"algo": "lokr"}}
+        failed = await submit_worker_job("sdxl-test", config, self.user, target_worker_id=ident)
+        self.assertIn("5.1.1", failed.error)
+        self.assertTrue(events.empty())
+        await self.repo.update_worker(ident, {"package_version": "5.1.1"})
+        submitted = await submit_worker_job("sdxl-test", config, self.user, target_worker_id=ident)
+        self.assertTrue(submitted.success)
+        self.assertEqual(events.get_nowait()["config"]["lycoris_config"], config["lycoris_config"])
+
     async def test_stopped_worker_image_update_then_job_submission(self):
         async def update(data):
             self.assertEqual(data["env"]["SIMPLETUNER_WORKER_TOKEN"], "worker-secret")
@@ -168,7 +201,9 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 200)
         self.assertFalse((await self.repo.get_worker(self.worker.worker_id)).drain_requested)
         self.assertEqual(self.actions, ["recycle"])
-        self.assertEqual((await self.submit()).status, "queued")
+        await self.repo.update_worker(self.worker.worker_id, {"package_version": "5.1.0"})
+        result = await self.submit(config={"lycoris_config": {"algo": "lokr"}})
+        self.assertEqual(result.status, "queued")
         self.assertEqual(self.actions, ["recycle", "running"])
 
     async def test_repair_missing_connection_after_failed_submission(self):
@@ -748,6 +783,24 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.actions, ["stopped"])
         self.assertIsNone((await self.repo.get_worker(worker.worker_id)).power_session)
         self.assertEqual(len(self.contracts), 1)
+
+    async def test_deleted_rental_with_old_image_requires_approval_for_compatible_image(self):
+        await self.deleted_rental()
+        ident = self.worker.worker_id
+        old = {**self.terms, "image": self.instance["image_uuid"]}
+        await self.repo.update_worker(ident, {"vast_rental": old})
+        result = await self.submit(config={"lycoris_config": {"algo": "lokr"}})
+        self.assertTrue(result.vast_quote_id)
+        self.assertEqual(result.vast_quote_details["Docker image"], self.terms["image"])
+        self.assertFalse(self.contracts)
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental, old)
+        job = await self.jobs.get_job(result.job_id)
+        await self.jobs.update_job(
+            job.job_id, {"status": "pending", "metadata": {"approved_vast_rental": job.metadata["vast_quote"]}}
+        )
+        await self.manager.dispatch_pending_jobs()
+        self.assertEqual([contract["image"] for contract in self.contracts], [self.terms["image"]])
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental["image"], self.terms["image"])
 
     async def test_replacement_quote_formats_rates_without_changing_approval_limits(self):
         await self.deleted_rental(legacy=True)

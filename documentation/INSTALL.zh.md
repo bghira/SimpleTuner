@@ -7,7 +7,7 @@
 在 Linux x86-64 主机上，确认 Docker 可以使用 NVIDIA GPU，且显卡驱动支持 CUDA 13.2，然后拉取[预构建的 SimpleTuner 镜像](https://ghcr.io/bghira/simpletuner)。
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
 ```
 
 启动 WebUI 的步骤见 [Docker 指南](DOCKER.zh.md)。在 Windows 上，请通过 WSL2 使用 Docker。

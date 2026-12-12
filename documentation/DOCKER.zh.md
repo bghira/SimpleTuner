@@ -7,8 +7,8 @@
 在 Docker 可以使用 NVIDIA GPU 的 Linux x86-64 主机上，运行以下命令即可拉取 CUDA 13.2 镜像并启动 WebUI。
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
-docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
+docker run --gpus all -p 127.0.0.1:8001:8001 ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
 ```
 
 在运行 Docker 的主机上打开 [WebUI](http://localhost:8001)。已发布的标签见 [GitHub Container Registry](https://ghcr.io/bghira/simpletuner)。

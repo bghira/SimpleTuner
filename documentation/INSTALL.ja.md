@@ -7,7 +7,7 @@
 CUDA 13.2 対応のドライバーを備え、Docker から NVIDIA GPU を利用できる Linux x86-64 ホストで、[ビルド済みの SimpleTuner イメージ](https://ghcr.io/bghira/simpletuner)を取得します。
 
 ```bash
-docker pull ghcr.io/bghira/simpletuner:5.1.0-cu132-vast.1
+docker pull ghcr.io/bghira/simpletuner:5.1.1-cu132-vast.1
 ```
 
 WebUI の起動方法は [Docker ガイド](DOCKER.ja.md)を参照してください。Windows では WSL2 で Docker を使用します。
