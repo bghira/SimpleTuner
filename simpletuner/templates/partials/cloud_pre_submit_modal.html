@@ -26,6 +26,9 @@
             </div>
 
             <div class="modal-body p-3 p-sm-4">
+                <p class="small text-break" x-show="publishingStatus.output_destination">
+                    Outputs · <strong x-text="publishingStatus.output_destination"></strong>
+                </p>
                 <!-- Loading state -->
                 <template x-if="preSubmitModal.loading">
                     <div class="text-center py-5">

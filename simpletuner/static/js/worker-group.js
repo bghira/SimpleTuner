@@ -1,6 +1,7 @@
 window.workerGroupSelection = function (allowOnDemand = false) {
     return {
         workers: [],
+        localOutputDefault: '',
         selected: [],
         requireMultinode: false,
         allowMixedGpuModels: false,
@@ -67,6 +68,7 @@ window.workerGroupSelection = function (allowOnDemand = false) {
                 const group = await response.json();
                 if ((this.$store.trainer.activeEnvironment || 'default') !== environment) return;
                 this.workers = group.workers;
+                this.localOutputDefault = group.local_output_default || '';
                 return group;
             } catch (error) {
                 this.error = error.message;

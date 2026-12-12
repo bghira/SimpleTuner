@@ -109,6 +109,23 @@ class StorageTest(unittest.TestCase):
         self.assertTrue(job.metadata["config"]["--return_worker_outputs"])
         self.assertNotIn("output_credentials", event)
 
+    def test_replicate_preview(self):
+        from unittest.mock import AsyncMock
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud import settings
+
+        self.policy.replicate = "R2"
+        self.store.save(1, self.policy)
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.cloud._shared.get_active_config", AsyncMock(return_value={})),
+            patch.object(settings, "get_job_store") as store,
+        ):
+            store.return_value.get_provider_config = AsyncMock(return_value={"webhook_url": "https://example.test"})
+            status = asyncio.run(settings.get_publishing_status_compat(SimpleNamespace(id=1)))
+            self.assertEqual(status.output_destination, "s3://weights")
+            self.assertFalse(status.local_upload_available)
+            self.assertNotIn("secret-example", status.model_dump_json())
+
     def test_artifact_stages(self):
         from simpletuner.helpers.publishing.manager import PublishingManager
 

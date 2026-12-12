@@ -27,6 +27,10 @@
                                x-model="workerForm.labels_str" placeholder="e.g., region=us-east,tier=premium">
                         <div class="form-text small text-muted">Comma-separated key=value pairs</div>
                     </div>
+                    <template x-if="workerFormOpen">
+                        {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
+                        {{ worker_storage_picker('worker', 'workerForm.output') }}
+                    </template>
                 </form>
             </div>
             <div class="modal-footer border-secondary py-2">

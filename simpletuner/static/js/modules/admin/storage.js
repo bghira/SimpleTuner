@@ -85,3 +85,26 @@ window.storagePage = () => ({
         });
     },
 });
+
+window.workerStoragePicker = provider => ({
+    choices: [],
+    message: '',
+    async init() {
+        try {
+            const response = await fetch('/api/storage');
+            if (!response.ok) throw new Error('Unable to load storage defaults.');
+            const {settings} = await response.json();
+            const value = provider === 'vast' ? settings.vast || settings.cloud : settings.worker;
+            const inherited = value === '@return' ? 'Return to orchestrator' :
+                (!value || value === '@environment' ? 'Training configuration' : value);
+            this.choices = [
+                {value: '', title: 'Inherit · ' + inherited},
+                {value: '@environment', title: 'Training configuration'},
+                {value: '@return', title: 'Return to orchestrator'},
+                ...settings.destinations.map(d => ({value: d.name, title: d.name})),
+            ];
+        } catch (error) {
+            this.message = error.message;
+        }
+    },
+});

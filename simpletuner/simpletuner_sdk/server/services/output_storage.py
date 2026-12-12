@@ -74,6 +74,19 @@ class StorageSettings(BaseModel):
                 raise ValueError("Replicate needs a durable output destination.")
         return self
 
+    def label(self, provider, worker_id=None):
+        choice = self.resolve(provider, worker_id)
+        if choice == "@return":
+            return "Return to orchestrator"
+        dest = self.destination(choice)
+        if dest is None:
+            return ""
+        if dest.kind == "hub":
+            return f"Hub · {dest.repo}"
+        if dest.kind == "s3":
+            return f"s3://{dest.bucket}/{dest.path.strip('/')}"
+        return dest.path
+
     def resolve(self, provider, worker_id=None):
         if worker_id and self.workers.get(worker_id):
             return self.workers[worker_id]
@@ -186,6 +199,7 @@ def apply_output_default(config, owner, provider, job_id, *, worker_id=None):
                 "validations": dest.validations,
             }
             set_option("publishing_config", [target])
+            receipt["uri"] = "s3://" + dest.bucket + "/" + target["base_path"]
     if worker_id:
         set_option("output_dir", f"output/{job_id}")
     elif provider == "replicate":
@@ -197,5 +211,5 @@ def apply_output_default(config, owner, provider, job_id, *, worker_id=None):
 def output_credentials(owner, receipt):
     if not receipt or receipt["kind"] != "s3":
         return {}
-    access, secret = OutputStore().keys(owner, Destination.model_validate(receipt))
+    access, secret = OutputStore().keys(owner, Destination.model_validate({k: v for k, v in receipt.items() if k != "uri"}))
     return {"SIMPLETUNER_OUTPUT_ACCESS_KEY": access, "SIMPLETUNER_OUTPUT_SECRET_KEY": secret}

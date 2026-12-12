@@ -57,6 +57,9 @@
             </template>
 
             <!-- Output Location - PROMINENT for completed jobs -->
+            <template x-if="selectedJob.metadata?.output_destination">
+                <p class="small text-break">Output destination · <strong x-text="selectedJob.metadata.output_destination.uri || selectedJob.metadata.output_destination.repo || selectedJob.metadata.output_destination.name"></strong></p>
+            </template>
             <template x-if="selectedJob.status === 'completed' || selectedJob.output_url || selectedJob.metadata?.worker_output_archive">
                 <div class="mb-2 p-2 rounded" :class="selectedJob.status === 'completed' ? 'bg-success bg-opacity-10 border border-success border-opacity-25' : ''">
                     <div class="small text-muted mb-1" style="font-size: 0.65rem;">

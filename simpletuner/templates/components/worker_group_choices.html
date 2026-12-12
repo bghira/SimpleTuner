@@ -5,6 +5,7 @@
                     <span>
                         <strong x-text="worker.name"></strong>
                         <small class="d-block" x-text="workerSummary(worker)"></small>
+                        <small class="d-block text-break" x-show.important="worker.output_default" x-text="'Output default · ' + worker.output_default"></small>
                     </span>
                     <small class="ms-auto" x-show="selected.includes(worker.id)" x-text="'Rank ' + selected.indexOf(worker.id)"></small>
                 </label>

@@ -26,6 +26,7 @@
                 {% if not remote_only %}
                     <button type="button" class="list-group-item list-group-item-action" @click="launch('local')">
                         Local <small class="text-muted">This machine</small>
+                        <small class="d-block text-break" x-show.important="localOutputDefault" x-text="'Output default · ' + localOutputDefault"></small>
                     </button>
                 {% endif %}
                 {% include 'components/worker_group_choices.html' %}

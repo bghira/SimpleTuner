@@ -144,12 +144,16 @@ async def save_config(request: Request, _user: User = Depends(get_current_user))
 async def list_launch_workers(
     _user: User = Depends(get_current_user), include_offline: bool = False, environment: str | None = None
 ):
+    from ..services.output_storage import OutputStore
+
+    settings = OutputStore().read(_user.id)
     workers = []
     for worker in await _launch_workers(_user, include_offline=include_offline, allow_on_demand=True):
         status = launch_status(worker, _user)
         workers.append(
             {
                 "id": worker.worker_id,
+                "output_default": settings.label(worker.provider or "worker", worker.worker_id),
                 "name": worker.name,
                 "gpu": worker.gpu_info.get("name"),
                 "status": status,
@@ -169,7 +173,12 @@ async def list_launch_workers(
         mixed_models = metadata.allow_mixed_gpu_models
     except FileNotFoundError:
         ids, mixed_models = [], False
-    return {"workers": workers, "default_worker_ids": ids, "allow_mixed_gpu_models": mixed_models}
+    return {
+        "workers": workers,
+        "default_worker_ids": ids,
+        "allow_mixed_gpu_models": mixed_models,
+        "local_output_default": settings.label("local"),
+    }
 
 
 class WorkerGroupCheck(BaseModel):

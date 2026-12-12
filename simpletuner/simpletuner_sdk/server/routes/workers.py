@@ -285,6 +285,7 @@ class CreateWorkerRequest(BaseModel):
     """Create worker request."""
 
     name: str
+    output_destination: str = ""
     worker_type: Literal["persistent", "ephemeral", "peer"] = "persistent"
     job_id: str | None = None
     labels: Dict[str, str] = Field(default_factory=dict)
@@ -1538,7 +1539,10 @@ async def create_worker(
         created_at=datetime.now(timezone.utc),
     )
 
+    from .output_storage import set_initial_destination
+
     await worker_repo.create_worker(worker)
+    await set_initial_destination(worker_repo, user.id, worker_id, body.output_destination)
 
     logger.info(
         "Worker %s created by user %s from IP %s",

@@ -161,7 +161,7 @@
                                         <i class="fas fa-check-circle me-1"></i>Configured
                                         <button type="button"
                                                 class="btn btn-link btn-sm text-muted ms-2 p-0"
-                                                @click="showS3ConfigModal()"
+                                                @click="document.querySelector('[data-tab=storage]')?.click()"
                                                 title="Edit configuration">
                                             <i class="fas fa-edit"></i>
                                         </button>
@@ -170,7 +170,7 @@
                                 <template x-if="!publishingStatus.s3_configured">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-secondary"
-                                            @click="showS3ConfigModal()">
+                                            @click="document.querySelector('[data-tab=storage]')?.click()">
                                         <i class="fas fa-cog me-1"></i>Configure S3
                                     </button>
                                 </template>

@@ -347,6 +347,7 @@ window.cloudVastMarketplace = function() {
         searchFilters: null,
         selectedOfferId: null,
         workerOffer: null,
+        workerOutput: '',
         workerResult: null,
         workerError: '',
         workerBusy: false,
@@ -465,6 +466,7 @@ window.cloudVastMarketplace = function() {
 
         setupWorker(offer) {
             this.workerOffer = offer;
+            this.workerOutput = '';
             this.workerRequestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
             this.workerError = '';
             this.storageOnly = false;
@@ -480,6 +482,7 @@ window.cloudVastMarketplace = function() {
                 this.workerResult = await this.vastRequest('/api/cloud/providers/vast/workers', {
                     method: 'POST', headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
+                        output_destination: this.workerOutput || undefined,
                         ...this.searchFilters, request_id: this.workerRequestId, deployment,
                         offer_id: offer.id, host_id: offer.host_id, machine_id: offer.machine_id,
                         max_usd_per_hour: offer.usd_per_hour, max_storage_usd_per_gb_month: offer.storage_usd_per_gb_month,
