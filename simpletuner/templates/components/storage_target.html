@@ -1,5 +1,5 @@
 {% macro target_fields(prefix, remote=false) %}
-<label>Target name<input class="form-control" id="{{ prefix }}-name" x-model="draft.name"></label>
+<label>Target name<input class="form-control" id="{{ prefix }}-name" x-model="draft.name" :readonly="editing"></label>
 <template x-if="draft.kind === 'directory'">
     <label>Directory on the training machine (one subdirectory per run)
         <input class="form-control" id="{{ prefix }}-path" x-model="draft.path">
@@ -14,7 +14,8 @@
             <input class="form-control" type="password" autocomplete="new-password" x-model="draft.hub_token" {% if remote %}required{% endif %}>
         </label>
         <p class="small text-muted">Use a token scoped to this repository. Storage encrypts it and sends it to your selected workers. Local and Replicate runs use their existing Hub login.</p>
-        <label><input type="checkbox" x-model="draft.checkpoints"> Publish full training checkpoints for worker resume</label>
+        <label><input type="checkbox" x-model="draft.checkpoints"> Publish model checkpoints</label>
+        <label><input type="checkbox" x-model="draft.full_training_state"> Publish full training checkpoints for worker resume</label>
         <p class="small text-muted">Includes optimizer and training state. Use a private repository you trust.</p>
     </div>
 </template>
@@ -29,8 +30,8 @@
         <label>HTTPS endpoint (leave blank for AWS)<input class="form-control" x-model="draft.endpoint"></label>
         <label>Region<input class="form-control" x-model="draft.region"></label>
         <label>Key prefix<input class="form-control" x-model="draft.path"></label>
-        <label>Access key ID<input class="form-control" type="password" autocomplete="new-password" x-model="draft.access_key" required></label>
-        <label>Secret access key<input class="form-control" type="password" autocomplete="new-password" x-model="draft.secret_key" required></label>
+        <label>Access key ID<input class="form-control" type="password" autocomplete="new-password" x-model="draft.access_key" :required="!editing"></label>
+        <label>Secret access key<input class="form-control" type="password" autocomplete="new-password" x-model="draft.secret_key" :required="!editing"></label>
         <label><input type="checkbox" x-model="draft.checkpoints"> Publish completed checkpoints during training</label>
         <label><input type="checkbox" x-model="draft.validations"> Publish validation samples during training</label>
     </div>

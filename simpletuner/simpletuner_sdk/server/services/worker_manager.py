@@ -403,10 +403,16 @@ class WorkerManager:
                     await prepare_worker_resume(store, metadata, job.user_id, job.config_name, workers[0].worker_id)
             if destination:
                 delivery = worker_delivery(job.user_id, destination, workers)
-                if destination["kind"] == "hub" and destination["checkpoints"]:
+                if destination["kind"] == "hub" and destination.get("full_training_state"):
                     delivery["checkpoint_hub"] = destination["repo"]
                 if metadata.get("checkpoint_source") and not metadata.get("worker_resume"):
                     delivery["checkpoint_source"] = metadata["checkpoint_source"]
+                    if target := metadata.get("checkpoint_input_target"):
+                        from .worker_resume import check_source_workers, source_target
+
+                        check_source_workers(workers, job.user_id)
+                        saved = source_target(job.user_id, target)
+                        delivery["checkpoint_input"] = {"target": target, "keys": OutputStore().keys(job.user_id, saved)}
                 if "checkpoint_source" in delivery or "checkpoint_hub" in delivery:
                     if not all(w.gpu_info.get("checkpoint_storage") for w in workers):
                         raise StorageConflict("Update all selected workers to read and write full managed checkpoints.")

@@ -97,12 +97,15 @@ def lead_checkpoint_worker(job: UnifiedJob) -> str | None:
     return None
 
 
-async def get_checkpoint_job(environment: str, user: User, job_id: str | None = None) -> UnifiedJob | None:
-    user_id = None if user.has_permission("job.view.all") else user.id
+async def get_checkpoint_job(
+    environment: str, user: User, job_id: str | None = None, *, for_resume: bool = False
+) -> UnifiedJob | None:
+    view_all = not for_resume and user.has_permission("job.view.all")
+    user_id = None if view_all else user.id
     jobs = get_job_repository()
     if job_id is not None:
         job = await jobs.get(job_id)
-        if job is None or job.config_name != environment or not job.can_access(user.id, user.has_permission("job.view.all")):
+        if job is None or job.config_name != environment or not job.can_access(user.id, view_all):
             raise CheckpointsServiceError("Training run not found.", 404)
         return job
     return await jobs.get_checkpoint_source_job(environment, user_id)

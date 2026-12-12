@@ -634,7 +634,16 @@ class LocalJobSubmitResponse(BaseModel):
 
 
 async def submit_selected_worker_job(
-    name, config, store, user, ids, *, allow_mixed_gpu_models=False, saved_config_revision=None, on_demand_instance=None
+    name,
+    config,
+    store,
+    user,
+    ids,
+    *,
+    allow_mixed_gpu_models=False,
+    saved_config_revision=None,
+    on_demand_instance=None,
+    launch=None,
 ):
     """Send the same environment and managed dataset snapshot through either submission API."""
     from ..services.worker_config import resolve_worker_config_snapshot
@@ -645,6 +654,7 @@ async def submit_selected_worker_job(
         config,
         user,
         saved_config_revision=saved_config_revision,
+        launch=launch,
         target_worker_id=ids[0],
         on_demand_instance=on_demand_instance,
         target_worker_ids=ids if len(ids) > 1 else None,
@@ -665,6 +675,7 @@ async def submit_worker_job(
     saved_config_revision: str | None = None,
     allow_mixed_gpu_models: bool = False,
     dataloader: Optional[list] = None,
+    launch=None,
 ) -> LocalJobSubmitResponse:
     """Queue a configuration snapshot and let the worker scheduler assign it."""
     import uuid
@@ -689,13 +700,27 @@ async def submit_worker_job(
         if not all(workers):
             return LocalJobSubmitResponse(success=False, error="The selected worker is unavailable.")
         try:
-            metadata["output_destination"] = prepare_worker_output(metadata["config"], user.id, workers, job_id)
+            metadata["output_destination"] = prepare_worker_output(
+                metadata["config"], user.id, workers, job_id, launch=launch
+            )
         except StorageConflict as exc:
             return LocalJobSubmitResponse(success=False, storage_required=True, error=str(exc))
         from ..services.worker_resume import prepare_worker_resume
 
         try:
-            await prepare_worker_resume(manager.job_store, metadata, user.id, config_name, target_worker_id)
+            source_id = None
+            if launch:
+                source_id = launch.source_id
+                if source_id or launch.mode == "fresh":
+                    metadata["config"].pop("--resume_from_checkpoint", None)
+                    metadata["config"]["resume_from_checkpoint"] = launch.checkpoint if source_id else ""
+            await prepare_worker_resume(
+                manager.job_store, metadata, user.id, config_name, target_worker_id, source_id=source_id, workers=workers
+            )
+            if (metadata.get("checkpoint_source") or metadata["output_destination"].get("full_training_state")) and any(
+                not w.gpu_info.get("checkpoint_storage") for w in workers
+            ):
+                raise StorageConflict("Update all selected workers to read and write full managed checkpoints.")
         except StorageConflict as exc:
             return LocalJobSubmitResponse(success=False, error=str(exc))
     if saved_config_revision is not None:

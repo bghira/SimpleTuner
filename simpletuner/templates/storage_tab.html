@@ -52,8 +52,14 @@
                 <template x-for="d in settings.destinations" :key="d.name">
                     <div class="storage-target">
                         <strong x-text="d.name"></strong>
-                        <span class="text-break" x-text="d.kind === 'hub' ? 'Hub · ' + d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
-                        <button type="button" class="btn btn-sm btn-outline-danger" :disabled="!!draft" @click="removeTarget(d.name)">Remove</button>
+                        <span class="text-break">
+                            <span x-text="d.kind === 'hub' ? 'Hub · ' + d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
+                            <small class="d-block" x-show="d.kind === 'hub'" x-text="d.full_training_state ? 'Full training state enabled' : 'Full training state off'"></small>
+                        </span>
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!draft" @click="start(d.kind); draft = {...d}; editing = true">Edit</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" :disabled="!!draft" @click="removeTarget(d.name)">Remove</button>
+                        </div>
                     </div>
                 </template>
                 <div class="storage-target-types" x-show="!draft">
@@ -71,9 +77,10 @@
                 </div>
                 <template x-if="draft">
                     <div class="storage-draft d-grid gap-3">
-                        <h6 x-text="({directory: 'Add directory', hub: 'Add Hugging Face Hub repository', s3: 'Add S3 or R2 bucket'})[draft.kind]"></h6>
+                        <h6 x-text="editing ? 'Edit ' + draft.name : ({directory: 'Add directory', hub: 'Add Hugging Face Hub repository', s3: 'Add S3 or R2 bucket'})[draft.kind]"></h6>
                         {% from 'components/storage_target.html' import target_fields %}
                         {{ target_fields('storage') }}
+                        <small x-show="editing && draft.kind !== 'directory'">Leave credentials blank to reuse them for the same destination.</small>
                         <div class="d-flex gap-2">
                             <button type="button" class="btn btn-primary" id="storage-target-save" @click="saveTarget()">Save target</button>
                             <button type="button" class="btn btn-outline-secondary" @click="draft = null; error = notice = ''">Cancel</button>

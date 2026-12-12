@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -98,6 +99,16 @@ class S3PublishingProvider(PublishingProvider):
             return candidate.lstrip("/").rstrip("/")
         return candidate.rstrip("/")
 
+    def checkpoint_manifest(self, key_prefix, manifest_filename):
+        response = self._client.get_object(Bucket=self.bucket, Key=f"{key_prefix}/{manifest_filename}")
+        with contextlib.closing(response["Body"]) as body:
+            return body.read()
+
+    def verify_checkpoint_prefix(self, prefix):
+        manifest = json.loads(self.checkpoint_manifest(prefix, CHECKPOINT_MANIFEST_FILENAME))
+        for member in checkpoint_members(manifest):
+            self._client.head_object(Bucket=self.bucket, Key=f"{prefix}/{member}")
+
     def download_checkpoint(
         self,
         *,
@@ -106,15 +117,13 @@ class S3PublishingProvider(PublishingProvider):
         manifest_filename: str,
     ) -> dict[str, Any]:
         key_prefix = key_prefix.strip("/").rstrip("/")
-        manifest_key = f"{key_prefix}/{manifest_filename}"
         local_dir = Path(local_dir)
         local_dir.mkdir(parents=True, exist_ok=True)
         try:
-            response = self._client.get_object(Bucket=self.bucket, Key=manifest_key)
+            manifest_bytes = self.checkpoint_manifest(key_prefix, manifest_filename)
         except self._client.exceptions.NoSuchKey as exc:
             raise FileNotFoundError("Remote checkpoint manifest not found.") from exc
 
-        manifest_bytes = response["Body"].read()
         manifest = json.loads(manifest_bytes.decode("utf-8"))
         files = checkpoint_members(manifest)
         for entry in files:

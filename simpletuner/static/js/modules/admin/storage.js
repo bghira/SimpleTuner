@@ -70,6 +70,7 @@ function saveStorage(settings) {
 }
 
 const storageEditor = {
+    editing: false,
     async request(send, done) {
         this.error = this.notice = '';
         this.busy = true;
@@ -82,9 +83,10 @@ const storageEditor = {
         }
     },
     start(kind) {
+        this.editing = false;
         this.buckets = [];
         this.draft = {kind, name: '', path: '', repo: '', endpoint: '', region: '', bucket: '',
-            access_key: null, secret_key: null, hub_token: null, checkpoints: false, validations: false};
+            access_key: null, secret_key: null, hub_token: null, checkpoints: false, full_training_state: false, validations: false};
         this.notice = '';
     },
     discover() {
@@ -216,7 +218,8 @@ window.storagePage = () => ({
         });
     },
     saveTarget() {
-        const destinations = [...this.settings.destinations, this.draft];
+        const destinations = this.editing ? this.settings.destinations.map(target =>
+            target.name === this.draft.name ? this.draft : target) : [...this.settings.destinations, this.draft];
         return this.request(() => saveStorage({...this.settings, destinations}), settings => {
             this.settings = settings;
             this.draft = null;
@@ -287,21 +290,73 @@ window.remoteOutputSetup = () => ({
     ...storageEditor,
     settings: null, workerId: '', workerName: '', provider: '', choice: '@return', scope: '',
     reason: '', hubToken: '', busy: false, error: '', notice: '', draft: null, buckets: [], button: null,
-    async open({button, provider, reason}) {
+    runs: [], source: '', names: [], checkpoint: '', requested: '', loadingNames: false, inventoryError: '',
+    async open({button, provider, reason, review}) {
         this.button = button;
         this.workerId = button.dataset.destination.split(',')[0];
         this.provider = provider;
         this.settings = null;
-        this.reason = reason;
+        this.reason = review?.output_error || reason;
         this.hubToken = '';
-        this.choice = '@return';
+        this.choice = review?.output || '@return';
+        this.requested = review?.requested;
+        this.runs = review?.runs || [];
+        this.source = '';
+        this.names = [];
+        this.checkpoint = '';
+        this.loadingNames = false;
+        this.inventoryError = '';
+        this.scope = 'run';
         this.draft = null;
         this.$refs.outputDialog.showModal();
         await this.request(() => storageRequest('/api/storage'), ({settings, workers}) => {
             this.workerName = workers.find(row => row.id === this.workerId)?.name || this.workerId;
-            this.scope = provider === 'vast' && !settings.workers[this.workerId] ? 'vast' : 'worker';
+            if (this.choice === '@environment' && provider !== 'worker') this.choice = '@return';
             this.settings = settings;
         });
+        if (!this.settings) return;
+        const listed = this.$store.trainer.resumeSelection;
+        const named = this.requested && !['latest', 'None'].includes(this.requested);
+        let source = '';
+        if (this.requested && this.requested !== 'None') {
+            if (named && !/^(s3|r2|https):\/\//.test(this.requested)) {
+                source = listed?.environment === button.dataset.environment && listed.name === this.requested &&
+                    this.runs.some(run => run.id === listed.job) ? listed.job : '@choose';
+            } else if (this.configuredResume) source = '@configured';
+            else if (review?.source) source = review.source;
+        }
+        await this.loadSource(source, named ? this.requested : '');
+    },
+    get configuredResume() {
+        return this.choice === '@environment' || /^(s3|r2|https):\/\//.test(this.requested || '');
+    },
+    async loadSource(source, preferred = '') {
+        const request = Symbol();
+        this.inventoryRequest = request;
+        this.source = source;
+        this.inventoryError = '';
+        this.error = '';
+        this.names = [];
+        this.checkpoint = '';
+        this.loadingNames = !!source && !source.startsWith('@');
+        if (!this.loadingNames) return;
+        try {
+            const environment = this.button.dataset.environment;
+            const query = new URLSearchParams({environment, job_id: source});
+            const data = await storageRequest('/api/checkpoints/for-resume?' + query);
+            if (request !== this.inventoryRequest) return;
+            this.names = data.checkpoints.map(item => item.name);
+            this.checkpoint = preferred ? (this.names.includes(preferred) ? preferred : '') : (this.names[0] || '');
+            if (!this.checkpoint) this.inventoryError = 'The requested checkpoint is unavailable. Choose another checkpoint, an earlier run, or start fresh.';
+        } catch (err) {
+            if (request === this.inventoryRequest) this.inventoryError = err.message;
+        } finally {
+            if (request === this.inventoryRequest) this.loadingNames = false;
+        }
+    },
+    get canSubmit() {
+        return !this.busy && !this.loadingNames && this.settings && this.source !== '@choose' &&
+            (!this.source || this.source === '@configured' || this.checkpoint);
     },
     get targets() {
         return this.settings.destinations.filter(d => this.provider === 'worker' || d.kind !== 'directory');
@@ -309,16 +364,16 @@ window.remoteOutputSetup = () => ({
     select(value) {
         this.hubToken = '';
         this.choice = value;
+        this.reason = '';
+        if (this.source === '@configured' && !this.configuredResume) this.loadSource('@choose');
         this.draft = null;
         this.notice = this.error = '';
         if (value === '@hub' || value === '@s3') {
             this.start(value.slice(1));
-            this.draft.checkpoints = true;
-            this.draft.validations = this.draft.kind === 's3';
         }
     },
     async submit() {
-        if (this.busy || !this.settings) return;
+        if (!this.canSubmit) return;
         const button = this.button;
         if (!button.isConnected || button.dataset.environment !== (this.$store.trainer.activeEnvironment || 'default')) {
             this.error = 'The active environment changed. Cancel and choose your worker again.';
@@ -329,19 +384,32 @@ window.remoteOutputSetup = () => ({
             this.error = 'Enter a target name.';
             return;
         }
-        const updated = {...this.settings, workers: {...this.settings.workers}};
-        if (this.draft) updated.destinations = [...updated.destinations, this.draft];
-        if (this.hubToken) {
-            updated.destinations = this.settings.destinations.map(target => target.name === value ?
-                {...target, hub_token: this.hubToken} : target);
+        if (this.draft || this.hubToken) {
+            const destinations = this.draft ? [...this.settings.destinations, this.draft] :
+                this.settings.destinations.map(target => target.name === value ? {...target, hub_token: this.hubToken} : target);
+            let saved = false;
+            await this.request(() => saveStorage({...this.settings, destinations}), settings => {
+                this.settings = settings;
+                this.draft = null;
+                this.hubToken = '';
+                this.choice = value;
+                saved = true;
+            });
+            if (!saved) return;
         }
-        if (this.scope === 'vast') updated.vast = value;
-        else updated.workers[this.workerId] = value;
-        await this.request(() => saveStorage(updated), () => {
-            this.draft = null;
-            this.$refs.outputDialog.close();
-            htmx.trigger(button, 'launch-selected');
-        });
+        const mode = this.source === '@configured' ? 'configured' : this.source ? 'source' : 'fresh';
+        button.dataset.workerLaunch = encodeURIComponent(JSON.stringify({
+            output: value, remember: this.scope, revision: this.settings.revision, mode,
+            source_id: mode === 'source' ? this.source : null, checkpoint: mode === 'source' ? this.checkpoint : null,
+        }));
+        this.busy = true;
+        htmx.trigger(button, 'launch-selected');
+    },
+    finish({button, error}) {
+        if (this.button !== button) return;
+        this.busy = false;
+        if (error) this.error = error;
+        else this.$refs.outputDialog.close();
     },
 });
 

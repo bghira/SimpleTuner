@@ -370,7 +370,22 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("data-output-required", blocked.text)
                 self.assertFalse(await self.jobs.list_jobs(provider="worker"))
                 self.assertEqual(self.actions, [])
-                self.outputs.save(7, StorageSettings(revision=2, vast="@return"))
+                saved = self.outputs.save(7, StorageSettings(revision=2, vast="@environment"))
+                choice = {
+                    "output": "@return",
+                    "mode": "source",
+                    "source_id": "missing",
+                    "checkpoint": "checkpoint-100",
+                    "remember": "vast",
+                    "revision": saved.revision,
+                }
+                headers["X-Worker-Launch"] = json.dumps(choice)
+                unavailable = await api.post("/api/training/start", headers=headers)
+                self.assertEqual(unavailable.headers["X-Launch-Error"], "1")
+                self.assertFalse(await self.jobs.list_jobs(provider="worker"))
+                self.assertEqual(self.actions, [])
+                self.assertEqual(self.outputs.read(7).vast, "@environment")
+                headers["X-Worker-Launch"] = json.dumps({**choice, "mode": "fresh", "source_id": None, "checkpoint": None})
                 with patch.dict(self.instance, extra_env=[]):
                     missing = await api.post("/api/training/start", headers=headers)
                     self.assertIn("Repair worker</button>", missing.text)
@@ -391,6 +406,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("is starting on Vast.ai", response.text)
                 self.assertIn("queued until the worker connects", response.text)
                 self.assertEqual(self.actions, ["running", "running"])
+                self.assertEqual(self.outputs.read(7).vast, "@return")
                 local.assert_not_called()
 
     async def test_cli_preview_and_no_wait_leave_the_rental_stopped(self):

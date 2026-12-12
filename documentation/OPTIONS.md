@@ -2100,6 +2100,8 @@ Upstream option mapping (LayerSync → SimpleTuner):
 
 For managed GPU worker storage, `latest` uses the highest checkpoint step from your most recent run in the same environment and destination. A first run starts fresh. A missing named checkpoint or an unusable checkpoint from a matching run stops launch. Choose None to start over. The orchestrator streams returned state to the assigned worker. A worker directory requires the same lead worker. For Hub or S3/R2, enable checkpoint publishing and use a trusted destination with read and write access. Hub saves full training state under `simpletuner-checkpoints/<job-id>/`. Use a private repository and update the worker software before resuming. Keep the training topology and dataset settings unchanged.
 
+In the WebUI, choose workers, then review the source run, checkpoint step, and output destination together. You can select an earlier run or start fresh if a run has no checkpoint. Changing the output destination keeps the selected source. The destination applies to this run unless you choose to remember it. Returning outputs to the orchestrator requires successful completion. To recover interrupted training, publish checkpoints during training to S3/R2 or explicitly enable full training state on a private Hub target. Publishing model checkpoints alone does not enable full-state uploads.
+
 > ℹ️ Transformer models such as PixArt, SD3, or Hunyuan, use the `transformer` and `transformer_ema` subfolder names.
 
 ### `--init_lora_step`

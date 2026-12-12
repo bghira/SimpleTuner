@@ -20,6 +20,7 @@ class Destination(BaseModel):
     endpoint: str = Field("", pattern=r"^(https://[a-zA-Z0-9.-]+(:[0-9]+)?/?)?$")
     region: str = ""
     checkpoints: bool = False
+    full_training_state: bool = False
     validations: bool = False
     hub_token: SecretStr | None = Field(None, exclude=True)
     access_key: SecretStr | None = Field(None, exclude=True)
@@ -100,6 +101,26 @@ class StorageSettings(BaseModel):
         return override or self.cloud
 
 
+class WorkerLaunchChoice(BaseModel):
+    output: str = Field(min_length=1)
+    mode: Literal["fresh", "source", "configured"]
+    source_id: str | None = None
+    checkpoint: str | None = None
+    remember: Literal["run", "worker", "vast"] = "run"
+    revision: int
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        from simpletuner.checkpoint_storage import is_checkpoint_name
+
+        if self.mode == "source":
+            if not self.source_id or not is_checkpoint_name(self.checkpoint or ""):
+                raise ValueError("Choose a run and checkpoint.")
+        elif self.source_id or self.checkpoint:
+            raise ValueError("Invalid checkpoint selection.")
+        return self
+
+
 class StorageConflict(ValueError):
     pass
 
@@ -126,13 +147,14 @@ class OutputStore(BaseSQLiteStore):
             previous = json.loads(row[1]) if row else {}
             credentials = {}
             for dest in settings.destinations:
+                old = current.destination(dest.name)
                 if dest.kind == "hub":
                     if dest.hub_token:
                         token = dest.hub_token.get_secret_value().strip()
                         if not token:
                             raise ValueError("Enter a Hugging Face write token.")
                         credentials[dest.name] = encrypt_credential(json.dumps([token]), tagged=True)
-                    elif current.destination(dest.name) == dest and dest.name in previous:
+                    elif old and old.kind == "hub" and old.repo == dest.repo and dest.name in previous:
                         credentials[dest.name] = previous[dest.name]
                     continue
                 if dest.kind != "s3":
@@ -142,7 +164,13 @@ class OutputStore(BaseSQLiteStore):
                     if not all(keys):
                         raise ValueError("Enter both S3 credentials.")
                     credentials[dest.name] = encrypt_credential(json.dumps(keys), tagged=True)
-                elif dest.name in previous and current.destination(dest.name) == dest:
+                elif (
+                    dest.name in previous
+                    and old
+                    and all(
+                        getattr(old, key) == getattr(dest, key) for key in ("kind", "endpoint", "region", "bucket", "path")
+                    )
+                ):
                     credentials[dest.name] = previous[dest.name]
                 else:
                     raise ValueError("New or changed S3 destinations require both access keys.")
@@ -152,6 +180,16 @@ class OutputStore(BaseSQLiteStore):
                 (owner, saved.model_dump_json(), json.dumps(credentials)),
             )
         return StorageSettings.model_validate(saved.model_dump())
+
+    def remember_output(self, owner, worker_id, launch):
+        settings = self.read(owner)
+        if settings.revision != launch.revision:
+            raise StorageConflict("Storage changed in another window.")
+        if launch.remember == "vast":
+            settings.vast = launch.output
+        else:
+            settings.workers[worker_id] = launch.output
+        self.save(owner, settings)
 
     def keys(self, owner, destination):
         with self.transaction() as conn:
@@ -251,13 +289,29 @@ def worker_delivery(owner, receipt, workers):
         raise StorageConflict("Check the saved target and its publishing credentials in Storage.") from exc
 
 
-def prepare_worker_output(config, owner, workers, job_id):
-    """Pin a non-secret delivery plan before queueing or starting a paid instance."""
+def return_directory(configured):
     from .webui_state import WebUIStateStore
+
+    root = Path(WebUIStateStore().get_defaults_bundle()["resolved"]["output_dir"]).expanduser().resolve()
+    output = (root / Path(configured or ".").expanduser()).resolve()
+    if not output.is_relative_to(root):
+        raise StorageConflict("Choose an output directory under the server output root or a publishing target.")
+    return output
+
+
+def prepare_worker_output(config, owner, workers, job_id, *, launch=None):
+    """Pin a non-secret delivery plan before queueing or starting a paid instance."""
 
     lead = workers[0]
     provider = lead.provider or "worker"
     settings = OutputStore().read(owner)
+    if launch:
+        if settings.revision != launch.revision:
+            raise StorageConflict("Storage changed in another window. Cancel and review the current destinations.")
+        choice = launch.output
+        if choice not in ("@return", "@environment") and settings.destination(choice) is None:
+            raise StorageConflict("The selected output target is no longer available.")
+        settings.workers[lead.worker_id] = choice
     choice = settings.resolve(provider, lead.worker_id)
     original_dir = config.get("--output_dir") or config.get("output_dir")
     receipt = apply_output_default(config, owner, provider, job_id, worker_id=lead.worker_id, settings=settings)
@@ -266,10 +320,7 @@ def prepare_worker_output(config, owner, workers, job_id):
     if not receipt or (receipt["kind"] == "directory" and provider != "worker"):
         raise StorageConflict("Choose where to save this worker’s training results before launching.")
     if receipt["kind"] == "return":
-        root = Path(WebUIStateStore().get_defaults_bundle()["resolved"]["output_dir"]).expanduser().resolve()
-        output = (root / Path(original_dir or ".").expanduser()).resolve()
-        if not output.is_relative_to(root):
-            raise StorageConflict("Choose an output directory under the server output root or a publishing target.")
+        output = return_directory(original_dir)
         from tempfile import TemporaryDirectory
 
         try:

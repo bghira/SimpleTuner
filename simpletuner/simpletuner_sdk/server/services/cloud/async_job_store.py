@@ -196,8 +196,8 @@ class AsyncJobStore:
     async def finish_group_member(self, job_id, worker_id, status, error, log_tail):
         return await self._jobs.finish_group_member(job_id, worker_id, status, error, log_tail)
 
-    async def worker_resume_source(self, owner, environment, target):
-        return await self._jobs.worker_resume_source(owner, environment, target)
+    async def worker_resume_runs(self, owner, environment, source_id=None):
+        return await self._jobs.worker_resume_runs(owner, environment, source_id)
 
     async def get_job(self, job_id: str) -> Optional[UnifiedJob]:
         """Get a job by ID."""

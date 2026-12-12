@@ -1,7 +1,7 @@
 {% macro launch_htmx(status_target) %}
     hx-trigger="launch-selected"
     hx-sync="this:drop"
-    hx-on::config-request="event.detail.headers['X-Training-Destination'] = this.dataset.destination; if (this.dataset.onDemand) event.detail.headers['X-On-Demand-Worker'] = this.dataset.onDemand; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
+    hx-on::config-request="event.detail.headers['X-Worker-Launch'] = this.dataset.workerLaunch || 'review'; event.detail.headers['X-Training-Destination'] = this.dataset.destination; if (this.dataset.onDemand) event.detail.headers['X-On-Demand-Worker'] = this.dataset.onDemand; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
     hx-vals="js:{...Alpine.store('trainer').localGpuFormFields}"
     hx-post="/api/training/start"
     hx-include="#trainer-form"
@@ -43,7 +43,7 @@
             <div class="d-flex flex-wrap gap-2">
                 <button type="button" class="btn btn-primary btn-sm" :disabled="!canLaunchSelected" autofocus
                         @click="launch(selected.join(','))"
-                        x-text="launchLabel">Run on selected workers</button>
+                        x-text="launchLabel">Review worker launch</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="$refs.picker.close()">Cancel</button>
             </div>
         </dialog>

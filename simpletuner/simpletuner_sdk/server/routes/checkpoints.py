@@ -169,11 +169,24 @@ async def _list_checkpoints(
         has_returned_output,
         lead_checkpoint_worker,
     )
+    from ..services.worker_resume import StorageConflict, checkpoint_names
 
     names_only = names_only or for_resume
     try:
-        job = await get_checkpoint_job(environment, user, job_id)
-        if job is not None and lead_checkpoint_worker(job):
+        job = await get_checkpoint_job(environment, user, job_id, for_resume=for_resume and job_id is not None)
+        if for_resume and job_id is None and job and job.user_id != user.id and job.metadata.get("output_destination"):
+            job = await get_checkpoint_job(environment, user, for_resume=True)
+        if (
+            for_resume
+            and job
+            and job.provider == "worker"
+            and job.is_terminal
+            and (job.metadata.get("output_destination") or {}).get("kind") in ("return", "hub", "s3", "directory")
+        ):
+            kind = job.metadata["output_destination"]["kind"]
+            source = {"return": "returned", "directory": "worker"}.get(kind, kind)
+            checkpoints = [{"name": name, "step": int(name.split("-")[1])} for name in await checkpoint_names(job)]
+        elif job is not None and lead_checkpoint_worker(job):
             checkpoints = await get_worker_checkpoints(job, names_only=names_only)
             source = "worker"
         elif job is not None and has_returned_output(job):
@@ -191,6 +204,8 @@ async def _list_checkpoints(
             source = "local"
         else:
             raise CheckpointsServiceError("Checkpoint inventory is unavailable for this training run.", 409)
+    except StorageConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except CheckpointsServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
@@ -478,9 +493,10 @@ async def delete_checkpoint(
 async def get_checkpoints_for_resume(
     environment: str = Query(..., description="Environment ID (config name)"),
     user: User = Depends(get_current_user),
+    job_id: str | None = None,
 ) -> Dict[str, Any]:
     """List checkpoint name and step for the resume dropdown."""
-    return await _list_checkpoints(environment, "step-desc", user, for_resume=True)
+    return await _list_checkpoints(environment, "step-desc", user, job_id=job_id, for_resume=True)
 
 
 @router.get("/retention")

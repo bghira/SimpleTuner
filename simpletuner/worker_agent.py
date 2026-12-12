@@ -260,6 +260,7 @@ class WorkerAgent:
         gpu_info["worker_replay_protocol"] = 1
         gpu_info["durable_worker_checkpoints"] = True
         gpu_info["checkpoint_storage"] = True
+        gpu_info["independent_checkpoint_source"] = True
         gpu_info["worker_rollover_protocol"] = 1
         logger.info(f"Detected GPU: {gpu_info}")
 

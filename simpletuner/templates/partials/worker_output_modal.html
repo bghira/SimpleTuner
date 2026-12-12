@@ -1,8 +1,8 @@
 {% from 'components/storage_target.html' import target_fields %}
 <dialog class="training-launch-dialog border border-secondary rounded p-4" id="worker-output-dialog"
         x-data="remoteOutputSetup()" x-ref="outputDialog" aria-labelledby="worker-output-heading"
-        @worker-output-required.window="open($event.detail)" @cancel="if (busy) $event.preventDefault()" @close="draft = null; hubToken = ''">
-    <h2 class="h5" id="worker-output-heading">Where should training results go?</h2>
+        @worker-launch-result.window="finish($event.detail)" @worker-output-required.window="open($event.detail)" @cancel="if (busy) $event.preventDefault()" @close="draft = null; hubToken = ''">
+    <h2 class="h5" id="worker-output-heading">Review worker launch</h2>
     <p class="small text-warning" x-text="reason"></p>
     <p class="small" x-show="provider === 'vast'">Deleting a Vast.ai rental erases its disk. Save results somewhere you can access after the worker stops.</p>
     <p x-show="error" role="alert" class="text-danger" x-text="error"></p>
@@ -10,39 +10,62 @@
     <form @submit.prevent="submit()">
         <template x-if="settings">
             <fieldset class="d-grid gap-3" :disabled="busy">
-                <label>Destination
+                <label>Resume from
+                    <select id="worker-resume-source" class="form-select" :value="source" @change="loadSource($event.target.value)">
+                        <option value="" :selected="source === ''">Start fresh</option>
+                        <option value="@choose" disabled x-show="source === '@choose'" :selected="source === '@choose'">Choose the source run</option>
+                        <option value="@configured" x-show="configuredResume" :disabled="!configuredResume" :selected="source === '@configured'" x-text="'Training configuration · ' + (requested || 'start fresh')"></option>
+                        <template x-for="run in runs" :key="run.id">
+                            <option :value="run.id" :selected="run.id === source" x-text="new Date(run.started).toLocaleString() + ' · ' + run.target + ' · ' + run.status + ' · ' + run.id"></option>
+                        </template>
+                    </select>
+                </label>
+                <small x-show="loadingNames" role="status">Looking up checkpoints…</small>
+                <p x-show="inventoryError" role="alert" x-text="inventoryError"></p>
+                <label x-show="names.length">Checkpoint
+                    <select id="worker-resume-step" class="form-select" x-model="checkpoint">
+                        <option value="" disabled>Choose a checkpoint</option>
+                        <template x-for="name in names" :key="name"><option :value="name" :selected="name === checkpoint" x-text="name"></option></template>
+                    </select>
+                </label>
+                <label>Save results to
                     <select id="worker-output-choice" class="form-select" :value="choice" @change="select($event.target.value)">
-                        <option value="@return">Return to orchestrator</option>
+                        <option value="@return" :selected="choice === '@return'">Return to orchestrator</option>
                         <template x-for="target in targets" :key="target.name">
-                            <option :value="target.name" x-text="target.name"></option>
+                            <option :value="target.name" :selected="choice === target.name" x-text="target.name"></option>
                         </template>
                         <option value="@hub">Add Hugging Face Hub repository</option>
                         <option value="@s3">Add S3 or Cloudflare R2 bucket</option>
-                        <option value="@environment" x-show="provider === 'worker'" :disabled="provider !== 'worker'">Keep on worker · Training configuration</option>
+                        <option value="@environment" :selected="choice === '@environment'" x-show="provider === 'worker'" :disabled="provider !== 'worker'">Keep on worker · Training configuration</option>
                     </select>
                 </label>
-                <small x-show="choice === '@return'">After training succeeds, the worker sends its output directory to this server. Each run gets its own folder under the configured output directory.</small>
+                <small x-show="choice === '@return'">After training succeeds, the worker sends its output directory to this server. Interrupted runs do not return their checkpoints. For recovery during training, enable checkpoint publishing on a Hub or S3/R2 target.</small>
                 <template x-if="targets.some(d => d.name === choice && d.kind === 'hub')">
                     <label>Worker write token (leave blank to reuse a saved token)
                         <input class="form-control" type="password" autocomplete="new-password" x-model="hubToken">
                     </label>
                 </template>
                 <template x-if="draft">
-                    <div class="d-grid gap-2">{{ target_fields('launch-output', true) }}</div>
+                    <div class="d-grid gap-2">
+                        {{ target_fields('launch-output', true) }}
+                        <small>This adds the target to Storage for future use.</small>
+                    </div>
                 </template>
-                <label x-show="provider === 'vast' && !settings.workers[workerId]">Save as default for
+                <small x-show="targets.some(d => d.name === choice && ['s3', 'hub'].includes(d.kind))"
+                       x-text="targets.some(d => d.name === choice && (d.kind === 'hub' ? d.full_training_state : d.checkpoints)) ? 'Checkpoints are published during training.' : 'This target does not publish resumable checkpoints during training.'"></small>
+                <label>Use this destination for
                     <select class="form-select" x-model="scope">
-                        <option value="vast">Vast.ai workers without overrides</option>
-                        <option value="worker" x-text="workerName"></option>
+                        <option value="run">This run only</option>
+                        <option value="vast" x-show="provider === 'vast' && !settings.workers[workerId]" :disabled="provider !== 'vast' || !!settings.workers[workerId]">Vast.ai workers without overrides</option>
+                        <option value="worker" x-text="'Remember for ' + workerName"></option>
                     </select>
                 </label>
-                <small x-show="provider !== 'vast' || settings.workers[workerId]" x-text="'This will update the output override for ' + workerName + '.'"></small>
                 <small class="text-warning" x-show="button?.dataset.onDemand">Starting this Vast.ai worker incurs GPU and transfer charges.</small>
             </fieldset>
         </template>
         <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
             <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="$refs.outputDialog.close()">Cancel</button>
-            <button type="submit" class="btn btn-primary" :disabled="busy || !settings" x-text="busy ? 'Please wait…' : 'Save and submit job'"></button>
+            <button type="submit" class="btn btn-primary" :disabled="!canSubmit" x-text="busy ? 'Please wait…' : button?.dataset.starting === 'true' ? 'Queue on starting GPU' : button?.dataset.onDemand ? 'Start paid GPU and run' : 'Submit job'"></button>
         </div>
     </form>
 </dialog>

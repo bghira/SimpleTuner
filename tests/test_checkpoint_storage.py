@@ -82,7 +82,10 @@ class CheckpointStorageTests(unittest.TestCase):
                 "endpoint_url": "https://example.r2.cloudflarestorage.com",
                 "base_path": "runs/one",
             }
-            self.check_roundtrip(S3CheckpointStore(S3PublishingProvider(target)))
+            store = S3CheckpointStore(S3PublishingProvider(target))
+            self.check_roundtrip(store)
+            store.verify_remote("checkpoint-100")
+            client.head_object.assert_any_call(Bucket="models", Key="runs/one/checkpoint-100/optimizer.bin")
             self.assertEqual(list(objects)[-1], "runs/one/checkpoint-100/" + CHECKPOINT_MANIFEST_FILENAME)
             event = {
                 "checkpoint_source": {"kind": "s3", "prefix": "runs/one", "name": "latest"},
@@ -163,7 +166,16 @@ class WorkerResumeTests(unittest.IsolatedAsyncioTestCase):
         await self.add("matching", 1, target=target)
         await self.add("different", 2, target={**target, "endpoint": "https://elsewhere.example"})
         self.metadata["output_destination"] = target
+        inventory = self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_resume.checkpoint_names",
+                new_callable=AsyncMock,
+                return_value=["checkpoint-20"],
+            )
+        )
         await prepare_worker_resume(self.jobs, self.metadata, 1, "sdxl", "replacement")
+        inventory.assert_awaited_once()
+        self.assertEqual(self.metadata["checkpoint_source"]["name"], "checkpoint-20")
         self.assertEqual(self.metadata["checkpoint_source"]["prefix"], "models/matching")
         hub = {"kind": "hub", "repo": "team/model"}
         await self.add("repo-run", 3, target=hub)
@@ -173,6 +185,60 @@ class WorkerResumeTests(unittest.IsolatedAsyncioTestCase):
             self.metadata["checkpoint_source"],
             {"kind": "hub", "repo": "team/model", "name": "checkpoint-20", "job_id": "repo-run"},
         )
+
+    async def test_cloud_source_is_verified_before_submit_and_restored_independently_of_output(self):
+        from cryptography.fernet import Fernet
+
+        from simpletuner.simpletuner_sdk.server.services.output_storage import Destination, OutputStore, StorageSettings
+
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.auth.credential_encryption._get_fernet",
+                return_value=Fernet(Fernet.generate_key()),
+            )
+        )
+        storage = OutputStore(self.root / "storage.db")
+        hub = Destination(name="Hub", kind="hub", repo="team/source", hub_token="source-token")
+        storage.save(1, StorageSettings(destinations=[hub]))
+        await self.add("published", 1, target=hub.model_dump())
+        original = save(self.root / "training", 20)
+        prefix = "simpletuner-checkpoints/published/checkpoint-20/"
+        files = {prefix + path.name: path for path in original.iterdir() if path.name != ".guard"}
+        self.metadata["config"] = {"resume_from_checkpoint": "checkpoint-20"}
+        worker = SimpleNamespace(
+            user_id=1,
+            worker_id="replacement",
+            provider="worker",
+            gpu_info={"checkpoint_storage": True, "independent_checkpoint_source": True},
+        )
+
+        async def prepare():
+            await prepare_worker_resume(
+                self.jobs, self.metadata, 1, "sdxl", worker.worker_id, source_id="published", workers=[worker]
+            )
+
+        with patch("huggingface_hub.HfApi") as api:
+            client = api.return_value
+            client.repo_info.return_value.sha = "revision"
+            client.list_repo_files.side_effect = lambda *args, **kwargs: list(files)
+            client.hf_hub_download.side_effect = lambda **kwargs: files[kwargs["filename"]]
+            optimizer = files.pop(prefix + "optimizer.bin")
+            with self.assertRaises(StorageConflict):
+                await prepare()
+            self.assertNotIn("checkpoint_source", self.metadata)
+            files[prefix + "optimizer.bin"] = optimizer
+            worker.user_id = 2
+            with self.assertRaisesRegex(StorageConflict, "workers you own"):
+                await prepare()
+            worker.user_id = 1
+            await prepare()
+            self.assertNotIn("source-token", json.dumps(self.metadata))
+            job = SimpleNamespace(provider="worker", user_id=1, job_id="next", metadata=self.metadata, upload_token=None)
+            event = await WorkerManager._submit_event(job, [worker])
+            restored = restore_worker_checkpoint(event, {}, None, self.root / "restored")
+            self.assertEqual((restored / "optimizer.bin").read_bytes(), b"optimizer")
+            self.assertNotIn("checkpoint_input", event)
+            self.assertIsNone(event["hf_token"])
 
     async def test_directory_matches_only_on_the_same_worker(self):
         target = {"kind": "directory", "path": str(self.root)}

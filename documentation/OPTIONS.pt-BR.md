@@ -2073,6 +2073,8 @@ Mapeamento de opcoes upstream (LayerSync → SimpleTuner):
 
 Com armazenamento gerenciado, `latest` escolhe o maior passo da sua última execução no mesmo ambiente e destino. A primeira execução começa do zero. Se o checkpoint solicitado faltar ou o da execução correspondente estiver inutilizável, a inicialização para. Escolha None para começar do zero. O orquestrador transmite o estado recebido ao worker atribuído. Um diretório local exige o mesmo worker principal. Para Hub ou S3/R2, ative a publicação de checkpoints em um destino confiável com acesso de leitura e escrita. O Hub salva o estado completo em `simpletuner-checkpoints/<job-id>/`. Use um repositório privado, atualize o worker e mantenha a topologia e as configurações do conjunto de dados.
 
+Na interface web, escolha os workers e confira a execução de origem, o passo do checkpoint e o destino dos resultados. Se o checkpoint estiver indisponível, escolha uma execução anterior ou comece do zero. Alterar o destino mantém a origem selecionada. O destino vale apenas para esta execução, a menos que você peça para lembrá-lo. Os resultados retornam ao orquestrador após a conclusão bem-sucedida. Para retomar um treinamento interrompido, publique checkpoints durante o treinamento no S3/R2 ou ative explicitamente o estado completo em um destino privado do Hub. Publicar apenas checkpoints do modelo não ativa o envio do estado completo.
+
 > ℹ️ Modelos transformer como PixArt, SD3 ou Hunyuan usam os subdiretorios `transformer` e `transformer_ema`.
 
 ### `--init_lora_step`

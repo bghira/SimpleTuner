@@ -62,6 +62,12 @@ class StorageTest(unittest.TestCase):
         config = {}
         receipt = prepare_worker_output(config, 1, [worker], "job")
         self.assertTrue(config["--push_checkpoints_to_hub"])
+        self.assertFalse(receipt["full_training_state"])
+        edited = self.store.read(1)
+        edited.destinations[0].full_training_state = True
+        self.store.save(1, edited)
+        receipt = prepare_worker_output({}, 1, [worker], "another")
+        self.assertTrue(receipt["full_training_state"])
         self.assertNotIn("write-example", str((config, receipt)))
         with self.store.transaction() as conn:
             self.assertNotIn("write-example", str(tuple(conn.execute("SELECT * FROM output_settings").fetchone())))

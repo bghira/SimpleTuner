@@ -1236,7 +1236,7 @@ async def stream_resume_checkpoint(job_id: str, x_worker_token: str = Header(...
     from simpletuner.checkpoint_storage import OrchestratorCheckpointStore, is_checkpoint_name
 
     from ..services.cloud.storage.job_repository import get_job_repository
-    from ..services.worker_resume import returned_checkpoint, target_identity
+    from ..services.worker_resume import returned_checkpoint
 
     worker = await validate_worker_token(x_worker_token)
     jobs = get_job_repository()
@@ -1255,8 +1255,7 @@ async def stream_resume_checkpoint(job_id: str, x_worker_token: str = Header(...
         or source.provider != "worker"
         or source.user_id != job.user_id
         or source.config_name != job.config_name
-        or target_identity(source.metadata.get("output_destination", {}), None)
-        != target_identity(job.metadata["output_destination"], None)
+        or source.metadata.get("output_destination", {}).get("kind") != "return"
     ):
         raise HTTPException(404, "Resume source unavailable.")
     try:

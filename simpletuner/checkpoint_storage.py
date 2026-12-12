@@ -124,6 +124,9 @@ class S3CheckpointStore(CheckpointStore):
     def names(self):
         return self.provider.checkpoint_names()
 
+    def verify_remote(self, name):
+        self.provider.verify_checkpoint_prefix(self.provider.checkpoint_key(name))
+
     def write(self, checkpoint):
         return self.provider.publish_checkpoint(checkpoint)
 
@@ -146,12 +149,21 @@ class HubCheckpointStore(CheckpointStore):
 
     def names(self):
         self.revision = self.api.repo_info(self.repo).sha
-        files = self.api.list_repo_files(self.repo, revision=self.revision)
+        self.files = self.api.list_repo_files(self.repo, revision=self.revision)
         return [
             Path(file).parent.name
-            for file in files
+            for file in self.files
             if Path(file).name == CHECKPOINT_MANIFEST_FILENAME and str(Path(file).parent.parent) == self.prefix
         ]
+
+    def verify_remote(self, name):
+        prefix = f"{self.prefix}/{name}"
+        manifest = self.api.hf_hub_download(
+            repo_id=self.repo, filename=f"{prefix}/{CHECKPOINT_MANIFEST_FILENAME}", revision=self.revision
+        )
+        files = set(self.files)
+        if any(f"{prefix}/{member}" not in files for member in checkpoint_members(json.loads(Path(manifest).read_bytes()))):
+            raise ValueError("Checkpoint files are missing from the selected Hub revision.")
 
     def write(self, checkpoint):
         from huggingface_hub import CommitOperationAdd
@@ -212,6 +224,25 @@ class OrchestratorCheckpointStore(CheckpointStore):
         install_worker_output(archive, destination.parent.resolve(), name)
 
 
+def cloud_checkpoint_store(target, job_id, keys):
+    if target["kind"] == "hub":
+        return HubCheckpointStore(target["repo"], job_id, keys[0])
+    from simpletuner.helpers.publishing.providers.s3 import S3PublishingProvider
+
+    return S3CheckpointStore(
+        S3PublishingProvider(
+            {
+                "bucket": target["bucket"],
+                "endpoint_url": target["endpoint"] or None,
+                "region": target.get("region") or None,
+                "base_path": "/".join(part for part in (target["path"].strip("/"), job_id) if part),
+                "access_key": keys[0],
+                "secret_key": keys[1],
+            }
+        )
+    )
+
+
 def restore_worker_checkpoint(event, delivery, worker, directory):
     """Stage one selected checkpoint before starting any trainer processes."""
     plan = event["checkpoint_source"]
@@ -220,6 +251,8 @@ def restore_worker_checkpoint(event, delivery, worker, directory):
         store = OrchestratorCheckpointStore(worker.orchestrator_url, event["job_id"], worker.worker_token, plan["name"])
     elif kind == "directory":
         store = LocalCheckpointStore(Path(plan["path"]).expanduser())
+    elif source := event.pop("checkpoint_input", None):
+        store = cloud_checkpoint_store(source["target"], plan["job_id"], source["keys"])
     elif kind == "hub":
         store = HubCheckpointStore(plan["repo"], plan["job_id"], event["hf_token"])
     elif kind == "s3":
