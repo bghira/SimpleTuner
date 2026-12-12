@@ -2212,6 +2212,12 @@ Assistant LoRA 和 AnyFlow 会临时将 Dynamo 每段代码的编译缓存上限
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
 
+### `simpletuner worker --max-lifetime`
+
+从工作节点进程启动时起计算检查点期限。例如，外部守护程序每六小时重启一次工作节点时，使用 `--max-lifetime 5.9h`。该选项隐含 `--persistent`，自动续训需要共享的 S3 兼容存储。
+
+[按计划重启工作节点](experimental/server/WORKERS.zh.md#scheduled-worker-restarts)
+
 ### `simpletuner worker --worker-token-file`
 
 运行 `simpletuner worker` 时，使用 `--worker-token-file PATH`（或 `SIMPLETUNER_WORKER_TOKEN_FILE`）指定可写的私有凭据文件。首次使用时，工作节点会兑换注册票据并替换文件。详见[工作节点注册](experimental/server/WORKERS.zh.md#chat-enrollment)。

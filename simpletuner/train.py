@@ -95,26 +95,49 @@ def _configure_manual_triggers(trainer: Trainer) -> None:
     signal_file = environ.get("SIMPLETUNER_ACCELERATE_SIGNAL_FILE")
     validation_consumer = _build_signal_consumer(signal_file, "manual_validation")
     checkpoint_consumer = _build_signal_consumer(signal_file, "manual_checkpoint")
-    if environ.get("SIMPLETUNER_DISTRIBUTED_WORKER"):
-        # Read the leader's trigger file once per optimizer step. All ranks must enter
-        # checkpoint and validation collectives at the same step, including on remote hosts.
-        import torch
+    if signal_file and (environ.get("SIMPLETUNER_WORKER_STATUS_URL") or environ.get("SIMPLETUNER_DISTRIBUTED_WORKER")):
+        from simpletuner.worker_checkpoint import checkpoint_receipt_path, complete_durable_checkpoint
 
+        triggers = Path(signal_file)
+        active_request = None
+        seen_request = None
         pending_validation = False
         read_validation, read_checkpoint = validation_consumer, checkpoint_consumer
+        distributed = trainer.accelerator.num_processes > 1
 
         def checkpoint_consumer():
-            nonlocal pending_validation
-            flags = [read_checkpoint(), read_validation()] if trainer.accelerator.is_main_process else [False, False]
-            signals = torch.tensor(flags, dtype=torch.uint8, device=trainer.accelerator.device)
-            torch.distributed.broadcast(signals, src=0)
-            checkpoint, pending_validation = signals.tolist()
+            nonlocal active_request, seen_request, pending_validation
+            checkpoint = validate = False
+            if trainer.accelerator.is_main_process:
+                checkpoint = read_checkpoint()
+                validate = read_validation()
+                request_id = json.loads(triggers.read_text()).get("durable_checkpoint")
+                if request_id and request_id != seen_request:
+                    seen_request = request_id
+                    if not checkpoint_receipt_path(triggers, request_id).exists():
+                        checkpoint = True
+                        active_request = request_id
+            if distributed:
+                import torch
+
+                signals = torch.tensor([checkpoint, validate], dtype=torch.uint8, device=trainer.accelerator.device)
+                torch.distributed.broadcast(signals, src=0)
+                checkpoint, validate = signals.tolist()
+            pending_validation = validate
             return bool(checkpoint)
 
         def validation_consumer():
             nonlocal pending_validation
             requested, pending_validation = pending_validation, False
             return bool(requested)
+
+        def finish_checkpoint(checkpoint_path):
+            nonlocal active_request
+            if active_request is not None:
+                complete_durable_checkpoint(trainer, checkpoint_path, triggers, active_request)
+                active_request = None
+
+        trainer.register_worker_checkpoint_hook(finish_checkpoint)
 
     if callable(validation_consumer):
         trainer.register_manual_validation_trigger(validation_consumer)

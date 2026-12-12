@@ -2207,6 +2207,12 @@ Assistant LoRA और AnyFlow, teacher, training और validation variants क�
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
 
+### `simpletuner worker --max-lifetime`
+
+वर्कर प्रक्रिया शुरू होने से चेकपॉइंट की समय-सीमा तय करें। उदाहरण के लिए, सुपरवाइज़र हर छह घंटे में वर्कर रीस्टार्ट करता है तो `--max-lifetime 5.9h` दें। इसके साथ `--persistent` भी लागू होता है और स्वतः जारी रखने के लिए साझा S3-संगत डेस्टिनेशन चाहिए।
+
+[वर्कर के निर्धारित रीस्टार्ट](experimental/server/WORKERS.hi.md#scheduled-worker-restarts)
+
 ### `simpletuner worker --worker-token-file`
 
 `simpletuner worker` में `--worker-token-file PATH` (या `SIMPLETUNER_WORKER_TOKEN_FILE`) लिखने योग्य निजी क्रेडेंशियल फ़ाइल चुनता है। पहली बार वर्कर टिकट का आदान-प्रदान करके फ़ाइल बदलता है। [वर्कर पंजीकरण](experimental/server/WORKERS.hi.md#chat-enrollment) देखें।

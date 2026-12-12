@@ -24,7 +24,7 @@ from .cloud.storage.base import BaseSQLiteStore, get_default_db_path
 logger = logging.getLogger(__name__)
 
 # Schema version for this repository
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 class WorkerRepository(BaseSQLiteStore):
@@ -56,6 +56,7 @@ class WorkerRepository(BaseSQLiteStore):
                     provider TEXT,
                     labels TEXT,
                     current_job_id TEXT,
+                    bound_job_id TEXT,
                     last_heartbeat TEXT,
                     connected_at TEXT,
                     created_at TEXT NOT NULL,
@@ -182,6 +183,16 @@ class WorkerRepository(BaseSQLiteStore):
             if "vast_rental" not in columns:
                 cursor.execute("ALTER TABLE workers ADD COLUMN vast_rental TEXT")
 
+        if from_version < 12 <= to_version:
+            columns = {row["name"] for row in cursor.execute("PRAGMA table_info(workers)")}
+            if "bound_job_id" not in columns:
+                cursor.execute("ALTER TABLE workers ADD COLUMN bound_job_id TEXT")
+            cursor.execute(
+                "UPDATE workers SET bound_job_id = current_job_id "
+                "WHERE provider = 'kubeflow' AND worker_type = 'ephemeral' AND current_job_id IS NOT NULL "
+                "AND bound_job_id IS NULL"
+            )
+
     def issue_enrollment(self, name: str, user_id: int) -> tuple[str, str]:
         """Issue a ten-minute ticket. Unused tickets never appear in the worker inventory."""
         ticket = "st_enroll_" + secrets.token_urlsafe(32)
@@ -209,7 +220,8 @@ class WorkerRepository(BaseSQLiteStore):
                 return None
             if grant["claimed"]:
                 worker = db.execute(
-                    "SELECT token_hash FROM workers WHERE worker_id = ? AND connected_at IS NULL", (grant["worker_id"],)
+                    "SELECT token_hash FROM workers WHERE worker_id = ? AND connected_at IS NULL",
+                    (grant["worker_id"],),
                 ).fetchone()
                 return token if worker and hmac.compare_digest(worker["token_hash"], token_hash) else None
             db.execute(
@@ -252,8 +264,8 @@ class WorkerRepository(BaseSQLiteStore):
                         worker_id, name, worker_type, status, token_hash, user_id,
                         gpu_info, provider, labels, current_job_id, last_heartbeat, connected_at, created_at,
                         distributed_address_override, gpu_ids, drain_requested, revision, session_id, update_enabled,
-                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls, package_version, code_revision, vast_rental
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        source_update, gpu_circuit_breaker_enabled, gpu_slowdown_polls, package_version, code_revision, vast_rental, bound_job_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         worker.worker_id,
@@ -281,6 +293,7 @@ class WorkerRepository(BaseSQLiteStore):
                         worker.package_version,
                         worker.code_revision,
                         json.dumps(worker.vast_rental) if worker.vast_rental else None,
+                        worker.bound_job_id,
                     ),
                 )
                 conn.commit()
@@ -396,6 +409,7 @@ class WorkerRepository(BaseSQLiteStore):
         *,
         expected_job_id: str | None | EllipsisType = ...,
         expected_idle_session: str | None = None,
+        expected_session_id: str | None | EllipsisType = ...,
         expected_source_update: dict | None | EllipsisType = ...,
         expected_power_session: dict | None | EllipsisType = ...,
         expected_vast_rental: dict | None | EllipsisType = ...,
@@ -409,6 +423,7 @@ class WorkerRepository(BaseSQLiteStore):
             updates: Dictionary of field updates.
             expected_job_id: When supplied, update only the observed job assignment.
             expected_idle_session: Require an idle, unassigned worker with this session ID.
+            expected_session_id: Require the worker's observed process session.
             expected_source_update: Require the current persisted source update record.
             expected_drain_requested: Require the current drain setting.
             expected_token_hash: Reject a concurrent credential rotation.
@@ -462,6 +477,9 @@ class WorkerRepository(BaseSQLiteStore):
                 if expected_job_id is not ...:
                     query += " AND current_job_id IS ?"
                     values.append(expected_job_id)
+                if expected_session_id is not ...:
+                    query += " AND session_id IS ?"
+                    values.append(expected_session_id)
                 if expected_idle_session is not None:
                     query += " AND session_id = ? AND status = 'idle' AND current_job_id IS NULL"
                     values.append(expected_idle_session)
@@ -496,19 +514,25 @@ class WorkerRepository(BaseSQLiteStore):
         async with self._lock:
             return await loop.run_in_executor(None, _update)
 
-    async def reserve_group(self, worker_ids: list[str], job_id: str) -> bool:
+    async def reserve_group(self, worker_ids: list[str], job_id: str, *, expected_session_id: str | None = None) -> bool:
         """Reserve every selected host or roll the whole reservation back."""
 
         def reserve():
             conn = self._get_connection()
             try:
                 placeholders = ",".join("?" for _ in worker_ids)
-                cursor = conn.execute(
+                query = (
                     f"UPDATE workers SET status = 'busy', current_job_id = ? WHERE worker_id IN ({placeholders})"
                     " AND COALESCE(json_extract(power_session, '$.stopping'), 0) = 0"
-                    " AND drain_requested = 0 AND status = 'idle' AND current_job_id IS NULL AND worker_type != 'peer'",
-                    (job_id, *worker_ids),
+                    " AND drain_requested = 0 AND status = 'idle' AND current_job_id IS NULL AND bound_job_id IS NULL AND worker_type != 'peer'"
+                    " AND (json_extract(gpu_info, '$.lifetime_deadline') IS NULL"
+                    " OR julianday(json_extract(gpu_info, '$.lifetime_deadline')) > julianday('now'))"
                 )
+                params = [job_id, *worker_ids]
+                if expected_session_id is not None:
+                    query += " AND session_id = ?"
+                    params.append(expected_session_id)
+                cursor = conn.execute(query, params)
                 if cursor.rowcount != len(worker_ids):
                     conn.rollback()
                     return False
@@ -575,7 +599,10 @@ class WorkerRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                query = "SELECT * FROM workers WHERE status = ? AND current_job_id IS NULL AND worker_type != ? AND drain_requested = 0"
+                query = (
+                    "SELECT * FROM workers WHERE status = ? AND current_job_id IS NULL "
+                    "AND bound_job_id IS NULL AND worker_type != ? AND drain_requested = 0"
+                )
                 params = [WorkerStatus.IDLE.value, WorkerType.PEER.value]
                 if user_id is not None:
                     query += " AND user_id = ?"
@@ -589,7 +616,7 @@ class WorkerRepository(BaseSQLiteStore):
             if is_connected is not None and not is_connected(row["worker_id"]):
                 continue
             worker = self._row_to_worker(row)
-            if worker.power_session:
+            if worker.power_session or worker.scheduling_status != WorkerStatus.IDLE:
                 continue
             if gpu_requirements and "vram_gb" in gpu_requirements:
                 if worker.gpu_info.get("vram_gb", 0) < gpu_requirements["vram_gb"]:
@@ -708,6 +735,7 @@ class WorkerRepository(BaseSQLiteStore):
             provider=row["provider"],
             labels=labels,
             current_job_id=row["current_job_id"],
+            bound_job_id=row["bound_job_id"],
             last_heartbeat=last_heartbeat,
             connected_at=connected_at,
             created_at=created_at,

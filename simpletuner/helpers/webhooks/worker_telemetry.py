@@ -19,12 +19,14 @@ _DELIVERY_QUEUE_SIZE = 128
 class WorkerTelemetrySender:
     """Send progress snapshots, validation outputs, and training milestones in the background."""
 
-    def __init__(self, url: str, token: str):
+    def __init__(self, url: str, token: str, session_id: str | None = None):
         self._url = url
         self._validation_url = url.removesuffix("/status") + "/validation"
         self._milestone_url = url.removesuffix("/status") + "/milestone"
         self.callback_url = url.partition("/api/workers/job/")[0] + "/callback"
         self._headers = {"X-Worker-Token": token}
+        if session_id:
+            self._headers["X-Worker-Session"] = session_id
         self._pending: dict[str, dict] = {}
         self._deliveries: deque[tuple[str, dict]] = deque(maxlen=_DELIVERY_QUEUE_SIZE)
         self._condition = Condition()

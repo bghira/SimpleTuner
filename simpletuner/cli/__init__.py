@@ -1055,6 +1055,8 @@ def _add_webhooks_parser(subparsers):
 
 def _add_worker_parser(subparsers):
     """Add the worker command parser."""
+    from simpletuner.worker_protocol import parse_worker_lifetime
+
     from . import worker
 
     worker_parser = subparsers.add_parser(
@@ -1092,6 +1094,12 @@ Environment variables:
         "--persistent",
         action="store_true",
         help="Run as persistent worker (don't shutdown after job)",
+    )
+    worker_parser.add_argument(
+        "--max-lifetime",
+        type=parse_worker_lifetime,
+        metavar="DURATION",
+        help="Checkpoint and drain a supervised persistent worker after this process uptime (e.g. 5.9h).",
     )
     worker_parser.add_argument(
         "-v",

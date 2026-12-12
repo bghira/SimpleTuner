@@ -2233,6 +2233,12 @@ For a supervised GPU worker, select the origin branch with `--branch` and pin it
 
 [`simpletuner workers update`](experimental/server/WORKERS.md#update-a-workers-source) · [`simpletuner jobs retry`](JOB_QUEUE.md)
 
+### `simpletuner worker --max-lifetime`
+
+Set a checkpoint deadline measured from the worker process start. For example, use `--max-lifetime 5.9h` when an external supervisor restarts the worker every six hours. The option implies `--persistent` and requires a shared S3-compatible checkpoint destination for automatic resume.
+
+[Scheduled worker restarts](experimental/server/WORKERS.md#scheduled-worker-restarts)
+
 ### `simpletuner worker --worker-token-file`
 
 For `simpletuner worker`, `--worker-token-file PATH` (or `SIMPLETUNER_WORKER_TOKEN_FILE`) selects a writable private credential file. On first use the worker exchanges its enrollment ticket and replaces the file. See [worker enrollment](experimental/server/WORKERS.md#chat-enrollment).

@@ -299,7 +299,10 @@ class WorkerRegistrationTestCase(APITestCase, unittest.TestCase):
         repo = AsyncMock()
         repo.get_worker_by_token_hash.return_value = self.worker
         self.enterContext(
-            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo)
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=repo,
+            )
         )
         self.enterContext(
             patch(
@@ -568,7 +571,8 @@ class MultinodePeerTestCase(APITestCase, unittest.TestCase):
         jobs = JobRepository(directory / "jobs.db")
         self.enterContext(
             patch(
-                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=workers
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=workers,
             )
         )
         self.enterContext(
@@ -813,7 +817,11 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
             created_at=now,
             started_at=now,
             user_id=1,
-            metadata={"worker_id": "lead", "worker_ids": ["lead", self.worker.worker_id], "worker_names": ["Lead", "Peer"]},
+            metadata={
+                "worker_id": "lead",
+                "worker_ids": ["lead", self.worker.worker_id],
+                "worker_names": ["Lead", "Peer"],
+            },
         )
         owner = Mock(id=1)
         other_user = Mock(id=2)
@@ -1057,7 +1065,10 @@ class WorkerJobStatusTestCase(APITestCase, unittest.TestCase):
                     self.assertEqual(event["checkpoint_name"], "checkpoint-9")
                     result = {
                         "request_id": event["request_id"],
-                        "page": {"assets": [{"name": "image-5.png", "mime": "image/png", "size": 5}], "next_offset": None},
+                        "page": {
+                            "assets": [{"name": "image-5.png", "mime": "image/png", "size": 5}],
+                            "next_offset": None,
+                        },
                     }
                     (await client.post(gallery_route, json=result, headers=headers)).raise_for_status()
                     [asset] = (await request).json()["assets"]
@@ -1443,7 +1454,10 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
         with (
             patch.object(routes, "validate_worker_token", AsyncMock(return_value=worker)),
             patch.object(routes, "time") as clock,
-            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=repo,
+            ),
             patch("simpletuner.simpletuner_sdk.server.services.worker_manager.get_worker_manager", return_value=None),
             patch.dict(worker_streams),
         ):
@@ -1480,7 +1494,10 @@ class AdminListWorkersTestCase(APITestCase, unittest.TestCase):
         ]
         repo = Mock(list_workers=AsyncMock(return_value=workers))
         with (
-            patch("simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=repo),
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=repo,
+            ),
             patch(
                 "simpletuner.simpletuner_sdk.server.services.worker_code.get_code_version",
                 return_value=CodeVersion("5.0", source=True, revision="a" * 40, source_dirty=False),
@@ -1639,7 +1656,8 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.repo = WorkerRepository(self.tmp_path / "workers.db")
         self.enterContext(
             patch(
-                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository", return_value=self.repo
+                "simpletuner.simpletuner_sdk.server.services.worker_repository.get_worker_repository",
+                return_value=self.repo,
             )
         )
         self.client = self.enterContext(create_router_client(router, admin_router))
@@ -1800,11 +1818,9 @@ class ConfigureWorkerTestCase(APITestCase, unittest.TestCase):
         self.assertEqual(self.client.patch("/api/admin/workers/unknown", json=body).status_code, 404)
         run_async(self.repo.update_worker("node", {"worker_type": WorkerType.PEER}))
         self.assertEqual(self.client.patch(self.url, json=body).status_code, 409)
-        run_async(
-            self.repo.update_worker(
-                "node", {"worker_type": WorkerType.EPHEMERAL, "provider": "kubeflow", "current_job_id": "bound"}
-            )
-        )
+        run_async(self.repo.update_worker("node", {"worker_type": WorkerType.EPHEMERAL, "provider": "kubeflow"}))
+        self.assertEqual(self.client.patch(self.url, json=body).status_code, 200)
+        run_async(self.repo.update_worker("node", {"current_job_id": "bound", "bound_job_id": "bound"}))
         self.assertEqual(self.client.patch(self.url, json=body).status_code, 409)
         self.user.is_admin = False
         self.assertEqual(self.client.patch(self.url, json=body).status_code, 403)
@@ -1858,7 +1874,10 @@ class AdminDeleteWorkerTestCase(APITestCase, unittest.TestCase):
                     "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
                     return_value=jobs,
                 ),
-                patch("simpletuner.simpletuner_sdk.server.services.training_service.get_config_store", return_value=configs),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.services.training_service.get_config_store",
+                    return_value=configs,
+                ),
                 patch("simpletuner.simpletuner_sdk.server.services.cloud.audit.audit_log", new_callable=AsyncMock),
             ):
                 preview = self.client.get(f"{url}/removal-impact")

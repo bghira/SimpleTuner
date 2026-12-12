@@ -182,11 +182,15 @@ class WorkerManager:
         """Check individual worker health."""
         from ..models.worker import WorkerStatus
 
-        # The Kubeflow service owns launch timeout, Pod failure, and cleanup for
-        # one-shot Workers. Generic recovery would otherwise requeue the job
-        # and delete the Worker while its TrainJob is still being admitted.
+        # The provider lifecycle owns health and cleanup for bound workers.
         if worker.is_job_bound:
             return
+
+        if worker.current_job_id and worker.lifetime_elapsed(now):
+            from .cloud.storage.job_repository import get_job_repository
+            from .worker_checkpoint_service import advance_worker_lifetime
+
+            await advance_worker_lifetime(worker, get_job_repository(), now)
 
         if worker.status == WorkerStatus.CONNECTING:
             # The pool scheduler enforces the approved connection deadline and verifies teardown.
@@ -243,10 +247,17 @@ class WorkerManager:
 
         logger.warning(f"Worker {worker.worker_id} went offline")
 
-        await self.worker_repository.update_worker(
+        updated = await self.worker_repository.update_worker(
             worker.worker_id,
             {"status": WorkerStatus.OFFLINE},
+            **(
+                {"expected_session_id": worker.session_id, "expected_job_id": worker.current_job_id}
+                if worker.lifetime_deadline is not None
+                else {}
+            ),
         )
+        if worker.lifetime_deadline is not None and updated is None:
+            return
 
         if worker.current_job_id and worker.worker_type != WorkerType.PEER:
             await self._handle_orphaned_job(worker.current_job_id, worker)
@@ -266,7 +277,12 @@ class WorkerManager:
         if not job or job.is_terminal:
             return
 
-        if ids := (job.metadata or {}).get("worker_ids"):
+        metadata = job.metadata or {}
+        if metadata.get("worker_session_id") == worker.session_id and worker.lifetime_elapsed(datetime.now(timezone.utc)):
+            # A self-hosted replacement must present a new session on the same enrollment.
+            return
+
+        if ids := metadata.get("worker_ids"):
             from ..routes.workers import _record_worker_stats, push_to_worker
 
             error = f"Worker {worker.name} went offline during training"
@@ -526,7 +542,10 @@ class WorkerManager:
             if check:
                 await self.job_store.update_job(
                     job.job_id,
-                    {"status": "failed", "error_message": "Every worker must be connected and idle to run the group check."},
+                    {
+                        "status": "failed",
+                        "error_message": "Every worker must be connected and idle to run the group check.",
+                    },
                     expected_status="pending",
                 )
             return
@@ -592,7 +611,7 @@ class WorkerManager:
         from ..routes.workers import is_worker_connected
 
         metadata = job.metadata or {}
-        if worker_id := metadata.get("target_worker_id"):
+        if worker_id := (metadata.get("worker_resume") or {}).get("worker_id") or metadata.get("target_worker_id"):
             from ..models.worker import WorkerStatus
 
             workers = await self._resolve_selected_workers(job, [worker_id])
@@ -607,7 +626,7 @@ class WorkerManager:
                         async with worker_scheduling_lock(worker_id):
                             await start_for_job(self, worker, job, metadata["on_demand_instance"])
                     return None
-                if worker.scheduling_status == WorkerStatus.IDLE and not worker.current_job_id:
+                if worker.scheduling_status == WorkerStatus.IDLE and not worker.current_job_id and not worker.is_job_bound:
                     return worker
             return None
 
@@ -645,12 +664,17 @@ class WorkerManager:
         if worker is None or not worker.is_job_bound:
             return False
 
-        job = await self.job_store.get_job(worker.current_job_id)
-        if job is None or getattr(job, "provider", None) != "kubeflow" or job.status not in {"pending", "queued"}:
+        job = await self.job_store.get_job(worker.bound_job_id)
+        if (
+            job is None
+            or job.provider != worker.provider
+            or (job.metadata or {}).get("worker_id") != worker_id
+            or job.status not in {"pending", "queued"}
+        ):
             logger.warning(
-                "Bound worker %s has no dispatchable Kubeflow job %s",
+                "Bound worker %s has no dispatchable job %s",
                 worker_id,
-                worker.current_job_id,
+                worker.bound_job_id,
             )
             return False
 
@@ -698,11 +722,34 @@ class WorkerManager:
         if not await self._prepare_replay(job, [worker], launch):
             return False
         event.update(self._replay_event(job, worker))
+        lifetime = worker.lifetime_deadline is not None or (job.metadata or {}).get("worker_resume")
+        lifetime_metadata = {}
+        if lifetime and not preserve_binding:
+            from .worker_checkpoint_service import worker_hardware
+
+            hardware = worker_hardware(worker.gpu_info, worker.gpu_ids)
+            if resume := (job.metadata or {}).get("worker_resume"):
+                if not worker.persistent or worker.gpu_info.get("worker_rollover_protocol") != 1:
+                    return False
+                if hardware != job.metadata.get("worker_lifetime_hardware"):
+                    await self.job_store.update_job(
+                        job.job_id,
+                        {"status": "failed", "error_message": "Worker GPU topology changed."},
+                        expected_status=job.status,
+                    )
+                    return False
+                event["worker_resume"] = resume
+            if not worker.session_id:
+                return False
+            event.update(worker_session_id=worker.session_id, attempt=job.attempt)
+            lifetime_metadata.update(worker_session_id=worker.session_id, worker_lifetime_hardware=hardware)
 
         # Update job with worker assignment in metadata for status check validation
         updated_metadata = dict(job.metadata or {})
-        updated_metadata.update(worker_id=worker.worker_id, worker_launch=launch, launch_inputs=None)
-        if not preserve_binding and not await self.worker_repository.reserve_group([worker.worker_id], job.job_id):
+        updated_metadata.update(worker_id=worker.worker_id, worker_launch=launch, launch_inputs=None, **lifetime_metadata)
+        if not preserve_binding and not await self.worker_repository.reserve_group(
+            [worker.worker_id], job.job_id, **({"expected_session_id": worker.session_id} if lifetime else {})
+        ):
             return False
         claimed = False
         try:
@@ -808,11 +855,10 @@ class WorkerManager:
             running_jobs = [j for j in running_jobs if getattr(j, "provider", None) == "worker"]
 
         for job in running_jobs:
-            metadata = job.metadata or {}
-            metadata["needs_reconciliation"] = True
             await self.job_store.update_job(
                 job.job_id,
-                {"metadata": metadata},
+                {"metadata": {"needs_reconciliation": True}},
+                expected_status="running",
             )
 
         logger.info(f"Reconciled {len(workers)} workers, {len(running_jobs)} jobs marked for reconciliation")

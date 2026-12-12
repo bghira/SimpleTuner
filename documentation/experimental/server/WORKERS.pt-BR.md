@@ -142,6 +142,7 @@ OPTIONS:
   --worker-token TOKEN     Authentication token (or SIMPLETUNER_WORKER_TOKEN)
   --name NAME              Worker name (default: hostname)
   --persistent             Stay online between jobs (default: ephemeral)
+  --max-lifetime DURATION  Salva um checkpoint e drena o worker após esse tempo (implica --persistent)
   -v, --verbose            Enable debug logging
 ```
 
@@ -156,6 +157,14 @@ OPTIONS:
 - Worker permanece online aguardando novos jobs
 - Reconecta automaticamente se a conexao cair
 - Use para GPUs on-prem ou instancias reservadas
+
+### Reinícios programados de workers { #scheduled-worker-restarts }
+
+Se um supervisor reinicia o host da GPU a cada seis horas, inicie o worker com `--max-lifetime 5.9h`. O tempo conta a partir do início do processo do worker, e não da última conexão. A opção implica `--persistent`. O SimpleTuner não reinicia o host.
+
+Configure exatamente um destino externo compatível com S3 nas opções de publicação do job de treinamento. Ao atingir o limite, o worker para de aceitar novos jobs e solicita um checkpoint no fim da próxima etapa de treinamento. O treinamento pausa depois que o manifesto e os arquivos do checkpoint são enviados. Reserve tempo para o envio antes que o supervisor pare o worker. Quando o supervisor inicia um novo processo com a mesma credencial e seleção de GPUs, o mesmo job retoma do checkpoint com a configuração original dos datasets. Sem um checkpoint verificado, o job falha em vez de reiniciar do zero.
+
+Use essa opção para jobs em um único worker, mesmo que usem várias GPUs no host. Ela não coordena reinícios de vários workers.
 
 ## Ciclo de vida do worker
 

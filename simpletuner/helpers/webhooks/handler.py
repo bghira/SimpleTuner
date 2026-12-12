@@ -88,7 +88,13 @@ class WebhookHandler:
         self.stored_response = None
         worker_status_url = os.environ.get("SIMPLETUNER_WORKER_STATUS_URL")
         self._worker_telemetry = (
-            WorkerTelemetrySender(worker_status_url, os.environ["SIMPLETUNER_WORKER_TOKEN"]) if worker_status_url else None
+            WorkerTelemetrySender(
+                worker_status_url,
+                os.environ["SIMPLETUNER_WORKER_TOKEN"],
+                os.environ.get("SIMPLETUNER_WORKER_SESSION_ID"),
+            )
+            if worker_status_url
+            else None
         )
 
         # Handle mock config for testing

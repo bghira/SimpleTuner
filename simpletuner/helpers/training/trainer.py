@@ -323,6 +323,7 @@ class Trainer:
         self._external_abort_checker = None
         self._manual_validation_consumer: Optional[Callable[[], bool]] = None
         self._manual_checkpoint_consumer: Optional[Callable[[], bool]] = None
+        self._worker_checkpoint_hook: Callable[[str], None] | None = None
         self.ema_model = None
         self.lr = 0.0
         self.job_id = job_id
@@ -434,6 +435,9 @@ class Trainer:
     def register_manual_checkpoint_trigger(self, consumer: Callable[[], bool]) -> None:
         """Register a callable that returns True once per manual checkpoint request."""
         self._manual_checkpoint_consumer = consumer
+
+    def register_worker_checkpoint_hook(self, hook: Callable[[str], None]) -> None:
+        self._worker_checkpoint_hook = hook
 
     def _consume_manual_checkpoint_request(self) -> bool:
         if self._manual_checkpoint_consumer is None:
@@ -1683,7 +1687,9 @@ class Trainer:
             setattr(self.config, "fsdp_cpu_ram_efficient_loading", False)
 
     @staticmethod
-    def _prepare_fsdp_plugin_for_accelerator(fsdp_plugin: FullyShardedDataParallelPlugin) -> FullyShardedDataParallelPlugin:
+    def _prepare_fsdp_plugin_for_accelerator(
+        fsdp_plugin: FullyShardedDataParallelPlugin,
+    ) -> FullyShardedDataParallelPlugin:
         if hasattr(fsdp_plugin, "_state_dict_type_enum"):
             fsdp_plugin.state_dict_type = getattr(fsdp_plugin, "_state_dict_type_enum")
         elif isinstance(getattr(fsdp_plugin, "state_dict_type", None), str):
@@ -4690,7 +4696,9 @@ class Trainer:
                     attached = attach_shared_ramtorch_parameters(encoder)
                     if attached:
                         logger.info(
-                            "Attached %s shared RamTorch tensor storages across ranks on text_encoder_%s.", attached, idx
+                            "Attached %s shared RamTorch tensor storages across ranks on text_encoder_%s.",
+                            attached,
+                            idx,
                         )
             self.text_encoder_1, self.text_encoder_2 = self.accelerator.prepare(self.text_encoder_1, self.text_encoder_2)
         self._recalculate_training_steps()
@@ -5123,7 +5131,9 @@ class Trainer:
                     raise ValueError("The recorded replay checkpoint is unavailable.")
                 checkpoint_dir = replay_checkpoint
                 path = resume_value
-            elif resume_value != "latest" and self._resume_path_is_remote(resume_value):
+            elif os.environ.get("SIMPLETUNER_WORKER_RESUME_CHECKPOINT") == "1" or (
+                resume_value != "latest" and self._resume_path_is_remote(resume_value)
+            ):
                 checkpoint_dir = self._download_remote_checkpoint(resume_value)
                 path = os.path.basename(checkpoint_dir.rstrip("/"))
             elif resume_value != "latest":
@@ -7679,6 +7689,8 @@ class Trainer:
                             upload_to_hub=upload_to_hub,
                             defer_hub_upload=upload_to_hub,
                         )
+                        if self.accelerator.is_main_process and self._worker_checkpoint_hook is not None:
+                            self._worker_checkpoint_hook(step_checkpoint_path)
                         checkpoint_saved_this_step = True
                     elif (
                         self.config.checkpointing_rolling_steps

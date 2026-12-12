@@ -110,6 +110,29 @@ class TestJobStore(unittest.IsolatedAsyncioTestCase):
                 await self.store.clear_job_history(job, clear_logs=True)
         self.assertIsNotNone(await self.store.get_job(job.job_id))
 
+    async def test_history_cannot_drop_a_worker_deployment_awaiting_cleanup(self):
+        from unittest.mock import patch
+
+        from fastapi import HTTPException
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud import jobs
+
+        job = UnifiedJob(
+            "managed-cleanup",
+            JobType.LOCAL,
+            "kubeflow",
+            "failed",
+            "training",
+            datetime.now(timezone.utc).isoformat(),
+            metadata={"deployment_released": False},
+        )
+        await self.store.add_job(job)
+        with patch.object(jobs, "get_job_store", return_value=self.store):
+            with self.assertRaises(HTTPException) as error:
+                await jobs._delete_history_record(job.job_id, None, "127.0.0.1", False)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIsNotNone(await self.store.get_job(job.job_id))
+
     async def test_bulk_clear_respects_ownership_and_active_jobs(self):
         from unittest.mock import Mock, patch
 

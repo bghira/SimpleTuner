@@ -142,6 +142,7 @@ OPTIONS:
   --worker-token TOKEN     Authentication token (or SIMPLETUNER_WORKER_TOKEN)
   --name NAME              Worker name (default: hostname)
   --persistent             Stay online between jobs (default: ephemeral)
+  --max-lifetime DURATION  Checkpoint and drain after this process uptime (implies --persistent)
   -v, --verbose            Enable debug logging
 ```
 
@@ -156,6 +157,14 @@ OPTIONS:
 - Worker stays online waiting for new jobs
 - Reconnects automatically if connection drops
 - Use for on-prem GPUs or reserved instances
+
+### Scheduled worker restarts { #scheduled-worker-restarts }
+
+If a supervisor restarts your GPU host every six hours, start the worker with `--max-lifetime 5.9h`. The value is measured from the start of the worker process, not its last connection. It implies `--persistent`. SimpleTuner does not restart the host.
+
+Configure exactly one external S3-compatible destination in the training job's publishing settings. When the limit is reached, the worker stops taking new jobs and requests a checkpoint at the next training step boundary. Training pauses after the manifest and checkpoint files are uploaded. Leave enough time for that upload before your supervisor stops the worker. When the supervisor starts a new process with the same worker credential and GPU selection, the same job resumes from that checkpoint with its original dataset configuration. Without a verified checkpoint, the job fails instead of starting over.
+
+Use this for single-worker jobs, including jobs that use several GPUs on that host. It does not coordinate restarts across several workers.
 
 ## Worker Lifecycle
 

@@ -67,7 +67,7 @@ class WorkerLogsTests(unittest.IsolatedAsyncioTestCase):
     async def test_kubeflow_uses_bound_pod_and_submitted_logs(self):
         self.worker.provider = "kubeflow"
         self.worker.worker_type = WorkerType.EPHEMERAL
-        self.worker.current_job_id = "pod-job"
+        self.worker.bound_job_id = "pod-job"
         job = UnifiedJob(
             "pod-job",
             JobType.LOCAL,
@@ -88,6 +88,7 @@ class WorkerLogsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await worker_logs.get_worker_logs(self.worker, self.user))["logs"], "heartbeat tail")
             job.metadata["worker_id"] = "different-node"
             self.assertEqual((await worker_logs.get_worker_logs(self.worker, self.user))["source"], "submitted")
+            service.get_managed_job.assert_awaited_with("pod-job")
             self.assertEqual(service.get_logs.await_count, 2)
 
     async def test_missing_vast_container_explains_instance_state_without_hiding_logs(self):
