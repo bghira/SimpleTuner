@@ -26,6 +26,7 @@ class WorkerType(str, Enum):
 class WorkerStatus(str, Enum):
     """Status of a GPU worker."""
 
+    STARTING = "starting"  # A paid instance is starting, before agent registration
     CONNECTING = "connecting"  # Created but not yet registered
     IDLE = "idle"  # Ready to accept jobs
     BUSY = "busy"  # Currently running a job

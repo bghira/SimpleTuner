@@ -30,7 +30,9 @@ def launch_status(worker, user):
 
     if is_worker_connected(worker.worker_id) or worker.stopping:
         return worker.scheduling_status.value
-    return "on_demand" if worker.on_demand_instance(user) else "offline"
+    if not worker.on_demand_instance(user):
+        return "offline"
+    return "starting" if worker.status == WorkerStatus.STARTING else "on_demand"
 
 
 def resolve_worker_group(ids, inventory, *, allow_mixed_gpu_models=False):

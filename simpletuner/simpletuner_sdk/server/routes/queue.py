@@ -801,15 +801,16 @@ async def submit_local_job(
                 await launch_inventory(user, allow_on_demand=len(request.worker_ids) == 1 and not request.no_wait),
                 allow_mixed_gpu_models=mixed,
             )
-            on_demand = len(hosts) == 1 and launch_status(hosts[0], user) == "on_demand"
+            worker_status = launch_status(hosts[0], user) if len(hosts) == 1 else None
+            on_demand = worker_status in ("on_demand", "starting")
             if request.preview_workers:
                 available = all(host.status.value == "idle" and not host.current_job_id for host in hosts)
                 return LocalJobSubmitResponse(
                     success=True,
-                    status="on_demand" if on_demand else "idle" if available else "busy",
+                    status=worker_status if on_demand else "idle" if available else "busy",
                     reason=(
                         f"{hosts[0].name} (on demand, starts a paid GPU)"
-                        if on_demand
+                        if worker_status == "on_demand"
                         else ", ".join(f"rank {rank}: {host.name} ({host.status.value})" for rank, host in enumerate(hosts))
                     ),
                 )

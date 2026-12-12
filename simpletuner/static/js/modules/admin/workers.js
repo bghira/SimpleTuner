@@ -33,6 +33,7 @@ window.adminWorkerMethods = {
             total: this.workers.length,
             idle: this.workers.filter(w => w.status === 'idle').length,
             busy: this.workers.filter(w => w.status === 'busy').length,
+            starting: this.workers.filter(w => w.status === 'starting').length,
             offline: this.workers.filter(w => w.status === 'offline').length,
         };
     },
@@ -43,6 +44,7 @@ window.adminWorkerMethods = {
             'busy': 'bg-info',
             'offline': 'bg-secondary',
             'connecting': 'bg-warning',
+            'starting': 'text-bg-warning',
             'draining': 'bg-warning',
         };
         return classes[status] || 'bg-secondary';

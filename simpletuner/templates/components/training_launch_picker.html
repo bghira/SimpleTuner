@@ -42,7 +42,7 @@
             <div class="d-flex flex-wrap gap-2">
                 <button type="button" class="btn btn-primary btn-sm" :disabled="!canLaunchSelected" autofocus
                         @click="launch(selected.join(','))"
-                        x-text="startsOnDemand ? 'Start paid GPU and run' : 'Run on selected workers'">Run on selected workers</button>
+                        x-text="launchLabel">Run on selected workers</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="$refs.picker.close()">Cancel</button>
             </div>
         </dialog>

@@ -10,7 +10,17 @@ window.workerGroupSelection = function (allowOnDemand = false) {
             return this.workers.find(worker => worker.id === id);
         },
         isAvailable(worker) {
-            return worker?.status === 'idle' || worker?.status === 'busy' || (allowOnDemand && worker?.status === 'on_demand');
+            return worker?.status === 'idle' || worker?.status === 'busy' || (allowOnDemand && ['on_demand', 'starting'].includes(worker?.status));
+        },
+        workerSummary(worker) {
+            const gpu = worker.multinode_gpus ? worker.multinode_gpus + ' × ' + worker.gpu : worker.gpu;
+            const labels = {
+                busy: 'Busy · queue here',
+                idle: 'Available',
+                on_demand: 'On demand · Vast.ai',
+                starting: 'Starting · queue here',
+            };
+            return [gpu, labels[worker.status] || worker.status].filter(Boolean).join(' · ');
         },
         modelsMatch(first, second) {
             return this.allowMixedGpuModels || first.gpu === second.gpu;

@@ -126,7 +126,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.actions, ["running"])
                 self.refusal = None
                 response = await api.post("/api/training/start", headers=headers)
-                self.assertIn("Training queued for", response.text)
+                self.assertIn("is starting on Vast.ai", response.text)
+                self.assertIn("queued until the worker connects", response.text)
                 self.assertEqual(self.actions, ["running", "running"])
                 local.assert_not_called()
 
@@ -171,6 +172,12 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_jobs_share_one_start_and_stop_survives_restart(self):
         first = await self.submit()
         self.assertEqual(first.status, "queued")
+        inventory = await workers.list_workers(None, self.user, status_filter="starting")
+        self.assertEqual(len(inventory.workers), 1)
+        self.assertEqual(inventory.workers[0].status, "starting")
+        self.assertFalse(inventory.workers[0].connected)
+        self.assertFalse((await workers.list_workers(None, self.user, status_filter="offline")).workers)
+        self.assertEqual((await list_launch_workers(self.user))[0]["status"], "starting")
         second = await self.submit("other")
         self.assertEqual(self.actions, ["running"])
         ident = self.worker.worker_id
@@ -185,6 +192,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             )
             await self.manager.dispatch_pending_jobs()
             self.assertEqual(events.get_nowait()["job_id"], job.job_id)
+            self.assertEqual((await self.repo.get_worker(ident)).status, WorkerStatus.BUSY)
             await self.manager._check_all_workers()
             self.assertEqual(self.actions, ["running"])
             await self.jobs.update_job(job.job_id, {"status": "completed"})
@@ -235,7 +243,9 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(expected, result.error)
                 self.assertIn("#42", result.error)
                 self.assertNotIn("secret", result.error)
-                self.assertIsNone((await self.repo.get_worker(self.worker.worker_id)).power_session)
+                record = await self.repo.get_worker(self.worker.worker_id)
+                self.assertIsNone(record.power_session)
+                self.assertEqual(record.status, WorkerStatus.OFFLINE)
                 self.assertEqual((await self.jobs.get_job(result.job_id)).error_message, result.error)
 
     async def test_unknown_start_result_keeps_cleanup_ownership(self):

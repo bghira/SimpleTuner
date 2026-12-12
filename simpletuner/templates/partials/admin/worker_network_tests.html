@@ -27,7 +27,7 @@
                             <label class="d-flex align-items-center gap-2 py-1">
                                 <input type="checkbox" class="form-check-input m-0" x-model="selected" :value="worker.worker_id" @change="results = null">
                                 <span x-text="worker.name"></span>
-                                <small x-show="!worker.connected" class="text-muted">Offline</small>
+                                <small x-show="!worker.connected" class="text-muted" x-text="worker.status === 'starting' ? 'Starting' : 'Offline'"></small>
                             </label>
                         </template>
                         <span x-show="!matches.length" class="small text-muted">No matching workers</span>

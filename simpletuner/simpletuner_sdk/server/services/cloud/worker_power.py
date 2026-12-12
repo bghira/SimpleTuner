@@ -33,7 +33,7 @@ async def start_for_job(manager, worker, job, instance_id):
         }
         claimed = await manager.worker_repository.update_worker(
             worker.worker_id,
-            {"power_session": session},
+            {"power_session": session, "status": "starting"},
             expected_job_id=None,
             expected_power_session=None,
             expected_drain_requested=False,
@@ -44,7 +44,7 @@ async def start_for_job(manager, worker, job, instance_id):
             await client.set_instance_state(int(instance_id), "running")
         except VastOfferConflict:
             await manager.worker_repository.update_worker(
-                worker.worker_id, {"power_session": None}, expected_power_session=session
+                worker.worker_id, {"power_session": None, "status": "offline"}, expected_power_session=session
             )
             raise
         return

@@ -311,6 +311,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             worker("unknown", "Unknown GPU", "unknown", None),
             worker("offline", "Offline GPU", "outdated", "2.0.0", connected=False),
             worker("new-token", "New GPU token", "unknown", None, connected=False),
+            {**worker("vast", "Vast GPU", "unknown", None, connected=False), "status": "starting"},
         ]
 
         def scenario(driver, _):
@@ -332,6 +333,15 @@ class ConfigureWorkerTestCase(WebUITestCase):
             refresh = driver.find_element(By.CSS_SELECTOR, '#workers-tab-content button[title="Refresh workers"]')
             refresh.click()
             wait.until(lambda _: "New GPU token" in table.text)
+
+            vast_row = table.find_element(By.XPATH, ".//tr[td/div[normalize-space()='Vast GPU']]")
+            self.assertIn("starting", vast_row.text.lower())
+            self.assertNotIn("offline", vast_row.text.lower())
+            self.assertIn("1 starting", driver.find_element(By.ID, "workers-tab-content").text)
+            driver.execute_script("window.workerRows.at(-1).status = 'busy'; window.workerRows.at(-1).connected = true;")
+            refresh.click()
+            wait.until(lambda _: "busy" in vast_row.text.lower())
+            self.assertNotIn("starting", vast_row.text.lower())
 
             def indicator_for(name):
                 row = table.find_element(By.XPATH, f".//tr[td/div[normalize-space()='{name}']]")
@@ -10253,6 +10263,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     if (url.startsWith('/api/training/launch-workers?')) {
                         return Response.json({default_worker_ids: [], workers: [
                             {id:'vast-7-test', name:'Vast #31', status:'on_demand', multinode_gpus:0},
+                            {id:'vast-7-starting', name:'Vast #32', status:'starting', multinode_gpus:0},
                             {id:'offline', name:'Offline host', status:'offline'},
                             {id:'busy', name:'Connected host', status:'busy', multinode_gpus:1}
                         ]});
@@ -10273,6 +10284,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(picker, "On demand"))
             self.assertNotIn("Offline host", dialog.text)
             self.assertNotIn("Disk storage stays billable", dialog.text)
+            self.assertIn("Starting · queue here", dialog.text)
+            starting = dialog.find_element(By.CSS_SELECTOR, "input[value='vast-7-starting']")
+            starting.click()
+            wait.until(EC.text_to_be_present_in_element(picker, "Queue on starting GPU"))
+            starting.click()
             dialog.find_element(By.CSS_SELECTOR, "input[value='vast-7-test']").click()
             wait.until(EC.text_to_be_present_in_element(picker, "Disk storage stays billable"))
             self.assertFalse(dialog.find_element(By.CSS_SELECTOR, "input[value='busy']").is_enabled())

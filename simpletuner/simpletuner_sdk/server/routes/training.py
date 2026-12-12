@@ -153,7 +153,7 @@ async def list_launch_workers(
                 "name": worker.name,
                 "gpu": worker.gpu_info.get("name"),
                 "status": status,
-                "multinode_gpus": 0 if status == "on_demand" else worker.multinode_gpus,
+                "multinode_gpus": 0 if status in ("on_demand", "starting") else worker.multinode_gpus,
                 "address": worker.distributed_address,
                 "group_check": bool(worker.gpu_info.get("nccl_group_check")),
             }
@@ -320,8 +320,13 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                         'target="_blank" rel="noopener noreferrer">Manage Vast instances</a></div>'
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
-            state = "queued for" if result.status == "queued" else "submitted to"
             names = ", ".join(escape(w.name) for w in selected)
+            if on_demand and result.status == "queued" and selected[0].provider == "vast":
+                return (
+                    f'<div class="alert alert-info" role="status"><strong>{names}</strong> is starting on Vast.ai. '
+                    f"Training is queued until the worker connects.<br><small>Job ID: {escape(result.job_id)}</small></div>"
+                )
+            state = "queued for" if result.status == "queued" else "submitted to"
             return (
                 f'<div class="alert alert-info">Training {state} <strong>{names}</strong>.'
                 f"<br><small>Job ID: {escape(result.job_id)}</small></div>"

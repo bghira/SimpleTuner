@@ -481,7 +481,11 @@ if (!window.__trainerActionHTMXBound) {
     window.trainingLaunchPicker = (remoteOnly = false) => ({
         ...window.workerGroupSelection(true),
         get startsOnDemand() {
-            return this.selected.length === 1 && this.lookup(this.selected[0])?.status === 'on_demand';
+            return this.selected.length === 1 && ['on_demand', 'starting'].includes(this.lookup(this.selected[0])?.status);
+        },
+        get launchLabel() {
+            if (!this.startsOnDemand) return 'Run on selected workers';
+            return this.lookup(this.selected[0]).status === 'starting' ? 'Queue on starting GPU' : 'Start paid GPU and run';
         },
         get canLaunchSelected() {
             return this.selected.length > 0 && this.selected.every(id => {
