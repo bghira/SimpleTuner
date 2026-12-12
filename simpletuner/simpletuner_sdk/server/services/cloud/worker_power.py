@@ -360,6 +360,7 @@ async def reconcile_power(manager, worker, pending):
                 return
         if (
             instance["intended_status"] != "stopped"
+            or instance.get("next_state") == "running"
             or instance["cur_state"] == "scheduling"
             or instance.get("actual_status") in ("scheduling", "running")
         ):
