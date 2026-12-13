@@ -161,7 +161,7 @@ class EventHandler {
         this.callbackUrl = window.ServerConfig.callbackUrl;
         // EventHandler configured with callback URL
 
-        await this.startFetching();
+        this.startFetching();
         // Clean up on page unload
         window.addEventListener('beforeunload', () => this.cleanup());
     }
@@ -217,7 +217,7 @@ class EventHandler {
             const response = await ApiClient.fetch("/health", {
                 method: 'GET',
                 mode: 'cors',
-                credentials: 'omit',
+                credentials: 'same-origin',
                 cache: 'no-cache',
                 signal: AbortSignal.timeout(2000) // 2 second timeout
             }, { forceApi: true });
@@ -1571,7 +1571,7 @@ class EventHandler {
         }
     }
 
-    async startFetching() {
+    startFetching() {
         // Add initial connection message
         this.isActive = true;
         if (this.pollTimeout) {
@@ -1583,13 +1583,6 @@ class EventHandler {
             message: 'Connecting to callback server...',
             timestamp: new Date().toISOString()
         }]);
-
-        // Check if server is already healthy
-        const isHealthy = await this.checkServerHealth();
-        if (isHealthy) {
-            // Server is already up, mark as connected immediately
-            this.handleConnectionStateChange(true);
-        }
 
         this.fetchBroadcastEvents();
     }

@@ -10,12 +10,16 @@
 
         // Initialize and detect server configuration
         init: async function() {
+            if (!await window.waitForAuthReady()) {
+                return;
+            }
+
             try {
                 // Query the health endpoint on the current host
                 const response = await fetch(`${this.apiBaseUrl}/health`, {
                     method: 'GET',
                     mode: 'cors',
-                    credentials: 'omit',
+                    credentials: 'same-origin',
                     cache: 'no-cache'
                 });
 
