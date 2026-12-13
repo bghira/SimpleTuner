@@ -522,6 +522,17 @@ class TrainingServiceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             training_service.request_manual_checkpoint()
 
+    def test_build_config_bundle_filters_worker_controls(self):
+        bundle = self._build_bundle(
+            {"vast_image_tag": "current", "--delete_stopped": "on", "--model_family": "sdxl"},
+            stored_config={"--vast_image_tag": "old", "delete_stopped": True},
+            destination="worker",
+        )
+        for config in (bundle.config_dict, bundle.complete_config, bundle.save_config):
+            keys = {key.removeprefix("--") for key in config}
+            self.assertFalse(keys & {"vast_image_tag", "delete_stopped"})
+            self.assertIn("model_family", keys)
+
     def test_build_config_bundle_filters_webui_only_fields(self) -> None:
         """Test that webui_only fields are filtered from config_dict and don't appear in trainer configs."""
 

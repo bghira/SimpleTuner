@@ -5,6 +5,7 @@ from argparse import ArgumentTypeError
 from decimal import Decimal
 from ipaddress import ip_address
 
+WORKER_UI_FIELDS = frozenset({"vast_image_tag", "delete_stopped", "worker_removal_text", "worker_removal_acknowledged"})
 WORKER_JSON_INPUTS = ("lycoris_config", "user_prompt_library", "deepspeed_config")
 WORKER_LOG_TAIL_SIZE = 50_000
 WORKER_HEARTBEAT_SECONDS = 30

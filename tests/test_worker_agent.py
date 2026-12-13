@@ -381,6 +381,42 @@ class WorkerAgentJobStartTestCase(unittest.IsolatedAsyncioTestCase):
         finally:
             shutil.rmtree(job_dir, ignore_errors=True)
 
+    async def test_replay_filters_worker_controls_after_input_verification(self):
+        from simpletuner.helpers.configuration.json_file import normalize_args
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        config = {
+            "model_family": "sdxl",
+            "output_dir": str(root / "output"),
+            "vast_image_tag": "example",
+            "--delete_stopped": True,
+        }
+        original = {"dataloader": [{"id": "images"}]}
+        WorkerAgent._prepare_replay_inputs(original, config.copy(), root)
+        event = {
+            "job_id": "retry",
+            "provider": "worker",
+            "config": config,
+            "dataloader": original["dataloader"],
+            "replay_input": original["launch_input"],
+            "replay_output_nonce": "1" * 32,
+            "upload_endpoint": "/upload",
+        }
+        agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker"))
+        with (
+            patch.object(agent, "_job_directory", return_value=root),
+            patch.object(agent, "_report_job_status", new=AsyncMock()),
+            patch("simpletuner.worker_agent.subprocess.Popen"),
+            patch("simpletuner.worker_agent.asyncio.create_task", side_effect=lambda coro: coro.close()),
+        ):
+            await agent._start_job(event)
+
+        args = normalize_args(json.loads(agent._job_config_path.read_text()))
+        self.assertIn("--model_family=sdxl", args)
+        self.assertNotIn("--vast_image_tag=example", args)
+        self.assertNotIn("--delete_stopped", args)
+        self.assertEqual(config["vast_image_tag"], "example")
+
     async def test_download_token_only_reaches_the_training_environment(self):
         agent = WorkerAgent(WorkerConfig("https://orchestrator.example.com", "token", "worker"))
         job_id = f"test-{uuid.uuid4().hex}"
