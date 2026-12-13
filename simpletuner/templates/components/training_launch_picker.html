@@ -29,7 +29,12 @@
                         <small class="d-block text-break" x-show.important="localOutputDefault" x-text="'Output default · ' + localOutputDefault"></small>
                     </button>
                 {% endif %}
-                {% include 'components/worker_group_choices.html' %}
+                {% with compact=true %}{% include 'components/worker_group_choices.html' %}{% endwith %}
+            </div>
+            <div role="status">
+                <template x-for="issue in selectionIssues" :key="issue">
+                    <small class="d-block mb-2" x-text="issue"></small>
+                </template>
             </div>
             <small class="d-block mb-2" x-show.important="hasCompatiblePair()">Select hosts in rank order. The first checked host is rank 0.</small>
             <p x-show="selected.length > 1" x-text="groupSummary()"></p>

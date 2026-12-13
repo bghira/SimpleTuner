@@ -1,12 +1,15 @@
 <template x-for="worker in {{ worker_list | default('workers') }}" :key="worker.id">
-    <label class="list-group-item worker-choice">
+    <label class="list-group-item worker-choice"{% if compact %} :title="selectionIssue(worker)"{% endif %}>
         <input type="checkbox" :value="worker.id" :checked="selected.includes(worker.id)"
+               {% if compact %}:aria-description="selectionIssue(worker)"{% endif %}
                :disabled="!selected.includes(worker.id) && !compatible(worker)" @change="toggle(worker.id, $el.checked)">
         <span class="worker-choice-info">
             <strong x-text="worker.name"></strong>
             <small x-text="workerSummary(worker)"></small>
             <small x-show="worker.output_default" x-text="'Output default · ' + worker.output_default"></small>
-            <small class="worker-choice-reason" x-text="selectionIssue(worker)"></small>
+            {% if not compact %}
+                <small class="worker-choice-reason" x-text="selectionIssue(worker)"></small>
+            {% endif %}
         </span>
         <span class="worker-choice-state">
             <small class="worker-choice-status" :data-status="worker.status" x-text="workerStatus(worker)"></small>
