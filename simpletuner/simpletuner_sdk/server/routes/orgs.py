@@ -79,7 +79,7 @@ class SetOrgQuotaRequest(BaseModel):
         ..., pattern=r"^(concurrent_jobs|jobs_per_day|jobs_per_hour|cost_daily|cost_monthly|local_gpus)$"
     )
     limit_value: float = Field(..., gt=0)
-    action: str = Field(default="block", pattern=r"^(block|warn|require_approval)$")
+    action: str = Field(default="block", pattern=r"^(block|warn|notify|require_approval)$")
 
 
 class SetTeamQuotaRequest(BaseModel):
@@ -89,7 +89,7 @@ class SetTeamQuotaRequest(BaseModel):
         ..., pattern=r"^(concurrent_jobs|jobs_per_day|jobs_per_hour|cost_daily|cost_monthly|local_gpus)$"
     )
     limit_value: float = Field(..., gt=0)
-    action: str = Field(default="block", pattern=r"^(block|warn|require_approval)$")
+    action: str = Field(default="block", pattern=r"^(block|warn|notify|require_approval)$")
 
 
 # ==================== Access Control Helpers ====================

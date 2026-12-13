@@ -356,7 +356,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
             await self._consume_reservation()
 
             # Audit
-            ctx.log_audit(
+            await ctx.log_audit(
                 action="job.submitted",
                 job_id=result.job_id,
                 provider=self.provider,
@@ -559,7 +559,7 @@ class CancelJobCommand(Command[CancelJobData]):
             },
         )
 
-        ctx.log_audit(
+        await ctx.log_audit(
             action="job.cancelled",
             job_id=self.job_id,
             provider=job.provider,
@@ -643,7 +643,7 @@ class DeleteJobCommand(Command[DeleteJobData]):
                 error_code="DELETE_FAILED",
             )
 
-        ctx.log_audit(
+        await ctx.log_audit(
             action="job.deleted",
             job_id=self.job_id,
             provider=job.provider if job else None,

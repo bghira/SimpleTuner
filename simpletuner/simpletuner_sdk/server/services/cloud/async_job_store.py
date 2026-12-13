@@ -274,7 +274,13 @@ class AsyncJobStore:
 
     async def get_job_history_for_chart(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job history aggregated by day."""
-        return await self._metrics.get_daily_breakdown(days, provider)
+        jobs = {row["date"]: row for row in await self._metrics.get_daily_breakdown(days, provider)}
+        costs = await self.spending.daily_costs(days, provider=provider)
+        rows = []
+        for day in sorted(jobs.keys() | costs.keys()):
+            row = jobs.get(day, dict(date=day, total_jobs=0, completed=0, failed=0, cancelled=0, local_jobs=0, cloud_jobs=0))
+            rows.append(dict(row, total_cost_usd=costs.get(day, 0)))
+        return rows
 
     async def average_prediction_duration(self, provider: str, profile: str):
         return await self._metrics.average_prediction_duration(provider, profile)

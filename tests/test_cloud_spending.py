@@ -94,6 +94,7 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
                 month = await route.get_metrics(days=30, provider="vast")
                 self.assertEqual((month.total_cost, month.job_count), (6, 2))
                 self.assertEqual(sum(day["total_cost_usd"] for day in month.cost_by_day), 6)
+                self.assertEqual(sum(day["total_jobs"] for day in month.cost_by_day), 2)
                 replica = await route.get_metrics(days=30, provider="replicate")
                 self.assertEqual((replica.total_cost, replica.job_count), (3, 1))
                 combined = await route.get_metrics(days=30)

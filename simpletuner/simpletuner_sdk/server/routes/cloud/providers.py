@@ -91,9 +91,9 @@ async def update_provider_config(
             )
         config["cost_limit_period"] = update.cost_limit_period
     if update.cost_limit_action is not None:
-        if update.cost_limit_action not in {"warn", "block"}:
+        if update.cost_limit_action not in {"warn", "block", "notify"}:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Cost limit action must be 'warn' or 'block'"
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Cost limit action must be 'warn', 'notify' or 'block'"
             )
         config["cost_limit_action"] = update.cost_limit_action
 

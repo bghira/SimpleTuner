@@ -83,6 +83,7 @@ class AdmissionTests(EnterpriseCase):
         self.assertCountEqual([r.status_code for r in results], [200, 400], [r.text for r in results])
         self.client.run_job.assert_awaited_once()
         self.assertEqual((await self.jobs.get_job("prediction")).user_id, self.user.id)
+        self.assertTrue(any(event["job_id"] == "prediction" for event in await self.jobs.get_audit_log()))
         self.assertEqual((await self.submit())["job_id"], "prediction")
         self.assertIsNone(self.reviews.pending_submission(key))
 

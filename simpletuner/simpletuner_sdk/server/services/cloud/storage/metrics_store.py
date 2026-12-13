@@ -95,7 +95,7 @@ class MetricsStore(AsyncSQLiteStore):
             provider: Restrict the breakdown to this provider.
 
         Returns:
-            List of daily stats dicts with date, counts, and costs
+            Daily job counts by status and type
         """
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
@@ -108,8 +108,7 @@ class MetricsStore(AsyncSQLiteStore):
                 SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed,
                 SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled,
                 SUM(CASE WHEN job_type = 'local' THEN 1 ELSE 0 END) as local_jobs,
-                SUM(CASE WHEN job_type = 'cloud' THEN 1 ELSE 0 END) as cloud_jobs,
-                COALESCE(SUM(cost_usd), 0) as total_cost_usd
+                SUM(CASE WHEN job_type = 'cloud' THEN 1 ELSE 0 END) as cloud_jobs
             FROM jobs
             WHERE created_at >= ? AND (? IS NULL OR provider = ?)
             GROUP BY date(created_at)
@@ -127,7 +126,6 @@ class MetricsStore(AsyncSQLiteStore):
                 "cancelled": row["cancelled"],
                 "local_jobs": row["local_jobs"],
                 "cloud_jobs": row["cloud_jobs"],
-                "total_cost_usd": row["total_cost_usd"],
             }
             for row in rows
         ]

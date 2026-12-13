@@ -214,7 +214,11 @@ async def get_user_quotas(
     statuses = await quota_checker.check_all_quotas(user_id)
     can_submit, blocking_statuses = await quota_checker.can_submit_job(user_id)
 
-    blocking_reasons = [s.message for s in blocking_statuses if s.message and s.is_exceeded and s.action != QuotaAction.WARN]
+    blocking_reasons = [
+        s.message
+        for s in blocking_statuses
+        if s.message and s.is_exceeded and s.action in (QuotaAction.BLOCK, QuotaAction.REQUIRE_APPROVAL)
+    ]
 
     return UserQuotasResponse(
         user_id=user_id,
@@ -249,7 +253,11 @@ async def get_my_quotas(
     statuses = await quota_checker.check_all_quotas(user.id)
     can_submit, blocking_statuses = await quota_checker.can_submit_job(user.id)
 
-    blocking_reasons = [s.message for s in blocking_statuses if s.message and s.is_exceeded and s.action != QuotaAction.WARN]
+    blocking_reasons = [
+        s.message
+        for s in blocking_statuses
+        if s.message and s.is_exceeded and s.action in (QuotaAction.BLOCK, QuotaAction.REQUIRE_APPROVAL)
+    ]
 
     return UserQuotasResponse(
         user_id=user.id,
@@ -298,7 +306,7 @@ async def estimate_cost_impact(
         for quota in quota.thresholds:
             limit = quota.limit_value
             exceeds = usage.spent >= limit or projected > limit
-            if exceeds and quota.action != QuotaAction.WARN:
+            if exceeds and quota.action in (QuotaAction.BLOCK, QuotaAction.REQUIRE_APPROVAL):
                 would_exceed = True
             impacts.append(
                 {
@@ -338,6 +346,7 @@ def _quota_action_description(qa: QuotaAction) -> str:
     descriptions = {
         QuotaAction.BLOCK: "Block the action when quota is exceeded",
         QuotaAction.WARN: "Allow but show warning when quota is exceeded",
+        QuotaAction.NOTIFY: "Allow and notify configured recipients",
         QuotaAction.REQUIRE_APPROVAL: "Require admin approval when quota is exceeded",
     }
     return descriptions.get(qa, "")

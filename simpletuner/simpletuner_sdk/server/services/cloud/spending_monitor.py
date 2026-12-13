@@ -157,6 +157,54 @@ async def reconcile_spending(store, *, bills, polling=False):
     )
 
 
+async def send_spending_alerts(store):
+    from .auth.quotas import QuotaChecker, QuotaType
+    from .auth.user_store import UserStore
+    from .notification import get_notifier
+    from .notification.protocols import NotificationEventType as Event
+
+    events = {}
+    for provider in ("replicate", "vast"):
+        state = await provider_status(store, provider)
+        if not state["message"]:
+            continue
+        key = f"{provider}:{state['period']}:{state['limit_amount']}"
+        level = 2 if state["is_exceeded"] else 1
+        event = Event.COST_LIMIT_EXCEEDED if level == 2 else Event.COST_LIMIT_WARNING
+        events[key] = (
+            level,
+            event,
+            dict(title=f"{provider} spending", message=state["message"], data=dict(provider=provider, **state)),
+        )
+
+    users = UserStore()
+    if await users.list_all_quotas():
+        checker = QuotaChecker(store, users)
+        for user_id in await store.spending.alert_users():
+            for status in await checker.check_all_quotas(user_id):
+                if status.quota_type == QuotaType.LOCAL_GPUS or not status.message:
+                    continue
+                key = f"user:{user_id}:{status.quota_type.value}:{status.limit_value}"
+                level = 2 if status.is_exceeded else 1
+                event = Event.QUOTA_EXCEEDED if level == 2 else Event.QUOTA_WARNING
+                events[key] = (
+                    level,
+                    event,
+                    dict(title="Training quota", user_id=user_id, message=status.message, data=status.to_dict()),
+                )
+
+    for key in await store.spending.claim_alerts({k: v[0] for k, v in events.items()}):
+        level, event, context = events[key]
+        try:
+            results = await get_notifier().notify(event, dict(context, severity="error" if level == 2 else "warning"))
+            if any(result.success for result in results):
+                await store.spending.confirm_alert(key, level)
+            if not results or not all(result.success for result in results):
+                logger.warning("Spending alert missing a route or delivery failed for %s", key)
+        except Exception:
+            logger.exception("Failed to dispatch spending alert for %s", key)
+
+
 async def monitor_spending(stop, tasks):
     from .async_job_store import AsyncJobStore
 
@@ -170,6 +218,7 @@ async def monitor_spending(stop, tasks):
             await reconcile_spending(store, bills=bills, polling=tasks.is_polling_active)
             if bills:
                 next_bill = time.monotonic() + 300
+            await send_spending_alerts(store)
         except Exception:
             logger.exception("Spending reconciliation failed")
         try:
