@@ -1201,6 +1201,9 @@ class DatasetViewerService:
 
         args_dict = {k: getattr(scan_args, k, None) for k in vars(scan_args)}
         config = create_backend_config(dataset_config, args_dict)
+        if config.backend_type == "huggingface":
+            # Finish lazy initialization before sharing the backend across viewer requests.
+            config.huggingface_auto_load = True
 
         builder = create_backend_builder(config.backend_type, accelerator, scan_args)
         return builder.build(config)
@@ -1451,12 +1454,13 @@ class DatasetViewerService:
                 else:
                     thumb_data = self._read_remote_thumbnail(dataset_config, file_path, max_size)
 
+                source = "Hugging Face dataset" if backend_type == "huggingface" else "remote"
                 thumbnails.append(
                     ViewerThumbnailInfo(
                         path=file_path,
                         filename=display_name,
                         thumbnail=thumb_data,
-                        error=None if thumb_data else "Failed to load remote image",
+                        error=None if thumb_data else f"Failed to load {source} image",
                     )
                 )
 

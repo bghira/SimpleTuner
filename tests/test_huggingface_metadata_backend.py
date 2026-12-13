@@ -48,6 +48,50 @@ class _MinimalHuggingfaceMetadataBackend(HuggingfaceMetadataBackend):
 
 
 class HuggingfaceMetadataBackendTests(unittest.TestCase):
+    def test_image_read_retries_the_same_snapshot_only_once(self):
+        from datasets import Features, Image
+
+        source = HuggingfaceDatasetsBackend(None, "images", "example/photos", hf_dataset_token_names=("reader",))
+        revision = "b" * 40
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("huggingface_hub.constants.HF_HUB_CACHE", directory),
+            patch("huggingface_hub.hf_hub_download") as download,
+            patch("simpletuner.helpers.data_backend.huggingface.sdk_token", return_value="test-token") as token,
+        ):
+            image = Path(directory) / "datasets--example--photos" / "snapshots" / revision / "image.jpg"
+            source.dataset = Dataset.from_dict({"image": [str(image)]}, features=Features({"image": Image()}))
+            with self.assertRaises(FileNotFoundError):
+                source.read("0.jpg")
+            token.assert_called_once_with(("reader",))
+            download.assert_called_once_with(
+                repo_id="example/photos", repo_type="dataset", revision=revision, filename="image.jpg", token="test-token"
+            )
+
+    def test_missing_files_outside_the_dataset_snapshot_do_not_trigger_downloads(self):
+        from datasets import Features, Image
+
+        source = HuggingfaceDatasetsBackend(None, "images", "example/photos")
+        revision = "a" * 40
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("huggingface_hub.constants.HF_HUB_CACHE", directory),
+            patch("huggingface_hub.hf_hub_download") as download,
+        ):
+            for path in (
+                "local/image.jpg",
+                f"datasets--other--photos/snapshots/{revision}/image.jpg",
+                "datasets--example--photos/snapshots/main/image.jpg",
+                f"datasets--example--photos/snapshots/{revision}/../image.jpg",
+            ):
+                with self.subTest(path=path):
+                    source.dataset = Dataset.from_dict(
+                        {"image": [str(Path(directory) / path)]}, features=Features({"image": Image()})
+                    )
+                    with self.assertRaises(FileNotFoundError):
+                        source.get_dataset_item(0)
+            download.assert_not_called()
+
     def test_null_caption_and_description_do_not_create_training_text(self):
         backend = HuggingfaceMetadataBackend.__new__(HuggingfaceMetadataBackend)
         backend.dataset_type = "image"
