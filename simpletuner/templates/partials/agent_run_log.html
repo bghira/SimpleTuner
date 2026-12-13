@@ -1,6 +1,21 @@
 {% macro agent_log_entries(entries, log) %}
     <template x-for="(entry, index) in {{ entries }}.slice(0, {{ log }}.visibleEntries)" :key="index">
         <div class="mb-2">
+            <template x-if="entry.type === 'command'">
+                <div class="border rounded p-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="agent-log-text flex-grow-1">ran command: <code x-text="entry.text"></code></div>
+                        <span class="text-danger text-nowrap" x-show="entry.failure" x-text="entry.failure"></span>
+                        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
+                                x-show="entry.output" :aria-expanded="entry.expanded"
+                                @click="entry.expanded = !entry.expanded"
+                                x-text="entry.expanded ? 'Hide output' : 'Show output'"></button>
+                    </div>
+                    <template x-if="entry.expanded">
+                        <pre class="agent-log-text mt-2 mb-0" x-text="entry.output"></pre>
+                    </template>
+                </div>
+            </template>
             <template x-if="entry.type === 'event'">
                 <div class="border rounded p-2">
                     <strong class="text-break" x-text="entry.label"></strong>
