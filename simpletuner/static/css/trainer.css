@@ -130,7 +130,7 @@ body {
     height: 100dvh; /* Dynamic viewport height for mobile - accounts for browser chrome */
     max-height: -webkit-fill-available; /* iOS Safari fix */
     overflow: hidden;
-    z-index: 1060; /* Above backdrop (1050) and event dock (1030) */
+    z-index: 1049; /* Below Bootstrap's modal backdrop (1050) */
     transition: transform 0.3s ease;
 }
 
@@ -760,7 +760,7 @@ body {
     inset: 0;
     background: var(--black-50);
     backdrop-filter: blur(2px);
-    z-index: 1050; /* Above event dock (1030) but below sidebar (1060) */
+    z-index: 1048; /* Above the dock and agent chat, below the sidebar */
 }
 
 /* Environments tab mobile toolbar - hidden by default on desktop */
