@@ -1058,6 +1058,8 @@ class TestWebshartParquetBackend(unittest.TestCase):
                     self.assertFalse(runtime.prepare_for_training(request))
                 with patch.object(metadata.runtime_args, "data_backend_sampling", "auto-weighting"):
                     self.assertFalse(runtime.prepare_for_training(online))
+                with patch.dict(metadata.active_dataset_config["webshart"], materialize_index=True):
+                    self.assertFalse(runtime.prepare_for_training(online))
                 self.assertTrue(runtime.prepare_for_training(online))
                 metadata.load_image_metadata()
                 self.assertIsNone(runtime.describe().accepted_samples)
@@ -1203,7 +1205,7 @@ class TestWebshartParquetBackend(unittest.TestCase):
         if not hasattr(self.backend.webshart, "TransformCache"):
             self.skipTest("Requires Webshart native transform cache support")
         config = {
-            "webshart": {"sampling_policy": "shard_local"},
+            "webshart": {"sampling_policy": "shard_local", "transform_cache_gb": 0.25},
             "caption_strategy": "webshart",
             "resolution": 64,
             "resolution_type": "pixel",
@@ -1233,7 +1235,9 @@ class TestWebshartParquetBackend(unittest.TestCase):
         with patch.object(provider, "_scan_rows", side_effect=AssertionError("implicit migration")):
             provider.compute_aspect_ratio_bucket_indices()
         self.assertEqual(provider.describe().view_revision, legacy_revision)
-        provider.compute_aspect_ratio_bucket_indices(ignore_existing_cache=True)
+        with patch.object(self.backend.webshart, "TransformCache", wraps=self.backend.webshart.TransformCache) as create:
+            provider.compute_aspect_ratio_bucket_indices(ignore_existing_cache=True)
+        self.assertEqual(create.call_args.kwargs["max_disk_bytes"], 2**28)
         self.assertEqual(provider.read_page(limit=10), (refs, 2))
         self.assertEqual(provider.get_metadata_batch(refs), legacy_geometry)
         missing = self.backend.sample_id(0, 1, "part.parquet/000000000001.jpg")

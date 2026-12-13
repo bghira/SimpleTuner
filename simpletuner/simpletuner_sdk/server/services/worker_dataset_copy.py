@@ -7,13 +7,12 @@ import stat
 import time
 from pathlib import Path
 
+from simpletuner.helpers.disk_use_estimator import MEDIA_TYPES, active_datasets
 from simpletuner.helpers.training import image_file_extensions
 from simpletuner.worker_artifacts import tar_chunks
 
-from .configs_service import ConfigsService
 from .output_storage import StorageConflict
 
-DATA_TYPES = {"image", "video", "audio", "conditioning", "eval"}
 CHANGED = "The local dataset changed or is unavailable. Review the worker launch again."
 
 
@@ -36,12 +35,13 @@ class DatasetInventory:
         self.complete = True
         self.paths = {}
         self.slots = {}
+        self.media_counts = {}
         self.files = {}
         self.error = None
-        for index, dataset in enumerate(datasets or []):
-            if ConfigsService._is_truthy(dataset.get("disabled")) or dataset.get("type") not in ("local", None, ""):
+        for index, dataset in active_datasets(datasets):
+            if dataset.get("type") not in ("local", None, ""):
                 continue
-            if dataset.get("dataset_type", "image") not in DATA_TYPES:
+            if dataset.get("dataset_type", "image") not in MEDIA_TYPES:
                 continue
             directory = dataset.get("instance_data_dir")
             if not directory:
@@ -80,6 +80,7 @@ class DatasetInventory:
     def _scan(self, directory, slot):
         pending = [directory]
         media = set()
+        count = 0
         captions = {}
         while pending:
             current = pending.pop()
@@ -103,10 +104,13 @@ class DatasetInventory:
                     extension = path.suffix.lower().lstrip(".")
                     name = f"{slot}/{path.relative_to(directory).as_posix()}"
                     if extension in image_file_extensions:
+                        count += 1
                         media.add(path.with_suffix(""))
                         self.files[name] = path, _identity(info)
                     elif extension in ("txt", "caption"):
                         captions[name] = path, _identity(info)
+        if self.complete:
+            self.media_counts[slot] = count
         if not media:
             self.error = "No supported media found in one or more local dataset folders."
         for name, (path, identity) in captions.items():

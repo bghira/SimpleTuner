@@ -97,6 +97,9 @@ class DatasetCopyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(estimate["copy"]["bytes"], 1048607)
         self.assertEqual(estimate["copy"]["slots"], {"0": 0, "1": 0})
         self.assertGreater(estimate["copy"]["buffer_bytes"], estimate["buffer_bytes"])
+        self.assertEqual(estimate["transfer_bytes"], 0)
+        self.assertEqual(estimate["copy"]["transfer_bytes"], self.plan["bytes"])
+        self.assertEqual(estimate["copy"]["subtotal_bytes"] - estimate["subtotal_bytes"], self.plan["bytes"])
         for value in [0, -2, 3.5, True, 99999]:
             with self.assertRaises(ValidationError):
                 DatasetCopyChoice(fingerprint=self.plan["fingerprint"], hours=value)

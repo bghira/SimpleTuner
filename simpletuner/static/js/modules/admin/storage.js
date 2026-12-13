@@ -357,6 +357,12 @@ window.workerDiskPreview = () => ({
     get space() {
         return this.copyDatasets && this.disk?.copy ? this.disk.copy : this.disk;
     },
+    get stagingCheckpoint() {
+        return !!this.source && this.source !== '@choose';
+    },
+    get requiredGB() {
+        return this.stagingCheckpoint ? this.space.resume_disk_gb : this.space.disk_gb;
+    },
     size(bytes) {
         if (bytes == null) return 'Unknown';
         if (!bytes) return '0 B';

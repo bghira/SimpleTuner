@@ -26,6 +26,27 @@ global.navigator.clipboard = {
 require('../../simpletuner/static/js/modules/admin/storage.js');
 require('../../simpletuner/static/js/modules/admin/workers.js');
 
+describe('workerDiskPreview', () => {
+    test('selects per-worker capacity for the current transfer and resume choices', () => {
+        const preview = window.workerDiskPreview();
+        preview.disk = {
+            disk_gb: 20, resume_disk_gb: 25,
+            copy: { disk_gb: 28, resume_disk_gb: 33, workers: 4 },
+        };
+        expect(preview.requiredGB).toBe(20);
+        preview.copyDatasets = true;
+        expect(preview.requiredGB).toBe(28);
+        preview.source = '@choose';
+        expect(preview.requiredGB).toBe(28);
+        preview.source = 'earlier-run';
+        expect(preview.requiredGB).toBe(33);
+        preview.copyDatasets = false;
+        expect(preview.requiredGB).toBe(25);
+        preview.source = '';
+        expect(preview.requiredGB).toBe(20);
+    });
+});
+
 describe('adminWorkerMethods', () => {
     let context;
 

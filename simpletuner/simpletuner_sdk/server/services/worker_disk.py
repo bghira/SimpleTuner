@@ -1,232 +1,211 @@
 """Estimate peak per-worker disk use without loading models or moving training data."""
 
-import json
 import math
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from huggingface_hub import snapshot_download
-from huggingface_hub.errors import LocalEntryNotFoundError
+import httpx
+from huggingface_hub import HfApi, constants, snapshot_download
+from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, LocalEntryNotFoundError, SafetensorsParsingError
 from huggingface_hub.utils import HFValidationError
 from safetensors import SafetensorError, safe_open
 
+from simpletuner.helpers.disk_use_estimator import GB, DatasetSize, TrainingDiskUseEstimator
 from simpletuner.helpers.models.registry import ModelRegistry
+from simpletuner.helpers.webshart_disk import catalogue_key
 
 from .configs_service import ConfigsService
-from .worker_config import resolve_worker_dataset_snapshot
+from .webshart_disk import measure_webshart
+from .worker_config import resolve_worker_config_snapshot
 from .worker_dataset_copy import DatasetInventory
 
-GB = 10**9
+_HEADER_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="worker-disk")
 
 
-def _snapshot(config):
+def _hub_size(dataset, deadline):
+    """Use public dataset viewer statistics only for the matching config and split."""
+    hf = dataset.get("huggingface") or {}
+    settings = {**hf, **dataset}
+    repo = settings.get("dataset_name") or ""
+    if (
+        constants.HF_HUB_OFFLINE
+        or constants.ENDPOINT != "https://huggingface.co"
+        or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo)
+        or settings.get("revision") not in (None, "", "main")
+        or settings.get("data_files")
+    ):
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    try:
+        response = httpx.get("https://datasets-server.huggingface.co/size", params={"dataset": repo}, timeout=remaining)
+        response.raise_for_status()
+        data = response.json()
+        if data.get("partial"):
+            return None
+        configs = data["size"]["configs"]
+        name = settings.get("dataset_config") or (configs[0]["config"] if len(configs) == 1 else "default")
+        for config in configs:
+            if config["config"] != name:
+                continue
+            for split in data["size"]["splits"]:
+                if split["config"] == name and split["split"] == (settings.get("split") or "train"):
+                    # Non-streaming datasets can keep downloads and prepared Arrow files together.
+                    return DatasetSize(
+                        samples=int(split["num_rows"]),
+                        source_bytes=int(config["num_bytes_original_files"]) + int(config["num_bytes_memory"]),
+                        source_key=(repo, name),
+                    )
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        return None
+    return None
+
+
+def _cached_shapes(paths):
+    for path in paths:
+        with safe_open(path, framework="np") as weights:
+            for name in weights.keys():
+                yield name, weights.get_slice(name).get_shape()
+
+
+def _hub_shapes(api, repo, sha, paths, deadline):
+    def header(path):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        return api.parse_safetensors_file_metadata(repo, path, revision=sha, timeout=remaining)
+
+    for metadata in _HEADER_POOL.map(header, paths, timeout=deadline - time.monotonic()):
+        for name, tensor in metadata.tensors.items():
+            yield name, tensor.shape
+
+
+def _model_metadata(estimator, token, model, parameters, notes):
+    config = estimator.config
     family = config.get("model_family")
     repo = config.get("pretrained_model_name_or_path") or ConfigsService._resolve_pretrained_path(
         family, config.get("model_flavour")
     )
     revision = config.get("revision") or "main"
     if not repo or not re.fullmatch(r"[\w.-]+", revision) or ".." in revision:
-        return None
+        return model, parameters
+    cls = ModelRegistry.get(family or "")
+    folder = estimator.model_subfolder(cls)
+    files = []
     try:
-        return Path(snapshot_download(repo, revision=revision, local_files_only=True))
-    except (LocalEntryNotFoundError, HFValidationError):
-        return None
+        snapshot = Path(snapshot_download(repo, revision=revision, local_files_only=True))
+        files = list(snapshot.glob("*.safetensors")) + list(snapshot.glob("*/*.safetensors"))
+    except LocalEntryNotFoundError:
+        pass
+    except HFValidationError:
+        return model, parameters
 
+    if files:
+        component = [path for path in files if path.parent.name == folder]
+        if component and not parameters:
+            try:
+                parameters = estimator.trainable_parameters(cls, _cached_shapes(component))
+            except SafetensorError:
+                notes.append("Cached weight headers could not be read.")
+        if component or not folder:
+            model = model or sum(path.stat().st_size for path in files) or None
+            notes.append("Cached safetensors can include variants or omit components the worker will download.")
+            return model, parameters
 
-def _trainable_parameters(config, files):
-    if any(ConfigsService._is_truthy(config.get(key)) for key in ("train_text_encoder", "controlnet")):
-        return None
-    model = ModelRegistry.get(config.get("model_family") or "")
-    if not model or not getattr(model, "MODEL_SUBFOLDER", None):
-        return None
-    adapter = config.get("model_type") == "lora"
-    if adapter and config.get("lora_type", "standard") != "standard":
-        return None
-    if adapter:
-        targets = config.get("peft_lora_target_modules") or getattr(model, "DEFAULT_LORA_TARGET", None)
-        if isinstance(targets, str):
-            if not targets.strip().startswith("["):
-                return None
-            targets = json.loads(targets)
-        if not targets:
-            return None
-        rank = int(config.get("lora_rank") or 16)
-        suffixes = tuple(f".{target}.weight" for target in targets)
-    params = 0
-    seen = set()
-    for path in files:
-        if path.parent.name != model.MODEL_SUBFOLDER:
-            continue
-        with safe_open(path, framework="np") as weights:
-            for name in weights.keys():
-                # Cached precision variants share the same parameter names.
-                if name in seen:
-                    continue
-                seen.add(name)
-                shape = weights.get_slice(name).get_shape()
-                if not adapter:
-                    params += math.prod(shape)
-                elif len(shape) == 2 and ("." + name).endswith(suffixes):
-                    params += sum(shape) * rank
-    return params or None
-
-
-def _checkpoint_counts(config, notes):
-    steps = int(config.get("max_train_steps") or 0)
-    legacy = config.get("checkpointing_steps")
-    interval = int(config.get("checkpoint_step_interval", 500 if legacy is None else legacy) or legacy or 0)
-    rolling = int(config.get("checkpointing_rolling_steps") or 0)
-    epoch_interval = int(config.get("checkpoint_epoch_interval") or 0)
-    epochs = int(config.get("num_train_epochs") or 0)
-
-    def count(interval, duration):
-        if interval <= 0:
-            return 0
-        return duration // interval if duration > 0 else None
-
-    regular = count(interval, steps)
-    by_epoch = count(epoch_interval, epochs)
-    if regular is None or by_epoch is None:
-        regular = None
-    else:
-        regular += by_epoch
-    frequent = count(rolling, steps)
-    if interval > 0 and rolling > 0:
-        # A regular checkpoint wins on coincident steps.
-        if rolling % interval == 0:
-            frequent = 0
-        elif steps > 0:
-            frequent -= steps // math.lcm(interval, rolling)
-
-    def retained(total, limit):
-        if limit and int(limit) > 0:
-            return (int(limit), True) if total is None else (min(total, int(limit)), total > int(limit))
-        if total is None:
-            return None, True
-        return total, False
-
-    normal, prune = retained(regular, config.get("checkpoints_total_limit", 5))
-    frequent, prune_rolling = retained(frequent, config.get("checkpoints_rolling_total_limit", 1))
-    if normal is None or frequent is None:
-        notes.append("Unlimited retention with unknown duration. Budget for additional checkpoints.")
-    return normal, frequent, prune or prune_rolling
+    if constants.HF_HUB_OFFLINE or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        return model, parameters
+    api = HfApi(token=token or False)
+    deadline = time.monotonic() + 6
+    try:
+        info = api.model_info(repo, revision=revision, files_metadata=True, timeout=3)
+        weights = [f for f in info.siblings if f.rfilename.endswith(".safetensors") and f.rfilename.count("/") <= 1]
+        if folder and any(f.rfilename.startswith(folder + "/") for f in weights):
+            # Diffusers repositories can also publish a merged single-file model.
+            weights = [f for f in weights if "/" in f.rfilename]
+        if weights and not model and all(f.size for f in weights):
+            model = sum(f.size for f in weights)
+            notes.append(f"Hub estimate for {repo} includes all weight variants. External components need extra space.")
+        if folder and not parameters:
+            paths = [f.rfilename for f in weights if f.rfilename.startswith(folder + "/")]
+            parameters = estimator.trainable_parameters(cls, _hub_shapes(api, repo, info.sha, paths, deadline))
+    except GatedRepoError:
+        notes.append("Check your Hugging Face login and access to the gated model to read its tensor shapes.")
+    except (HfHubHTTPError, httpx.RequestError, TimeoutError, SafetensorsParsingError):
+        notes.append("Could not finish reading Hugging Face metadata. Check access or enter the missing figures.")
+    return model, parameters
 
 
 class WorkerDiskEstimator:
     def __init__(self, config, config_dir, dataset_root, *, unrestricted=False):
-        self.config, self.datasets = resolve_worker_dataset_snapshot(config, config_dir)
+        self.config, self.datasets = resolve_worker_config_snapshot(config, config_dir)
+        self.estimator = TrainingDiskUseEstimator(self.config, self.datasets)
         self.root = dataset_root
         self.unrestricted = unrestricted
 
-    def _datasets(self, notes):
-        webshart = 0
-        has_webshart = False
-        if self.datasets is None:
-            notes.append("Dataset configuration is on the worker. Its contents and cache sizes are unknown.")
-        for dataset in self.datasets or []:
-            if not isinstance(dataset, dict):
-                raise ValueError("Expected a dataset object")
-            if ConfigsService._is_truthy(dataset.get("disabled")):
-                continue
-            if dataset.get("type") == "webshart":
-                block = dataset.get("webshart") or {}
-                if not isinstance(block, dict):
-                    raise ValueError("Expected Webshart settings")
-                shards = block.get("shard_cache_gb", dataset.get("shard_cache_gb"))
-                for budget in (25 if shards is None else float(shards), float(block.get("repacked_cache_gb", 0))):
-                    if budget < 0:
-                        raise ValueError("Invalid cache limit")
-                    webshart += math.ceil(budget * 1024**3)
-                has_webshart = True
-        if has_webshart:
-            notes.append("Webshart index and local geometry databases need space beyond the shard cache.")
-        inventory = DatasetInventory(self.datasets, self.root, unrestricted=self.unrestricted)
-        return {
-            "webshart_bytes": webshart,
-            "local_directories": len(inventory.paths),
-            "local_bytes": inventory.local_bytes,
-            "local_complete": inventory.complete,
-            "copy": inventory.plan(),
-            "copy_error": inventory.error,
+    def _dataset_sizes(self, inventory, notes):
+        sizes = {
+            int(index): DatasetSize(samples=inventory.media_counts.get(slot)) for index, slot in inventory.slots.items()
         }
+        deadline = None
+        catalogues = {}
+        for index, dataset in self.estimator.media_datasets.items():
+            if dataset.get("type") in ("huggingface", "webshart") and deadline is None:
+                deadline = time.monotonic() + 3
+            if dataset.get("type") == "webshart":
+                key = catalogue_key(dataset, index)
+                if key not in catalogues:
+                    catalogues[key] = measure_webshart(dataset, self.root, self.unrestricted, deadline, notes)
+                sizes[index] = catalogues[key]
+            elif dataset.get("type") == "huggingface":
+                sizes[index] = _hub_size(dataset, deadline)
+        return sizes
 
-    def _model(self, model_gb, trainable_millions, notes):
+    def _model(self, model_gb, trainable_millions, notes, hf_token):
         config = self.config
         model = math.ceil(model_gb * GB) if model_gb else None
         parameters = math.ceil(trainable_millions * 10**6) if trainable_millions else None
         if not model or not parameters:
-            snapshot = _snapshot(config)
-            if snapshot:
-                files = list(snapshot.glob("*.safetensors")) + list(snapshot.glob("*/*.safetensors"))
-                model = model or sum(path.stat().st_size for path in files) or None
-                if not parameters:
-                    try:
-                        parameters = _trainable_parameters(config, files)
-                    except SafetensorError:
-                        notes.append("Cached weight headers could not be read.")
-                notes.append("Cached safetensors can include variants or omit components the worker will download.")
+            model, parameters = _model_metadata(self.estimator.model, hf_token, model, parameters, notes)
         if not model:
             notes.append("Model download size unknown. Include the base model, VAE and encoders.")
         if not parameters:
-            notes.append("Trainable parameter count unknown. Checkpoint size is excluded.")
+            notes.append(
+                "Checkpoint size excluded. Enter the trainable parameter count in millions for a complete estimate."
+            )
         elif not trainable_millions and config.get("model_type") == "lora":
-            notes.append("LoRA count uses the configured rank and matching linear layers. Specialized targets can differ.")
+            if config.get("lora_type") == "lycoris":
+                notes.append("LoKr uses the configured factors and matching attention projections.")
+            else:
+                notes.append(
+                    "LoRA count uses the configured rank and matching linear layers. Specialized targets can differ."
+                )
         return model, parameters
 
-    def estimate(self, *, model_gb=None, trainable_millions=None, extra_gb=0):
-        config = self.config
+    def estimate(self, *, model_gb=None, trainable_millions=None, extra_gb=0, hf_token=None):
+        inventory = DatasetInventory(self.datasets, self.root, unrestricted=self.unrestricted)
+        plan = inventory.plan()
         notes = []
-        datasets = self._datasets(notes)
-        model, parameters = self._model(model_gb, trainable_millions, notes)
-        adapter = config.get("model_type") == "lora"
-        dtype = config.get("mixed_precision", "bf16")
-        if adapter and config.get("adapter_model_precision") == "fp32":
-            dtype = "fp32"
-        width = 2 if dtype in ("fp16", "bf16") else 4
-        weights = (parameters or 0) * width
-        optimizer = config.get("optimizer", "adamw_bf16")
-        # AdamW BF16 also saves a stochastic rounding shift tensor.
-        state = (parameters or 0) * (6 if optimizer == "adamw_bf16" else 8)
-        if optimizer not in ("adamw_bf16", "torch-adamw"):
-            notes.append("Optimizer budget assumes two FP32 moment buffers.")
-        # EMA saves FP32 shadows and a separate inference export.
-        ema = (parameters or 0) * (4 + (width if adapter else 4)) if ConfigsService._is_truthy(config.get("use_ema")) else 0
-        checkpoint = weights + state + ema
-        normal, rolling, prune = _checkpoint_counts(config, notes)
-        # Save precedes pruning. The final export and the in-flight checkpoint are separate peaks.
-        export = weights if adapter else max(weights, model or 0)
-        peak = ((normal or 0) + (rolling or 0)) * checkpoint + max(export, checkpoint if prune else 0)
-        extra = math.ceil(extra_gb * GB)
-        subtotal = (model or 0) + datasets["webshart_bytes"] + peak + extra
-
-        def buffered(size):
-            return (size * 115 + 99) // 100
-
-        if plan := datasets["copy"]:
-            with_copy = subtotal + plan["bytes"]
-            plan.update(
+        model, parameters = self._model(model_gb, trainable_millions, notes, hf_token)
+        result = self.estimator.estimate(
+            model_bytes=model,
+            trainable_parameters=parameters,
+            dataset_sizes=self._dataset_sizes(inventory, notes),
+            transfer_bytes=plan["bytes"] if plan else None,
+            extra_bytes=math.ceil(extra_gb * GB),
+        )
+        if plan:
+            result["copy"].update(
+                plan,
                 datasets=[self.datasets[int(i)].get("id") or f"Dataset {int(i)+1}" for i in plan["slots"]],
-                disk_gb=math.ceil(buffered(with_copy) / GB),
-                resume_disk_gb=math.ceil(buffered(with_copy + checkpoint) / GB),
-                buffer_bytes=buffered(with_copy) - with_copy,
             )
-
+        result["notes"].extend(notes)
         return {
-            "mode": "LoRA" if adapter else "Full model",
-            "weight_bytes": width,
-            "trainable_parameters": parameters,
-            "model_bytes": model,
-            "optimizer_bytes": state,
-            "ema_bytes": ema,
-            "checkpoint_bytes": checkpoint,
-            "standard": normal,
-            "rolling": rolling,
-            "output_peak_bytes": peak,
-            **datasets,
-            "partial": not model or not parameters or normal is None or rolling is None,
-            "extra_bytes": extra,
-            "buffer_bytes": buffered(subtotal) - subtotal,
-            "disk_gb": math.ceil(buffered(subtotal) / GB),
-            "resume_disk_gb": math.ceil(buffered(subtotal + checkpoint) / GB),
-            "notes": notes,
+            **result,
+            "local_directories": len(inventory.paths),
+            "local_bytes": inventory.local_bytes,
+            "local_complete": inventory.complete,
+            "copy_error": inventory.error,
         }

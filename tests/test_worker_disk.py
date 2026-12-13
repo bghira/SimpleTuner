@@ -1,10 +1,12 @@
+import asyncio
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, AsyncMock, patch
 
+import httpx
 import numpy as np
 from safetensors.numpy import save_file
 
@@ -89,6 +91,247 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertEqual(adapter["trainable_parameters"], 60)
         self.assertEqual(adapter["standard"], 3)
         self.assertEqual(adapter["model_bytes"], sum(p.stat().st_size for p in self.root.rglob("*.safetensors")))
+
+    def test_uncached_cosmos_lokr_reads_managed_preset_and_only_transformer_headers(self):
+        settings = {
+            "algo": "lokr",
+            "linear_dim": 10000,
+            "factor": 4,
+            "full_matrix": True,
+            "apply_preset": {"target_module": ["Attention"], "module_algo_map": {"Attention": {"factor": 25}}},
+        }
+        (self.root / "lycoris_config.json").write_text(json.dumps(settings))
+        config = {
+            "model_family": "cosmos",
+            "model_flavour": "2b",
+            "model_type": "lora",
+            "lora_type": "lycoris",
+            "lycoris_config": "lycoris_config.json",
+            "max_train_steps": 100,
+            "data_backend_config": [],
+        }
+        repo = "nvidia/Cosmos-Predict2-2B-Text2Image"
+        transformer = "transformer/diffusion_pytorch_model.safetensors"
+        weights = [
+            ("text_encoder/model-00001-of-00002.safetensors", 4998369496),
+            ("text_encoder/model-00002-of-00002.safetensors", 4731237808),
+            (transformer, 3912877104),
+            ("vae/diffusion_pytorch_model.safetensors", 507591892),
+            ("transformer/config.json", 512),
+        ]
+        projections = {
+            f"transformer_blocks.{layer}.attn{attention}.{target}.weight": SimpleNamespace(
+                shape=[2048, 1024 if attention == 2 and target in ("to_k", "to_v") else 2048]
+            )
+            for layer in range(28)
+            for attention in (1, 2)
+            for target in ("to_k", "to_q", "to_v", "to_out.0")
+        }
+        projections["transformer_blocks.0.ff.net.2.weight"] = SimpleNamespace(shape=[2048, 8192])
+        api = self.mock_hub(weights)
+        api.parse_safetensors_file_metadata.return_value = SimpleNamespace(tensors=projections)
+        from simpletuner.simpletuner_sdk.server.routes import datasets, training
+        from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver
+
+        with (
+            patch.object(credential_resolver, "get_credential_resolver") as resolver,
+            patch.object(datasets, "_dataset_browse_scope", return_value=(self.root, False)),
+        ):
+            login = resolver.return_value.get_worker_hf_token = AsyncMock(return_value="personal")
+            store = SimpleNamespace(config_dir=self.root)
+            result = asyncio.run(training._worker_disk(config, store, {}, SimpleNamespace(id=42)))
+            login.assert_awaited_once_with(42)
+        worker_disk.HfApi.assert_called_once_with(token="personal")
+        api.model_info.assert_called_once_with(repo, revision="main", files_metadata=True, timeout=3)
+        api.parse_safetensors_file_metadata.assert_called_once_with(repo, transformer, revision="commit", timeout=ANY)
+        self.assertEqual(result["mode"], "LyCORIS LoKr")
+        self.assertEqual(result["model_bytes"], 14150076300)
+        self.assertEqual(result["trainable_parameters"], 3268608)
+        self.assertEqual(result["checkpoint_bytes"], 26148864)
+        self.assertEqual(result["output_peak_bytes"], 6537216)
+        self.assertEqual(result["disk_gb"], 17)
+        self.assertFalse(result["partial"])
+        self.assertIn("step 100", str(result["notes"]))
+        self.assertNotIn("personal", json.dumps(result))
+
+    def mock_hub(self, weights):
+        self.enterContext(patch.object(worker_disk.constants, "HF_HUB_OFFLINE", False))
+        self.enterContext(
+            patch.object(worker_disk, "snapshot_download", side_effect=worker_disk.LocalEntryNotFoundError("Not cached"))
+        )
+        api = self.enterContext(patch.object(worker_disk, "HfApi")).return_value
+        api.model_info.return_value = SimpleNamespace(
+            sha="commit", siblings=[SimpleNamespace(rfilename=name, size=size) for name, size in weights]
+        )
+        return api
+
+    def test_encoder_only_cache_uses_hub_components_and_skips_merged_duplicate(self):
+        folder = self.root / "text_encoder"
+        folder.mkdir()
+        save_file({"encoder": np.zeros(10)}, folder / "model.safetensors")
+        api = self.mock_hub(
+            [("text_encoder/model.safetensors", GB), ("unet/model.safetensors", GB), ("all.safetensors", 2 * GB)]
+        )
+        worker_disk.snapshot_download.side_effect = None
+        worker_disk.snapshot_download.return_value = self.root
+        api.parse_safetensors_file_metadata.return_value = SimpleNamespace(
+            tensors={"block.weight": SimpleNamespace(shape=[10, 20])}
+        )
+        self.config.update(model_family="sdxl", pretrained_model_name_or_path="team/repo")
+        result = WorkerDiskEstimator(self.config, self.root, self.root).estimate()
+        self.assertEqual(result["model_bytes"], 2 * GB)
+        self.assertEqual(result["trainable_parameters"], 200)
+
+    def test_hub_shards_and_manual_size_override(self):
+        api = self.mock_hub([("unet/a.safetensors", 120), ("unet/b.safetensors", 120)])
+        api.parse_safetensors_file_metadata.side_effect = [
+            SimpleNamespace(tensors={f"block.{i}.to_k.weight": SimpleNamespace(shape=[20, 10])}) for i in range(2)
+        ]
+        self.config.update(model_family="sdxl", pretrained_model_name_or_path="team/repo", model_type="lora", lora_rank=2)
+        result = WorkerDiskEstimator(self.config, self.root, self.root).estimate(model_gb=2)
+        worker_disk.HfApi.assert_called_once_with(token=False)
+        self.assertEqual(result["trainable_parameters"], 120)
+        self.assertEqual(result["model_bytes"], 2 * GB)
+
+    def test_gated_or_timed_out_headers_preserve_file_budget_without_partial_tensor_counts(self):
+        api = self.mock_hub([("unet/a.safetensors", GB), ("unet/b.safetensors", GB)])
+        self.config.update(model_family="sdxl", pretrained_model_name_or_path="team/repo", model_type="lora")
+        for error in (
+            worker_disk.GatedRepoError(
+                "Restricted", response=httpx.Response(403, request=httpx.Request("GET", "https://example.test"))
+            ),
+            TimeoutError(),
+        ):
+            api.parse_safetensors_file_metadata.side_effect = [
+                SimpleNamespace(tensors={"to_k.weight": SimpleNamespace(shape=[20, 10])}),
+                error,
+            ]
+            result = WorkerDiskEstimator(self.config, self.root, self.root).estimate()
+            self.assertTrue(result["partial"])
+            self.assertIsNone(result["trainable_parameters"])
+            self.assertIsNone(result["output_peak_bytes"])
+            self.assertEqual(result["model_bytes"], 2 * GB)
+            self.assertEqual(result["disk_gb"], 3)
+
+    def test_offline_and_manual_estimates_skip_the_hub(self):
+        self.config.update(model_family="cosmos", model_flavour="2b")
+        self.mock_hub([])
+        self.estimate()
+        worker_disk.snapshot_download.assert_not_called()
+        with patch.object(worker_disk.constants, "HF_HUB_OFFLINE", True):
+            self.assertTrue(WorkerDiskEstimator(self.config, self.root, self.root).estimate()["partial"])
+        worker_disk.HfApi.assert_not_called()
+
+    def test_cosmos_hub_download_preparation_and_local_embedding_budget(self):
+        dataset = {
+            "type": "huggingface",
+            "dataset_name": "team/photos",
+            "huggingface": {"dataset_config": "photos", "split": "train"},
+            "resolution": 512,
+            "caption_strategy": "instanceprompt",
+            "instance_prompt": "a photo",
+            "repeats": 10,
+        }
+        self.config.update(
+            model_family="cosmos",
+            validation_prompt="day",
+            validation_negative_prompt="night",
+            validation_disable_unconditional=True,
+            data_backend_config=[dataset, {"id": "text", "type": "local", "dataset_type": "text_embeds"}],
+        )
+        data = {
+            "size": {
+                "configs": [{"config": "photos", "num_bytes_original_files": 2838062, "num_bytes_memory": 2839934}],
+                "splits": [
+                    {"config": "photos", "split": "test", "num_rows": 100},
+                    {"config": "photos", "split": "train", "num_rows": 26},
+                ],
+            }
+        }
+        with (
+            patch.object(worker_disk.constants, "HF_HUB_OFFLINE", False),
+            patch.object(worker_disk.constants, "ENDPOINT", "https://huggingface.co"),
+            patch.object(
+                httpx,
+                "get",
+                return_value=httpx.Response(200, json=data, request=httpx.Request("GET", "https://example.test")),
+            ) as get,
+        ):
+            result = self.estimate()
+            get.assert_called_once_with(
+                "https://datasets-server.huggingface.co/size", params={"dataset": "team/photos"}, timeout=ANY
+            )
+            self.assertEqual(result["dataset_bytes"], 5677996)
+            self.assertEqual(result["vae_cache_samples"], 26)
+            self.assertEqual(result["vae_cache_bytes"], 26 * 64 * 64 * 16 * 2)
+            self.assertEqual(result["text_cache_prompts"], 1)
+            self.assertEqual(result["text_cache_extra"], 3)
+            self.assertEqual(result["text_cache_bytes"], 4 * 512 * 1024 * 2)
+            self.assertFalse(result["cache_partial"])
+            dataset["huggingface"]["streaming"] = True
+            streaming = self.estimate()
+            self.assertEqual(streaming["dataset_bytes"], 0)
+            self.assertEqual(streaming["vae_cache_bytes"], result["vae_cache_bytes"])
+            for estimate in (result, streaming):
+                subtotal = sum(
+                    estimate[key]
+                    for key in ("model_bytes", "output_peak_bytes", "dataset_bytes", "vae_cache_bytes", "text_cache_bytes")
+                )
+                self.assertEqual(estimate["buffer_bytes"], (subtotal * 15 + 99) // 100)
+                self.assertEqual(estimate["disk_gb"], (subtotal + estimate["buffer_bytes"] + GB - 1) // GB)
+            get.side_effect = httpx.ReadTimeout("slow")
+            dataset["huggingface"]["streaming"] = False
+            partial = self.estimate()
+            self.assertTrue(partial["cache_partial"])
+            self.assertEqual(partial["text_cache_bytes"], result["text_cache_bytes"])
+            self.assertEqual(partial["model_bytes"], result["model_bytes"])
+
+    def test_local_cache_counts_media_and_budgets_copy_separately(self):
+        photos = self.root / "photos"
+        photos.mkdir()
+        (photos / "one.png").write_bytes(b"photo")
+        (photos / "one.txt").write_text("caption")
+        (photos / "two.jpg").write_bytes(b"photo")
+        dataset = {
+            "type": "local",
+            "instance_data_dir": str(photos),
+            "resolution": 1,
+            "resolution_type": "area",
+            "vae_cache_ondemand": True,
+        }
+        self.config.update(
+            model_family="sdxl",
+            data_backend_config=[dataset],
+            vae_dtype="fp32",
+            caption_dropout_probability=0,
+            validation_disable_unconditional=True,
+        )
+        result = self.estimate()
+        self.assertEqual(result["vae_cache_bytes"], 2 * 125 * 125 * 4 * 4)
+        self.assertEqual(result["text_cache_bytes"], 2 * (77 * 2048 + 1280) * 2)
+        self.assertEqual(result["copy"]["bytes"], 17)
+        self.assertEqual(result["dataset_bytes"], 0)
+        self.assertGreater(result["copy"]["buffer_bytes"], result["buffer_bytes"])
+        self.config.update(vae_cache_disable=True, text_cache_disable=True)
+        disabled = self.estimate()
+        self.assertEqual(disabled["text_cache_bytes"] + disabled["vae_cache_bytes"], 0)
+        self.assertLess(disabled["buffer_bytes"], result["buffer_bytes"])
+
+    def test_remote_and_memory_cache_destinations_do_not_charge_worker_disk(self):
+        self.config.update(
+            model_family="flux",
+            data_backend_config=[
+                {"type": "local", "instance_data_dir": "worker-only", "image_embeds": "r2", "text_embeds": "ram"},
+                {"id": "r2", "dataset_type": "image_embeds", "type": "aws"},
+                {"id": "ram", "dataset_type": "text_embeds", "type": "memory", "default": True},
+                {"type": "huggingface", "dataset_name": "team/unused", "disabled": True},
+            ],
+        )
+        with patch.object(httpx, "get") as get:
+            result = self.estimate()
+            get.assert_not_called()
+        self.assertEqual(result["text_cache_bytes"] + result["vae_cache_bytes"] + result["dataset_bytes"], 0)
+        self.assertFalse(result["cache_partial"])
 
     def test_dataset_paths_are_not_staged_and_webshart_budget_is_separate(self):
         data = self.root / "data"

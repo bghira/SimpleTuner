@@ -3301,6 +3301,12 @@ function trainerComponent() {
                     if (Number.isFinite(shardCacheGb) && shardCacheGb >= 0) webshart.shard_cache_gb = shardCacheGb;
                     else delete webshart.shard_cache_gb;
                     const format = this._coerceString(dataset.webshart?.format);
+                    const transformLimit = this._coerceFloat(options.transform_cache_gb);
+                    if (format === 'parquet' && transformLimit > 0) webshart.transform_cache_gb = transformLimit;
+                    else delete webshart.transform_cache_gb;
+                    if (options.materialize_index && ['shard_local', 'rank_shard_local'].includes(options.sampling_policy)) {
+                        webshart.materialize_index = true;
+                    } else delete webshart.materialize_index;
                     const repackedBudget = this._coerceFloat(options.repacked_cache_gb);
                     if (format === 'parquet' && repackedBudget > 0) webshart.repacked_cache_gb = repackedBudget;
                     else delete webshart.repacked_cache_gb;

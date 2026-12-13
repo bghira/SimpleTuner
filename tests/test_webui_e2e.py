@@ -9039,6 +9039,9 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 )
             )
             field.send_keys("64", Keys.TAB)
+            driver.find_element(By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-transform-cache").send_keys(
+                "0.25", Keys.TAB
+            )
             for selector, commit in (("revision", "a" * 40), ("metadata-revision", "b" * 40)):
                 driver.find_element(By.CSS_SELECTOR, f".dataset-list-item-expanded .webshart-{selector}").send_keys(
                     commit, Keys.TAB
@@ -9046,6 +9049,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             DatasetsTab(driver, base_url=self.base_url).save_datasets()
             saved = json.loads(config_path.read_text())[0]["webshart"]
             self.assertEqual(saved["repacked_cache_gb"], 64)
+            self.assertEqual(saved["transform_cache_gb"], 0.25)
             self.assertEqual(saved["revision"], "a" * 40)
             self.assertEqual(saved["metadata_revision"], "b" * 40)
 
@@ -9134,12 +9138,18 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             WebDriverWait(driver, 5).until(
                 lambda d: d.execute_script("return Alpine.store('trainer').hasUnsavedChanges === true;")
             )
+            materialize = WebDriverWait(driver, 5).until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-materialize"))
+            )
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", materialize)
+            materialize.click()
             width_selector = (By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-window-shards")
             width = WebDriverWait(driver, 5).until(EC.visibility_of_element_located(width_selector))
             width.send_keys("32", Keys.TAB)
             datasets_tab.save_datasets()
             saved = next(d for d in json.loads(config_path.read_text()) if d["id"] == "webshart-parquet")
             self.assertEqual(saved["webshart"]["window_shards"], 32)
+            self.assertTrue(saved["webshart"]["materialize_index"])
             Select(driver.find_element(*policy_selector)).select_by_value("rank_shard_local")
             WebDriverWait(driver, 5).until(EC.invisibility_of_element_located(width_selector))
             Select(driver.find_element(*selector)).select_by_value("parquet")
@@ -10980,7 +10990,60 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("vast_instances", scenario)
 
+    def test_webshart_disk_plan_in_marketplace(self):
+        import webshart
+
+        if not hasattr(webshart, "DiskInventory"):
+            self.skipTest("Requires Webshart disk planning")
+        self.seed_defaults(active_config="test-config", datasets_dir=self.config_dir)
+        folder = self.config_dir / "test-config"
+        (folder / "dataset.json").write_text(
+            json.dumps(dict(format="parquet-image-capture", version=1, files_manifest="files.jsonl"))
+        )
+        (folder / "files.jsonl").write_text(json.dumps(dict(key="shard.parquet", num_rows=128, size_bytes=95000)))
+        data = [
+            dict(
+                id="capture",
+                type="webshart",
+                source=str(folder),
+                webshart=dict(format="parquet", manifest="dataset.json", shard_cache_gb=0),
+            )
+        ]
+        path = folder / "multidatabackend.json"
+        path.write_text(json.dumps(data))
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def click(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            click("[data-provider-tab='vast']")
+            click("[aria-controls='cloud-vast-offers']")
+            click("#vast-disk-estimator > summary")
+            for key, value in (("model_gb", "20"), ("trainable_millions", "1")):
+                driver.find_element(By.ID, f"vast-{key}").send_keys(value)
+            click("#vast-disk-estimator button[type=submit]")
+            click("#vast-disk-estimator .webshart-disk-plan > summary")
+            panel = driver.find_element(By.CSS_SELECTOR, "#vast-disk-estimator .webshart-disk-plan")
+            self.assertIn("128 rows", panel.text)
+            self.assertIn("Low disk", panel.text)
+            self.assertIn("Complete index", panel.text)
+            low, full = [json.loads(element.text) for element in panel.find_elements(By.TAG_NAME, "pre")]
+            self.assertGreater(low["transform_cache_gb"], 0)
+            self.assertTrue(full["materialize_index"])
+            self.assertEqual(json.loads(path.read_text()), data)
+
+        self.for_each_browser("test_webshart_disk_plan_in_marketplace", scenario)
+
     def test_host_pool_bans_and_storage_confirmation(self):
+        path = self.config_dir / "test-config" / "config.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "--max_train_steps": 100}))
+
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
             self.dismiss_onboarding(driver)
@@ -11079,6 +11142,9 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 driver.find_element(By.ID, f"vast-{key}").send_keys(value)
             click("#vast-disk-estimator button[type=submit]")
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-disk-estimator"), "Use 240 GB"))
+            preview = driver.find_element(By.ID, "vast-disk-estimator").text
+            self.assertIn("Final export", preview)
+            self.assertIn("before the first regular checkpoint at step 500", preview)
             disk = driver.find_element(By.ID, "cloud-vast-disk")
             self.assertEqual(disk.get_property("value"), "60")
             click("#vast-disk-estimator button[type=button]")
@@ -11402,7 +11468,17 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
         (images / "training.jpg").write_bytes(b"photo")
         (images / "training.txt").write_bytes(b"caption")
         (self.config_dir / "test-config" / "multidatabackend.json").write_text(
-            json.dumps([{"id": "photos", "type": "local", "instance_data_dir": str(images)}])
+            json.dumps(
+                [
+                    {
+                        "id": "photos",
+                        "type": "local",
+                        "instance_data_dir": str(images),
+                        "resolution": 512,
+                        "resolution_type": "pixel",
+                    }
+                ]
+            )
         )
         owner = requests.get(f"{self.base_url}/api/auth/me", timeout=5).json()["id"]
         with patch.dict(JobRepository._instances, clear=True):
@@ -11497,6 +11573,13 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 self.assertEqual(copy.first_selected_option.text, "Use existing worker paths")
                 self.assertIn("Dataset transfer · 0 B", output.text)
                 self.assertIn("12 B per worker", output.text)
+                summary = output.find_element(By.CSS_SELECTOR, "details summary")
+                summary.click()
+                self.assertIn("VAE latent cache", output.text)
+                self.assertIn("(1 sample)", output.text)
+                self.assertIn("Text embedding cache", output.text)
+                self.assertNotIn("Dataset copy · 12 B", output.text)
+                summary.click()
                 copy.select_by_value("true")
                 retention = wait.until(EC.element_to_be_clickable((By.ID, "dataset-copy-retention")))
                 unit = Select(output.find_element(By.CSS_SELECTOR, "[aria-label='Retention unit']"))
@@ -11508,9 +11591,17 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 retention.send_keys("2")
                 unit.select_by_visible_text("Days")
                 self.assertNotIn("Dataset transfer · 0 B", output.text)
+                summary.click()
+                self.assertIn("Dataset copy · 12 B", output.text)
+                summary.click()
                 choice = Select(wait.until(EC.element_to_be_clickable((By.ID, "worker-output-choice"))))
                 self.assertEqual(choice.first_selected_option.get_attribute("value"), "@return")
                 source = Select(output.find_element(By.ID, "worker-resume-source"))
+                source.select_by_value("")
+                summary.click()
+                self.assertNotIn("Staged checkpoint", output.text)
+                self.assertIn("Dataset copy · 12 B", output.text)
+                summary.click()
                 source.select_by_value("cancelled")
                 wait.until(EC.text_to_be_present_in_element((By.ID, "worker-output-dialog"), "did not return"))
                 self.assertFalse(output.find_element(By.CSS_SELECTOR, "button[type=submit]").is_enabled())
@@ -11522,6 +11613,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                         ).first_selected_option.get_attribute("value")
                         == "checkpoint-100"
                     )
+                summary.click()
+                self.assertIn("Staged checkpoint", output.text)
+                self.assertIn("Dataset copy · 12 B", output.text)
+                summary.click()
                 choice.select_by_value("@s3")
                 self.assertEqual(source.first_selected_option.get_attribute("value"), "first")
                 wait.until(EC.element_to_be_clickable((By.ID, "launch-output-name"))).send_keys("Launch R2")

@@ -7,9 +7,9 @@
                 <p class="mb-1">Saved environment · <strong x-text="disk.environment"></strong></p>
                 {% else %}
                 <template x-for="allocation in disk.allocations">
-                    <p class="mb-1" :class="allocation.gb < (source ? space.resume_disk_gb : space.disk_gb) && 'text-warning'">
+                    <p class="mb-1" :class="allocation.gb < requiredGB && 'text-warning'">
                         <span x-text="allocation.name"></span> · <span x-text="allocation.gb"></span> GB requested
-                        <strong x-show="allocation.gb < (source ? space.resume_disk_gb : space.disk_gb)">· Below estimate</strong>
+                        <strong x-show="allocation.gb < requiredGB">· Below estimate</strong>
                     </p>
                 </template>
                 {% endif %}
@@ -58,28 +58,69 @@
                 </template>
                 <details {% if marketplace %}open{% endif %}>
                     <summary>
-                        <strong x-text="!disk.partial ? 'Estimated disk per worker' : 'Partial disk estimate per worker'"></strong>
-                        · <span x-text="space.disk_gb ? space.disk_gb + ' GB' : 'Unknown'"></span> with 15% buffer
+                        <strong x-text="!disk.partial && !disk.cache_partial ? 'Estimated disk per worker' : 'Partial disk estimate per worker'"></strong>
+                        · <span x-text="requiredGB ? requiredGB + ' GB with 15% buffer' : 'More information needed'"></span>
                     </summary>
                     <div class="mt-2">
                         <p class="mb-1" x-text="disk.mode + ' · ' + disk.weight_bytes + ' bytes per weight · ' + (disk.trainable_parameters?.toLocaleString() || 'unknown') + ' trainable parameters'"></p>
                         <ul class="mb-2 ps-3">
                             <li>Model files · <span x-text="size(disk.model_bytes)"></span></li>
-                            <li x-show="disk.trainable_parameters">One checkpoint · <span x-text="size(disk.checkpoint_bytes)"></span>
+                            <li x-show="disk.trainable_parameters && (disk.standard !== 0 || disk.rolling !== 0)">One checkpoint · <span x-text="size(disk.checkpoint_bytes)"></span>
                                 including <span x-text="size(disk.optimizer_bytes)"></span> optimizer state and <span x-text="size(disk.ema_bytes)"></span> EMA</li>
-                            <li>Peak outputs · <span x-text="size(disk.output_peak_bytes)"></span>
-                                (<span x-text="disk.standard ?? 'unlimited'"></span> regular and <span x-text="disk.rolling ?? 'unlimited'"></span> rolling checkpoints, plus space for saving or final export)</li>
+                            <li>
+                                <span x-text="disk.standard === 0 && disk.rolling === 0 ? 'Final export' : 'Peak outputs'"></span>
+                                · <span x-text="size(disk.output_peak_bytes)"></span>
+                                <span x-show="disk.standard !== 0 || disk.rolling !== 0">
+                                    (<span x-text="disk.standard ?? 'unlimited'"></span> regular and <span x-text="disk.rolling ?? 'unlimited'"></span> rolling checkpoints, including space for saving or final export)
+                                </span>
+                                <span x-show="disk.standard === 0 && disk.rolling === 0">(no regular or rolling checkpoints scheduled)</span>
+                            </li>
+                            <li x-show="disk.dataset_bytes">Hugging Face dataset cache · <span x-text="size(disk.dataset_bytes)"></span></li>
+                            <li x-show="disk.vae_cache_bytes"><span x-text="disk.vae_cache_label"></span> · <span x-text="size(disk.vae_cache_bytes)"></span>
+                                (<span x-text="disk.vae_cache_samples?.toLocaleString()"></span> <span x-text="disk.vae_cache_samples === 1 ? 'sample' : 'samples'"></span>)</li>
+                            <li x-show="disk.text_cache_bytes"><span x-text="disk.text_cache_label"></span> · <span x-text="size(disk.text_cache_bytes)"></span>
+                                (<span x-text="disk.text_cache_prompts?.toLocaleString()"></span> training <span x-text="disk.text_cache_prompts === 1 ? 'prompt' : 'prompts'"></span><span x-show="disk.text_cache_extra"> + <span x-text="disk.text_cache_extra"></span> for validation and dropout</span>)</li>
                             <li x-show="disk.webshart_bytes">Webshart shard caches · <span x-text="size(disk.webshart_bytes)"></span></li>
-                            <li x-show="copyDatasets">Dataset copy · <span x-text="size(disk.copy?.bytes)"></span></li>
+                            <li x-show="disk.webshart_index_bytes">Webshart indexes and transforms · <span x-text="size(disk.webshart_index_bytes)"></span></li>
+                            <li x-show="disk.webshart_download_bytes">Concurrent shard downloads · <span x-text="size(disk.webshart_download_bytes)"></span></li>
+                            <li x-show="copyDatasets">Dataset copy · <span x-text="size(space.transfer_bytes)"></span></li>
+                            <li x-show="stagingCheckpoint">Staged checkpoint · <span x-text="size(disk.checkpoint_bytes || null)"></span></li>
                             <li x-show="disk.extra_bytes">Extra disk and caches · <span x-text="size(disk.extra_bytes)"></span></li>
-                            <li>Buffer · <span x-text="size(space.buffer_bytes)"></span></li>
+                            <li x-show="space.buffer_bytes">Buffer · <span x-text="size(stagingCheckpoint ? space.resume_buffer_bytes : space.buffer_bytes)"></span></li>
                         </ul>
-                        <p x-show="disk.checkpoint_bytes" class="mb-1">Allow <strong x-text="space.resume_disk_gb + ' GB'"></strong> total when staging a checkpoint to resume.</p>
-                        <p class="mb-1">Publishing to R2, S3 or the Hub still writes local checkpoints. Allow extra space for the container, validation samples and local latent and embedding caches.</p>
-                        <template x-for="note in disk.notes"><p class="mb-1 text-warning" x-text="note"></p></template>
+                        <template x-for="plan in disk.webshart_plans || []">
+                            <details class="webshart-disk-plan mb-2 border rounded p-2">
+                                <summary>Webshart · <strong x-text="plan.id"></strong> · <span x-text="size(plan.current.peak_bytes)"></span> configured</summary>
+                                <p class="my-2">
+                                    <span x-text="plan.samples.toLocaleString()"></span> rows · batch <span x-text="plan.batch_size"></span>
+                                    × <span x-text="plan.ranks"></span> ranks · <span x-text="plan.shard_copies"></span> shard caches.
+                                    Window sizes target one batch per bucket across <span x-text="plan.buckets"></span> assumed buckets.
+                                </p>
+                                <p class="mb-2">These estimates cover this dataset’s Webshart files and downloads before the 15% buffer.
+                                    Filtering and bucket imbalance can require a larger window. A complete index keeps metadata for every row without keeping every media shard.</p>
+                                <div class="row g-2">
+                                    <template x-for="mode in ['minimum', 'full']">
+                                        <div class="col-12 col-lg-6">
+                                            <div class="border rounded p-2 h-100">
+                                                <strong x-text="mode === 'minimum' ? 'Low disk' : 'Complete index'"></strong>
+                                                · <span x-text="size(plan[mode].peak_bytes)"></span>
+                                                <div>Indexes and transforms · <span x-text="size(plan[mode].index_bytes)"></span></div>
+                                                <pre class="small text-break my-2" style="white-space: pre-wrap; color: inherit" x-text="JSON.stringify(plan[mode].settings, null, 2)"></pre>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                                <p class="mt-2 mb-1" x-show="plan.minimum.indexed">Both estimates include full membership. Windowed indexing requires online text, on-demand latents and a run that can train without a complete dataset view.</p>
+                                <p class="mb-1">For a new run, merge one set of values into this dataset’s <code>webshart</code> settings. Limits are in GiB. A null limit clears the cap. Keep the original sampler and window when resuming.</p>
+                            </details>
+                        </template>
+                        <p x-show="!stagingCheckpoint && disk.checkpoint_bytes && space.resume_disk_gb > space.disk_gb" class="mb-1">Allow <strong x-text="space.resume_disk_gb + ' GB'"></strong> total when staging a checkpoint to resume.</p>
+                        <p class="mb-1">Publishing to R2, S3 or the Hub still writes local checkpoints. Allow extra space for the container and validation samples.</p>
+                        <template x-for="note in disk.notes"><p class="mb-1" :class="(disk.partial || disk.cache_partial) && 'text-warning'" x-text="note"></p></template>
                     </div>
                 </details>
                 {% if marketplace %}
+                <p class="mb-1 text-warning" x-show="disk.cache_partial && !disk.extra_bytes">This subtotal excludes unmeasured caches. You can budget for them in Extra disk and caches.</p>
                 <button type="button" class="btn btn-sm btn-outline-secondary mt-2" x-show="!disk.partial"
                         :disabled="loading" @click="diskGB = space.disk_gb; document.getElementById('cloud-vast-disk').focus()"
                         x-text="'Use ' + space.disk_gb + ' GB for next search'"></button>
