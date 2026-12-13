@@ -31,6 +31,7 @@ from simpletuner.simpletuner_sdk.server.services.field_registry_wrapper import l
 from simpletuner.simpletuner_sdk.server.services.hardware_service import detect_gpu_inventory
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIDefaults, WebUIStateStore
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
+from simpletuner.worker_protocol import WORKER_UI_FIELDS
 
 from .callback_service import get_default_callback_service
 from .local_gpu_allocator import dedupe_gpu_ids
@@ -496,8 +497,7 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
         "allow_dataset_paths_outside_dir",
         "uploadMode",
         "ui-accelerate-mode",
-        "worker_removal_text",
-        "worker_removal_acknowledged",
+        *WORKER_UI_FIELDS,
     }
     for key in config_dict.keys():
         if key.removeprefix("--") in non_registry_webui_fields:
@@ -821,7 +821,7 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
     # Remove WebUI-only fields from config
     from simpletuner.simpletuner_sdk.server.services.field_service import FieldService
 
-    for ui_field in FieldService._WEBUI_ONLY_FIELDS:
+    for ui_field in FieldService._WEBUI_ONLY_FIELDS | WORKER_UI_FIELDS:
         complete_config.pop(ui_field, None)
         complete_config.pop(f"--{ui_field}", None)
 

@@ -46,6 +46,7 @@ from simpletuner.worker_protocol import (
     WORKER_HEARTBEAT_SECONDS,
     WORKER_JSON_INPUTS,
     WORKER_LOG_TAIL_SIZE,
+    WORKER_UI_FIELDS,
     redact_dataset_config,
 )
 from simpletuner.worker_throughput import ThroughputEndpoint
@@ -972,6 +973,10 @@ class WorkerAgent:
         if event.get("provider") == "worker" and not event.get("group_check"):
             checkpoint = await asyncio.to_thread(self._prepare_replay_inputs, event, job_config, job_dir)
             self.current_job["launch_input"] = event["launch_input"]
+        # Older snapshots include worker controls in the verified launch input.
+        for field in WORKER_UI_FIELDS:
+            job_config.pop(field, None)
+            job_config.pop(f"--{field}", None)
         if event.get("checkpoint_source") and not event.get("worker_resume"):
             from simpletuner.checkpoint_storage import restore_worker_checkpoint
 
