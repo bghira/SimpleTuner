@@ -1,21 +1,78 @@
 <!-- Dataset Creation Wizard Modal -->
 <div class="dataset-wizard-backdrop"
-     @keydown.escape.window="closeWizard()"
+     @keydown.escape.window="if (wizardOpen) closeWizard()"
      @click.self="closeWizard()"
      x-show="wizardOpen"
      x-transition.opacity.duration.300ms
      x-cloak>
-    <div class="modal-dialog modal-xl dataset-wizard-modal">
+    <div class="modal-dialog modal-xl dataset-dialog dataset-wizard-modal" :class="{'choosing-setup': choosingSetup}"
+         role="dialog" aria-modal="true" aria-labelledby="dataset-wizard-title">
         <div class="modal-header">
             <h5 class="modal-title">
                 <i class="fas fa-magic me-2"></i>
-                <span x-text="wizardTitle"></span>
+                <span id="dataset-wizard-title" x-text="choosingSetup ? 'Dataset Wizard' : wizardTitle"></span>
             </h5>
             <button type="button" class="btn-close" aria-label="Close" @click="closeWizard()"></button>
         </div>
 
+        <div class="modal-body dataset-setup" x-show="choosingSetup">
+            <section>
+                <h6>Guided setup</h6>
+                <p>Choose a source, configure captions and review your datasets before saving.</p>
+                <p class="text-warning" x-show="hasUnsavedChanges">Guided setup uses the saved configuration. Save your edits first to keep them.</p>
+                <button type="button" class="btn btn-primary" id="dataset-guided-setup" @click="startGuidedSetup()"
+                        x-effect="if (wizardOpen && choosingSetup) $nextTick(() => $el.focus())">
+                    Start guided setup <i class="fas fa-arrow-right ms-1" aria-hidden="true"></i>
+                </button>
+            </section>
+            <p class="alert alert-info mb-0" x-show="dataLoaderMode === 'json'">
+                Import JSON to Builder to add a dataset manually or use a preset.
+            </p>
+            <section x-show="dataLoaderMode === 'builder'">
+                <h6>Add manually</h6>
+                <p>Add one dataset to the current draft and edit its settings in Builder.</p>
+                <div class="dataset-type-choices">
+                    {% for type, icon, name in [
+                        ('image', 'image', 'Image'), ('video', 'film', 'Video'), ('audio', 'music', 'Audio'),
+                        ('text_embeds', 'font', 'Text embeds'), ('image_embeds', 'images', 'Image embeds'),
+                        ('conditioning', 'sliders-h', 'Conditioning')
+                    ] %}
+                    <button type="button" class="btn btn-outline-secondary add-dataset-btn" data-dataset-type="{{ type }}"
+                            {% if type in ('image', 'video') %}x-show="!isAudioModel"{% elif type == 'audio' %}x-show="isAudioModel"{% endif %}
+                            {% if type == 'conditioning' %}:disabled="!conditioningSupported" :title="conditioningSupported ? null : 'This model does not support conditioning'"{% endif %}
+                            @click="addManualDataset('{{ type }}')">
+                        <i class="fas fa-{{ icon }}" aria-hidden="true"></i> {{ name }}
+                    </button>
+                    {% endfor %}
+                </div>
+            </section>
+            <section x-show="dataLoaderMode === 'builder'">
+                <h6>Quick start presets</h6>
+                <p x-show="!datasets.length">Start a draft with a complete set of datasets.</p>
+                <p x-show="datasets.length"><i class="fas fa-exclamation-triangle text-warning me-1" aria-hidden="true"></i>
+                    A preset <strong>replaces every dataset in this draft</strong>. The file changes only when you save.
+                </p>
+                <div class="dataset-preset-choices">
+                    {% for key, name, description in [
+                        ('simple-local', 'Simple Local', 'Local images and text embeddings'),
+                        ('aws-with-local-cache', 'AWS with Local Cache', 'Cloud images with local embedding caches'),
+                        ('video-training', 'Video Training', 'Video clips and text embeddings'),
+                        ('controlnet-training', 'ControlNet Training', 'Images with generated conditioning')
+                    ] %}
+                    <button type="button" data-preset="{{ key }}" @click="applyDatasetPreset('{{ key }}', '{{ name }}')"
+                            {% if key == 'video-training' %}:disabled="!isVideoModel" :title="isVideoModel ? null : 'Requires a video model'"
+                            {% elif key == 'controlnet-training' %}:disabled="!conditioningSupported" :title="conditioningSupported ? null : 'Requires conditioning support'"
+                            {% endif %}>
+                        <strong>{{ name }}</strong>
+                        <span>{{ description }}</span>
+                    </button>
+                    {% endfor %}
+                </div>
+            </section>
+        </div>
+
         <!-- Progress Steps (Dynamic) -->
-        <div class="wizard-progress">
+        <div class="wizard-progress" x-show.important="!choosingSetup">
             <template x-for="(step, index) in stepDefinitions" :key="step.id">
                 <div class="wizard-step"
                      :class="{ 'active': isStepActive(step.id), 'completed': isStepCompleted(step.id) }"
@@ -26,7 +83,7 @@
             </template>
         </div>
 
-        <form @submit.prevent="handleStepSubmit()" novalidate>
+        <form x-show.important="!choosingSetup" @submit.prevent="handleStepSubmit()" novalidate>
             <div class="modal-body">
                 <!-- Step 1: Dataset Name -->
                 <div x-show="isStepActive('name')" class="wizard-step-content">
@@ -36,6 +93,7 @@
                         <input type="text"
                                class="form-control"
                                x-model="currentDataset.id"
+                               x-effect="if (wizardOpen && !choosingSetup && wizardStep === 1) $nextTick(() => $el.focus())"
                                placeholder="my-training-images"
                                :disabled="editingQueuedDataset"
                                :class="{ 'is-invalid': datasetIdError }">
@@ -1229,7 +1287,7 @@
                 <button type="button"
                         class="btn btn-outline-secondary"
                         @click="wizardPrevStep()"
-                        x-show="wizardStep > 1 && !editingQueuedDataset"
+                        x-show="!editingQueuedDataset && (wizardStep > 1 || (!deferCommit && !datasetQueue.length))"
                         aria-label="Go back to previous step">
                     <i class="fas fa-arrow-left me-1"></i> Back
                 </button>

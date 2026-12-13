@@ -307,6 +307,16 @@ class ConfigsServiceEnvironmentTests(unittest.TestCase):
     def _restore_config_store_instances(self) -> None:
         ConfigStore._instances = self._instances_backup
 
+    def test_dataloader_destination_under_linked_config_directory(self) -> None:
+        configs = self.config_root / "configs"
+        configs.mkdir()
+        link = self.config_root / "current"
+        link.symlink_to(configs, target_is_directory=True)
+        relative = "example/multidatabackend-images.json"
+        self.assertEqual(ConfigsService._dataloader_destination(link, "example", relative), configs / relative)
+        with self.assertRaises(ConfigServiceError):
+            ConfigsService._dataloader_destination(link, "example", "../outside.json")
+
     def test_create_environment_saves_flat_config(self) -> None:
         service = ConfigsService()
 

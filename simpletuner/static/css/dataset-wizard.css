@@ -151,7 +151,7 @@
     margin-bottom: 0.5rem;
 }
 
-/* Modal overrides for wizard */
+/* Shared dataset dialogs */
 .dataset-wizard-backdrop {
     position: fixed;
     inset: 0;
@@ -169,7 +169,7 @@
     overscroll-behavior: contain;
 }
 
-.dataset-wizard-modal {
+.dataset-dialog {
     background: #1c1f2e;
     border-radius: 0.75rem;
     width: 100%;
@@ -185,7 +185,7 @@
     pointer-events: auto !important;
 }
 
-.dataset-wizard-modal form {
+.dataset-dialog form {
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
@@ -193,12 +193,12 @@
 }
 
 .dataset-wizard-modal .wizard-progress,
-.dataset-wizard-modal .modal-header,
-.dataset-wizard-modal .modal-footer {
+.dataset-dialog .modal-header,
+.dataset-dialog .modal-footer {
     flex-shrink: 0;
 }
 
-.dataset-wizard-modal .modal-header {
+.dataset-dialog .modal-header {
     padding: 1.25rem 1.5rem;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
@@ -207,15 +207,16 @@
     flex-shrink: 0;
 }
 
-.dataset-wizard-modal .modal-title {
+.dataset-dialog .modal-title {
     margin: 0;
+    color: inherit !important;
     font-size: 1.25rem;
     display: flex;
     align-items: center;
     gap: 0.5rem;
 }
 
-.dataset-wizard-modal .modal-body {
+.dataset-dialog .modal-body {
     padding: 1.5rem;
     overflow-y: auto;
     flex: 1;
@@ -226,7 +227,7 @@
     -webkit-overflow-scrolling: touch;
 }
 
-.dataset-wizard-modal .modal-footer {
+.dataset-dialog .modal-footer {
     padding: 1rem 1.5rem;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
@@ -238,14 +239,20 @@
     z-index: 1;
 }
 
-.dataset-wizard-modal .modal-footer button {
+.dataset-dialog .modal-footer button {
     pointer-events: auto;
 }
 
-.dataset-wizard-modal .btn-close {
+body[data-theme="tron"] .dataset-dialog .btn-primary {
+    color: var(--colors-dark-bg);
+}
+
+.dataset-dialog .btn-close {
     background: none;
     border: 0;
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--text-secondary);
+    opacity: 1;
+    flex: none;
     font-size: 1.25rem;
     cursor: pointer;
     padding: 0;
@@ -256,14 +263,139 @@
     justify-content: center;
 }
 
-.dataset-wizard-modal .btn-close:hover {
-    color: #fff;
+.dataset-dialog .btn-close:hover {
+    color: var(--text-primary);
 }
 
-.dataset-wizard-modal .btn-close::before {
+.dataset-dialog .btn-close::before {
     content: '×';
     font-size: 1.75rem;
     line-height: 1;
+}
+
+.dataset-config-modal,
+.dataset-wizard-modal.choosing-setup {
+    color: var(--text-primary);
+    background: var(--colors-modal-surface);
+    border-color: var(--glass-border);
+}
+
+.dataset-config-modal .modal-header,
+.dataset-config-modal .modal-footer,
+.dataset-wizard-modal.choosing-setup .modal-header {
+    position: static !important;
+    background: var(--colors-modal-surface);
+    border-color: var(--glass-border);
+}
+
+.dataset-config-modal {
+    max-width: 34rem;
+    margin: auto;
+}
+
+.dataset-config-modal .modal-header,
+.dataset-config-modal .modal-footer {
+    padding: 1rem clamp(1rem, 3vw, 1.5rem);
+}
+
+.dataset-config-modal .modal-title {
+    font-size: clamp(1rem, 4vw, 1.25rem);
+}
+
+.dataset-config-modal .form-text,
+.dataset-config-destination {
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+}
+
+.dataset-config-destination {
+    margin-top: 1.25rem;
+    padding: 0.75rem 1rem;
+    background: var(--colors-surface-field);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--border-radius-md);
+}
+
+#new-config-path {
+    margin-top: 0.25rem;
+    font: 0.8125rem/1.5 var(--bs-font-monospace);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+/* Dataset Wizard entry screen */
+.dataset-wizard-modal.choosing-setup {
+    max-width: 46rem;
+}
+
+.dataset-config-modal .modal-body,
+.dataset-wizard-modal.choosing-setup .dataset-setup {
+    flex: 1 1 auto;
+    padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+.dataset-setup section ~ section {
+    border-top: 1px solid var(--glass-border);
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+}
+
+.dataset-setup h6 {
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+.dataset-setup p,
+.dataset-preset-choices span {
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    margin-bottom: 0.75rem;
+}
+
+.dataset-type-choices,
+.dataset-preset-choices {
+    display: grid;
+    gap: var(--spacing-sm);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.75rem), 1fr));
+}
+
+.dataset-setup .dataset-type-choices .btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.625rem 0.25rem !important;
+    white-space: normal;
+    font-size: 0.8125rem;
+}
+
+.dataset-preset-choices {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.75rem), 1fr));
+}
+
+.dataset-preset-choices button {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.75rem;
+    text-align: left;
+    border-radius: var(--border-radius-md);
+    border: 1px solid var(--glass-border);
+    color: var(--text-primary);
+    background: var(--colors-surface-field);
+}
+
+.dataset-preset-choices span {
+    margin-bottom: 0;
+}
+
+.dataset-preset-choices button:enabled:hover,
+.dataset-preset-choices button:focus-visible {
+    border-color: var(--accent-purple);
+    background: var(--card-bg-hover);
+}
+
+.dataset-preset-choices button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 /* Alpine.js cloak */
@@ -746,6 +878,11 @@ textarea.resizable-path::-webkit-scrollbar {
         align-items: stretch;
         justify-content: stretch;
         z-index: 99999 !important;
+    }
+
+    .dataset-config-modal {
+        width: calc(100% - 2rem);
+        max-height: calc(100dvh - 2rem);
     }
 
     .dataset-wizard-modal {

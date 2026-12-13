@@ -4383,6 +4383,7 @@ function trainerComponent() {
                 this.hasUnsavedChanges = true;
                 this.refreshDatasetsJson();
                 window.showToast(`Added ${type} dataset (unsaved)`, 'info');
+                return true;
             } catch (error) {
                 console.error('Error adding dataset:', error);
                 window.showToast('Failed to add dataset', 'error');
@@ -4979,7 +4980,7 @@ function trainerComponent() {
                 this.overlaySaving = false;
              }
          },
-         async loadPreset(presetName) {
+        async loadPreset(presetName, name) {
             try {
                 const presets = {
                     'simple-local': [
@@ -5099,17 +5100,16 @@ function trainerComponent() {
                 };
 
                 if (presets[presetName]) {
-                    // Check if current datasets exist before loading preset
-                    if (this.datasets && this.datasets.length > 0) {
-                        if (!confirm('Are you sure? Your current dataloader config will be unlinked.')) {
-                            return; // User cancelled, don't load preset
-                        }
-                    }
+                    const count = this.datasets.length;
+                    if (count && !window.confirm(
+                        `Replace ${count} dataset${count === 1 ? '' : 's'} with “${name}”? Unsaved edits will be lost. The file changes only when you save.`
+                    )) return;
 
                     this.datasets = this.normalizeDatasets(JSON.parse(JSON.stringify(presets[presetName])));
                     this.refreshDatasetsJson();
                     this.hasUnsavedChanges = true;
                     window.showToast(`Loaded ${presetName} preset (unsaved)`, 'info');
+                    return true;
                 }
             } catch (error) {
                 console.error('Error loading preset:', error);
@@ -8123,6 +8123,7 @@ function trainerComponent() {
 <script src="/static/js/server-config.js?v={{ asset_version }}"></script>
 <script src="/static/js/utils/api.js?v={{ asset_version }}"></script>
 <script src="/static/js/dataloader-builder.js?v={{ asset_version }}"></script>
+<script src="/static/js/dataloader-section-component.js?v={{ asset_version }}"></script>
 <script src="/static/js/dataloader-htmx-init.js?v={{ asset_version }}"></script>
 <script src="/static/js/worker-group.js?v={{ asset_version }}"></script>
 <script src="/static/js/event-handler.js?v={{ asset_version }}"></script>

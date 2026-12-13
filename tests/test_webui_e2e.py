@@ -10185,10 +10185,253 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("test_caption_generator_edit_save_and_reload", scenario)
 
 
+class DatasetLayoutTestCase(WebUITestCase):
+    MAX_BROWSERS = 1
+    SERVER_MODE = ServerMode.UNIFIED
+
+    def setUp(self):
+        super().setUp()
+        self.with_sample_environment()
+        self.plan = self.config_dir / "test-config" / "multidatabackend.json"
+        self.plan.write_text(
+            json.dumps(
+                [
+                    {"id": "portraits", "type": "local", "dataset_type": "image", "instance_data_dir": "photos"},
+                    {
+                        "id": "cached-text",
+                        "type": "local",
+                        "dataset_type": "text_embeds",
+                        "cache_dir": "text",
+                        "default": True,
+                    },
+                ]
+            )
+        )
+
+    def open_builder(self, driver):
+        driver.get(f"{self.base_url}/health")
+        driver.execute_script("localStorage.setItem('st_datasets_hints', JSON.stringify({hero_dismissed: true}))")
+        driver.get(f"{self.base_url}/web/trainer#datasets")
+        wait = WebDriverWait(driver, 15)
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '.dataset-list-item[data-dataset-id="portraits"]')))
+        self.dismiss_onboarding(driver)
+        wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+        return wait
+
+    def test_list_controls_filter_rows_and_settings(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            header = driver.find_element(By.CSS_SELECTOR, ".dataset-list .dataset-builder-header")
+            search = header.find_element(By.CSS_SELECTOR, ".dataset-search input")
+            settings = header.find_element(By.CSS_SELECTOR, ".parameter-filter input")
+            toggle = header.find_element(By.CLASS_NAME, "view-toggle")
+            self.assertLess(search.rect["x"], settings.rect["x"])
+            self.assertLess(settings.rect["x"], toggle.rect["x"])
+            self.assertAlmostEqual(toggle.rect["x"] + toggle.rect["width"], header.rect["x"] + header.rect["width"], delta=2)
+            self.assertFalse(
+                driver.find_elements(By.CSS_SELECTOR, ".dataset-list [data-preset], #dataloaderSection .add-dataset-btn")
+            )
+            rows = (By.CSS_SELECTOR, ".dataset-list-item")
+            crop = (By.CSS_SELECTOR, '.expanded-content input[x-model="editingDataset.crop"]')
+            wait.until(EC.visibility_of_element_located(crop))
+            settings.send_keys("resolution")
+            wait.until(EC.invisibility_of_element_located(crop))
+            self.assertEqual(len(driver.find_elements(*rows)), 2)
+            header.find_element(By.CSS_SELECTOR, ".parameter-filter button").click()
+            wait.until(EC.visibility_of_element_located(crop))
+            search.send_keys("portraits")
+            wait.until(lambda d: len(d.find_elements(*rows)) == 1)
+            toggle.find_element(By.CSS_SELECTOR, '[title="Grid view"]').click()
+            grid = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, ".dataset-grid-card")))
+            self.assertEqual([el.get_attribute("data-dataset-id") for el in grid], ["portraits"])
+            driver.set_window_size(480, 900)
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                const row = arguments[0].getBoundingClientRect();
+                return row.right <= innerWidth && Array.from(arguments).slice(1).every(control => {
+                    const bounds = control.getBoundingClientRect();
+                    return bounds.left >= row.left && bounds.right <= row.right && bounds.bottom <= row.bottom;
+                });
+            """,
+                    header,
+                    search,
+                    settings,
+                    toggle,
+                )
+            )
+
+        self.for_each_browser("dataset-list-controls", scenario)
+
+    def test_wizard_distinguishes_append_from_preset_replacement(self):
+        saved = self.plan.read_text()
+
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+
+            def click(selector):
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector))).click()
+
+            def ids():
+                return driver.execute_script("return Alpine.store('trainer').datasets.map(dataset => dataset.id)")
+
+            wizard = (By.CSS_SELECTOR, ".dataset-wizard-backdrop")
+            before = ids()
+            click("#open-dataset-wizard")
+            click("#dataset-guided-setup")
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '[x-model="currentDataset.id"]')))
+            click('.dataset-wizard-modal [aria-label="Go back to previous step"]')
+            click('[data-dataset-type="image"]')
+            wait.until(EC.invisibility_of_element_located(wizard))
+            appended = ids()
+            self.assertEqual(appended[:-1], before)
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
+            click("#open-dataset-wizard")
+            preset = '[data-preset="simple-local"]'
+            click(preset)
+            confirm = wait.until(EC.alert_is_present())
+            self.assertIn("Replace 3 datasets", confirm.text)
+            confirm.dismiss()
+            self.assertEqual(ids(), appended)
+            click(preset)
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.invisibility_of_element_located(wizard))
+            self.assertEqual(ids(), ["training-images", "text-embeds"])
+            self.assertEqual(self.plan.read_text(), saved)
+
+        self.for_each_browser("dataset-wizard-choices", scenario)
+
+    def test_new_configuration_previews_the_destination_and_supports_keyboard_creation(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(480, 800)
+            launch = driver.find_element(By.CSS_SELECTOR, ".dataset-config-actions button")
+            launch.click()
+            dialog = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, '#new-dataloader-config-modal [role="dialog"]'))
+            )
+            field = dialog.find_element(By.ID, "new-config-name")
+            wait.until(lambda d: d.switch_to.active_element == field)
+            self.assertFalse(dialog.find_element(By.CSS_SELECTOR, "button[type=submit]").is_enabled())
+            field.send_keys("long-training-configuration-" * 3)
+            preview = dialog.find_element(By.ID, "new-config-path")
+            self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", preview))
+            field.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(dialog))
+            wait.until(lambda d: d.switch_to.active_element == launch)
+
+            launch.click()
+            wait.until(EC.visibility_of(dialog))
+            wait.until(lambda d: d.switch_to.active_element == field)
+            self.assertEqual(field.get_attribute("value"), "")
+            field.send_keys("my-data")
+            destination = self.plan.parent / "multidatabackend-my-data.json"
+            self.assertEqual(preview.text, f"test-config/{destination.name}")
+            field.send_keys(Keys.ENTER)
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertTrue(destination.is_file())
+            wait.until(lambda d: d.switch_to.active_element == launch)
+
+        self.for_each_browser("dataset-new-configuration-keyboard", scenario)
+
+    def test_new_configuration_becomes_selectable_in_the_current_environment(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            driver.find_element(By.CSS_SELECTOR, ".dataset-config-actions button").click()
+            wait.until(EC.visibility_of_element_located((By.ID, "new-config-name"))).send_keys("new-data")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#new-dataloader-config-modal .btn-primary"))).click()
+            name = "multidatabackend-new-data.json"
+            wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "dataset-config-toggle"), name))
+            self.assertTrue((self.plan.parent / name).exists())
+            driver.find_element(By.ID, "filterByEnvironment").click()
+            driver.find_element(By.CLASS_NAME, "dataset-config-toggle").click()
+            active = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".dataset-config-menu .active")))
+            self.assertIn(name, active.text)
+
+        self.for_each_browser("dataset-new-configuration", scenario)
+
+    def test_selector_filters_and_loads_long_configuration_names(self):
+        def right_edge(element):
+            rect = element.rect
+            return rect["x"] + rect["width"]
+
+        other = "separate-environment-with-a-long-name-for-training"
+        folder = self.config_dir / other
+        folder.mkdir()
+        path = folder / "multidatabackend-long-alternate-configuration-name.json"
+        path.write_text(
+            json.dumps([{"id": "alternate", "type": "local", "dataset_type": "image", "instance_data_dir": "alt"}])
+        )
+
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            toggle = driver.find_element(By.CLASS_NAME, "dataset-config-toggle")
+            checkbox = driver.find_element(By.ID, "filterByEnvironment")
+            option = (By.XPATH, f'//button[contains(@class,"dataset-config-name")][strong[text()="{other}"]]')
+            self.assertIn("test-config", toggle.text)
+            label = toggle.find_element(By.CLASS_NAME, "dataset-config-name")
+            filename = label.find_element(By.TAG_NAME, "bdi")
+            self.assertAlmostEqual(right_edge(filename), right_edge(label), delta=1)
+            self.assertEqual(filename.text, self.plan.name)
+            checkbox.click()
+            toggle.click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".dataset-config-menu .active")))
+            self.assertFalse(driver.find_elements(*option))
+            toggle.click()
+            checkbox.click()
+            toggle.click()
+            alternate = wait.until(EC.element_to_be_clickable(option))
+            active = driver.find_element(By.CSS_SELECTOR, ".dataset-config-menu .active")
+            self.assertEqual(
+                active.find_element(By.TAG_NAME, "strong").rect["x"], alternate.find_element(By.TAG_NAME, "strong").rect["x"]
+            )
+            current_file = active.find_element(By.TAG_NAME, "span")
+            other_file = alternate.find_element(By.TAG_NAME, "span")
+            self.assertAlmostEqual(right_edge(current_file), right_edge(other_file), delta=1)
+            self.assertEqual(other_file.text, path.name)
+            self.assertEqual(alternate.get_attribute("title"), str(path.relative_to(self.config_dir)))
+            alternate.click()
+            wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, '.dataset-list-item[data-dataset-id="alternate"]'))
+            )
+            self.assertIn(other, toggle.text)
+            self.assertIn(path.name, toggle.get_attribute("title"))
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(480, 900)
+            toggle.click()
+            selected = wait.until(EC.visibility_of_element_located(option))
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                return arguments[0].scrollWidth <= arguments[0].clientWidth &&
+                    arguments[1].scrollWidth <= arguments[1].clientWidth &&
+                    arguments[0].getBoundingClientRect().right <= innerWidth;
+            """,
+                    toggle,
+                    selected,
+                )
+            )
+
+        self.for_each_browser("dataset-config-selector", scenario)
+
+
 class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
     """Lightweight UI check for dataset wizard Alpine state."""
 
     MAX_BROWSERS = 1
+
+    def open_guided_setup(self, driver):
+        wait = WebDriverWait(driver, 15)
+        launch = wait.until(
+            EC.element_to_be_clickable((By.CSS_SELECTOR, "#dataset-panel-configuration .hero-actions .btn-primary"))
+        )
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", launch)
+        launch.click()
+        wait.until(EC.element_to_be_clickable((By.ID, "dataset-guided-setup"))).click()
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '[x-model="currentDataset.id"]')))
 
     def test_dataset_wizard_initializes_modal_state(self) -> None:
         """Dataset wizard should expose new folder/upload state without Alpine errors."""
@@ -10206,22 +10449,7 @@ class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
             # Dismiss any visible toast that might block the button
             trainer_page.dismiss_toast()
 
-            trainer_page.wait.until(lambda d: d.execute_script("return !!window.datasetWizardComponentInstance"))
-            opened = driver.execute_async_script(
-                """
-                const done = arguments[0];
-                const root = document.querySelector('#datasets-tab-content');
-                const comp = window.Alpine && window.Alpine.$data ? window.Alpine.$data(root) : null;
-                if (!comp) {
-                    done(false);
-                    return;
-                }
-                Promise.resolve(comp.openWizard())
-                    .then(() => done(true))
-                    .catch((err) => done(String(err)));
-                """
-            )
-            self.assertTrue(opened)
+            self.open_guided_setup(driver)
 
             state = driver.execute_script(
                 """
@@ -10319,22 +10547,7 @@ class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
             trainer_page.dismiss_toast()
 
-            trainer_page.wait.until(lambda d: d.execute_script("return !!window.datasetWizardComponentInstance"))
-            opened = driver.execute_async_script(
-                """
-                const done = arguments[0];
-                const root = document.querySelector('#datasets-tab-content');
-                const comp = window.Alpine && window.Alpine.$data ? window.Alpine.$data(root) : null;
-                if (!comp) {
-                    done(false);
-                    return;
-                }
-                Promise.resolve(comp.openWizard())
-                    .then(() => done(true))
-                    .catch((err) => done(String(err)));
-                """
-            )
-            self.assertTrue(opened)
+            self.open_guided_setup(driver)
 
             next_button = trainer_page.wait.until(
                 EC.presence_of_element_located(
@@ -10372,7 +10585,7 @@ class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
                     hasPrimaryDatasetAvailable: comp ? comp.hasPrimaryDatasetAvailable === true : null,
                     regularisationChecked: !!document.querySelector('#regularisationDatasetToggle')?.checked,
                     infoVisible: (() => {
-                        const alert = document.querySelector('.dataset-wizard-modal .alert-info');
+                        const alert = document.querySelector('.dataset-wizard-modal form .alert-info');
                         if (!alert) { return null; }
                         return window.getComputedStyle(alert).display !== 'none';
                     })()
@@ -10400,22 +10613,7 @@ class DatasetWizardUiSmokeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
             trainer_page.dismiss_toast()
 
-            trainer_page.wait.until(lambda d: d.execute_script("return !!window.datasetWizardComponentInstance"))
-            opened = driver.execute_async_script(
-                """
-                const done = arguments[0];
-                const root = document.querySelector('#datasets-tab-content');
-                const comp = window.Alpine && window.Alpine.$data ? window.Alpine.$data(root) : null;
-                if (!comp) {
-                    done(false);
-                    return;
-                }
-                Promise.resolve(comp.openWizard())
-                    .then(() => done(true))
-                    .catch((err) => done(String(err)));
-                """
-            )
-            self.assertTrue(opened)
+            self.open_guided_setup(driver)
 
             ready = driver.execute_script(
                 """
