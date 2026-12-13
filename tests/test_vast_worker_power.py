@@ -983,6 +983,22 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(job_repository, "get_job_repository", return_value=self.jobs._jobs))
         return self.http_client(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
+    async def test_missing_replacement_triggers_host_agent(self):
+        from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, AgentTemplate
+
+        agents = AgentStore(self.jobs._jobs.get_database_path())
+        agents.save_config(AgentConfig(enabled=True))
+        for event in ("job.failed", "host.unavailable"):
+            agents.save_template(AgentTemplate(name=event, prompt="Inspect", enabled=True, events=[event]))
+
+        await self.deleted_rental()
+        with patch.dict(self.offer, duration=30):
+            result = await self.submit()
+        self.assertTrue(result.vast_retryable)
+        agents.next_run()
+        self.assertEqual([(run["job_id"], run["event"]) for run in agents.runs()], [(result.job_id, "host.unavailable")])
+
     async def test_capacity_retry_reuses_snapshot_and_stops_after_requested_attempts(self):
         await self.deleted_rental()
         self.offer["duration"] = 30

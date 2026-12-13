@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..cloud.notification.protocols import NotificationEventType
 
-EVENTS = tuple(event.value for event in NotificationEventType.job_events())
+EVENTS = tuple(event.value for event in NotificationEventType.job_events()) + ("host.unavailable",)
 VARIABLES = (
     "job_id",
     "config_name",

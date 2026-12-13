@@ -27,10 +27,10 @@ class EventWaitTest(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
-        self.db.execute("CREATE TABLE jobs(job_id TEXT PRIMARY KEY,status TEXT NOT NULL)")
+        self.db.execute("CREATE TABLE jobs(job_id TEXT PRIMARY KEY,status TEXT NOT NULL,metadata TEXT)")
         initialize_waits(self.db)
         initialize_waits(self.db)
-        self.db.execute("INSERT INTO jobs VALUES ('training','running'),('other','queued')")
+        self.db.execute("INSERT INTO jobs(job_id,status) VALUES ('training','running'),('other','queued')")
 
     def wait(self, event, kind="chat", target="one"):
         register_wait(
@@ -52,6 +52,13 @@ class EventWaitTest(unittest.TestCase):
         self.assertIsNone(ready_wait(self.db, "run", "one"))
         self.db.rollback()
         self.assertIsNone(ready_wait(self.db, "chat", "one"))
+
+    def test_capacity_failure_wakes_only_the_host_wait(self):
+        self.wait("job.failed")
+        self.wait("host.unavailable", kind="run")
+        self.db.execute("""UPDATE jobs SET status='failed', metadata='{"vast_retryable":true}' WHERE job_id='training'""")
+        self.assertIsNone(ready_wait(self.db, "chat", "one"))
+        self.assertEqual(ready_wait(self.db, "run", "one")["event"], "host.unavailable")
 
     def test_same_state_is_not_an_event_and_expired_deadline_beats_event(self):
         self.wait("job.started")
