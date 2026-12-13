@@ -82,6 +82,36 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await reopened.spending.usage(1, user_id=7)).spent, 12)
         self.assertEqual((await reopened.spending.usage(1)).spent, 12)
 
+    async def test_dashboard_scopes_jobs_and_spending_to_provider_and_period(self):
+        await self.add("prediction", 3)
+        await self.add("recent", 2, "vast")
+        await self.add("older", 4, "vast", days=14)
+        for route in (metrics, cloud):
+            with patch.object(route, "get_job_store", return_value=self.store):
+                week = await route.get_metrics(days=7, provider="vast")
+                self.assertEqual((week.total_cost, week.estimated_usd, week.billed_usd), (2, 2, 0))
+                self.assertEqual(week.jobs_by_status, {"completed": 1})
+                month = await route.get_metrics(days=30, provider="vast")
+                self.assertEqual((month.total_cost, month.job_count), (6, 2))
+                self.assertEqual(sum(day["total_cost_usd"] for day in month.cost_by_day), 6)
+                replica = await route.get_metrics(days=30, provider="replicate")
+                self.assertEqual((replica.total_cost, replica.job_count), (3, 1))
+                combined = await route.get_metrics(days=30)
+                self.assertEqual((combined.total_cost, combined.job_count), (9, 3))
+
+    async def test_dashboard_counts_rental_bills_and_keeps_holds_out_of_spend(self):
+        now = datetime.now(timezone.utc).timestamp()
+        with patch("simpletuner.simpletuner_sdk.server.services.cloud.spending.time.time", return_value=now - 7200):
+            await self.budget.track("vast", "instance-42", 7, 2, account=9, worker="w")
+        await self.budget.reconcile_charges(9, {"instance-42": [(now - 7200, now - 3600, 3)]})
+        async with self.budget.authorize("vast", 7, 1):
+            with patch.object(metrics, "get_job_store", return_value=self.store):
+                result = await metrics.get_metrics(days=30, provider="vast")
+        self.assertEqual(result.billed_usd, 3)
+        self.assertAlmostEqual(result.estimated_usd, 2, places=2)
+        self.assertAlmostEqual(result.total_cost, 5, places=2)
+        self.assertEqual(result.reserved_usd, 1)
+
     async def test_only_one_of_two_simultaneous_paid_calls_fits(self):
         reached = asyncio.Event()
 

@@ -69,6 +69,7 @@ describe('cloudProviderMethods', () => {
             getActiveProvider: jest.fn(() => ({ configured: true })),
             loadProviderConfig: jest.fn(),
             loadCostLimitStatus: jest.fn(),
+            loadMetrics: jest.fn(),
             loadProviders: jest.fn(),
             validateApiKey: jest.fn(),
         };
@@ -97,6 +98,7 @@ describe('cloudProviderMethods', () => {
             await window.cloudProviderMethods.loadProviders.call(context);
             expect(context.workerMarketplace).toBe('vast');
             expect(context.activeProvider).toBe('replicate');
+            expect(context.loadMetrics).toHaveBeenCalledTimes(1);
 
             context.currentUser = { id: 34 };
             context.providers = [];
@@ -681,6 +683,41 @@ describe('cloudProviderMethods', () => {
             await promise;
             expect(context.pendingApprovals.loading).toBe(false);
         });
+    });
+});
+
+describe('Vast offer controls', () => {
+    test.each([
+        [[1, 2, 4, 8], true, [1, 2, 4, 8]],
+        [[50, 100, 250, 500], false, [1, 59, 185, 500]],
+    ])('dial angles round-trip values on the %j scale', (stops, discrete, values) => {
+        const vast = window.cloudVastMarketplace();
+        const currentTarget = {getBoundingClientRect: () => ({left: 10, top: 20, width: 144, height: 144})};
+        for (const value of values) {
+            const angle = (vast.dialLevel(value, stops) * 270 - 135) * Math.PI / 180;
+            const event = {currentTarget, clientX: 82 + 57 * Math.sin(angle), clientY: 92 - 57 * Math.cos(angle)};
+            expect(vast.dialValue(event, stops, discrete)).toBe(value);
+        }
+        expect(vast.dialLevel(1024, stops)).toBe(1);
+        expect(vast.dialLevel(null, stops)).toBe(0);
+    });
+
+    test('compares rates across pages and omits unavailable transfer estimates', () => {
+        const vast = window.cloudVastMarketplace();
+        vast.searchFilters = {min_vram_gb: 24};
+        vast.offersPerPage = 1;
+        vast.offers = [
+            {gpu_name: 'A', usd_per_hour: 1, upload_usd_per_tib: 2},
+            {gpu_name: 'B', usd_per_hour: 4, upload_usd_per_tib: null},
+        ];
+        expect(vast.visibleOffers[0].priceShare).toBe(25);
+        vast.uploadTiB = 0.5;
+        expect(vast.lowestOfferCost).toMatchObject({hourly: '$2.000/hr', baseShare: 50});
+        expect(vast.visibleOffers[0].priceShare).toBe(100);
+        vast.offerPage = 2;
+        expect(vast.visibleOffers[0].priceShare).toBe(0);
+        vast.offerQuery = 'unavailable';
+        expect(vast.lowestOfferCost).toBeNull();
     });
 });
 

@@ -13,6 +13,52 @@ global.showToast = jest.fn();
 window.showToast = global.showToast;
 
 require('../../simpletuner/static/js/modules/cloud/metrics.js');
+require('../../simpletuner/static/js/modules/cloud/state/metrics-state.js');
+
+describe('cloud footer metrics', () => {
+    let context;
+    beforeEach(() => {
+        fetch.mockReset();
+        context = {...window.cloudMetricsStateFactory(), ...window.cloudMetricsMethods, activeProvider: 'replicate'};
+    });
+
+    test('late provider and period responses cannot overwrite the selected totals', async () => {
+        const pending = [];
+        fetch.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+        const replicate = context.loadMetrics();
+        context.workerMarketplace = 'vast';
+        const month = context.loadMetrics();
+        context.metricsPeriod = 7;
+        const week = context.loadMetrics();
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+            '/api/metrics?days=30&provider=replicate',
+            '/api/metrics?days=30&provider=vast',
+            '/api/metrics?days=7&provider=vast',
+        ]);
+        pending[0]({ok: true, json: async () => ({total_cost: 20})});
+        await replicate;
+        expect(context.metricsLoading).toBe(true);
+        pending[2]({ok: true, json: async () => ({total_cost: 5, period_days: 7})});
+        await week;
+        pending[1]({ok: false});
+        await month;
+        expect(context.metricsProvider).toBe('vast');
+        expect(context.metrics.total_cost).toBe(5);
+        expect(context.metricsLoading).toBe(false);
+    });
+
+    test('a failed switch clears the previous provider and does not report zero spend', async () => {
+        fetch.mockResolvedValueOnce({ok: true, json: async () => ({total_cost: 20, period_days: 30})});
+        await context.loadMetrics();
+        context.workerMarketplace = 'vast';
+        fetch.mockResolvedValueOnce({ok: false});
+        const request = context.loadMetrics();
+        expect(context.metricsProvider).toBeNull();
+        await request;
+        expect(context.metricsProvider).toBeNull();
+        expect(context.metricsLoading).toBe(false);
+    });
+});
 
 describe('cloudMetricsMethods webhook configuration', () => {
     let context;

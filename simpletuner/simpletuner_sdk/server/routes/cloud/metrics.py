@@ -32,26 +32,28 @@ async def check_cost_limit(store, provider: str) -> CostLimitStatusResponse:
     return CostLimitStatusResponse(**await provider_status(store, provider))
 
 
+async def dashboard_metrics(store, days: int, provider: str | None) -> MetricsResponse:
+    summary = await store.get_metrics_summary(days=days, provider=provider)
+    return MetricsResponse(
+        total_cost=summary["total_cost_usd"],
+        billed_usd=summary["billed_usd"],
+        estimated_usd=summary["estimated_usd"],
+        reserved_usd=summary["reserved_usd"],
+        job_count=summary["job_count"],
+        avg_job_duration_seconds=summary["avg_job_duration_seconds"],
+        jobs_by_status=summary["jobs_by_status"],
+        cost_by_day=await store.get_job_history_for_chart(days=days, provider=provider),
+        period_days=days,
+    )
+
+
 @router.get("/metrics", response_model=MetricsResponse)
 async def get_metrics(
     days: int = Query(30, ge=1, le=365, description="Number of days for metrics period"),
+    provider: str | None = None,
 ) -> MetricsResponse:
-    """Get dashboard metrics (without billing - use /billing/refresh for that)."""
-    store = get_job_store()
-
-    summary = await store.get_metrics_summary(days=days)
-    cost_by_day = await store.get_job_history_for_chart(days=days)
-
-    return MetricsResponse(
-        credit_balance=None,
-        estimated_jobs_remaining=None,
-        total_cost=summary.get("total_cost_usd", 0.0),
-        job_count=summary.get("job_count", 0),
-        avg_job_duration_seconds=summary.get("avg_job_duration_seconds"),
-        jobs_by_status=summary.get("jobs_by_status", {}),
-        cost_by_day=cost_by_day,
-        period_days=days,
-    )
+    """Get dashboard metrics for one provider or all jobs."""
+    return await dashboard_metrics(get_job_store(), days, provider)
 
 
 @router.post("/billing/refresh", response_model=BillingResponse)
