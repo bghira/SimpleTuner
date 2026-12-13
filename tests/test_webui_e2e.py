@@ -3707,6 +3707,37 @@ class SplitWorkerStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
 class ResponsiveTrainerLayoutTestCase(WebUITestCase):
 
+    def test_dataset_toolbar_compacts_before_the_sidebar_collapses(self):
+        def scenario(driver, _browser):
+            driver.set_window_size(1148, 900)
+            driver.get(f"{self.base_url}/web/trainer#datasets")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '[aria-label="Save dataset configuration"]')))
+            wait.until(lambda d: d.execute_script("return window.Alpine?.store('cloudAuth')?.loaded"))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const auth = Alpine.store('cloudAuth');
+                auth.currentUser = {display_name: 'Test operator'};
+                auth.authStatus.inUse = true;
+                Alpine.$data(document.querySelector('.config-selector')).hasChanges = true;
+                """
+            )
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".user-profile-dropdown")))
+            name = driver.find_element(By.CSS_SELECTOR, ".config-selector__toggle-wrapper .text-truncate")
+            labels = driver.find_elements(
+                By.CSS_SELECTOR, ".btn-view-json .btn-text, .header-actions .trainer-action-btn .btn-text"
+            )
+            self.assertEqual(len(labels), 7)
+            for width in (1148, 1025, 1024, 1400, 1401):
+                with self.subTest(width=width):
+                    driver.set_window_size(width, 900)
+                    self.assertEqual([label.is_displayed() for label in labels], [width > 1400] * len(labels))
+                    self.assertGreater(name.rect["width"], 0)
+                    self.assertTrue(driver.find_element(By.CSS_SELECTOR, ".btn-view-json i").is_displayed())
+
+        self.for_each_browser("compact_dataset_toolbar", scenario)
+
     def test_profile_modal_covers_desktop_sidebar(self):
         def scenario(driver, _browser):
             driver.set_window_size(1128, 900)
