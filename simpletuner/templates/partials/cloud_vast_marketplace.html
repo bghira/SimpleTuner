@@ -40,12 +40,11 @@
         <div class="cloud-card-body">
             <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
             <details class="mb-3" id="vast-disk-estimator"
-                     x-effect="if (disk?.environment && disk.environment !== ($store.trainer.activeEnvironment || 'default')) disk = null">
+                     x-init="$watch('diskEnvironment', () => disk = null)">
                 <summary>
                     <i class="fas fa-calculator" aria-hidden="true"></i>
                     Disk space estimator
-                    <span class="vast-disk-environment" x-text="$store.trainer.activeEnvironment || 'default'"
-                          :title="$store.trainer.activeEnvironment || 'default'"></span>
+                    <span class="vast-disk-environment" x-text="diskEnvironment" :title="diskEnvironment"></span>
                 </summary>
                 <p>Leave model fields blank to use saved settings. Each worker’s estimate includes the Vast image.</p>
                 <form @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>

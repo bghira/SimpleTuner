@@ -367,23 +367,28 @@ window.cloudVastMarketplace = function() {
         disk: null,
         estimatingDisk: false,
         copyDatasets: false,
+        get diskEnvironment() {
+            return this.$store.trainer.activeEnvironment || 'default';
+        },
         async estimateDisk(form) {
             this.estimatingDisk = true;
             this.copyDatasets = false;
             this.disk = null;
-            const inputs = {provider: 'vast'};
+            const inputs = {provider: 'vast', environment: this.diskEnvironment};
             for (const [key, value] of new FormData(form)) {
                 if (value) inputs[key] = Number(value);
             }
+            let result;
             try {
-                this.disk = await this.vastRequest('/api/training/worker-disk', {
+                result = await this.vastRequest('/api/training/worker-disk', {
                     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(inputs),
                 });
             } catch (error) {
-                this.disk = {error: error.message};
+                result = {error: error.message};
             } finally {
                 this.estimatingDisk = false;
             }
+            if (inputs.environment === this.diskEnvironment) this.disk = result;
         },
         poolName: '',
         instances: [],

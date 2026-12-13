@@ -18,7 +18,7 @@ try:  # pragma: no cover - optional dependency
 except Exception:  # websockets may not be installed in all environments
     ConnectionClosed = ConnectionClosedOK = RuntimeError
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from simpletuner.helpers.utils.checkpoint_manager import CheckpointManager
 from simpletuner.simpletuner_sdk import process_keeper
@@ -366,9 +366,17 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
 
 class WorkerDiskInputs(BaseModel):
     provider: Literal["vast"] | None = None
+    environment: str | None = Field(None, max_length=255, pattern=r"^[\w .-]+$")
     model_gb: float | None = Field(None, gt=0, le=10**6)
     trainable_millions: float | None = Field(None, gt=0, le=10**7)
     extra_gb: float = Field(0, ge=0, le=10**6)
+
+    @field_validator("environment")
+    @classmethod
+    def validate_environment(cls, name: str | None) -> str | None:
+        if name is not None and (not name.strip(" .") or name.rstrip().lower().endswith(".json")):
+            raise ValueError("Use a saved environment name without a .json extension.")
+        return name
 
 
 async def _worker_disk(config, store, inputs, user):
@@ -397,12 +405,12 @@ async def _worker_disk(config, store, inputs, user):
 @router.post("/worker-disk")
 async def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(get_current_user)):
     store = training_service.get_config_store()
-    environment = store.get_active_config() or "default"
+    environment = inputs.environment or store.get_active_config() or "default"
     try:
         config, _ = store.load_config(environment)
     except FileNotFoundError:
         raise HTTPException(404, "Save your training environment before estimating disk usage.") from None
-    values = inputs.model_dump(exclude={"provider"})
+    values = inputs.model_dump(exclude={"provider", "environment"})
     if inputs.provider == "vast":
         from ..services.cloud.vast_client import VAST_WORKER_IMAGE
 

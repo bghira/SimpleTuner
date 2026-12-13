@@ -11171,14 +11171,19 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             driver.execute_script("arguments[0].style.removeProperty('width')", estimator)
             for key, value in (("model_gb", "20"), ("trainable_millions", "1"), ("extra_gb", "188")):
                 driver.find_element(By.ID, f"vast-{key}").send_keys(value)
+            # Another tab activates a different environment while this one still shows test-config.
+            requests.post(f"{self.base_url}/api/configs/default/activate", timeout=5).raise_for_status()
             click("#vast-disk-estimator button[type=submit]")
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-disk-estimator"), "Use 258 GB"))
+            self.assertEqual(requests.get(f"{self.base_url}/api/configs/active", timeout=5).json()["name"], "default")
+            requests.post(f"{self.base_url}/api/configs/test-config/activate", timeout=5).raise_for_status()
             preview = driver.find_element(By.ID, "vast-disk-estimator").text
             self.assertIn("Final export", preview)
             self.assertIn("Container image", preview)
             self.assertIn("16 GB", preview)
             self.assertNotIn("before the first regular checkpoint", preview)
             panel = driver.find_element(By.CSS_SELECTOR, "#vast-disk-estimator .disk-preview")
+            self.assertIn("test-config", panel.text)
             ring = panel.find_element(By.CSS_SELECTOR, ".disk-preview__ring")
             self.assertIn("conic-gradient", ring.value_of_css_property("background-image"))
             self.assert_theme_styles(
