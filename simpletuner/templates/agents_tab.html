@@ -46,9 +46,11 @@
         The configured coding tool is unavailable. Check the tool and model in Configuration to use Interact and Runs.
     </p>
 
-    <p x-show="pending" class="text-muted" role="status">
-        <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span><span x-text="pending"></span>
-    </p>
+    <template x-if="pending">
+        <p class="text-muted" role="status">
+            <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span><span x-text="pending"></span>
+        </p>
+    </template>
     <p x-show="notice" class="alert alert-success" role="status" x-text="notice"></p>
     <div x-show="error" class="alert alert-danger">
         <div role="alert" x-text="error"></div>
@@ -77,7 +79,7 @@
                         <p><strong x-text="backends[savedConfig.backend]"></strong><span x-show="savedConfig.model" x-text="' (' + savedConfig.model + ')'"></span> is enabled.
                            <span x-text="automaticTemplates.length ? 'Automatic runs are enabled for ' + automaticTemplates.map(t => t.name).join(', ') + '.' : 'Runs start only when you request one.'"></span></p>
                         <div class="d-flex flex-wrap gap-2 justify-content-center mb-3">
-                            <button type="button" class="btn btn-primary" :disabled="!backendReady" @click="prepareRun(templates.find(t => t.id === 'job-repair')?.id || '')">Run for a job</button>
+                            <button type="button" class="btn btn-primary" :disabled="!backendReady" aria-haspopup="dialog" @click="prepareRun(templates.find(t => t.id === 'job-repair')?.id || '')">Run for a job</button>
                             <button type="button" class="btn btn-outline-secondary" x-ref="manageRuns" @click="manageAutomaticRuns()">Manage automatic runs</button>
                             <button type="button" class="btn btn-outline-secondary"
                                     @click="saveConfig({ ...savedConfig, enabled: false })">Turn agents off</button>
@@ -286,7 +288,7 @@
                             </div>
                             <div class="d-flex flex-wrap gap-2">
                                 <button type="button" class="btn btn-sm btn-outline-primary" @click="editTemplate(template)" :disabled="!!pending">Edit</button>
-                                <button type="button" class="btn btn-sm btn-outline-primary" @click="prepareRun(template.id)" :disabled="!!pending || !backendReady">Run manually</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" aria-haspopup="dialog" @click="prepareRun(template.id)" :disabled="!!pending || !backendReady">Run manually</button>
                                 <button type="button" class="btn btn-sm btn-outline-danger" x-show="!template.builtin"
                                         @click="deletingTemplate = template; editor = null" :disabled="!!pending">Delete</button>
                             </div>
@@ -374,55 +376,8 @@
                             @click="markAllRead()">Mark all read</button>
                 </div>
             </div>
-            <div class="col-lg-5">
-                <form class="notifications-card" @submit.prevent="submitRun()">
-                    <div class="notifications-card-header"><h5 class="mb-0">Run an agent</h5></div>
-                    <fieldset class="notifications-card-body" :disabled="!!pending">
-                        <p x-show="!savedConfig.enabled" class="alert alert-warning">Enable agent execution in Configuration before running a template.</p>
-                        <p x-show="!templates.length" class="text-muted">Create a template first.</p>
-                        <div class="mb-3">
-                            <label for="agents-run-template" class="form-label">Template</label>
-                            <select id="agents-run-template" class="form-select" x-model="runForm.template_id" required>
-                                <option value="">Choose a template</option>
-                                <template x-for="template in templates" :key="template.id">
-                                    <option :value="template.id" x-text="template.name"></option>
-                                </template>
-                            </select>
-                        </div>
-                        <template x-if="runTemplate">
-                            <details class="mb-3">
-                                <summary>Template contents</summary>
-                                <p class="form-text" x-show="runTemplate.description" x-text="runTemplate.description"></p>
-                                <pre class="text-reset" x-text="runTemplate.prompt"></pre>
-                            </details>
-                        </template>
-                        <div class="mb-3">
-                            <label for="agents-run-job" class="form-label">Training job</label>
-                            <select id="agents-run-job" x-ref="runJob" class="form-select" :value="runEnvironment"
-                                    @change="selectEnvironment($event.target.value)" aria-describedby="agents-job-help">
-                                <option value="" x-text="!runEnvironment && runForm.job_id ? 'Previous job · ' + runForm.job_id : 'Choose an environment'"></option>
-                                <template x-for="name in runEnvironments" :key="name">
-                                    <option :value="name" :selected="name === runEnvironment" x-text="name"></option>
-                                </template>
-                            </select>
-                            <div id="agents-job-help" role="status" class="form-text" x-text="jobsMessage || (trainingJobs.length === 1 ? trainingJobs[0].status + ' · ' + trainingJobs[0].job_id : '')"></div>
-                        </div>
-                        <div class="mb-3" x-show="trainingJobs.length > 1 || (trainingJobs.length && !runForm.job_id)">
-                            <label for="agents-run-attempt" class="form-label">Training run</label>
-                            <select id="agents-run-attempt" class="form-select" x-model="runForm.job_id">
-                                <option value="" x-show="!runForm.job_id">Choose a run</option>
-                                <template x-for="job in trainingJobs" :key="job.job_id">
-                                    <option :value="job.job_id" :selected="runForm.job_id === job.job_id"
-                                            x-text="[new Date(job.created_at).toLocaleString(), job.status, job.job_id].join(' · ')"></option>
-                                </template>
-                            </select>
-                        </div>
-                        <button type="submit" class="btn btn-primary" :disabled="!savedConfig.enabled || !runTemplate || !runForm.job_id">Run agent</button>
-                    </fieldset>
-                </form>
-            </div>
-            <div class="col-lg-7">
-                <div class="notifications-card">
+            <div class="col-12">
+                <div class="notifications-card agent-run-card">
                     <div class="notifications-card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
                         <h5 class="mb-0" x-text="viewingArchive ? 'Archived runs' : 'Run history'"></h5>
                         <div class="d-flex flex-wrap gap-2">
@@ -432,82 +387,91 @@
                                     @click="archiveCompletedRuns()" :disabled="!!pending || !hasCompletedRuns">Archive completed runs</button>
                             <button type="button" class="btn btn-sm btn-outline-danger" @click="clearHistory()"
                                     :disabled="!!pending || !canClearHistory" x-text="viewingArchive ? 'Clear archived runs' : 'Clear history'"></button>
-                            <button type="button" class="btn btn-sm btn-outline-primary" @click="refreshRuns()" :disabled="!!pending">Refresh</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" @click="loadRunHistory(viewingArchive, historyPage)" :disabled="!!pending">Refresh</button>
                         </div>
                     </div>
-                    <div class="notifications-card-body">
-                        <p class="text-muted" x-show="!runs.length" x-text="viewingArchive ? 'No archived runs.' : 'No runs in history.'"></p>
-                        <ul class="list-group list-group-flush mb-3" aria-label="Agent runs">
-                            <template x-for="run in runs" :key="run.id">
-                                <li class="list-group-item bg-transparent text-reset px-0 d-flex flex-wrap gap-2 justify-content-between align-items-center">
-                                    <div class="text-break">
-                                        <strong x-text="run.template_name"></strong>
-                                        <span class="badge text-capitalize" :class="run.status === 'waiting' ? 'bg-info text-dark' : 'bg-secondary'" x-text="run.status"></span>
-                                        <div class="small" x-text="run.config_name || run.job_id"></div>
-                                        <time class="small text-muted" :datetime="run.created_at"
-                                              x-text="new Date(run.created_at).toLocaleString()"></time>
-                                    </div>
+                    <p class="m-3 text-muted" x-show="!runs.length && !selectedRun" x-text="viewingArchive ? 'No archived runs.' : 'No runs in history.'"></p>
+                    <div class="agent-run-viewer" x-show="runs.length || selectedRun">
+                        <div class="agent-run-history">
+                            <ul class="list-unstyled mb-0" aria-label="Agent runs" x-ref="runList">
+                                <template x-for="run in runs" :key="run.id">
+                                    <li>
+                                        <button type="button" class="agent-run-entry" :aria-pressed="selectedRun?.id === run.id"
+                                                @click="openRun(run.id)" :disabled="!!pending">
+                                            <span class="d-flex flex-wrap gap-1 align-items-center justify-content-between">
+                                                <strong x-text="run.template_name"></strong>
+                                                <span class="badge text-capitalize" x-text="run.status"
+                                                      :class="{'completed': 'bg-success', 'failed': 'bg-danger', 'running': 'bg-primary', 'waiting': 'bg-info text-dark'}[run.status] || 'bg-secondary'"></span>
+                                            </span>
+                                            <span class="small" x-text="run.config_name || run.job_id"></span>
+                                            <time class="small text-muted" :datetime="run.created_at"
+                                                  x-text="new Date(run.created_at).toLocaleString()"></time>
+                                        </button>
+                                    </li>
+                                </template>
+                            </ul>
+                            <nav class="d-flex flex-wrap gap-2 align-items-center justify-content-between p-2 border-top" aria-label="Run history pages" x-show.important="historyPage > 0 || hasMoreRuns">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !historyPage"
+                                        @click="loadRunHistory(viewingArchive, historyPage - 1)">Newer runs</button>
+                                <span aria-live="polite" x-text="'Page ' + (historyPage + 1)"></span>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !hasMoreRuns"
+                                        @click="loadRunHistory(viewingArchive, historyPage + 1)">Older runs</button>
+                            </nav>
+                        </div>
+                        <template x-if="!selectedRun && !pending">
+                            <p class="m-auto p-3 text-muted">Select a run to view its output.</p>
+                        </template>
+                        <template x-if="selectedRun">
+                            <section class="p-3 text-break" aria-labelledby="agents-selected-run" x-ref="runDetails">
+                                <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
+                                    <h5 id="agents-selected-run" class="mb-0" aria-live="polite" x-text="selectedRun.template_name"></h5>
                                     <div class="d-flex flex-wrap gap-2">
-                                        <button type="button" class="btn btn-sm btn-outline-primary"
-                                                :aria-pressed="selectedRun?.id === run.id"
-                                                @click="openRun(run.id)" :disabled="!!pending">View run</button>
                                         <button type="button" class="btn btn-sm btn-outline-primary" aria-haspopup="dialog"
                                                 aria-controls="agents-session-log"
-                                                @click="openLog(run, $event.currentTarget)">View log</button>
+                                                @click="openLog(selectedRun, $event.currentTarget)">View log</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
+                                                x-show="templates.some(template => template.id === selectedRun.template_id)"
+                                                @click="prepareRun(selectedRun.template_id, selectedRun)" :disabled="!!pending">Use for another run</button>
                                         <button type="button" class="btn btn-sm btn-outline-secondary"
-                                                x-show="!viewingArchive && run.status === 'completed'"
-                                                @click="archiveCompletedRuns(run.id)" :disabled="!!pending">Archive</button>
+                                                x-show="!viewingArchive && selectedRun.status === 'completed'"
+                                                @click="archiveCompletedRuns(selectedRun.id)" :disabled="!!pending">Archive</button>
                                     </div>
-                                </li>
-                            </template>
-                        </ul>
-                        <nav class="d-flex flex-wrap gap-2 align-items-center mb-3" aria-label="Run history pages" x-show.important="historyPage > 0 || hasMoreRuns">
-                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !historyPage"
-                                    @click="loadRunHistory(viewingArchive, historyPage - 1)">Newer runs</button>
-                            <span aria-live="polite" x-text="'Page ' + (historyPage + 1)"></span>
-                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!pending || !hasMoreRuns"
-                                    @click="loadRunHistory(viewingArchive, historyPage + 1)">Older runs</button>
-                        </nav>
-                        <template x-if="selectedRun">
-                            <section class="border rounded p-3 text-break" aria-labelledby="agents-selected-run" x-ref="runDetails">
-                                <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
-                                    <h6 id="agents-selected-run" class="mb-0" x-text="selectedRun.template_name"></h6>
-                                    <button type="button" class="btn btn-sm btn-outline-primary"
-                                            x-show="templates.some(template => template.id === selectedRun.template_id)"
-                                            @click="prepareRun(selectedRun.template_id, selectedRun)" :disabled="!!pending">Use for another run</button>
                                 </div>
-                                <dl>
-                                    <dt>Outcome</dt><dd class="text-capitalize" x-text="selectedRun.outcome?.status || selectedRun.status"></dd>
-                                    <dt x-show="selectedRun.outcome">Summary</dt>
-                                    <dd x-show="selectedRun.outcome" x-text="selectedRun.outcome?.summary"></dd>
-                                    <dt x-show="selectedRun.attempt">Agent attempt for this training job</dt>
-                                    <dd x-show="selectedRun.attempt" x-text="selectedRun.attempt"></dd>
-                                    <dt x-show="selectedRun.outcome?.original_failure_passed != null">Passed the original failure</dt>
-                                    <dd x-show="selectedRun.outcome?.original_failure_passed != null"
-                                        x-text="selectedRun.outcome?.original_failure_passed ? 'Yes' : 'Not verified'"></dd>
-                                    <dt x-show="selectedRun.outcome?.pull_request">Pull request</dt>
-                                    <dd x-show="selectedRun.outcome?.pull_request"><code x-text="selectedRun.outcome?.pull_request"></code></dd>
-                                    <dt x-show="selectedRun.outcome?.commit">Commit</dt>
-                                    <dd x-show="selectedRun.outcome?.commit"><code x-text="selectedRun.outcome?.commit"></code></dd>
-                                    <dt>Run ID</dt><dd x-text="selectedRun.id"></dd>
-                                    <dt x-show="selectedRun.config_name">Environment</dt>
-                                    <dd x-show="selectedRun.config_name" x-text="selectedRun.config_name"></dd>
-                                    <dt>Training job ID</dt><dd x-text="selectedRun.job_id"></dd>
-                                    <dt x-show="selectedRun.wait">Waiting for</dt>
-                                    <dd x-show="selectedRun.wait" x-text="selectedRun.wait && window.agentWaitLabel(selectedRun.wait)"></dd>
-                                    <dt x-show="selectedRun.wait">Watched job ID</dt>
-                                    <dd x-show="selectedRun.wait" x-text="selectedRun.wait?.job_id"></dd>
-                                    <dt x-show="selectedRun.wait">Deadline</dt>
-                                    <dd x-show="selectedRun.wait" x-text="selectedRun.wait && new Date(selectedRun.wait.deadline * 1000).toLocaleString()"></dd>
-                                    <dt x-show="selectedRun.retry_job_id">Verification job ID</dt>
-                                    <dd x-show="selectedRun.retry_job_id"><code class="text-break user-select-all" x-text="selectedRun.retry_job_id"></code></dd>
-                                    <dt>Triggered by</dt><dd x-text="selectedRun.event && selectedRun.event !== 'manual' ? selectedRun.event : 'Manual request'"></dd>
-                                    <dt x-show="selectedRun.trigger_error || selectedRun.current_job_error"
-                                        x-text="selectedRun.trigger_error ? 'Original job error' : 'Current job error'"></dt>
-                                    <dd x-show="selectedRun.trigger_error || selectedRun.current_job_error"
-                                        style="white-space: pre-wrap" x-text="selectedRun.trigger_error || selectedRun.current_job_error"></dd>
-                                    <dt>Created</dt><dd><time :datetime="selectedRun.created_at" x-text="new Date(selectedRun.created_at).toLocaleString()"></time></dd>
-                                </dl>
+                                <p class="small text-muted mb-2" x-text="[selectedRun.config_name || selectedRun.job_id, new Date(selectedRun.created_at).toLocaleString()].join(' · ')"></p>
+                                <p x-show="selectedRun.outcome" x-text="selectedRun.outcome?.summary"></p>
+                                <details class="mb-3" :open="!!(selectedRun.trigger_error || selectedRun.current_job_error || selectedRun.wait)">
+                                    <summary>Run details</summary>
+                                    <dl class="mt-2">
+                                        <dt>Outcome</dt><dd class="text-capitalize" x-text="selectedRun.outcome?.status || selectedRun.status"></dd>
+                                        <dt x-show="selectedRun.attempt">Agent attempt for this training job</dt>
+                                        <dd x-show="selectedRun.attempt" x-text="selectedRun.attempt"></dd>
+                                        <dt x-show="selectedRun.outcome?.original_failure_passed != null">Passed the original failure</dt>
+                                        <dd x-show="selectedRun.outcome?.original_failure_passed != null"
+                                            x-text="selectedRun.outcome?.original_failure_passed ? 'Yes' : 'Not verified'"></dd>
+                                        <dt x-show="selectedRun.outcome?.pull_request">Pull request</dt>
+                                        <dd x-show="selectedRun.outcome?.pull_request"><code x-text="selectedRun.outcome?.pull_request"></code></dd>
+                                        <dt x-show="selectedRun.outcome?.commit">Commit</dt>
+                                        <dd x-show="selectedRun.outcome?.commit"><code x-text="selectedRun.outcome?.commit"></code></dd>
+                                        <dt>Run ID</dt><dd x-text="selectedRun.id"></dd>
+                                        <dt x-show="selectedRun.config_name">Environment</dt>
+                                        <dd x-show="selectedRun.config_name" x-text="selectedRun.config_name"></dd>
+                                        <dt>Training job ID</dt><dd x-text="selectedRun.job_id"></dd>
+                                        <dt x-show="selectedRun.wait">Waiting for</dt>
+                                        <dd x-show="selectedRun.wait" x-text="selectedRun.wait && window.agentWaitLabel(selectedRun.wait)"></dd>
+                                        <dt x-show="selectedRun.wait">Watched job ID</dt>
+                                        <dd x-show="selectedRun.wait" x-text="selectedRun.wait?.job_id"></dd>
+                                        <dt x-show="selectedRun.wait">Deadline</dt>
+                                        <dd x-show="selectedRun.wait" x-text="selectedRun.wait && new Date(selectedRun.wait.deadline * 1000).toLocaleString()"></dd>
+                                        <dt x-show="selectedRun.retry_job_id">Verification job ID</dt>
+                                        <dd x-show="selectedRun.retry_job_id"><code class="text-break user-select-all" x-text="selectedRun.retry_job_id"></code></dd>
+                                        <dt>Triggered by</dt><dd x-text="selectedRun.event && selectedRun.event !== 'manual' ? selectedRun.event : 'Manual request'"></dd>
+                                        <dt x-show="selectedRun.trigger_error || selectedRun.current_job_error"
+                                            x-text="selectedRun.trigger_error ? 'Original job error' : 'Current job error'"></dt>
+                                        <dd x-show="selectedRun.trigger_error || selectedRun.current_job_error"
+                                            style="white-space: pre-wrap" x-text="selectedRun.trigger_error || selectedRun.current_job_error"></dd>
+                                        <dt>Created</dt><dd><time :datetime="selectedRun.created_at" x-text="new Date(selectedRun.created_at).toLocaleString()"></time></dd>
+                                    </dl>
+                                </details>
                                 <h6>Agent output</h6>
                                 {{ agent_run_log('runLog', 'selectedRun', 'agents-run-output') }}
                             </section>
@@ -517,6 +481,57 @@
             </div>
         </div>
     </div>
+    <dialog id="agents-manual-run" class="agent-form-dialog" x-ref="manualRun" aria-labelledby="agents-manual-title">
+        <form @submit.prevent="submitRun()">
+            <h5 id="agents-manual-title" class="mb-3">Run manually</h5>
+            <p x-show="error" class="alert alert-danger" role="alert" x-text="error"></p>
+            <fieldset :disabled="!!pending">
+                <p x-show="!savedConfig.enabled" class="alert alert-warning">Enable agent execution in Configuration before running a template.</p>
+                <p x-show="!templates.length" class="text-muted">Create a template first.</p>
+                <div class="mb-3">
+                    <label for="agents-run-template" class="form-label">Template</label>
+                    <select id="agents-run-template" class="form-select" x-model="runForm.template_id" required>
+                        <option value="">Choose a template</option>
+                        <template x-for="template in templates" :key="template.id">
+                            <option :value="template.id" x-text="template.name"></option>
+                        </template>
+                    </select>
+                </div>
+                <template x-if="runTemplate">
+                    <details class="mb-3">
+                        <summary>Template contents</summary>
+                        <p class="form-text" x-show="runTemplate.description" x-text="runTemplate.description"></p>
+                        <pre class="text-reset" x-text="runTemplate.prompt"></pre>
+                    </details>
+                </template>
+                <div class="mb-3">
+                    <label for="agents-run-job" class="form-label">Training job</label>
+                    <select id="agents-run-job" x-ref="runJob" class="form-select" :value="runEnvironment"
+                            @change="selectEnvironment($event.target.value)" aria-describedby="agents-job-help">
+                        <option value="" x-text="!runEnvironment && runForm.job_id ? 'Previous job · ' + runForm.job_id : 'Choose an environment'"></option>
+                        <template x-for="name in runEnvironments" :key="name">
+                            <option :value="name" :selected="name === runEnvironment" x-text="name"></option>
+                        </template>
+                    </select>
+                    <div id="agents-job-help" role="status" class="form-text" x-text="jobsMessage || (trainingJobs.length === 1 ? trainingJobs[0].status + ' · ' + trainingJobs[0].job_id : '')"></div>
+                </div>
+                <div class="mb-3" x-show="trainingJobs.length > 1 || (trainingJobs.length && !runForm.job_id)">
+                    <label for="agents-run-attempt" class="form-label">Training run</label>
+                    <select id="agents-run-attempt" class="form-select" x-model="runForm.job_id">
+                        <option value="" x-show="!runForm.job_id">Choose a run</option>
+                        <template x-for="job in trainingJobs" :key="job.job_id">
+                            <option :value="job.job_id" :selected="runForm.job_id === job.job_id"
+                                    x-text="[new Date(job.created_at).toLocaleString(), job.status, job.job_id].join(' · ')"></option>
+                        </template>
+                    </select>
+                </div>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-outline-secondary" @click="$refs.manualRun.close()">Cancel</button>
+                    <button type="submit" class="btn btn-primary" :disabled="!savedConfig.enabled || !runTemplate || !runForm.job_id">Run agent</button>
+                </div>
+            </fieldset>
+        </form>
+    </dialog>
     <dialog id="agents-session-log" x-ref="sessionLog" @close="closeLog()"
             class="agent-form-dialog agent-run-log-dialog" aria-labelledby="agents-session-log-heading">
         <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
