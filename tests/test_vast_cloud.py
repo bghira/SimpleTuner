@@ -344,8 +344,11 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(vast, "get_worker_repository", return_value=repo),
             self.mock_vast(lambda request: httpx.Response(404)),
+            patch.object(vast, "_worker_tags", return_value=["5.2.0-cu132-vast.1"]),
         ):
-            self.assertEqual((await self.client.get(path)).status_code, 410)
+            response = await self.client.get(path)
+            self.assertTrue(response.json()["missing"])
+            self.assertEqual(vast.VAST_IMAGE_PREFIX + response.json()["current"], vast.VAST_WORKER_IMAGE)
 
     async def test_instance_inventory_only_exposes_hardware_and_state(self):
         os.environ["VAST_API_KEY"] = "test-key"

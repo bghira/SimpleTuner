@@ -587,7 +587,11 @@ class ConfigureWorkerTestCase(WebUITestCase):
                     if (url === '/api/admin/workers/costs') return Response.json({
                         rental:{resource_id:'42', state:'stopped', can_delete:true, delete_at:worker.delete_stopped ? 2000000000 : null}
                     });
-                    if (url === '/api/cloud/providers/vast/workers/rental/image') return Response.json({}, {status:502});
+                    if (url === '/api/cloud/providers/vast/workers/rental/image') {
+                        if (!window.cleanupRequests.includes('DELETE')) return Response.json({}, {status:502});
+                        return Response.json({missing:true, instance_id:42, current:'5.1.1-cu132-vast.1',
+                                              tags:['5.2.0-cu132-vast.1', '5.1.1-cu132-vast.1']});
+                    }
                     if (url === '/api/admin/workers/rental' && opts.method === 'PATCH') {
                         const changes = JSON.parse(opts.body);
                         window.cleanupRequests.push(changes);
@@ -633,6 +637,9 @@ class ConfigureWorkerTestCase(WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(dialog, "still registered"))
             self.assertEqual(driver.execute_script("return window.cleanupRequests[1]"), "DELETE")
             self.assertFalse(remove.is_displayed())
+            wait.until(EC.text_to_be_present_in_element(dialog, "next rental"))
+            self.assertTrue(driver.find_element(By.NAME, "vast_image_tag").is_enabled())
+            self.assertNotIn("Rebuild container", driver.find_element(*dialog).text)
 
         self.for_each_browser("configure_vast_cleanup", scenario)
 
@@ -657,7 +664,15 @@ class ConfigureWorkerTestCase(WebUITestCase):
                             return Response.json({success: true});
                         }
                         window.imageLoads++;
-                        if (window.missing) return Response.json({detail:'Vast instance no longer exists.'}, {status:410});
+                        if (window.missing) {
+                            if (options.method === 'PATCH') {
+                                window.savedImage = JSON.parse(options.body);
+                                return Response.json({success:true});
+                            }
+                            return Response.json({instance_id:42, missing:true,
+                                current:window.savedImage?.tag || '5.1.1-cu132-vast.1',
+                                tags:['5.2.0-cu132-vast.1', '5.1.1-cu132-vast.1']});
+                        }
                         return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
                                               tags: ['5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
                     }
@@ -749,7 +764,24 @@ class ConfigureWorkerTestCase(WebUITestCase):
             wait.until(lambda _: "no longer exists" in dialog.text)
             self.assertNotIn("Reload versions", dialog.text)
             self.assertNotIn("Delete stopped instance", dialog.text)
-            self.assertFalse(dialog.find_elements(By.NAME, "vast_image_tag"))
+            self.assertNotIn("erases files", dialog.text)
+            save = dialog.find_element(By.XPATH, ".//button[normalize-space()='Save image']")
+            self.assertFalse(save.is_enabled())
+            versions = Select(dialog.find_element(By.NAME, "vast_image_tag"))
+            versions.select_by_value("5.2.0-cu132-vast.1")
+            wait.until(lambda _: save.is_enabled())
+            save.click()
+            wait.until(lambda _: "Saved 5.2.0-cu132-vast.1 for the next rental" in dialog.text)
+            self.assertEqual(
+                driver.execute_script("return window.savedImage"),
+                {"current": "5.1.1-cu132-vast.1", "tag": "5.2.0-cu132-vast.1", "previous_instance_id": 42},
+            )
+            self.assertEqual(driver.execute_script("return window.imageUpdates.length"), 2)
+            dialog.find_element(By.CSS_SELECTOR, "button.btn-secondary").click()
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, 'button[title="Configure Worker"]'))).click()
+            self.select_config_tab(driver, "Storage")
+            versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
+            self.assertEqual(versions.first_selected_option.text, "5.2.0-cu132-vast.1 (configured)")
 
         self.for_each_browser("configure_vast_image", scenario)
 

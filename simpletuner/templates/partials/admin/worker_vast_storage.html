@@ -1,9 +1,9 @@
-<template x-if="workerConfig.image && !workerConfig.deleted">
+<template x-if="workerConfig.image">
     <fieldset x-data="{ get image() { return this.workerConfig.image; } }">
         <legend>Vast.ai Docker image</legend>
         <p class="worker-hint" role="status" x-show="image.loading">Loading versions…</p>
-        <p class="worker-hint" role="status" x-show="image.missing">
-            This Vast.ai instance no longer exists. The worker is still registered.
+        <p class="worker-hint" role="status" x-show="image.missing && !image.updated">
+            This Vast.ai instance no longer exists. The selected image will be used for the next rental.
         </p>
         <template x-if="image.current && !image.updated">
             <div>
@@ -16,19 +16,22 @@
                         </template>
                     </select>
                     <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
-                            :disabled="workerConfig.saving || !!image.blocked"
-                            @click="updateVastWorkerImage()" x-text="image.connectionError ? 'Repair worker' : image.selected === image.current ? 'Rebuild container' : 'Change image'"></button>
+                            :disabled="workerConfig.saving || !!image.blocked || (image.missing && image.selected === image.current)"
+                            @click="updateVastWorkerImage()" x-text="image.missing ? 'Save image' : image.connectionError ? 'Repair worker' : image.selected === image.current ? 'Rebuild container' : 'Change image'"></button>
                 </div>
                 <p class="worker-hint" x-show="!image.tags.length && !image.connectionError">No other versions are published.</p>
                 <p class="worker-hint" x-show="image.connectionError" x-text="image.connectionError"></p>
                 <p class="worker-hint" x-show="image.blocked" x-text="image.blocked"></p>
-                <p class="worker-hint" x-show="!image.blocked">
+                <p class="worker-hint" x-show="!image.blocked && !image.missing">
                     <span x-show="image.connectionError">Repair replaces the worker token and updates the Remote Access URL.</span>
                     Rebuilding the container erases files outside attached volumes.
                 </p>
             </div>
         </template>
-        <p class="worker-hint" role="status" x-show="image.updated">
+        <p class="worker-hint" role="status" x-show="image.updated && image.missing">
+            Saved <strong x-text="image.selected"></strong> for the next rental.
+        </p>
+        <p class="worker-hint" role="status" x-show="image.updated && !image.missing">
             Vast.ai accepted the rebuild using <strong x-text="image.selected"></strong>.
             <span x-show="workerConfig.worker.status === 'draining'">Resume scheduling when ready.</span>
         </p>

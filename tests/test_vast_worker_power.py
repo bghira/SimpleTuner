@@ -1005,6 +1005,71 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
 
         httpx.AsyncClient.side_effect = lambda **kw: self.http_client(transport=httpx.MockTransport(handler), **kw)
 
+    async def test_deleted_rental_image_is_saved_for_the_next_launch(self):
+        client, path = self.image_api(AsyncMock())
+        await self.deleted_rental()
+        target = "5.2.0-cu132-vast.1"
+        current = "5.1.1-cu132-vast.1"
+        vast._worker_tags.return_value = [target, current]
+        with patch.object(self.manager.remote_access, "advertised_url", None):
+            response = await client.get(path)
+            self.assertEqual(response.status_code, 200)
+            settings = response.json()
+            self.assertTrue(settings["missing"])
+            self.assertEqual(settings["current"], current)
+            self.assertIsNone(settings["blocked"])
+            body = {"current": current, "tag": target, "previous_instance_id": settings["instance_id"]}
+            self.assertEqual((await client.patch(path, json=body)).status_code, 200)
+            self.assertEqual((await client.get(path)).json()["current"], target)
+            self.assertEqual((await client.patch(path, json=body)).status_code, 409)
+        worker = await self.repo.get_worker(self.worker.worker_id)
+        self.assertEqual(worker.vast_rental, {**self.terms, "image": VAST_IMAGE_PREFIX + target})
+        self.assertEqual(worker.token_hash, self.worker.token_hash)
+        self.assertEqual(worker.labels["vast_instance"], "42")
+        self.assertFalse(self.contracts)
+        self.assertFalse(self.actions)
+        result = await self.submit()
+        self.assertEqual(result.status, "queued", result.error)
+        self.assertEqual([c["image"] for c in self.contracts], [VAST_IMAGE_PREFIX + target])
+
+    async def test_deleted_rental_save_never_rebuilds_a_live_instance(self):
+        client, path = self.image_api(AsyncMock())
+        await self.deleted_rental()
+        body = {"current": "5.1.1-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "previous_instance_id": 42}
+        for changes, status in (
+            ({"previous_instance_id": 41}, 409),
+            ({"tag": "latest"}, 422),
+            ({"tag": body["current"]}, 422),
+            ({"previous_instance_id": None}, 422),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual((await client.patch(path, json={**body, **changes})).status_code, status)
+        self.detail = {"instances": {**self.instance, "image_uuid": self.terms["image"]}}
+        self.assertEqual((await client.patch(path, json=body)).status_code, 409)
+        self.assertEqual((await self.repo.get_worker(self.worker.worker_id)).vast_rental, self.terms)
+        self.assertFalse(self.contracts)
+        self.assertFalse(self.actions)
+
+    async def test_deleted_rental_image_save_rechecks_worker_activity(self):
+        client, path = self.image_api(AsyncMock())
+        await self.deleted_rental()
+        ident = self.worker.worker_id
+        body = {"current": "5.1.1-cu132-vast.1", "tag": "5.1.0-cu132-vast.1", "previous_instance_id": 42}
+        await self.repo.update_worker(ident, {"power_session": {"stopping": True}})
+        self.assertIn("stopping", (await client.get(path)).json()["blocked"])
+        self.assertEqual((await client.patch(path, json=body)).status_code, 409)
+        await self.repo.update_worker(ident, {"power_session": None})
+
+        async def change_rental_during_lookup(request):
+            await self.repo.update_worker(ident, {"vast_rental": {**self.terms, "delete_stopped": True}})
+            return httpx.Response(404)
+
+        httpx.AsyncClient.side_effect = lambda **kw: self.http_client(
+            transport=httpx.MockTransport(change_rental_during_lookup), **kw
+        )
+        self.assertEqual((await client.patch(path, json=body)).status_code, 409)
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental, {**self.terms, "delete_stopped": True})
+
     async def test_deleted_rental_auto_replaced_once_and_original_job_runs(self):
         await self.deleted_rental()
         result = await self.submit()
