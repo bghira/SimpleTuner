@@ -12,7 +12,6 @@ from simpletuner.helpers.models.ace_step.model import ACEStep
 from simpletuner.helpers.models.common import ImageModelFoundation
 from simpletuner.helpers.models.cosmos3.model import Cosmos3Image
 from simpletuner.helpers.models.ideogram.model import Ideogram4, get_schedule_for_resolution
-from simpletuner.helpers.models.minimaxmusic.model import MiniMaxMusic
 from simpletuner.helpers.models.omnigen.model import OmniGen
 from simpletuner.helpers.models.sana.model import Sana
 from simpletuner.helpers.models.sanavideo.model import SanaVideo
@@ -185,22 +184,6 @@ class ModelSpecificCubicScheduleTests(unittest.TestCase):
         model_t = get_schedule_for_resolution((1024, 1024), known_mean=0.0, std=1.5)(schedule_u)
         self.assertTrue(torch.allclose(sigmas, 1.0 - model_t))
         self.assertTrue(torch.allclose(timesteps, (1.0 - model_t) * 1000.0))
-
-    def test_minimax_music_preserves_data_ward_timestep_convention(self):
-        model = MiniMaxMusic.__new__(MiniMaxMusic)
-        model.accelerator = SimpleNamespace(device=torch.device("cpu"))
-        model.config = SimpleNamespace(
-            flow_cubic_schedule_weights=[0.0, 1.0],
-            weight_dtype=torch.float32,
-            logit_mean=0.0,
-            logit_std=1.0,
-        )
-        model._sample_flow_cubic_values = MagicMock(return_value=torch.tensor([0.2, 0.8]))
-
-        sigmas, timesteps = model.sample_flow_sigmas({"latents": torch.zeros(2, 1, 2)}, {})
-
-        self.assertTrue(torch.allclose(sigmas, torch.tensor([0.8, 0.2])))
-        self.assertTrue(torch.equal(timesteps, torch.tensor([0.2, 0.8])))
 
     def test_omnigen_uses_density_as_unscaled_timestep(self):
         model = OmniGen.__new__(OmniGen)

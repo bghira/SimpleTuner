@@ -73,14 +73,6 @@ class NativeAnyFlow2Tests(unittest.TestCase):
                 torch.testing.assert_close(distiller.carries[key][0], expected[key][0])
         return distiller
 
-    def test_minimax_music_audio_batch(self):
-        from tests.test_minimaxmusic_model import MiniMaxMusicModelTests
-
-        model = MiniMaxMusicModelTests()._build_model()
-        self.run_objective(
-            model, "minimaxmusic", {"audio_latent_batch": torch.randn(2, 4, 6), "prompt_embeds": torch.randn(2, 6, 8)}
-        )
-
     def test_qwen_edit_keeps_reference_tokens(self):
         from simpletuner.helpers.models.qwen_image.transformer import QwenImageTransformer2DModel
         from tests.test_qwen_edit import TestableQwenImage

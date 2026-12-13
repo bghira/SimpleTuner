@@ -284,7 +284,7 @@ class AnyFlow2Distiller(DistillationBase):
     def get_scheduler(self, scheduler=None):
         if self.native:
             return NativeAnyFlow2EulerScheduler(
-                self.scale, self.shift, self.final_step, data_time=self.family in {"minimaxh3", "minimaxmusic", "omnigen"}
+                self.scale, self.shift, self.final_step, data_time=self.family in {"minimaxh3", "omnigen"}
             )
         return AnyFlow2EulerScheduler(self.scale, self.shift, self.final_step)
 
