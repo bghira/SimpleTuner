@@ -69,7 +69,7 @@
                         </div>
                     </div>
                 </template>
-                <div class="table-responsive mt-4">
+                <div class="storage-target-table table-responsive mt-4">
                     <table class="table align-middle" aria-label="Saved storage targets">
                         <thead><tr><th>Name</th><th>Type</th><th>Destination</th><th>Actions</th></tr></thead>
                         <tbody>
@@ -78,8 +78,8 @@
                                 <tr>
                                     <th scope="row" x-text="d.name"></th>
                                     <td x-text="d.r2_jurisdiction ? 'Cloudflare R2' : {hub: 'Hub', s3: 'S3', directory: 'Directory'}[d.kind]"></td>
-                                    <td class="text-break"><span x-text="d.kind === 'hub' ? d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
-                                        <small class="d-block" x-show="d.kind === 'hub'" x-text="d.full_training_state ? 'Full training state enabled' : 'Full training state off'"></small>
+                                    <td class="text-break"><span class="d-block" x-text="d.kind === 'hub' ? d.repo : d.kind === 's3' ? 's3://' + d.bucket + '/' + d.path : d.path"></span>
+                                        <small x-show="d.kind === 'hub'" x-text="d.full_training_state ? 'Full training state enabled' : 'Full training state off'"></small>
                                     </td>
                                     <td><div class="d-flex gap-2">
                                         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!draft" @click="start(d.kind, d)">Edit</button>

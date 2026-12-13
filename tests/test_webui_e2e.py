@@ -16570,6 +16570,17 @@ class StorageTestCase(WebUITestCase):
                     ".storage-panel": {"backgroundColor": "var(--panel-bg)"},
                 },
             )
+            targets = root.find_element(By.ID, "storage-panel-targets")
+            # The light theme supplies its own table backgrounds and borders.
+            self.assert_theme_styles(
+                driver,
+                targets,
+                {
+                    "thead th": {"backgroundColor": "var(--field-bg)", "color": "var(--text-primary)"},
+                    "td[colspan]": {"backgroundColor": "transparent", "color": "var(--text-secondary)"},
+                },
+                themes=("dark", "tron"),
+            )
             wait.until(EC.element_to_be_clickable((By.XPATH, "//button[strong='+ Directory']"))).click()
             wait.until(EC.visibility_of_element_located((By.ID, "storage-name"))).send_keys("Mounted")
             driver.find_element(By.XPATH, "//button[normalize-space()='Browse server folders']").click()
@@ -16592,6 +16603,19 @@ class StorageTestCase(WebUITestCase):
             driver.find_element(By.ID, "storage-tab-targets").click()
             driver.find_element(By.ID, "storage-target-save").click()
             wait.until(EC.invisibility_of_element_located((By.ID, "storage-name")))
+            self.assertNotIn("Full training state", targets.find_element(By.TAG_NAME, "tbody").text)
+            self.assert_theme_styles(
+                driver,
+                targets,
+                {
+                    "tbody th, tbody td:not([colspan])": {
+                        "backgroundColor": "transparent",
+                        "color": "var(--text-primary)",
+                        "borderBottomColor": "var(--border-soft)",
+                    },
+                },
+                themes=("dark", "tron"),
+            )
             self.assertEqual(requests.get(f"{self.base_url}/api/storage", timeout=5).json()["settings"]["cloud"], "")
             driver.find_element(By.ID, "storage-tab-outputs").click()
             Select(driver.find_element(By.ID, "storage-worker")).select_by_visible_text("Mounted")

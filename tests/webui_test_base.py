@@ -81,17 +81,19 @@ class WebUITestCase(SeleniumTestCase):
         (default_env_dir / "config.json").write_text(json.dumps(default_config), encoding="utf-8")
         (default_env_dir / "multidatabackend.json").write_text("[]", encoding="utf-8")
 
-    def assert_theme_styles(self, driver, root, checks: dict[str, dict[str, str]]) -> None:
+    def assert_theme_styles(
+        self, driver, root, checks: dict[str, dict[str, str]], *, themes: tuple[str, ...] = ("dark", "light", "tron")
+    ) -> None:
         """Compare computed CSS properties with theme values for every matching element."""
         results = driver.execute_script(
             """
-            const [root, checks] = arguments;
+            const [root, checks, themes] = arguments;
             const initial = document.body.dataset.theme;
             const sample = document.createElement('span');
             sample.hidden = true;
             root.append(sample);
             try {
-                return ['dark', 'light', 'tron'].flatMap(theme => {
+                return themes.flatMap(theme => {
                     window.applyTheme(theme);
                     return Object.entries(checks).map(([selector, styles]) => {
                         sample.style.cssText = '';
@@ -111,6 +113,7 @@ class WebUITestCase(SeleniumTestCase):
             """,
             root,
             checks,
+            themes,
         )
         for theme, selector, expected, rendered in results:
             with self.subTest(theme=theme, selector=selector):
