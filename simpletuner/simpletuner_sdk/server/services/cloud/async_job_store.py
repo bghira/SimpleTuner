@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .base import CloudJobStatus, JobType, UnifiedJob
+from .spending import Spending
 from .storage import (
     AuditStore,
     BackupManager,
@@ -135,6 +136,7 @@ class AsyncJobStore:
         # Initialize component stores with shared db path
         self._jobs = JobRepository(self._db_path)
         self._provider_config = ProviderConfigStore(self._db_path)
+        self.spending = Spending(self, self._jobs)
         self._upload_progress = UploadProgressStore(self._db_path)
 
         # Async stores need explicit initialization
@@ -272,7 +274,9 @@ class AsyncJobStore:
 
     async def get_metrics_summary(self, days: int = 30) -> Dict[str, Any]:
         """Get summary metrics."""
-        return await self._metrics.get_summary(days)
+        summary = await self._metrics.get_summary(days)
+        summary["total_cost_usd"] = (await self.spending.usage(days)).spent
+        return summary
 
     # ==================== Provider Config ====================
 

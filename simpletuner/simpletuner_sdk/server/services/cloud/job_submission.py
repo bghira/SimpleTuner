@@ -19,6 +19,7 @@ from simpletuner.helpers.publishing.hub_destination import HubModelDestination
 from .base import CloudJobStatus, JobType, UnifiedJob
 from .credential_resolver import get_credential_resolver
 from .factory import ProviderFactory
+from .spending import BudgetDenied
 
 if TYPE_CHECKING:
     from .async_job_store import AsyncJobStore
@@ -193,59 +194,72 @@ class JobSubmissionService:
             ctx.hardware_profile = normalize_replicate_hardware_profile(ctx.hardware_profile)
             rate = profile_rate(ctx.hardware_profile, provider_config.get("hardware_info", {}))
 
-        # Submit to provider
-        try:
-            cloud_job = await client.run_job(
-                config=config,
-                dataloader=ctx.dataloader_config,
-                data_archive_url=data_url,
-                webhook_url=ctx.webhook_url,
-                hf_token=hf_token,
-                **({"output_credentials": delivery} if delivery else {}),
-                hub_model_id=hub_destination.repo_id if hub_destination else None,
-                lycoris_config=lycoris_config_data,
-                hardware_profile=ctx.hardware_profile,
-                **({"credential": credential} if credential else {}),
-            )
-            if circuit:
-                await circuit.record_success()
-        except Exception as provider_exc:
-            if circuit:
-                await circuit.record_failure(provider_exc)
-            logger.error("Failed to submit job to %s: %s", ctx.provider, provider_exc, exc_info=True)
-            if upload_job_id:
-                await self._mark_upload_job_failed(upload_job_id, str(provider_exc))
-            return SubmissionResult(success=False, error=str(provider_exc))
-
-        if ctx.provider == "replicate":
-            cloud_job.metadata["usd_per_second"] = rate
-        cloud_job.output_url = local_output_url or cloud_job.output_url or (hub_destination.url if hub_destination else None)
-        job_id_for_tracking = cloud_job.job_id
-        if upload_job_id:
-            job_id_for_tracking = upload_job_id
-            await self._update_upload_job_from_provider(
-                upload_job_id,
-                cloud_job,
-                ctx,
-                snapshot_metadata,
-                upload_token,
-            )
+            summary = await self.store.get_metrics_summary(days=90)
+            estimate = rate * (summary["avg_job_duration_seconds"] or 60)
         else:
-            # Build unified job and store it
-            unified_job = UnifiedJob.from_cloud_job(cloud_job)
-            unified_job.config_name = ctx.config_name
+            estimate = 0
 
-            if ctx.user_id:
-                unified_job.user_id = ctx.user_id
-            if upload_token:
-                unified_job.upload_token = upload_token
-            if snapshot_metadata:
-                unified_job.metadata["snapshot"] = snapshot_metadata
-            unified_job.metadata.update(ctx.tracker_metadata)
-            if ctx.hardware_profile:
-                unified_job.metadata["hardware_profile"] = ctx.hardware_profile
+        try:
+            async with self.store.spending.authorize(ctx.provider, ctx.user_id, estimate) as hold:
+                try:
+                    cloud_job = await client.run_job(
+                        config=config,
+                        dataloader=ctx.dataloader_config,
+                        data_archive_url=data_url,
+                        webhook_url=ctx.webhook_url,
+                        hf_token=hf_token,
+                        **({"output_credentials": delivery} if delivery else {}),
+                        hub_model_id=hub_destination.repo_id if hub_destination else None,
+                        lycoris_config=lycoris_config_data,
+                        hardware_profile=ctx.hardware_profile,
+                        **({"credential": credential} if credential else {}),
+                    )
+                    if circuit:
+                        await circuit.record_success()
+                except Exception as provider_exc:
+                    if circuit:
+                        await circuit.record_failure(provider_exc)
+                    logger.error("Failed to submit job to %s: %s", ctx.provider, provider_exc, exc_info=True)
+                    if upload_job_id:
+                        await self._mark_upload_job_failed(upload_job_id, str(provider_exc))
+                    return SubmissionResult(success=False, error=str(provider_exc))
 
-            await self.store.add_job(unified_job)
+                if ctx.provider == "replicate":
+                    cloud_job.metadata.update(usd_per_second=rate, budget_usd=hold.amount)
+                cloud_job.output_url = (
+                    local_output_url or cloud_job.output_url or (hub_destination.url if hub_destination else None)
+                )
+                job_id_for_tracking = cloud_job.job_id
+                if upload_job_id:
+                    job_id_for_tracking = upload_job_id
+                    await self._update_upload_job_from_provider(
+                        upload_job_id,
+                        cloud_job,
+                        ctx,
+                        snapshot_metadata,
+                        upload_token,
+                    )
+                else:
+                    # Build unified job and store it
+                    unified_job = UnifiedJob.from_cloud_job(cloud_job)
+                    unified_job.config_name = ctx.config_name
+
+                    if ctx.user_id:
+                        unified_job.user_id = ctx.user_id
+                    if upload_token:
+                        unified_job.upload_token = upload_token
+                    if snapshot_metadata:
+                        unified_job.metadata["snapshot"] = snapshot_metadata
+                    unified_job.metadata.update(ctx.tracker_metadata)
+                    if ctx.hardware_profile:
+                        unified_job.metadata["hardware_profile"] = ctx.hardware_profile
+
+                    await self.store.add_job(unified_job)
+
+        except BudgetDenied as exc:
+            if upload_job_id:
+                await self._mark_upload_job_failed(upload_job_id, str(exc))
+            return SubmissionResult(success=False, error=str(exc))
 
         # Enqueue the job for processing
         await self._enqueue_job(
@@ -263,6 +277,7 @@ class JobSubmissionService:
             status=cloud_job.status.value,
             data_uploaded=data_uploaded,
             quota_warnings=ctx.quota_warnings,
+            cost_limit_warning=hold.warning,
         )
 
     async def _handle_data_upload(

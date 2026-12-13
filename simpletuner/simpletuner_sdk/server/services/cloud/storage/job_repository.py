@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from simpletuner.worker_protocol import WORKER_JOB_ACTIVE_STATUSES
 
 from ..base import CloudJobStatus, JobType, UnifiedJob
+from ..spending import init_spending
 from .base import BaseSQLiteStore, get_default_db_path
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,7 @@ class JobRepository(BaseSQLiteStore):
                 """
             )
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_worker_run_history_kind ON worker_run_history(kind)")
+            init_spending(conn)
             conn.commit()
         except Exception as exc:
             logger.error("Failed to initialize jobs schema: %s", exc)

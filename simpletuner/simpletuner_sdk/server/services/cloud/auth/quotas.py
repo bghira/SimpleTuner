@@ -267,8 +267,9 @@ class QuotaChecker:
             result["level"] = list(level_quotas)
 
         # Get team quotas (if user has teams)
-        if user.teams:
-            team_ids = [t.id for t in user.teams]
+        teams = await self._user_store.get_user_teams(user.id)
+        if teams:
+            team_ids = [t.id for t in teams]
             team_quotas = await self._user_store.get_team_quotas(team_ids)
             result["team"] = list(team_quotas)
 
@@ -481,7 +482,6 @@ class QuotaChecker:
         if not quotas:
             return True, []
 
-        # Batch load all usage data at once (1 query instead of 5)
         usage_data = await self._get_all_usage_data(user_id)
 
         blocking_statuses = []
@@ -526,14 +526,13 @@ class QuotaChecker:
         """Batch load all usage data for quota checks.
 
         Returns a dict with pre-computed usage metrics.
-        This replaces multiple individual queries with a single job list fetch.
+        Costs include retained history and active resources.
         """
         from ..base import CloudJobStatus
 
         now = datetime.now(timezone.utc)
         hour_cutoff = (now - timedelta(hours=1)).isoformat()
         day_cutoff = (now - timedelta(days=1)).isoformat()
-        month_cutoff = (now - timedelta(days=30)).isoformat()
 
         active_statuses = {
             CloudJobStatus.PENDING.value,
@@ -542,15 +541,15 @@ class QuotaChecker:
             CloudJobStatus.RUNNING.value,
         }
 
-        # Single query to fetch user's recent jobs
-        jobs = await self._job_store.list_jobs(limit=1000, user_id=user_id)
+        # Job counts are independent of retained spending records.
+        jobs = await self._job_store.list_jobs(limit=-1, user_id=user_id)
 
         # Compute all metrics from the fetched jobs
         concurrent_count = 0
         hourly_count = 0
         daily_count = 0
-        daily_cost = 0.0
-        monthly_cost = 0.0
+        daily_cost = (await self._job_store.spending.usage(1, user_id=user_id)).spent
+        monthly_cost = (await self._job_store.spending.usage(30, user_id=user_id)).spent
 
         for job in jobs:
             if job.status in active_statuses:
@@ -561,9 +560,6 @@ class QuotaChecker:
                 hourly_count += 1
             if created >= day_cutoff:
                 daily_count += 1
-                daily_cost += job.cost_usd or 0
-            if created >= month_cutoff:
-                monthly_cost += job.cost_usd or 0
 
         return {
             "concurrent_jobs": concurrent_count,

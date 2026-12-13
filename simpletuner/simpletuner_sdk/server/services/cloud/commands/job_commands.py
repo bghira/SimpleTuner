@@ -181,40 +181,16 @@ class SubmitJobCommand(Command[SubmitJobData]):
 
     async def _check_cost_limit(self, ctx: CommandContext) -> Optional[str]:
         """Check cost limits. Returns error message if blocked, None otherwise."""
+        from ..spending import provider_status
+
         try:
-            config = await ctx.job_store.get_provider_config(self.provider)
-
-            if not config.get("cost_limit_enabled", False):
-                return None
-
-            limit_amount = config.get("cost_limit_amount")
-            if not limit_amount or limit_amount <= 0:
-                return None
-
-            period = config.get("cost_limit_period", "monthly")
-            action = config.get("cost_limit_action", "warn")
-
-            # Get period in days
-            period_days = {"daily": 1, "weekly": 7, "monthly": 30, "yearly": 365}.get(period, 30)
-
-            summary = await ctx.job_store.get_metrics_summary(days=period_days)
-            current_spend = summary.get("total_cost_usd", 0.0)
-
-            is_exceeded = current_spend >= limit_amount
-            percent_used = (current_spend / limit_amount) * 100 if limit_amount > 0 else 0
-            is_warning = percent_used >= 80 and not is_exceeded
-
-            if is_exceeded and action == "block":
-                return f"Cost limit exceeded: ${current_spend:.2f} spent " f"of ${limit_amount:.2f} {period} limit."
-            elif is_warning or (is_exceeded and action == "warn"):
-                self._cost_limit_warning = (
-                    f"Approaching limit: ${current_spend:.2f} / ${limit_amount:.2f} ({period})"
-                    if is_warning
-                    else f"Spending limit exceeded: ${current_spend:.2f} / ${limit_amount:.2f} ({period})"
-                )
-        except Exception as exc:
-            logger.debug("Cost limit check failed (continuing): %s", exc)
-
+            result = await provider_status(ctx.job_store, self.provider)
+        except Exception:
+            logger.exception("Could not verify spending limit")
+            return "Unable to verify spending limits. Try again later."
+        if result["is_exceeded"] and result["action"] == "block":
+            return result["message"]
+        self._cost_limit_warning = result["message"]
         return None
 
     async def _check_idempotency(self, ctx: CommandContext) -> Optional[SubmitJobData]:
@@ -405,7 +381,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
                     provider=self.provider,
                     config_name=self.config_name,
                     data_uploaded=result.data_uploaded,
-                    cost_limit_warning=self._cost_limit_warning,
+                    cost_limit_warning=result.cost_limit_warning or self._cost_limit_warning,
                 ),
                 warnings=self._quota_warnings,
             )
