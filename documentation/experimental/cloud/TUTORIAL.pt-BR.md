@@ -200,29 +200,34 @@ on:
 jobs:
   train:
     runs-on: ubuntu-latest
+    env:
+      SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
+      SIMPLETUNER_API_KEY: ${{ secrets.SIMPLETUNER_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Submit Training Job
-        env:
-          SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
         run: |
-          RESPONSE=$(curl -s -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
+          RESPONSE=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" -X POST "$SIMPLETUNER_URL/api/cloud/jobs/submit?provider=replicate" \
             -H 'Content-Type: application/json' \
             -d '{
               "config_name_to_load": "production-lora",
-              "idempotency_key": "gh-${{ github.sha }}",
+              "idempotency_key": "gh-${{ github.run_id }}",
               "tracker_run_name": "gh-run-${{ github.run_number }}"
             }')
 
-          JOB_ID=$(echo $RESPONSE | jq -r '.job_id')
+          if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval"
+            exit 1
+          fi
+          JOB_ID=$(jq -er 'select(.success) | .job_id' <<< "$RESPONSE")
           echo "Submitted job: $JOB_ID"
           echo "JOB_ID=$JOB_ID" >> $GITHUB_ENV
 
       - name: Wait for Completion
         run: |
           while true; do
-            STATUS=$(curl -s "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -r '.job.status')
+            STATUS=$(curl -fsS -H "X-API-Key: $SIMPLETUNER_API_KEY" "$SIMPLETUNER_URL/api/cloud/jobs/$JOB_ID" | jq -er '.job.status')
             echo "Job status: $STATUS"
 
             case $STATUS in
@@ -303,8 +308,8 @@ Para problemas especificos do provedor (credenciais, fila, hardware), veja a doc
 | `/api/cloud/jobs/{id}/logs` | GET | Buscar logs do job |
 | `/api/cloud/jobs/{id}/cancel` | POST | Cancelar um job em execucao |
 | `/api/cloud/jobs/{id}` | DELETE | Deletar um job concluido |
-| `/api/metrics` | GET | Obter metricas de job e custo |
-| `/api/cloud/metrics/cost-limit` | GET | Obter status do limite de custo atual |
+| `/api/cloud/metrics` | GET | Obter metricas de job e custo |
+| `/api/cloud/cost-limit/status?provider=replicate` / `/api/cloud/cost-limit/status?provider=vast` | GET | Obter status do limite de custo atual |
 | `/api/cloud/providers/{provider}/config` | PUT | Atualizar configuracoes do provedor |
 | `/api/cloud/storage/{bucket}/{key}` | PUT | Endpoint de upload compativel com S3 |
 

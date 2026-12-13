@@ -107,7 +107,7 @@ server {
 **メトリクス：**
 `GET /api/cloud/metrics/prometheus` をスクレイプして運用指標を取得します。
 *   `simpletuner_jobs_active`: 現在のキュー深さ
-*   `simpletuner_cost_total_usd`: 支出トラッキング
+*   `simpletuner_cost_usd_total` — 直近 30 日間の支出額（米ドル、ゲージ）。
 *   `simpletuner_uptime_seconds`: 稼働時間
 
 **ログ：**
@@ -203,9 +203,9 @@ SimpleTuner は階層的なロールシステムを採用しています。ユ�
 
 | ロール | 優先度 | 説明 |
 |------|----------|-------------|
-| **Viewer** | 10 | ジョブ履歴とログの閲覧のみ。 |
-| **Researcher** | 20 | 標準アクセス。ジョブ送信と自分の API キー管理が可能。 |
-| **Lead** | 30 | 保留中ジョブの承認とチームの使用状況閲覧。 |
+| **Viewer** | 0 | ジョブ履歴とログの閲覧のみ。 |
+| **Researcher** | 10 | 標準アクセス。ジョブ送信と自分の API キー管理が可能。 |
+| **Lead** | 50 | 保留中ジョブの承認とチームの使用状況閲覧。 |
 | **Admin** | 100 | ユーザー管理やルール設定を含むフル権限。 |
 
 ---
@@ -215,13 +215,23 @@ SimpleTuner は階層的なロールシステムを採用しています。ユ�
 
 ### 承認ワークフロー
 
-特定条件で承認が必要になるようにし、コストやリソース使用を制御します。ルールは送信時に評価されます。
+認証済みのユーザーが `POST /api/cloud/jobs/submit` で Replicate に送信し、ルールまたは `require_approval` クォータに該当すると、`status: "pending_approval"` が返ります。SimpleTuner は入力を暗号化し、最長 24 時間承認を待ちます。待機中に予測は開始されず、同時実行枠も占有しません。
 
-**フロー：**
-1.  ユーザーがジョブを送信 → ステータスが `pending_approval` になる
-2.  Lead が `GET /api/approvals/requests` を確認
-3.  Lead が `POST /.../approve` または `reject`
-4.  ジョブは自動的にキューへ進むかキャンセルされる
+申請者以外の権限を持つ担当者が、管理 → 承認または以下の API で審査します。クォータ超過の例外には管理者の承認が必要です。承認時に申請者の権限、料金、ハードウェア、クォータ、共有予算を再確認します。見積額が増えると再審査が必要です。却下または期限切れであれば実行されません。
+
+```http
+GET /api/approvals/requests?pending_only=true
+
+POST /api/approvals/requests/{id}/approve
+Content-Type: application/json
+
+{}
+
+POST /api/approvals/requests/{id}/reject
+Content-Type: application/json
+
+{"reason": "Over budget"}
+```
 
 <details>
 <summary>承認ルールエンジン</summary>
@@ -238,12 +248,14 @@ SimpleTuner は階層的なロールシステムを採用しています。ユ�
 | `first_job` | ユーザーの初回ジョブで発火 |
 | `config_pattern` | 設定名パターンに一致 |
 | `provider` | 特定プロバイダー名に一致 |
+| `user_level` | ユーザーが指定されたレベルを持たない場合に一致 |
 
 **例: $50 を超えるジョブは承認必須**
 
 ```bash
 curl -X POST http://localhost:8080/api/approvals/rules \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "high_cost",
     "condition": "cost_exceeds",
@@ -257,21 +269,9 @@ curl -X POST http://localhost:8080/api/approvals/rules \
 
 </details>
 
-<details>
-<summary>メールベース承認（IMAP ワークフロー）</summary>
+承認操作には Web UI、CLI、API を使います。メールへの返信では実行を許可できません。Vast.ai のワーカー作成・再起動やボリューム購入には別途支出チェックが適用されます。Webhook の診断には直接テストを使います。Replicate の外部テストは課金対象になり得るため、`job.submit`、`hardware_info.cpu.cost_per_second` の設定、承認なしで支出できる権限が必要です。
 
-メールでの承認が望ましいチーム向けに、SimpleTuner は IMAP IDLE を用いた承認をサポートします。
-
-**動作概要：**
-1. ジョブ送信で承認が必要になる
-2. 承認者へ通知メールが送信される（固有トークン付き）
-3. IMAP ハンドラが IDLE で受信箱を監視
-4. 承認者が "approve"/"reject"（または `yes`、`lgtm`、`+1` など）で返信
-5. システムが返信を解析して承認を処理
-
-**Administration → Notifications** または API で設定します。返信トークンは 24 時間で期限切れ、かつ一度きりです。
-
-</details>
+ワーカーの再試行（`POST /api/cloud/jobs/{job_id}/retry`）はワーカースケジューラが処理します。送信 API で Replicate に再送信するときは、新規送信と同じ承認ルールが適用されます。キーを変える前に[再試行の動作](../cloud/IDEMPOTENCY_AND_QUOTAS.md)を確認してください。
 
 ### ジョブキューと同時実行
 
@@ -312,7 +312,8 @@ background:
 **Keycloak（OIDC）：**
 ```bash
 curl -X POST http://localhost:8080/api/auth/external/providers \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "keycloak",
     "provider_type": "oidc",
@@ -330,7 +331,8 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 **LDAP / Active Directory：**
 ```bash
 curl -X POST http://localhost:8080/api/auth/external/providers \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "corporate-ad",
     "provider_type": "ldap",
@@ -357,7 +359,8 @@ curl -X POST http://localhost:8080/api/auth/external/providers \
 **Researcher を作成：**
 ```bash
 curl -X POST http://localhost:8080/api/users \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "email": "researcher@company.com",
     "username": "jsmith",
@@ -369,7 +372,8 @@ curl -X POST http://localhost:8080/api/users \
 **カスタム権限の付与：**
 ```bash
 curl -X POST http://localhost:8080/api/users/123/permissions \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"permission_name": "admin.approve", "granted": true}'
 ```
 
@@ -402,14 +406,21 @@ def submit_and_wait(job_config, provider="replicate", **context):
     resp = requests.post(
         "http://localhost:8080/api/cloud/jobs/submit",
         params={"provider": provider},
-        json=job_config,
+        json={**job_config, "idempotency_key": context["run_id"]},
         headers={"X-API-Key": TOKEN}
     )
-    job_id = resp.json()["job_id"]
+    resp.raise_for_status()
+    result = resp.json()
+    if not result["success"]:
+        raise RuntimeError(result["error"])
+    if result["status"] == "pending_approval":
+        return result
+    job_id = result["job_id"]
 
     while True:
         status = requests.get(f"http://localhost:8080/api/cloud/jobs/{job_id}", headers={"X-API-Key": TOKEN})
-        state = status.json()["status"]
+        status.raise_for_status()
+        state = status.json()["job"]["status"]
         if state in ("completed", "failed", "cancelled"):
             return status.json()
         time.sleep(30)
@@ -454,20 +465,9 @@ Organization (quota ceiling)
 
 ### 天井モデル
 
-クォータは天井モデルで運用されます：
-- **組織クォータ**: すべてのメンバーに対する絶対上限
-- **チームクォータ**: チームメンバーの上限（組織上限を超えられない）
-- **ユーザー/レベルクォータ**: 個別制限（チーム/組織上限に従う）
+クォータの種類ごとにユーザー設定、該当する最優先ロール、グローバル既定値の順で選びます。組織とチームの上限はプロバイダーをまたいで**メンバーごと**に適用され、すべてのブロックが有効です。10 ドルで警告、所属チームの上限が 20 ドルと 80 ドルの場合、10 ドルで警告され、20 ドルを超える支出は拒否されます。組織の上限より高いチーム上限を設定すると HTTP 400 が返ります。`local_gpus` は組織のみが設定でき、共有台数を `block` で制限します。
 
-**例：**
-- 組織上限: 同時ジョブ 100
-- チーム上限: 同時ジョブ 20
-- ユーザー制限: 同時ジョブ 50 → **実効は 20**（チーム上限が優先）
-
-**適用ルール：**
-- チームクォータは設定時に検証: 組織上限を超える設定は HTTP 400
-- ユーザークォータは実行時に検証: 有効上限はユーザー/チーム/組織の最小値
-- 組織上限を下げても既存チーム上限は自動調整されない（管理者が手動更新）
+Replicate と Vast.ai にはそれぞれ全ユーザーで共有する米ドル建ての予算があります。対象は直近 24 時間、7 日間、30 日間のいずれかです。受付時には予約額も含めます。Replicate は過去 90 日間に同じプロファイルで完了したジョブの平均所要時間を使い、履歴がなければ 1 分間を予約します。レンタルも 1 分間です。日次グラフでは完了したジョブの料金を UTC の完了日に計上し、計測区間は日別に分割します。長時間の実行や請求の遅れで予算を超える場合があります。
 
 <details>
 <summary>API 例</summary>
@@ -475,28 +475,32 @@ Organization (quota ceiling)
 **組織を作成：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"name": "ML Research", "slug": "ml-research"}'
 ```
 
 **組織クォータ上限を設定：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/quotas \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"quota_type": "concurrent_jobs", "limit_value": 100, "action": "block"}'
 ```
 
 **チームを作成：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/teams \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"name": "NLP Team", "slug": "nlp"}'
 ```
 
 **ユーザーをチームに追加：**
 ```bash
 curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"user_id": 123, "role": "member"}'
 ```
 
@@ -504,13 +508,9 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 
 ### クォータとコスト上限のアクション
 
-クォータやコスト上限に達すると、設定された `action` に応じて動作が変わります：
+`warn` と `notify` は新規支出を許可し、`block` は拒否します。管理者がプロバイダーのブロック設定で `cost_limit_stop_running` を別途有効にしない限り、実行中の作業は続行します。停止すると進捗が失われ、ストレージ料金が引き続き発生する可能性があります。`require_approval` はクォータ専用です。承認を申請できない操作では、この費用クォータを超える購入は拒否されます。
 
-| アクション | 挙動 |
-|--------|----------|
-| `warn` | 警告を出してジョブを実行 |
-| `block` | ジョブ送信を拒否 |
-| `notify` | ジョブ実行は続行し、管理者に通知 |
+通知チャネルと受信設定を構成してください。サーバーは約 30 秒ごとに 80% の警告と 100% の上限到達を確認します。配信済みの通知は使用率が下がって再び上がったときに再送されます。管理者も受信設定が必要です。プロバイダーの通知は発生済みの支出に基づくため、予約額によって通知前に購入が拒否される場合があります。
 
 <details>
 <summary>コスト上限の設定</summary>
@@ -518,17 +518,19 @@ curl -X POST http://localhost:8080/api/orgs/1/teams/1/members \
 コスト上限はプロバイダーごとに **Cloud タブ → Settings** または API で設定できます：
 
 ```bash
-curl -X PUT http://localhost:8080/api/cloud/providers/<provider>/config \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -X PUT http://localhost:8080/api/cloud/providers/replicate/config \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "cost_limit_enabled": true,
     "cost_limit_amount": 500.00,
     "cost_limit_period": "monthly",
-    "cost_limit_action": "warn"
+    "cost_limit_action": "block",
+    "cost_limit_stop_running": false
   }'
 ```
 
-ステータス確認: `GET /api/cloud/cost-limit/status`
+ステータス確認: `GET /api/cloud/cost-limit/status?provider=replicate` / `GET /api/cloud/cost-limit/status?provider=vast`
 
 </details>
 
@@ -558,7 +560,7 @@ SimpleTuner はジョブ依存関係や、あるジョブの出力が次のジ�
 | 機能 | UI の場所 | API |
 |---------|-------------|-----|
 | 組織とチーム | Administration → Orgs | `/api/orgs` |
-| クォータ | Administration → Quotas | `/api/orgs/{id}/quotas` |
+| クォータ | Administration → Quotas | `/api/quotas`, `/api/orgs/{id}/quotas`, `/api/orgs/{id}/teams/{team_id}/quotas` |
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | ユーザー | Administration → Users | `/api/users` |
 | 監査ログ | Sidebar → Audit Log | `/api/audit` |
@@ -595,7 +597,7 @@ SimpleTuner には、ジョブ状態、承認、クォータ、システムイ�
 
 | チャネル | 用途 |
 |---------|----------|
-| **Email** | 承認依頼、ジョブ完了（SMTP/IMAP） |
+| **Email** | 承認依頼、ジョブ完了（SMTP） |
 | **Webhook** | CI/CD 連携（JSON + HMAC 署名） |
 | **Slack** | チーム通知（Incoming Webhook） |
 
@@ -620,7 +622,8 @@ SimpleTuner には、ジョブ状態、承認、クォータ、システムイ�
 **Email:**
 ```bash
 curl -X POST http://localhost:8080/api/cloud/notifications/channels \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "channel_type": "email",
     "name": "Primary Email",
@@ -633,7 +636,8 @@ curl -X POST http://localhost:8080/api/cloud/notifications/channels \
 **Slack:**
 ```bash
 curl -X POST http://localhost:8080/api/cloud/notifications/channels \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "channel_type": "slack",
     "name": "Training Alerts",

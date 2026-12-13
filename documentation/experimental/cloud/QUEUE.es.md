@@ -158,7 +158,7 @@ Cancela un trabajo que aún no ha iniciado.
 POST /api/queue/{job_id}/approve
 ```
 
-Solo admin. Aprueba un trabajo que requiere aprobación (p. ej., supera el umbral de costo).
+Este endpoint libera una entrada `blocked` del planificador. Si Replicate devuelve `pending_approval`, consulta `GET /api/approvals/requests?pending_only=true` y usa el **ID de solicitud** con `POST /api/approvals/requests/{id}/approve`. El ID del trabajo en cola no autoriza esa compra.
 
 ### Rechazar trabajo bloqueado
 

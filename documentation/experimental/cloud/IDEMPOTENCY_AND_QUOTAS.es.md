@@ -11,39 +11,7 @@ Ambos sistemas están diseñados para ser resilientes en entornos distribuidos, 
 
 ### Resumen
 
-Las claves de idempotencia permiten a los clientes reintentar envíos de trabajos de forma segura sin crear duplicados. Si una solicitud se interrumpe (timeout de red, caída del proceso, etc.), el cliente puede reenviar con la misma clave y recibir la respuesta del trabajo original.
-
-<details>
-<summary>Cómo funciona la idempotencia (diagrama de secuencia)</summary>
-
-```
-Client                         Server
-  |                              |
-  |  POST /jobs/submit           |
-  |  idempotency_key: "abc123"   |
-  |----------------------------->|
-  |                              |  Check idempotency_keys table
-  |                              |  Key not found - proceed
-  |                              |
-  |                              |  Create job, store key->job_id
-  |                              |
-  |  { job_id: "xyz789" }        |
-  |<-----------------------------|
-  |                              |
-  |  [Connection lost before     |
-  |   client receives response]  |
-  |                              |
-  |  POST /jobs/submit (retry)   |
-  |  idempotency_key: "abc123"   |
-  |----------------------------->|
-  |                              |  Key found - return existing job
-  |                              |
-  |  { job_id: "xyz789",         |
-  |    idempotent_hit: true }    |
-  |<-----------------------------|
-```
-
-</details>
+En cada reintento de `POST /api/cloud/jobs/submit` envía la misma `idempotency_key` y los mismos datos. El servidor reserva la clave para el usuario antes de contactar al proveedor y comprueba el proveedor y la huella del contenido. Si cambian los datos o hay un intento simultáneo, devuelve `success: false`. Una coincidencia puede devolver el trabajo existente o `pending_approval` con `idempotent_hit: true`. Una revisión pendiente libera la plaza temporal de ejecución.
 
 ### Formato de clave y recomendaciones
 
@@ -77,26 +45,7 @@ idempotency_key="$(uuidgen)"
 
 ### TTL y expiración
 
-Las claves de idempotencia expiran **a las 24 horas** desde su creación. Esto significa:
-
-- Reintentos dentro de 24 horas devuelven el trabajo original
-- Después de 24 horas, la misma clave crea un trabajo nuevo
-- El TTL es configurable por clave pero por defecto es 24 horas
-
-<details>
-<summary>Ejemplo de configuración de TTL</summary>
-
-```python
-# Default: 24-hour TTL
-await async_store.store_idempotency_key(
-    key="ci-build-abc123",
-    job_id="job-xyz789",
-    user_id=42,
-    ttl_hours=24  # Default
-)
-```
-
-</details>
+La asociación de la clave al ID de trabajo o de aprobación dura 24 horas desde su registro. Reutilizarla después puede generar otro cargo. Un fallo previo al lanzamiento libera la clave. Si el proveedor pudo aceptar la solicitud, la reserva sin resolver persiste incluso tras reiniciar o pasar 24 horas. Consulta el historial y el proveedor antes de usar una clave nueva.
 
 ### Uso de la API
 
@@ -104,6 +53,7 @@ await async_store.store_idempotency_key(
 
 ```bash
 curl -X POST 'http://localhost:8001/api/cloud/jobs/submit?provider=replicate' \
+  -H "X-API-Key: $SIMPLETUNER_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{
     "config_name_to_load": "my-training-config",
@@ -146,17 +96,17 @@ El campo `idempotent_hit: true` indica que la respuesta corresponde a un trabajo
 
 ```sql
 CREATE TABLE idempotency_keys (
-    idempotency_key TEXT PRIMARY KEY,
-    job_id TEXT NOT NULL,
-    user_id INTEGER,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL
+    idempotency_key TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    job_id TEXT,
+    fingerprint TEXT,
+    owner TEXT,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, idempotency_key)
 );
 
 CREATE INDEX idx_idempotency_expires ON idempotency_keys(expires_at);
 ```
-
-Las claves se limpian automáticamente durante las operaciones de búsqueda cuando han expirado.
 
 </details>
 
@@ -307,6 +257,7 @@ Al construir clientes que envían trabajos, implementa backoff exponencial con i
 ```python
 import time
 import uuid
+import os
 import requests
 
 def submit_job_with_retry(config_name: str, max_retries: int = 3) -> dict:
@@ -320,6 +271,7 @@ def submit_job_with_retry(config_name: str, max_retries: int = 3) -> dict:
             response = requests.post(
                 "http://localhost:8001/api/cloud/jobs/submit",
                 params={"provider": "replicate"},
+                headers={"X-API-Key": os.environ["SIMPLETUNER_API_KEY"]},
                 json={
                     "config_name_to_load": config_name,
                     "idempotency_key": idempotency_key,
@@ -368,15 +320,18 @@ def submit_job_with_retry(config_name: str, max_retries: int = 3) -> dict:
 jobs:
   train:
     runs-on: ubuntu-latest
+    env:
+      SIMPLETUNER_URL: ${{ secrets.SIMPLETUNER_URL }}
+      SIMPLETUNER_API_KEY: ${{ secrets.SIMPLETUNER_API_KEY }}
     steps:
       - name: Submit Training Job
         id: submit
         run: |
-          # Use commit SHA for idempotency - reruns of same commit are safe
-          IDEMPOTENCY_KEY="gh-${{ github.repository }}-${{ github.sha }}"
+          IDEMPOTENCY_KEY="gh-${{ github.repository }}-${{ github.run_id }}"
 
           RESPONSE=$(curl -sf -X POST \
             "${SIMPLETUNER_URL}/api/cloud/jobs/submit?provider=replicate" \
+            -H "X-API-Key: $SIMPLETUNER_API_KEY" \
             -H 'Content-Type: application/json' \
             -d "{
               \"config_name_to_load\": \"production\",
@@ -390,6 +345,11 @@ jobs:
 
           if [ "$SUCCESS" != "true" ]; then
             echo "::error::Job submission failed: $(echo "$RESPONSE" | jq -r '.error')"
+            exit 1
+          fi
+
+          if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval $JOB_ID"
             exit 1
           fi
 
@@ -431,6 +391,10 @@ def handle_submission_response(response: dict) -> None:
         raise TransientError(error)
 
     # Check for warnings even on success
+    if response.get("status") == "pending_approval":
+        print("pending_approval", response["job_id"])
+        return
+
     for warning in response.get("quota_warnings", []):
         print(f"Warning: {warning}")
 
@@ -450,6 +414,7 @@ def handle_submission_response(response: dict) -> None:
 ```python
 import asyncio
 import aiohttp
+import os
 import uuid
 from dataclasses import dataclass
 from typing import Optional
@@ -461,6 +426,7 @@ class SubmitResult:
     job_id: Optional[str] = None
     error: Optional[str] = None
     was_duplicate: bool = False
+    status: Optional[str] = None
 
 
 async def submit_cloud_job(
@@ -497,6 +463,7 @@ async def submit_cloud_job(
             async with session.post(
                 f"{base_url}/api/cloud/jobs/submit",
                 params={"provider": "replicate"},
+                headers={"X-API-Key": os.environ["SIMPLETUNER_API_KEY"]},
                 json=payload,
                 timeout=aiohttp.ClientTimeout(total=300),  # 5 min for uploads
             ) as response:
@@ -505,6 +472,7 @@ async def submit_cloud_job(
                 if result.get("success"):
                     return SubmitResult(
                         success=True,
+                        status=result["status"],
                         job_id=result["job_id"],
                         was_duplicate=result.get("idempotent_hit", False),
                     )
@@ -536,7 +504,9 @@ async def main():
     )
 
     if result.success:
-        if result.was_duplicate:
+        if result.status == "pending_approval":
+            print(f"pending_approval {result.job_id}")
+        elif result.was_duplicate:
             print(f"Matched existing job: {result.job_id}")
         else:
             print(f"Created new job: {result.job_id}")
@@ -581,6 +551,7 @@ for i in $(seq 1 $MAX_RETRIES); do
 
     RESPONSE=$(curl -sf -X POST \
         "${SIMPLETUNER_URL}/api/cloud/jobs/submit?provider=replicate" \
+        -H "X-API-Key: $SIMPLETUNER_API_KEY" \
         -H 'Content-Type: application/json' \
         -d "{
             \"config_name_to_load\": \"${CONFIG_NAME}\",
@@ -603,7 +574,10 @@ for i in $(seq 1 $MAX_RETRIES); do
         JOB_ID=$(echo "$RESPONSE" | jq -r '.job_id')
         IDEMPOTENT=$(echo "$RESPONSE" | jq -r '.idempotent_hit')
 
-        if [ "$IDEMPOTENT" = "true" ]; then
+        if [ "$(jq -r '.status' <<< "$RESPONSE")" = "pending_approval" ]; then
+            echo "pending_approval $JOB_ID"
+            exit 1
+        elif [ "$IDEMPOTENT" = "true" ]; then
             echo "Matched existing job: $JOB_ID"
         else
             echo "Created new job: $JOB_ID"
@@ -645,14 +619,14 @@ Actualmente, las claves de idempotencia son internas a la base de datos. Para de
 
 ```sql
 -- Check if a key exists (connect to jobs.db)
-SELECT idempotency_key, job_id, created_at, expires_at
+SELECT user_id, idempotency_key, job_id, fingerprint, expires_at
 FROM idempotency_keys
-WHERE idempotency_key = 'your-key-here';
+WHERE user_id = 42 AND idempotency_key = 'your-key-here';
 
 -- List all active keys
 SELECT * FROM idempotency_keys
-WHERE expires_at > datetime('now')
-ORDER BY created_at DESC;
+WHERE job_id IS NULL OR julianday(expires_at) > julianday('now')
+ORDER BY expires_at DESC;
 ```
 
 </details>
@@ -666,12 +640,12 @@ ORDER BY created_at DESC;
 -- Active (unconsumed, unexpired) reservations
 SELECT reservation_id, user_id, created_at, expires_at
 FROM job_reservations
-WHERE consumed = 0 AND expires_at > datetime('now');
+WHERE consumed = 0 AND julianday(expires_at) > julianday('now');
 
 -- Count active slots per user
 SELECT user_id, COUNT(*) as active_reservations
 FROM job_reservations
-WHERE consumed = 0 AND expires_at > datetime('now')
+WHERE consumed = 0 AND julianday(expires_at) > julianday('now')
 GROUP BY user_id;
 ```
 
@@ -683,7 +657,7 @@ GROUP BY user_id;
 |---------|-------|----------|
 | Se crean trabajos duplicados | No usar claves de idempotencia | Agrega `idempotency_key` a las solicitudes |
 | "Quota exceeded" en el primer trabajo | Reservas huérfanas por solicitudes caídas | Espera 5 minutos a que expire el TTL |
-| La clave de idempotencia no coincide | Clave expirada (>24h) | Usa una clave nueva o extiende el TTL |
+| Clave sin resolver | Resultado desconocido | Consulta el historial del proveedor antes de reenviar |
 | Conteos de cuota inesperados | Cuenta reservas + trabajos activos | Es el comportamiento correcto |
 
 ## Ver también

@@ -158,7 +158,7 @@ POST /api/queue/{job_id}/cancel
 POST /api/queue/{job_id}/approve
 ```
 
-Admin‑only. ऐसे job को approve करता है जिसे approval चाहिए (जैसे cost threshold से अधिक)।
+यह एंडपॉइंट शेड्यूलर की `blocked` प्रविष्टि को आगे बढ़ाता है। Replicate कार्य के लिए `pending_approval` मिलने पर `GET /api/approvals/requests?pending_only=true` से **अनुरोध की आईडी** लेकर `POST /api/approvals/requests/{id}/approve` का उपयोग करें। कतार में कार्य की आईडी इस खरीद की अनुमति नहीं देती।
 
 ### Blocked Job Reject करें
 
@@ -562,14 +562,23 @@ Teams admin panel में users को असाइन किए जाते 
 
 ## Approval Workflow
 
-Jobs को approval की आवश्यकता वाला mark किया जा सकता है (जैसे अनुमानित लागत threshold से ऊपर होने पर):
+प्रमाणित उपयोगकर्ता के `POST /api/cloud/jobs/submit` से भेजे गए Replicate कार्य पर कोई नियम या `require_approval` कोटा लागू होने पर उत्तर में `status: "pending_approval"` मिलता है। SimpleTuner इनपुट को एन्क्रिप्ट करके अधिकतम 24 घंटे तक स्वीकृति की प्रतीक्षा करता है। इस दौरान कोई प्रेडिक्शन शुरू नहीं होता और कोई स्लॉट आरक्षित नहीं रहता।
 
-1. Job `requires_approval: true` के साथ submit होता है
-2. Job `blocked` status में जाता है
-3. Admin queue panel या API से समीक्षा करता है
-4. Admin approve या reject करता है
-5. यदि approved, job `pending` में जाता है और सामान्य रूप से schedule होता है
+अनुरोध भेजने वाले से अलग कोई अधिकृत समीक्षक Administration → Approvals या नीचे दिए गए API का उपयोग कर सकता है। कोटा में छूट के लिए व्यवस्थापक की स्वीकृति ज़रूरी है। स्वीकृति के समय उपयोगकर्ता की अनुमतियाँ, कीमत, हार्डवेयर, कोटा और साझा बजट दोबारा जाँचे जाते हैं। अनुमान बढ़ने पर नई समीक्षा चाहिए। अनुरोध अस्वीकृत होने या समय समाप्त होने पर कार्य शुरू नहीं होता।
 
+```http
+GET /api/approvals/requests?pending_only=true
+
+POST /api/approvals/requests/{id}/approve
+Content-Type: application/json
+
+{}
+
+POST /api/approvals/requests/{id}/reject
+Content-Type: application/json
+
+{"reason": "Over budget"}
+```
 Approval rule कॉन्फ़िगरेशन के लिए [Enterprise Guide](../server/ENTERPRISE.md) देखें।
 
 ## Troubleshooting

@@ -158,7 +158,7 @@ POST /api/queue/{job_id}/cancel
 POST /api/queue/{job_id}/approve
 ```
 
-管理者専用。承認が必要なジョブを承認します（例: コスト上限超過）。
+このエンドポイントはスケジューラの `blocked` 項目を解放します。Replicate の送信結果が `pending_approval` の場合は `GET /api/approvals/requests?pending_only=true` で**リクエスト ID** を取得し、`POST /api/approvals/requests/{id}/approve` で承認します。キューのジョブ ID で購入を許可することはできません。
 
 ### ブロックジョブの却下
 
