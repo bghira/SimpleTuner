@@ -315,7 +315,10 @@ async def active_inference_session(
     environment: str = Query(...),
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    return {"session": _call_service(CHECKPOINT_INFERENCE_SERVICE.active_environment_session, environment)}
+    return {
+        "session": _call_service(CHECKPOINT_INFERENCE_SERVICE.active_environment_session, environment),
+        "local_start_blocker": CHECKPOINT_INFERENCE_SERVICE.local_start_blocker(),
+    }
 
 
 @router.post("/inference/start")

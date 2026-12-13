@@ -62,6 +62,8 @@ if (!window.checkpointsManager) {
                     validation_resolution: ''
                 },
                 session: null,
+                localStartBlocker: null,
+                error: null,
                 interactivePrompt: '',
                 history: [],
                 historySelection: [],
@@ -79,6 +81,7 @@ if (!window.checkpointsManager) {
                 saveRetention: false,
                 cloudOutputs: false,
                 inferenceSources: false,
+                inferenceCheck: false,
                 inferenceStart: false,
                 inferenceHistory: false,
                 inferenceDelete: false,
@@ -151,6 +154,7 @@ if (!window.checkpointsManager) {
             },
 
             destroy() {
+                window.clearTimeout(this.inference.statusTimer);
                 this.galleryRequest?.abort();
                 this.sseListenerCleanup?.();
                 if (this.lightbox.isOpen) this.closeLightbox();
@@ -635,6 +639,7 @@ if (!window.checkpointsManager) {
             },
 
             async openInferenceWorkspace(tab = 'setup') {
+                this.inference.error = null;
                 this.inference.activeTab = tab;
                 const modalElement = document.getElementById('checkpointInferenceModal');
                 if (modalElement && window.bootstrap) {
@@ -646,12 +651,15 @@ if (!window.checkpointsManager) {
             },
 
             async loadActiveInferenceSession() {
+                if (this.loading.inferenceCheck || this.loading.inferenceStart) return;
+                this.loading.inferenceCheck = true;
                 try {
                     const environment = await this.ensureEnvironment();
                     const response = await ApiClient.fetch(
                         `/api/checkpoints/inference/active?environment=${encodeURIComponent(environment)}`
                     );
                     const data = await this._inferenceJson(response);
+                    this.inference.localStartBlocker = data.local_start_blocker;
                     if (data.session) {
                         this.inference.session = data.session;
                         if (this.inferenceIsActive()) {
@@ -660,17 +668,17 @@ if (!window.checkpointsManager) {
                         return data.session;
                     }
 
-                    const currentStatus = this.inference.session?.status;
-                    const currentLooksLive = ['pending', 'queued', 'loading', 'running', 'unloading', 'cancelling', 'loaded']
-                        .includes(currentStatus);
+                    const currentLooksLive = this.inferenceIsActive() || this.inference.session?.status === 'loaded';
                     const currentEnvironment = this.inference.session?.environment || environment;
                     if (currentLooksLive && currentEnvironment === environment) {
                         this.inference.session = null;
                     }
                     return null;
                 } catch (error) {
-                    console.error('Failed to load active checkpoint inference session:', error);
+                    this.inference.error = error.message;
                     return null;
+                } finally {
+                    this.loading.inferenceCheck = false;
                 }
             },
 
@@ -792,8 +800,14 @@ if (!window.checkpointsManager) {
                 return data;
             },
 
+            canStartInference() {
+                return !this.loading.inferenceCheck && !this.loading.inferenceStart && !this.inference.localStartBlocker
+                    && this.inferenceSelection.length > 0 && this.inferencePromptCount() > 0;
+            },
+
             async startInference() {
-                if (this.loading.inferenceStart || !this.inferenceSelection.length || !this.inferencePromptCount()) return;
+                if (!this.canStartInference()) return;
+                this.inference.error = null;
                 this.loading.inferenceStart = true;
                 try {
                     const environment = await this.ensureEnvironment();
@@ -817,8 +831,7 @@ if (!window.checkpointsManager) {
                     this.inference.session = await this._inferenceJson(response);
                     this.scheduleInferenceStatusPoll();
                 } catch (error) {
-                    console.error('Failed to start checkpoint inference:', error);
-                    if (window.showToast) window.showToast(error.message, 'error');
+                    this.inference.error = error.message;
                 } finally {
                     this.loading.inferenceStart = false;
                 }
@@ -837,15 +850,13 @@ if (!window.checkpointsManager) {
                         `/api/checkpoints/inference/${encodeURIComponent(this.inference.session.session_id)}/status?environment=${encodeURIComponent(environment)}`
                     );
                     this.inference.session = await this._inferenceJson(response);
-                    const active = ['pending', 'loading', 'running', 'unloading'].includes(this.inference.session.status);
-                    if (active) {
+                    if (this.inferenceIsActive()) {
                         this.scheduleInferenceStatusPoll();
                     } else {
                         await this.loadInferenceHistory(1);
                     }
                 } catch (error) {
-                    console.error('Failed to poll inference status:', error);
-                    if (window.showToast) window.showToast(error.message, 'error');
+                    this.inference.error = error.message;
                 }
             },
 
@@ -950,9 +961,9 @@ if (!window.checkpointsManager) {
                             })
                         }
                     );
-                    await this._inferenceJson(response);
+                    const result = await this._inferenceJson(response);
                     this.inference.interactivePrompt = '';
-                    this.inference.session.status = 'running';
+                    this.inference.session.status = result.status;
                     this.scheduleInferenceStatusPoll();
                 } catch (error) {
                     if (window.showToast) window.showToast(error.message, 'error');

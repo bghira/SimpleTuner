@@ -110,11 +110,14 @@ class CheckpointInferenceService:
             handle.write("\n")
         os.replace(temporary, path)
 
-    def _training_is_active(self) -> bool:
+    def local_start_blocker(self) -> str | None:
         job_id = APIState.get_state("current_job_id")
-        if not job_id:
-            return False
-        return process_keeper.get_process_status(job_id) in {"pending", "running", "aborting"}
+        if job_id and process_keeper.get_process_status(job_id) in {"pending", "running", "aborting"}:
+            return (
+                "Local training is using the accelerator. Checkpoint inference won’t queue or switch weights. "
+                "Use Trigger Validation to sample the current weights, or run this checkpoint after training finishes."
+            )
+        return None
 
     def active_session(self) -> dict[str, str] | None:
         active = None
@@ -304,11 +307,8 @@ class CheckpointInferenceService:
             raise CheckpointInferenceServiceError("Keep loaded is available only for a single checkpoint.")
         if filename_style not in self.FILENAME_STYLES:
             raise CheckpointInferenceServiceError("Unsupported inference filename style.")
-        if self._training_is_active():
-            raise CheckpointInferenceServiceError(
-                "Training currently owns the accelerator. Use Trigger Validation or wait for training to finish.",
-                status.HTTP_409_CONFLICT,
-            )
+        if blocker := self.local_start_blocker():
+            raise CheckpointInferenceServiceError(blocker, status.HTTP_409_CONFLICT)
 
         config, output_dir = self._load_environment(environment)
         validation_resolutions = self._inference_resolutions(config, settings)
