@@ -10,462 +10,464 @@
      data-tab-name="checkpoints"
      x-data="checkpointsManager()">
 
-    <!-- Hero CTA - Introduction to checkpoints -->
-    {% call hero_cta(
-        theme='amber',
-        icon_class='fa-save',
-        icon_shape='rounded',
-        title='Training Checkpoints',
-        description='This page displays checkpoints saved during training runs. Checkpoints are snapshots of your model at specific training steps, allowing you to resume training or use intermediate versions.',
-        features=[
-            {'icon': 'fa-history', 'color': 'text-warning', 'label': 'Version History'},
-            {'icon': 'fa-cloud-upload-alt', 'color': 'text-info', 'label': 'HuggingFace Upload'},
-            {'icon': 'fa-broom', 'color': 'text-success', 'label': 'Retention Cleanup'},
-        ],
-        show_condition='showHeroCTA()',
-        dismiss_method='dismissHeroCTA()',
-        cta_primary={'label': 'Dismiss', 'icon': 'fa-check', 'action': 'dismissHeroCTA()'},
-        tip_text='Configure checkpoint frequency and retention limits in the <strong>Checkpointing</strong> section on the <strong>Training</strong> tab.'
-    ) %}
-    <div class="hero-details mt-4">
-        <div class="row g-3">
-            <div class="col-md-4">
-                <div class="hero-detail-card">
-                    <h6><i class="fas fa-clock text-warning me-2"></i>When Checkpoints Appear</h6>
-                    <p class="small text-muted mb-0">
-                        Checkpoints are saved at intervals you configure (e.g., every 500 steps). They appear here
-                        once training has run long enough to trigger a save.
-                    </p>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="hero-detail-card">
-                    <h6><i class="fas fa-sliders-h text-info me-2"></i>Configuring Saves</h6>
-                    <p class="small text-muted mb-0">
-                        Set <em>Checkpointing Steps</em> and <em>Checkpoints to Keep</em> on the Training tab
-                        to control how often saves occur and how many are retained.
-                    </p>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="hero-detail-card">
-                    <h6><i class="fas fa-cloud text-success me-2"></i>Publishing</h6>
-                    <p class="small text-muted mb-0">
-                        Upload checkpoints directly to HuggingFace Hub. Configure your credentials on the
-                        Publishing tab to enable one-click uploads.
-                    </p>
-                </div>
-            </div>
-        </div>
+    <div class="nav nav-tabs mb-3" role="tablist" aria-label="Checkpoint tools" @keydown="navigateSettingsTabs($event)">
+        {% for key, label in [('checkpoints', 'Checkpoints'), ('cleanup', 'Cleanup'), ('usage', 'Usage calculator'), ('inference', 'Inference')] %}
+        <button type="button" role="tab" class="nav-link" id="checkpoint-tab-{{ key }}" aria-controls="checkpoint-panel-{{ key }}"
+                :class="{active: section === '{{ key }}'}" :aria-selected="section === '{{ key }}'"
+                :tabindex="section === '{{ key }}' ? 0 : -1" @click="selectSection('{{ key }}')">{{ label }}</button>
+        {% endfor %}
     </div>
-    {% endcall %}
 
-    <!-- Main Content (hidden when hero CTA is shown) -->
-    <template x-if="!showHeroCTA()">
-    <div>
-
-    <!-- Checkpoint List Section -->
-    <div class="card mb-4">
-        <div class="card-header">
-            <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center">
-                <div>
-                    <h5 class="mb-1"><i class="fas fa-save me-2"></i>Training Checkpoints</h5>
-                    <p class="text-muted mb-0">Browse and manage saved model checkpoints from training runs.</p>
+    <section id="checkpoint-panel-checkpoints" role="tabpanel" aria-labelledby="checkpoint-tab-checkpoints"
+             x-show="section === 'checkpoints'" x-cloak>
+        {% call hero_cta(
+            theme='amber',
+            icon_class='fa-save',
+            icon_shape='rounded',
+            title='Training Checkpoints',
+            description='This page displays checkpoints saved during training runs. Checkpoints are snapshots of your model at specific training steps, allowing you to resume training or use intermediate versions.',
+            features=[
+                {'icon': 'fa-history', 'color': 'text-warning', 'label': 'Version History'},
+                {'icon': 'fa-cloud-upload-alt', 'color': 'text-info', 'label': 'HuggingFace Upload'},
+                {'icon': 'fa-broom', 'color': 'text-success', 'label': 'Retention Cleanup'},
+            ],
+            show_condition='showHeroCTA()',
+            dismiss_method='dismissHeroCTA()',
+            cta_primary={'label': 'Dismiss', 'icon': 'fa-check', 'action': 'dismissHeroCTA()'},
+            tip_text='Configure checkpoint frequency and retention limits in the <strong>Checkpointing</strong> section on the <strong>Training</strong> tab.'
+        ) %}
+        <div class="hero-details mt-4">
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <div class="hero-detail-card">
+                        <h6><i class="fas fa-clock text-warning me-2"></i>When Checkpoints Appear</h6>
+                        <p class="small text-muted mb-0">
+                            Checkpoints are saved at intervals you configure (e.g., every 500 steps). They appear here
+                            once training has run long enough to trigger a save.
+                        </p>
+                    </div>
                 </div>
-                <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
-                    <button type="button"
-                            x-show="checkpointSource === 'local'"
-                            class="btn btn-sm btn-primary checkpoint-inference-launch"
-                            :disabled="inferenceSelection.length === 0"
-                            @click="openInferenceWorkspace('setup')">
-                        <i class="fas fa-wand-magic-sparkles me-1"></i>
-                        Run Inference
-                        <span class="badge text-bg-light checkpoint-inference-launch-count"
-                              x-show="inferenceSelection.length"
-                              x-text="inferenceSelection.length"></span>
-                    </button>
-                    <button type="button"
-                            class="btn btn-sm btn-outline-secondary"
-                            x-show="checkpointSource === 'local'"
-                            title="Inference history"
-                            @click="openInferenceWorkspace('history')">
-                        <i class="fas fa-images"></i>
-                    </button>
-                    <button class="btn btn-sm btn-outline-secondary"
-                            @click="restoreHeroCTA()"
-                            title="Show introduction">
-                        <i class="fas fa-question-circle me-1"></i>Help
-                    </button>
-                    <button type="button"
-                            class="btn btn-sm"
-                            x-show="checkpointSource === 'local'"
-                            :class="canUpload() ? 'btn-outline-success' : 'btn-outline-secondary'"
-                            :disabled="!canUpload() || checkpoints.length === 0"
-                            :title="getUploadTooltip()"
-                            @click="showUploadAllModal()">
-                        <i class="fas fa-cloud-upload-alt me-1"></i>
-                        Upload All
-                    </button>
-                    <select class="form-select form-select-sm"
-                            x-model="sortBy"
-                            @change="sortCheckpoints()"
-                            style="width: auto;">
-                        <option value="step-desc">Step (Newest First)</option>
-                        <option value="step-asc">Step (Oldest First)</option>
-                        <option value="date-desc">Date (Newest First)</option>
-                        <option value="date-asc">Date (Oldest First)</option>
-                        <option value="size-desc">Size (Largest First)</option>
-                        <option value="size-asc">Size (Smallest First)</option>
-                    </select>
-                    <button type="button"
-                            class="btn btn-sm btn-outline-primary"
-                            @click="loadCheckpoints()"
-                            :disabled="loading.checkpoints">
-                        <i class="fas fa-sync-alt me-1" :class="{ 'fa-spin': loading.checkpoints }"></i>
-                        Refresh
-                    </button>
+                <div class="col-md-4">
+                    <div class="hero-detail-card">
+                        <h6><i class="fas fa-sliders-h text-info me-2"></i>Configuring Saves</h6>
+                        <p class="small text-muted mb-0">
+                            Set <em>Checkpointing Steps</em> and <em>Checkpoints to Keep</em> on the Training tab
+                            to control how often saves occur and how many are retained.
+                        </p>
+                    </div>
                 </div>
-            </div>
-            <div class="checkpoint-visibility-controls mt-3">
-                <div class="d-flex flex-wrap gap-3 align-items-center">
-                    <span class="text-muted small me-2">Show:</span>
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" id="show-validity"
-                               x-model="visibilitySettings.validity"
-                               @change="saveVisibilitySettings()">
-                        <label class="form-check-label small" for="show-validity">Validity</label>
-                    </div>
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" id="show-images"
-                               x-model="visibilitySettings.images"
-                               @change="saveVisibilitySettings()">
-                        <label class="form-check-label small" for="show-images">Images</label>
-                    </div>
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" id="show-size"
-                               x-model="visibilitySettings.size"
-                               @change="saveVisibilitySettings()">
-                        <label class="form-check-label small" for="show-size">Size</label>
-                    </div>
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" id="show-tags"
-                               x-model="visibilitySettings.tags"
-                               @change="saveVisibilitySettings()">
-                        <label class="form-check-label small" for="show-tags">Tags</label>
-                    </div>
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" id="show-path"
-                               x-model="visibilitySettings.path"
-                               @change="saveVisibilitySettings()">
-                        <label class="form-check-label small" for="show-path">Path</label>
+                <div class="col-md-4">
+                    <div class="hero-detail-card">
+                        <h6><i class="fas fa-cloud text-success me-2"></i>Publishing</h6>
+                        <p class="small text-muted mb-0">
+                            Upload checkpoints directly to HuggingFace Hub. Configure your credentials on the
+                            Publishing tab to enable one-click uploads.
+                        </p>
                     </div>
                 </div>
             </div>
         </div>
-        <div class="card-body">
-            <!-- Loading state -->
-            <div x-show="loading.checkpoints && checkpoints.length === 0" class="text-center py-5">
-                <div class="spinner-border spinner-border-sm text-primary mb-2" role="status">
-                    <span class="visually-hidden">Loading...</span>
+        {% endcall %}
+
+        <!-- Checkpoint List Section -->
+        <div class="card mb-4">
+            <div class="card-header">
+                <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center">
+                    <div>
+                        <h5 class="mb-1"><i class="fas fa-save me-2"></i>Checkpoints and cloud outputs</h5>
+                        <p class="text-muted mb-0">Training checkpoints for <strong x-text="environment"></strong> and files received from cloud jobs.</p>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
+                        <button class="btn btn-sm btn-outline-secondary"
+                                @click="restoreHeroCTA()"
+                                title="Show introduction">
+                            <i class="fas fa-question-circle me-1"></i>Help
+                        </button>
+                        <button type="button"
+                                class="btn btn-sm"
+                                x-show="checkpointSource === 'local'"
+                                :class="canUpload() ? 'btn-outline-success' : 'btn-outline-secondary'"
+                                :disabled="!canUpload() || checkpoints.length === 0"
+                                :title="getUploadTooltip()"
+                                @click="showUploadAllModal()">
+                            <i class="fas fa-cloud-upload-alt me-1"></i>
+                            Upload All
+                        </button>
+                        <select class="form-select form-select-sm"
+                                x-model="sortBy"
+                                @change="sortCheckpoints()"
+                                style="width: auto;">
+                            <option value="step-desc">Step (Newest First)</option>
+                            <option value="step-asc">Step (Oldest First)</option>
+                            <option value="date-desc">Date (Newest First)</option>
+                            <option value="date-asc">Date (Oldest First)</option>
+                            <option value="size-desc">Size (Largest First)</option>
+                            <option value="size-asc">Size (Smallest First)</option>
+                        </select>
+                        <button type="button"
+                                class="btn btn-sm btn-outline-primary"
+                                @click="refreshInventory()"
+                                :disabled="inventoryLoading">
+                            <i class="fas fa-sync-alt me-1" :class="{ 'fa-spin': inventoryLoading }"></i>
+                            Refresh
+                        </button>
+                    </div>
                 </div>
-                <p class="text-muted mb-0">Loading checkpoints...</p>
+                <div class="checkpoint-visibility-controls mt-3">
+                    <div class="d-flex flex-wrap gap-3 align-items-center">
+                        <span class="text-muted small me-2">Show:</span>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="show-validity"
+                                   x-model="visibilitySettings.validity"
+                                   @change="saveVisibilitySettings()">
+                            <label class="form-check-label small" for="show-validity">Validity</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="show-images"
+                                   x-model="visibilitySettings.images"
+                                   @change="saveVisibilitySettings()">
+                            <label class="form-check-label small" for="show-images">Images</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="show-size"
+                                   x-model="visibilitySettings.size"
+                                   @change="saveVisibilitySettings()">
+                            <label class="form-check-label small" for="show-size">Size</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="show-tags"
+                                   x-model="visibilitySettings.tags"
+                                   @change="saveVisibilitySettings()">
+                            <label class="form-check-label small" for="show-tags">Tags</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="show-path"
+                                   x-model="visibilitySettings.path"
+                                   @change="saveVisibilitySettings()">
+                            <label class="form-check-label small" for="show-path">Path</label>
+                        </div>
+                    </div>
+                </div>
             </div>
+            <div class="card-body">
+                <!-- Loading state -->
+                <div x-show="inventoryLoading && !checkpoints.length && !cloudOutputs.length" class="text-center py-5">
+                    <div class="spinner-border spinner-border-sm text-primary mb-2" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                    <p class="text-muted mb-0">Loading checkpoints and cloud outputs…</p>
+                </div>
 
-            <div x-show="checkpointsError" x-cloak role="alert" class="alert alert-warning mb-0"
-                 x-text="checkpointsError"></div>
+                <div x-show="checkpointsError" x-cloak role="alert" class="alert alert-warning mb-0"
+                     x-text="checkpointsError"></div>
 
-            <!-- Empty state -->
-            <div x-show="!loading.checkpoints && !checkpointsError && checkpoints.length === 0" class="empty-state text-center py-5">
-                <i class="fas fa-box-open fa-3x text-muted mb-3"></i>
-                <h6 class="text-muted">No Checkpoints Found</h6>
-                <p class="text-muted small mb-0">Checkpoints will appear here after training runs complete.</p>
-            </div>
+                <!-- Empty state -->
+                <div x-show="checkpointSource && !inventoryLoading && !checkpointsError && !cloudOutputsError && !checkpoints.length && !cloudOutputs.length" class="empty-state text-center py-5">
+                    <i class="fas fa-box-open fa-3x text-muted mb-3"></i>
+                    <h6 class="text-muted">No checkpoints or cloud outputs</h6>
+                    <p class="text-muted small mb-0">Saved checkpoints and returned cloud files will appear here.</p>
+                </div>
 
-            <!-- Checkpoint Grid -->
-            <div x-show="checkpoints.length > 0" x-cloak class="checkpoint-grid">
-                <template x-for="checkpoint in checkpoints" :key="checkpoint.id">
-                    <div class="checkpoint-card"
-                         :class="{
-                             'selected': selectedCheckpoint?.id === checkpoint.id,
-                             'inference-selected': isInferenceSelected(checkpoint.name)
-                         }"
-                         @click="selectCheckpoint(checkpoint.id)">
-                        <div class="checkpoint-card-content">
-                            <div class="checkpoint-header">
-                                <button type="button" class="checkpoint-title" aria-controls="checkpoint-details"
-                                        :aria-expanded="selectedCheckpoint?.id === checkpoint.id">
-                                    <i class="fas fa-cube me-2" aria-hidden="true"></i>
-                                    <span x-text="`Step ${checkpoint.step}`"></span>
-                                </button>
-                                <div class="d-flex align-items-center gap-2">
-                                    <div class="form-check checkpoint-inference-check" x-show="checkpointSource === 'local'">
-                                        <input class="form-check-input"
-                                               type="checkbox"
-                                               :id="`inference-${checkpoint.id}`"
-                                               :checked="isInferenceSelected(checkpoint.name)"
-                                               :aria-label="`Select ${checkpoint.name} for inference`"
-                                               @click.stop
-                                               @change="toggleInferenceCheckpoint(checkpoint.name)">
-                                    </div>
-                                    <button type="button"
-                                            class="btn btn-sm"
-                                            x-show="checkpointSource === 'local'"
-                                            :class="canUpload() ? 'btn-success' : 'btn-secondary'"
-                                            :disabled="!canUpload() || checkpoint.uploading"
-                                            :title="getUploadTooltip()"
-                                            @click.stop="uploadCheckpoint(checkpoint.id)"
-                                            style="padding: 0.125rem 0.5rem; font-size: 0.75rem;">
-                                        <i class="fas fa-cloud-upload-alt" x-show="!checkpoint.uploading"></i>
-                                        <i class="fas fa-spinner fa-spin" x-show="checkpoint.uploading"></i>
+                <!-- Checkpoint Grid -->
+                <div x-show="checkpoints.length > 0" x-cloak class="checkpoint-grid">
+                    <template x-for="checkpoint in checkpoints" :key="checkpoint.id">
+                        <div class="checkpoint-card"
+                             :class="{'selected': selectedCheckpoint?.id === checkpoint.id}"
+                             @click="selectCheckpoint(checkpoint.id)">
+                            <div class="checkpoint-card-content">
+                                <div class="checkpoint-header">
+                                    <button type="button" class="checkpoint-title" aria-controls="checkpoint-details"
+                                            :aria-expanded="selectedCheckpoint?.id === checkpoint.id">
+                                        <i class="fas fa-cube me-2" aria-hidden="true"></i>
+                                        <span x-text="`Step ${checkpoint.step}`"></span>
                                     </button>
-                                    <div class="checkpoint-status" x-show="visibilitySettings.validity">
-                                        <span x-show="checkpoint.validation_status === 'valid'"
-                                              class="badge bg-success">
-                                            <i class="fas fa-check-circle"></i> Valid
-                                        </span>
-                                        <span x-show="checkpoint.validation_status === 'invalid'"
-                                              class="badge bg-danger">
-                                            <i class="fas fa-times-circle"></i> Invalid
-                                        </span>
-                                        <span x-show="checkpoint.validation_status === 'pending'"
-                                              class="badge bg-secondary">
-                                            <i class="fas fa-question-circle"></i> Not Validated
-                                        </span>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <button type="button"
+                                                class="btn btn-sm"
+                                                x-show="checkpointSource === 'local'"
+                                                :class="canUpload() ? 'btn-success' : 'btn-secondary'"
+                                                :disabled="!canUpload() || checkpoint.uploading"
+                                                :title="getUploadTooltip()"
+                                                @click.stop="uploadCheckpoint(checkpoint.id)"
+                                                style="padding: 0.125rem 0.5rem; font-size: 0.75rem;">
+                                            <i class="fas fa-cloud-upload-alt" x-show="!checkpoint.uploading"></i>
+                                            <i class="fas fa-spinner fa-spin" x-show="checkpoint.uploading"></i>
+                                        </button>
+                                        <div class="checkpoint-status" x-show="visibilitySettings.validity">
+                                            <span x-show="checkpoint.validation_status === 'valid'"
+                                                  class="badge bg-success">
+                                                <i class="fas fa-check-circle"></i> Valid
+                                            </span>
+                                            <span x-show="checkpoint.validation_status === 'invalid'"
+                                                  class="badge bg-danger">
+                                                <i class="fas fa-times-circle"></i> Invalid
+                                            </span>
+                                            <span x-show="checkpoint.validation_status === 'pending'"
+                                                  class="badge bg-secondary">
+                                                <i class="fas fa-question-circle"></i> Not Validated
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                            <div class="checkpoint-preview-image" x-show="visibilitySettings.images">
-                                <template x-if="checkpoint.assets.length">
-                                    <button type="button" class="checkpoint-preview-trigger"
-                                            title="Open validation gallery"
-                                            :aria-label="`Open validation gallery for step ${checkpoint.step}`"
-                                            @click.stop="showCheckpointGallery(checkpoint.id)">
-                                        <template x-if="checkpoint.assets.at(-1).mime?.startsWith('video/')">
-                                            <video :src="checkpoint.assets.at(-1).data" muted loop autoplay playsinline></video>
-                                        </template>
-                                        <template x-if="!checkpoint.assets.at(-1).mime?.startsWith('video/')">
-                                            <img :src="checkpoint.assets.at(-1).data" :alt="checkpoint.assets.at(-1).name">
-                                        </template>
-                                    </button>
-                                </template>
-                                <div x-show="!checkpoint.assets || checkpoint.assets.length === 0"
-                                     class="no-validation-placeholder">
-                                    <i class="fas fa-image text-muted"></i>
-                                    <span class="text-muted">No validation images</span>
+                                <div class="checkpoint-preview-image" x-show="visibilitySettings.images">
+                                    <template x-if="checkpoint.assets.length">
+                                        <button type="button" class="checkpoint-preview-trigger"
+                                                title="Open validation gallery"
+                                                :aria-label="`Open validation gallery for step ${checkpoint.step}`"
+                                                @click.stop="showCheckpointGallery(checkpoint.id)">
+                                            <template x-if="checkpoint.assets.at(-1).mime?.startsWith('video/')">
+                                                <video :src="checkpoint.assets.at(-1).data" muted loop autoplay playsinline></video>
+                                            </template>
+                                            <template x-if="!checkpoint.assets.at(-1).mime?.startsWith('video/')">
+                                                <img :src="checkpoint.assets.at(-1).data" :alt="checkpoint.assets.at(-1).name">
+                                            </template>
+                                        </button>
+                                    </template>
+                                    <div x-show="!checkpoint.assets || checkpoint.assets.length === 0"
+                                         class="no-validation-placeholder">
+                                        <i class="fas fa-image text-muted"></i>
+                                        <span class="text-muted">No validation images</span>
+                                    </div>
+                                </div>
+                                <div class="checkpoint-meta">
+                                    <!-- Show progress bar instead of date during upload -->
+                                    <div class="meta-item" x-show="checkpoint.uploading || checkpoint.uploadProgress > 0" style="flex: 1;">
+                                        <div class="d-flex align-items-center w-100">
+                                            <div class="progress flex-grow-1 me-2" style="height: 14px;">
+                                                <div class="progress-bar progress-bar-striped progress-bar-animated"
+                                                     :class="checkpoint.uploadProgress === 100 ? 'bg-success' : 'bg-primary'"
+                                                     role="progressbar"
+                                                     :style="`width: ${checkpoint.uploadProgress}%`"
+                                                     :aria-valuenow="checkpoint.uploadProgress"
+                                                     aria-valuemin="0"
+                                                     aria-valuemax="100">
+                                                    <span class="small" x-text="`${checkpoint.uploadProgress}%`"></span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <small class="text-muted d-block mt-1" x-text="checkpoint.uploadMessage || 'Uploading...'"></small>
+                                    </div>
+                                    <!-- Show date when not uploading -->
+                                    <div class="meta-item" x-show="!checkpoint.uploading && checkpoint.uploadProgress === 0">
+                                        <i class="fas fa-calendar-alt"></i>
+                                        <span x-text="formatDate(checkpoint.created_at)"></span>
+                                    </div>
+                                    <div class="meta-item" x-show="visibilitySettings.size && (!checkpoint.uploading && checkpoint.uploadProgress === 0)">
+                                        <i class="fas fa-hdd"></i>
+                                        <span x-text="formatSize(checkpoint.size)"></span>
+                                    </div>
+                                </div>
+                                <div class="checkpoint-tags" x-show="visibilitySettings.tags && checkpoint.readme_tags && checkpoint.readme_tags.length">
+                                    <template x-for="tag in checkpoint.readme_tags" :key="`${checkpoint.id}-tag-${tag}`">
+                                        <span class="badge bg-secondary checkpoint-tag-badge" x-text="tag"></span>
+                                    </template>
                                 </div>
                             </div>
-                            <div class="checkpoint-meta">
-                                <!-- Show progress bar instead of date during upload -->
-                                <div class="meta-item" x-show="checkpoint.uploading || checkpoint.uploadProgress > 0" style="flex: 1;">
-                                    <div class="d-flex align-items-center w-100">
-                                        <div class="progress flex-grow-1 me-2" style="height: 14px;">
-                                            <div class="progress-bar progress-bar-striped progress-bar-animated"
-                                                 :class="checkpoint.uploadProgress === 100 ? 'bg-success' : 'bg-primary'"
-                                                 role="progressbar"
-                                                 :style="`width: ${checkpoint.uploadProgress}%`"
-                                                 :aria-valuenow="checkpoint.uploadProgress"
-                                                 aria-valuemin="0"
-                                                 aria-valuemax="100">
-                                                <span class="small" x-text="`${checkpoint.uploadProgress}%`"></span>
+                            <div class="checkpoint-path" x-show="visibilitySettings.path && checkpoint.path">
+                                <code x-text="checkpoint.path"></code>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+                <p x-show="cloudOutputsError" class="alert alert-warning" role="alert" x-text="cloudOutputsError"></p>
+                <!-- Outputs List -->
+                <template x-if="cloudOutputs.length > 0">
+                    <div class="cloud-outputs-list">
+                        <h6 class="mt-3 mb-2">Cloud outputs</h6>
+                        <template x-for="bucket in cloudOutputs" :key="bucket.Name">
+                            <div class="cloud-output-item">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <i class="fas fa-folder text-warning"></i>
+                                        <div>
+                                            <div class="fw-medium" x-text="bucket.Name"></div>
+                                            <div class="small text-muted">
+                                                <span x-text="bucket.FileCount"></span> files,
+                                                <span x-text="formatSize(bucket.Size)"></span>
                                             </div>
                                         </div>
                                     </div>
-                                    <small class="text-muted d-block mt-1" x-text="checkpoint.uploadMessage || 'Uploading...'"></small>
-                                </div>
-                                <!-- Show date when not uploading -->
-                                <div class="meta-item" x-show="!checkpoint.uploading && checkpoint.uploadProgress === 0">
-                                    <i class="fas fa-calendar-alt"></i>
-                                    <span x-text="formatDate(checkpoint.created_at)"></span>
-                                </div>
-                                <div class="meta-item" x-show="visibilitySettings.size && (!checkpoint.uploading && checkpoint.uploadProgress === 0)">
-                                    <i class="fas fa-hdd"></i>
-                                    <span x-text="formatSize(checkpoint.size)"></span>
+                                    <a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener"
+                                       :href="'/api/cloud/storage/' + encodeURIComponent(bucket.Name)"
+                                       :aria-label="'Browse ' + bucket.Name"><i class="fas fa-folder-open me-1"></i>Browse</a>
                                 </div>
                             </div>
-                            <div class="checkpoint-tags" x-show="visibilitySettings.tags && checkpoint.readme_tags && checkpoint.readme_tags.length">
-                                <template x-for="tag in checkpoint.readme_tags" :key="`${checkpoint.id}-tag-${tag}`">
-                                    <span class="badge bg-secondary checkpoint-tag-badge" x-text="tag"></span>
-                                </template>
+                        </template>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- Selected Checkpoint Details -->
+        <div id="checkpoint-details" x-show="selectedCheckpoint" x-cloak class="card mb-4 checkpoint-details">
+            <div class="card-header">
+                <h5 class="mb-1"><i class="fas fa-info-circle me-2"></i>Checkpoint Details</h5>
+                <p class="text-muted mb-0">Detailed information about the selected checkpoint.</p>
+            </div>
+            <div class="card-body">
+                <template x-if="selectedCheckpoint">
+                    <div class="row g-4">
+                        <!-- Basic Info -->
+                        <div class="col-md-6">
+                            <div class="detail-card">
+                                <h6 class="mb-3">Basic Information</h6>
+                                <div class="detail-row">
+                                    <span class="detail-label">Step Number:</span>
+                                    <span class="detail-value" x-text="selectedCheckpoint.step"></span>
+                                </div>
+                                <div class="detail-row">
+                                    <span class="detail-label">Created:</span>
+                                    <span class="detail-value" x-text="formatDateTime(selectedCheckpoint.created_at)"></span>
+                                </div>
+                                <div class="detail-row">
+                                    <span class="detail-label">Size:</span>
+                                    <span class="detail-value" x-text="formatSize(selectedCheckpoint.size)"></span>
+                                </div>
+                                <div class="detail-row">
+                                    <span class="detail-label">Validation Status:</span>
+                                    <span class="detail-value">
+                                        <span x-show="selectedCheckpoint.validation_status === 'valid'"
+                                              class="badge bg-success">Valid</span>
+                                        <span x-show="selectedCheckpoint.validation_status === 'invalid'"
+                                              class="badge bg-danger">Invalid</span>
+                                        <span x-show="selectedCheckpoint.validation_status === 'pending'"
+                                              class="badge bg-secondary">Not Validated</span>
+                                    </span>
+                                </div>
+                                <div class="detail-row" x-show="selectedCheckpoint.validation_message">
+                                    <span class="detail-label">Validation Details:</span>
+                                    <span class="detail-value text-danger" x-text="selectedCheckpoint.validation_message"></span>
+                                </div>
+                                <div class="detail-row" x-show="selectedCheckpoint.readme_tags && selectedCheckpoint.readme_tags.length">
+                                    <span class="detail-label">Tags:</span>
+                                    <span class="detail-value detail-tags">
+                                        <template x-for="tag in selectedCheckpoint.readme_tags" :key="`selected-${tag}`">
+                                            <span class="badge bg-secondary checkpoint-tag-badge" x-text="tag"></span>
+                                        </template>
+                                    </span>
+                                </div>
                             </div>
                         </div>
-                        <div class="checkpoint-path" x-show="visibilitySettings.path && checkpoint.path">
-                            <code x-text="checkpoint.path"></code>
+
+                        <!-- File Information -->
+                        <div class="col-md-6">
+                            <div class="detail-card">
+                                <h6 class="mb-3">File Information</h6>
+                                <div class="detail-row">
+                                    <span class="detail-label">Path:</span>
+                                    <span class="detail-value">
+                                        <code x-text="selectedCheckpoint.path"></code>
+                                    </span>
+                                </div>
+                                <div class="detail-row" x-show="selectedCheckpoint.files && selectedCheckpoint.files.length > 0">
+                                    <span class="detail-label">Files:</span>
+                                    <span class="detail-value">
+                                        <ul class="file-list mb-0">
+                                            <template x-for="file in selectedCheckpoint.files" :key="file">
+                                                <li x-text="file"></li>
+                                            </template>
+                                        </ul>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-12">
+                            <div class="detail-card" aria-labelledby="checkpoint-gallery-heading"
+                                 :aria-busy="gallery.loading">
+                                <h6 id="checkpoint-gallery-heading" class="mb-3">Validation Gallery</h6>
+                                <div class="checkpoint-gallery">
+                                    <template x-for="(asset, index) in gallery.assets" :key="asset.name">
+                                        <figure class="gallery-item">
+                                            <button type="button" class="gallery-media"
+                                                    :aria-label="`Open ${asset.name}`"
+                                                    @click="openGalleryMedia($event, index)">
+                                                <template x-if="asset.mime?.startsWith('video/')">
+                                                    <video :src="asset.data || asset.url" muted playsinline preload="metadata"></video>
+                                                </template>
+                                                <template x-if="!asset.mime?.startsWith('video/')">
+                                                    <img :src="asset.data || asset.url" :alt="asset.name" loading="lazy">
+                                                </template>
+                                            </button>
+                                            <figcaption x-text="asset.name"></figcaption>
+                                        </figure>
+                                    </template>
+                                </div>
+                                <p x-show="gallery.loading" role="status" class="text-muted mt-2 mb-0">
+                                    Loading validation media…
+                                </p>
+                                <p x-show="gallery.error" role="alert" class="text-warning mt-2 mb-0">
+                                    <span x-text="gallery.error"></span>
+                                    <span x-show="gallery.assets.length && gallery.nextOffset === 0">Showing available previews.</span>
+                                </p>
+                                <p x-show="!gallery.loading && !gallery.error && gallery.nextOffset === null && !gallery.assets.length"
+                                   class="text-muted mt-2 mb-0">
+                                    No validation media was saved for this checkpoint.
+                                </p>
+                                <button type="button" x-show="gallery.nextOffset !== null && (gallery.error || gallery.nextOffset > 0)"
+                                        :disabled="gallery.loading" @click="loadGalleryPage()"
+                                        class="btn btn-sm btn-secondary mt-3" data-testid="checkpoint-load-more-media"
+                                        x-text="gallery.error ? 'Retry' : 'Load more validation media'">
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="col-12" x-show="selectedCheckpoint.readme_html">
+                            <div class="detail-card">
+                                <h6 class="mb-2 d-flex align-items-center justify-content-between">
+                                    <span>Checkpoint Notes</span>
+                                    <button class="btn btn-sm btn-link text-decoration-none p-0"
+                                            type="button"
+                                            data-bs-toggle="collapse"
+                                            data-bs-target="#checkpointNotesCollapse"
+                                            aria-expanded="false"
+                                            aria-controls="checkpointNotesCollapse">
+                                        <i class="fas fa-chevron-down"></i>
+                                    </button>
+                                </h6>
+                                <div class="collapse" id="checkpointNotesCollapse">
+                                    <div class="readme-content mt-2" x-html="selectedCheckpoint.readme_html"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Actions -->
+                        <div class="col-12" x-show="checkpointSource === 'local'">
+                            <div class="detail-card">
+                                <h6 class="mb-3">Actions</h6>
+                                <div class="d-flex gap-2">
+                                    <button type="button"
+                                            class="btn btn-primary btn-sm"
+                                            @click="validateCheckpoint(selectedCheckpoint.id)"
+                                            :disabled="loading.validation || selectedCheckpoint.validation_status === 'valid'">
+                                        <i class="fas fa-check-circle me-1" :class="{ 'fa-spin': loading.validation }"></i>
+                                        <span x-text="loading.validation ? 'Validating...' : 'Validate Checkpoint'"></span>
+                                    </button>
+                                    <button type="button"
+                                            class="btn btn-outline-danger btn-sm"
+                                            @click="deleteCheckpoint(selectedCheckpoint.id)"
+                                            :disabled="loading.delete">
+                                        <i class="fas fa-trash me-1"></i>
+                                        Delete Checkpoint
+                                    </button>
+                                </div>
+                                <div x-show="validationResult" class="alert mt-3 mb-0" :class="{
+                                    'alert-success': validationResult?.valid,
+                                    'alert-danger': validationResult && !validationResult.valid
+                                }">
+                                    <strong x-text="validationResult?.valid ? 'Valid' : 'Invalid'"></strong>
+                                    <p class="mb-0 small" x-text="validationResult?.message"></p>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </template>
             </div>
         </div>
-    </div>
+    </section>
 
-    <!-- Selected Checkpoint Details -->
-    <div id="checkpoint-details" x-show="selectedCheckpoint" x-cloak class="card mb-4 checkpoint-details">
-        <div class="card-header">
-            <h5 class="mb-1"><i class="fas fa-info-circle me-2"></i>Checkpoint Details</h5>
-            <p class="text-muted mb-0">Detailed information about the selected checkpoint.</p>
-        </div>
-        <div class="card-body">
-            <template x-if="selectedCheckpoint">
-                <div class="row g-4">
-                    <!-- Basic Info -->
-                    <div class="col-md-6">
-                        <div class="detail-card">
-                            <h6 class="mb-3">Basic Information</h6>
-                            <div class="detail-row">
-                                <span class="detail-label">Step Number:</span>
-                                <span class="detail-value" x-text="selectedCheckpoint.step"></span>
-                            </div>
-                            <div class="detail-row">
-                                <span class="detail-label">Created:</span>
-                                <span class="detail-value" x-text="formatDateTime(selectedCheckpoint.created_at)"></span>
-                            </div>
-                            <div class="detail-row">
-                                <span class="detail-label">Size:</span>
-                                <span class="detail-value" x-text="formatSize(selectedCheckpoint.size)"></span>
-                            </div>
-                            <div class="detail-row">
-                                <span class="detail-label">Validation Status:</span>
-                                <span class="detail-value">
-                                    <span x-show="selectedCheckpoint.validation_status === 'valid'"
-                                          class="badge bg-success">Valid</span>
-                                    <span x-show="selectedCheckpoint.validation_status === 'invalid'"
-                                          class="badge bg-danger">Invalid</span>
-                                    <span x-show="selectedCheckpoint.validation_status === 'pending'"
-                                          class="badge bg-secondary">Not Validated</span>
-                                </span>
-                            </div>
-                            <div class="detail-row" x-show="selectedCheckpoint.validation_message">
-                                <span class="detail-label">Validation Details:</span>
-                                <span class="detail-value text-danger" x-text="selectedCheckpoint.validation_message"></span>
-                            </div>
-                            <div class="detail-row" x-show="selectedCheckpoint.readme_tags && selectedCheckpoint.readme_tags.length">
-                                <span class="detail-label">Tags:</span>
-                                <span class="detail-value detail-tags">
-                                    <template x-for="tag in selectedCheckpoint.readme_tags" :key="`selected-${tag}`">
-                                        <span class="badge bg-secondary checkpoint-tag-badge" x-text="tag"></span>
-                                    </template>
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- File Information -->
-                    <div class="col-md-6">
-                        <div class="detail-card">
-                            <h6 class="mb-3">File Information</h6>
-                            <div class="detail-row">
-                                <span class="detail-label">Path:</span>
-                                <span class="detail-value">
-                                    <code x-text="selectedCheckpoint.path"></code>
-                                </span>
-                            </div>
-                            <div class="detail-row" x-show="selectedCheckpoint.files && selectedCheckpoint.files.length > 0">
-                                <span class="detail-label">Files:</span>
-                                <span class="detail-value">
-                                    <ul class="file-list mb-0">
-                                        <template x-for="file in selectedCheckpoint.files" :key="file">
-                                            <li x-text="file"></li>
-                                        </template>
-                                    </ul>
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="col-12">
-                        <div class="detail-card" aria-labelledby="checkpoint-gallery-heading"
-                             :aria-busy="gallery.loading">
-                            <h6 id="checkpoint-gallery-heading" class="mb-3">Validation Gallery</h6>
-                            <div class="checkpoint-gallery">
-                                <template x-for="(asset, index) in gallery.assets" :key="asset.name">
-                                    <figure class="gallery-item">
-                                        <button type="button" class="gallery-media"
-                                                :aria-label="`Open ${asset.name}`"
-                                                @click="openGalleryMedia($event, index)">
-                                            <template x-if="asset.mime?.startsWith('video/')">
-                                                <video :src="asset.data || asset.url" muted playsinline preload="metadata"></video>
-                                            </template>
-                                            <template x-if="!asset.mime?.startsWith('video/')">
-                                                <img :src="asset.data || asset.url" :alt="asset.name" loading="lazy">
-                                            </template>
-                                        </button>
-                                        <figcaption x-text="asset.name"></figcaption>
-                                    </figure>
-                                </template>
-                            </div>
-                            <p x-show="gallery.loading" role="status" class="text-muted mt-2 mb-0">
-                                Loading validation media…
-                            </p>
-                            <p x-show="gallery.error" role="alert" class="text-warning mt-2 mb-0">
-                                <span x-text="gallery.error"></span>
-                                <span x-show="gallery.assets.length && gallery.nextOffset === 0">Showing available previews.</span>
-                            </p>
-                            <p x-show="!gallery.loading && !gallery.error && gallery.nextOffset === null && !gallery.assets.length"
-                               class="text-muted mt-2 mb-0">
-                                No validation media was saved for this checkpoint.
-                            </p>
-                            <button type="button" x-show="gallery.nextOffset !== null && (gallery.error || gallery.nextOffset > 0)"
-                                    :disabled="gallery.loading" @click="loadGalleryPage()"
-                                    class="btn btn-sm btn-secondary mt-3" data-testid="checkpoint-load-more-media"
-                                    x-text="gallery.error ? 'Retry' : 'Load more validation media'">
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="col-12" x-show="selectedCheckpoint.readme_html">
-                        <div class="detail-card">
-                            <h6 class="mb-2 d-flex align-items-center justify-content-between">
-                                <span>Checkpoint Notes</span>
-                                <button class="btn btn-sm btn-link text-decoration-none p-0"
-                                        type="button"
-                                        data-bs-toggle="collapse"
-                                        data-bs-target="#checkpointNotesCollapse"
-                                        aria-expanded="false"
-                                        aria-controls="checkpointNotesCollapse">
-                                    <i class="fas fa-chevron-down"></i>
-                                </button>
-                            </h6>
-                            <div class="collapse" id="checkpointNotesCollapse">
-                                <div class="readme-content mt-2" x-html="selectedCheckpoint.readme_html"></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Actions -->
-                    <div class="col-12" x-show="checkpointSource === 'local'">
-                        <div class="detail-card">
-                            <h6 class="mb-3">Actions</h6>
-                            <div class="d-flex gap-2">
-                                <button type="button"
-                                        class="btn btn-primary btn-sm"
-                                        @click="validateCheckpoint(selectedCheckpoint.id)"
-                                        :disabled="loading.validation || selectedCheckpoint.validation_status === 'valid'">
-                                    <i class="fas fa-check-circle me-1" :class="{ 'fa-spin': loading.validation }"></i>
-                                    <span x-text="loading.validation ? 'Validating...' : 'Validate Checkpoint'"></span>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-danger btn-sm"
-                                        @click="deleteCheckpoint(selectedCheckpoint.id)"
-                                        :disabled="loading.delete">
-                                    <i class="fas fa-trash me-1"></i>
-                                    Delete Checkpoint
-                                </button>
-                            </div>
-                            <div x-show="validationResult" class="alert mt-3 mb-0" :class="{
-                                'alert-success': validationResult?.valid,
-                                'alert-danger': validationResult && !validationResult.valid
-                            }">
-                                <strong x-text="validationResult?.valid ? 'Valid' : 'Invalid'"></strong>
-                                <p class="mb-0 small" x-text="validationResult?.message"></p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </template>
-        </div>
-    </div>
-
-    <!-- Cleanup Configuration -->
-    <div class="card mb-4">
+    <section class="card mb-4" id="checkpoint-panel-cleanup" role="tabpanel" aria-labelledby="checkpoint-tab-cleanup"
+             x-show="section === 'cleanup'" x-cloak>
         <div class="card-header">
             <h5 class="mb-1">
                 <i class="fas fa-broom me-2"></i><span x-text="checkpointSource === 'worker' ? 'Checkpoint Retention' : 'Checkpoint Cleanup'"></span>
@@ -546,456 +548,27 @@
                 </div>
             </div>
         </div>
-    </div>
+    </section>
 
-    <!-- Cloud Outputs Section -->
-    <div class="card mb-4">
-        <div class="card-header">
-            <div class="d-flex justify-content-between align-items-center">
-                <div>
-                    <h5 class="mb-1"><i class="fas fa-cloud-download-alt me-2"></i>Cloud Outputs</h5>
-                    <p class="text-muted mb-0">Files received from cloud training jobs.</p>
-                </div>
-                <button type="button"
-                        class="btn btn-sm btn-outline-primary"
-                        @click="loadCloudOutputs()"
-                        :disabled="loading.cloudOutputs">
-                    <i class="fas fa-sync-alt me-1" :class="{ 'fa-spin': loading.cloudOutputs }"></i>
-                    Refresh
-                </button>
-            </div>
-        </div>
+    <section class="card mb-4" id="checkpoint-panel-usage" role="tabpanel" aria-labelledby="checkpoint-tab-usage"
+             x-show="section === 'usage'" @input.stop @change.stop x-cloak>
         <div class="card-body">
-            <!-- Loading State -->
-            <template x-if="loading.cloudOutputs">
-                <div class="text-center py-4">
-                    <i class="fas fa-spinner fa-spin fa-lg text-muted"></i>
-                    <p class="text-muted mt-2 mb-0">Loading cloud outputs...</p>
-                </div>
-            </template>
-
-            <!-- Empty State -->
-            <template x-if="!loading.cloudOutputs && cloudOutputs.length === 0">
-                <div class="text-center py-4">
-                    <div class="mb-3">
-                        <i class="fas fa-cloud fa-3x text-muted" style="opacity: 0.3;"></i>
-                    </div>
-                    <h6 class="text-muted">No Cloud Outputs</h6>
-                    <p class="text-muted small mb-0">
-                        Files from completed cloud training jobs will appear here.
-                    </p>
-                </div>
-            </template>
-
-            <!-- Outputs List -->
-            <template x-if="!loading.cloudOutputs && cloudOutputs.length > 0">
-                <div class="cloud-outputs-list">
-                    <template x-for="bucket in cloudOutputs" :key="bucket.Name">
-                        <div class="cloud-output-item">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <div class="d-flex align-items-center gap-2">
-                                    <i class="fas fa-folder text-warning"></i>
-                                    <div>
-                                        <div class="fw-medium" x-text="bucket.Name"></div>
-                                        <div class="small text-muted">
-                                            <span x-text="bucket.FileCount"></span> files,
-                                            <span x-text="formatSize(bucket.Size)"></span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <button type="button"
-                                        class="btn btn-sm btn-outline-secondary"
-                                        @click="browseCloudOutput(bucket.Name)">
-                                    <i class="fas fa-folder-open me-1"></i>Browse
-                                </button>
-                            </div>
-                        </div>
-                    </template>
-                </div>
-            </template>
+            <h5>Disk usage for <span x-text="environment"></span></h5>
+            <p class="text-muted">Estimate peak storage per training machine. Leave model fields blank to use the saved configuration.</p>
+            <form x-ref="diskInputs" class="checkpoint-usage-fields mb-3" @submit.prevent="estimateDisk($el)"
+                  @input="disk = null">
+                {% with prefix = "checkpoint-disk" %}{% include "partials/disk_estimate_fields.html" %}{% endwith %}
+            </form>
+            {% with usage_calculator = true %}{% include 'partials/worker_disk_preview.html' %}{% endwith %}
         </div>
-    </div>
+    </section>
 
-    <!-- Checkpoint Inference Workspace -->
-    <div class="modal fade"
-         id="checkpointInferenceModal"
-         @training-status.window="if ($el.classList.contains('show') && !inference.session) loadActiveInferenceSession()"
-         tabindex="-1"
-         aria-labelledby="checkpointInferenceModalLabel"
-         aria-hidden="true">
-        <div class="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
-            <div class="modal-content checkpoint-inference-modal">
-                <div class="modal-header align-items-start">
-                    <div>
-                        <h5 class="modal-title" id="checkpointInferenceModalLabel">
-                            <i class="fas fa-wand-magic-sparkles me-2"></i>Checkpoint Inference
-                        </h5>
-                        <div class="small text-muted mt-1" x-show="inference.session">
-                            <span class="text-capitalize" x-text="inference.session?.status"></span>
-                            <span x-show="inference.session?.worker_name"> · <span x-text="inference.session?.worker_name"></span></span>
-                            <span x-show="inference.session?.status === 'transferring'" x-text="`${inferenceProgressPercent()}%`"></span>
-                            <span x-show="inference.session?.cache_hit"> · Cached checkpoint</span>
-                            <span x-show="inference.session?.loaded_checkpoint"> · <span x-text="inference.session?.loaded_checkpoint"></span></span>
-                        </div>
-                    </div>
-                    <button type="button"
-                            class="btn btn-sm btn-outline-secondary inference-modal-close"
-                            data-bs-dismiss="modal"
-                            title="Close"
-                            aria-label="Close">
-                        <i class="fas fa-times" aria-hidden="true"></i>
-                    </button>
-                </div>
-
-                <div class="inference-modal-tabs">
-                    <ul class="nav nav-tabs border-0">
-                        <li class="nav-item">
-                            <button type="button"
-                                    class="nav-link"
-                                    :class="{ 'active': inference.activeTab === 'setup' }"
-                                    @click="inference.activeTab = 'setup'; loadInferencePromptSources()">
-                                Setup
-                            </button>
-                        </li>
-                        <li class="nav-item">
-                            <button type="button"
-                                    class="nav-link"
-                                    :class="{ 'active': inference.activeTab === 'history' }"
-                                    @click="inference.activeTab = 'history'; loadInferenceHistory(1)">
-                                History
-                                <span class="badge text-bg-secondary ms-1" x-text="inference.historyTotal"></span>
-                            </button>
-                        </li>
-                    </ul>
-                </div>
-
-                <div class="modal-body">
-                    <div x-show="inference.activeTab === 'setup'" x-cloak>
-                        <div class="row g-4">
-                            <section class="col-lg-4 inference-section">
-                                <div class="d-flex justify-content-between align-items-center mb-3">
-                                    <h6 class="mb-0">Checkpoints</h6>
-                                    <span class="badge text-bg-secondary" x-text="inferenceSelection.length"></span>
-                                </div>
-                                <div class="inference-checkpoint-list">
-                                    <template x-for="checkpoint in selectedInferenceCheckpoints()" :key="`selected-inference-${checkpoint.id}`">
-                                        <div class="inference-checkpoint-row">
-                                            <div>
-                                                <div class="fw-semibold" x-text="checkpoint.name"></div>
-                                                <div class="small text-muted" x-text="formatSize(checkpoint.size)"></div>
-                                            </div>
-                                            <button type="button"
-                                                    class="btn btn-sm btn-outline-secondary inference-icon-button"
-                                                    title="Remove checkpoint"
-                                                    @click="toggleInferenceCheckpoint(checkpoint.name)">
-                                                <i class="fas fa-times"></i>
-                                            </button>
-                                        </div>
-                                    </template>
-                                    <div class="text-muted small py-3" x-show="inferenceSelection.length === 0">
-                                        Select checkpoints from the grid.
-                                    </div>
-                                </div>
-
-                                <hr>
-
-                                <div class="d-flex align-items-baseline justify-content-between">
-                                    <label class="form-label" for="inference-destination">Run on</label>
-                                    <button type="button" class="btn btn-link btn-sm p-0"
-                                            x-show="!inferenceIsActive() && inference.session?.status !== 'loaded'"
-                                            :disabled="loading.inferenceStart || loading.inferenceCheck || inference.checkingWorker"
-                                            @click="refreshInferenceTargets()">Refresh</button>
-                                </div>
-                                <select id="inference-destination" class="form-select form-select-sm"
-                                        :disabled="loading.inferenceCheck || loading.inferenceStart || inference.checkingWorker || inferenceIsActive() || inference.session?.status === 'loaded'"
-                                        @change="checkInferenceWorker($event.target.value)">
-                                    <option value="" :selected="!inference.workerId">Local accelerator</option>
-                                    <template x-for="worker in inference.workers" :key="worker.worker_id">
-                                        <option :value="worker.worker_id" :selected="worker.worker_id === inference.workerId"
-                                                x-text="worker.name + (worker.gpu ? ' · ' + worker.gpu : '')"></option>
-                                    </template>
-                                    <template x-if="inference.workerId && !inferenceWorker()">
-                                        <option :value="inference.workerId" selected x-text="inference.session?.worker_name || 'Unavailable worker'"></option>
-                                    </template>
-                                </select>
-                                <div class="small mt-2 mb-3 text-break" aria-live="polite">
-                                    <span x-show="!inference.workerId && !inference.workers.length">No idle inference workers connected.</span>
-                                    <span x-show="inference.checkingWorker">Checking model access and transfer speed…</span>
-                                    <span x-show="inference.workerCheck" x-text="inference.workerCheck && `${inference.workerCheck.repo} · ${inference.workerCheck.access} · ${(inference.workerCheck.gbps * 1000).toFixed(1)} Mbps`"></span>
-                                    <p class="text-muted mt-1 mb-0" x-show="inference.workerId">
-                                        The worker keeps a copy of each checkpoint in its Hugging Face cache.
-                                        It returns finished outputs to History and unloads the model.
-                                    </p>
-                                </div>
-                                <h6 class="mb-3">Output</h6>
-                                <label class="form-label small" for="inference-filename-style">Filename format</label>
-                                <select id="inference-filename-style"
-                                        class="form-select form-select-sm mb-3"
-                                        x-model="inference.form.filename_style"
-                                        @change="saveInferenceSettings()">
-                                    <option value="descriptive">Timestamp + prompt + seed</option>
-                                    <option value="compact">Timestamp + seed</option>
-                                    <option value="prompt">Prompt + timestamp</option>
-                                    <option value="content-hash">Content hash</option>
-                                </select>
-
-                                <div class="form-check form-switch mb-2" x-show.important="!inference.workerId">
-                                    <input class="form-check-input"
-                                           type="checkbox"
-                                           id="inference-keep-loaded"
-                                           x-model="inference.form.keep_loaded"
-                                           @change="saveInferenceSettings()"
-                                           :disabled="inferenceSelection.length !== 1">
-                                    <label class="form-check-label" for="inference-keep-loaded">Keep model loaded</label>
-                                </div>
-                                <div class="form-check form-switch mb-2" x-show.important="!inference.workerId">
-                                    <input class="form-check-input"
-                                           type="checkbox"
-                                           id="inference-streaming-preview"
-                                           x-model="inference.form.streaming_preview"
-                                           @change="saveInferenceSettings()"
-                                           :disabled="inferenceIsActive() || inference.session?.status === 'loaded'">
-                                    <label class="form-check-label" for="inference-streaming-preview">Streaming preview</label>
-                                </div>
-                                <div x-show="!inference.workerId && inference.form.keep_loaded" x-cloak>
-                                    <label class="form-label small" for="inference-idle-timeout">Idle timeout (minutes)</label>
-                                    <input id="inference-idle-timeout"
-                                           type="number"
-                                           min="1"
-                                           max="1440"
-                                           class="form-control form-control-sm"
-                                           x-model.number="inference.form.idle_timeout_minutes">
-                                </div>
-                            </section>
-
-                            <section class="col-lg-8 inference-section inference-section-divider">
-                                <div class="d-flex justify-content-between align-items-center mb-3">
-                                    <h6 class="mb-0">Prompts</h6>
-                                    <span class="small text-muted" x-text="`${inferencePromptCount()} prompt${inferencePromptCount() === 1 ? '' : 's'} · ${inferenceRunCount()} run${inferenceRunCount() === 1 ? '' : 's'}`"></span>
-                                </div>
-
-                                <div class="form-check mb-1">
-                                    <input class="form-check-input"
-                                           type="checkbox"
-                                           id="inference-configured-prompt"
-                                           x-model="inference.form.use_configured_prompt"
-                                           :disabled="!inference.promptSources.configured_prompt">
-                                    <label class="form-check-label" for="inference-configured-prompt">Configured validation prompt</label>
-                                </div>
-                                <pre class="inference-source-preview mb-3"><code x-text="inference.promptSources.configured_prompt || 'Not configured'"></code></pre>
-
-                                <div class="form-check mb-3">
-                                    <input class="form-check-input"
-                                           type="checkbox"
-                                           id="inference-builtin-library"
-                                           x-model="inference.form.use_builtin_library">
-                                    <label class="form-check-label" for="inference-builtin-library">
-                                        Built-in validation library
-                                        <span class="text-muted" x-text="`(${inference.promptSources.builtin_count})`"></span>
-                                    </label>
-                                </div>
-
-                                <label class="form-label" for="inference-user-library">User prompt library</label>
-                                <select id="inference-user-library" class="form-select form-select-sm mb-3" x-model="inference.form.user_library_filename">
-                                    <option value="">None</option>
-                                    <template x-for="library in inference.promptSources.user_libraries" :key="library.filename">
-                                        <option :value="library.filename" x-text="`${library.display_name} (${library.prompt_count})`"></option>
-                                    </template>
-                                </select>
-
-                                <label class="form-label" for="inference-custom-prompts">Custom prompts</label>
-                                <textarea id="inference-custom-prompts"
-                                          class="form-control inference-prompt-textarea"
-                                          rows="5"
-                                          placeholder="One prompt per line"
-                                          x-model="inference.form.custom_prompts"></textarea>
-
-                                <div class="row g-3 mt-1">
-                                    <div class="col-sm-4">
-                                        <label class="form-label small" for="inference-seed">Seed</label>
-                                        <input id="inference-seed" type="number" class="form-control form-control-sm" placeholder="Config default" x-model="inference.form.seed">
-                                    </div>
-                                    <div class="col-sm-4">
-                                        <label class="form-label small" for="inference-steps">Steps</label>
-                                        <input id="inference-steps" type="number" min="1" max="1000" class="form-control form-control-sm" x-model="inference.form.num_inference_steps">
-                                    </div>
-                                    <div class="col-sm-4">
-                                        <label class="form-label small" for="inference-guidance">CFG</label>
-                                        <input id="inference-guidance" type="number" min="0" max="100" step="0.1" class="form-control form-control-sm" x-model="inference.form.guidance_scale">
-                                    </div>
-                                </div>
-                                <div class="mt-3">
-                                    <label class="form-label small" for="inference-resolution">Resolution</label>
-                                    <input id="inference-resolution"
-                                           type="text"
-                                           class="form-control form-control-sm"
-                                           x-model="inference.form.validation_resolution">
-                                </div>
-                            </section>
-                        </div>
-
-                        <div class="inference-session-panel mt-4" x-show="inference.session" x-cloak>
-                            <div class="d-flex justify-content-between align-items-center gap-3 mb-2">
-                                <div>
-                                    <span class="fw-semibold text-capitalize" x-text="inference.session?.status"></span>
-                                    <span class="small text-muted ms-2" x-text="`${inference.session?.completed_prompts || 0} / ${inference.session?.total_prompts || inference.session?.generation_count || 0}`"></span>
-                                </div>
-                                <span class="small text-danger text-end" x-show="inference.session?.message" x-text="inference.session?.message"></span>
-                            </div>
-                            <div class="progress" role="progressbar" aria-label="Inference progress" :aria-valuenow="inferenceProgressPercent()" aria-valuemin="0" aria-valuemax="100">
-                                <div class="progress-bar progress-bar-striped"
-                                     :class="{ 'progress-bar-animated': inferenceIsActive() }"
-                                     :style="`width: ${inferenceProgressPercent()}%`"></div>
-                            </div>
-
-                            <template x-if="inferenceDisplayOutput()">
-                                <div class="inference-current-output mt-3">
-                                    <div class="inference-current-output-media">
-                                        <template x-if="inferenceDisplayOutput()?.media_type === 'video'">
-                                            <video :src="inferenceDisplayOutput().media_url" controls muted playsinline loop></video>
-                                        </template>
-                                        <template x-if="inferenceDisplayOutput()?.media_type !== 'video'">
-                                            <img :src="inferenceDisplayOutput().media_url"
-                                                 :alt="inferenceDisplayOutput().prompt || 'Inference output'">
-                                        </template>
-                                        <span class="badge inference-current-output-badge"
-                                              :class="inferenceDisplayOutput().streaming ? 'text-bg-primary' : 'text-bg-success'"
-                                              x-text="inferenceDisplayOutput().streaming ? (inferenceDisplayOutput().step_label || 'Streaming') : 'Latest output'"></span>
-                                    </div>
-                                    <div class="inference-current-output-details">
-                                        <h6 class="mb-2">Current output</h6>
-                                        <div class="small text-muted mb-2" x-text="inferenceDisplayOutput().checkpoint || ''"></div>
-                                        <div class="inference-current-output-prompt" x-text="inferenceDisplayOutput().prompt || ''"></div>
-                                    </div>
-                                </div>
-                            </template>
-
-                            <div class="input-group mt-3" x-show="inference.session?.status === 'loaded'" x-cloak>
-                                <textarea class="form-control"
-                                          rows="2"
-                                          placeholder="Enter another prompt"
-                                          x-model="inference.interactivePrompt"
-                                          @keydown.ctrl.enter.prevent="queueInteractivePrompt()"></textarea>
-                                <button class="btn btn-primary"
-                                        type="button"
-                                        title="Generate"
-                                        :disabled="!inference.interactivePrompt.trim() || loading.inferenceAction"
-                                        @click="queueInteractivePrompt()">
-                                    <i class="fas fa-play"></i>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div x-show="inference.activeTab === 'history'" x-cloak>
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div class="d-flex align-items-center gap-2">
-                                <input class="form-check-input inference-history-select-page"
-                                       type="checkbox"
-                                       title="Select page"
-                                       aria-label="Select all generations on this page"
-                                       :checked="inferenceHistoryPageSelected()"
-                                       :disabled="inference.history.length === 0 || loading.inferenceDelete"
-                                       @change="toggleInferenceHistoryPage()">
-                                <h6 class="mb-0">Generations</h6>
-                            </div>
-                            <div class="d-flex align-items-center gap-2">
-                                <button type="button"
-                                        class="btn btn-sm btn-outline-danger"
-                                        title="Delete selected generations"
-                                        :disabled="inference.historySelection.length === 0 || loading.inferenceDelete"
-                                        @click="deleteInferenceHistorySelection()">
-                                    <i class="fas fa-trash-alt me-1"></i>
-                                    <span x-text="inference.historySelection.length ? `Delete (${inference.historySelection.length})` : 'Delete'"></span>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-sm btn-outline-secondary"
-                                        title="Refresh history"
-                                        :disabled="loading.inferenceHistory || loading.inferenceDelete"
-                                        @click="loadInferenceHistory(inference.historyPage)">
-                                    <i class="fas fa-sync-alt" :class="{ 'fa-spin': loading.inferenceHistory }"></i>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="text-center py-5 text-muted" x-show="loading.inferenceHistory && inference.history.length === 0">
-                            <i class="fas fa-spinner fa-spin"></i>
-                        </div>
-                        <div class="text-center py-5 text-muted" x-show="!loading.inferenceHistory && inference.history.length === 0">
-                            No inference outputs yet.
-                        </div>
-                        <div class="inference-history-grid" x-show="inference.history.length">
-                            <template x-for="item in inference.history" :key="`${item.session_id}-${item.checkpoint}-${item.filename}`">
-                                <article class="inference-history-item"
-                                         :class="{ 'selected': isInferenceHistorySelected(item.media_path) }">
-                                    <label class="inference-history-select" title="Select generation">
-                                        <input class="form-check-input"
-                                               type="checkbox"
-                                               :checked="isInferenceHistorySelected(item.media_path)"
-                                               :disabled="loading.inferenceDelete"
-                                               @change="toggleInferenceHistoryItem(item.media_path)">
-                                        <span class="visually-hidden">Select generation</span>
-                                    </label>
-                                    <template x-if="item.media_type === 'video'">
-                                        <video :src="item.media_url" controls preload="metadata"></video>
-                                    </template>
-                                    <template x-if="item.media_type !== 'video'">
-                                        <img :src="item.media_url" :alt="item.prompt" loading="lazy">
-                                    </template>
-                                    <div class="inference-history-caption">
-                                        <div class="small fw-semibold text-truncate" x-text="item.checkpoint"></div>
-                                        <div class="small text-muted inference-history-prompt" x-text="item.prompt"></div>
-                                        <div class="small text-muted" x-text="`Seed ${item.seed}`"></div>
-                                    </div>
-                                </article>
-                            </template>
-                        </div>
-                        <div class="d-flex justify-content-between align-items-center mt-3" x-show="inference.historyTotal > 24">
-                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="inference.historyPage <= 1" @click="loadInferenceHistory(inference.historyPage - 1)">
-                                <i class="fas fa-chevron-left"></i>
-                            </button>
-                            <span class="small text-muted" x-text="`${inference.historyPage} / ${inferenceHistoryPageCount()}`"></span>
-                            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="inference.historyPage >= inferenceHistoryPageCount()" @click="loadInferenceHistory(inference.historyPage + 1)">
-                                <i class="fas fa-chevron-right"></i>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="modal-footer inference-modal-footer" x-show="inference.activeTab === 'setup'">
-                    <div id="inference-notice" class="alert inference-notice" role="alert" x-cloak
-                         :class="inference.error ? 'alert-danger' : 'alert-warning'"
-                         x-show="inference.error || inferenceBlocker() || inference.session?.status === 'failed'">
-                        <span x-text="inference.error || (inference.session?.status === 'failed' && (inference.session.message || 'Inference failed.')) || inferenceBlocker()"></span>
-                        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
-                                x-show="inferenceBlocker() || inference.workerId" :disabled="loading.inferenceCheck || inference.checkingWorker"
-                                @click="refreshInferenceTargets()">Check again</button>
-                    </div>
-                    <div class="alert alert-warning inference-multigpu-warning"
-                         x-show="!inference.error && !inferenceBlocker() && inference.session?.status !== 'failed' && inferenceMultigpuWarning()"
-                         x-cloak
-                         role="alert">
-                        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
-                        <span x-text="inferenceMultigpuWarning()"></span>
-                    </div>
-                    <button type="button" class="btn btn-outline-danger me-auto" x-show="inferenceIsActive()" :disabled="loading.inferenceAction" @click="stopInference(true)">
-                        <i class="fas fa-stop me-1"></i>Cancel
-                    </button>
-                    <button type="button" class="btn btn-outline-secondary" x-show="inference.session?.status === 'loaded'" :disabled="loading.inferenceAction" @click="stopInference(false)">
-                        <i class="fas fa-power-off me-1"></i>Unload
-                    </button>
-                    <button type="button"
-                            class="btn btn-primary"
-                            x-show="!inferenceIsActive() && inference.session?.status !== 'loaded'"
-                            aria-describedby="inference-notice"
-                            :disabled="!canStartInference()"
-                            @click="startInference()">
-                        <i class="fas fa-play me-1"></i>
-                        <span x-text="loading.inferenceStart ? (inference.workerId ? 'Verifying checkpoints…' : 'Starting…') : `Run ${inferenceRunCount()} generation${inferenceRunCount() === 1 ? '' : 's'}`"></span>
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
+    <section class="card mb-4" id="checkpoint-panel-inference" role="tabpanel" aria-labelledby="checkpoint-tab-inference"
+             x-show="section === 'inference'"
+             @training-status.window="if (section === 'inference' && !inference.session) loadActiveInferenceSession()"
+             @input.stop @change.stop x-cloak>
+        {% include 'partials/checkpoint_inference.html' %}
+    </section>
 
     <!-- Upload All Modal -->
     <div class="modal fade"
@@ -1138,9 +711,4 @@
         </div>
     </div>
     </template>
-
-    </div>
-    </template>
-    <!-- End main content template -->
-
 </div>

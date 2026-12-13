@@ -1,0 +1,9 @@
+{% for key, label in [('model_gb', 'Model files (GB)'), ('trainable_millions', 'Trainable parameters (millions)'), ('extra_gb', 'Extra disk and caches (GB)')] %}
+    <div>
+        <label for="{{ prefix }}-{{ key }}" class="form-label">{{ label }}</label>
+        <input type="number" class="form-control" id="{{ prefix }}-{{ key }}" data-disk-input="{{ key }}" :disabled="estimatingDisk"
+               min="{{ '0' if key == 'extra_gb' else '0.000001' }}" step="any" placeholder="{{ '0' if key == 'extra_gb' else 'Auto-detect' }}">
+    </div>
+{% endfor %}
+<button type="submit" class="btn btn-sm btn-outline-secondary" :disabled="estimatingDisk"
+        x-text="estimatingDisk ? 'Estimating…' : 'Estimate disk'"></button>

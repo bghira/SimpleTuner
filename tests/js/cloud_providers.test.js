@@ -669,7 +669,7 @@ describe('Vast disk estimates', () => {
     ])('applies automatic sizing from %o', async (result, expected) => {
         const vast = window.cloudVastMarketplace();
         vast.$store = {trainer: {activeEnvironment: 'current'}};
-        vast.vastRequest = jest.fn().mockResolvedValue(result);
+        window.requestDiskEstimate = jest.fn().mockResolvedValue(result);
         await vast.estimateDisk();
         expect(vast.diskGB).toBe(expected);
         expect(vast.disk).toEqual(result);
@@ -678,7 +678,7 @@ describe('Vast disk estimates', () => {
     test('preserves an edit made while automatic sizing is pending', async () => {
         const vast = window.cloudVastMarketplace();
         vast.$store = {trainer: {activeEnvironment: 'current'}};
-        vast.vastRequest = jest.fn().mockResolvedValue({disk_gb: 80});
+        window.requestDiskEstimate = jest.fn().mockResolvedValue({disk_gb: 80});
         const pending = vast.estimateDisk();
         vast.diskGB = 123;
         await pending;
@@ -688,9 +688,9 @@ describe('Vast disk estimates', () => {
     test.each(['success', 'error'])('ignores a late %s after switching environments', async outcome => {
         const vast = window.cloudVastMarketplace();
         vast.$store = {trainer: {activeEnvironment: 'first'}};
-        vast.vastRequest = jest.fn();
-        if (outcome === 'success') vast.vastRequest.mockResolvedValue({environment: 'first'});
-        else vast.vastRequest.mockRejectedValue(new Error('Missing configuration'));
+        window.requestDiskEstimate = jest.fn();
+        if (outcome === 'success') window.requestDiskEstimate.mockResolvedValue({environment: 'first'});
+        else window.requestDiskEstimate.mockRejectedValue(new Error('Missing configuration'));
 
         const pending = vast.estimateDisk(document.createElement('form'));
         vast.$store.trainer.activeEnvironment = 'second';

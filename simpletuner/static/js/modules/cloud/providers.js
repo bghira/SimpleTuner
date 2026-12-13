@@ -393,16 +393,9 @@ window.cloudVastMarketplace = function() {
             this.copyDatasets = false;
             this.disk = null;
             const inputs = {provider: 'vast', environment: this.diskEnvironment};
-            if (form) {
-                for (const [key, value] of new FormData(form)) {
-                    if (value) inputs[key] = Number(value);
-                }
-            }
             let result;
             try {
-                result = await this.vastRequest('/api/training/worker-disk', {
-                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(inputs),
-                });
+                result = await window.requestDiskEstimate(inputs, form);
             } catch (error) {
                 result = {error: error.message};
             }

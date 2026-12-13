@@ -1,9 +1,10 @@
+{% set calculator = marketplace or usage_calculator %}
 <template x-if="disk">
     <div class="small mb-3" x-data="workerDiskPreview()" aria-live="polite">
         <p role="alert" x-show="disk.error" x-text="disk.error"></p>
         <template x-if="!disk.error">
             <div>
-                {% if not marketplace %}
+                {% if not calculator %}
                 <template x-for="warning in (stagingCheckpoint ? space.resume_warnings : space.warnings) || []">
                     <p class="alert alert-warning mb-2" role="alert" x-text="warning"></p>
                 </template>
@@ -16,16 +17,16 @@
                 <template x-if="disk.copy">
                     <div class="border rounded p-2 mb-2">
                         <label class="d-block mb-1">Local datasets
-                            <select class="form-select form-select-sm dataset-copy-mode" x-model.boolean="copyDatasets" {% if not marketplace %}:disabled="busy"{% endif %}>
+                            <select class="form-select form-select-sm dataset-copy-mode" x-model.boolean="copyDatasets" {% if not calculator %}:disabled="busy"{% endif %}>
                                 <option value="false">Use existing worker paths</option>
-                                <option value="true">{% if marketplace %}Include a copy in the estimate{% else %}Copy from this server{% endif %}</option>
+                                <option value="true">{% if calculator %}Include a copy in the estimate{% else %}Copy from this server{% endif %}</option>
                             </select>
                         </label>
                         <p class="mb-0">
                             <span x-text="disk.copy.count.toLocaleString()"></span> media and matching caption files ·
                             <strong x-text="size(disk.copy.bytes)"></strong> per worker
                         </p>
-                        {% if marketplace %}
+                        {% if calculator %}
                         <p x-show="copyDatasets" class="mb-0">Choose whether to transfer these files when you launch the job.</p>
                         {% else %}
                         <div x-show="copyDatasets">
@@ -51,7 +52,7 @@
                         {% endif %}
                     </div>
                 </template>
-                {% if not marketplace %}
+                {% if not calculator %}
                 <details class="worker-disk-review">
                     <summary>
                         <strong x-text="partial ? 'Partial disk estimate per worker' : 'Estimated disk per worker'"></strong>
@@ -73,7 +74,7 @@
                         </div>
                         <div class="disk-preview__breakdown">
                             <div class="disk-preview__heading">
-                                {% if marketplace %}
+                                {% if calculator %}
                                 <strong><i class="fas fa-hard-drive" aria-hidden="true"></i> <span x-text="disk.environment"></span></strong>
                                 {% endif %}
                                 <span x-text="disk.mode"></span>
@@ -91,7 +92,7 @@
                     </div>
                     <div class="disk-preview__warnings" x-show="partial">
                         <strong>Unmeasured</strong> · <span x-text="unmeasured"></span>
-                        {% if marketplace %}
+                        {% if calculator %}
                         <span x-show="disk.cache_partial && !disk.extra_bytes"> · Reserve space in Extra disk and caches.</span>
                         {% endif %}
                     </div>
@@ -147,7 +148,7 @@
                         <p class="mb-1">For a new run, merge one set of values into this dataset’s <code>webshart</code> settings. Limits are in GiB. A null limit clears the cap. Keep the original sampler and window when resuming.</p>
                     </details>
                 </template>
-                {% if not marketplace %}</details>{% endif %}
+                {% if not calculator %}</details>{% endif %}
             </div>
         </template>
     </div>
