@@ -334,6 +334,7 @@ class WorkerAgent:
                         "throughput_test": "true",
                         "dataset_config": "true",
                         "checkpoint_browsing": "true",
+                        "model_inventory": "true",
                         "checkpoint_gallery": "true",
                         "model_cache": "true",
                         "checkpoint_inference": "true",
@@ -689,20 +690,27 @@ class WorkerAgent:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
             return
         directory = self._job_directory(job_id, 0 if event["distributed"] else None)
+        config = directory / "config.json"
+        field = "model_inventory" if event.get("model_inventory") else "checkpoints"
         try:
-            checkpoints = await asyncio.to_thread(
-                self._read_job_checkpoints, directory / "config.json", names_only=event.get("names_only", False)
-            )
+            if field == "model_inventory":
+                from simpletuner.helpers.models.hdit_plus.disk_use_estimator import job_model_inventory
+
+                result = await asyncio.to_thread(job_model_inventory, config)
+            else:
+                result = await asyncio.to_thread(
+                    self._read_job_checkpoints, config, names_only=event.get("names_only", False)
+                )
         except (OSError, ValueError) as exc:
-            logger.warning("Could not list checkpoints for job %s: %s", job_id, type(exc).__name__)
-            checkpoints = None
+            logger.warning("Could not read %s for job %s: %s", field, job_id, type(exc).__name__)
+            result = None
 
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.post(
                     f"{self.config.orchestrator_url}/api/workers/job/{job_id}/checkpoints",
                     headers={"X-Worker-Token": self.config.worker_token},
-                    json={"request_id": event["request_id"], "checkpoints": checkpoints},
+                    json={"request_id": event["request_id"], field: result},
                     timeout=5,
                 )
                 if response.status_code != 404:

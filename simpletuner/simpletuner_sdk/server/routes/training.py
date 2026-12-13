@@ -458,7 +458,7 @@ async def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(g
         from ..services.cloud.vast_client import VAST_WORKER_IMAGE
 
         values["vast_images"] = [VAST_WORKER_IMAGE]
-    return {"environment": environment, **await estimate_disk(config, store, values, _user)}
+    return {"environment": environment, **await estimate_disk(config, store, values, _user, environment=environment)}
 
 
 async def review_worker_launch(user, workers, environment, config, store):
@@ -492,7 +492,7 @@ async def review_worker_launch(user, workers, environment, config, store):
         ),
         None,
     )
-    disk = await estimate_launch_disk(config, store, workers, user)
+    disk = await estimate_launch_disk(config, store, workers, user, environment=environment)
     if disk.get("copy"):
         from ..services.worker_dataset_copy import check_copy_workers
 

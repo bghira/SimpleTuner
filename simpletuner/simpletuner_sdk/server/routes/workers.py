@@ -91,12 +91,14 @@ class WorkerStream(asyncio.Queue):
         checkpoint_gallery: bool = False,
         model_cache: bool = False,
         checkpoint_inference: bool = False,
+        model_inventory: bool = False,
     ):
         super().__init__()
         self.session_id = session_id
         self.checkpoint_gallery = checkpoint_gallery
         self.model_cache = model_cache
         self.checkpoint_inference = checkpoint_inference
+        self.model_inventory = model_inventory
         self.inference_check = None
         self.update_request_id: str | None = None
         self.throughput_test = throughput_test
@@ -235,6 +237,16 @@ class WorkerCheckpoint(WorkerCheckpointName, extra="ignore"):
 class WorkerCheckpoints(BaseModel):
     request_id: UUID
     checkpoints: list[WorkerCheckpoint | WorkerCheckpointName] | None
+
+
+class ModelInventory(BaseModel):
+    model_bytes: int = Field(gt=0)
+    trainable_parameters: int = Field(gt=0)
+
+
+class WorkerModelInventory(BaseModel):
+    request_id: UUID
+    model_inventory: ModelInventory | None
 
 
 CheckpointMime = Literal[
@@ -768,6 +780,7 @@ async def worker_stream(
     checkpoint_gallery: bool = False,
     model_cache: bool = False,
     checkpoint_inference: bool = False,
+    model_inventory: bool = False,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -803,6 +816,7 @@ async def worker_stream(
         checkpoint_gallery=checkpoint_gallery and worker.worker_type != WorkerType.PEER,
         model_cache=model_cache and worker.worker_type != WorkerType.PEER,
         checkpoint_inference=checkpoint_inference and worker.worker_type != WorkerType.PEER,
+        model_inventory=model_inventory and worker.worker_type != WorkerType.PEER,
     )
     previous = worker_streams.get(worker_id)
     if previous is not None:
@@ -1189,7 +1203,7 @@ async def return_durable_checkpoint(
 @router.post("/job/{job_id}/checkpoints")
 async def return_job_checkpoints(
     job_id: str,
-    request: WorkerCheckpoints,
+    request: WorkerCheckpoints | WorkerModelInventory,
     x_worker_token: str = Header(..., alias="X-Worker-Token"),
 ) -> dict:
     from ..services.cloud.storage.job_repository import get_job_repository
@@ -1202,12 +1216,13 @@ async def return_job_checkpoints(
     if lead_checkpoint_worker(job) != worker.worker_id:
         raise HTTPException(status_code=403, detail="Only the lead worker can return job checkpoints")
 
-    checkpoints = (
-        None
-        if request.checkpoints is None
-        else [checkpoint.model_dump(exclude_unset=True) for checkpoint in request.checkpoints]
-    )
-    if not complete_checkpoint_request(job, worker.worker_id, request.request_id, checkpoints):
+    if isinstance(request, WorkerModelInventory):
+        operation = "model_inventory"
+        payload = request.model_inventory.model_dump() if request.model_inventory else None
+    else:
+        operation = "list"
+        payload = None if request.checkpoints is None else [c.model_dump(exclude_unset=True) for c in request.checkpoints]
+    if not complete_checkpoint_request(job, worker.worker_id, request.request_id, payload, operation=operation):
         raise HTTPException(status_code=404, detail="No matching checkpoint request")
     return {"success": True}
 

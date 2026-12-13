@@ -743,7 +743,7 @@ async def submit_worker_job(
             from ..services.worker_disk import estimate_launch_disk
 
             inputs = config if dataloader is None else {**config, "data_backend_config": dataloader}
-            disk = await estimate_launch_disk(inputs, disk_store, workers, user)
+            disk = await estimate_launch_disk(inputs, disk_store, workers, user, environment=config_name)
             resume = bool(metadata.get("checkpoint_source")) or str(config.get("resume_from_checkpoint")).startswith(
                 ("s3://", "r2://", "https://")
             )
@@ -886,7 +886,7 @@ async def submit_local_job(
                 if any(worker.provider == "vast" for worker in hosts):
                     from ..services.worker_disk import estimate_launch_disk
 
-                    disk = await estimate_launch_disk(config, config_store, hosts, user)
+                    disk = await estimate_launch_disk(config, config_store, hosts, user, environment=request.config_name)
                     resume = config.get("--resume_from_checkpoint", config.get("resume_from_checkpoint"))
                     disk_warnings = disk.get("resume_warnings" if resume and resume != "None" else "warnings", [])
                 available = all(host.status.value == "idle" and not host.current_job_id for host in hosts)

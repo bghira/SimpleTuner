@@ -6,8 +6,17 @@ import re
 from abc import ABC, abstractmethod
 from importlib import import_module
 
+from safetensors import safe_open
+
 from simpletuner.helpers.configuration.cli_utils import _is_truthy
 from simpletuner.helpers.models.registry import ModelRegistry
+
+
+def cached_shapes(paths):
+    for path in paths:
+        with safe_open(path, framework="np") as weights:
+            for name in weights.keys():
+                yield name, weights.get_slice(name).get_shape()
 
 
 def _lokr_parameters(settings, shapes):
