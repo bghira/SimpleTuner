@@ -49,7 +49,6 @@ from simpletuner.helpers.models.prediction import PredictionTypes
 from simpletuner.helpers.models.prompt_upsampling import ImagePromptUpsamplingMixin
 from simpletuner.helpers.models.tae import load_tae_decoder
 from simpletuner.helpers.models.xm_mixin import ExplorativeModelingMixin
-from simpletuner.helpers.scheduled_sampling import build_rollout_schedule
 from simpletuner.helpers.training.adapter import load_lora_weights, set_lora_alpha
 from simpletuner.helpers.training.crepa import CrepaFeatureSource, CrepaMode, CrepaRegularizer, UrepaRegularizer
 from simpletuner.helpers.training.custom_schedule import (
@@ -4591,6 +4590,10 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             raise ValueError("Flow-matching target direction may not be zero.")
         return flow * direction
 
+    def scheduled_sampling_prediction(self, prediction, noisy, sigma):
+        """Convert the public prediction to d(x_sigma)/d(sigma) for an Euler step."""
+        return self.prediction_to_noiseward_flow(prediction)
+
     def prediction_to_noiseward_flow(self, prediction: torch.Tensor) -> torch.Tensor:
         direction = float(self.flow_matching_target_direction())
         if direction == 1.0:
@@ -6058,32 +6061,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 batch["sigmas"] = sigmas
                 self._prepare_twinflow_metadata(batch)
 
-        self._maybe_enable_reflexflow_default()
-        if getattr(self.config, "scheduled_sampling_max_step_offset", 0) > 0:
-            effective_prob = float(getattr(self.config, "scheduled_sampling_probability", 0.0) or 0.0)
-            prob_start = float(getattr(self.config, "scheduled_sampling_prob_start", effective_prob) or effective_prob)
-            prob_end = float(getattr(self.config, "scheduled_sampling_prob_end", effective_prob) or effective_prob)
-            ramp_steps = int(getattr(self.config, "scheduled_sampling_ramp_steps", 0) or 0)
-            ramp_shape = getattr(self.config, "scheduled_sampling_ramp_shape", "linear") or "linear"
-            ramp_start = int(getattr(self.config, "scheduled_sampling_start_step", 0) or 0)
-            global_step = int(state.get("global_step", 0) or 0)
-            if ramp_steps > 0 and global_step >= ramp_start:
-                progress = min(1.0, max(0.0, (global_step - ramp_start) / max(ramp_steps, 1)))
-                if ramp_shape == "cosine":
-                    progress = 0.5 - 0.5 * math.cos(math.pi * progress)
-                effective_prob = prob_start + (prob_end - prob_start) * progress
-            else:
-                effective_prob = prob_start if ramp_steps > 0 else effective_prob
-            batch["scheduled_sampling_plan"] = build_rollout_schedule(
-                num_train_timesteps=self.noise_schedule.config.num_train_timesteps,
-                batch_size=bsz,
-                max_step_offset=getattr(self.config, "scheduled_sampling_max_step_offset", 0),
-                device=self.accelerator.device,
-                base_timesteps=batch["timesteps"],
-                strategy=getattr(self.config, "scheduled_sampling_strategy", "uniform"),
-                apply_probability=effective_prob,
-            )
-
         batch = self.prepare_batch_conditions(batch=batch, state=state)
 
         return batch
@@ -6318,6 +6295,8 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             if flow_target is None:
                 raise ValueError("Flow target is None while diff2flow_loss is enabled.")
             loss = F.mse_loss(flow_pred.float(), flow_target.float(), reduction="none")
+        elif self.PREDICTION_TYPE is PredictionTypes.SAMPLE:
+            loss = F.mse_loss(model_pred.float(), target.float(), reduction="none")
         elif self.PREDICTION_TYPE.is_flow_prediction:
             # Check if we're using Huber or smooth L1 loss
             if loss_type in ["huber", "smooth_l1"]:

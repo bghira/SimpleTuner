@@ -709,6 +709,9 @@ class Cosmos3Image(Cosmos2Image):
         batch = self.prepare_batch_conditions(batch=batch, state=state)
         return batch
 
+    # The native batch stores the clean fraction in both sigmas and model time.
+    SCHEDULED_SAMPLING_DATA_FRACTION = True
+
     def flow_matching_timesteps_from_sigmas(
         self,
         sigmas: torch.Tensor,

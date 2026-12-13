@@ -26,6 +26,7 @@ from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import encode_stream
 from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
 from simpletuner.helpers.publishing.metadata import _model_imports
+from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
 from simpletuner.helpers.training.ema import EMAModel
 from simpletuner.helpers.training.explorative_modeling import ExplorativeModelingConfig
 from simpletuner.helpers.training.optimizer_param import optimizer_parameters
@@ -540,6 +541,46 @@ class HDiTPlusTests(unittest.TestCase):
         torch.testing.assert_close(contexts[0], torch.cat((model.siglip_proj(siglip), model.umt5_proj(umt5)), dim=1))
         for layer in [model.siglip_proj, model.umt5_proj, *(block.text_attention.to_v for block in blocks)]:
             self.assertGreater(layer.weight.grad.abs().sum().item(), 0)
+
+    def test_scheduled_sampling_crosses_fixed_gate_with_batched_text_and_reference(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(scheduled_sampling_max_step_offset=1, scheduled_sampling_probability=1.0)
+        family.accelerator = Accelerator(cpu=True)
+        family.crepa_regularizer = None
+        family.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=3.0)
+        family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=1,
+            local_depth=1,
+            coarse_depth=1,
+            expert_sigma_boundaries=(0.5,),
+            expert_routing="fixed",
+            reference_conditioning=True,
+        )
+        rgb = torch.randn(2, 3, 24, 32)
+        sigma = torch.tensor([0.4995, 0.49975])
+        noise = torch.randn_like(rgb)
+        batch = dict(
+            latents=rgb,
+            noise=noise,
+            noisy_latents=rgb.lerp(noise, sigma[:, None, None, None]),
+            sigmas=sigma,
+            timesteps=sigma * 1000,
+            hdit_conditioning=self.conditioning(2),
+            conditioning_latents=rgb.clone(),
+        )
+        calls = []
+        for index, expert in enumerate(family.model.experts):
+            expert.register_forward_pre_hook(
+                lambda _, args, index=index: calls.append((index, len(args[0]), torch.is_grad_enabled()))
+            )
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            apply_scheduled_sampling_rollout(family, batch, family.noise_schedule, family.config)
+            output = family.model_predict(batch)
+            loss, _ = family.loss_with_logs(batch, output)
+            loss.backward()
+        self.assertEqual(calls, [(1, 2, False), (0, 2, True)])
+        self.assertIsNone(family.model.experts[1].rgb_out.weight.grad)
+        self.assertGreater(family.model.experts[0].rgb_out.weight.grad.abs().sum().item(), 0)
 
     def test_xm_selects_one_draw_per_image(self):
         model = HDiTPlus.__new__(HDiTPlus)

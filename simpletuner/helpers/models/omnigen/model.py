@@ -246,6 +246,9 @@ class OmniGen(ImageModelFoundation):
             t = torch.sigmoid(u)
         return t, t
 
+    # The native batch stores the clean fraction in both sigmas and model time.
+    SCHEDULED_SAMPLING_DATA_FRACTION = True
+
     def flow_matching_timesteps_from_sigmas(
         self,
         sigmas: torch.Tensor,
