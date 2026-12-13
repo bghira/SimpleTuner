@@ -463,6 +463,7 @@ def init_backend_config(backend: dict, args: dict, accelerator) -> dict:
             "manifest",
             "columns",
             *WEBSHART_CACHE_KEYS,
+            "materialize_index",
             "sampling_policy",
             "sampling_order",
             "window_shards",

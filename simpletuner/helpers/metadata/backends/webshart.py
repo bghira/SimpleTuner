@@ -490,6 +490,7 @@ class WebshartMetadataBackend(MetadataBackend):
             self.native_policy in ("shard_local", "rank_shard_local")
             and self.dataset_type is DatasetType.IMAGE
             and self._published is None
+            and not (config.get("webshart") or {}).get("materialize_index")
             and request.online_text
             and request.ondemand_latents
             and not request.requires_complete_view
@@ -1119,7 +1120,8 @@ class WebshartMetadataBackend(MetadataBackend):
         return [next(records) if include else None for include in accepted]
 
     def _open_transforms(self, settings, shard_revision):
-        return WebshartTransforms(self.data_backend, settings, shard_revision)
+        limit = (self.dataset_config.get("webshart") or {}).get("transform_cache_gb")
+        return WebshartTransforms(self.data_backend, settings, shard_revision, limit_gib=limit)
 
     def enqueue_prepared_metadata(self, records):
         transforms = self._writing_transforms or self._transforms

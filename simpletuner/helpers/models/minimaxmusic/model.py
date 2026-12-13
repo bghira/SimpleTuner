@@ -285,6 +285,7 @@ class MiniMaxMusic(AudioModelFoundation):
     SUPPORTS_LYRICS_EMBEDDER_TRAINING = False
     VALIDATION_USES_NEGATIVE_PROMPT = False
     AUTO_LORA_FORMAT_DETECTION = True
+    LM_LORA_TARGET = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
     DEFAULT_LORA_TARGET = [
         "to_q",
         "to_k",
@@ -319,7 +320,7 @@ class MiniMaxMusic(AudioModelFoundation):
             self.MODEL_SUBFOLDER = "language_model"
             self.AUTOENCODER_CLASS = MiniMaxMusicRVQCacheEncoder
             self.TEXT_ENCODER_CONFIGURATION = {}
-            self.DEFAULT_LORA_TARGET = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+            self.DEFAULT_LORA_TARGET = self.LM_LORA_TARGET.copy()
 
     def custom_model_card_training_mode_info(self, args) -> str:
         train_component = str(getattr(args, "minimax_music_train_component", "transformer") or "transformer")

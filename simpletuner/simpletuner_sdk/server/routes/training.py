@@ -370,28 +370,38 @@ class WorkerDiskInputs(BaseModel):
     extra_gb: float = Field(0, ge=0, le=10**6)
 
 
-def _worker_disk(config, store, inputs):
+async def _worker_disk(config, store, inputs, user):
+    from ..services.cloud.credential_resolver import get_credential_resolver
     from ..services.worker_disk import WorkerDiskEstimator
     from .datasets import _dataset_browse_scope
 
     directory, unrestricted = _dataset_browse_scope()
-    try:
+
+    def estimate():
         root = Path(directory).expanduser().resolve() if directory else None
-        return WorkerDiskEstimator(config, store.config_dir, root, unrestricted=unrestricted).estimate(**inputs)
+        return WorkerDiskEstimator(config, store.config_dir, root, unrestricted=unrestricted).estimate(
+            hf_token=token, **inputs
+        )
+
+    token = None
+    if not inputs.get("model_gb") or not inputs.get("trainable_millions"):
+        token = await get_credential_resolver().get_worker_hf_token(user.id)
+    try:
+        return await asyncio.to_thread(estimate)
     except (ValueError, OSError, TypeError, OverflowError) as exc:
         logger.info("Worker disk preview unavailable: %s", exc)
         return {"error": "Could not estimate disk usage. Check model and dataset settings."}
 
 
 @router.post("/worker-disk")
-def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(get_current_user)):
+async def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(get_current_user)):
     store = training_service.get_config_store()
     environment = store.get_active_config() or "default"
     try:
         config, _ = store.load_config(environment)
     except FileNotFoundError:
         raise HTTPException(404, "Save your training environment before estimating disk usage.") from None
-    return {"environment": environment, **_worker_disk(config, store, inputs.model_dump())}
+    return {"environment": environment, **await _worker_disk(config, store, inputs.model_dump(), _user)}
 
 
 async def review_worker_launch(user, workers, environment, config, store):
@@ -424,7 +434,7 @@ async def review_worker_launch(user, workers, environment, config, store):
         ),
         None,
     )
-    disk = await asyncio.to_thread(_worker_disk, config, store, {})
+    disk = await _worker_disk(config, store, {}, user)
     if disk.get("copy"):
         from ..services.worker_dataset_copy import check_copy_workers
 

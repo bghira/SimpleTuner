@@ -86,6 +86,19 @@ class ModelRegistry:
         return None
 
     @classmethod
+    def model_package(cls, family: str) -> str | None:
+        """Resolve a built-in family or registered alias without importing its training class."""
+        cls._load_metadata()
+        key = family.lower()
+        if key in cls._metadata:
+            return cls._metadata[key]["module_path"].rsplit(".", 1)[0]
+        if key in cls._registry:
+            module = cls._registry[key].__module__
+            if any(meta["module_path"] == module for meta in cls._metadata.values()):
+                return module.rsplit(".", 1)[0]
+        return None
+
+    @classmethod
     def model_families(cls) -> Dict[str, Type[Any]]:
         cls._load_metadata()
         combined = {}

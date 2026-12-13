@@ -105,7 +105,7 @@
     {% endfor %}
     <div class="col-12 form-text small">Use {global_rank} for a directory per process, or {rank_group:2} to share shards between adjacent ranks that follow the same shard order.</div>
     <div class="col-md-4">
-        <label class="form-label small">Shard Cache GB</label>
+        <label class="form-label small">Shard Cache (GiB)</label>
         <input type="number" class="form-control form-control-sm" min="0" step="any"
                x-model.number="{{ storage_dataset }}.webshart.shard_cache_gb"
                @input="touchConnectionField({{ storage_dataset }})"
@@ -116,6 +116,21 @@
         <input type="number" class="form-control form-control-sm webshart-repacked-cache" min="0" step="any"
                x-model.number="{{ storage_dataset }}.webshart.repacked_cache_gb"
                @input="touchConnectionField({{ storage_dataset }})" placeholder="0">
+    </div>
+    <div class="col-md-4" x-show="{{ storage_dataset }}.webshart.format === 'parquet'">
+        <label class="form-label small">Transform cache limit (GiB)</label>
+        <input type="number" class="form-control form-control-sm webshart-transform-cache" min="0.001" step="any"
+               x-model.number="{{ storage_dataset }}.webshart.transform_cache_gb"
+               @input="touchConnectionField({{ storage_dataset }})" placeholder="Unlimited">
+        <div class="form-text">Evicted transforms can be recomputed. Use the same limit for every process sharing this cache.</div>
+    </div>
+    <div class="col-md-4" x-show="['shard_local', 'rank_shard_local'].includes({{ storage_dataset }}.webshart.sampling_policy)">
+        <label class="form-check">
+            <input type="checkbox" class="form-check-input webshart-materialize"
+                   x-model="{{ storage_dataset }}.webshart.materialize_index" @change="touchConnectionField({{ storage_dataset }})">
+            <span class="form-check-label">Prepare complete index before training</span>
+        </label>
+        <div class="form-text">Build membership and geometry for every shard. Leave off to use windows when eligible.</div>
     </div>
     <div class="col-md-4">
         <label class="form-label small">Parallel Downloads</label>
