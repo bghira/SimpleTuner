@@ -12,9 +12,11 @@ import httpx
 from huggingface_hub import HfApi, constants, snapshot_download
 from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, LocalEntryNotFoundError, SafetensorsParsingError
 from huggingface_hub.utils import HFValidationError
-from safetensors import SafetensorError, safe_open
+from safetensors import SafetensorError
 
 from simpletuner.helpers.disk_use_estimator import GB, DatasetSize, TrainingDiskUseEstimator
+from simpletuner.helpers.models.disk_use_estimator import cached_shapes
+from simpletuner.helpers.models.hdit_plus.disk_use_estimator import local_model_inventory, transformer_source
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.webshart_disk import catalogue_key
 
@@ -67,13 +69,6 @@ def _hub_size(dataset, deadline):
     return None
 
 
-def _cached_shapes(paths):
-    for path in paths:
-        with safe_open(path, framework="np") as weights:
-            for name in weights.keys():
-                yield name, weights.get_slice(name).get_shape()
-
-
 def _hub_shapes(api, repo, sha, paths, deadline):
     def header(path):
         remaining = deadline - time.monotonic()
@@ -86,31 +81,38 @@ def _hub_shapes(api, repo, sha, paths, deadline):
             yield name, tensor.shape
 
 
-def _model_metadata(estimator, token, model, parameters, notes):
+def _model_metadata(estimator, token, model, parameters, notes, source):
     config = estimator.config
     family = config.get("model_family")
-    repo = config.get("pretrained_model_name_or_path") or ConfigsService._resolve_pretrained_path(
-        family, config.get("model_flavour")
-    )
+    if source:
+        repo, folder = source
+    else:
+        repo = config.get("pretrained_model_name_or_path") or ConfigsService._resolve_pretrained_path(
+            family, config.get("model_flavour")
+        )
     revision = config.get("revision") or "main"
     if not repo or not re.fullmatch(r"[\w.-]+", revision) or ".." in revision:
         return model, parameters
     cls = ModelRegistry.get(family or "")
-    folder = estimator.model_subfolder(cls)
+    if not source:
+        folder = estimator.model_subfolder(cls)
     files = []
     try:
         snapshot = Path(snapshot_download(repo, revision=revision, local_files_only=True))
-        files = list(snapshot.glob("*.safetensors")) + list(snapshot.glob("*/*.safetensors"))
+        if source:
+            files = list((snapshot / folder).glob("*.safetensors"))
+        else:
+            files = list(snapshot.glob("*.safetensors")) + list(snapshot.glob("*/*.safetensors"))
     except LocalEntryNotFoundError:
         pass
     except HFValidationError:
         return model, parameters
 
     if files:
-        component = [path for path in files if path.parent.name == folder]
+        component = [path for path in files if path.parent == snapshot / folder] if folder is not None else []
         if component and not parameters:
             try:
-                parameters = estimator.trainable_parameters(cls, _cached_shapes(component))
+                parameters = estimator.trainable_parameters(cls, cached_shapes(component))
             except SafetensorError:
                 notes.append("Cached weight headers could not be read.")
         if component or not folder:
@@ -124,15 +126,19 @@ def _model_metadata(estimator, token, model, parameters, notes):
     deadline = time.monotonic() + 6
     try:
         info = api.model_info(repo, revision=revision, files_metadata=True, timeout=3)
-        weights = [f for f in info.siblings if f.rfilename.endswith(".safetensors") and f.rfilename.count("/") <= 1]
-        if folder and any(f.rfilename.startswith(folder + "/") for f in weights):
-            # Diffusers repositories can also publish a merged single-file model.
-            weights = [f for f in weights if "/" in f.rfilename]
+        weights = [f for f in info.siblings if f.rfilename.endswith(".safetensors")]
+        if source:
+            weights = [f for f in weights if Path(f.rfilename).parent == Path(folder)]
+        else:
+            weights = [f for f in weights if f.rfilename.count("/") <= 1]
+            if folder and any(f.rfilename.startswith(folder + "/") for f in weights):
+                # Diffusers repositories can also publish a merged single-file model.
+                weights = [f for f in weights if "/" in f.rfilename]
         if weights and not model and all(f.size for f in weights):
             model = sum(f.size for f in weights)
             notes.append(f"Hub estimate for {repo} includes all weight variants. External components need extra space.")
-        if folder and not parameters:
-            paths = [f.rfilename for f in weights if f.rfilename.startswith(folder + "/")]
+        if (folder or source) and not parameters:
+            paths = [f.rfilename for f in weights if Path(f.rfilename).parent == Path(folder)]
             parameters = estimator.trainable_parameters(cls, _hub_shapes(api, repo, info.sha, paths, deadline))
     except GatedRepoError:
         notes.append("Check your Hugging Face login and access to the gated model to read its tensor shapes.")
@@ -166,24 +172,46 @@ class WorkerDiskEstimator:
                 sizes[index] = _hub_size(dataset, deadline)
         return sizes
 
-    def _model(self, model_gb, trainable_millions, notes, hf_token):
+    def _model(self, model_gb, trainable_millions, notes, hf_token, worker_inventory):
         model = math.ceil(model_gb * GB) if model_gb else None
         parameters = math.ceil(trainable_millions * 10**6) if trainable_millions else None
-        if not model or not parameters:
-            model, parameters = _model_metadata(self.estimator.model, hf_token, model, parameters, notes)
-        if not model:
+        missing_encoders = False
+        if model and parameters:
+            return model, parameters, False
+        source = transformer_source(self.config)
+        if source and Path(source[0]).is_absolute():
+            if worker_inventory is not None:
+                inventory, note = worker_inventory
+                notes.append(note)
+            else:
+                inventory = local_model_inventory(*source, root=self.root, unrestricted=self.unrestricted)
+                if not inventory:
+                    notes.append("The configured HDiT+ transformer is unavailable on this server. Check the worker path.")
+            if inventory:
+                model = model or inventory["model_bytes"]
+                parameters = parameters or inventory["trainable_parameters"]
+        else:
+            model, parameters = _model_metadata(self.estimator.model, hf_token, model, parameters, notes, source)
+        if source and model and not model_gb:
+            missing_encoders = True
+            notes.append("HDiT+ transformer weights exclude separate text encoder downloads. Reserve space for them.")
+        if not model and source:
+            notes.append("Enter the transformer and text encoder sizes together in Model files (GB).")
+        elif not model:
             notes.append("Model download size unknown. Include the base model, VAE and encoders.")
         if not parameters:
             notes.append(
                 "Checkpoint size excluded. Enter the trainable parameter count in millions for a complete estimate."
             )
-        return model, parameters
+        return model, parameters, missing_encoders
 
-    def estimate(self, *, model_gb=None, trainable_millions=None, extra_gb=0, hf_token=None, vast_images=()):
+    def estimate(
+        self, *, model_gb=None, trainable_millions=None, extra_gb=0, hf_token=None, vast_images=(), worker_inventory=None
+    ):
         inventory = DatasetInventory(self.datasets, self.root, unrestricted=self.unrestricted)
         plan = inventory.plan()
         notes = []
-        model, parameters = self._model(model_gb, trainable_millions, notes, hf_token)
+        model, parameters, missing_encoders = self._model(model_gb, trainable_millions, notes, hf_token, worker_inventory)
         container_gb = 0
         unknown_image = False
         if vast_images:
@@ -210,7 +238,7 @@ class WorkerDiskEstimator:
         result["notes"].extend(notes)
         return {
             **result,
-            "cache_partial": result["cache_partial"] or unknown_image,
+            "cache_partial": result["cache_partial"] or unknown_image or missing_encoders,
             "container_images": sorted(set(vast_images)),
             "local_directories": len(inventory.paths),
             "local_bytes": inventory.local_bytes,
@@ -219,7 +247,23 @@ class WorkerDiskEstimator:
         }
 
 
-async def estimate_disk(config, store, inputs, user):
+async def _worker_inventory(source, environment, user):
+    from .checkpoints_service import CheckpointsServiceError
+    from .worker_checkpoint_service import get_checkpoint_job, get_worker_model_inventory, lead_checkpoint_worker
+
+    job = await get_checkpoint_job(environment, user)
+    if not job or not lead_checkpoint_worker(job) or transformer_source(job.metadata.get("config") or {}) != source:
+        return None
+    try:
+        inventory = await get_worker_model_inventory(job)
+    except CheckpointsServiceError as exc:
+        return None, exc.message
+    if not inventory:
+        return None, "The lead worker could not measure the configured HDiT+ transformer."
+    return inventory, "The lead worker measured the HDiT+ transformer for this environment."
+
+
+async def estimate_disk(config, store, inputs, user, *, environment=None):
     from ..routes.datasets import _dataset_browse_scope
     from .cloud.credential_resolver import get_credential_resolver
 
@@ -228,26 +272,32 @@ async def estimate_disk(config, store, inputs, user):
     def estimate():
         root = Path(directory).expanduser().resolve() if directory else None
         return WorkerDiskEstimator(config, store.config_dir, root, unrestricted=unrestricted).estimate(
-            hf_token=token, **inputs
+            hf_token=token, worker_inventory=worker_inventory, **inputs
         )
 
     token = None
-    if not inputs.get("model_gb") or not inputs.get("trainable_millions"):
-        token = await get_credential_resolver().get_worker_hf_token(user.id)
+    worker_inventory = None
     try:
+        if not inputs.get("model_gb") or not inputs.get("trainable_millions"):
+            source = transformer_source(config)
+            if source and Path(source[0]).is_absolute():
+                if environment:
+                    worker_inventory = await _worker_inventory(source, environment, user)
+            else:
+                token = await get_credential_resolver().get_worker_hf_token(user.id)
         return await asyncio.to_thread(estimate)
     except (ValueError, OSError, TypeError, OverflowError) as exc:
         logger.info("Worker disk preview unavailable: %s", exc)
         return {"error": "Could not estimate disk usage. Check model and dataset settings."}
 
 
-async def estimate_launch_disk(config, store, workers, user):
+async def estimate_launch_disk(config, store, workers, user, *, environment=None):
     from .cloud.vast_client import VAST_WORKER_IMAGE
     from .cloud.worker_costs import worker_costs
 
     rentals = [worker for worker in workers if worker.provider == "vast"]
     images = [(worker.vast_rental or {}).get("image") or VAST_WORKER_IMAGE for worker in rentals]
-    disk = await estimate_disk(config, store, {"vast_images": images}, user)
+    disk = await estimate_disk(config, store, {"vast_images": images}, user, environment=environment)
     disk["allocations"] = []
     if not rentals or disk.get("error"):
         return disk

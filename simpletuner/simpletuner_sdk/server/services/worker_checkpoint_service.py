@@ -135,6 +135,10 @@ async def get_worker_checkpoints(job: UnifiedJob, *, names_only: bool = False) -
     return checkpoints
 
 
+async def get_worker_model_inventory(job: UnifiedJob):
+    return await _request_worker(job, "model_inventory", model_inventory=True)
+
+
 async def _request_worker(job: UnifiedJob, operation: str, **fields):
     from ..routes.workers import checkpoint_browsing_workers, is_worker_connected, push_to_worker, worker_streams
 
@@ -143,7 +147,9 @@ async def _request_worker(job: UnifiedJob, operation: str, **fields):
         raise CheckpointsServiceError("The lead worker is disconnected.", 409)
     if operation == "list" and worker_id not in checkpoint_browsing_workers:
         raise CheckpointsServiceError("Update the lead worker agent to browse its checkpoints.", 409)
-    if operation != "list" and not getattr(worker_streams.get(worker_id), "checkpoint_gallery", False):
+    if operation == "model_inventory" and not getattr(worker_streams.get(worker_id), "model_inventory", False):
+        raise CheckpointsServiceError("Update the lead worker agent to measure its model files.", 409)
+    if operation in ("page", "chunk") and not getattr(worker_streams.get(worker_id), "checkpoint_gallery", False):
         raise CheckpointsServiceError("Update the lead worker agent to open the full checkpoint gallery.", 409)
 
     request_id = uuid4()
@@ -153,7 +159,7 @@ async def _request_worker(job: UnifiedJob, operation: str, **fields):
         if not await push_to_worker(
             worker_id,
             {
-                "type": "job_checkpoints" if operation == "list" else "job_checkpoint_gallery",
+                "type": "job_checkpoint_gallery" if operation in ("page", "chunk") else "job_checkpoints",
                 "job_id": job.job_id,
                 "request_id": str(request_id),
                 "distributed": bool(job.metadata.get("worker_ids")),
@@ -161,7 +167,7 @@ async def _request_worker(job: UnifiedJob, operation: str, **fields):
             },
         ):
             raise CheckpointsServiceError("The lead worker is disconnected.", 409)
-        return await asyncio.wait_for(response, timeout=_REQUEST_TIMEOUT)
+        return await asyncio.wait_for(response, timeout=3 if operation == "model_inventory" else _REQUEST_TIMEOUT)
     except TimeoutError as exc:
         raise CheckpointsServiceError("The lead worker did not respond. Refresh to try again.", 504) from exc
     finally:

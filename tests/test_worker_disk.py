@@ -112,6 +112,129 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertEqual(adapter["standard"], 3)
         self.assertEqual(adapter["model_bytes"], sum(p.stat().st_size for p in self.root.rglob("*.safetensors")))
 
+    def test_hdit_flat_transformer_and_manual_overrides(self):
+        self.config.update(
+            model_family="hdit_plus",
+            pretrained_transformer_model_name_or_path=str(self.root),
+            pretrained_transformer_subfolder="none",
+        )
+        seed = self.root / "model.safetensors"
+        save_file({"layer.weight": np.zeros((4, 5))}, seed)
+        estimator = WorkerDiskEstimator(self.config, self.root, self.root)
+        result = estimator.estimate()
+        self.assertEqual(result["model_bytes"], seed.stat().st_size)
+        self.assertEqual(result["trainable_parameters"], 20)
+        self.assertEqual(estimator.estimate(model_gb=2)["model_bytes"], 2 * GB)
+        self.assertEqual(estimator.estimate(trainable_millions=4)["trainable_parameters"], 4_000_000)
+        restricted = WorkerDiskEstimator(self.config, self.root, self.root / "datasets")
+        self.assertIsNone(restricted.estimate()["model_bytes"])
+
+    def test_hdit_hub_override_uses_flat_weights(self):
+        api = self.mock_hub([("model.safetensors", GB), ("other/encoder.safetensors", GB)])
+        api.parse_safetensors_file_metadata.return_value = SimpleNamespace(tensors={"w": SimpleNamespace(shape=[10, 5])})
+        self.config.update(
+            model_family="hdit_plus",
+            pretrained_model_name_or_path="team/base",
+            pretrained_transformer_model_name_or_path="team/seed",
+            pretrained_transformer_subfolder="none",
+        )
+        result = WorkerDiskEstimator(self.config, self.root, self.root).estimate()
+        api.parse_safetensors_file_metadata.assert_called_once_with(
+            "team/seed", "model.safetensors", revision="commit", timeout=ANY
+        )
+        self.assertEqual(result["trainable_parameters"], 50)
+        self.assertEqual(result["model_bytes"], GB)
+
+    def test_hdit_incomplete_index_does_not_claim_a_partial_tensor_count(self):
+        folder = self.root / "transformer"
+        folder.mkdir()
+        save_file({"w": np.zeros(10)}, folder / "one.safetensors")
+        (folder / "diffusion_pytorch_model.safetensors.index.json").write_text(
+            json.dumps({"weight_map": {"w": "one.safetensors", "b": "two.safetensors"}})
+        )
+        self.config.update(model_family="hdit_plus", pretrained_transformer_model_name_or_path=str(self.root))
+        result = WorkerDiskEstimator(self.config, self.root, self.root).estimate()
+        self.assertIsNone(result["trainable_parameters"])
+        self.assertIsNone(result["model_bytes"])
+        self.assertTrue(result["partial"])
+
+    def test_hdit_worker_checkpoint_inventory(self):
+        from fastapi import FastAPI
+
+        from simpletuner.simpletuner_sdk.server.routes import datasets, training, workers
+        from simpletuner.simpletuner_sdk.server.services import worker_checkpoint_service
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage import job_repository
+        from simpletuner.worker_agent import WorkerAgent, WorkerConfig
+
+        seed = self.root / "seed"
+        folder = seed / "transformer"
+        folder.mkdir(parents=True)
+        for i in range(2):
+            save_file({f"experts.{i}.weight": np.zeros((10, 20))}, folder / f"part{i}.safetensors")
+        save_file({"other": np.zeros(10)}, seed / "unrelated.safetensors")
+        self.config.update(
+            model_family="hdit_plus",
+            model_type="full",
+            model_flavour="128px-edit-dca",
+            pretrained_transformer_model_name_or_path=str(seed),
+            pretrained_transformer_subfolder="transformer",
+            use_ema=True,
+        )
+        rank = self.root / "node-0"
+        rank.mkdir()
+        (rank / "config.json").write_text(json.dumps({"--" + k: v for k, v in self.config.items()}))
+        job = SimpleNamespace(
+            job_id="test-job",
+            started_at="start",
+            provider="worker",
+            metadata={"worker_id": "lead", "worker_ids": ["lead", "peer"], "config": self.config.copy()},
+        )
+        user = SimpleNamespace(id=42, has_permission=lambda _: False)
+        store = self.enterContext(patch.object(training.training_service, "get_config_store")).return_value
+        store.config_dir = self.root
+        store.load_config.return_value = self.config, None
+        self.enterContext(patch.object(datasets, "_dataset_browse_scope", return_value=(self.root / "datasets", False)))
+        jobs = AsyncMock()
+        jobs.get.return_value = jobs.get_checkpoint_source_job.return_value = job
+        for module in (job_repository, worker_checkpoint_service):
+            self.enterContext(patch.object(module, "get_job_repository", return_value=jobs))
+        self.enterContext(patch.object(workers, "validate_worker_token", return_value=SimpleNamespace(worker_id="lead")))
+        stream = workers.WorkerStream(None, model_inventory=True)
+        self.enterContext(patch.dict(workers.worker_streams, {"lead": stream}))
+        agent = WorkerAgent(WorkerConfig("http://test", "token", "lead"))
+        self.enterContext(patch.object(agent, "_job_directory", return_value=rank))
+        app = FastAPI()
+        app.include_router(workers.router)
+        inputs = training.WorkerDiskInputs(environment="edit")
+
+        async def scenario():
+            request = asyncio.create_task(training.estimate_worker_disk(inputs, user))
+            event = await asyncio.wait_for(stream.get(), timeout=2)
+            jobs.get_checkpoint_source_job.assert_awaited_once_with("edit", 42)
+            self.assertEqual(event["type"], "job_checkpoints")
+            self.assertNotIn(str(seed), json.dumps(event))
+            client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app))
+            with patch("simpletuner.worker_agent.httpx.AsyncClient", return_value=client):
+                await agent._send_job_checkpoints(event)
+            agent._job_directory.assert_called_once_with(job.job_id, 0)
+            result = await request
+            self.assertEqual(result["model_bytes"], sum(p.stat().st_size for p in folder.iterdir()))
+            self.assertEqual(result["trainable_parameters"], 400)
+            self.assertEqual(result["checkpoint_bytes"], 400 * 16)
+            self.assertGreater(result["output_peak_bytes"], result["checkpoint_bytes"])
+            self.assertNotIn(str(seed), json.dumps(result))
+            stream.model_inventory = False
+            legacy = await training.estimate_worker_disk(inputs, user)
+            self.assertIsNone(legacy["model_bytes"])
+            self.assertIn("Update the lead worker", str(legacy["notes"]))
+            self.config["pretrained_transformer_model_name_or_path"] = str(self.root / "new-seed")
+            changed = await training.estimate_worker_disk(inputs, user)
+            self.assertIsNone(changed["trainable_parameters"])
+            self.assertNotIn("Update the lead worker", str(changed["notes"]))
+            self.assertTrue(stream.empty())
+
+        asyncio.run(scenario())
+
     def test_uncached_cosmos_lokr_reads_managed_preset_and_only_transformer_headers(self):
         settings = {
             "algo": "lokr",
