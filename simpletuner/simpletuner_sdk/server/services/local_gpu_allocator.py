@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -48,6 +49,28 @@ def detached_training_state_file() -> Path:
     from .cloud.storage.base import get_default_config_dir
 
     return get_default_config_dir() / "detached-training.json"
+
+
+async def terminate_local_jobs_for_shutdown() -> None:
+    """Stop attached trainers and persist cancellations before the server exits."""
+    from simpletuner.simpletuner_sdk import process_keeper
+
+    from .cloud.storage.job_repository import get_job_repository
+
+    for job_id, process in process_keeper.list_processes(include_detached=False).items():
+        if not process["alive"]:
+            continue
+        try:
+            if not await asyncio.to_thread(process_keeper.terminate_process, job_id):
+                logger.warning("Could not stop local job %s during shutdown", job_id)
+                continue
+            await get_job_repository().update(
+                job_id,
+                {"status": "cancelled", "completed_at": datetime.now(timezone.utc).isoformat(), "allocated_gpus": None},
+                expected_status="running",
+            )
+        except Exception:
+            logger.exception("Failed to finalize local job %s during shutdown", job_id)
 
 
 class LocalGPUAllocator:
