@@ -10270,6 +10270,41 @@ class DatasetLayoutTestCase(WebUITestCase):
 
         self.for_each_browser("dataset-wizard-choices", scenario)
 
+    def test_new_configuration_previews_the_destination_and_supports_keyboard_creation(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(480, 800)
+            launch = driver.find_element(By.CSS_SELECTOR, ".dataset-config-actions button")
+            launch.click()
+            dialog = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, '#new-dataloader-config-modal [role="dialog"]'))
+            )
+            field = dialog.find_element(By.ID, "new-config-name")
+            wait.until(lambda d: d.switch_to.active_element == field)
+            self.assertFalse(dialog.find_element(By.CSS_SELECTOR, "button[type=submit]").is_enabled())
+            field.send_keys("long-training-configuration-" * 3)
+            preview = dialog.find_element(By.ID, "new-config-path")
+            self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", preview))
+            field.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(dialog))
+            wait.until(lambda d: d.switch_to.active_element == launch)
+
+            launch.click()
+            wait.until(EC.visibility_of(dialog))
+            wait.until(lambda d: d.switch_to.active_element == field)
+            self.assertEqual(field.get_attribute("value"), "")
+            field.send_keys("my-data")
+            destination = self.plan.parent / "multidatabackend-my-data.json"
+            self.assertEqual(preview.text, f"test-config/{destination.name}")
+            field.send_keys(Keys.ENTER)
+            wait.until(EC.invisibility_of_element(dialog))
+            self.assertTrue(destination.is_file())
+            wait.until(lambda d: d.switch_to.active_element == launch)
+
+        self.for_each_browser("dataset-new-configuration-keyboard", scenario)
+
     def test_new_configuration_becomes_selectable_in_the_current_environment(self):
         def scenario(driver, _browser):
             wait = self.open_builder(driver)
@@ -10332,6 +10367,8 @@ class DatasetLayoutTestCase(WebUITestCase):
             )
             self.assertIn(other, toggle.text)
             self.assertIn(path.name, toggle.get_attribute("title"))
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
             driver.set_window_size(480, 900)
             toggle.click()
             selected = wait.until(EC.visibility_of_element_located(option))

@@ -127,81 +127,42 @@
     <!-- Dataset Creation Wizard Modal -->
     {% include 'partials/dataset_wizard_modal.html' %}
 
-    <!-- Initialize dataset selector -->
-    <!-- New Configuration Modal -->
-    <div x-show="showNewConfigModal"
-         x-cloak
-         class="modal fade"
-         :class="{ 'show d-block': showNewConfigModal }"
-         id="new-dataloader-config-modal"
-         tabindex="-1"
-         style="background-color: rgba(0,0,0,0.5);"
-         @click.self="closeNewConfigModal()"
-         @keydown.escape="if (showNewConfigModal && !creatingConfig) closeNewConfigModal()">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title">
-                        <i class="fas fa-file-plus me-2"></i>Create New Configuration
-                    </h5>
-                    <button type="button"
-                            class="btn-close"
-                            @click="closeNewConfigModal()"
-                            aria-label="Close"></button>
-                </div>
-                <form @submit.prevent @keydown.enter.prevent>
-                    <div class="modal-body">
-                        <p class="text-muted mb-3">
-                            Create a new dataset configuration file in your current environment directory.
-                        </p>
-
-                        <div class="mb-3">
-                            <label for="new-config-name" class="form-label">
-                                Configuration Identifier <span class="text-danger">*</span>
-                            </label>
-                            <input type="text"
-                                   class="form-control"
-                                   id="new-config-name"
-                                   x-model="newConfigName"
-                                   placeholder="e.g., my-training-data"
-                                   required
-                                   pattern="[a-zA-Z0-9_\-]+"
-                                   title="Only letters, numbers, hyphens, and underscores allowed"
-                                   @keydown.enter.prevent="if (newConfigName && newConfigName.trim() && !creatingConfig) createNewDataloaderConfig()"
-                                   autocomplete="off">
-                            <div class="form-text">
-                                Will be saved as <code>multidatabackend-<span x-text="newConfigName || 'name'"></span>.json</code>
-                            </div>
-                        </div>
-                        <!-- Hidden field to prevent single-input form auto-submission -->
-                        <input type="text" style="display:none;" tabindex="-1" autocomplete="off">
-
-                        <div class="alert alert-info" role="alert" x-show="currentEnvironment">
-                            <i class="fas fa-info-circle me-1"></i>
-                            <strong>Target location:</strong>
-                            <div class="mt-1 font-monospace small" x-text="currentEnvironment || 'No environment selected'"></div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button"
-                                class="btn btn-outline-secondary"
-                                @click="closeNewConfigModal()">
-                            Cancel
-                        </button>
-                        <button type="button"
-                                class="btn btn-primary"
-                                @click.prevent.stop="createNewDataloaderConfig()"
-                                :disabled="creatingConfig || !newConfigName">
-                            <span x-show="!creatingConfig">
-                                <i class="fas fa-check me-1"></i> Create
-                            </span>
-                            <span x-show="creatingConfig">
-                                <i class="fas fa-spinner fa-spin me-1"></i> Creating...
-                            </span>
-                        </button>
-                    </div>
-                </form>
+    <div id="new-dataloader-config-modal" class="dataset-wizard-backdrop"
+         x-show="showNewConfigModal" x-cloak x-transition.opacity.duration.150ms
+         @click.self="if (!creatingConfig) closeNewConfigModal()"
+         @keydown.escape.window="if (showNewConfigModal && !creatingConfig) closeNewConfigModal()">
+        <div class="modal-dialog dataset-dialog dataset-config-modal"
+             role="dialog" aria-modal="true" aria-labelledby="new-config-title">
+            <div class="modal-header">
+                <h5 class="modal-title" id="new-config-title">
+                    <i class="fas fa-file-alt" aria-hidden="true"></i> New dataset configuration
+                </h5>
+                <button type="button" class="btn-close" aria-label="Close" :disabled="creatingConfig"
+                        @click="closeNewConfigModal()"></button>
             </div>
+            <form @submit.prevent.stop="createNewDataloaderConfig()">
+                <div class="modal-body">
+                    <label for="new-config-name" class="form-label">Configuration identifier</label>
+                    <input type="text" id="new-config-name" class="form-control" x-ref="newConfigInput"
+                           x-model="newConfigName" placeholder="e.g. my-training-data" autocomplete="off"
+                           required pattern="[a-zA-Z0-9_\-]+" :disabled="creatingConfig"
+                           aria-describedby="new-config-hint new-config-path">
+                    <div id="new-config-hint" class="form-text">Use letters, numbers, hyphens or underscores.</div>
+                    <div class="dataset-config-destination">
+                        <div><i class="fas fa-folder-open me-1" aria-hidden="true"></i> Save location</div>
+                        <div id="new-config-path" dir="ltr"
+                             x-text="newConfigPath || 'Select an environment to create a configuration.'"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" :disabled="creatingConfig"
+                            @click="closeNewConfigModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary" :disabled="creatingConfig || !newConfigName || !newConfigPath">
+                        <i class="fas" :class="creatingConfig ? 'fa-spinner fa-spin' : 'fa-check'" aria-hidden="true"></i>
+                        <span x-text="creatingConfig ? 'Creating…' : 'Create'"></span>
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 

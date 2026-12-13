@@ -1895,24 +1895,17 @@
             showNewConfigModal: false,
             newConfigName: '',
             creatingConfig: false,
-            currentEnvironment: '',
+
+            get newConfigPath() {
+                const environment = Alpine.store('trainer').activeEnvironment;
+                return environment ? `${environment}/multidatabackend-${this.newConfigName || 'name'}.json` : '';
+            },
 
             openNewConfigModal() {
-                // Get the current environment from the trainer store
-                const trainer = Alpine.store('trainer');
-                if (trainer && trainer.activeEnvironment) {
-                    this.currentEnvironment = trainer.activeEnvironment;
-                } else {
-                    // Fallback: Get from webui state
-                    const webuiState = Alpine.store('webuiState');
-                    if (webuiState && webuiState.defaults && webuiState.defaults.configs_dir) {
-                        this.currentEnvironment = webuiState.defaults.configs_dir;
-                    }
-                }
-
                 this.newConfigName = '';
                 this.showNewConfigModal = true;
                 document.body.classList.add('modal-open');
+                this.$nextTick(() => this.$refs.newConfigInput.focus());
             },
 
             closeNewConfigModal() {
@@ -1920,27 +1913,10 @@
                 this.newConfigName = '';
                 this.creatingConfig = false;
                 document.body.classList.remove('modal-open');
+                this.$nextTick(() => this.$refs.newConfigButton.focus());
             },
 
             async createNewDataloaderConfig() {
-                // EXTENSIVE LOGGING to find the culprit
-                const stack = new Error().stack;
-                console.log('[NEW CONFIG] ============ FUNCTION CALLED ============');
-                console.log('[NEW CONFIG] Stack trace:', stack);
-                console.log('[NEW CONFIG] Current state - name:', this.newConfigName, 'creating:', this.creatingConfig);
-
-                // Check if this is being called from Alpine event handler
-                if (stack.includes('Alpine') || stack.includes('cdn.min.js')) {
-                    console.log('[NEW CONFIG] ⚠️ CALLED FROM ALPINE.JS FRAMEWORK');
-                }
-
-                // Log all event listeners on the button
-                const button = document.querySelector('#new-dataloader-config-modal button.btn-primary');
-                if (button) {
-                    console.log('[NEW CONFIG] Button element:', button);
-                    console.log('[NEW CONFIG] Button onclick:', button.onclick);
-                }
-
                 // CRITICAL: Use timestamp-based guard to prevent infinite loops
                 const now = Date.now();
                 if (this._lastConfigCreationAttempt && (now - this._lastConfigCreationAttempt) < 2000) {
@@ -1974,9 +1950,7 @@
                     return;
                 }
 
-                console.log('[NEW CONFIG] Creating config:', this.newConfigName, 'for environment:', environmentName);
-
-                // Set guards
+                const requestedPath = this.newConfigPath;
                 this._lastConfigCreationAttempt = now;
                 this.creatingConfig = true;
 
@@ -1989,7 +1963,7 @@
                             'Content-Type': 'application/json',
                         },
                         body: JSON.stringify({
-                            path: this.newConfigName ? `${environmentName}/multidatabackend-${this.newConfigName}.json` : null,
+                            path: requestedPath,
                             include_defaults: false
                         })
                     });
@@ -2000,13 +1974,8 @@
                     }
 
                     const result = await response.json();
-                    const configNameSnapshot = this.newConfigName;
-                    const dataloaderInfo = result?.dataloader || {};
-                    const returnedPath = dataloaderInfo.path || '';
-                    const fallbackPath = configNameSnapshot
-                        ? `${environmentName}/multidatabackend-${configNameSnapshot}.json`
-                        : '';
-                    const initialPath = returnedPath || fallbackPath;
+                    const returnedPath = result?.dataloader?.path;
+                    const initialPath = returnedPath || requestedPath;
                     const environmentLabel =
                         (result?.environment && (result.environment.name || result.environment.display_name))
                         || environmentName
@@ -2014,8 +1983,7 @@
 
                     // Show success message
                     if (window.showToast) {
-                        const successPath = returnedPath || fallbackPath || configNameSnapshot || 'new configuration';
-                        window.showToast(`Configuration created successfully at ${successPath}`, 'success');
+                        window.showToast(`Configuration created successfully at ${initialPath}`, 'success');
                     }
 
                     let finalConfigPath = initialPath;
