@@ -68,6 +68,10 @@ class Quota:
     org_id: Optional[int] = None  # Organization ceiling
 
     @property
+    def thresholds(self):
+        return (self,)
+
+    @property
     def scope(self) -> QuotaScope:
         """Determine the scope of this quota."""
         if self.user_id is not None:
@@ -190,6 +194,11 @@ class EffectiveQuota:
     # Original request (before ceiling)
     original_source: Optional[str] = None
     original_value: Optional[float] = None
+    additional: Tuple[EffectiveQuota, ...] = ()
+
+    @property
+    def thresholds(self) -> Tuple[EffectiveQuota, ...]:
+        return (self, *self.additional)
 
 
 class QuotaChecker:
@@ -289,98 +298,43 @@ class QuotaChecker:
         quota_type: QuotaType,
         all_quotas: Dict[str, List[Quota]],
     ) -> Optional[EffectiveQuota]:
-        """Resolve a single quota type using ceiling logic.
-
-        Ceiling logic:
-        1. Find the base limit (user > level > global)
-        2. Apply ceilings from team and org (if lower than base)
-        3. Track which ceiling was applied for transparency
-        """
-        # Get quotas of this type from each scope
-        org_quota = self._find_quota_by_type(all_quotas["org"], quota_type)
-        team_quota = self._find_quota_by_type(all_quotas["team"], quota_type)
-        level_quota = self._find_quota_by_type(all_quotas["level"], quota_type)
-        user_quota = self._find_quota_by_type(all_quotas["user"], quota_type)
-        global_quota = self._find_quota_by_type(all_quotas["global"], quota_type)
-
-        # Determine base limit (user > level > global)
-        base_quota = user_quota or level_quota or global_quota
-        if base_quota is None:
-            # Check if we have a ceiling without a base
-            if org_quota:
-                return EffectiveQuota(
-                    quota_type=quota_type,
-                    limit_value=org_quota.limit_value,
-                    action=org_quota.action,
-                    source="org",
-                )
-            if team_quota:
-                return EffectiveQuota(
-                    quota_type=quota_type,
-                    limit_value=team_quota.limit_value,
-                    action=team_quota.action,
-                    source="team",
-                )
-            return None  # No quota configured
-
-        # Determine source of base limit
-        if user_quota:
-            base_source = "user"
-        elif level_quota:
-            base_source = "level"
-        else:
-            base_source = "global"
-
-        base_value = base_quota.limit_value
-        base_action = base_quota.action
-
-        # Apply ceiling logic: effective = min(base, team_ceiling, org_ceiling)
-        effective_value = base_value
-        ceiling_source = None
-        ceiling_value = None
-
-        # Apply team ceiling if lower
-        if team_quota and team_quota.limit_value < effective_value:
-            effective_value = team_quota.limit_value
-            ceiling_source = "team"
-            ceiling_value = team_quota.limit_value
-
-        # Apply org ceiling if lower (org always wins as ultimate ceiling)
-        if org_quota and org_quota.limit_value < effective_value:
-            effective_value = org_quota.limit_value
-            ceiling_source = "org"
-            ceiling_value = org_quota.limit_value
-
-        # Determine if ceiling was applied
-        is_ceiling_bound = ceiling_source is not None
-
-        return EffectiveQuota(
-            quota_type=quota_type,
-            limit_value=effective_value,
-            action=base_action,
-            source=ceiling_source if is_ceiling_bound else base_source,
-            is_ceiling_bound=is_ceiling_bound,
-            ceiling_source=ceiling_source,
-            ceiling_value=ceiling_value,
-            original_source=base_source if is_ceiling_bound else None,
-            original_value=base_value if is_ceiling_bound else None,
+        """Keep the tightest threshold for each action so warnings cannot mask a hard cap."""
+        base = next(
+            (q for scope in ("user", "level", "global") for q in all_quotas[scope] if q.quota_type == quota_type),
+            None,
         )
-
-    def _find_quota_by_type(
-        self,
-        quotas: List[Quota],
-        quota_type: QuotaType,
-    ) -> Optional[Quota]:
-        """Find a quota of specific type from a list.
-
-        For teams (user may have multiple), use the most permissive (highest limit).
-        """
-        matching = [q for q in quotas if q.quota_type == quota_type]
-        if not matching:
+        candidates = [q for scope in ("org", "team") for q in all_quotas[scope] if q.quota_type == quota_type]
+        if base:
+            candidates.append(base)
+        priority = {
+            QuotaAction.BLOCK: 0,
+            QuotaAction.REQUIRE_APPROVAL: 1,
+            QuotaAction.WARN: 2,
+        }
+        thresholds = []
+        strongest = len(priority)
+        for quota in sorted(candidates, key=lambda q: (q.limit_value, priority[q.action])):
+            if priority[quota.action] >= strongest:
+                continue
+            strongest = priority[quota.action]
+            bound = quota.is_ceiling and base is not None
+            thresholds.append(
+                EffectiveQuota(
+                    quota_type,
+                    quota.limit_value,
+                    quota.action,
+                    quota.scope.value,
+                    is_ceiling_bound=bound,
+                    ceiling_source=quota.scope.value if bound else None,
+                    ceiling_value=quota.limit_value if bound else None,
+                    original_source=base.scope.value if bound else None,
+                    original_value=base.limit_value if bound else None,
+                )
+            )
+        if not thresholds:
             return None
-
-        # For multiple quotas (e.g., from multiple teams), use highest limit
-        return max(matching, key=lambda q: q.limit_value)
+        thresholds[0].additional = tuple(thresholds[1:])
+        return thresholds[0]
 
     async def check_quota(
         self,
@@ -416,34 +370,7 @@ class QuotaChecker:
         # Get current usage based on quota type
         current_value = await self._get_current_usage(user_id, quota_type)
 
-        percent_used = (current_value / quota.limit_value * 100) if quota.limit_value > 0 else 0
-        is_exceeded = current_value >= quota.limit_value
-        is_warning = percent_used >= self.WARNING_THRESHOLD and not is_exceeded
-
-        message = None
-        if is_exceeded:
-            msg_suffix = ""
-            if quota.is_ceiling_bound:
-                msg_suffix = f" (limited by {quota.ceiling_source} ceiling)"
-            message = f"{quota_type.value} quota exceeded: {current_value:.2f} / {quota.limit_value:.2f}{msg_suffix}"
-        elif is_warning:
-            message = f"Approaching {quota_type.value} limit: {current_value:.2f} / {quota.limit_value:.2f}"
-
-        return QuotaStatus(
-            quota_type=quota_type,
-            limit_value=quota.limit_value,
-            current_value=current_value,
-            action=quota.action,
-            is_exceeded=is_exceeded,
-            is_warning=is_warning,
-            percent_used=percent_used,
-            message=message,
-            source=quota.source,
-            # Ceiling tracking
-            ceiling_source=quota.ceiling_source,
-            ceiling_value=quota.ceiling_value,
-            is_ceiling_bound=quota.is_ceiling_bound,
-        )
+        return self._build_quota_status_from_effective(quota, current_value)
 
     async def check_all_quotas(self, user_id: int) -> List[QuotaStatus]:
         """Check all quotas for a user.
@@ -461,8 +388,7 @@ class QuotaChecker:
 
         for quota_type, quota in quotas.items():
             current_value = self._extract_usage(quota_type, usage_data)
-            status = self._build_quota_status_from_effective(quota, current_value)
-            statuses.append(status)
+            statuses.extend(self._build_quota_status_from_effective(q, current_value) for q in quota.thresholds)
 
         return statuses
 
@@ -487,37 +413,19 @@ class QuotaChecker:
         blocking_statuses = []
         warning_statuses = []
 
-        # Check each relevant quota type
-        quota_types_to_check = [
-            QuotaType.CONCURRENT_JOBS,
-            QuotaType.JOBS_PER_HOUR,
-            QuotaType.JOBS_PER_DAY,
-            QuotaType.COST_DAILY,
-            QuotaType.COST_MONTHLY,
-        ]
-
-        for quota_type in quota_types_to_check:
-            quota = quotas.get(quota_type)
-            if not quota:
+        for kind, effective in quotas.items():
+            if kind == QuotaType.LOCAL_GPUS:
                 continue
-
-            current_value = self._extract_usage(quota_type, usage_data)
-            status = self._build_quota_status_from_effective(quota, current_value)
-
-            # For cost quotas, check if estimated cost would exceed
-            if quota_type in (QuotaType.COST_DAILY, QuotaType.COST_MONTHLY) and estimated_cost > 0:
-                would_exceed = (current_value + estimated_cost) >= quota.limit_value
-                if would_exceed and not status.is_exceeded:
-                    status.is_warning = True
-                    status.message = f"Job would exceed {quota_type.value} limit"
-
-            if status.is_exceeded:
-                if status.action == QuotaAction.BLOCK:
+            current = self._extract_usage(kind, usage_data)
+            for quota in effective.thresholds:
+                status = self._build_quota_status_from_effective(quota, current)
+                if kind in (QuotaType.COST_DAILY, QuotaType.COST_MONTHLY) and current + estimated_cost > quota.limit_value:
+                    status.is_exceeded = True
+                    status.message = f"Job would exceed {kind.value} limit"
+                if status.is_exceeded and status.action != QuotaAction.WARN:
                     blocking_statuses.append(status)
-                else:
+                elif status.is_warning or status.is_exceeded:
                     warning_statuses.append(status)
-            elif status.is_warning:
-                warning_statuses.append(status)
 
         can_submit = len(blocking_statuses) == 0
         return can_submit, blocking_statuses + warning_statuses
@@ -548,8 +456,8 @@ class QuotaChecker:
         concurrent_count = 0
         hourly_count = 0
         daily_count = 0
-        daily_cost = (await self._job_store.spending.usage(1, user_id=user_id)).spent
-        monthly_cost = (await self._job_store.spending.usage(30, user_id=user_id)).spent
+        daily = await self._job_store.spending.usage(1, user_id=user_id)
+        monthly = await self._job_store.spending.usage(30, user_id=user_id)
 
         for job in jobs:
             if job.status in active_statuses:
@@ -565,8 +473,8 @@ class QuotaChecker:
             "concurrent_jobs": concurrent_count,
             "jobs_per_hour": hourly_count,
             "jobs_per_day": daily_count,
-            "cost_daily": daily_cost,
-            "cost_monthly": monthly_cost,
+            "cost_daily": daily.spent + daily.reserved,
+            "cost_monthly": monthly.spent + monthly.reserved,
         }
 
     def _extract_usage(self, quota_type: QuotaType, usage_data: Dict[str, Any]) -> float:
