@@ -111,6 +111,7 @@ class WorkerManager:
         self._dispatch_lock = asyncio.Lock()
         self._retry_changed = asyncio.Event()
         self._next_vast_retry = float("inf")
+        self._vast_cleanup_retries: set[str] | None = None
         self._last_health_check: Optional[datetime] = None
         self._health_checks_resumed_at: Optional[datetime] = None
 
@@ -182,19 +183,11 @@ class WorkerManager:
         if powered:
             await self.dispatch_pending_jobs(reconcile=powered)
 
-        for worker in workers:
-            rental = worker.vast_rental or {}
-            if (
-                worker.provider == "vast"
-                and rental.get("delete_stopped")
-                and rental.get("delete_at")
-                and rental["delete_at"] <= now.timestamp()
-                and not worker.power_session
-                and not worker.current_job_id
-            ):
-                from .cloud.worker_power import expire_stopped_rental
+        from .cloud.worker_power import reconcile_stopped_rentals
 
-                await expire_stopped_rental(self, worker)
+        self._vast_cleanup_retries = await reconcile_stopped_rentals(
+            self, workers, now.timestamp(), self._vast_cleanup_retries
+        )
 
     async def _check_worker(self, worker, now: datetime):
         """Check individual worker health."""

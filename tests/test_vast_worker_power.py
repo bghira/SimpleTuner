@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,7 +16,7 @@ from simpletuner.simpletuner_sdk.server.routes.cloud import vast
 from simpletuner.simpletuner_sdk.server.routes.queue import submit_worker_job
 from simpletuner.simpletuner_sdk.server.routes.training import list_launch_workers
 from simpletuner.simpletuner_sdk.server.services import worker_manager, worker_repository
-from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver, worker_power
+from simpletuner.simpletuner_sdk.server.services.cloud import audit, credential_resolver, worker_power
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth import user_store
 from simpletuner.simpletuner_sdk.server.services.cloud.pool_providers import VastPoolProvider
@@ -29,6 +30,9 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
+        self.enterContext(patch.object(audit, "get_default_config_dir", return_value=root))
+        self.enterContext(patch.object(audit.AuditStore, "_instance", None))
+        self.enterContext(patch.object(audit, "_audit_store", None))
         self.outputs = OutputStore(root / "storage.db")
         self.outputs.save(7, StorageSettings(vast="@return"))
         self.repo = worker_repository.WorkerRepository(root / "workers.db")
@@ -87,6 +91,9 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.url.path, "/api/v0/instances/42/")
         if request.method == "GET":
             return httpx.Response(200, json={"instances": self.instance})
+        if request.method == "DELETE":
+            self.actions.append("delete")
+            return httpx.Response(200, json={"success": True})
         self.assertEqual(request.method, "PUT")
         state = json.loads(request.content)["state"]
         self.actions.append(state)
@@ -664,9 +671,83 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         await self.manager._check_all_workers()
         self.assertEqual(self.actions, ["running", "stopped"])
 
-    async def test_idle_deletion_after_queue_drain_persists_across_restart(self):
-        import time
+    async def test_enable_cleanup_on_confirmed_storage_only_rental(self):
+        self.instance.update(actual_status="created", next_state="running")
+        changes = await worker_power.rental_cleanup_changes(self.worker, True)
+        self.assertNotIn("delete_at", changes["vast_rental"])
+        self.instance["next_state"] = "stopped"
+        before = time.time()
+        changes = await worker_power.rental_cleanup_changes(self.worker, True)
+        self.assertGreaterEqual(changes["vast_rental"]["delete_at"], before + 900)
 
+    async def record_cleanup_choice(self, enabled, actor_id=7):
+        await audit.audit_log(
+            audit.AuditEventType.CONFIG_CHANGED,
+            "Worker launch settings updated",
+            actor_id=actor_id,
+            target_type="worker",
+            target_id=self.worker.worker_id,
+            details={"delete_stopped": enabled},
+        )
+
+    async def test_recover_explicit_cleanup_with_a_fresh_deadline_after_provider_outage(self):
+        ident = self.worker.worker_id
+        self.instance.update(actual_status="created", next_state="stopped")
+        await self.repo.update_worker(ident, {"vast_rental": {"delete_stopped": True}})
+        await self.record_cleanup_choice(True)
+        with patch.object(VastClient, "worker_instance", side_effect=httpx.ReadTimeout("offline")):
+            await self.manager._check_all_workers()
+        self.assertNotIn("delete_at", (await self.repo.get_worker(ident)).vast_rental)
+        before = time.time()
+        await self.manager._check_all_workers()
+        deadline = (await self.repo.get_worker(ident)).vast_rental["delete_at"]
+        self.assertGreaterEqual(deadline, before + 900)
+        self.assertLessEqual(deadline, time.time() + 900)
+        await self.new_manager()._check_all_workers()
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental["delete_at"], deadline)
+        self.assertEqual(self.actions, [])
+
+        await self.repo.update_worker(ident, {"vast_rental": {"delete_stopped": True, "delete_at": 1}})
+        with patch.dict(self.instance, next_state="running"):
+            await self.manager._check_all_workers()
+        self.assertIn("delete_at", (await self.repo.get_worker(ident)).vast_rental)
+
+        await self.manager._check_all_workers()
+        self.assertEqual(self.actions, ["delete"])
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental, {"delete_stopped": True})
+
+    async def test_recovery_skips_workers_that_reconnect_or_change_settings(self):
+        ident = self.worker.worker_id
+        self.instance.update(actual_status="created", next_state="stopped")
+        await self.repo.update_worker(ident, {"vast_rental": {"delete_stopped": True}})
+        await self.record_cleanup_choice(True)
+        with patch.dict(workers.worker_streams, {ident: asyncio.Queue()}):
+            await self.manager._check_all_workers()
+        self.assertNotIn("delete_at", (await self.repo.get_worker(ident)).vast_rental)
+
+        async def disable_cleanup(*args):
+            await self.repo.update_worker(ident, {"vast_rental": {"delete_stopped": False}})
+            return self.instance
+
+        with patch.object(VastClient, "worker_instance", side_effect=disable_cleanup):
+            await self.new_manager()._check_all_workers()
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental, {"delete_stopped": False})
+
+    async def test_registration_default_does_not_start_a_timer_before_first_job(self):
+        ident = self.worker.worker_id
+        self.instance.update(actual_status="created", next_state="stopped")
+        await self.repo.update_worker(ident, {"vast_rental": {"delete_stopped": True}})
+        with patch.object(VastPoolProvider, "client") as client:
+            await self.manager._check_all_workers()
+            await self.record_cleanup_choice(True, actor_id=8)
+            await self.new_manager()._check_all_workers()
+            await self.record_cleanup_choice(True)
+            await self.record_cleanup_choice(False)
+            await self.new_manager()._check_all_workers()
+            client.assert_not_awaited()
+        self.assertNotIn("delete_at", (await self.repo.get_worker(ident)).vast_rental)
+
+    async def test_idle_deletion_after_queue_drain_persists_across_restart(self):
         ident = self.worker.worker_id
         await self.repo.update_worker(ident, {"vast_rental": {"delete_stopped": True}})
         self.instance["actual_status"] = "exited"
@@ -690,14 +771,6 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         record.vast_rental["delete_at"] = before - 1
         await self.repo.update_worker(ident, {"vast_rental": record.vast_rental})
 
-        def handler(request):
-            if request.method == "DELETE":
-                self.actions.append("delete")
-                self.assertEqual(request.url.path, "/api/v0/instances/42/")
-                return httpx.Response(200, json={"success": True})
-            return self.vast(request)
-
-        httpx.AsyncClient.side_effect = lambda **kw: self.http_client(transport=httpx.MockTransport(handler), **kw)
         with patch.object(self.user, "is_active", False):
             await self.new_manager()._check_all_workers()
         with patch.dict(self.instance, intended_status="running"):
@@ -728,8 +801,6 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("delete_at", (await self.repo.get_worker(ident)).vast_rental)
 
     async def test_reuse_cancels_timer_and_a_stale_cleanup_cannot_delete_a_new_session(self):
-        from simpletuner.simpletuner_sdk.server.services.cloud.worker_power import expire_stopped_rental
-
         ident = self.worker.worker_id
         previous = await self.repo.update_worker(ident, {"vast_rental": {"delete_stopped": True, "delete_at": 1}})
         result = await self.submit()
@@ -738,7 +809,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         await self.jobs.update_job(result.job_id, {"status": "cancelled"})
         await self.manager._check_all_workers()
         await self.manager._check_all_workers()
-        await expire_stopped_rental(self.manager, previous)
+        await worker_power.reconcile_stopped_rentals(self.manager, [previous], time.time(), set())
         self.assertEqual(self.actions, ["running", "stopped"])
         self.assertGreater((await self.repo.get_worker(ident)).vast_rental["delete_at"], 1)
 
