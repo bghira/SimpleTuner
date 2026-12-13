@@ -18,6 +18,7 @@ from .base import CloudJobInfo, CloudJobStatus, CloudTrainerService
 from .credential_resolver import ReplicateCredential
 from .replicate_profiles import (
     DEFAULT_REPLICATE_HARDWARE_PROFILE,
+    REPLICATE_HARDWARE_PROFILES,
     get_replicate_hardware_profile,
     normalize_replicate_hardware_profile,
 )
@@ -67,6 +68,37 @@ DEFAULT_HARDWARE_INFO: Dict[str, Dict[str, Any]] = {
     "gpu-l40s": {"name": "L40S (48GB)", "cost_per_second": 0.000972222},
     "gpu-h100": {"name": "H100 (80GB)", "cost_per_second": 0.001525},
 }
+
+
+def profile_rate(profile: str, rates: dict) -> float:
+    """USD per second across all GPUs in the selected profile."""
+    hardware = get_replicate_hardware_profile(profile)
+    key = "gpu-" + hardware.id.partition("-x")[0]
+    return rates.get(key, DEFAULT_HARDWARE_INFO[key])["cost_per_second"] * hardware.num_gpus
+
+
+def prediction_cost(seconds: float | None, metadata: dict, rates: dict) -> float | None:
+    if seconds is None:
+        return None
+    if "usd_per_second" in metadata:
+        return seconds * metadata["usd_per_second"]
+    profile = metadata.get("hardware_profile")
+    if not profile:
+        return None
+    return seconds * profile_rate(profile, rates)
+
+
+def prediction_metadata(prediction: dict) -> dict:
+    model = prediction.get("model")
+    metadata = {"prediction_id": prediction["id"], "model": model}
+    profile = next((p for p in REPLICATE_HARDWARE_PROFILES.values() if p.model == model), None)
+    if profile:
+        metadata["hardware_profile"] = profile.id
+    seconds = (prediction.get("metrics") or {}).get("predict_time")
+    if seconds is not None:
+        metadata["predict_time"] = seconds
+    return metadata
+
 
 # Cached hardware info (loaded from config or defaults)
 _hardware_info_cache: Optional[Dict[str, Dict[str, Any]]] = None
@@ -292,6 +324,24 @@ class ReplicateCogClient(CloudTrainerService):
             logger.warning("Could not reach Replicate to validate the API key")
             return {"error": "Could not reach Replicate to validate the API key."}
 
+    def _prediction_info(self, prediction: dict) -> CloudJobInfo:
+        metadata = prediction_metadata(prediction)
+        profile = REPLICATE_HARDWARE_PROFILES.get(metadata.get("hardware_profile"))
+        return CloudJobInfo(
+            job_id=prediction["id"],
+            provider="replicate",
+            status=self._map_prediction_status(prediction.get("status", "unknown")),
+            created_at=self._format_datetime(prediction.get("created_at")),
+            started_at=self._format_datetime(prediction.get("started_at")),
+            completed_at=self._format_datetime(prediction.get("completed_at")),
+            cost_usd=prediction_cost(metadata.get("predict_time"), metadata, DEFAULT_HARDWARE_INFO),
+            hardware_type=profile.hardware_type if profile else None,
+            logs_url=prediction.get("logs"),
+            output_url=self.prediction_output_url(prediction),
+            error_message=self.prediction_error(prediction),
+            metadata=metadata,
+        )
+
     async def list_jobs(self, limit: int = 50) -> List[CloudJobInfo]:
         """List recent predictions from Replicate."""
         if not self._token:
@@ -309,41 +359,7 @@ class ReplicateCogClient(CloudTrainerService):
             # API returns paginated results with "results" key
             predictions = data.get("results", [])[:limit]
 
-            jobs = []
-            for pred in predictions:
-                # Include all predictions from this account
-                status = self._map_prediction_status(pred.get("status", "unknown"))
-                created_at = pred.get("created_at")
-                started_at = pred.get("started_at")
-                completed_at = pred.get("completed_at")
-                model_name = pred.get("model")
-
-                # Calculate cost if metrics available
-                cost = None
-                metrics = pred.get("metrics") or {}
-                if "predict_time" in metrics:
-                    predict_time = metrics["predict_time"]
-                    # Assume L40S pricing
-                    cost = predict_time * DEFAULT_HARDWARE_INFO["gpu-l40s"]["cost_per_second"]
-
-                jobs.append(
-                    CloudJobInfo(
-                        job_id=pred["id"],
-                        provider="replicate",
-                        status=status,
-                        created_at=self._format_datetime(created_at),
-                        started_at=self._format_datetime(started_at),
-                        completed_at=self._format_datetime(completed_at),
-                        cost_usd=cost,
-                        hardware_type="L40S (48GB)",
-                        error_message=self.prediction_error(pred),
-                        logs_url=pred.get("logs"),
-                        output_url=self.prediction_output_url(pred),
-                        metadata={"prediction_id": pred["id"], "model": model_name},
-                    )
-                )
-
-            return jobs
+            return [self._prediction_info(pred) for pred in predictions]
         except Exception as exc:
             logger.warning("Failed to list Replicate jobs: %s", exc)
             return []
@@ -537,32 +553,7 @@ class ReplicateCogClient(CloudTrainerService):
             response.raise_for_status()
             prediction = response.json()
 
-            status = self._map_prediction_status(prediction.get("status", "unknown"))
-            created_at = prediction.get("created_at")
-            started_at = prediction.get("started_at")
-            completed_at = prediction.get("completed_at")
-
-            # Calculate cost
-            cost = None
-            metrics = prediction.get("metrics") or {}
-            if "predict_time" in metrics:
-                predict_time = metrics["predict_time"]
-                cost = predict_time * DEFAULT_HARDWARE_INFO["gpu-l40s"]["cost_per_second"]
-
-            return CloudJobInfo(
-                job_id=prediction["id"],
-                provider="replicate",
-                status=status,
-                created_at=self._format_datetime(created_at),
-                started_at=self._format_datetime(started_at),
-                completed_at=self._format_datetime(completed_at),
-                cost_usd=cost,
-                hardware_type="L40S (48GB)",
-                logs_url=prediction.get("logs"),
-                output_url=self.prediction_output_url(prediction),
-                error_message=self.prediction_error(prediction),
-                metadata={"prediction_id": prediction["id"]},
-            )
+            return self._prediction_info(prediction)
         except Exception as exc:
             logger.error("Failed to get status for job %s: %s", job_id, exc)
             raise
