@@ -80,11 +80,29 @@ function newAgentLog() {
 function agentLogEntries(page) {
     if (!page?.text) return [];
     const entries = [];
+    const pendingCommands = new Map();
     const lines = page.text.split('\n');
     const trailingPartial = (page.has_more || ['queued', 'running'].includes(page.status)) && !page.text.endsWith('\n');
     const addText = (text) => {
         if (entries.at(-1)?.type === 'text') entries.at(-1).text += text;
         else entries.push({ type: 'text', text });
+    };
+    const addCommand = (item, eventType) => {
+        let entry = pendingCommands.get(item.id);
+        if (!entry) {
+            if (typeof item.command !== 'string' || !item.command) return false;
+            entry = { type: 'command', text: item.command, output: '', expanded: false };
+            entries.push(entry);
+        }
+        entry.output = item.aggregated_output ?? item.output ?? entry.output;
+        entry.failure = item.status === 'failed' ? 'Failed' : '';
+        if (item.exit_code) entry.failure = `Exit ${item.exit_code}`;
+        if (item.id != null && (eventType === 'item.started' || eventType === 'item.updated')) {
+            pendingCommands.set(item.id, entry);
+        } else {
+            pendingCommands.delete(item.id);
+        }
+        return true;
     };
     for (const [index, line] of lines.entries()) {
         const last = index === lines.length - 1;
@@ -92,6 +110,10 @@ function agentLogEntries(page) {
         const data = partial ? undefined : parseAgentLogJSON(line);
         if (data && typeof data === 'object') {
             const item = data.item ?? data.part;
+            const execution = item ?? data;
+            if (execution.type === 'command_execution' && addCommand(execution, data.type)) {
+                continue;
+            }
             const message = data.message;
             const label = item?.type ?? message?.role ?? data.role ?? data.type ?? data.status ?? 'JSON event';
             const content = message?.content ?? data.content;

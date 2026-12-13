@@ -14044,9 +14044,19 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                         last_context: 'Fixture handoff',
                                     })},
                                 });
+                                const command = {id: 'cmd-1', type: 'command_execution', command: 'git status'};
+                                const started = JSON.stringify({type: 'item.started', item: command});
+                                const completed = JSON.stringify({
+                                    type: 'item.completed',
+                                    item: {...command, aggregated_output: '<b>Clean</b>\\n', exit_code: 0},
+                                });
+                                const silent = JSON.stringify({
+                                    type: 'item.completed',
+                                    item: {...command, id: 'cmd-2', command: 'git diff --quiet', aggregated_output: '', exit_code: 1},
+                                });
                                 return Response.json(after === '0' ? {
                                     status: 'completed', retention: 'retained',
-                                    text: event + '\\n{"type":',
+                                    text: [event, started, completed, silent, '{"type":'].join('\\n'),
                                     cursor: 1, has_more: true, starts_mid_line: false,
                                 } : {
                                     status: 'completed', retention: 'retained',
@@ -14356,6 +14366,17 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         wait.until(EC.text_to_be_present_in_element(run_events, "Fixture assistant message"))
         self.assertIn("Fixture assistant message\nSecond line\nFixture handoff", driver.find_element(*run_events).text)
         self.assertNotIn('"summary":', driver.find_element(*run_events).text)
+        events = driver.find_element(*run_events)
+        self.assertEqual(events.text.count("ran command: git status"), 1)
+        self.assertIn("ran command: git diff --quiet", events.text)
+        self.assertIn("Exit 1", events.text)
+        self.assertEqual(events.text.count("Show output"), 1)
+        self.assertNotIn("command_execution", events.text)
+        self.assertNotIn("Clean", events.text)
+        click_button("Show output", "agents-run-output")
+        wait.until(EC.text_to_be_present_in_element(run_events, "<b>Clean</b>"))
+        click_button("Hide output", "agents-run-output")
+        wait.until(lambda _: "Clean" not in events.text)
         click_button("Next page", "agents-run-output")
         wait.until(EC.text_to_be_present_in_element(run_events, "<script>literal log output</script>"))
         detail = driver.find_element(By.CSS_SELECTOR, f"{root} section dl").text
@@ -14392,6 +14413,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         )
         click_button("Previous page", "agents-session-log")
         wait.until(EC.text_to_be_present_in_element(log_output, '"type":"agent_message"'))
+        self.assertIn('"type":"command_execution"', driver.find_element(*log_output).text)
         driver.execute_script("sessionStorage.agentLogState = 'waiting'")
         click_button("Refresh log", "agents-session-log")
         wait.until(EC.text_to_be_present_in_element((By.ID, "agents-session-log"), "Waiting for output."))
