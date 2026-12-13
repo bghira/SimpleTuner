@@ -1448,7 +1448,7 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 
 ### `--scheduled_sampling_sampler`
 
-- **内容**: ロールアウト生成ステップに使用するソルバ。
+DDPM は選択したソルバーを使います。フローと EDM はノイズ比率に対してオイラー法を使います。
 - **選択肢**: `unipc`, `euler`, `dpm`。
 - **既定**: `unipc`。
 
@@ -1459,8 +1459,9 @@ MOSS-Image の負の CFG 分岐でスキップする Transformer レイヤーの
 
 ### `--scheduled_sampling_reflexflow`
 
-- **内容**: flow-matching モデルのスケジュールドサンプリング中に ReflexFlow 風の強化（アンチドリフト + 周波数補償重み付け）を有効化します。
-- **理由**: 方向正則化とバイアス考慮の損失重み付けを加え、flow-matching モデルのロールアウトで露出バイアスを軽減します。
+ReflexFlow はロールアウトしたサンプルだけに適用されます。フローでは既定で有効です。epsilon、v、クリーンサンプルの予測では `scheduled_sampling_reflexflow=true` で有効にできます。
+
+SimpleTuner は予測をノイズ方向の速度に変換して方向を揃えます。ロールアウト後の標準損失に、速度差の絶対値を正規化して alpha を掛け、1 を足した値の二乗を掛けます。参照予測は勾配計算から外します。この [ReflexFlow](https://arxiv.org/abs/2512.04904) の応用では勾配を伴う順伝播は 1 回です。
 - **既定**: `--scheduled_sampling_max_step_offset` > 0 の場合、flow-matching モデルで自動有効化。`--scheduled_sampling_reflexflow=false` で上書きできます。
 
 ### `--scheduled_sampling_reflexflow_alpha`

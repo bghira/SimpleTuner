@@ -49,6 +49,7 @@ from simpletuner.helpers.models.prediction import PredictionTypes
 from simpletuner.helpers.models.prompt_upsampling import ImagePromptUpsamplingMixin
 from simpletuner.helpers.models.tae import load_tae_decoder
 from simpletuner.helpers.models.xm_mixin import ExplorativeModelingMixin
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.adapter import load_lora_weights, set_lora_alpha
 from simpletuner.helpers.training.crepa import CrepaFeatureSource, CrepaMode, CrepaRegularizer, UrepaRegularizer
 from simpletuner.helpers.training.custom_schedule import (
@@ -6270,7 +6271,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
         """
         target = self.get_prediction_target(prepared_batch)
         model_pred = model_output["model_prediction"]
-        extra_sample_loss = None
         if target is None:
             raise ValueError("Target is None. Cannot compute loss.")
 
@@ -6335,38 +6335,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                     )
             else:
                 loss = F.mse_loss(model_pred.float(), target.float(), reduction="none")
-            if getattr(self.config, "scheduled_sampling_reflexflow", False):
-                clean_pred = prepared_batch.get("_reflexflow_clean_pred")
-                biased_pred = prepared_batch.get("_reflexflow_biased_pred")
-                beta2 = getattr(self.config, "scheduled_sampling_reflexflow_beta2", 1.0)
-                beta2 = 1.0 if beta2 is None else float(beta2)
-                if clean_pred is not None and biased_pred is not None:
-                    # Weight toward components that vanish in the rollout (clean > biased).
-                    exposure = (clean_pred - biased_pred).detach()
-                    norm_dims = tuple(range(1, exposure.dim()))
-                    exposure_norm = exposure.abs().sum(dim=norm_dims, keepdim=True).clamp_min(1e-6)
-                    alpha = float(getattr(self.config, "scheduled_sampling_reflexflow_alpha", 1.0) or 0.0)
-                    if alpha != 0.0:
-                        weight = 1.0 + alpha * exposure / exposure_norm
-                        loss = loss * weight
-                if beta2 != 1.0:
-                    loss = loss * beta2
-
-                adr_scale = float(getattr(self.config, "scheduled_sampling_reflexflow_beta1", 10.0) or 0.0)
-                if adr_scale != 0.0:
-                    biased_latents = prepared_batch.get("noisy_latents")
-                    clean_latents = prepared_batch.get("latents")
-                    if biased_latents is not None and clean_latents is not None:
-                        # Align with the flow-matching vector field (clean -> noise).
-                        target_vec = biased_latents - clean_latents
-                        flat_target = target_vec.reshape(target_vec.shape[0], -1)
-                        flat_pred = model_pred.reshape(model_pred.shape[0], -1)
-                        target_norm = torch.norm(flat_target, dim=1, keepdim=True).clamp_min(1e-6)
-                        pred_norm = torch.norm(flat_pred, dim=1, keepdim=True).clamp_min(1e-6)
-                        target_dir = flat_target / target_norm
-                        pred_dir = flat_pred / pred_norm
-                        adr = (pred_dir - target_dir).pow(2).sum(dim=1)
-                        extra_sample_loss = adr_scale * adr
         elif self.PREDICTION_TYPE in [
             PredictionTypes.EPSILON,
             PredictionTypes.V_PREDICTION,
@@ -6451,6 +6419,7 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             raise NotImplementedError(f"Loss calculation not implemented for prediction type {self.PREDICTION_TYPE}.")
 
         # Apply conditioning mask if needed
+        mask_image = None
         loss_mask_type = prepared_batch.get("loss_mask_type")
         # Backwards compatibility: fall back to conditioning_type if loss_mask_type not set
         if not loss_mask_type:
@@ -6464,7 +6433,6 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
             )
             mask_image = torch.nn.functional.interpolate(mask_image, size=loss.shape[2:], mode="area")
             mask_image = mask_image / 2 + 0.5
-            loss = loss * mask_image
         elif loss_mask_type == "segmentation" and apply_conditioning_mask:
             if random.random() < self.config.masked_loss_probability:
                 mask_image = prepared_batch["conditioning_pixel_values"].to(dtype=loss.dtype, device=loss.device)
@@ -6472,13 +6440,11 @@ class ModelFoundation(ExplorativeModelingMixin, ABC):
                 mask_image = torch.nn.functional.interpolate(mask_image, size=loss.shape[2:], mode="area")
                 mask_image = mask_image / 2 + 0.5
                 mask_image = (mask_image > 0).to(dtype=loss.dtype, device=loss.device)
-                loss = loss * mask_image
 
-        loss = loss.mean(dim=list(range(1, len(loss.shape))))
-        if extra_sample_loss is not None:
-            loss = loss + extra_sample_loss.to(device=loss.device, dtype=loss.dtype)
-        loss = loss.mean()
-        return loss
+        loss = apply_reflexflow(self, prepared_batch, model_pred, loss, mask=mask_image)
+        if mask_image is not None:
+            loss = loss * mask_image
+        return loss.mean(dim=list(range(1, len(loss.shape)))).mean()
 
     def auxiliary_loss(
         self,

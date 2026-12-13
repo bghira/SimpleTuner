@@ -1445,7 +1445,7 @@ Multi‑GPU training के लिए dataset sizing पर अधिक वि�
 
 ### `--scheduled_sampling_sampler`
 
-- **What**: rollout generation steps के लिए उपयोग किया जाने वाला solver।
+DDPM चुने हुए सॉल्वर का उपयोग करता है। फ़्लो और EDM नॉइज़ के अनुपात पर ऑयलर विधि का उपयोग करते हैं।
 - **Choices**: `unipc`, `euler`, `dpm`.
 - **Default**: `unipc`.
 
@@ -1456,8 +1456,9 @@ Multi‑GPU training के लिए dataset sizing पर अधिक वि�
 
 ### `--scheduled_sampling_reflexflow`
 
-- **What**: flow‑matching models के लिए scheduled sampling के दौरान ReflexFlow‑style enhancements (anti‑drift + frequency‑compensated weighting) सक्षम करें।
-- **Why**: directional regularization और bias‑aware loss weighting जोड़कर flow‑matching models में exposure bias घटाता है।
+ReflexFlow केवल रोलआउट वाले सैंपल पर लागू होता है। फ़्लो में यह डिफ़ॉल्ट रूप से चालू है। epsilon, v या साफ़ सैंपल की भविष्यवाणी के लिए `scheduled_sampling_reflexflow=true` सेट करें।
+
+दिशा के मिलान के लिए SimpleTuner भविष्यवाणियों को नॉइज़ की ओर जाने वाले वेग में बदलता है। रोलआउट के बाद मूल लॉस का भार निकालने के लिए वेग के अंतर का निरपेक्ष मान सामान्यीकृत करें, alpha से गुणा करें, 1 जोड़ें और वर्ग लें। संदर्भ पर ग्रेडिएंट नहीं बनते। [ReflexFlow](https://arxiv.org/abs/2512.04904) के इस रूप में ग्रेडिएंट वाला एक ही पास होता है।
 - **Default**: `--scheduled_sampling_max_step_offset` > 0 होने पर flow‑matching models के लिए auto‑enable; `--scheduled_sampling_reflexflow=false` से override करें।
 
 ### `--scheduled_sampling_reflexflow_alpha`

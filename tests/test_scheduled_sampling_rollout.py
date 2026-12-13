@@ -4,12 +4,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
+import torch.nn.functional as F
 from diffusers import DDPMScheduler
 from torch.testing import assert_close
 
 from simpletuner.diff2flow.bridge import DiffusionToFlowBridge
 from simpletuner.helpers.models.common import ModelFoundation, PredictionTypes
 from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan, build_rollout_schedule, rollout_probability
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow, flow_coordinates
 from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
 from simpletuner.helpers.scheduled_sampling.skrample_adapter import make_sampler, make_sigma_schedule_from_ddpm
 
@@ -379,7 +381,8 @@ class ScheduledSamplingRolloutTests(unittest.TestCase):
         assert_close(updated["sigmas"][0], scheduler.sigmas[1], atol=1e-6, rtol=1e-6)
         # ReflexFlow caches should be populated
         assert "_reflexflow_clean_pred" in updated
-        assert "_reflexflow_biased_pred" in updated
+        self.assertNotIn("_reflexflow_biased_pred", updated)
+        assert_close(updated["_reflexflow_mask"], torch.tensor([True]))
 
     def test_continuous_flow_rollout_batches_references_and_advances_paired_audio(self):
         class _JointFlowModel(_DummyFlowModel):
@@ -416,9 +419,7 @@ class ScheduledSamplingRolloutTests(unittest.TestCase):
         apply_scheduled_sampling_rollout(
             model, batch, _DummyFlowScheduler(1000), SimpleNamespace(scheduled_sampling_reflexflow=True)
         )
-        assert_close(
-            torch.stack([call["timesteps"][0] for call in model.calls]), torch.tensor([500.25, 502.25, 501.25, 500.25])
-        )
+        assert_close(torch.stack([call["timesteps"][0] for call in model.calls]), torch.tensor([500.25, 502.25, 501.25]))
         self.assertTrue(all(ref.shape[0] == 2 for call in model.calls for ref in call["conditioning_latents"]))
         assert_close(batch["timesteps"], base_timesteps)
         assert_close(batch["sigmas"], sigmas)
@@ -511,6 +512,97 @@ class _FlowLossModel(ModelFoundation):
 
 
 class ReflexFlowLossTests(unittest.TestCase):
+    def test_disabled_or_inactive_rows_keep_exact_base_loss_and_gradient(self):
+        model = _FlowLossModel()
+        model.config.scheduled_sampling_reflexflow_alpha = 0
+        model.config.scheduled_sampling_reflexflow_beta2 = 2
+        x = torch.zeros(2, 1, 1, 2)
+        pred = torch.tensor([0.0, 1.0]).repeat(2, 1).reshape_as(x).requires_grad_()
+        noise = torch.tensor([1.0, 0.0]).repeat(2, 1).reshape_as(x)
+        batch = dict(latents=x, noise=noise, noisy_latents=noise / 2, sigmas=torch.tensor([0.5, 0.5]))
+        output = {"model_prediction": pred}
+        base = model.loss(batch, output)
+        grad = torch.autograd.grad(base, pred)[0]
+        self.assertEqual(base.item(), 1.0)
+        batch["_reflexflow_mask"] = torch.tensor([True, False])
+        loss = model.loss(batch, output)
+        # Orthogonal predicted and target directions give ADR=2 for the first row.
+        assert_close(loss, torch.tensor((2 + 20 + 1) / 2))
+        loss.backward()
+        assert_close(pred.grad[1], grad[1], atol=0, rtol=0)
+        self.assertLess(pred.grad[0, 0, 0, 0].item(), grad[0, 0, 0, 0].item())
+
+    def test_native_prediction_conversions_agree_and_backpropagate(self):
+        model = _FlowLossModel()
+        model.noise_schedule = scheduler = DDPMScheduler(num_train_timesteps=100)
+        x = torch.randn(2, 2, 3, 4)
+        noise = torch.randn_like(x)
+        t = torch.tensor([17, 89])
+        state = scheduler.add_noise(x, noise, t)
+        targets = {
+            PredictionTypes.SAMPLE: x,
+            PredictionTypes.EPSILON: noise,
+            PredictionTypes.V_PREDICTION: scheduler.get_velocity(x, noise, t),
+        }
+        for kind, native in targets.items():
+            with self.subTest(kind=kind):
+                model.PREDICTION_TYPE = kind
+                pred = native.clone().requires_grad_()
+                batch = dict(
+                    noisy_latents=state,
+                    latents=x,
+                    noise=noise,
+                    timesteps=t,
+                    _reflexflow_mask=torch.tensor([True, False]),
+                    _reflexflow_clean_pred=noise - x,
+                )
+                normalized, velocity = flow_coordinates(model, batch, pred)
+                assert_close(velocity, noise - x, atol=2e-5, rtol=1e-5)
+                assert_close(
+                    F.normalize((normalized - x).flatten(1)), F.normalize(velocity.flatten(1)), atol=2e-5, rtol=1e-5
+                )
+                loss = model.loss(batch, {"model_prediction": pred})
+                self.assertLess(loss.item(), 1e-8)
+                loss.backward()
+                self.assertTrue(pred.grad.isfinite().all())
+
+    def test_direction_is_native_and_excludes_masked_pixels(self):
+        model = _FlowLossModel()
+        model.flow_matching_target_direction = lambda: -1.0
+        model.config.scheduled_sampling_reflexflow_alpha = 0
+        noisy = torch.tensor([[[[0.5, 1.0]]]])
+        batch = dict(
+            noisy_latents=noisy,
+            latents=torch.zeros_like(noisy),
+            sigmas=torch.tensor([0.5]),
+            _reflexflow_mask=torch.tensor([True]),
+        )
+        pred = torch.tensor([[[[-1.0, 100.0]]]])
+        result = apply_reflexflow(model, batch, pred, torch.zeros_like(pred), mask=torch.tensor([[[[1, 0]]]]))
+        assert_close(result, torch.zeros_like(result))
+
+    def test_adr_only_skips_clean_forward_and_never_backprops_through_rollout(self):
+        model = _DummyFlowModel()
+        config = SimpleNamespace(
+            scheduled_sampling_max_step_offset=1,
+            scheduled_sampling_probability=1.0,
+            scheduled_sampling_reflexflow=True,
+            scheduled_sampling_reflexflow_alpha=0,
+        )
+        x = torch.zeros(2, 3)
+        batch = dict(
+            latents=x,
+            noise=torch.ones_like(x),
+            noisy_latents=x + 0.5,
+            sigmas=torch.full((2,), 0.5),
+            timesteps=torch.full((2,), 500.0),
+        )
+        with patch.object(model, "model_predict", wraps=model.model_predict) as predict:
+            apply_scheduled_sampling_rollout(model, batch, _DummyFlowScheduler(1000), config)
+            predict.assert_called_once()
+        self.assertNotIn("_reflexflow_clean_pred", batch)
+        self.assertFalse(batch["noisy_latents"].requires_grad)
+
     def test_reflexflow_weighting_and_adr(self):
         model = _FlowLossModel()
         latents = torch.zeros((1, 1, 1, 1), dtype=torch.float32)
@@ -521,13 +613,14 @@ class ReflexFlowLossTests(unittest.TestCase):
             "noisy_latents": torch.full_like(latents, 0.3),
             "timesteps": torch.tensor([1.0]),
             "_reflexflow_clean_pred": torch.full_like(latents, 0.6),
-            "_reflexflow_biased_pred": torch.full_like(latents, 0.4),
+            "_reflexflow_mask": torch.tensor([True]),
+            "sigmas": torch.tensor([0.3]),
         }
         model_output = {"model_prediction": torch.full_like(latents, 0.7)}
 
         loss = model.loss(prepared_batch, model_output, apply_conditioning_mask=False)
-        # Base loss (0.09) is doubled by FC weighting; ADR term is zero when aligned with the noise-facing flow vector.
-        self.assertAlmostEqual(loss.item(), 0.18, places=4)
+        # The residual is doubled before squaring. The predicted and noise-facing directions agree.
+        self.assertAlmostEqual(loss.item(), 0.36, places=4)
 
 
 if __name__ == "__main__":

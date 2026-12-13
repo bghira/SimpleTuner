@@ -1450,7 +1450,7 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 
 ### `--scheduled_sampling_sampler`
 
-- **内容**：rollout 生成步骤所用的求解器。
+DDPM 使用所选求解器。流匹配和 EDM 在噪声比例空间中使用欧拉法。
 - **选项**：`unipc`, `euler`, `dpm`。
 - **默认**：`unipc`。
 
@@ -1461,8 +1461,9 @@ MOSS-Image 验证时的推理流偏移，默认 **5.0**。偏移仅应用一次�
 
 ### `--scheduled_sampling_reflexflow`
 
-- **内容**：在 flow-matching 模型的计划采样中启用 ReflexFlow 风格增强（抗漂移 + 频率补偿权重）。
-- **原因**：通过方向正则与偏差感知重加权降低 flow-matching 模型 rollout 的暴露偏差。
+ReflexFlow 仅用于执行了 rollout 的样本。流匹配默认启用。预测 epsilon、v 或干净样本时，设置 `scheduled_sampling_reflexflow=true` 即可启用。
+
+SimpleTuner 将预测转换为朝向噪声的速度来对齐方向。对 rollout 状态的原生损失，权重为 1 加上 alpha 乘以归一化的速度差绝对值，再将结果平方。参考预测不参与反向传播。这种 [ReflexFlow](https://arxiv.org/abs/2512.04904) 变体只需一次带梯度的前向传播。
 - **默认**：当 `--scheduled_sampling_max_step_offset` > 0 时，对 flow-matching 模型自动启用；可用 `--scheduled_sampling_reflexflow=false` 覆盖。
 
 ### `--scheduled_sampling_reflexflow_alpha`

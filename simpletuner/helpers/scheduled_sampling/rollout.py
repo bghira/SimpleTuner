@@ -3,6 +3,7 @@ import torch.distributed as dist
 
 from simpletuner.helpers.models.prediction import PredictionTypes
 from simpletuner.helpers.scheduled_sampling.plan import build_rollout_schedule, rollout_probability
+from simpletuner.helpers.scheduled_sampling.reflexflow import flow_coordinates
 from simpletuner.helpers.scheduled_sampling.skrample_adapter import (
     make_data_prediction_transform,
     make_sampler,
@@ -18,6 +19,10 @@ def _predict(model, batch, config):
     predict = model.controlnet_predict if getattr(config, "controlnet", False) else model.model_predict
     result = predict(prepared_batch=batch)
     return result if isinstance(result, dict) else {"model_prediction": result}
+
+
+def _audio_prediction(output):
+    return output["audio_prediction"] if "audio_prediction" in output else output["audio_model_prediction"]
 
 
 def _continuous_rollout(model, batch, config, target, steps, depth, scale, edm):
@@ -79,7 +84,7 @@ def _continuous_rollout(model, batch, config, target, steps, depth, scale, edm):
         update = current + _grid(delta, current) * velocity
         current = torch.where(mask & _grid(remaining > 0, current), update, current)
         if joint:
-            audio_pred = output["audio_prediction"] if "audio_prediction" in output else output["audio_model_prediction"]
+            audio_pred = _audio_prediction(output)
             update = current_audio + _grid(delta, audio) * model.prediction_to_noiseward_flow(audio_pred.float())
             current_audio = torch.where(_grid(remaining > 0, audio), update, current_audio)
         sigma = next_sigma
@@ -188,14 +193,18 @@ def apply_scheduled_sampling_rollout(model, prepared_batch: dict, noise_schedule
     if not depth:
         return batch
 
-    reflex = model.PREDICTION_TYPE.is_flow_prediction and getattr(config, "scheduled_sampling_reflexflow", False)
-    if reflex:
-        clean = _predict(model, dict(batch), config)["model_prediction"]
+    if getattr(config, "scheduled_sampling_reflexflow", False):
+        batch["_reflexflow_mask"] = steps > 0
+        if getattr(config, "scheduled_sampling_reflexflow_alpha", 1.0):
+            clean = _predict(model, dict(batch), config)
+            batch["_reflexflow_clean_pred"] = flow_coordinates(model, batch, clean["model_prediction"])[1].detach()
+            if batch.get("audio_noisy_latents") is not None:
+                batch["_reflexflow_clean_audio"] = flow_coordinates(model, batch, _audio_prediction(clean), audio=True)[
+                    1
+                ].detach()
+            del clean
     if continuous:
         _continuous_rollout(model, batch, config, target, steps, depth, scale, edm)
     else:
         _discrete_rollout(model, batch, noise_schedule, config, steps, depth)
-    if reflex:
-        batch["_reflexflow_clean_pred"] = clean
-        batch["_reflexflow_biased_pred"] = _predict(model, dict(batch), config)["model_prediction"]
     return batch
