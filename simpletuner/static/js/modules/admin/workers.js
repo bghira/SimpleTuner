@@ -14,33 +14,38 @@ async function fetchVastWorkerImage(workerId) {
         throw new Error('Could not load Docker image versions. Check your connection and try again.');
     }
     if (!response.ok) {
-        const error = new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
-        error.status = response.status;
-        throw error;
+        throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
     }
     return {
-        url, instanceId: data.instance_id, current: data.current, selected: data.current, tags: data.tags.filter(tag => tag !== data.current),
-        blocked: data.blocked, connectionError: data.connection_error,
+        url, instanceId: data.instance_id, current: data.current, selected: data.current,
+        tags: [...new Set([...data.tags, data.current])],
+        missing: !!data.missing, blocked: data.blocked, connectionError: data.connection_error,
     };
 }
 
 async function confirmVastImageUpdate(name, image) {
     const repair = !!image.connectionError;
-    const action = repair
-        ? `Repair ${name} using ${image.selected} and replace its worker token?`
-        : `Rebuild ${name} using ${image.selected}?`;
-    if (!confirm(`${action} Vast.ai will recreate container #${image.instanceId} and erase files outside attached volumes. Back up your files first.`)) return false;
+    const body = {current: image.current, tag: image.selected};
+    if (image.missing) {
+        body.previous_instance_id = image.instanceId;
+    } else {
+        const action = repair
+            ? `Repair ${name} using ${image.selected} and replace its worker token?`
+            : `Rebuild ${name} using ${image.selected}?`;
+        if (!confirm(`${action} Vast.ai will recreate container #${image.instanceId} and erase files outside attached volumes. Back up your files first.`)) return false;
+        Object.assign(body, {repair, recycle_instance_id: image.instanceId});
+    }
     let failure;
     try {
         const response = await fetch(image.url, {
-            method: 'PUT',
+            method: image.missing ? 'PATCH' : 'PUT',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({current: image.current, tag: image.selected, repair, recycle_instance_id: image.instanceId}),
+            body: JSON.stringify(body),
         });
         if (response.ok) return true;
         failure = await response.json();
     } catch {
-        throw new Error('Could not confirm the image update. Check the instance in Vast.ai before retrying.');
+        throw new Error('Could not confirm the image update. Reload versions before retrying.');
     }
     throw new Error(window.UIHelpers.extractErrorMessage(failure, 'Could not update the Docker image.'));
 }
@@ -122,6 +127,10 @@ window.repairVastWorker = async function(button) {
     try {
         const image = await fetchVastWorkerImage(button.dataset.workerId);
         if (!notice.isConnected) return;
+        if (image.missing) {
+            status.textContent = 'This Vast.ai instance no longer exists. Submit the job again to request a replacement.';
+            return;
+        }
         if (image.blocked) {
             status.textContent = image.blocked;
             return;
@@ -363,7 +372,10 @@ window.adminWorkerMethods = {
             const response = await fetch(url, {method: 'DELETE'});
             if (response.ok) {
                 message = 'Deletion requested. The worker is still registered.';
-                if (form) form.deleted = true;
+                if (form) {
+                    form.deleted = true;
+                    if (worker.can_manage_vast_image) await this.loadVastWorkerImage();
+                }
             } else {
                 message = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not delete the instance.');
             }
@@ -402,7 +414,7 @@ window.adminWorkerMethods = {
         const form = this.workerConfig;
         form.tab = tab;
         if (tab !== 'Storage') return;
-        if (form.worker.can_manage_vast_image && !form.image && !form.deleted) {
+        if (form.worker.can_manage_vast_image && !form.image) {
             this.loadVastWorkerImage();
         }
         if (!form.storage) {
@@ -414,13 +426,18 @@ window.adminWorkerMethods = {
     async loadVastWorkerImage() {
         const form = this.workerConfig;
         form.image = {loading: true, error: '', current: '', selected: '', tags: []};
+        const image = form.image;
         try {
-            Object.assign(form.image, await fetchVastWorkerImage(form.worker.worker_id));
+            const settings = await fetchVastWorkerImage(form.worker.worker_id);
+            if (form.deleted && !settings.missing) {
+                image.error = 'Vast.ai has not confirmed deletion yet. Reload versions in a moment.';
+                return;
+            }
+            Object.assign(image, settings);
         } catch (error) {
-            if (error.status === 410) form.image.missing = true;
-            else form.image.error = error.message;
+            image.error = error.message;
         } finally {
-            form.image.loading = false;
+            image.loading = false;
         }
     },
 
