@@ -687,6 +687,39 @@ describe('cloudProviderMethods', () => {
 });
 
 describe('Vast offer controls', () => {
+    test('users without worker management can still save the host without creating credentials', async () => {
+        const vast = window.cloudVastMarketplace();
+        vast.poolName = '  Training ';
+        vast.settings = {can_register: false};
+        vast.updateHosts = jest.fn();
+        vast.registerVastWorker = jest.fn();
+        await vast.addOfferToPool({host_id: 31});
+        expect(vast.updateHosts).toHaveBeenCalledWith('hosts/31/pool', 'PUT', {pool: 'Training'});
+        expect(vast.registerVastWorker).not.toHaveBeenCalled();
+    });
+
+    test('adding to a different pool keeps the initial search constraints and cannot rent', async () => {
+        const vast = window.cloudVastMarketplace();
+        vast.settings = {can_register: true};
+        vast.poolName = 'Second';
+        vast.searchFilters = {pool: 'First', num_gpus: 2, disk_gb: 120, min_hours: 6, min_vram_gb: 24};
+        vast.$refs = {workerDialog: {showModal: jest.fn()}};
+        vast.vastRequest = jest.fn().mockResolvedValue({
+            worker_id: 'vast-test', preferences: {pools: {First: [31], Second: [31]}},
+        });
+        const offer = {id: 12, host_id: 31, machine_id: 123, usd_per_hour: 0.3};
+        await Promise.all([vast.addOfferToPool(offer), vast.addOfferToPool(offer)]);
+        expect(vast.vastRequest).toHaveBeenCalledTimes(1);
+        const [url, options] = vast.vastRequest.mock.calls[0];
+        expect(url).toBe('/api/cloud/providers/vast/workers');
+        expect(JSON.parse(options.body)).toMatchObject({
+            ...vast.searchFilters, deployment: 'manual', pool: 'First', add_to_pool: 'Second',
+        });
+        expect(vast.preferences.pools.Second).toEqual([31]);
+        expect(vast.poolName).toBe('');
+    });
+
+
     test.each([
         [[1, 2, 4, 8], true, [1, 2, 4, 8]],
         [[50, 100, 250, 500], false, [1, 59, 185, 500]],

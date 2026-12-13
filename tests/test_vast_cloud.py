@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import tempfile
@@ -18,6 +19,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.provider_registry import 
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastClient, worker_environment
 from simpletuner.simpletuner_sdk.server.services.worker_credentials import hash_token
+from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
 
 
 class VastCloudTests(unittest.IsolatedAsyncioTestCase):
@@ -34,7 +36,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         tmp = Path(directory)
         self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
-        self.store = vast.WorkerPoolStore(Path(directory) / "prefs.db")
+        self.store = vast.WorkerPoolStore(tmp / "prefs.db")
+        self.repo = WorkerRepository(tmp / "workers.db")
         self.jobs = AsyncJobStore(tmp)
         await self.jobs._ensure_initialized()
         self.addAsyncCleanup(self.jobs.close)
@@ -201,6 +204,97 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.store.settings(8)).hero_dismissed)
         self.assertFalse((await self.store.settings(8)).bans)
         self.assertEqual((await self.client.delete(path + "/ban")).json()["bans"], {})
+
+    def pool_offer(self):
+        offer = dict(
+            id=12, host_id=31, machine_id=123, gpu_name="RTX 4090", num_gpus=1, gpu_ram=23900, dph_total=0.3, duration=86400
+        )
+
+        def handler(request):
+            self.assertEqual(str(request.url), VAST_OFFERS_URL)
+            self.assertEqual(json.loads(request.content)["ask_contract_id"], {"eq": 12})
+            return httpx.Response(200, json={"offers": [offer]})
+
+        self.enterContext(self.mock_vast(handler))
+        self.enterContext(patch.object(vast, "get_worker_repository", return_value=self.repo))
+        return dict(
+            request_id=str(uuid4()),
+            offer_id=12,
+            host_id=31,
+            machine_id=123,
+            num_gpus=1,
+            min_hours=6,
+            min_vram_gb=24,
+            max_usd_per_hour=0.3,
+            deployment="manual",
+            add_to_pool=" fast ",
+        )
+
+    async def test_offer_creates_one_persistent_worker_across_pools(self):
+        body = self.pool_offer()
+        path = self.base + "/workers"
+        await self.client.put(self.base + "/hosts/42/pool", json={"pool": "fast"})
+        first, second = await asyncio.gather(
+            self.client.post(path, json=body),
+            self.client.post(path, json=dict(body, request_id=str(uuid4()))),
+        )
+        reused, created = sorted([first, second], key=lambda r: r.status_code)
+        self.assertEqual([reused.status_code, created.status_code], [200, 201])
+        self.assertEqual(created.headers["cache-control"], "no-store")
+        self.assertEqual(created.json()["preferences"]["pools"], {"fast": [42, 31]})
+        self.assertNotIn("token", reused.json())
+        (worker,) = await self.repo.list_workers(user_id=7)
+        self.assertEqual(worker.worker_id, created.json()["worker_id"])
+        self.assertEqual(worker.worker_id, reused.json()["worker_id"])
+        self.assertTrue(worker.persistent)
+        self.assertEqual(worker.provider, "vast")
+        self.assertIsNone(worker.vast_rental)
+        self.assertEqual(worker.labels, {"vast_host": "31", "vast_machine": "123", "vast_offer": "12", "vast_pool": "fast"})
+        self.assertEqual(worker.token_hash, hash_token(created.json()["token"]))
+        again = await self.client.post(path, json=dict(body, pool="fast", add_to_pool="nearby", request_id=str(uuid4())))
+        self.assertEqual(again.json()["preferences"]["pools"], {"fast": [42, 31], "nearby": [31]})
+        self.assertNotIn("token", again.json())
+        self.assertEqual((await self.repo.get_worker(worker.worker_id)).token_hash, worker.token_hash)
+        self.user.id = 8
+        other = await self.client.post(path, json=body)
+        self.assertEqual(other.status_code, 201)
+        self.assertNotEqual(other.json()["worker_id"], worker.worker_id)
+        self.assertEqual(other.json()["preferences"]["pools"], {"fast": [31]})
+
+    async def test_pool_add_reuses_manual_worker_and_recovers_missing_worker(self):
+        body = self.pool_offer()
+        path = self.base + "/workers"
+        manual = await self.client.post(path, json=dict(body, add_to_pool=None))
+        self.assertEqual(manual.status_code, 201)
+        worker_id = manual.json()["worker_id"]
+        added = await self.client.post(path, json=dict(body, request_id=str(uuid4())))
+        self.assertEqual(added.json()["worker_id"], worker_id)
+        self.assertNotIn("token", added.json())
+        await self.repo.delete_worker(worker_id)
+        restored = await self.client.post(path, json=dict(body, request_id=str(uuid4())))
+        self.assertEqual(restored.status_code, 201)
+        self.assertNotEqual(restored.json()["worker_id"], worker_id)
+        self.assertEqual(restored.json()["preferences"]["pools"], {"fast": [31]})
+
+    async def test_failed_pool_registration_does_not_leave_partial_state(self):
+        body = self.pool_offer()
+        path = self.base + "/workers"
+        for changes, status in (
+            (dict(deployment="running"), 422),
+            (dict(deployment="stopped"), 422),
+            (dict(add_to_pool="  "), 422),
+            (dict(max_usd_per_hour=0.2), 409),
+        ):
+            self.assertEqual((await self.client.post(path, json=dict(body, **changes))).status_code, status)
+        with patch.object(self.repo, "create_worker", side_effect=vast.sqlite3.IntegrityError):
+            self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+        with patch.object(vast.PoolSettings, "model_dump_json", side_effect=RuntimeError("save failed")):
+            with self.assertRaisesRegex(RuntimeError, "save failed"):
+                await self.client.post(path, json=body)
+        await self.client.put(self.base + "/hosts/31/ban", json={"note": "Unavailable"})
+        self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+        self.assertEqual((await self.store.settings(7)).pools, {})
+        self.assertEqual(await self.repo.list_workers(), [])
 
     async def test_key_status_and_access_never_expose_credentials(self):
         resolver = Mock(has_user_credential=AsyncMock(return_value=True))

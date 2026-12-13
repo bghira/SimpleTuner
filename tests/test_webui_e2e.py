@@ -11864,6 +11864,92 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("cloud_reopen", scenario)
 
+    def test_offer_pool_registration_and_reuse(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const root = '/api/cloud/providers/vast';
+                const preferences = {pools: {Training: [42]}, bans:{}, hero_dismissed: true};
+                window.registrations = [];
+                const workers = [];
+                window.fetch = async (url, options = {}) => {
+                    if (url === root + '/settings') return Response.json({can_register:true, preferences});
+                    if (typeof url === 'string' && url.startsWith(root + '/offers?')) {
+                        return Response.json({offers:[{
+                            id:12, host_id:31, machine_id:123, gpu_name:'RTX 4090', num_gpus:1,
+                            vram_mib:24576, usd_per_hour:0.3, duration_seconds:86400
+                        }]});
+                    }
+                    if (url === root + '/workers') {
+                        const body = JSON.parse(options.body);
+                        registrations.push(body);
+                        if (registrations.length === 1) return Response.json({detail:'Price changed'}, {status:409});
+                        const pool = body.add_to_pool;
+                        preferences.pools[pool] = [...(preferences.pools[pool] || []), 31];
+                        const result = {worker_id:'vast-test',preferences};
+                        if (!workers.length) {
+                            workers.push({worker_id:'vast-test',name:'Vast #31 · RTX 4090',status:'connecting',provider:'vast'});
+                            result.token = 'one-time-test-token';
+                        }
+                        return Response.json(result);
+                    }
+                    if (url === '/api/admin/workers') return Response.json({workers});
+                    if (url === '/api/admin/workers/vast-test/revision') return Response.json({connected:false});
+                    return original(url, options);
+                };
+                """
+            )
+
+            def control(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                return element
+
+            control("[data-provider-tab='vast']").click()
+            control("[aria-controls='cloud-vast-offers']").click()
+            form = control("#cloud-vast-offers-form")
+            driver.execute_script("arguments[0].requestSubmit()", form)
+            control("#cloud-vast-offers tr.vast-offer td").click()
+            pool = control("#vast-details-12 input[aria-label='Pool name']")
+            pool.send_keys(" Training ")
+            submit = "#vast-details-12 button[type=submit]"
+            dialog = ".vast-worker-dialog[open]"
+            control(submit).click()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, dialog), "Price changed"))
+            control(dialog + " button").click()
+            self.assertEqual(pool.get_property("value").strip(), "Training")
+            self.assertNotIn("Remove from Training", driver.find_element(By.ID, "vast-details-12").text)
+
+            control(submit).click()
+            self.assertEqual(control("#vast-worker-token").get_property("value"), "one-time-test-token")
+            self.assertIn("Host pool: Training", driver.find_element(By.CSS_SELECTOR, dialog).text)
+            control(dialog + " button").click()
+            self.assertIn("Remove from Training", driver.find_element(By.ID, "vast-details-12").text)
+            self.assertEqual(pool.get_property("value"), "")
+            pool.send_keys("Second", Keys.ENTER)
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, dialog), "token is unchanged"))
+            self.assertFalse(driver.find_elements(By.ID, "vast-worker-token"))
+            control(dialog + " button").click()
+            requests = driver.execute_script("return registrations")
+            self.assertEqual([r["add_to_pool"] for r in requests], ["Training", "Training", "Second"])
+            for body in requests:
+                self.assertEqual(body["deployment"], "manual")
+                self.assertEqual((body["offer_id"], body["host_id"], body["machine_id"]), (12, 31, 123))
+                self.assertEqual(body["max_usd_per_hour"], 0.3)
+            button = driver.find_element(By.XPATH, "//*[@id='cloud-vast-offers']//button[.='GPU Workers']")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", button)
+            button.click()
+            wait.until(
+                EC.text_to_be_present_in_element((By.CSS_SELECTOR, "#workers-tab-content .worker-summary"), "Vast #31")
+            )
+            self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, "#workers-tab-content .worker-summary")), 1)
+
+        self.for_each_browser("vast_offer_pool", scenario)
+
     def test_offer_sort_filter_and_pagination(self):
 
         def scenario(driver, _browser):
@@ -12057,8 +12143,16 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                         return Response.json({connected: Boolean(window.vastConnected), status: 'idle'});
                     }
                     if (url === root + 'workers') {
-                        window.vastWorker = JSON.parse(options.body);
-                        return Response.json({worker_id:'test', instance_id:99, deployment:window.vastWorker.deployment});
+                        const body = JSON.parse(options.body);
+                        if (body.add_to_pool) {
+                            const saved = await original(root + 'hosts/' + body.host_id + '/pool', {
+                                method:'PUT', headers:options.headers, body:JSON.stringify({pool:body.add_to_pool})
+                            });
+                            if (!saved.ok) return saved;
+                            return Response.json({worker_id:'test', token:'test-only', preferences:await saved.json()});
+                        }
+                        window.vastWorker = body;
+                        return Response.json({worker_id:'test', instance_id:99, deployment:body.deployment});
                     }
                     if (typeof url === 'string' && url.startsWith(root + 'offers?')) {
                         window.offerFilters = Object.fromEntries(new URL(url, location.href).searchParams);
@@ -12130,6 +12224,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             driver.execute_script("arguments[0].style.removeProperty('width')", results)
 
             pool.send_keys("fast", Keys.ENTER)
+            wait.until(EC.visibility_of_element_located((By.ID, "vast-worker-token")))
+            click(".vast-worker-dialog button")
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-host-pool"), "fast"))
             Select(driver.find_element(By.ID, "vast-host-pool")).select_by_visible_text("fast")
             estimator = driver.find_element(By.ID, "vast-disk-estimator")

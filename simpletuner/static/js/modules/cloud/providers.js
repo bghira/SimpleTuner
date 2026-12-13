@@ -417,6 +417,7 @@ window.cloudVastMarketplace = function() {
         searchFilters: null,
         selectedOfferId: null,
         workerOffer: null,
+        workerPoolName: null,
         workerOutput: '',
         workerResult: null,
         workerError: '',
@@ -578,8 +579,19 @@ window.cloudVastMarketplace = function() {
             this.hostError = '';
         },
 
-        setupWorker(offer) {
+        addOfferToPool(offer) {
+            const pool = this.poolName.trim();
+            if (this.hostBusy || this.workerBusy || !pool || !this.settings) return;
+            if (!this.settings.can_register) {
+                return this.updateHosts('hosts/' + offer.host_id + '/pool', 'PUT', {pool});
+            }
+            this.setupWorker(offer, pool);
+            return this.registerVastWorker('manual');
+        },
+
+        setupWorker(offer, pool = null) {
             this.workerOffer = offer;
+            this.workerPoolName = pool;
             this.workerOutput = '';
             this.workerRequestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
             this.workerError = '';
@@ -599,11 +611,17 @@ window.cloudVastMarketplace = function() {
                     body: JSON.stringify({
                         output_destination: this.workerOutput || undefined,
                         ...this.searchFilters, request_id: this.workerRequestId, deployment,
+                        add_to_pool: this.workerPoolName || undefined,
                         delete_stopped: deployment === 'manual' ? undefined : this.deleteStopped,
                         offer_id: offer.id, host_id: offer.host_id, machine_id: offer.machine_id,
                         max_usd_per_hour: offer.usd_per_hour, max_storage_usd_per_gb_month: offer.storage_usd_per_gb_month,
                     }),
                 });
+                if (this.workerPoolName) {
+                    this.preferences = this.workerResult.preferences;
+                    this.poolName = '';
+                }
+                window.dispatchEvent(new CustomEvent('worker-registered'));
             } catch (error) {
                 this.workerError = error.message;
             } finally {

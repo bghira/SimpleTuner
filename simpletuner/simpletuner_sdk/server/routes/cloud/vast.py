@@ -115,6 +115,12 @@ async def dismiss_vast_hero(user: User = Depends(check_vast_access), store: Work
     return (await store.update(user.id, lambda prefs: setattr(prefs, "hero_dismissed", True))).vast()
 
 
+def _add_pool_host(prefs: PoolSettings, pool: str, host_id: int):
+    if host_id in prefs.bans:
+        raise HTTPException(409, "Unban this host before adding it to a pool.")
+    prefs.add(pool, Member(provider="vast", target=str(host_id)))
+
+
 @router.put("/hosts/{host_id}/pool")
 async def add_pool_host(
     host_id: PositiveInt,
@@ -122,12 +128,7 @@ async def add_pool_host(
     user: User = Depends(check_vast_access),
     store: WorkerPoolStore = Depends(get_pool_store),
 ):
-    def add(prefs: PoolSettings):
-        if host_id in prefs.bans:
-            raise HTTPException(409, "Unban this host before adding it to a pool.")
-        prefs.add(change.pool, Member(provider="vast", target=str(host_id)))
-
-    return (await store.update(user.id, add)).vast()
+    return (await store.update(user.id, lambda prefs: _add_pool_host(prefs, change.pool, host_id))).vast()
 
 
 @router.delete("/hosts/{host_id}/pool")
@@ -216,6 +217,7 @@ class VastWorkerRequest(BaseModel):
     min_vram_gb: PositiveInt
     volume_id: PositiveInt | None = None
     pool: PoolName | None = None
+    add_to_pool: PoolName | None = None
     max_usd_per_hour: FiniteFloat = Field(ge=0)
     max_storage_usd_per_gb_month: FiniteFloat | None = Field(default=None, ge=0)
     deployment: Literal["manual", "stopped", "running"] = "manual"
@@ -231,6 +233,8 @@ async def register_vast_worker(
     store: WorkerPoolStore = Depends(get_pool_store),
 ):
     response.headers["Cache-Control"] = "no-store"
+    if body.add_to_pool and (body.deployment != "manual" or body.output_destination):
+        raise HTTPException(422, "Adding an offer to a pool only supports manual registration with default storage.")
     prefs = await store.settings(user.id)
     if body.host_id in prefs.bans or (body.pool and body.host_id not in prefs.vast()["pools"].get(body.pool, [])):
         raise HTTPException(409, "This host no longer matches your host preferences.")
@@ -287,18 +291,12 @@ async def register_vast_worker(
         worker_id = f"vast-{user.id}-{body.request_id.hex}"
         repo = get_worker_repository()
         labels = {"vast_host": str(body.host_id), "vast_machine": str(body.machine_id), "vast_offer": str(body.offer_id)}
-        if body.pool:
-            labels["vast_pool"] = body.pool
-        guard = nullcontext()
-        if client:
-            spending = (await AsyncJobStore.get_instance()).spending
-            hourly = (
-                offer.storage_usd_per_gb_month * body.disk_gb / 730 if body.deployment == "stopped" else offer.usd_per_hour
-            )
-            guard = spending.authorize("vast", user.id, hourly / 60)
-        async with guard as hold:
+        if body.add_to_pool or body.pool:
+            labels["vast_pool"] = body.add_to_pool or body.pool
+
+        async def register():
             try:
-                credentials = await create_worker_credentials(
+                return await create_worker_credentials(
                     repo,
                     worker_id=worker_id,
                     user_id=user.id,
@@ -309,6 +307,36 @@ async def register_vast_worker(
                 )
             except sqlite3.IntegrityError as exc:
                 raise HTTPException(409, "This registration already exists. Check GPU Workers and Vast instances.") from exc
+
+        if body.add_to_pool:
+            credentials = None
+            try:
+                async with store.edit(user.id) as settings:
+                    _add_pool_host(settings, body.add_to_pool, body.host_id)
+                    existing = await repo.vast_worker_for_machine(user.id, body.host_id, body.machine_id)
+                    if not existing:
+                        credentials = await register()
+            except Exception:
+                # Worker credentials live in a separate database from pool membership.
+                if credentials:
+                    await repo.delete_worker(worker_id, expected_job_id=None)
+                raise
+            result = {"preferences": settings.vast(), "worker_id": existing or worker_id}
+            if credentials:
+                result["token"] = credentials.token
+            else:
+                response.status_code = 200
+            return result
+
+        guard = nullcontext()
+        if client:
+            spending = (await AsyncJobStore.get_instance()).spending
+            hourly = (
+                offer.storage_usd_per_gb_month * body.disk_gb / 730 if body.deployment == "stopped" else offer.usd_per_hour
+            )
+            guard = spending.authorize("vast", user.id, hourly / 60)
+        async with guard as hold:
+            credentials = await register()
             from ..output_storage import set_initial_destination
 
             await set_initial_destination(repo, user.id, worker_id, body.output_destination)

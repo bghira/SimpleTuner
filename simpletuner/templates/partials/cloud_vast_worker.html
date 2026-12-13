@@ -1,17 +1,20 @@
 <dialog class="vast-worker-dialog" x-ref="workerDialog" aria-labelledby="vast-worker-title"
-        @cancel="if (workerBusy) $event.preventDefault()" @close="workerOffer = null; workerResult = null">
+        @cancel="if (workerBusy) $event.preventDefault()" @close="workerOffer = null; workerResult = null; workerPoolName = null">
     <div class="d-flex align-items-center justify-content-between mb-3">
-        <h3 class="h5 mb-0" id="vast-worker-title" x-text="workerResult ? 'GPU worker registered' : 'Register GPU worker'"></h3>
+        <h3 class="h5 mb-0" id="vast-worker-title" x-text="workerPoolName ? (workerResult ? 'Host added to pool' : 'Add to pool') : (workerResult ? 'GPU worker registered' : 'Register GPU worker')"></h3>
         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="workerBusy" @click="$refs.workerDialog.close()">Close</button>
     </div>
     <template x-if="workerOffer">
         <div>
             <strong x-text="workerOffer.num_gpus + ' × ' + workerOffer.cells.gpu_name"></strong>
             <p class="small" x-text="workerOffer.cells.host + ' · ' + workerOffer.cells.machine + ' · ' + workerOffer.country"></p>
-            <p x-show="searchFilters?.pool" x-text="'Host pool: ' + searchFilters?.pool"></p>
+            <p x-show="workerPoolName || searchFilters?.pool" x-text="'Host pool: ' + (workerPoolName || searchFilters?.pool)"></p>
+            <p x-show="workerPoolName && workerBusy" aria-live="polite">Checking the offer and registering the GPU worker…</p>
+            <p x-show="workerPoolName && workerResult"
+               x-text="workerResult?.token ? 'GPU worker registered for manual setup. No instance was rented.' : 'This machine already has a GPU worker. Its token is unchanged.'"></p>
             <p x-show="searchFilters?.volume_id" x-text="'Mount volume #' + searchFilters?.volume_id + ' at /workspace'"></p>
             <p class="small text-break">Image <code x-text="settings?.worker_image"></code></p>
-            <div x-show="!workerResult">
+            <div x-show="!workerResult && !workerPoolName">
                 {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
                 {{ worker_storage_picker('vast', 'workerOutput') }}
                 <p class="small">Register for manual setup at no charge, or deploy through Vast.ai.</p>
@@ -47,8 +50,8 @@
                 </fieldset>
                 <button type="button" class="btn btn-outline-secondary w-100 mt-2" :disabled="workerBusy"
                         @click="registerVastWorker('manual')">Register only</button>
-                <p class="alert alert-danger mt-2" role="alert" x-show="workerError" x-text="workerError"></p>
             </div>
+            <p class="alert alert-danger mt-2" role="alert" x-show="workerError" x-text="workerError"></p>
             <template x-if="workerResult">
                 <div x-data="workerConnection(workerResult)">
                     <p role="status" class="fw-semibold" :class="ready && 'text-success'" x-text="message"></p>

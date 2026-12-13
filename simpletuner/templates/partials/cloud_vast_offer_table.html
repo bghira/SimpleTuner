@@ -114,17 +114,20 @@
                                 <div class="vast-detail-actions">
                                     <button type="button" class="btn btn-primary btn-sm" x-show="settings?.can_register"
                                             @click="setupWorker(offer)">Register GPU worker</button>
-                                    <form class="d-flex gap-2" @submit.prevent="updateHosts('hosts/' + offer.host_id + '/pool', 'PUT', {pool: poolName.trim()})">
+                                    <form class="d-flex gap-2" @submit.prevent="addOfferToPool(offer)">
                                         <input class="form-control form-control-sm" aria-label="Pool name" placeholder="New or existing pool"
                                                list="vast-pool-names" required maxlength="64" x-model="poolName" @input.stop @change.stop>
                                         <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap flex-shrink-0"
-                                                :disabled="hostBusy || !poolName.trim()">Add to pool</button>
+                                                :disabled="!settings || hostBusy || workerBusy || !poolName.trim()">Add to pool</button>
                                     </form>
                                     <button type="button" class="btn btn-sm btn-outline-danger"
                                             @click="prepareBan(offer.host_id)">
                                         <i class="fas fa-ban" aria-hidden="true"></i>Ban host…
                                     </button>
                                 </div>
+                                <p class="small text-muted mb-0" x-show="settings?.can_register">
+                                    Add to pool also registers a GPU worker for manual setup at no charge.
+                                </p>
                                 <template x-for="pool in Object.keys(preferences.pools).filter(name => preferences.pools[name].includes(offer.host_id))" :key="pool">
                                     <button class="btn btn-link btn-sm" type="button" :disabled="hostBusy"
                                             @click="updateHosts('hosts/' + offer.host_id + '/pool?pool=' + encodeURIComponent(pool), 'DELETE')"
