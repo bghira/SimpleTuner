@@ -27,6 +27,27 @@ require('../../simpletuner/static/js/modules/admin/storage.js');
 require('../../simpletuner/static/js/modules/admin/workers.js');
 
 describe('workerDiskPreview', () => {
+    test('charts the selected copy, resume and buffer costs without double counting checkpoints', () => {
+        const preview = window.workerDiskPreview();
+        preview.disk = {
+            model_bytes: 200, container_bytes: 100, output_peak_bytes: 50, checkpoint_bytes: 20,
+            optimizer_bytes: 10, buffer_bytes: 53, standard: 0, rolling: 0,
+            copy: {transfer_bytes: 30, resume_buffer_bytes: 60},
+        };
+        expect(preview.segments.map(part => part.label)).toEqual([
+            'Container image', 'Model files', 'Final export', 'Buffer (15%)',
+        ]);
+        preview.copyDatasets = true;
+        preview.source = 'earlier-run';
+        expect(preview.segments.map(part => part.bytes)).toEqual([100, 200, 50, 30, 20, 60]);
+        expect(preview.chart).toContain('var(--disk-buffer)');
+        expect(preview.chart).toContain('100%)');
+        preview.disk = {partial: true, model_bytes: null, output_peak_bytes: null};
+        expect(preview.segments.map(part => part.label)).toEqual(['Staged checkpoint']);
+        expect(preview.size(preview.segments[0].bytes)).toBe('Unknown');
+        expect(preview.chart).toBe('none');
+    });
+
     test('selects per-worker capacity for the current transfer and resume choices', () => {
         const preview = window.workerDiskPreview();
         preview.disk = {

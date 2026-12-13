@@ -365,6 +365,7 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
 
 
 class WorkerDiskInputs(BaseModel):
+    provider: Literal["vast"] | None = None
     model_gb: float | None = Field(None, gt=0, le=10**6)
     trainable_millions: float | None = Field(None, gt=0, le=10**7)
     extra_gb: float = Field(0, ge=0, le=10**6)
@@ -401,13 +402,19 @@ async def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(g
         config, _ = store.load_config(environment)
     except FileNotFoundError:
         raise HTTPException(404, "Save your training environment before estimating disk usage.") from None
-    return {"environment": environment, **await _worker_disk(config, store, inputs.model_dump(), _user)}
+    values = inputs.model_dump(exclude={"provider"})
+    if inputs.provider == "vast":
+        from ..services.cloud.vast_client import VAST_WORKER_IMAGE
+
+        values["vast_images"] = [VAST_WORKER_IMAGE]
+    return {"environment": environment, **await _worker_disk(config, store, values, _user)}
 
 
 async def review_worker_launch(user, workers, environment, config, store):
     from simpletuner.worker_artifacts import wants_worker_outputs
 
     from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.cloud.vast_client import VAST_WORKER_IMAGE
     from ..services.output_storage import OutputStore, StorageConflict, return_directory
     from ..services.worker_resume import target_identity
 
@@ -434,7 +441,10 @@ async def review_worker_launch(user, workers, environment, config, store):
         ),
         None,
     )
-    disk = await _worker_disk(config, store, {}, user)
+    images = [
+        (worker.vast_rental or {}).get("image") or VAST_WORKER_IMAGE for worker in workers if worker.provider == "vast"
+    ]
+    disk = await _worker_disk(config, store, {"vast_images": images}, user)
     if disk.get("copy"):
         from ..services.worker_dataset_copy import check_copy_workers
 

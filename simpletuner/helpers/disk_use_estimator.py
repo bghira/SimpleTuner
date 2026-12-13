@@ -196,17 +196,6 @@ class TrainingDiskUseEstimator:
         if default_prompt_bytes:
             extra = _extra_prompts(config, dropout)
             text_bytes += extra * default_prompt_bytes
-        if items or prompts:
-            notes.append(
-                "Cache estimates use uncompressed tensors and configured sequence lengths. "
-                "Allow extra space for caption variants, prompt libraries and file overhead."
-            )
-            if media - {"audio"}:
-                notes.append("Visual caches use square-equivalent resolutions and the configured frame count for videos.")
-            if "audio" in media:
-                notes.append("Audio estimates assume each clip reaches its configured maximum duration.")
-            if estimator.per_file_dropout and extra:
-                notes.append("Caption dropout adds a separate blank conditioning cache entry for every clip or image.")
         if missing:
             if "audio" in media and (estimator.latent_label in missing or estimator.text_label in missing):
                 notes.append("Audio cache estimates require a clip count and audio.max_duration_seconds.")
@@ -232,9 +221,10 @@ class TrainingDiskUseEstimator:
         dataset_sizes: dict[int, DatasetSize | None],
         transfer_bytes: int | None = None,
         extra_bytes: int = 0,
+        container_bytes: int = 0,
     ) -> dict:
         """Use original dataset indices. A measured transfer adds a separate opt-in copy scenario."""
-        if extra_bytes < 0 or (transfer_bytes is not None and transfer_bytes < 0):
+        if container_bytes < 0 or extra_bytes < 0 or (transfer_bytes is not None and transfer_bytes < 0):
             raise ValueError("Disk reservations cannot be negative")
         notes = []
         sources = self._sources(dataset_sizes, notes)
@@ -249,6 +239,7 @@ class TrainingDiskUseEstimator:
             + sources["webshart_bytes"]
             + sources["webshart_index_bytes"]
             + sources["webshart_download_bytes"]
+            + container_bytes
             + extra_bytes
         )
         checkpoint = outputs["checkpoint_bytes"]
@@ -259,6 +250,7 @@ class TrainingDiskUseEstimator:
             **_capacity(subtotal, checkpoint, 0),
             "model_disk_bytes": model_disk,
             "extra_bytes": extra_bytes,
+            "container_bytes": container_bytes,
             "copy": _capacity(subtotal, checkpoint, transfer_bytes) if transfer_bytes is not None else None,
             "partial": not model_bytes
             or not trainable_parameters
