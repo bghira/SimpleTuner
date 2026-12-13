@@ -252,7 +252,9 @@
                                         <i class="fas me-1" :class="statusIcon(job.status)"></i>
                                         <span x-text="displayStatus(job.status)"></span>
                                     </span>
-                                    <template x-if="['worker', 'kubeflow'].includes(job.provider) && ['starting', 'running'].includes(job.status)">
+                                    <template x-if="job.job_type === 'local'
+                                                    && [null, 'local', 'worker', 'kubeflow'].includes(job.provider)
+                                                    && ['starting', 'running'].includes(job.status)">
                                         <button type="button" class="btn btn-sm btn-outline-danger"
                                                 aria-label="Stop training run" title="Stop training run"
                                                 @click.stop="cancelJob(job.job_id)">

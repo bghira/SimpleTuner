@@ -203,7 +203,7 @@ async def get_viewer_files(
 
 
 @router.get("/viewer/file-metadata")
-async def get_viewer_file_metadata(
+def get_viewer_file_metadata(
     dataset_id: str, file_path: str, view_revision: Optional[str] = None, _user: User = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Per-file metadata from the metadata cache."""
@@ -219,7 +219,7 @@ async def get_viewer_file_metadata(
 
 
 @router.get("/viewer/thumbnails", response_model=List[ViewerThumbnailInfo])
-async def get_viewer_thumbnails(
+def get_viewer_thumbnails(
     dataset_id: str,
     bucket_key: Optional[str] = None,
     limit: Annotated[int, Query(ge=0, le=128)] = 24,
@@ -241,7 +241,7 @@ async def get_viewer_thumbnails(
 
 
 @router.get("/viewer/preview")
-async def get_viewer_preview(
+def get_viewer_preview(
     dataset_id: str,
     file_path: str,
     view_revision: Optional[str] = None,

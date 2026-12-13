@@ -1579,6 +1579,38 @@ class TestRemoteThumbnails(unittest.TestCase):
         )
         return cache_dir
 
+    def test_huggingface_bucket_restores_missing_snapshot_image(self):
+        from datasets import Dataset, Features
+        from datasets import Image as DatasetImage
+
+        from simpletuner.helpers.data_backend.huggingface import HuggingfaceDatasetsBackend
+
+        self._setup_hf_cache()
+        config = {"id": "hf-ds", "type": "huggingface", "dataset_name": "example/photos"}
+        backend = HuggingfaceDatasetsBackend(None, config["id"], config["dataset_name"])
+        revision = "a" * 40
+        image = Path(self.tmpdir) / "datasets--example--photos" / "snapshots" / revision / "train" / "photo.jpg"
+        backend.dataset = Dataset.from_dict({"image": [str(image)]}, features=Features({"image": DatasetImage()}))
+
+        def download(**kwargs):
+            image.parent.mkdir(parents=True)
+            Image.new("RGB", (48, 48), "red").save(image)
+            return str(image)
+
+        with (
+            patch.object(self.service, "_get_or_create_data_backend", return_value=backend),
+            patch("huggingface_hub.constants.HF_HUB_CACHE", self.tmpdir),
+            patch("huggingface_hub.hf_hub_download", side_effect=download) as fetch,
+        ):
+            thumbnail = self.service.get_dataset_thumbnails(config, bucket_key="1.0", limit=1)[0]
+            self.assertIsNone(thumbnail.error)
+            self.assertTrue(thumbnail.thumbnail)
+            self.assertEqual(thumbnail.filename, "photo.jpg")
+            self.assertTrue(self.service.get_image_preview(config, thumbnail.path)["original"])
+            fetch.assert_called_once_with(
+                repo_id="example/photos", repo_type="dataset", revision=revision, filename="train/photo.jpg", token=None
+            )
+
     def test_cached_thumbnail_served_from_disk(self):
         """Pre-cached thumbnails should be returned without creating a backend."""
         self._setup_hf_cache()
@@ -1664,7 +1696,7 @@ class TestRemoteThumbnails(unittest.TestCase):
 
             self.assertEqual(len(result), 1)
             self.assertIsNone(result[0].thumbnail)
-            self.assertEqual(result[0].error, "Failed to load remote image")
+            self.assertEqual(result[0].error, "Failed to load Hugging Face dataset image")
         finally:
             os.chdir(original_cwd)
 
@@ -1689,7 +1721,7 @@ class TestRemoteThumbnails(unittest.TestCase):
 
             self.assertEqual(len(result), 1)
             self.assertIsNone(result[0].thumbnail)
-            self.assertEqual(result[0].error, "Failed to load remote image")
+            self.assertEqual(result[0].error, "Failed to load Hugging Face dataset image")
         finally:
             os.chdir(original_cwd)
 

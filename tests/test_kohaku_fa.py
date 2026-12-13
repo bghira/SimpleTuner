@@ -27,8 +27,12 @@ class KohakuFAIntegrationTests(unittest.TestCase):
 
     def test_implicit_default_on_cpu_preserves_native_attention(self):
         original = torch.nn.functional.scaled_dot_product_attention
-        with patch.object(torch.cuda, "is_available", return_value=False):
+        with (
+            patch.object(torch.cuda, "is_available", return_value=False),
+            patch("simpletuner.helpers.training.attention_backend.get_kohaku_fa_unavailable_reason") as probe,
+        ):
             AttentionBackendController.apply(SimpleNamespace(), AttentionPhase.TRAIN)
+        probe.assert_not_called()
         self.assertIs(torch.nn.functional.scaled_dot_product_attention, original)
         self.assertEqual(AttentionBackendController.active_backend(), "kohaku-fa-auto")
 
@@ -37,6 +41,7 @@ class KohakuFAIntegrationTests(unittest.TestCase):
         for capability in ((10, 0), (10, 3)):
             with (
                 self.subTest(capability=capability),
+                patch.object(torch.cuda, "is_available", return_value=True),
                 patch("simpletuner.helpers.training.attention_backend.get_kohaku_fa_unavailable_reason", return_value=None),
                 patch.object(torch.cuda, "get_device_capability", return_value=capability),
             ):
@@ -69,6 +74,7 @@ class KohakuFAIntegrationTests(unittest.TestCase):
         module = SimpleNamespace(automatic_scaled_dot_product_attention=kernel)
         for capability in ((8, 6), (8, 9), (9, 0), (12, 0), (12, 1)):
             with (
+                patch.object(torch.cuda, "is_available", return_value=True),
                 patch("simpletuner.helpers.training.attention_backend.get_kohaku_fa_unavailable_reason", return_value=None),
                 patch.object(torch.cuda, "get_device_capability", return_value=capability),
                 patch.dict("sys.modules", {"simpletuner.helpers.training.kohaku_fa_cute": module}),
@@ -152,6 +158,7 @@ class KohakuFAIntegrationTests(unittest.TestCase):
         kernel = Mock()
         module = SimpleNamespace(scaled_dot_product_attention=kernel, automatic_scaled_dot_product_attention=kernel)
         with (
+            patch.object(torch.cuda, "is_available", return_value=True),
             patch("simpletuner.helpers.training.attention_backend.get_kohaku_fa_unavailable_reason", return_value=None),
             patch.object(torch.cuda, "get_device_capability", return_value=(9, 0)),
             patch.dict("sys.modules", {"simpletuner.helpers.training.kohaku_fa_cute": module}),

@@ -57,8 +57,10 @@
     align-items: end;
 }
 
+.inference-notice,
 .inference-multigpu-warning {
     display: flex;
+    flex-wrap: wrap;
     flex: 0 0 100%;
     align-items: flex-start;
     gap: 0.625rem;
@@ -66,6 +68,12 @@
     margin: 0;
     padding: 0.75rem 1rem;
     font-size: 0.875rem;
+}
+
+.inference-notice span,
+.inference-multigpu-warning span {
+    flex: 1 1 18rem;
+    overflow-wrap: anywhere;
 }
 
 .inference-multigpu-warning i {

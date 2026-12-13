@@ -25,7 +25,7 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from enum import Enum
 from functools import cached_property, partial
 from pathlib import Path
@@ -89,6 +89,7 @@ from simpletuner.helpers.training.gpu_circuit_breaker import get_current_gpu_ind
 from simpletuner.helpers.training.iteration_tracker import IterationTracker
 from simpletuner.helpers.training.local_metrics import LocalMetricsTracker, record_timestep_distribution
 from simpletuner.helpers.training.min_snr_gamma import compute_snr
+from simpletuner.helpers.training.model_download import track_hub_downloads
 from simpletuner.helpers.training.multi_process import _get_rank as get_rank
 from simpletuner.helpers.training.multi_process import agree_process_failure, broadcast_object_from_main, should_log
 from simpletuner.helpers.training.optimizer_param import (
@@ -2668,17 +2669,21 @@ class Trainer:
             self.init_text_encoder(move_to_accelerator=move_to_accelerator)
 
     @contextmanager
-    def _loading_stage(self, key: str, label: str):
-        def report(status):
-            self._emit_event(lifecycle_stage_event(key=key, label=label, status=status, job_id=self.job_id))
+    def _loading_stage(self, key: str, label: str, *, message: str | None = None, completed_message: str | None = None):
+        def report(status, **kwargs):
+            return self._emit_event(lifecycle_stage_event(key=key, status=status, job_id=self.job_id, **kwargs))
 
-        report("running")
+        def download(detail, percent):
+            report("running", label=detail, percent=percent)
+
+        reporting = report("running", label=label, message=message)
         try:
-            yield
+            with track_hub_downloads(label, download) if reporting else nullcontext():
+                yield
         except Exception:
-            report("failed")
+            report("failed", label=label)
             raise
-        report("completed")
+        report("completed", label=label, message=completed_message, current=1, total=1, percent=100)
 
     def init_vae(self, move_to_accelerator: bool = True):
         if getattr(self.model, "AUTOENCODER_CLASS", None) is None:
@@ -2727,30 +2732,12 @@ class Trainer:
         webhook_msg = f"Loading model: `{self.config.pretrained_model_name_or_path}`..."
         # Send to Discord but don't emit event (lifecycle event below will handle that)
         self._send_webhook_msg(message=webhook_msg, emit_event=False)
-        self._emit_event(
-            lifecycle_stage_event(
-                key="init_load_base_model",
-                label="Loading base model",
-                status="running",
-                message=webhook_msg,
-                job_id=self.job_id,
-            )
-        )
-        self.model.load_model(move_to_device=False)
-        self.accelerator.wait_for_everyone()
-        self._report_cuda_usage_if_requested("after_base_model_load")
-        self._emit_event(
-            lifecycle_stage_event(
-                key="init_load_base_model",
-                label="Loading base model",
-                status="completed",
-                message="Base model has loaded.",
-                current=1,
-                total=1,
-                percent=100,
-                job_id=self.job_id,
-            ),
-        )
+        with self._loading_stage(
+            "init_load_base_model", "Loading base model", message=webhook_msg, completed_message="Base model has loaded."
+        ):
+            self.model.load_model(move_to_device=False)
+            self.accelerator.wait_for_everyone()
+            self._report_cuda_usage_if_requested("after_base_model_load")
 
     def init_data_backend(self):
         try:

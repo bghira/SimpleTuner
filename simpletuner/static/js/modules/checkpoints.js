@@ -66,6 +66,12 @@ if (!window.checkpointsManager) {
                     validation_resolution: ''
                 },
                 session: null,
+                localStartBlocker: null,
+                workers: [],
+                workerId: '',
+                workerCheck: null,
+                checkingWorker: false,
+                error: null,
                 interactivePrompt: '',
                 history: [],
                 historySelection: [],
@@ -83,6 +89,7 @@ if (!window.checkpointsManager) {
                 saveRetention: false,
                 cloudOutputs: false,
                 inferenceSources: false,
+                inferenceCheck: false,
                 inferenceStart: false,
                 inferenceHistory: false,
                 inferenceDelete: false,
@@ -167,6 +174,9 @@ if (!window.checkpointsManager) {
                 if (section === 'usage' && !this.disk && this.$refs.diskInputs.checkValidity()) {
                     this.estimateDisk(this.$refs.diskInputs);
                 } else if (section === 'inference') {
+                    this.inference.error = null;
+                    this.inference.workerId = '';
+                    this.inference.workerCheck = null;
                     this.selectInferenceTool(this.inference.activeTab);
                     this.loadActiveInferenceSession();
                 }
@@ -673,13 +683,19 @@ if (!window.checkpointsManager) {
             },
 
             async loadActiveInferenceSession() {
+                if (this.loading.inferenceCheck || this.loading.inferenceStart) return;
+                this.loading.inferenceCheck = true;
                 try {
                     const environment = await this.ensureEnvironment();
                     const response = await ApiClient.fetch(
                         `/api/checkpoints/inference/active?environment=${encodeURIComponent(environment)}`
                     );
                     const data = await this._inferenceJson(response);
+                    this.inference.localStartBlocker = data.local_start_blocker;
+                    this.inference.workers = data.workers || [];
+                    if (data.session || !this.inferenceWorker()) this.inference.workerCheck = null;
                     if (data.session) {
+                        this.inference.workerId = data.session.worker_id || '';
                         this.inference.session = data.session;
                         if (this.inferenceIsActive()) {
                             this.scheduleInferenceStatusPoll();
@@ -687,17 +703,17 @@ if (!window.checkpointsManager) {
                         return data.session;
                     }
 
-                    const currentStatus = this.inference.session?.status;
-                    const currentLooksLive = ['pending', 'queued', 'loading', 'running', 'unloading', 'cancelling', 'loaded']
-                        .includes(currentStatus);
+                    const currentLooksLive = this.inferenceIsActive() || this.inference.session?.status === 'loaded';
                     const currentEnvironment = this.inference.session?.environment || environment;
                     if (currentLooksLive && currentEnvironment === environment) {
                         this.inference.session = null;
                     }
                     return null;
                 } catch (error) {
-                    console.error('Failed to load active checkpoint inference session:', error);
+                    this.inference.error = error.message;
                     return null;
+                } finally {
+                    this.loading.inferenceCheck = false;
                 }
             },
 
@@ -819,8 +835,56 @@ if (!window.checkpointsManager) {
                 return data;
             },
 
+            inferenceWorker() {
+                return this.inference.workers.find(worker => worker.worker_id === this.inference.workerId);
+            },
+
+            inferenceBlocker() {
+                if (this.inferenceIsActive() || this.inference.session?.status === 'loaded') return '';
+                if (!this.inference.workerId) return this.inference.localStartBlocker;
+                if (!this.inferenceWorker()) return 'This worker is unavailable. Refresh or choose another destination.';
+                if (!this.inference.checkingWorker && !this.inference.workerCheck) return 'Check this worker before starting.';
+                return '';
+            },
+
+            async checkInferenceWorker(workerId) {
+                const state = this.inference;
+                if (state.session?.status === 'failed') state.session = null;
+                state.workerId = workerId;
+                state.workerCheck = null;
+                state.error = null;
+                if (!workerId) return;
+                state.checkingWorker = true;
+                try {
+                    const params = new URLSearchParams({environment: await this.ensureEnvironment(), worker_id: workerId});
+                    const response = await ApiClient.fetch('/api/checkpoints/inference/worker-check?' + params, {method: 'POST'});
+                    const result = await this._inferenceJson(response);
+                    if (state.workerId === workerId) state.workerCheck = result;
+                } catch (error) {
+                    if (state.workerId === workerId) state.error = error.message;
+                } finally {
+                    state.checkingWorker = false;
+                }
+            },
+
+            async refreshInferenceTargets() {
+                this.inference.error = null;
+                this.inference.workerCheck = null;
+                await this.loadActiveInferenceSession();
+                if (!this.inference.error && this.inferenceWorker() && !this.inferenceIsActive()) {
+                    await this.checkInferenceWorker(this.inference.workerId);
+                }
+            },
+
+            canStartInference() {
+                return !this.loading.inferenceCheck && !this.loading.inferenceStart && !this.inference.checkingWorker
+                    && !this.inferenceBlocker() && !this.inferenceIsActive() && this.inference.session?.status !== 'loaded'
+                    && this.inferenceSelection.length > 0 && this.inferencePromptCount() > 0;
+            },
+
             async startInference() {
-                if (this.loading.inferenceStart || !this.inferenceSelection.length || !this.inferencePromptCount()) return;
+                if (!this.canStartInference()) return;
+                this.inference.error = null;
                 this.loading.inferenceStart = true;
                 try {
                     const environment = await this.ensureEnvironment();
@@ -829,14 +893,15 @@ if (!window.checkpointsManager) {
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             environment,
+                            worker_id: this.inference.workerId || undefined,
                             checkpoint_names: this.inferenceSelection,
                             use_configured_prompt: this.inference.form.use_configured_prompt,
                             use_builtin_library: this.inference.form.use_builtin_library,
                             user_library_filename: this.inference.form.user_library_filename || null,
                             custom_prompts: this.inferenceCustomPrompts(),
                             filename_style: this.inference.form.filename_style,
-                            keep_loaded: this.inference.form.keep_loaded,
-                            streaming_preview: this.inference.form.streaming_preview,
+                            keep_loaded: !this.inference.workerId && this.inference.form.keep_loaded,
+                            streaming_preview: !this.inference.workerId && this.inference.form.streaming_preview,
                             idle_timeout_minutes: Number(this.inference.form.idle_timeout_minutes),
                             settings: this.inferenceSettings()
                         })
@@ -844,9 +909,9 @@ if (!window.checkpointsManager) {
                     this.inference.session = await this._inferenceJson(response);
                     this.scheduleInferenceStatusPoll();
                 } catch (error) {
-                    console.error('Failed to start checkpoint inference:', error);
-                    if (window.showToast) window.showToast(error.message, 'error');
+                    this.inference.error = error.message;
                 } finally {
+                    this.inference.workerCheck = null;
                     this.loading.inferenceStart = false;
                 }
             },
@@ -864,20 +929,21 @@ if (!window.checkpointsManager) {
                         `/api/checkpoints/inference/${encodeURIComponent(this.inference.session.session_id)}/status?environment=${encodeURIComponent(environment)}`
                     );
                     this.inference.session = await this._inferenceJson(response);
-                    const active = ['pending', 'loading', 'running', 'unloading'].includes(this.inference.session.status);
-                    if (active) {
+                    if (this.inferenceIsActive()) {
                         this.scheduleInferenceStatusPoll();
                     } else {
                         await this.loadInferenceHistory(1);
                     }
                 } catch (error) {
-                    console.error('Failed to poll inference status:', error);
-                    if (window.showToast) window.showToast(error.message, 'error');
+                    this.inference.error = error.message;
                 }
             },
 
             inferenceProgressPercent() {
                 const session = this.inference.session;
+                if (session?.status === 'transferring' && session.transfer_total) {
+                    return Math.min(100, Math.round(100 * (session.transferred || 0) / session.transfer_total));
+                }
                 if (!session?.total_prompts) return 0;
                 return Math.min(100, Math.round((session.completed_prompts || 0) / session.total_prompts * 100));
             },
@@ -895,7 +961,7 @@ if (!window.checkpointsManager) {
             },
 
             inferenceIsActive() {
-                return ['pending', 'queued', 'loading', 'running', 'unloading', 'cancelling']
+                return ['pending', 'queued', 'transferring', 'loading', 'running', 'returning', 'unloading', 'cancelling']
                     .includes(this.inference.session?.status);
             },
 
@@ -977,9 +1043,9 @@ if (!window.checkpointsManager) {
                             })
                         }
                     );
-                    await this._inferenceJson(response);
+                    const result = await this._inferenceJson(response);
                     this.inference.interactivePrompt = '';
-                    this.inference.session.status = 'running';
+                    this.inference.session.status = result.status;
                     this.scheduleInferenceStatusPoll();
                 } catch (error) {
                     if (window.showToast) window.showToast(error.message, 'error');

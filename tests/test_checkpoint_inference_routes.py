@@ -71,8 +71,25 @@ class CheckpointInferenceRoutesTestCase(_WebUIBaseTestCase, unittest.TestCase):
             response = self.client.get("/api/checkpoints/inference/active?environment=test")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"session": response_payload})
+        self.assertEqual(response.json(), {"session": response_payload, "local_start_blocker": None, "workers": []})
         active_environment_session.assert_called_once_with("test")
+
+    @patch("simpletuner.simpletuner_sdk.server.services.checkpoint_inference_service.APIState.get_state", return_value="job")
+    @patch("simpletuner.simpletuner_sdk.server.services.checkpoint_inference_service.process_keeper")
+    def test_local_training_blocks_start_without_submitting_inference(self, keeper, _state):
+        keeper.get_process_status.return_value = "running"
+        active = self.client.get("/api/checkpoints/inference/active?environment=test").json()
+        self.assertIn("Trigger Validation", active["local_start_blocker"])
+        response = self.client.post(
+            "/api/checkpoints/inference/start", json={"environment": "test", "checkpoint_names": ["checkpoint-50"]}
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], active["local_start_blocker"])
+        keeper.submit_job.assert_not_called()
+        keeper.get_process_status.return_value = "completed"
+        self.assertIsNone(
+            self.client.get("/api/checkpoints/inference/active?environment=test").json()["local_start_blocker"]
+        )
 
     def test_delete_history_forwards_selected_media_paths(self) -> None:
         response_payload = {"deleted_count": 2, "media_paths": ["one.png", "two.png"]}

@@ -564,7 +564,9 @@
     </section>
 
     <section class="card mb-4" id="checkpoint-panel-inference" role="tabpanel" aria-labelledby="checkpoint-tab-inference"
-             x-show="section === 'inference'" @input.stop @change.stop x-cloak>
+             x-show="section === 'inference'"
+             @training-status.window="if (section === 'inference' && !inference.session) loadActiveInferenceSession()"
+             @input.stop @change.stop x-cloak>
         {% include 'partials/checkpoint_inference.html' %}
     </section>
 

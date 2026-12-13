@@ -7,6 +7,9 @@
         {% endfor %}
         <span class="small text-muted ms-auto" x-show="inference.session">
             <span class="text-capitalize" x-text="inference.session?.status"></span>
+            <span x-show="inference.session?.worker_name"> · <span x-text="inference.session?.worker_name"></span></span>
+            <span x-show="inference.session?.status === 'transferring'" x-text="`${inferenceProgressPercent()}%`"></span>
+            <span x-show="inference.session?.cache_hit"> · Cached checkpoint</span>
             <span x-show="inference.session?.loaded_checkpoint" x-text="inference.session?.loaded_checkpoint"></span>
         </span>
     </div>
@@ -35,6 +38,34 @@
 
                 <hr>
 
+                <div class="d-flex align-items-baseline justify-content-between">
+                    <label class="form-label" for="inference-destination">Run on</label>
+                    <button type="button" class="btn btn-link btn-sm p-0"
+                            x-show="!inferenceIsActive() && inference.session?.status !== 'loaded'"
+                            :disabled="loading.inferenceStart || loading.inferenceCheck || inference.checkingWorker"
+                            @click="refreshInferenceTargets()">Refresh</button>
+                </div>
+                <select id="inference-destination" class="form-select form-select-sm"
+                        :disabled="loading.inferenceCheck || loading.inferenceStart || inference.checkingWorker || inferenceIsActive() || inference.session?.status === 'loaded'"
+                        @change="checkInferenceWorker($event.target.value)">
+                    <option value="" :selected="!inference.workerId">Local accelerator</option>
+                    <template x-for="worker in inference.workers" :key="worker.worker_id">
+                        <option :value="worker.worker_id" :selected="worker.worker_id === inference.workerId"
+                                x-text="worker.name + (worker.gpu ? ' · ' + worker.gpu : '')"></option>
+                    </template>
+                    <template x-if="inference.workerId && !inferenceWorker()">
+                        <option :value="inference.workerId" selected x-text="inference.session?.worker_name || 'Unavailable worker'"></option>
+                    </template>
+                </select>
+                <div class="small mt-2 mb-3 text-break" aria-live="polite">
+                    <span x-show="!inference.workerId && !inference.workers.length">No idle inference workers connected.</span>
+                    <span x-show="inference.checkingWorker">Checking model access and transfer speed…</span>
+                    <span x-show="inference.workerCheck" x-text="inference.workerCheck && `${inference.workerCheck.repo} · ${inference.workerCheck.access} · ${(inference.workerCheck.gbps * 1000).toFixed(1)} Mbps`"></span>
+                    <p class="text-muted mt-1 mb-0" x-show="inference.workerId">
+                        The worker keeps a copy of each checkpoint in its Hugging Face cache.
+                        It returns finished outputs to History and unloads the model.
+                    </p>
+                </div>
                 <h6 class="mb-3">Output</h6>
                 <label class="form-label small" for="inference-filename-style">Filename format</label>
                 <select id="inference-filename-style"
@@ -47,7 +78,7 @@
                     <option value="content-hash">Content hash</option>
                 </select>
 
-                <div class="form-check form-switch mb-2">
+                <div class="form-check form-switch mb-2" x-show.important="!inference.workerId">
                     <input class="form-check-input"
                            type="checkbox"
                            id="inference-keep-loaded"
@@ -56,7 +87,7 @@
                            :disabled="inferenceSelection.length !== 1">
                     <label class="form-check-label" for="inference-keep-loaded">Keep model loaded</label>
                 </div>
-                <div class="form-check form-switch mb-2">
+                <div class="form-check form-switch mb-2" x-show.important="!inference.workerId">
                     <input class="form-check-input"
                            type="checkbox"
                            id="inference-streaming-preview"
@@ -65,7 +96,7 @@
                            :disabled="inferenceIsActive() || inference.session?.status === 'loaded'">
                     <label class="form-check-label" for="inference-streaming-preview">Streaming preview</label>
                 </div>
-                <div x-show="inference.form.keep_loaded" x-cloak>
+                <div x-show="!inference.workerId && inference.form.keep_loaded" x-cloak>
                     <label class="form-label small" for="inference-idle-timeout">Idle timeout (minutes)</label>
                     <input id="inference-idle-timeout"
                            type="number"
@@ -269,8 +300,16 @@
     </div>
 </div>
 <div class="card-footer d-flex flex-wrap gap-2 justify-content-end" x-show.important="checkpointSource === 'local' && inference.activeTab === 'setup'">
+    <div id="inference-notice" class="alert inference-notice" role="alert" x-cloak
+         :class="inference.error ? 'alert-danger' : 'alert-warning'"
+         x-show="inference.error || inferenceBlocker() || inference.session?.status === 'failed'">
+        <span x-text="inference.error || (inference.session?.status === 'failed' && (inference.session.message || 'Inference failed.')) || inferenceBlocker()"></span>
+        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
+                x-show="inferenceBlocker() || inference.workerId" :disabled="loading.inferenceCheck || inference.checkingWorker"
+                @click="refreshInferenceTargets()">Check again</button>
+    </div>
     <div class="alert alert-warning inference-multigpu-warning"
-         x-show="inferenceMultigpuWarning()"
+         x-show="!inference.error && !inferenceBlocker() && inference.session?.status !== 'failed' && inferenceMultigpuWarning()"
          x-cloak
          role="alert">
         <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
@@ -285,9 +324,10 @@
     <button type="button"
             class="btn btn-primary"
             x-show="!inferenceIsActive() && inference.session?.status !== 'loaded'"
-            :disabled="loading.inferenceStart || inferenceSelection.length === 0 || inferencePromptCount() === 0"
+            aria-describedby="inference-notice"
+            :disabled="!canStartInference()"
             @click="startInference()">
         <i class="fas fa-play me-1"></i>
-        <span x-text="loading.inferenceStart ? 'Starting...' : `Run ${inferenceRunCount()} generation${inferenceRunCount() === 1 ? '' : 's'}`"></span>
+        <span x-text="loading.inferenceStart ? (inference.workerId ? 'Verifying checkpoints…' : 'Starting…') : `Run ${inferenceRunCount()} generation${inferenceRunCount() === 1 ? '' : 's'}`"></span>
     </button>
 </div>

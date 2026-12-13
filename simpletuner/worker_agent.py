@@ -181,6 +181,8 @@ class WorkerAgent:
         self._job_config_path: Path | None = None
         self._response_tasks: set[asyncio.Task] = set()
         self._dataset_preflight_task: asyncio.Task | None = None
+        self._inference_task: asyncio.Task | None = None
+        self._finished_inference_id: str | None = None
         self._system_metrics = SystemMetricsSampler(output_dir=Path.cwd())
 
     @staticmethod
@@ -334,6 +336,7 @@ class WorkerAgent:
                         "checkpoint_browsing": "true",
                         "checkpoint_gallery": "true",
                         "model_cache": "true",
+                        "checkpoint_inference": "true",
                         "dataset_preflight": "true",
                     },
                 ) as response:
@@ -348,6 +351,8 @@ class WorkerAgent:
                         await self._handle_sse_line(line)
         finally:
             self._throughput.close()
+            if self._inference_task:
+                await self._stop_current_job()
             if self._dataset_preflight_task and not self._dataset_preflight_task.done():
                 self._dataset_preflight_task.cancel()
                 await asyncio.gather(self._dataset_preflight_task, return_exceptions=True)
@@ -406,6 +411,16 @@ class WorkerAgent:
         elif event_type == "dataset_preflight":
             if self._dataset_preflight_task is None or self._dataset_preflight_task.done():
                 self._dataset_preflight_task = self._start_response(self._run_dataset_preflight(event))
+        elif event_type == "inference_check":
+            from simpletuner.worker_inference import check
+
+            self._start_response(asyncio.to_thread(check, self.config, event))
+        elif event_type == "checkpoint_inference":
+            if not self.current_job:
+                self.current_job = {"job_id": event["job_id"], "type": event_type}
+                self._log_tail = ""
+                self._inference_task = self._start_response(self._run_inference(event))
+                await asyncio.sleep(0)
         elif event_type == "model_cache":
             await self._handle_model_cache(event)
         elif event_type == "job_checkpoints":
@@ -427,6 +442,19 @@ class WorkerAgent:
             self.shutdown_requested = True
         elif event_type == "ping":
             pass  # Keepalive, no action needed
+
+    async def _run_inference(self, event):
+        from simpletuner.worker_inference import run
+
+        try:
+            await run(self.config, event)
+        except httpx.HTTPError as exc:
+            logger.warning("Could not report inference status: %s", type(exc).__name__)
+        finally:
+            self.current_job = None
+            self._inference_task = None
+            self._finished_inference_id = event["job_id"]
+            await self._send_heartbeat()
 
     async def _update_source(self, event: dict) -> None:
         if event.get("session_id") != self.session_id:
@@ -1216,6 +1244,10 @@ class WorkerAgent:
 
     async def _stop_current_job(self, *, report_cancelled: bool = True):
         """Stop the current training job"""
+        if self._inference_task:
+            self._inference_task.cancel()
+            await asyncio.gather(self._inference_task, return_exceptions=True)
+            return
         self._stopping_job = self.current_job
         if self._copy_start:
             await self._copy_start
@@ -1319,17 +1351,21 @@ class WorkerAgent:
         }
         if self.current_job and self._log_tail:
             payload["log_tail"] = self._log_tail
+        if not self.current_job and self._finished_inference_id:
+            payload["finished_inference_id"] = self._finished_inference_id
         if system_metrics:
             payload["system_metrics"] = system_metrics
 
         try:
             async with httpx.AsyncClient() as client:
-                await client.post(
+                response = await client.post(
                     f"{self.config.orchestrator_url}/api/workers/heartbeat",
                     headers={"X-Worker-Token": self.config.worker_token},
                     json=payload,
                     timeout=10,
                 )
+                if response.is_success and payload.get("finished_inference_id") == self._finished_inference_id:
+                    self._finished_inference_id = None
         except Exception as e:
             logger.warning(f"Heartbeat failed: {e}")
 

@@ -31,6 +31,8 @@ from simpletuner.simpletuner_sdk.server.services.worker_checkpoint_service impor
     get_checkpoint_assets,
 )
 
+from . import worker_inference
+
 router = APIRouter(prefix="/api/checkpoints", tags=["checkpoints"])
 
 
@@ -83,6 +85,7 @@ class InferenceSettings(BaseModel):
 
 class StartInferenceRequest(BaseModel):
     environment: str
+    worker_id: str | None = None
     checkpoint_names: List[str] = Field(..., min_length=1)
     use_configured_prompt: bool = True
     use_builtin_library: bool = False
@@ -313,30 +316,42 @@ async def checkpoint_gallery_asset(
 @router.get("/inference/active")
 async def active_inference_session(
     environment: str = Query(...),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    return {"session": _call_service(CHECKPOINT_INFERENCE_SERVICE.active_environment_session, environment)}
+    return {
+        "session": worker_inference.current(user, environment)
+        or _call_service(CHECKPOINT_INFERENCE_SERVICE.active_environment_session, environment),
+        "local_start_blocker": CHECKPOINT_INFERENCE_SERVICE.local_start_blocker(),
+        "workers": [
+            {"worker_id": worker.worker_id, "name": worker.name, "gpu": worker.gpu_info.get("name")}
+            for worker in (await worker_inference.targets(user)).values()
+        ],
+    }
+
+
+@router.post("/inference/worker-check")
+async def check_inference_worker(environment: str, worker_id: str, user: User = Depends(get_current_user)):
+    try:
+        return await worker_inference.check(user, worker_id, environment)
+    except CheckpointInferenceServiceError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
 
 
 @router.post("/inference/start")
 async def start_inference(
     request: StartInferenceRequest,
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    return _call_service(
-        CHECKPOINT_INFERENCE_SERVICE.start,
-        environment=request.environment,
-        checkpoint_names=request.checkpoint_names,
-        use_configured_prompt=request.use_configured_prompt,
-        use_builtin_library=request.use_builtin_library,
-        user_library_filename=request.user_library_filename,
-        custom_prompts=request.custom_prompts,
-        filename_style=request.filename_style,
-        keep_loaded=request.keep_loaded,
-        streaming_preview=request.streaming_preview,
-        idle_timeout_minutes=request.idle_timeout_minutes,
-        settings=request.settings.model_dump(exclude_none=True),
-    )
+    if worker_inference.current(user, request.environment):
+        raise HTTPException(409, "A worker is already running inference for this environment.")
+    options = request.model_dump(exclude={"worker_id", "settings"})
+    options["settings"] = request.settings.model_dump(exclude_none=True)
+    if request.worker_id is not None:
+        try:
+            return await worker_inference.start(user, request.worker_id, options)
+        except CheckpointInferenceServiceError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+    return _call_service(CHECKPOINT_INFERENCE_SERVICE.start, **options)
 
 
 @router.get("/inference/{session_id}/status")
@@ -345,7 +360,14 @@ async def inference_status(
     environment: str = Query(...),
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    return _call_service(CHECKPOINT_INFERENCE_SERVICE.status, environment, session_id)
+    state = _call_service(CHECKPOINT_INFERENCE_SERVICE.status, environment, session_id)
+    if (
+        state.get("worker_id")
+        and session_id not in worker_inference.active
+        and state["status"] not in {"completed", "failed", "cancelled"}
+    ):
+        state.update(status="failed", message="The orchestrator lost the worker inference session.")
+    return state
 
 
 @router.post("/inference/{session_id}/generate")
@@ -379,7 +401,9 @@ async def cancel_inference(
     request: InferenceSessionRequest,
     _user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    return _call_service(CHECKPOINT_INFERENCE_SERVICE.stop, request.environment, session_id, cancel=True)
+    return worker_inference.cancel(_user, request.environment, session_id) or _call_service(
+        CHECKPOINT_INFERENCE_SERVICE.stop, request.environment, session_id, cancel=True
+    )
 
 
 @router.get("/inference/history")

@@ -1,5 +1,8 @@
+import base64
+import tempfile
 import unittest
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
 
@@ -52,6 +55,44 @@ class TestValidationVideoMux(unittest.TestCase):
             validation_video._mux_audio_into_video(video_path, MagicMock(), 16000)
 
         self.assertEqual(mock_run.call_args.args[0][0], "/venv/bin/imageio-ffmpeg")
+
+
+class TestValidationVideoWebhook(unittest.TestCase):
+    def test_mixed_results_attach_stills_and_encoded_videos_to_one_callback(self):
+        from simpletuner.helpers.training import validation_video
+        from simpletuner.helpers.webhooks.handler import WebhookHandler
+
+        image = Image.new("RGB", (8, 8))
+        frames = [image, image]
+
+        handler = WebhookHandler(
+            None,
+            "test",
+            webhook_config={"webhook_type": "raw", "callback_url": "http://localhost/callback"},
+            send_video=True,
+        )
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(validation_video.StateTracker, "get_webhook_handler", return_value=handler),
+            patch.object(handler, "send") as send,
+            patch("requests.post") as post,
+        ):
+            path = Path(directory, "clip.mp4")
+            path.write_bytes(b"encoded video")
+            validation_video.log_videos_to_webhook({"sample": [image, frames]}, {"sample": [path]}, "sample", "Prompt", {})
+
+        post.assert_called_once()
+        callback = post.call_args.kwargs["json"]
+        self.assertEqual(callback["type"], "training.validation")
+        self.assertEqual(len(callback["images"]), 1)
+        with Image.open(BytesIO(base64.b64decode(callback["images"][0]))) as sent:
+            self.assertEqual(sent.tobytes(), image.tobytes())
+        self.assertEqual(
+            callback["videos"][0]["src"], "data:video/mp4;base64," + base64.b64encode(b"encoded video").decode()
+        )
+        self.assertEqual(len(send.call_args_list), 2)
+        self.assertEqual(send.call_args_list[0].kwargs["images"], [image])
+        self.assertEqual(send.call_args_list[1].kwargs["videos"][0].getvalue(), b"encoded video")
 
 
 class TestValidationVideoTrackerLogging(unittest.TestCase):
