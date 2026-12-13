@@ -5,14 +5,18 @@ from typing import Callable
 
 from pydantic import BaseModel, Field
 
-from ..worker_pools import Member, Placement, PoolName
+from ..worker_pools import Member, Placement, PoolName, PricingPolicy
 from .async_base import AsyncSQLiteStore
 
 
 class PoolSettings(BaseModel):
     pools: dict[PoolName, list[Member]] = Field(default_factory=dict)
+    pricing_policies: dict[PoolName, PricingPolicy] = Field(default_factory=dict)
     bans: dict[int, str] = Field(default_factory=dict)
     hero_dismissed: bool = False
+
+    def pricing_policy(self, pool: str) -> PricingPolicy:
+        return self.pricing_policies.get(pool, "lowest_total")
 
     def add(self, pool: str, member: Member):
         members = self.pools.setdefault(pool, [])
@@ -25,6 +29,7 @@ class PoolSettings(BaseModel):
             members.remove(member)
             if not members:
                 del self.pools[pool]
+                self.pricing_policies.pop(pool, None)
 
     def vast(self):
         pools = {}

@@ -58,8 +58,8 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.vast = Member(provider="vast", target="31")
         self.cog = Member(provider="replicate", target="h100:version")
         await self.store.update(7, lambda settings: settings.add("fast", self.cog))
-        self.first = Offer(member=self.vast, offer_id="123", hardware="1 × 4090", usd_per_hour=0.3)
-        self.second = Offer(member=self.cog, offer_id="version", hardware="H100", usd_per_hour=5.4)
+        self.first = Offer(member=self.vast, offer_id="123", hardware="1 × 4090", total_vram_mib=24576, usd_per_hour=0.3)
+        self.second = Offer(member=self.cog, offer_id="version", hardware="H100", total_vram_mib=81920, usd_per_hour=5.4)
         self.providers = {}
         for quote in [self.second, self.first]:
             self.providers[quote.member.provider] = SimpleNamespace(
@@ -120,12 +120,71 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(settings.bans, {99: "Bad network"})
         self.assertTrue(settings.hero_dismissed)
         self.assertFalse((await self.store.settings(8)).pools)
-        ranked, errors = await rank_offers(self.providers, [self.cog, self.vast], self.start)
+        policy = settings.pricing_policy("fast")
+        self.assertEqual(policy, "lowest_total")
+        ranked, errors = await rank_offers(self.providers, [self.cog, self.vast], self.start, policy)
         self.assertEqual(ranked, [self.first, self.second])
         self.assertFalse(errors)
         self.providers["vast"].quotes.side_effect = httpx.ConnectTimeout("Unavailable")
-        ranked, errors = await rank_offers(self.providers, [self.cog, self.vast], self.start)
+        ranked, errors = await rank_offers(self.providers, [self.cog, self.vast], self.start, policy)
         self.assertEqual((ranked, errors), ([self.second], ["vast"]))
+
+    async def test_priorities_use_estimated_cost_components_and_break_ties_by_total(self):
+        def quote(identifier, base, transfer, vram):
+            return Offer(
+                member=self.vast,
+                offer_id=identifier,
+                hardware="4090",
+                total_vram_mib=vram * 1024,
+                base_usd_per_hour=base,
+                transfer_usd_per_hour=transfer,
+                usd_per_hour=base + transfer,
+            )
+
+        self.providers["vast"].quotes.return_value = [
+            quote("d", 2, 1, 24),
+            quote("c", 2, 1, 24),
+            quote("b", 1, 3, 32),
+            quote("a", 1, 4, 80),
+        ]
+        for policy, expected in (
+            ("lowest_total", ["c", "d", "b", "a", "version"]),
+            ("best_vram_value", ["a", "version", "c", "d", "b"]),
+            ("lowest_base", ["b", "a", "c", "d", "version"]),
+            ("lowest_transfer", ["version", "c", "d", "b", "a"]),
+        ):
+            with self.subTest(policy=policy):
+                ranked, _ = await rank_offers(self.providers, [self.vast, self.cog], self.start, policy)
+                self.assertEqual([offer.offer_id for offer in ranked], expected)
+
+    async def test_value_handles_zero_price_and_requires_known_capacity(self):
+        self.first.usd_per_hour = 0
+        missing = self.first.model_copy(update={"offer_id": "unknown", "total_vram_mib": None})
+        self.providers["vast"].quotes.return_value = [missing, self.first]
+        ranked, _ = await rank_offers(self.providers, [self.cog, self.vast], self.start, "best_vram_value")
+        self.assertEqual(ranked, [self.first, self.second])
+
+    async def test_priority_never_overrides_total_price_limit(self):
+        self.first.transfer_usd_per_hour = 1.7
+        self.first.usd_per_hour = 2
+        self.start.pricing_policy = "best_vram_value"
+        self.start.max_usd_per_hour = 2
+        await self.store.submit(self.state)
+        self.assertEqual((await self.advance()).selected, self.first)
+        self.providers["replicate"].launch.assert_not_awaited()
+
+    async def test_value_priority_respects_provider_budget_and_requotes(self):
+        self.first.transfer_usd_per_hour = 1.7
+        self.first.usd_per_hour = 2
+        self.start.pricing_policy = "best_vram_value"
+        await self.jobs.save_provider_config(
+            "replicate", dict(cost_limit_amount=0.001, cost_limit_enabled=True, cost_limit_action="block")
+        )
+        await self.store.submit(self.state)
+        self.assertEqual((await self.advance()).phase, "queued")
+        self.providers["replicate"].launch.assert_not_awaited()
+        self.assertEqual((await self.advance()).selected, self.first)
+        self.assertEqual(self.providers["vast"].quotes.await_count, 2)
 
     async def test_timeout_must_verify_release_before_other_provider_launch(self):
         await self.store.submit(self.state)
@@ -197,14 +256,65 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.advance()).phase, "ready")
         self.providers["vast"].release.assert_not_awaited()
 
-    async def test_api_scope_remote_access_and_duplicate_start(self):
-        app = FastAPI()
+    def pool_api(self, app, user):
         app.include_router(pools.router)
-        user = SimpleNamespace(id=7)
         app.dependency_overrides[pools.manage_workers] = lambda: user
         app.dependency_overrides[pools.check_access] = lambda: user
         app.dependency_overrides[pools.get_pool_store] = lambda: self.store
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+    async def test_pricing_policy_is_scoped_to_existing_pool_and_removed_with_last_member(self):
+        await self.store.update(7, lambda settings: settings.add("other", self.cog))
+        user = SimpleNamespace(id=7)
+        url = "/worker-pools/pricing-policy"
+        body = {"pool": "fast", "pricing_policy": "lowest_base"}
+        async with self.pool_api(FastAPI(), user) as api:
+            self.assertEqual((await api.put(url, json=dict(body, pricing_policy="invalid"))).status_code, 422)
+            self.assertEqual((await api.put(url, json=body)).json(), {"fast": "lowest_base"})
+            await self.store.close()
+            settings = await self.store.settings(7)
+            self.assertEqual(settings.pricing_policy("other"), "lowest_total")
+            self.assertEqual((await api.get("/worker-pools")).json()["pricing_policies"], {"fast": "lowest_base"})
+            user.id = 8
+            self.assertEqual((await api.put(url, json=body)).status_code, 404)
+            self.assertEqual((await api.get("/worker-pools")).json()["pricing_policies"], {})
+            await self.store.update(7, lambda settings: settings.remove("fast", self.cog))
+            self.assertEqual((await self.store.settings(7)).pricing_policy("fast"), "lowest_base")
+            await self.store.update(7, lambda settings: settings.remove("fast", self.vast))
+            await self.store.update(7, lambda settings: settings.add("fast", self.vast))
+            self.assertEqual((await self.store.settings(7)).pricing_policy("fast"), "lowest_total")
+
+    async def test_quoted_policy_is_checked_at_submission_and_pinned_for_retries(self):
+        app = FastAPI()
+        app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
+        app.state.pool_dispatch = asyncio.get_running_loop().create_future()
+        self.first.transfer_usd_per_hour = 0.5
+        self.first.usd_per_hour = 0.8
+        self.providers["replicate"].launch.side_effect = Rejected
+        url = "/worker-pools/pricing-policy"
+        policy = {"pool": "fast", "pricing_policy": "lowest_transfer"}
+        body = self.start.model_dump(mode="json")
+        async with self.pool_api(app, SimpleNamespace(id=7)) as api:
+            await api.put(url, json=policy)
+            with patch.object(pools, "pool_providers", return_value=self.providers):
+                requirements = dict(pool="fast", num_gpus=1, min_hours=6, min_vram_gb=24)
+                preview = (await api.post("/worker-pools/quotes", json=requirements)).json()
+            self.assertEqual([q["offer_id"] for q in preview["offers"]], ["version", "123"])
+            self.assertEqual(preview["pricing_policy"], "lowest_transfer")
+            deployments = "/worker-pools/deployments"
+            self.assertEqual((await api.post(deployments, json=body)).status_code, 409)
+            body["pricing_policy"] = preview["pricing_policy"]
+            self.assertEqual((await api.post(deployments, json=body)).status_code, 202)
+            await api.put(url, json=dict(policy, pricing_policy="lowest_total"))
+            await self.store.close()
+            self.assertEqual((await self.advance()).selected, self.second)
+            self.assertEqual((await self.advance()).selected, self.first)
+            self.assertEqual((await api.get(deployments)).json()[0]["pricing_policy"], "lowest_transfer")
+
+    async def test_api_scope_remote_access_and_duplicate_start(self):
+        app = FastAPI()
+        user = SimpleNamespace(id=7)
+        async with self.pool_api(app, user) as api:
             profiles = (await api.get("/worker-pools")).json()["profiles"]
             self.assertEqual({p["id"]: p["num_gpus"] for p in profiles}["h100-x4"], 4)
             url = "/worker-pools/deployments"
@@ -253,6 +363,8 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             await provider.launch(quotes[0], "worker", "token", "https://example.test")
             self.assertEqual(client.deploy.await_args.kwargs["disk_gb"], 240)
             self.assertEqual([(q.offer_id, q.usd_per_hour) for q in quotes], [("124", 1.3)])
+            self.assertEqual((quotes[0].base_usd_per_hour, quotes[0].transfer_usd_per_hour), (0.3, 1))
+            self.assertEqual(quotes[0].total_vram_mib, 23900)
 
     async def test_pool_search_keeps_speed_requirements_and_excludes_unmeasured_profiles(self):
         self.start.min_download_mbps = 800
@@ -288,6 +400,10 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             quotes = await provider.quotes(["h100:version", "h100:old"], self.start)
             self.assertEqual(len(quotes), 1)
             self.assertEqual(quotes[0].usd_per_hour, 3.6)
+            self.assertEqual((quotes[0].base_usd_per_hour, quotes[0].transfer_usd_per_hour), (3.6, 0))
+            self.start.num_gpus = 4
+            [multi] = await provider.quotes(["h100-x4:version"], self.start)
+            self.assertEqual(multi.total_vram_mib, 4 * 80 * 1024)
 
     async def test_reject_then_select_another_approved_offer_on_same_host(self):
         alternative = self.first.model_copy(update={"offer_id": "456", "usd_per_hour": 0.32})

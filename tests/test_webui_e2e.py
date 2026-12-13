@@ -11062,7 +11062,7 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 window.fetch = async (url, options={}) => {
                     if (!url.startsWith?.(base)) return original(url, options);
                     const path = url.slice(base.length);
-                    if (!path) return Response.json({pools, profiles:[
+                    if (!path) return Response.json({pools, pricing_policies:{}, profiles:[
                         {id:'h100', label:'H100', num_gpus:1}, {id:'h100-x4', label:'4x H100', num_gpus:4}]});
                     if (path.startsWith('/replicate/versions?')) return Response.json(['a'.repeat(64)]);
                     if (path === '/members') {
@@ -11071,7 +11071,8 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
                         return Response.json(pools);
                     }
                     if (path === '/deployments') return Response.json([{request_id:'abc',pool:'Training',
-                        selected:{member:pools.Training[0]}, resource:'abc123', phase:'ready',attempts:1}]);
+                        pricing_policy:'lowest_total', selected:{member:pools.Training[0]},
+                        resource:'abc123', phase:'ready',attempts:1}]);
                     throw new Error('Unexpected pool request');
                 };
                 """
@@ -11108,6 +11109,38 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("replicate_pool", scenario)
 
+    def test_pool_pricing_priority_is_saved_per_pool(self):
+        url = f"{self.base_url}/api/cloud/worker-pools/members"
+        for name in ("Training", "Testing"):
+            body = {"pool": name, "member": {"provider": "vast", "target": "31"}}
+            requests.put(url, json=body, timeout=10).raise_for_status()
+            self.addCleanup(requests.delete, url, json=body, timeout=10)
+
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+
+            def field(selector):
+                return wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+
+            def open_pools():
+                driver.get(f"{self.base_url}/web/trainer#cloud")
+                self.dismiss_onboarding(driver)
+                field("[data-provider-tab='vast']").click()
+                field("#cloud-open-pools").click()
+                Select(field("#pool-name")).select_by_visible_text("Training")
+                return Select(field("#pool-pricing-policy"))
+
+            priority = open_pools()
+            self.assertEqual(priority.first_selected_option.text, "Lowest estimated total")
+            priority.select_by_value("lowest_base")
+            Select(field("#pool-name")).select_by_visible_text("Testing")
+            self.assertEqual(priority.first_selected_option.text, "Lowest estimated total")
+            field("[aria-label='Close worker pools']").click()
+            driver.refresh()
+            self.assertEqual(open_pools().first_selected_option.text, "Lowest base rate")
+
+        self.for_each_browser("pool_pricing", scenario)
+
     def test_mixed_pool_approval_and_cancel_from_either_provider(self):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
@@ -11125,18 +11158,31 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 const original = window.fetch.bind(window);
                 const base = '/api/cloud/worker-pools';
                 const pools = {};
+                const pricing_policies = {};
                 window.fetch = async (url, options={}) => {
                     if (!url.startsWith?.(base)) return original(url, options);
                     const path = url.slice(base.length);
-                    if (!path) return Response.json({pools, profiles:[{id:'h100', label:'H100', num_gpus:1}]});
+                    if (!path) return Response.json({pools, pricing_policies,
+                        profiles:[{id:'h100', label:'H100', num_gpus:1}]});
                     if (path === '/members') {
                         const {pool, member} = JSON.parse(options.body);
                         (pools[pool] ||= []).push(member);
                         return Response.json(pools);
                     }
                     if (path.startsWith('/replicate/versions?')) return Response.json(['pinned-version']);
-                    if (path === '/quotes') return Response.json({unavailable:[], offers:pools.fast.map((member,i) =>
-                        ({member,offer_id:String(i), hardware:'H100',usd_per_hour:i+1}))});
+                    if (path === '/pricing-policy') {
+                        const {pool, pricing_policy} = JSON.parse(options.body);
+                        pricing_policies[pool] = pricing_policy;
+                        return Response.json(pricing_policies);
+                    }
+                    if (path === '/quotes') {
+                        const pricing_policy = pricing_policies.fast || 'lowest_total';
+                        const offers = pools.fast.map((member,i) => ({member, offer_id:String(i),
+                            hardware:i ? 'H100' : '4090', total_vram_mib:i ? 81920 : 24576,
+                            usd_per_hour:i+1, base_usd_per_hour:i ? 2 : 0.5, transfer_usd_per_hour:i ? 0 : 0.5}));
+                        if (pricing_policy === 'best_vram_value') offers.reverse();
+                        return Response.json({unavailable:[], offers, pricing_policy});
+                    }
                     if (path === '/deployments' && options.method === 'POST') {
                         window.approval = JSON.parse(options.body);
                         return Response.json({});
@@ -11146,6 +11192,7 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
                         return Response.json({});
                     }
                     if (path === '/deployments') return Response.json([{request_id:'abc',pool:'fast',
+                        pricing_policy:window.approval.pricing_policy,
                         phase:window.cancelled ? 'cancelled' : 'connecting',attempts:1,cancel:!!window.cancelled}]);
                     throw new Error('Unexpected pool path');
                 };
@@ -11165,15 +11212,26 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
             click("#cloud-open-pools")
             click("#pool-compare")
             wait.until(EC.text_to_be_present_in_element(dialog, "Over limit"))
+            first = (By.CSS_SELECTOR, "#cloud-worker-pools tbody tr:first-of-type")
+            self.assertIn("Vast.ai", driver.find_element(*first).text)
+            Select(driver.find_element(By.ID, "pool-pricing-policy")).select_by_value("best_vram_value")
+            wait.until(EC.invisibility_of_element_located((By.ID, "pool-start")))
+            click("#pool-compare")
+            wait.until(EC.text_to_be_present_in_element(first, "Replicate"))
+            self.assertIn("Over limit", driver.find_element(*first).text)
+            self.assertIn("40.00", driver.find_element(*first).text)
             self.assertIsNone(driver.execute_script("return window.approval"))
             limit = driver.find_element(By.ID, "pool-limit")
+            self.assertEqual(limit.get_property("value"), "1")
             limit.send_keys(Keys.HOME, Keys.DELETE, "2")
             wait.until_not(EC.text_to_be_present_in_element(dialog, "Over limit"))
             click("#pool-start")
             wait.until(EC.text_to_be_present_in_element(dialog, "connecting"))
             body = driver.execute_script("return window.approval")
             self.assertEqual(body["max_usd_per_hour"], 2)
-            self.assertEqual([q["member"]["provider"] for q in body["offers"]], ["vast", "replicate"])
+            self.assertEqual(body["pricing_policy"], "best_vram_value")
+            self.assertEqual([q["member"]["provider"] for q in body["offers"]], ["replicate", "vast"])
+            self.assertIn("Most GPU memory per dollar", driver.find_element(*dialog).text)
             click("#cloud-worker-pools > section .btn-outline-danger")
             wait.until(EC.text_to_be_present_in_element(dialog, "cancelled"))
 

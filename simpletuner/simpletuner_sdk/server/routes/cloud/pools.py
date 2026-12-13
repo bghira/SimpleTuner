@@ -14,7 +14,16 @@ from ...services.cloud.auth.models import User
 from ...services.cloud.pool_providers import ReplicatePoolProvider, pool_providers
 from ...services.cloud.replicate_profiles import REPLICATE_HARDWARE_PROFILES, list_replicate_hardware_profiles
 from ...services.cloud.storage.worker_pools import WorkerPoolStore
-from ...services.cloud.worker_pools import Member, Placement, PoolName, PoolScheduler, Requirements, Start, rank_offers
+from ...services.cloud.worker_pools import (
+    Member,
+    Placement,
+    PoolName,
+    PoolScheduler,
+    PricingPolicy,
+    Requirements,
+    Start,
+    rank_offers,
+)
 from ...services.worker_repository import get_worker_repository
 
 logger = logging.getLogger(__name__)
@@ -32,9 +41,31 @@ class Membership(BaseModel):
     member: Member
 
 
+class PoolPricing(BaseModel, extra="forbid"):
+    pool: PoolName
+    pricing_policy: PricingPolicy
+
+
 @router.get("")
 async def pools(user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)):
-    return {"pools": (await store.settings(user.id)).pools, "profiles": list_replicate_hardware_profiles()}
+    settings = await store.settings(user.id)
+    return {
+        "pools": settings.pools,
+        "pricing_policies": settings.pricing_policies,
+        "profiles": list_replicate_hardware_profiles(),
+    }
+
+
+@router.put("/pricing-policy")
+async def set_pricing_policy(
+    body: PoolPricing, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    def change(settings):
+        if body.pool not in settings.pools:
+            raise HTTPException(404, "Worker pool not found.")
+        settings.pricing_policies[body.pool] = body.pricing_policy
+
+    return (await store.update(user.id, change)).pricing_policies
 
 
 @router.get("/replicate/versions")
@@ -79,9 +110,10 @@ async def remove_member(
 
 @router.post("/quotes")
 async def quotes(body: Requirements, user: User = Depends(manage_workers), store: WorkerPoolStore = Depends(get_pool_store)):
-    members = (await store.settings(user.id)).pools.get(body.pool, [])
-    offers, unavailable = await rank_offers(pool_providers(user.id), members, body)
-    return {"offers": offers, "unavailable": unavailable}
+    settings = await store.settings(user.id)
+    policy = settings.pricing_policy(body.pool)
+    offers, unavailable = await rank_offers(pool_providers(user.id), settings.pools.get(body.pool, []), body, policy)
+    return {"offers": offers, "unavailable": unavailable, "pricing_policy": policy}
 
 
 @router.post("/deployments", status_code=202)
@@ -94,9 +126,12 @@ async def deploy(
     dispatcher = getattr(request.app.state, "pool_dispatch", None)
     if dispatcher is None or dispatcher.done():
         raise HTTPException(503, "Worker pool scheduler is unavailable.")
-    registered = set((await store.settings(user.id)).pools.get(body.pool, []))
+    settings = await store.settings(user.id)
+    registered = set(settings.pools.get(body.pool, []))
     if not all(q.member in registered for q in body.offers):
         raise HTTPException(409, "Pool membership changed. Refresh the offers.")
+    if body.pricing_policy != settings.pricing_policy(body.pool):
+        raise HTTPException(409, "Pool pricing policy changed. Refresh the offers.")
     try:
         await store.submit(Placement(user_id=user.id, request=body))
     except sqlite3.IntegrityError as exc:
@@ -110,6 +145,7 @@ async def deployments(user: User = Depends(manage_workers), store: WorkerPoolSto
         {
             "request_id": state.request.request_id,
             "pool": state.request.pool,
+            "pricing_policy": state.request.pricing_policy,
             "phase": state.phase,
             "worker_id": state.worker_id if state.attempted else None,
             "attempts": len(state.attempted),

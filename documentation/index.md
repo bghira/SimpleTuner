@@ -60,7 +60,7 @@
 
     ---
 
-    Run training on Replicate or distributed workers
+    Compare GPU offers, set pricing priorities for worker pools and train on Replicate or distributed workers
 
     [:octicons-arrow-right-24: Cloud Training & GPU Offers](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart cache and startup](DISTRIBUTED.md#webshart-cache-and-startup)
 

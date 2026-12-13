@@ -60,7 +60,7 @@
 
     ---
 
-    Ejecuta entrenamiento en Replicate o workers distribuidos
+    Compara ofertas de GPU, define prioridades de precio para los grupos de workers y entrena en Replicate o en workers distribuidos
 
     [:octicons-arrow-right-24: Entrenamiento en la nube y ofertas de GPU](experimental/cloud/README.md) · [:octicons-arrow-right-24: Caché y arranque de Webshart](DISTRIBUTED.es.md#webshart-cache-and-startup)
 
