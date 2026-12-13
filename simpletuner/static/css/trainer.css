@@ -309,6 +309,10 @@ body {
     max-width: 100%;
 }
 
+.btn-view-json {
+    flex-shrink: 0;
+}
+
 /* Topbar right section - pushed to the right */
 .topbar-right {
     margin-left: auto;
@@ -894,16 +898,6 @@ body {
         max-width: 100%;
         overflow: hidden;
         text-overflow: ellipsis;
-    }
-
-    /* View JSON button - icon only on mobile */
-    .btn-view-json {
-        padding: 0.35rem 0.5rem !important;
-        flex-shrink: 0;
-    }
-
-    .btn-view-json .btn-text {
-        display: none !important;
     }
 
     /* Collapse All / Expand All buttons - icon only on mobile */
@@ -2530,7 +2524,12 @@ optgroup option {
     background: var(--card-bg-hover);
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1400px) {
+    .topbar .btn-view-json {
+        padding: 0.35rem 0.5rem !important;
+    }
+
+    .btn-view-json .btn-text,
     .header-actions .trainer-action-btn .btn-text {
         display: none !important;
     }

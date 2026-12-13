@@ -7618,6 +7618,7 @@ function trainerComponent() {
                             :class="formDirty && !$store.trainer.hasValidationErrors ? 'is-active' : ''"
                             :disabled="!formDirty || $store.trainer.hasValidationErrors"
                             @click="saveConfig()"
+                            title="Save configuration"
                             aria-label="Save configuration">
                         <i class="fas fa-save"></i>
                         <span class="btn-text">Save</span>
