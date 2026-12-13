@@ -15,11 +15,12 @@ class CLIWorkerSelectionTests(unittest.TestCase):
     def test_submit_and_preview_preserve_machine_rank_order(self):
         command = ["jobs", "submit", "env", "--worker", "lead", "--worker", "member", "--allow-mixed-gpu-models"]
         with patch("simpletuner.cli.jobs.cloud_api_request") as request:
-            request.return_value = {"success": True, "reason": "rank 0: lead, rank 1: member"}
+            request.return_value = {"success": True, "reason": "rank 0: lead, rank 1: member", "disk_warnings": ["Low disk"]}
             preview = self.parser.parse_args([*command, "--dry-run"])
             self.assertEqual(preview.func(preview), 0)
             submit = self.parser.parse_args(command)
             self.assertEqual(submit.func(submit), 0)
+        self.assertEqual(self.output.getvalue().count("Warning: Low disk"), 2)
         self.assertEqual(
             request.call_args_list,
             [

@@ -1,5 +1,7 @@
 """Estimate peak per-worker disk use without loading models or moving training data."""
 
+import asyncio
+import logging
 import math
 import re
 import time
@@ -21,6 +23,7 @@ from .webshart_disk import measure_webshart
 from .worker_config import resolve_worker_config_snapshot
 from .worker_dataset_copy import DatasetInventory
 
+logger = logging.getLogger(__name__)
 _HEADER_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="worker-disk")
 
 
@@ -214,3 +217,63 @@ class WorkerDiskEstimator:
             "local_complete": inventory.complete,
             "copy_error": inventory.error,
         }
+
+
+async def estimate_disk(config, store, inputs, user):
+    from ..routes.datasets import _dataset_browse_scope
+    from .cloud.credential_resolver import get_credential_resolver
+
+    directory, unrestricted = _dataset_browse_scope()
+
+    def estimate():
+        root = Path(directory).expanduser().resolve() if directory else None
+        return WorkerDiskEstimator(config, store.config_dir, root, unrestricted=unrestricted).estimate(
+            hf_token=token, **inputs
+        )
+
+    token = None
+    if not inputs.get("model_gb") or not inputs.get("trainable_millions"):
+        token = await get_credential_resolver().get_worker_hf_token(user.id)
+    try:
+        return await asyncio.to_thread(estimate)
+    except (ValueError, OSError, TypeError, OverflowError) as exc:
+        logger.info("Worker disk preview unavailable: %s", exc)
+        return {"error": "Could not estimate disk usage. Check model and dataset settings."}
+
+
+async def estimate_launch_disk(config, store, workers, user):
+    from .cloud.vast_client import VAST_WORKER_IMAGE
+    from .cloud.worker_costs import worker_costs
+
+    rentals = [worker for worker in workers if worker.provider == "vast"]
+    images = [(worker.vast_rental or {}).get("image") or VAST_WORKER_IMAGE for worker in rentals]
+    disk = await estimate_disk(config, store, {"vast_images": images}, user)
+    disk["allocations"] = []
+    if not rentals or disk.get("error"):
+        return disk
+
+    costs = await worker_costs(rentals, user.id)
+    for worker in rentals:
+        cost = costs.get(worker.worker_id)
+        gb = cost.disk_gb if cost else None
+        reported = gb is not None
+        if not reported:
+            filters = (worker.vast_rental or {}).get("filters") or {}
+            requested = str(filters.get("disk_gb") or worker.labels.get("vast_disk_gb", ""))
+            gb = int(requested) if requested.isascii() and requested.isdecimal() else None
+        disk["allocations"].append({"name": worker.name, "gb": gb, "reported": reported})
+
+    qualifier = "at least " if disk["partial"] or disk["cache_partial"] else ""
+    for space in (disk, disk.get("copy")):
+        if space is None:
+            continue
+        for prefix in ("", "resume_"):
+            required = space[prefix + "disk_gb"]
+            staging = " when staging a checkpoint" if prefix else ""
+            space[prefix + "warnings"] = [
+                f"{row['name']} has {row['gb']:g} GB {'allocated' if row['reported'] else 'requested'}. "
+                f"Estimated disk use is {qualifier}{required} GB per worker{staging}. Training may run out of disk space."
+                for row in disk["allocations"]
+                if row["gb"] is not None and row["gb"] < required
+            ]
+    return disk
