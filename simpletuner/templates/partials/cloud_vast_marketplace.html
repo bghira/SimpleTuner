@@ -39,21 +39,25 @@
         </div>
         <div class="cloud-card-body">
             <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
-            <details class="mb-3 border rounded p-2" id="vast-disk-estimator">
-                <summary>Estimate disk for the saved training environment</summary>
-                <p class="small mt-2">Leave fields blank to estimate from your saved environment. The Vast worker image is included.</p>
-                <form class="row g-2 align-items-end mb-2" @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>
+            <details class="mb-3" id="vast-disk-estimator"
+                     x-effect="if (disk?.environment && disk.environment !== ($store.trainer.activeEnvironment || 'default')) disk = null">
+                <summary>
+                    <i class="fas fa-calculator" aria-hidden="true"></i>
+                    Disk space estimator
+                    <span class="vast-disk-environment" x-text="$store.trainer.activeEnvironment || 'default'"
+                          :title="$store.trainer.activeEnvironment || 'default'"></span>
+                </summary>
+                <p>Leave model fields blank to use saved settings. Each worker’s estimate includes the Vast image.</p>
+                <form @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>
                     {% for key, label in [('model_gb', 'Model files (GB)'), ('trainable_millions', 'Trainable parameters (millions)'), ('extra_gb', 'Extra disk and caches (GB)')] %}
-                        <div class="col-12 col-md-4">
+                        <div>
                             <label for="vast-{{ key }}" class="form-label">{{ label }}</label>
                             <input type="number" class="form-control" id="vast-{{ key }}" name="{{ key }}" :disabled="estimatingDisk"
                                    min="{{ '0' if key == 'extra_gb' else '0.000001' }}" step="any" placeholder="{{ '0' if key == 'extra_gb' else 'Auto-detect' }}">
                         </div>
                     {% endfor %}
-                    <div class="col-12">
-                        <button type="submit" class="btn btn-sm btn-outline-secondary" :disabled="estimatingDisk"
-                                x-text="estimatingDisk ? 'Estimating…' : 'Estimate disk'"></button>
-                    </div>
+                    <button type="submit" class="btn btn-sm btn-outline-secondary" :disabled="estimatingDisk"
+                            x-text="estimatingDisk ? 'Estimating…' : 'Estimate disk'"></button>
                 </form>
                 {% with marketplace = true %}{% include 'partials/worker_disk_preview.html' %}{% endwith %}
             </details>

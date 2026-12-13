@@ -772,6 +772,100 @@
     --bs-table-border-color: var(--border-soft);
 }
 
+#vast-disk-estimator {
+    container: disk-estimator / inline-size;
+    border: 1px solid var(--panel-border);
+    border-radius: 0.875rem;
+    background: var(--panel-bg);
+    color: var(--text-primary);
+}
+
+#vast-disk-estimator > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.875rem 1rem;
+    border-radius: inherit;
+    cursor: pointer;
+    list-style: none;
+    font-size: 0.9375rem;
+    font-weight: 600;
+}
+
+#vast-disk-estimator > summary::-webkit-details-marker {
+    display: none;
+}
+
+#vast-disk-estimator > summary::after {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-inline-end: 2px solid var(--text-secondary);
+    border-bottom: 2px solid var(--text-secondary);
+    transform: rotate(-45deg);
+}
+
+#vast-disk-estimator[open] > summary::after {
+    transform: translateY(-2px) rotate(45deg);
+}
+
+#vast-disk-estimator > summary:focus-visible {
+    outline: 2px solid var(--accent-purple);
+    outline-offset: -2px;
+}
+
+#vast-disk-estimator > summary:hover {
+    background: var(--glass-bg);
+}
+
+#vast-disk-estimator .vast-disk-environment {
+    margin-inline-start: auto;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: 0.375rem;
+    background: color-mix(in srgb, var(--accent-purple) 16%, transparent);
+    padding: 0.15rem 0.5rem;
+    font-size: 0.8125rem;
+}
+
+#vast-disk-estimator > p {
+    margin: 0 1rem 0.875rem;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+}
+
+#vast-disk-estimator > form {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    align-items: end;
+    gap: 0.875rem;
+    margin: 0 1rem 1rem;
+}
+
+#vast-disk-estimator > form .form-control,
+#vast-disk-estimator > form button {
+    height: 2.5rem;
+}
+
+#vast-disk-estimator > div {
+    margin-inline: 1rem;
+}
+
+@container disk-estimator (max-width: 51rem) {
+    #vast-disk-estimator > form {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container disk-estimator (max-width: 32rem) {
+    #vast-disk-estimator > form {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 .vast-results {
     container-type: inline-size;
     border-top: 1px solid var(--border-soft);
