@@ -434,6 +434,18 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertEqual(result["text_cache_bytes"] + result["vae_cache_bytes"] + result["dataset_bytes"], 0)
         self.assertFalse(result["cache_partial"])
 
+    def test_missing_webshart_disk_inventory_warns_once_per_estimate(self):
+        self.config["data_backend_config"] = [
+            {"id": name, "type": "webshart", "source": f"team/{name}", "webshart": {"shard_cache_gb": size}}
+            for name, size in (("photos", 1), ("drawings", 2))
+        ]
+        with patch.dict("sys.modules", webshart=SimpleNamespace()):
+            for _ in range(2):
+                result = self.estimate()
+                self.assertEqual(sum("DiskInventory" in note for note in result["notes"]), 1)
+                self.assertTrue(result["cache_partial"])
+                self.assertEqual(result["webshart_bytes"], 3 * 1024**3)
+
     def test_dataset_paths_are_not_staged_and_webshart_budget_is_separate(self):
         data = self.root / "data"
         data.mkdir()

@@ -47,7 +47,9 @@ def measure_webshart(dataset, root, unrestricted, deadline, notes):
     import webshart
 
     if not hasattr(webshart, "DiskInventory"):
-        notes.append("Install a Webshart build with DiskInventory to estimate indexes and tune caches.")
+        note = "Install a Webshart build with DiskInventory to estimate indexes and tune caches."
+        if note not in notes:
+            notes.append(note)
         return None
 
     def permitted(path):
