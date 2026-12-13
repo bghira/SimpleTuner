@@ -6207,13 +6207,6 @@ class Trainer:
     ):
         if custom_timesteps is not None:
             prepared_batch = self._prepare_custom_timestep_batch(prepared_batch, custom_timesteps)
-        if self.model.uses_noise_schedule():
-            prepared_batch = apply_scheduled_sampling_rollout(
-                self.model,
-                prepared_batch,
-                self.noise_scheduler,
-                self.config,
-            )
 
         if self._tlora_active:
             from simpletuner.helpers.training.lycoris import apply_tlora_timestep_mask, clear_tlora_mask
@@ -6246,15 +6239,6 @@ class Trainer:
         finally:
             if self._tlora_active:
                 clear_tlora_mask()
-
-        # x-prediction requires that we now subtract the noise residual from the prediction to get the target sample.
-        if (
-            self.model.uses_noise_schedule()
-            and hasattr(self.noise_scheduler, "config")
-            and hasattr(self.noise_scheduler.config, "prediction_type")
-            and self.noise_scheduler.config.prediction_type == "sample"
-        ):
-            model_pred = model_pred - prepared_batch["noise"]
 
         return model_pred
 
@@ -7279,6 +7263,14 @@ class Trainer:
                     training_logger.debug(f"Working on batch size: {bsz}")
                     if self.model.uses_noise_schedule():
                         self._collect_timestep_samples(prepared_batch)
+                        if getattr(self.config, "scheduled_sampling_max_step_offset", 0):
+                            apply_scheduled_sampling_rollout(
+                                self.model,
+                                prepared_batch,
+                                self.noise_scheduler,
+                                self.config,
+                                global_step=self.state["global_step"],
+                            )
                         if log_twinflow_trajectory:
                             sigmas = prepared_batch.get("sigmas")
                             tt = prepared_batch.get("twinflow_tt")

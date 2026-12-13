@@ -1728,6 +1728,7 @@ class ACEStep(AudioModelFoundation):
                 "latents": latents,
                 "noise": noise,
                 "noisy_latents": noisy_latents,
+                "sigmas": timesteps,
                 "timesteps": timesteps,
                 "attention_mask": attention_mask,
                 "encoder_hidden_states": encoder_hidden_states,
@@ -1851,6 +1852,12 @@ class ACEStep(AudioModelFoundation):
         sigmas = sigmas_tensor[indices]
         # Flow sigmas are expected to be 1D; expand happens later via expand_sigmas.
         return sigmas, timesteps
+
+    def scheduled_sampling_prediction(self, prediction, noisy, sigma):
+        if self._is_v15_layout_active():
+            return prediction
+        # The legacy decoder exposes a preconditioned x0 prediction.
+        return (noisy - prediction) / sigma.clamp_min(1e-8)
 
     def flow_matching_timesteps_from_sigmas(
         self,

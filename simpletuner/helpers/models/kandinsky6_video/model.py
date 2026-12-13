@@ -86,9 +86,6 @@ class Kandinsky6Video(VideoModelFoundation):
     vocoder = None
     PIPELINE_CLASSES = {PipelineTypes.TEXT2IMG: Kandinsky6Pipeline, PipelineTypes.IMG2VIDEO: Kandinsky6Pipeline}
     DEFAULT_NOISE_SCHEDULER = "flow_matching"
-    SCHEDULED_SAMPLING_FLOW_TIMESTEP_SCALE = 1000.0
-    SCHEDULED_SAMPLING_JOINT_AUDIO = True
-    SCHEDULED_SAMPLING_BATCHED_REFERENCES = True
     DEFAULT_MODEL_FLAVOUR = "pro-distill-5s-int8-convrot"
     HUGGINGFACE_PATHS = {
         DEFAULT_MODEL_FLAVOUR: "kandinskylab/Kandinsky-6.0-Pro-distill-5s-INT8-ConvRot",

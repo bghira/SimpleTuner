@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 from typing import Optional
 
@@ -46,15 +47,36 @@ def build_rollout_schedule(
     else:
         mask = torch.ones((batch_size,), device=device, dtype=torch.bool)
 
+    # Probability selects rows. The offset distribution only selects their depth.
     if strategy == "uniform":
-        offsets = torch.randint(0, max_step_offset + 1, (batch_size,), device=device)
+        offsets = torch.randint(1, max_step_offset + 1, (batch_size,), device=device)
     elif strategy == "biased_early":
-        offsets = torch.round(torch.rand((batch_size,), device=device) ** 2 * max_step_offset).to(torch.long)
+        offsets = 1 + torch.round(torch.rand((batch_size,), device=device) ** 2 * (max_step_offset - 1)).to(torch.long)
     elif strategy == "biased_late":
-        offsets = torch.round((1.0 - torch.rand((batch_size,), device=device) ** 2) * max_step_offset).to(torch.long)
+        offsets = 1 + torch.round((1.0 - torch.rand((batch_size,), device=device) ** 2) * (max_step_offset - 1)).to(
+            torch.long
+        )
     else:
         raise ValueError(f"Unknown scheduled sampling strategy: {strategy}")
 
     offsets = offsets * mask
     source = torch.clamp(base + offsets, max=num_train_timesteps - 1)
-    return ScheduledSamplingPlan(target_timesteps=base, source_timesteps=source, rollout_steps=offsets)
+    return ScheduledSamplingPlan(target_timesteps=base, source_timesteps=source, rollout_steps=source - base)
+
+
+def rollout_probability(config, global_step: int) -> float:
+    start = int(getattr(config, "scheduled_sampling_start_step", 0) or 0)
+    if global_step < start:
+        return 0.0
+    probability = float(getattr(config, "scheduled_sampling_probability", 0.0) or 0.0)
+    steps = int(getattr(config, "scheduled_sampling_ramp_steps", 0) or 0)
+    if steps <= 0:
+        return probability
+    first = getattr(config, "scheduled_sampling_prob_start", None)
+    last = getattr(config, "scheduled_sampling_prob_end", None)
+    first = probability if first is None else float(first)
+    last = probability if last is None else float(last)
+    progress = min(1.0, (global_step - start) / steps)
+    if getattr(config, "scheduled_sampling_ramp_shape", "linear") == "cosine":
+        progress = 0.5 - 0.5 * math.cos(math.pi * progress)
+    return first + (last - first) * progress
