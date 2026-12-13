@@ -26,6 +26,7 @@ from simpletuner.helpers.models.hdit_plus.router import sample_expert_sigmas
 from simpletuner.helpers.models.hdit_plus.text import encode_stream
 from simpletuner.helpers.models.hdit_plus.transformer import DepthResidualMixer, HDiTPlusTransformer2DModel
 from simpletuner.helpers.publishing.metadata import _model_imports
+from simpletuner.helpers.scheduled_sampling.plan import ScheduledSamplingPlan
 from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
 from simpletuner.helpers.training.ema import EMAModel
 from simpletuner.helpers.training.explorative_modeling import ExplorativeModelingConfig
@@ -581,6 +582,76 @@ class HDiTPlusTests(unittest.TestCase):
         self.assertEqual(calls, [(1, 2, False), (0, 2, True)])
         self.assertIsNone(family.model.experts[1].rgb_out.weight.grad)
         self.assertGreater(family.model.experts[0].rgb_out.weight.grad.abs().sum().item(), 0)
+
+    def test_xm_rolls_candidate_batch_once_and_reuses_winners_across_exits(self):
+        family = HDiTPlus.__new__(HDiTPlus)
+        family.config = SimpleNamespace(
+            xm_enabled=True,
+            xm_candidate_count=2,
+            scheduled_sampling_max_step_offset=2,
+            scheduled_sampling_reflexflow=True,
+            controlnet=False,
+        )
+        family.xm_config = ExplorativeModelingConfig.from_config(family.config)
+        family.accelerator = Accelerator(cpu=True)
+        family.crepa_regularizer = None
+        family.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=3.0)
+        family.model = HDiTPlusTransformer2DModel(
+            width_multiplier=1,
+            local_depth=1,
+            coarse_depth=1,
+            coarse_loops=2,
+            reference_conditioning=True,
+        )
+        with torch.no_grad():
+            family.model.rgb_out.weight.normal_(std=0.02)
+        image = torch.randn(2, 3, 24, 32)
+        text = self.conditioning(2)
+        text[0].requires_grad_(True)
+        t = torch.tensor([400, 610])
+        steps = torch.tensor([2, 0])
+        sigma = t / 1000
+        batch = dict(
+            latents=image,
+            noise=torch.randn_like(image),
+            noisy_latents=image,
+            sigmas=sigma,
+            timesteps=t.float(),
+            hdit_conditioning=text,
+            conditioning_latents=image.clone(),
+            scheduled_sampling_plan=ScheduledSamplingPlan(t, t + steps, steps),
+        )
+        calls = []
+        family.model.register_forward_pre_hook(lambda _, args: calls.append((len(args[0]), torch.is_grad_enabled())))
+        with patch("simpletuner.helpers.models.hdit_plus.transformer.neighborhood_attention", reference_neighborhood):
+            apply_scheduled_sampling_rollout(family, batch, family.noise_schedule, family.config)
+            rolled = batch["noisy_latents"]
+            self.assertEqual(len(rolled), 4)
+            self.assertEqual(batch["_reflexflow_mask"].tolist(), [True, False, True, False])
+            self.assertFalse(batch["_reflexflow_clean_pred"].requires_grad)
+            self.assertTrue(batch["hdit_conditioning"][0].requires_grad)
+            normal = batch["latents"].lerp(batch["noise"], batch["sigmas"][:, None, None, None])
+            torch.testing.assert_close(rolled[1::2], normal[1::2])
+            self.assertFalse(torch.allclose(rolled[::2], normal[::2]))
+            self.assertFalse(torch.equal(batch["noise"][0], batch["noise"][2]))
+            output = family.model_predict(batch)
+            self.assertIs(rolled, batch["noisy_latents"])
+            self.assertEqual(calls, [(4, False)] * 3 + [(4, True)])
+            candidate_loss = family._xm_diffusion_loss_tensor(batch, output, True).flatten(1).mean(1).view(2, 2)
+            final, winners = candidate_loss.min(0)
+            target = family.get_prediction_target(batch)
+            early = (output["intermediate_predictions"][0] - target).square().flatten(1).mean(1).view(2, 2)
+            expected = final.mean() + early.gather(0, winners[None]).mean()
+            loss, _ = family.loss_with_logs(batch, output)
+            torch.testing.assert_close(loss, expected)
+            torch.testing.assert_close(batch["xm_winner_indices"], winners)
+            torch.testing.assert_close(batch["noisy_latents"], rolled[winners * 2 + torch.arange(2)])
+            self.assertEqual(batch["_reflexflow_mask"].tolist(), [True, False])
+            self.assertEqual(len(batch["_reflexflow_clean_pred"]), 2)
+            self.assertEqual(len(batch["hdit_conditioning"]), 4)
+            loss.backward()
+            self.assertGreater(family.model.rgb_out.weight.grad.abs().sum().item(), 0)
+            self.assertIsNotNone(text[0].grad)
 
     def test_xm_selects_one_draw_per_image(self):
         model = HDiTPlus.__new__(HDiTPlus)

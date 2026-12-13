@@ -3,6 +3,7 @@ from dataclasses import fields, is_dataclass, replace
 import torch
 import torch.nn.functional as F
 
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.explorative_modeling import (
     reduce_loss_to_samples,
     reshape_candidate_batch,
@@ -14,6 +15,8 @@ from simpletuner.helpers.training.min_snr_gamma import compute_snr
 
 
 class ExplorativeModelingMixin:
+    XM_SUPPORTS_SCHEDULED_SAMPLING = False
+
     def _prediction_type_value(self) -> str:
         prediction_type = self.PREDICTION_TYPE
         return str(getattr(prediction_type, "value", prediction_type))
@@ -23,7 +26,6 @@ class ExplorativeModelingMixin:
         *,
         family_name: str | None = None,
         support_twinflow: bool = False,
-        support_scheduled_sampling: bool = False,
         support_input_perturbation: bool = False,
         support_crepa_self_flow: bool = False,
         support_block_size: bool = False,
@@ -40,7 +42,7 @@ class ExplorativeModelingMixin:
             raise ValueError(f"{label} XM noise-candidate training requires xm_block_size=0.")
         if not support_twinflow and getattr(self.config, "twinflow_enabled", False):
             raise ValueError(f"{label} XM noise-candidate training is not compatible with TwinFlow.")
-        if not support_scheduled_sampling and (
+        if not self.XM_SUPPORTS_SCHEDULED_SAMPLING and (
             getattr(self.config, "scheduled_sampling_reflexflow", False)
             or int(getattr(self.config, "scheduled_sampling_max_step_offset", 0) or 0) > 0
         ):
@@ -228,8 +230,9 @@ class ExplorativeModelingMixin:
         else:
             raise ValueError(f"{family_name or self.NAME} XM loss is not implemented for prediction type {prediction_type}.")
 
-        return self._apply_xm_conditioning_mask(
+        return self._finalize_xm_loss(
             prepared_batch,
+            model_pred,
             loss,
             apply_conditioning_mask=apply_conditioning_mask,
             family_name=family_name,
@@ -264,9 +267,10 @@ class ExplorativeModelingMixin:
             huber_c=getattr(self.config, "huber_c", 0.1),
         )
 
-    def _apply_xm_conditioning_mask(
+    def _finalize_xm_loss(
         self,
         prepared_batch: dict,
+        prediction: torch.Tensor,
         loss: torch.Tensor,
         *,
         apply_conditioning_mask: bool,
@@ -277,18 +281,19 @@ class ExplorativeModelingMixin:
             legacy_type = prepared_batch.get("conditioning_type")
             if legacy_type in ("mask", "segmentation"):
                 loss_mask_type = legacy_type
+        mask_image = None
         if loss_mask_type == "mask" and apply_conditioning_mask:
             mask_image = (
                 prepared_batch["conditioning_pixel_values"].to(dtype=loss.dtype, device=loss.device)[:, 0].unsqueeze(1)
             )
             mask_image = torch.nn.functional.interpolate(mask_image, size=loss.shape[2:], mode="area")
             mask_image = mask_image / 2 + 0.5
-            return loss * mask_image
-        if loss_mask_type == "segmentation" and apply_conditioning_mask:
+        elif loss_mask_type == "segmentation" and apply_conditioning_mask:
             raise ValueError(
                 f"{family_name or self.NAME} XM noise-candidate training does not support stochastic segmentation masked loss."
             )
-        return loss
+        loss = apply_reflexflow(self, prepared_batch, prediction, loss, mask=mask_image)
+        return loss * mask_image if mask_image is not None else loss
 
     def _select_xm_winners_in_place(
         self,

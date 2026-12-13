@@ -408,8 +408,9 @@ class Sana(ImageModelFoundation):
             weighting = compute_loss_weighting_for_sd3(weighting_scheme, sigmas=sigmas.to(model_pred.device))
         weighting = weighting.view(weighting.shape[0], *([1] * (model_pred.dim() - 1)))
         loss = weighting * (model_pred.float() - target.float()) ** 2
-        return self._apply_xm_conditioning_mask(
+        return self._finalize_xm_loss(
             prepared_batch,
+            model_pred,
             loss,
             apply_conditioning_mask=apply_conditioning_mask,
             family_name=family_name or "Sana",
