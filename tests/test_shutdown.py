@@ -44,7 +44,7 @@ class ShutdownOptionsTestCase(unittest.TestCase):
                     self.subTest(options=options),
                     patch.object(system, "_SHUTDOWN_IN_PROGRESS", False),
                     patch.object(system, "_signal_process_exit") as signal_exit,
-                    patch.object(system, "_terminate_training_processes", return_value=1) as terminate,
+                    patch.object(system, "terminate_local_jobs_for_shutdown") as terminate,
                     patch.object(process_keeper, "detach_training_processes") as detach,
                     patch.object(worker_manager, "cancel_worker_jobs_for_shutdown") as cancel_workers,
                 ):
@@ -69,6 +69,70 @@ class ShutdownOptionsTestCase(unittest.TestCase):
             self.assertEqual(response.status_code, 409, response.text)
             self.assertFalse(system._SHUTDOWN_IN_PROGRESS)
             signal_exit.assert_not_called()
+
+
+class ShutdownLocalJobsTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_stopped_trainer_is_not_reported_as_a_crash_on_restart(self):
+        def train(config):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not config.should_abort():
+                time.sleep(0.02)
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {"SIMPLETUNER_STATE_DIR": str(root)}))
+        self.enterContext(patch.dict(job_repository.JobRepository._instances, clear=True))
+        self.enterContext(patch.dict(process_keeper.process_registry, clear=True))
+        repo = job_repository.JobRepository(root / "jobs.db")
+        self.enterContext(patch.object(job_repository, "get_job_repository", return_value=repo))
+        trainer = process_keeper.submit_job("local", train, {"output_dir": str(root)})
+        self.addCleanup(process_keeper.terminate_process, trainer.job_id)
+        child = trainer.process
+        await repo.add(
+            UnifiedJob(
+                job_id=trainer.job_id,
+                job_type=JobType.LOCAL,
+                provider="local",
+                status="running",
+                config_name="test",
+                created_at=datetime.now(timezone.utc).isoformat(),
+                metadata={"pid": child.pid},
+                allocated_gpus=[0],
+            )
+        )
+
+        with patch.object(system, "_signal_process_exit"):
+            await system._initiate_shutdown_sequence(system.ShutdownOptions(), delay_seconds=0)
+        self.assertIsNotNone(child.poll())
+        stats = await LocalGPUAllocator().reconcile_on_startup()
+        job = await repo.get(trainer.job_id)
+        self.assertEqual(job.status, "cancelled", job.error_message)
+        self.assertIsNone(job.error_message)
+        self.assertIsNotNone(job.completed_at)
+        self.assertIsNone(job.allocated_gpus)
+        self.assertEqual(stats["orphaned"], 0)
+
+    async def test_only_successful_stops_can_cancel_running_jobs(self):
+        detached = Mock(keep_running_on_shutdown=True)
+        exited = Mock(keep_running_on_shutdown=False, is_alive=Mock(return_value=False))
+        running = Mock(keep_running_on_shutdown=False, is_alive=Mock(return_value=True))
+        registry = {
+            "detached": {"process": detached},
+            "exited": {"process": exited},
+            "failed-stop": {"process": running},
+            "stopped": {"process": running},
+        }
+        repo = AsyncMock()
+        with (
+            patch.dict(process_keeper.process_registry, registry, clear=True),
+            patch.object(process_keeper, "terminate_process", side_effect=lambda job_id: job_id == "stopped") as stop,
+            patch.object(job_repository, "get_job_repository", return_value=repo),
+        ):
+            await system.terminate_local_jobs_for_shutdown()
+
+        self.assertEqual([call.args[0] for call in stop.call_args_list], ["failed-stop", "stopped"])
+        repo.update.assert_awaited_once()
+        self.assertEqual(repo.update.await_args.args[0], "stopped")
+        self.assertEqual(repo.update.await_args.kwargs["expected_status"], "running")
 
 
 class ShutdownWorkerJobsTestCase(unittest.IsolatedAsyncioTestCase):
