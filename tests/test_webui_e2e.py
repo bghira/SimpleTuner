@@ -3707,6 +3707,42 @@ class SplitWorkerStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
 class ResponsiveTrainerLayoutTestCase(WebUITestCase):
 
+    def test_profile_modal_covers_desktop_sidebar(self):
+        def scenario(driver, _browser):
+            driver.set_window_size(1128, 900)
+            driver.get(f"{self.base_url}/web")
+            wait = WebDriverWait(driver, 15)
+            wait.until(lambda d: d.execute_script("return window.Alpine?.store('cloudAuth')?.loaded"))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const auth = Alpine.store('cloudAuth');
+                auth.currentUser = {display_name: 'Test operator'};
+                auth.authStatus.inUse = true;
+                """
+            )
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, '.user-profile-dropdown [title="Account menu"]'))
+            ).click()
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-bs-target="#userProfileModal"]'))).click()
+            header = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#userProfileModal.show .modal-header")))
+            sidebar = driver.find_element(By.CSS_SELECTOR, ".sidebar")
+            self.assertLess(header.rect["x"] + 8, sidebar.rect["width"])
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    const header = arguments[0], rect = header.getBoundingClientRect();
+                    return header.contains(document.elementFromPoint(rect.left + 8, rect.top + rect.height / 2));
+                    """,
+                    header,
+                ),
+                "The sidebar covers the left edge of the Profile dialog",
+            )
+            header.find_element(By.CLASS_NAME, "btn-close").click()
+            wait.until(EC.invisibility_of_element(header))
+
+        self.for_each_browser("profile_modal_over_sidebar", scenario)
+
     def test_config_menu_opens_beside_desktop_sidebar(self):
         def scenario(driver, _browser):
             driver.set_window_size(1440, 900)
