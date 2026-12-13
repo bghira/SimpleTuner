@@ -661,6 +661,30 @@ describe('cloudProviderMethods', () => {
 });
 
 describe('Vast disk estimates', () => {
+    test.each([
+        [{disk_gb: 32}, 32],
+        [{disk_gb: 32, partial: true}, 60],
+        [{disk_gb: 80, cache_partial: true}, 80],
+        [{error: 'Environment unavailable'}, 60],
+    ])('applies automatic sizing from %o', async (result, expected) => {
+        const vast = window.cloudVastMarketplace();
+        vast.$store = {trainer: {activeEnvironment: 'current'}};
+        vast.vastRequest = jest.fn().mockResolvedValue(result);
+        await vast.estimateDisk();
+        expect(vast.diskGB).toBe(expected);
+        expect(vast.disk).toEqual(result);
+    });
+
+    test('preserves an edit made while automatic sizing is pending', async () => {
+        const vast = window.cloudVastMarketplace();
+        vast.$store = {trainer: {activeEnvironment: 'current'}};
+        vast.vastRequest = jest.fn().mockResolvedValue({disk_gb: 80});
+        const pending = vast.estimateDisk();
+        vast.diskGB = 123;
+        await pending;
+        expect(vast.diskGB).toBe(123);
+    });
+
     test.each(['success', 'error'])('ignores a late %s after switching environments', async outcome => {
         const vast = window.cloudVastMarketplace();
         vast.$store = {trainer: {activeEnvironment: 'first'}};

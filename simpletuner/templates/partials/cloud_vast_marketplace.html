@@ -40,14 +40,14 @@
         <div class="cloud-card-body">
             <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
             <details class="mb-3" id="vast-disk-estimator"
-                     x-init="$watch('diskEnvironment', () => disk = null)">
+                     x-init="$watch('offersEnvironment', () => refreshOfferDisk($refs.diskInputs))">
                 <summary>
                     <i class="fas fa-calculator" aria-hidden="true"></i>
                     Disk space estimator
                     <span class="vast-disk-environment" x-text="diskEnvironment" :title="diskEnvironment"></span>
                 </summary>
                 <p>Leave model fields blank to use saved settings. Each worker’s estimate includes the Vast image.</p>
-                <form @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>
+                <form x-ref="diskInputs" @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>
                     {% for key, label in [('model_gb', 'Model files (GB)'), ('trainable_millions', 'Trainable parameters (millions)'), ('extra_gb', 'Extra disk and caches (GB)')] %}
                         <div>
                             <label for="vast-{{ key }}" class="form-label">{{ label }}</label>
@@ -60,7 +60,7 @@
                 </form>
                 {% with marketplace = true %}{% include 'partials/worker_disk_preview.html' %}{% endwith %}
             </details>
-            <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="rememberSearch(); search()">
+            <form id="cloud-vast-offers-form" class="row g-3 align-items-end mb-3" @submit.prevent="search(true)">
                 <p class="small text-info mb-0" x-show="volumeId">
                     Searching the host for volume #<span x-text="volumeId"></span>.
                     <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"
@@ -109,6 +109,9 @@
                     <label class="form-label" for="cloud-vast-disk">Instance disk (GB)</label>
                     <input class="form-control" id="cloud-vast-disk" type="number" min="1" step="1" required
                            x-model.number="diskGB" :disabled="loading" @input.stop @change.stop>
+                    <small role="status" x-show="estimatingDisk">Estimating disk for this environment…</small>
+                    <small x-show="disk?.error" x-text="disk?.error" class="text-warning"></small>
+                    <small x-show="disk?.partial || disk?.cache_partial" class="text-warning">Partial estimate. Review the disk breakdown.</small>
                 </div>
                 <div class="col-lg-auto">
                     <button type="submit" class="btn btn-primary" :disabled="loading">Search offers</button>
