@@ -3221,12 +3221,13 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
                 driver.get(f"{self.base_url}/web/trainer#job_queue")
                 wait = WebDriverWait(driver, 20)
-                stop = wait.until(EC.element_to_be_clickable((By.ID, "cancelBtn")))
+                wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "job-queue-item")))
                 self.dismiss_onboarding(driver)
+                wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
                 driver.execute_script("window.confirm = () => true")
                 start = (By.CSS_SELECTOR, '[hx-post="/api/training/start"]')
                 wait.until(lambda d: not d.find_element(*start).is_enabled())
-                stop.click()
+                wait.until(EC.element_to_be_clickable((By.ID, "cancelBtn"))).click()
                 picker = wait.until(EC.visibility_of_element_located((By.ID, "training-stop-picker-header")))
                 choices = picker.find_elements(By.CSS_SELECTOR, ".list-group-item")
                 self.assertTrue(any(second in choice.text for choice in choices))
@@ -8190,6 +8191,61 @@ class JobQueueHeroTestCase(WebUITestCase):
             wait.until(EC.visibility_of_element_located(hero))
 
         self.for_each_browser("job_queue_hero_dismissal", scenario)
+
+
+class LocalJobQueueTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_stop_targets_only_the_clicked_local_run(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        with patch.dict(JobRepository._instances, clear=True):
+            repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        for job_id, provider, status in (
+            ("local-run", "local", "running"),
+            ("local-start", None, "starting"),
+            ("caption-job", "captionflow", "running"),
+        ):
+            job = UnifiedJob(job_id, JobType.LOCAL, provider, status, job_id, datetime.now(timezone.utc).isoformat())
+            asyncio.run(repo.add(job))
+            self.addCleanup(lambda job_id=job_id: asyncio.run(repo.delete(job_id)))
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            wait = WebDriverWait(driver, 15)
+            stop = (By.CSS_SELECTOR, '[aria-label="Stop training run"]')
+
+            def row(job_id):
+                return wait.until(
+                    EC.visibility_of_element_located(
+                        (By.XPATH, f"//div[contains(@class,'job-queue-item')][.//div[text()='{job_id}']]")
+                    )
+                )
+
+            active = row("local-run")
+            button = active.find_element(*stop)
+            self.dismiss_onboarding(driver)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
+            self.assertTrue(row("local-start").find_element(*stop).is_displayed())
+            self.assertFalse(row("caption-job").find_elements(*stop))
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", button)
+            button.click()
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertEqual(asyncio.run(repo.get("local-run")).status, "running")
+            button.click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda _: active.find_elements(By.CSS_SELECTOR, ".status-cancelled"))
+            self.assertFalse(active.find_elements(*stop))
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".job-queue-item.selected"))
+            self.assertEqual(asyncio.run(repo.get("local-run")).status, "cancelled")
+            self.assertEqual(asyncio.run(repo.get("local-start")).status, "starting")
+
+        self.for_each_browser("local_queue_stop", scenario)
 
 
 class ClearVisibleJobsTestCase(WebUITestCase):
