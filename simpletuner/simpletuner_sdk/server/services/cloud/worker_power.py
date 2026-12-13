@@ -10,6 +10,7 @@ import httpx
 
 from ..worker_credentials import generate_worker_token, hash_token
 from .pool_providers import VastPoolProvider, pool_providers
+from .spending import BudgetDenied
 from .storage.worker_pools import WorkerPoolStore
 from .vast_client import (
     VAST_IMAGE_UPDATE_MESSAGE,
@@ -190,6 +191,7 @@ async def delete_stopped_rental(manager, worker, resource_id, *, scheduled=False
 
         try:
             await delete(latest, resource_id, check_idle)
+            await manager.job_store.spending.observe("vast", f"instance-{resource_id}", None)
             if "delete_at" in rental:
                 del rental["delete_at"]
                 await manager.worker_repository.update_worker(
@@ -383,40 +385,61 @@ async def start_for_job(manager, worker, job, instance_id):
                 raise VastOfferConflict("Vast instance is not stopped. Check its status and wait for the worker to connect.")
         if (await manager.job_store.get_job(job.job_id)).status != "pending":
             return
-        if (worker.vast_rental or {}).get("delete_at"):
-            rental = dict(changes.get("vast_rental", worker.vast_rental))
-            rental.pop("delete_at", None)
-            changes["vast_rental"] = rental
-        changes["power_session"] = manager.new_power_session(instance_id)
-        changes["power_session"]["loading_deadline"] = time.time() + VAST_LOADING_SECONDS
-        if offer:
-            changes["power_session"]["creating"] = offer.id
-        claimed = await manager.worker_repository.update_worker(
-            worker.worker_id,
-            changes,
-            expected_job_id=None,
-            expected_power_session=None,
-            expected_drain_requested=False,
-            expected_token_hash=worker.token_hash,
-            expected_vast_rental=worker.vast_rental,
-        )
-        if not claimed:
-            return
-        if offer:
-            replacement = await client.deploy(
-                offer_id=offer.id,
-                worker_id=worker.worker_id,
-                token=token,
-                url=remote.advertised_url,
-                storage_only=False,
-                volume_id=terms.get("volume_id"),
-                disk_gb=terms["filters"].get("disk_gb", VAST_WORKER_DISK_GB),
-                image=terms["image"],
+        rental_terms = terms if offer else worker.vast_rental or {}
+        hourly = offer.usd_per_hour if offer else VastInstance.model_validate(instance).dph_total
+        if hourly is None:
+            raise VastOfferConflict("Cannot verify the running price of this Vast worker.")
+        account = rental_terms.get("account") or await client.account_id()
+        spending = manager.job_store.spending
+        async with spending.authorize("vast", worker.user_id, hourly / 60) as hold:
+            if (worker.vast_rental or {}).get("delete_at"):
+                rental = dict(changes.get("vast_rental", worker.vast_rental))
+                rental.pop("delete_at", None)
+                changes["vast_rental"] = rental
+            changes["power_session"] = manager.new_power_session(instance_id)
+            changes["power_session"]["loading_deadline"] = time.time() + VAST_LOADING_SECONDS
+            if offer:
+                changes["power_session"]["creating"] = offer.id
+            claimed = await manager.worker_repository.update_worker(
+                worker.worker_id,
+                changes,
+                expected_job_id=None,
+                expected_power_session=None,
+                expected_drain_requested=False,
+                expected_token_hash=worker.token_hash,
+                expected_vast_rental=worker.vast_rental,
             )
-            await _bind_replacement(manager, claimed, replacement)
-        else:
-            await client.set_instance_state(int(instance_id), "running")
+            if not claimed:
+                return
+            if offer:
+                replacement = await client.deploy(
+                    offer_id=offer.id,
+                    worker_id=worker.worker_id,
+                    token=token,
+                    url=remote.advertised_url,
+                    storage_only=False,
+                    volume_id=terms.get("volume_id"),
+                    disk_gb=terms["filters"].get("disk_gb", VAST_WORKER_DISK_GB),
+                    image=terms["image"],
+                )
+                await _bind_replacement(manager, claimed, replacement)
+            else:
+                await client.set_instance_state(int(instance_id), "running")
+            if offer:
+                await spending.observe("vast", f"instance-{instance_id}", None)
+            active_id = replacement if offer else instance_id
+            await spending.track(
+                "vast",
+                f"instance-{active_id}",
+                worker.user_id,
+                hourly,
+                worker=worker.worker_id,
+                account=account,
+                committed=hold.amount,
+            )
         return
+    except BudgetDenied as exc:
+        error = str(exc)
     except VastCapacityUnavailable as exc:
         if claimed:
             await reconcile_power(manager, claimed, [])

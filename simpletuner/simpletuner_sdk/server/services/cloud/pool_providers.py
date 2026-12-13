@@ -192,10 +192,13 @@ class ReplicatePoolProvider:
         return quotes
 
     async def launch(self, offer, worker_id, token, url):
+        credential = await get_credential_resolver().resolve_replicate_credential(self.user_id)
+        if not credential:
+            raise ValueError("Missing Replicate credential")
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
                 f"{REPLICATE_API_BASE}/predictions",
-                headers={"Authorization": f"Bearer {await self.token()}"},
+                headers={"Authorization": f"Bearer {credential.token}"},
                 json={
                     "version": offer.offer_id,
                     "input": {
@@ -208,7 +211,7 @@ class ReplicatePoolProvider:
             if response.status_code in (404, 409, 422) and not response.json().get("id"):
                 raise Rejected
             response.raise_for_status()
-            return Rental(id=response.json()["id"])
+            return Rental(id=response.json()["id"], credential=credential.name)
 
     async def _prediction(self, client, url, resource):
         prediction = (await client.get(url)).raise_for_status().json()

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 import os
 import re
 from typing import Literal
@@ -158,10 +159,10 @@ class VastOffer(BaseModel):
     gpu_name: str
     num_gpus: int
     vram_mib: int = Field(validation_alias="gpu_ram")
-    usd_per_hour: float = Field(validation_alias="dph_total")
+    usd_per_hour: Rate = Field(validation_alias="dph_total")
     duration_seconds: float = Field(validation_alias="duration")
     geolocation: str | None = None
-    storage_usd_per_gb_month: float | None = Field(default=None, validation_alias="storage_cost")
+    storage_usd_per_gb_month: Rate | None = Field(default=None, validation_alias="storage_cost")
     disk_space_gb: float | None = Field(default=None, validation_alias="disk_space")
     download_mbps: float | None = Field(default=None, validation_alias="inet_down")
     upload_mbps: float | None = Field(default=None, validation_alias="inet_up")
@@ -242,7 +243,7 @@ class VastVolume(BaseModel):
     label: str | None = None
     status: str
     size_gb: float = Field(validation_alias="disk_space")
-    usd_per_hour: float = Field(validation_alias="storage_total_cost")
+    usd_per_hour: Rate = Field(validation_alias="storage_total_cost")
     instances: list[dict] = Field(exclude=True)
 
     @computed_field
@@ -259,7 +260,7 @@ class VastVolumeOffer(BaseModel):
     id: int
     machine_id: int
     available_gb: float = Field(validation_alias="disk_space")
-    usd_per_hour: float = Field(validation_alias="storage_total_cost")
+    usd_per_hour: Rate = Field(validation_alias="storage_total_cost")
 
 
 class VastVolumeOffers(BaseModel):
@@ -267,6 +268,8 @@ class VastVolumeOffers(BaseModel):
 
 
 class VastVolumeCreated(BaseModel):
+    hourly: Rate = Field(default=0, exclude=True)
+    cost_limit_warning: str | None = None
     success: bool
     volume_id: int
 
@@ -354,6 +357,29 @@ class VastClient:
 
     async def account_id(self) -> int:
         return int(json.loads(await self._request("GET", "users/current/"))["id"])
+
+    async def charges(self, now: int):
+        """Fetch whole contract totals including transfers, without counting child items twice."""
+        filters = {"day": {"gte": now - 31 * 86400, "lte": now}, "type": {"in": ["instance", "volume"]}}
+        params = {"select_filters": json.dumps(filters), "format": "table", "limit": 500}
+        result = {}
+        seen = set()
+        while True:
+            page = json.loads(await self._request("GET", "charges", params=params))
+            if page["success"] is not True:
+                raise ValueError("Unable to verify charges")
+            for item in page["results"]:
+                start, end, amount = int(item["start"]), int(item["end"]), float(item["amount"])
+                if start >= end or not math.isfinite(amount) or amount < 0:
+                    raise ValueError("Invalid charge interval")
+                result.setdefault(item["source"], []).append((start, end, amount))
+            token = page["next_token"]
+            if not token:
+                return result
+            if token in seen:
+                raise ValueError("Duplicate charges cursor")
+            seen.add(token)
+            params["after_token"] = token
 
     async def _instances(self) -> list[dict]:
         result = json.loads(await self._request("GET", "instances/"))
@@ -556,7 +582,9 @@ class VastClient:
         if matching is None or matching.usd_per_hour > max_usd_per_hour:
             raise VastOfferConflict("The volume offer is no longer available at that price. Search again.")
         response = await self._request("PUT", "/volumes/", json={"id": offer_id, "size": size_gb, "name": name})
-        return VastVolumeCreated.model_validate_json(response)
+        result = VastVolumeCreated.model_validate_json(response)
+        result.hourly = matching.usd_per_hour
+        return result
 
     async def delete(self, volume_id: int) -> VastMutationResult:
         volumes = await self.list()

@@ -18,6 +18,7 @@ from typing import Optional
 from simpletuner.worker_protocol import bundled_dataloader
 
 from ..models.worker import WorkerType
+from .cloud.spending import BudgetDenied
 from .cloud.vast_client import VastOfferConflict, check_vast_worker_version, needs_embedded_files
 from .output_storage import OutputStore, StorageConflict, prepare_worker_output, worker_delivery
 
@@ -392,7 +393,7 @@ class WorkerManager:
                     worker = await self._find_available_worker(job)
                     if worker:
                         await self._dispatch_job_to_worker(job, worker)
-                except (DatasetCredentialError, StorageConflict, VastOfferConflict) as exc:
+                except (BudgetDenied, DatasetCredentialError, StorageConflict, VastOfferConflict) as exc:
                     await self.job_store.update_job(
                         job.job_id, {"status": "failed", "error_message": str(exc)}, expected_status="pending"
                     )
@@ -410,6 +411,12 @@ class WorkerManager:
                             or worker_id in (job.metadata or {}).get("target_worker_ids", [])
                         ]
                         await reconcile_power(self, worker, waiting)
+
+    async def _check_worker_budget(self, job, workers):
+        for provider in {w.provider for w in workers} & {"vast", "replicate"}:
+            async with self.job_store.spending.authorize(provider, job.user_id) as hold:
+                if hold.warning:
+                    job.metadata["cost_limit_warning"] = hold.warning
 
     @staticmethod
     async def _submit_event(job, workers=(), *, store=None):
@@ -581,6 +588,7 @@ class WorkerManager:
         workers = await self._resolve_selected_workers(job, ids)
         if not workers:
             return
+        await self._check_worker_budget(job, workers)
         check = job.metadata.get("group_check")
         if check and not all(w.gpu_info.get("nccl_group_check") for w in workers):
             await self.job_store.update_job(
@@ -621,7 +629,11 @@ class WorkerManager:
                     "status": "running",
                     "started_at": datetime.now(timezone.utc).isoformat(),
                     "metadata": {
-                        **{key: job.metadata[key] for key in ("config", "output_destination") if key in job.metadata},
+                        **{
+                            key: job.metadata[key]
+                            for key in ("config", "output_destination", "cost_limit_warning")
+                            if key in job.metadata
+                        },
                         "worker_id": ids[0],
                         "worker_ids": ids,
                         "worker_names": [w.name for w in workers],
@@ -769,6 +781,8 @@ class WorkerManager:
 
         from datetime import datetime, timezone
 
+        if not preserve_binding:
+            await self._check_worker_budget(job, [worker])
         event = await self._submit_event(job, [worker], store=self.job_store)
         event.update(worker.gpu_breaker_options())
 

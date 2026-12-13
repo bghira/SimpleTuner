@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field, FiniteFloat, StringConstraints
 
 from ...models.worker import WorkerType
 from ..worker_credentials import create_worker_credentials
+from .async_job_store import AsyncJobStore
+from .spending import BudgetDenied
 
 logger = logging.getLogger(__name__)
 PoolName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
@@ -56,6 +58,7 @@ class Start(Requirements):
 class Rental(BaseModel):
     id: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     account: int | None = None
+    credential: str | None = None
 
 
 class Rejected(Exception):
@@ -146,6 +149,9 @@ class PoolScheduler:
                 provider = self.providers[state.selected.member.provider]
                 if not await provider.release(state.resource, state.worker_id):
                     return
+                name = state.selected.member.provider
+                resource = ("instance-" if name == "vast" else "") + state.resource.id
+                await (await AsyncJobStore.get_instance()).spending.observe(name, resource, None)
                 if not cancel:
                     state.timed_out.append(state.selected.member)
                 state.phase = "cancelled" if cancel else "queued"
@@ -196,7 +202,28 @@ class PoolScheduler:
             labels=labels,
         )
         try:
-            state.resource = await provider.launch(offer, state.worker_id, credentials.token, url)
+            name = offer.member.provider
+            spending = (await AsyncJobStore.get_instance()).spending
+            async with spending.authorize(name, state.user_id, offer.usd_per_hour / 60) as hold:
+                state.resource = await provider.launch(offer, state.worker_id, credentials.token, url)
+                resource = ("instance-" if name == "vast" else "") + state.resource.id
+                await spending.track(
+                    name,
+                    resource,
+                    state.user_id,
+                    offer.usd_per_hour,
+                    worker=state.worker_id,
+                    account=state.resource.account or state.resource.credential,
+                    committed=hold.amount,
+                )
+        except BudgetDenied as exc:
+            await self.repo.delete_worker(state.worker_id, expected_job_id=None)
+            state.phase = (
+                "queued"
+                if any(q.member.provider != name and (q.member, q.offer_id) in approved for q in quotes)
+                else "failed"
+            )
+            state.message = str(exc)
         except Rejected:
             await self.repo.delete_worker(state.worker_id, expected_job_id=None)
             state.phase = "queued"
@@ -207,7 +234,7 @@ class PoolScheduler:
         else:
             state.phase = "connecting"
             state.deadline = time.time() + req.timeout_minutes * 60
-            state.message = "Waiting for the worker to connect."
+            state.message = hold.warning or "Waiting for the worker to connect."
             await self.store.save(state)
             await self.repo.update_worker(state.worker_id, {"labels": {**labels, "pool_resource": state.resource.id}})
             return

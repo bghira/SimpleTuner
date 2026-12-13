@@ -15,6 +15,8 @@ from fastapi import FastAPI
 from simpletuner.simpletuner_sdk.server.models.worker import WorkerType
 from simpletuner.simpletuner_sdk.server.routes.cloud import pools
 from simpletuner.simpletuner_sdk.server.services.cloud import pool_providers
+from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.quotas import QuotaChecker
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.worker_pools import WorkerPoolStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VastClient, VastOffers
@@ -45,6 +47,11 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
                 (json.dumps({"pools": {"fast": [31]}, "bans": {"99": "Bad network"}, "hero_dismissed": True}),),
             )
         self.store = WorkerPoolStore(path)
+        self.jobs = AsyncJobStore(tmp)
+        await self.jobs._ensure_initialized()
+        self.addAsyncCleanup(self.jobs.close)
+        self.enterContext(patch.object(AsyncJobStore, "_instance", self.jobs))
+        self.enterContext(patch.object(QuotaChecker, "get_effective_quotas", return_value={}))
         await self.store.ensure_initialized()
         self.addAsyncCleanup(self.store.close)
 
@@ -79,6 +86,33 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         [(state, cancel)] = await self.store.placements()
         await self.scheduler.advance(state, cancel)
         return (await self.store.placements(7))[0][0]
+
+    async def check_budget_denial(self, name):
+        await self.jobs.save_provider_config(
+            name, dict(cost_limit_amount=0.001, cost_limit_enabled=True, cost_limit_action="block")
+        )
+        self.state.request.offers = [q for q in self.start.offers if q.member.provider == name]
+        await self.store.submit(self.state)
+        state = await self.advance()
+        self.assertEqual(state.phase, "failed")
+        self.assertIn("budget", state.message)
+        self.providers[name].launch.assert_not_awaited()
+
+    async def test_vast_budget_prevents_launch(self):
+        await self.check_budget_denial("vast")
+
+    async def test_replicate_budget_prevents_launch(self):
+        await self.check_budget_denial("replicate")
+
+    async def test_blocked_provider_does_not_block_another_approved_offer(self):
+        await self.jobs.save_provider_config(
+            "vast", dict(cost_limit_amount=0.001, cost_limit_enabled=True, cost_limit_action="block")
+        )
+        await self.store.submit(self.state)
+        self.assertEqual((await self.advance()).phase, "queued")
+        self.assertEqual((await self.advance()).phase, "connecting")
+        self.providers["vast"].launch.assert_not_awaited()
+        self.providers["replicate"].launch.assert_awaited_once()
 
     async def test_legacy_pool_migration_and_mixed_ranking(self):
         settings = await self.store.settings(7)
@@ -318,6 +352,13 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
     async def test_replicate_prediction_must_reach_terminal_state(self):
         provider = pool_providers.ReplicatePoolProvider(7)
         provider.token = AsyncMock(return_value="api-secret")
+        self.enterContext(
+            patch.object(
+                pool_providers.get_credential_resolver(),
+                "resolve_replicate_credential",
+                return_value=SimpleNamespace(token="api-secret", name=None),
+            )
+        )
         statuses = iter(["starting", "canceled"])
 
         def handler(request):

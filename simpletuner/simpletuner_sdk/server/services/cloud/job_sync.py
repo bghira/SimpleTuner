@@ -141,7 +141,7 @@ async def sync_active_job_statuses(
         CloudJobStatus.RUNNING.value,
     }
 
-    all_jobs = await store.list_jobs(limit=100)
+    all_jobs = await store.list_jobs(limit=-1, job_type=JobType.CLOUD)
     active_cloud_jobs = [j for j in all_jobs if j.job_type == JobType.CLOUD and j.status in active_statuses]
 
     if not active_cloud_jobs:
@@ -165,20 +165,7 @@ async def sync_active_job_statuses(
 
                 try:
                     cloud_status = await client.get_job_status(external_id, **(await get_replicate_job_auth(job)))
-                    if provider_name == "replicate":
-                        _price_prediction(cloud_status, job, config)
-                    updated = await store.update_job(
-                        job.job_id,
-                        {
-                            "status": cloud_status.status.value,
-                            "started_at": cloud_status.started_at,
-                            "completed_at": cloud_status.completed_at,
-                            **({"cost_usd": cloud_status.cost_usd} if cloud_status.cost_usd is not None else {}),
-                            "error_message": cloud_status.error_message,
-                            **({"output_url": cloud_status.output_url} if cloud_status.output_url else {}),
-                        },
-                        expected_status=job.status,
-                    )
+                    updated = await apply_cloud_status(store, job, cloud_status, config)
                     if updated:
                         updated_count += 1
                         if on_status_change and job.status != cloud_status.status.value:
@@ -191,3 +178,20 @@ async def sync_active_job_statuses(
             logger.error("Failed to sync jobs for provider %s: %s", provider_name, exc, exc_info=True)
 
     return updated_count
+
+
+async def apply_cloud_status(store, job, cloud_status, config):
+    if job.provider == "replicate":
+        _price_prediction(cloud_status, job, config)
+    return await store.update_job(
+        job.job_id,
+        {
+            "status": cloud_status.status.value,
+            "started_at": cloud_status.started_at,
+            "completed_at": cloud_status.completed_at,
+            **({"cost_usd": cloud_status.cost_usd} if cloud_status.cost_usd is not None else {}),
+            "error_message": cloud_status.error_message,
+            **({"output_url": cloud_status.output_url} if cloud_status.output_url else {}),
+        },
+        expected_status=job.status,
+    )

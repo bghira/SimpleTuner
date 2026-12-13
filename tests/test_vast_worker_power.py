@@ -36,6 +36,12 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.outputs = OutputStore(root / "storage.db")
         self.outputs.save(7, StorageSettings(vast="@return"))
         self.repo = worker_repository.WorkerRepository(root / "workers.db")
+        self.enterContext(
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.auth.quotas.QuotaChecker.get_effective_quotas",
+                return_value={},
+            )
+        )
         self.jobs = AsyncJobStore(root)
         await self.jobs._ensure_initialized()
         self.addAsyncCleanup(self.jobs.close)
@@ -62,6 +68,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(worker_manager, "get_worker_manager", side_effect=lambda: self.manager))
         self.enterContext(patch.object(VastPoolProvider, "client", return_value=VastClient("test")))
         self.instance = {
+            "dph_total": 2,
             "id": 42,
             "label": self.worker.worker_id,
             "cur_state": "stopped",
@@ -86,6 +93,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         return manager
 
     def vast(self, request):
+        if request.url.path.endswith("/users/current/"):
+            return httpx.Response(200, json={"id": 9})
         if request.url.path == "/api/v0/instances/" and request.method == "GET":
             return httpx.Response(200, json={"instances": [self.instance]})
         self.assertEqual(request.url.path, "/api/v0/instances/42/")
@@ -1069,6 +1078,24 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual((await client.patch(path, json=body)).status_code, 409)
         self.assertEqual((await self.repo.get_worker(ident)).vast_rental, {**self.terms, "delete_stopped": True})
+
+    async def test_budget_prevents_wake(self):
+        await self.jobs.save_provider_config(
+            "vast", dict(cost_limit_amount=0.001, cost_limit_enabled=True, cost_limit_action="block")
+        )
+        result = await self.submit()
+        self.assertIn("budget", result.error)
+        self.assertEqual(self.actions, [])
+        self.assertIsNone((await self.repo.get_worker(self.worker.worker_id)).power_session)
+
+    async def test_budget_prevents_replacement(self):
+        await self.deleted_rental()
+        await self.jobs.save_provider_config(
+            "vast", dict(cost_limit_amount=0.00001, cost_limit_enabled=True, cost_limit_action="block")
+        )
+        result = await self.submit()
+        self.assertIn("budget", result.error)
+        self.assertFalse(self.contracts)
 
     async def test_deleted_rental_auto_replaced_once_and_original_job_runs(self):
         await self.deleted_rental()

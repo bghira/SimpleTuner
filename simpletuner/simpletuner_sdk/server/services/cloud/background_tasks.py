@@ -36,6 +36,7 @@ class BackgroundTaskManager:
     def __init__(self):
         self._job_polling_task: Optional[asyncio.Task] = None
         self._queue_task: Optional[asyncio.Task] = None
+        self._spending_task: Optional[asyncio.Task] = None
         self._approval_task: Optional[asyncio.Task] = None
         self._cleanup_task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
@@ -62,6 +63,10 @@ class BackgroundTaskManager:
 
         # Start job polling if configured
         await self._start_polling_if_configured()
+
+        from .spending_monitor import monitor_spending
+
+        self._spending_task = asyncio.create_task(monitor_spending(self._stop_event, self))
 
         # Always start approval expiration task
         self._approval_task = asyncio.create_task(self._approval_expiration_loop(APPROVAL_CHECK_INTERVAL))
@@ -212,6 +217,8 @@ class BackgroundTaskManager:
         await self._cancel_task(self._job_polling_task)
         self._job_polling_task = None
 
+        await self._cancel_task(self._spending_task)
+        self._spending_task = None
         await self._cancel_task(self._approval_task)
         self._approval_task = None
 
@@ -241,6 +248,7 @@ class BackgroundTaskManager:
     def _reset_state(self) -> None:
         """Reset all task state (used on event loop mismatch)."""
         self._job_polling_task = None
+        self._spending_task = None
         self._approval_task = None
         self._cleanup_task = None
         self._running = False

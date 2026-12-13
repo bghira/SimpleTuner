@@ -91,6 +91,8 @@ def prediction_cost(seconds: float | None, metadata: dict, rates: dict) -> float
 def prediction_metadata(prediction: dict) -> dict:
     model = prediction.get("model")
     metadata = {"prediction_id": prediction["id"], "model": model}
+    if worker_name := (prediction.get("input") or {}).get("worker_name"):
+        metadata["worker_name"] = worker_name
     profile = next((p for p in REPLICATE_HARDWARE_PROFILES.values() if p.model == model), None)
     if profile:
         metadata["hardware_profile"] = profile.id

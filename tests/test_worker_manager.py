@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +19,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         """Set up test fixtures."""
         self.mock_worker_repository = AsyncMock()
         self.mock_job_store = AsyncMock()
+        self.mock_job_store.spending.authorize = Mock(return_value=nullcontext(Mock(warning=None)))
         self.mock_sse_manager = AsyncMock()
 
         self.worker_manager = WorkerManager(

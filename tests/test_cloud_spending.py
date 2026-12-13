@@ -1,14 +1,20 @@
 """Spending decisions against the same SQLite database used by submission."""
 
 import asyncio
+import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
 
 from simpletuner.simpletuner_sdk.server.routes import metrics
 from simpletuner.simpletuner_sdk.server.routes.cloud import metrics as cloud
+from simpletuner.simpletuner_sdk.server.routes.cloud import providers
+from simpletuner.simpletuner_sdk.server.services.cloud import spending_monitor as monitor
 from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.quotas import Quota, QuotaChecker, QuotaType
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
@@ -16,6 +22,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.commands import CommandCo
 from simpletuner.simpletuner_sdk.server.services.cloud.prometheus_metrics import CloudMetricsCollector
 from simpletuner.simpletuner_sdk.server.services.cloud.spending import BudgetDenied
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
+from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VastClient, VastInstance
 
 
 class SpendingTests(unittest.IsolatedAsyncioTestCase):
@@ -125,3 +132,93 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
         await self.store.update_job(job.job_id, {"cost_usd": 4, "completed_at": now.isoformat(), "status": "completed"})
         usage = await self.budget.usage(1)
         self.assertEqual((usage.spent, usage.reserved), (4, 0))
+
+    async def test_charges_replace_only_matching_hours(self):
+        with patch("simpletuner.simpletuner_sdk.server.services.cloud.spending.time.time") as clock:
+            clock.return_value = 100000
+            await self.budget.track("vast", "instance-42", 7, 2, account=9, worker="w", committed=2 / 60)
+            clock.return_value += 30
+            usage = await self.budget.usage(1)
+            self.assertAlmostEqual(usage.spent + usage.reserved, 2 / 60)
+            clock.return_value = 103600
+            await self.budget.observe("vast", "instance-42", 0.1)
+            clock.return_value += 3600
+            await self.budget.observe("vast", "instance-42", None)
+            clock.return_value += 3600
+            charges = {"instance-42": [(100000, 103600, 3)], "instance-70": [(100000, 103600, 10)]}
+            await self.budget.reconcile_charges(10, charges)
+            self.assertAlmostEqual((await self.budget.usage(1)).spent, 2.1)
+            for _ in range(2):
+                await self.budget.reconcile_charges(9, charges)
+            usage = await self.budget.usage(1, user_id=7)
+            self.assertAlmostEqual(usage.estimated, 0.1)
+            self.assertEqual(usage.billed, 3)
+            self.assertEqual(usage.reserved, 0)
+            self.assertEqual((await self.budget.usage(1, user_id=8)).spent, 0)
+
+    async def test_charges_pagination_and_contract_total(self):
+        client = VastClient("test")
+
+        def page(start, token):
+            return json.dumps(
+                dict(
+                    success=True,
+                    results=[dict(source="instance-42", amount="3", start=start, end=start + 3600, items=[{"amount": 2}])],
+                    next_token=token,
+                )
+            )
+
+        with patch.object(client, "_request", side_effect=[page(100000, "next"), page(103600, None)]) as request:
+            charges = await client.charges(108000)
+            self.assertEqual(request.await_args.kwargs["params"]["after_token"], "next")
+            self.assertEqual(charges, {"instance-42": [(100000, 103600, 3), (103600, 107200, 3)]})
+
+    async def test_only_admin_can_change_limit_and_disable_clears_opt_in(self):
+        with patch.object(providers, "get_job_store", return_value=self.store):
+            user = SimpleNamespace(has_permission=lambda p: False)
+            update = providers.ProviderConfigUpdate(cost_limit_stop_running=True)
+            with self.assertRaises(HTTPException) as denied:
+                await providers.update_provider_config("vast", update, user)
+            self.assertEqual(denied.exception.status_code, 403)
+            user.has_permission = lambda p: p == "admin.config"
+            enabled = await providers.update_provider_config("vast", update, user)
+            self.assertTrue(enabled.config["cost_limit_stop_running"])
+            disabled = await providers.update_provider_config(
+                "vast", providers.ProviderConfigUpdate(cost_limit_action="warn"), user
+            )
+            self.assertFalse(disabled.config.get("cost_limit_stop_running"))
+
+    async def test_only_stop_verified_running_resources_after_opt_in(self):
+        for name in ("vast", "replicate"):
+            await self.add(name, 12, name)
+        await self.budget.track("vast", "instance-42", 7, 2, account=9, worker="w")
+        await self.budget.track("replicate", "prediction", 7, 2, worker="p")
+        vast = AsyncMock()
+        vast.account_id.return_value = 9
+        vast.list_instances.return_value = [
+            VastInstance(id=i, label="w", cur_state="running", intended_status="running", dph_total=2) for i in (42, 43)
+        ]
+        cog = AsyncMock()
+        cog.get_job_status.return_value = SimpleNamespace(
+            job_id="prediction", status=monitor.CloudJobStatus.RUNNING, metadata={"worker_name": "p"}, started_at=None
+        )
+        with (
+            patch.object(monitor.VastPoolProvider, "client", return_value=vast),
+            patch.object(monitor, "ReplicateCogClient", return_value=cog),
+        ):
+            await monitor.reconcile_spending(self.store, bills=False)
+            vast.set_instance_state.assert_not_awaited()
+            cog.cancel_job.assert_not_awaited()
+            for name in ("vast", "replicate"):
+                await self.store.save_provider_config(name, dict(self.config, cost_limit_stop_running=True))
+            vast.account_id.return_value = 10
+            cog.get_job_status.return_value.metadata = {"worker_name": "other"}
+            await monitor.reconcile_spending(self.store, bills=False)
+            vast.set_instance_state.assert_not_awaited()
+            cog.cancel_job.assert_not_awaited()
+            vast.account_id.return_value = 9
+            cog.get_job_status.return_value.metadata = {"worker_name": "p"}
+            await monitor.reconcile_spending(self.store, bills=False)
+            vast.worker_instance.assert_awaited_once_with(42, "w")
+            vast.set_instance_state.assert_awaited_once_with(42, "stopped")
+            cog.cancel_job.assert_awaited_once_with("prediction")

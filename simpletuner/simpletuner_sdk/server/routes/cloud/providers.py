@@ -60,7 +60,9 @@ async def get_provider_config(provider: str) -> ProviderConfigResponse:
 
 
 @router.put("/providers/{provider}/config", response_model=ProviderConfigResponse)
-async def update_provider_config(provider: str, update: ProviderConfigUpdate) -> ProviderConfigResponse:
+async def update_provider_config(
+    provider: str, update: ProviderConfigUpdate, user: User | None = Depends(get_optional_user)
+) -> ProviderConfigResponse:
     """Update configuration for a specific provider."""
     import ipaddress
 
@@ -74,6 +76,11 @@ async def update_provider_config(provider: str, update: ProviderConfigUpdate) ->
     if update.preferences is not None:
         config["preferences"] = update.preferences
 
+    if any(k.startswith("cost_limit_") or k == "hardware_info" for k in update.model_fields_set):
+        if not user or not user.has_permission("admin.config"):
+            raise HTTPException(403, "Changing shared spending limits and rates requires admin.config.")
+    if update.cost_limit_stop_running is not None:
+        config["cost_limit_stop_running"] = update.cost_limit_stop_running
     # Cost limit settings
     if update.cost_limit_enabled is not None:
         config["cost_limit_enabled"] = update.cost_limit_enabled
@@ -211,6 +218,8 @@ async def update_provider_config(provider: str, update: ProviderConfigUpdate) ->
     if update.max_runtime_minutes is not None:
         config["max_runtime_minutes"] = update.max_runtime_minutes
 
+    if not config.get("cost_limit_enabled") or config.get("cost_limit_action") != "block":
+        config.pop("cost_limit_stop_running", None)
     await store.save_provider_config(provider, config)
 
     # Reload HTTP client factory to pick up new settings
