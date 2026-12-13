@@ -7685,8 +7685,8 @@ function trainerComponent() {
         <!-- Content Wrapper -->
         <div class="content-wrapper">
             <!-- Validation Results -->
-            <div id="validation-results"></div>
-            <div id="training-status" class="mt-3"></div>
+            <div id="validation-results" class="training-alerts"></div>
+            <div id="training-status" class="training-alerts mt-3"></div>
 
             <!-- Training Progress -->
             <section class="training-progress-section" @training-runs.window="updateTrainingRuns('callback', $event.detail)"
