@@ -87,6 +87,29 @@ class RemoteGateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         authenticate.assert_awaited_once_with("test-worker")
 
+    def test_worker_milestone_uses_worker_auth_on_published_listener(self):
+        route = "/api/workers/job/one/milestone"
+        payload = {"event": "checkpoint_saved", "timestamp": "1970-01-01T00:00:01Z"}
+        worker = SimpleNamespace(worker_id="lead")
+        job = SimpleNamespace(
+            job_id="one", provider="worker", status="running", is_terminal=False, metadata={"worker_id": "lead"}
+        )
+        with (
+            patch(
+                "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token", new=AsyncMock(return_value=worker)
+            ) as authenticate,
+            patch(
+                "simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository.get_job_repository",
+                return_value=SimpleNamespace(get=AsyncMock(return_value=job)),
+            ),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.publish_trainer_event") as publish,
+        ):
+            response = self.client.post(route, headers={"X-Worker-Token": "test-worker"}, json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(self.client.post(route, json=payload).status_code, 422)
+        authenticate.assert_awaited_once_with("test-worker")
+        publish.assert_called_once_with("one", "checkpoint_saved", 1.0)
+
     def test_durable_checkpoint_receipt_uses_worker_auth_on_published_listener(self):
         from uuid import uuid4
 
