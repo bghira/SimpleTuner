@@ -248,22 +248,36 @@
 
                                 <!-- Status & Actions -->
                                 <div class="job-item-right">
+                                    <template x-if="job.cost_usd">
+                                        <span class="job-cost">$<span x-text="job.cost_usd.toFixed(2)"></span></span>
+                                    </template>
                                     <span class="status-badge" :class="'status-' + displayStatus(job.status)">
                                         <i class="fas me-1" :class="statusIcon(job.status)"></i>
                                         <span x-text="displayStatus(job.status)"></span>
                                     </span>
-                                    <template x-if="job.job_type === 'local'
-                                                    && [null, 'local', 'worker', 'kubeflow'].includes(job.provider)
-                                                    && ['starting', 'running'].includes(job.status)">
-                                        <button type="button" class="btn btn-sm btn-outline-danger"
-                                                aria-label="Stop training run" title="Stop training run"
-                                                @click.stop="cancelJob(job.job_id)">
-                                            <i class="fas fa-stop" aria-hidden="true"></i>
-                                        </button>
-                                    </template>
-                                    <template x-if="job.cost_usd">
-                                        <span class="job-cost">$<span x-text="job.cost_usd.toFixed(2)"></span></span>
-                                    </template>
+                                    <div class="job-indicator" x-data="{
+                                        get interrupted() { return ['failed', 'cancelled'].includes(job.status); },
+                                        get percent() { return trainingPercent(job); }
+                                    }">
+                                        <template x-if="interrupted">
+                                            <i class="job-circle job-interrupted fas fa-exclamation" aria-hidden="true"></i>
+                                        </template>
+                                        <template x-if="!interrupted">
+                                            <span class="job-circle" role="progressbar"
+                                                  :aria-label="'Training progress for ' + (job.config_name || job.job_id)"
+                                                  :aria-valuenow="percent" :title="percent + '% complete'"
+                                                  :style="{'--progress': percent + '%'}"></span>
+                                        </template>
+                                        <template x-if="job.job_type === 'local'
+                                                        && [null, 'local', 'worker', 'kubeflow'].includes(job.provider)
+                                                        && ['starting', 'running'].includes(job.status)">
+                                            <button type="button" class="job-stop" aria-label="Stop training run"
+                                                    :title="'Stop training run (' + percent + '% complete)'"
+                                                    @click.stop="cancelJob(job.job_id)">
+                                                <i class="fas fa-stop" aria-hidden="true"></i>
+                                            </button>
+                                        </template>
+                                    </div>
                                 </div>
                             </div>
                         </template>

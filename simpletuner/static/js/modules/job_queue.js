@@ -331,6 +331,14 @@ window.jobQueueManager = function jobQueueManager() {
             return status === 'starting' ? 'pending' : status;
         },
 
+        trainingPercent(job) {
+            if (job.status === 'completed') return 100;
+            if (!['running', 'starting'].includes(job.status)) return 0;
+            const run = window.Alpine.store('trainer').trainingRuns.find(run => run.job_id === job.job_id);
+            const percent = Math.min(100, Math.max(0, run?.progress.percent ?? 0));
+            return Math.round(percent * 100) / 100;
+        },
+
         statusIcon(status) {
             const icons = {
                 'pending': 'fa-clock',
