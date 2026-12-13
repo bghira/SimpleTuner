@@ -17,6 +17,7 @@
 
     <!-- Provider Tabs -->
     {% include 'partials/cloud_provider_tabs.html' %}
+    <div id="cloud-provider-panel" role="tabpanel" :aria-labelledby="'cloud-provider-tab-' + (workerMarketplace || activeProvider)">
     <div x-show="selectedProviderTab && !selectedProviderTab.coming_soon" x-cloak>
         {% include 'partials/cloud_action_bar.html' %}
         {% include 'partials/cloud_queue_panel.html' %}
@@ -117,5 +118,6 @@
         {% include 'partials/cloud_pre_submit_modal.html' %}
     </div>
 
+    </div>
     </div>
 </div>

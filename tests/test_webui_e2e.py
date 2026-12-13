@@ -5153,6 +5153,81 @@ class LocalCheckpointGalleryTestCase(WebUITestCase):
         self.for_each_browser("local-checkpoint-validation-gallery", scenario)
 
 
+class PageTabsTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def test_page_tabs_match_checkpoints_and_navigate_enabled_panels(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/health")
+            driver.execute_script(
+                """
+                localStorage.setItem('storage_hero_dismissed', 'true');
+                localStorage.setItem('st_environments_hints', JSON.stringify({hero_dismissed: true}));
+                """
+            )
+            wait = WebDriverWait(driver, 15)
+            reference = {}
+            for page in ("checkpoints", "datasets", "environments", "cloud", "agents", "storage", "metrics"):
+                driver.set_window_size(1440, 1000)
+                driver.get(f"{self.base_url}/web/trainer#{page}")
+                selector = f'#{page}-tab-content [role="tablist"]'
+                active = (By.CSS_SELECTOR, f'{selector} [role="tab"][aria-selected="true"]')
+                selected = wait.until(EC.visibility_of_element_located(active))
+                self.dismiss_onboarding(driver)
+                row = driver.find_element(By.CSS_SELECTOR, selector)
+                tabs = row.find_elements(By.CSS_SELECTOR, '[role="tab"]:not(:disabled, [aria-disabled="true"])')
+                self.assertGreaterEqual(len(tabs), 2, page)
+                self.assertEqual([tab for tab in tabs if tab.get_attribute("tabindex") == "0"], [selected], page)
+                for width in (1440, 390):
+                    driver.set_window_size(width, 900)
+                    self.assertTrue(
+                        driver.execute_script("return arguments[0].getBoundingClientRect().right <= window.innerWidth", row),
+                        (page, width),
+                    )
+                    styles = driver.execute_script(
+                        """
+                        const [row, tab] = arguments;
+                        const initial = document.body.dataset.theme;
+                        const styles = ['dark', 'light', 'tron'].map(theme => {
+                            window.applyTheme(theme);
+                            row.getAnimations({subtree: true}).forEach(animation => animation.finish());
+                            const style = getComputedStyle(tab);
+                            const bar = getComputedStyle(tab, '::after');
+                            return [style.color, style.backgroundColor, style.padding, style.font, style.borderRadius,
+                                    style.borderTop, style.boxShadow, bar.backgroundColor, bar.height, getComputedStyle(row).borderBottom];
+                        });
+                        window.applyTheme(initial);
+                        return styles;
+                        """,
+                        row,
+                        selected,
+                    )
+                    if page == "checkpoints":
+                        reference[width] = styles
+                    self.assertEqual(styles, reference[width], (page, width))
+
+                selected.send_keys(Keys.END)
+                wait.until(lambda d: d.find_element(*active) == tabs[-1])
+                self.assertEqual(driver.switch_to.active_element, tabs[-1], page)
+                panel = wait.until(EC.visibility_of_element_located((By.ID, tabs[-1].get_attribute("aria-controls"))))
+                self.assertEqual(panel.get_attribute("aria-labelledby"), tabs[-1].get_attribute("id"), page)
+                tabs[-1].send_keys(Keys.ARROW_RIGHT)
+                wait.until(lambda d: d.find_element(*active) == tabs[0])
+                self.assertEqual(driver.switch_to.active_element, tabs[0], page)
+                if page == "environments":
+                    tabs[0].send_keys(Keys.ARROW_RIGHT)
+                    new_filter = (By.CSS_SELECTOR, '#environment-panel-filters [title="New Filter"]')
+                    wait.until(EC.element_to_be_clickable(new_filter)).click()
+                    name = (By.CSS_SELECTOR, '[x-model="filterEditor.name"]')
+                    wait.until(EC.visibility_of_element_located(name)).send_keys(Keys.ESCAPE)
+                    wait.until(EC.invisibility_of_element_located(name))
+
+        self.for_each_browser("page-tabs", scenario)
+
+
 class CheckpointToolsTestCase(WebUITestCase):
     MAX_BROWSERS = 1
 
@@ -7491,11 +7566,7 @@ class DatasetViewerSourceShardsTestCase(_ImagesEnabledBrowserMixin, _TrainerPage
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#datasets")
             wait = WebDriverWait(driver, 25)
-            viewer_button = wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            )
+            viewer_button = wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer")))
             self.dismiss_onboarding(driver)
             viewer_button.click()
             driver.execute_script(
@@ -7600,11 +7671,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
             trainer.switch_to_datasets_tab()
             trainer.wait_for_tab("datasets")
             wait = WebDriverWait(driver, 15)
-            wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            ).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer"))).click()
             result = driver.execute_async_script(
                 """
                 const done = arguments[0];
@@ -7651,11 +7718,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
             trainer.switch_to_datasets_tab()
             trainer.wait_for_tab("datasets")
             wait = WebDriverWait(driver, 15)
-            wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            ).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer"))).click()
             driver.execute_async_script(
                 """
                 const done = arguments[0];
@@ -7736,11 +7799,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
             trainer.switch_to_datasets_tab()
             trainer.wait_for_tab("datasets")
             wait = WebDriverWait(driver, 15)
-            wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            ).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer"))).click()
             for dataset_id, enabled in (("online", False), ("cached", True)):
                 card = f"//div[contains(@class,'viewer-dataset-card')][div[contains(@class,'viewer-card-header')]//span[normalize-space(.)='{dataset_id}']]"
                 wait.until(
@@ -7776,11 +7835,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
             trainer.switch_to_datasets_tab()
             trainer.wait_for_tab("datasets")
             wait = WebDriverWait(driver, 15)
-            wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            ).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer"))).click()
             driver.execute_async_script(
                 """
                 const done = arguments[0];
@@ -7848,11 +7903,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
             trainer.switch_to_datasets_tab()
             trainer.wait_for_tab("datasets")
             wait = WebDriverWait(driver, 15)
-            wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            ).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer"))).click()
             wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".viewer-card-header")) == 2)
             for status in (409, 200):
                 driver.execute_script(
@@ -7916,11 +7967,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
             trainer.switch_to_datasets_tab()
             trainer.wait_for_tab("datasets")
             wait = WebDriverWait(driver, 15, ignored_exceptions=(StaleElementReferenceException,))
-            wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            ).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer"))).click()
             wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".viewer-card-header")) == 3)
             self.dismiss_onboarding(driver)
             wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
@@ -8065,11 +8112,7 @@ class DatasetViewerRevisionTestCase(_TrainerPageMixin, WebUITestCase):
             trainer.switch_to_datasets_tab()
             trainer.wait_for_tab("datasets")
             wait = WebDriverWait(driver, 15)
-            wait.until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class,'dataset-subtab-btn') and contains(.,'Viewer')]")
-                )
-            ).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "dataset-tab-viewer"))).click()
             status = (By.CSS_SELECTOR, ".viewer-preparation-status")
             wait.until(EC.text_to_be_present_in_element(status, "Scan incomplete"))
             self.assertFalse(
@@ -8159,9 +8202,7 @@ class DatasetCaptioningTabSmokeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("datasets")
 
             captioning_button = WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable(
-                    (By.XPATH, "//button[contains(@class, 'dataset-subtab-btn') and contains(., 'Captioning')]")
-                )
+                EC.element_to_be_clickable((By.ID, "dataset-tab-captioning"))
             )
             captioning_button.click()
 
@@ -10868,7 +10909,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             panel = (By.ID, "cloud-vast-marketplace")
             wait.until(EC.element_to_be_clickable(vast))
             self.assertEqual(driver.find_element(*replicate).text, "Replicate")
-            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
+            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-selected"), "true")
             self.assertFalse(driver.find_element(*panel).is_displayed())
             toolbar = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-action-bar")))
             submit_job = toolbar.find_element(By.CLASS_NAME, "cloud-submit-btn")
@@ -10905,7 +10946,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             )
             driver.find_element(*vast).click()
             wait.until(EC.visibility_of_element_located(panel))
-            self.assertEqual(driver.find_element(*vast).get_attribute("aria-pressed"), "true")
+            self.assertEqual(driver.find_element(*vast).get_attribute("aria-selected"), "true")
             self.assertTrue(submit_job.is_enabled())
             self.assertEqual(submit_job.get_attribute("aria-controls"), "training-launch-picker-vast")
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
@@ -10985,7 +11026,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", replicate_button)
             replicate_button.click()
             wait.until(EC.invisibility_of_element_located(panel))
-            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
+            self.assertEqual(driver.find_element(*replicate).get_attribute("aria-selected"), "true")
             driver.execute_script("Alpine.store('trainer').activeEnvironment = 'second'")
             driver.find_element(*vast).click()
             wait.until(lambda _: disk.get_property("value") == "240")
@@ -11016,8 +11057,9 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
             def assert_provider(provider):
                 tab = wait.until(EC.element_to_be_clickable(provider))
-                self.assertEqual(tab.get_attribute("aria-pressed"), "true")
-                self.assertEqual(driver.find_element(*marketplace).is_displayed(), provider == vast)
+                self.assertEqual(tab.get_attribute("aria-selected"), "true")
+                visibility = EC.visibility_of_element_located if provider == vast else EC.invisibility_of_element_located
+                wait.until(visibility(marketplace))
                 submit = driver.find_element(By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn")
                 self.assertEqual(
                     submit.get_attribute("aria-controls"),
@@ -16131,7 +16173,7 @@ class StorageTestCase(WebUITestCase):
                 {
                     '[role="tab"][aria-selected="true"]': {
                         "color": "var(--text-primary)",
-                        "borderBottomColor": "var(--accent-purple)",
+                        "backgroundColor": "var(--tab-basic-bg)",
                     },
                     ".storage-row span": {"color": "var(--text-secondary)"},
                     ".storage-panel": {"backgroundColor": "var(--panel-bg)"},

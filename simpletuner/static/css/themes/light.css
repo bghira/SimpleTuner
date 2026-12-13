@@ -268,6 +268,7 @@ body[data-theme="light"] .form-section {
 }
 
 body[data-theme="light"] .btn,
+body[data-theme="light"] a[role="tab"],
 body[data-theme="light"] button:not(.btn-link) {
   background: #d4d0c8;
   border: none;
@@ -275,6 +276,7 @@ body[data-theme="light"] button:not(.btn-link) {
 }
 
 body[data-theme="light"] .btn:active,
+body[data-theme="light"] a[role="tab"]:active,
 body[data-theme="light"] button:not(.btn-link):active {
   box-shadow: inset 1px 1px 0 #404040, inset -1px -1px 0 #ffffff, inset 2px 2px 0 #808080, inset -2px -2px 0 #dfdfdf;
 }
@@ -361,7 +363,7 @@ body[data-theme="light"] a {
   color: #0000ff;
 }
 
-body[data-theme="light"] a:visited {
+body[data-theme="light"] a:visited:where(:not([role="tab"])) {
   color: #800080;
 }
 

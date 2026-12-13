@@ -97,6 +97,7 @@ class WebUITestCase(SeleniumTestCase):
                         sample.style.cssText = '';
                         Object.assign(sample.style, styles);
                         const palette = element => {
+                            element.getAnimations().filter(a => a instanceof CSSTransition).forEach(a => a.finish());
                             const style = getComputedStyle(element);
                             return Object.keys(styles).map(key => style[key]);
                         };

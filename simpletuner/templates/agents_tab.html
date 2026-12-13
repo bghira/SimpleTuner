@@ -1,3 +1,4 @@
+{% from 'macros/page_tabs.html' import page_tabs %}
 {% from "partials/agent_run_log.html" import agent_run_log %}
 {% macro context_setting(id, value, backend, model) %}
 <div class="my-3">
@@ -20,17 +21,13 @@
 <section id="agents-tab-content" class="tab-fragment" data-tab-name="agents"
          x-data="agentsComponent()" @popstate.window="readAgentLocation()"
          @agent-wizard-setup.window="readAgentLocation('configuration')" x-effect="syncWizardSetup()" aria-labelledby="agents-title">
-    <div class="notifications-header mb-3">
-        <h4 id="agents-title"><i class="fas fa-robot me-2" aria-hidden="true"></i>Agents</h4>
-        <p class="text-muted mb-0">Chat with your coding assistant and manage how it responds to training jobs.</p>
-    </div>
-
-    <nav class="nav nav-tabs flex-wrap mb-3" aria-label="Agents">
+    {% call page_tabs('Agents') %}
         <template x-for="[section, label] in Object.entries({interact: 'Interact', runs: 'Runs', configuration: 'Configuration', templates: 'Templates'})" :key="section">
-            <a class="nav-link" :class="{ active: agentSection === section, disabled: !canOpen(section) }"
-               :aria-disabled="!canOpen(section)" :tabindex="canOpen(section) ? null : -1"
+            <a class="nav-link" role="tab" :id="'agents-tab-' + section" aria-controls="agents-panel"
+               :class="{ active: agentSection === section, disabled: !canOpen(section) }"
+               :aria-disabled="!canOpen(section)" :tabindex="agentSection === section ? 0 : -1"
                :title="canOpen(section) ? null : 'Enable a configured coding tool in Configuration'"
-               :aria-current="agentSection === section ? 'page' : null"
+               :aria-selected="agentSection === section"
                :href="canOpen(section) ? agentHref(section) : null" @click="followAgentLink($event, section)">
                 <span x-text="label"></span>
                 <span x-show="section === 'runs' && unreadFailure" class="agents-runs-warning ms-1 text-warning">
@@ -38,7 +35,12 @@
                 </span>
             </a>
         </template>
-    </nav>
+    {% endcall %}
+
+    <div class="notifications-header mb-3">
+        <h4 id="agents-title"><i class="fas fa-robot me-2" aria-hidden="true"></i>Agents</h4>
+        <p class="text-muted mb-0">Chat with your coding assistant and manage how it responds to training jobs.</p>
+    </div>
 
     <p x-show="loaded && savedConfig.enabled && !backendReady" x-cloak class="alert alert-warning" role="status">
         The configured coding tool is unavailable. Check the tool and model in Configuration to use Interact and Runs.
@@ -54,7 +56,7 @@
                 @click="loadAgents()">Try again</button>
     </div>
 
-    <div x-show="loaded" x-cloak>
+    <div id="agents-panel" role="tabpanel" :aria-labelledby="'agents-tab-' + agentSection" x-show="loaded" x-cloak>
         <div class="alert alert-info d-flex flex-wrap align-items-center gap-2"
              x-show.important="agentSection === 'configuration' && wizardSetupPending" role="status" data-agent-handoff-setup>
             <span>Choose a coding tool to send your wizard request to the agent.</span>

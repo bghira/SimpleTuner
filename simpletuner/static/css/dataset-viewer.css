@@ -21,36 +21,6 @@
     border-radius: 0.375rem;
 }
 
-/* --- Sub-tab navigation --- */
-
-.dataset-subtab-nav {
-    display: flex;
-    gap: 0.25rem;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
-    padding-bottom: 0;
-}
-
-.dataset-subtab-btn {
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid transparent;
-    color: rgba(148, 163, 184, 0.8);
-    padding: 0.5rem 1rem;
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-    transition: color 0.15s, border-color 0.15s;
-}
-
-.dataset-subtab-btn:hover {
-    color: #e2e8f0;
-}
-
-.dataset-subtab-btn.active {
-    color: #38bdf8;
-    border-bottom-color: #38bdf8;
-}
-
 /* --- Dataset cards --- */
 
 .viewer-dataset-card {

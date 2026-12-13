@@ -1,3 +1,4 @@
+{% from 'macros/page_tabs.html' import section_tabs %}
 <!-- templates/environments_tab.html - Configuration management tab -->
 {% from 'partials/hero_cta.html' import hero_cta %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
@@ -171,7 +172,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
          configType: 'model',  // 'model', 'dataloader', 'webhook', or 'lycoris'
          createEnvironmentModal: false,
          // Mobile dropdown states
-         mobilePanelMenuOpen: false,
          mobileConfigMenuOpen: false,
          mobileMoreMenuOpen: false,
 
@@ -2177,34 +2177,15 @@ window.environmentsTabComponent = function environmentsTabComponent() {
     <template x-if="!showHeroCTA()">
     <div>
 
-    <!-- Main Card -->
-    <div class="card mb-4">
-        <!-- Mobile Toolbar - visible only on mobile -->
-        <div class="env-mobile-toolbar">
-            <!-- Row 1: [Configs] [Model] ... [New] -->
-            <div class="env-mobile-toolbar-row">
-                <!-- Panel Dropdown -->
-                <div class="dropdown" @click.away="mobilePanelMenuOpen = false">
-                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" @click.stop="mobilePanelMenuOpen = !mobilePanelMenuOpen; mobileConfigMenuOpen = false; mobileMoreMenuOpen = false">
-                        <i class="fas" :class="activePanel === 'configs' ? 'fa-folder' : activePanel === 'filters' ? 'fa-filter' : 'fa-book'"></i>
-                        <span class="env-mobile-dropdown-label" x-text="activePanel === 'configs' ? 'Configs' : activePanel === 'filters' ? 'Filters' : 'Prompts'"></span>
-                    </button>
-                    <div class="dropdown-menu" :class="{ 'show': mobilePanelMenuOpen }">
-                        <button class="dropdown-item" :class="{ 'active': activePanel === 'configs' }" @click="switchPanel('configs'); mobilePanelMenuOpen = false">
-                            <i class="fas fa-folder me-2"></i>Configurations
-                        </button>
-                        <button class="dropdown-item" :class="{ 'active': activePanel === 'filters' }" @click="switchPanel('filters'); mobilePanelMenuOpen = false">
-                            <i class="fas fa-filter me-2"></i>Caption Filters
-                        </button>
-                        <button class="dropdown-item" :class="{ 'active': activePanel === 'promptLibraries' }" @click="switchPanel('promptLibraries'); mobilePanelMenuOpen = false">
-                            <i class="fas fa-book me-2"></i>Prompt Libraries
-                        </button>
-                    </div>
-                </div>
+    {{ section_tabs('Environment tools', 'environment', [
+        ('configs', 'Configurations'), ('filters', 'Caption Filters'), ('promptLibraries', 'Prompt Libraries')
+    ], 'activePanel', 'switchPanel') }}
 
-                <!-- Config Type Dropdown (only when in configs panel) -->
-                <div class="dropdown" x-show="activePanel === 'configs'" @click.away="mobileConfigMenuOpen = false">
-                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" @click.stop="mobileConfigMenuOpen = !mobileConfigMenuOpen; mobilePanelMenuOpen = false; mobileMoreMenuOpen = false">
+    <div class="card mb-4">
+        <div class="env-mobile-toolbar" x-show.important="activePanel === 'configs'">
+            <div class="env-mobile-toolbar-row">
+                <div class="dropdown" @click.away="mobileConfigMenuOpen = false">
+                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" @click.stop="mobileConfigMenuOpen = !mobileConfigMenuOpen; mobileMoreMenuOpen = false">
                         <i class="fas" :class="configType === 'model' ? 'fa-cog' : configType === 'dataloader' ? 'fa-database' : configType === 'webhook' ? 'fa-plug' : 'fa-brain'"></i>
                         <span class="env-mobile-dropdown-label" x-text="configType === 'model' ? 'Model' : configType === 'dataloader' ? 'Data' : configType === 'webhook' ? 'Hook' : 'LyCORIS'"></span>
                     </button>
@@ -2228,16 +2209,13 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                 <div class="flex-grow-1"></div>
 
                 <!-- New Button - pushed right -->
-                <button type="button" class="btn btn-sm btn-success" x-show="activePanel === 'configs' && configType === 'model'" @click="openCreateEnvironmentModal()" title="New Environment">
+                <button type="button" class="btn btn-sm btn-success" x-show="configType === 'model'" @click="openCreateEnvironmentModal()" title="New Environment">
                     <i class="fas fa-plus me-1"></i>New
                 </button>
-                <button type="button" class="btn btn-sm btn-success" x-show="activePanel === 'configs' && configType === 'lycoris'" @click="openLycorisLibraryCreator()" title="New LyCORIS">
+                <button type="button" class="btn btn-sm btn-success" x-show="configType === 'lycoris'" @click="openLycorisLibraryCreator()" title="New LyCORIS">
                     <i class="fas fa-plus me-1"></i>New
                 </button>
-                <button type="button" class="btn btn-sm btn-success" x-show="activePanel === 'configs' && configType === 'webhook'" @click="openWebhookEditor()" title="New Webhook">
-                    <i class="fas fa-plus me-1"></i>New
-                </button>
-                <button type="button" class="btn btn-sm btn-success" x-show="activePanel === 'filters'" @click="openFilterEditor()" title="New Filter">
+                <button type="button" class="btn btn-sm btn-success" x-show="configType === 'webhook'" @click="openWebhookEditor()" title="New Webhook">
                     <i class="fas fa-plus me-1"></i>New
                 </button>
             </div>
@@ -2264,7 +2242,7 @@ window.environmentsTabComponent = function environmentsTabComponent() {
 
                 <!-- More Actions Dropdown -->
                 <div class="dropdown" @click.away="mobileMoreMenuOpen = false">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @click.stop="mobileMoreMenuOpen = !mobileMoreMenuOpen; mobilePanelMenuOpen = false; mobileConfigMenuOpen = false" title="More actions">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click.stop="mobileMoreMenuOpen = !mobileMoreMenuOpen; mobileConfigMenuOpen = false" title="More actions">
                         <i class="fas fa-ellipsis-v"></i>
                     </button>
                     <div class="dropdown-menu dropdown-menu-end" :class="{ 'show': mobileMoreMenuOpen }">
@@ -2287,7 +2265,7 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <div>
                     <h5 class="mb-1"><i class="fas fa-folder-open me-2"></i>Configuration Environments</h5>
-                    <p class="text-muted mb-0 small">Manage training configurations and caption filters</p>
+                    <p class="text-muted mb-0 small">Manage training configurations, caption filters and prompt libraries</p>
                 </div>
                 <button class="btn btn-sm btn-outline-secondary"
                         x-show="!showHeroCTA() || anyHintsDismissed()"
@@ -2295,32 +2273,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                         title="Show getting started guide and hints">
                     <i class="fas fa-question-circle me-1"></i>Help
                 </button>
-            </div>
-
-            <!-- Panel Switcher -->
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
-            <div class="btn-group" role="group">
-                <button type="button" class="btn btn-sm"
-                        :class="activePanel === 'configs' ? 'btn-primary' : 'btn-outline-secondary'"
-                        @click="switchPanel('configs')">
-                    <i class="fas fa-folder me-1"></i>Configurations
-                </button>
-                <button type="button" class="btn btn-sm"
-                        :class="activePanel === 'filters' ? 'btn-primary' : 'btn-outline-secondary'"
-                        @click="switchPanel('filters')">
-                    <i class="fas fa-filter me-1"></i>Caption Filters
-                </button>
-                <button type="button" class="btn btn-sm"
-                        :class="activePanel === 'promptLibraries' ? 'btn-primary' : 'btn-outline-secondary'"
-                        @click="switchPanel('promptLibraries')">
-                    <i class="fas fa-book me-1"></i>Prompt Libraries
-                </button>
-            </div>
-                <div x-show="activePanel === 'filters'">
-                    <button type="button" class="btn btn-sm btn-success" @click="openFilterEditor()" title="New Filter" aria-label="New Filter">
-                        <i class="fas fa-plus"></i><span class="btn-text"> New Filter</span>
-                    </button>
-                </div>
             </div>
         </div>
 
@@ -2353,7 +2305,8 @@ window.environmentsTabComponent = function environmentsTabComponent() {
         </div>
 
         <div class="card-body">
-            <div x-show="activePanel === 'configs'">
+            <div id="environment-panel-configs" role="tabpanel" aria-labelledby="environment-tab-configs"
+                 x-show="activePanel === 'configs'">
                 <!-- Config Type Tabs - desktop only -->
                 <div class="btn-group mb-3 env-desktop-only" role="group">
                     <button type="button" class="btn"
@@ -2913,8 +2866,9 @@ window.environmentsTabComponent = function environmentsTabComponent() {
 
     <!-- Filters Panel -->
 
-    <div x-show="activePanel === 'filters'" class="caption-filters-panel">
-        <div class="d-flex justify-content-between align-items-center mb-3">
+    <div id="environment-panel-filters" role="tabpanel" aria-labelledby="environment-tab-filters"
+         x-show="activePanel === 'filters'" class="caption-filters-panel">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div class="input-group input-group-sm" style="max-width: 320px;">
                 <span class="input-group-text"><i class="fas fa-search"></i></span>
                 <input type="text"
@@ -2922,9 +2876,14 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                        placeholder="Search filters..."
                        x-model="captionFilterSearch">
             </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary" @click="ensureCaptionFiltersLoaded(true)">
-                <i class="fas fa-sync"></i> Refresh
-            </button>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" @click="ensureCaptionFiltersLoaded(true)">
+                    <i class="fas fa-sync"></i> Refresh
+                </button>
+                <button type="button" class="btn btn-sm btn-success" @click="openFilterEditor()" title="New Filter">
+                    <i class="fas fa-plus me-1"></i>New Filter
+                </button>
+            </div>
         </div>
 
         <template x-if="filteredCaptionFilters().length === 0">
@@ -2979,8 +2938,9 @@ window.environmentsTabComponent = function environmentsTabComponent() {
         </div>
     </div>
 
-    <div x-show="activePanel === 'promptLibraries'" class="prompt-libraries-panel">
-        <div class="d-flex justify-content-between align-items-center mb-3">
+    <div id="environment-panel-promptLibraries" role="tabpanel" aria-labelledby="environment-tab-promptLibraries"
+         x-show="activePanel === 'promptLibraries'" class="prompt-libraries-panel">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <h5 class="mb-0"><i class="fas fa-book"></i> Validation Prompt Libraries</h5>
             <div class="d-flex align-items-center gap-2">
                 <button type="button"
