@@ -77,6 +77,7 @@
                                         <div class="col">
                                             <div class="text-muted small mb-1">Cost</div>
                                             <div class="fw-bold text-info" x-text="wizardCostDisplay"></div>
+                                                        <div class="text-muted small" x-text="preSubmitModal.costEstimate?.message"></div>
                                         </div>
                                         <div class="col">
                                             <div class="text-muted small mb-1">Hardware</div>
@@ -173,6 +174,7 @@
                                                     <div class="col">
                                                         <div class="text-muted small">Estimated Cost</div>
                                                         <div class="fs-4 fw-bold text-info" x-text="wizardCostDisplay"></div>
+                                                        <div class="text-muted small" x-text="preSubmitModal.costEstimate?.message"></div>
                                                     </div>
                                                     <div class="col">
                                                         <div class="text-muted small">Hardware</div>
@@ -282,6 +284,7 @@
                                                     <div class="col-6">
                                                         <div class="text-muted small">Est. Cost</div>
                                                         <div class="fw-bold text-info" x-text="wizardCostDisplay"></div>
+                                                        <div class="text-muted small" x-text="preSubmitModal.costEstimate?.message"></div>
                                                     </div>
                                                     <div class="col-6">
                                                         <div class="text-muted small">Data</div>
@@ -304,7 +307,7 @@
                                             <!-- Quota Impact Warning -->
                                             <template x-if="preSubmitModal.quotaImpact && preSubmitModal.quotaImpact.impacts && preSubmitModal.quotaImpact.impacts.length > 0">
                                                 <div class="mb-3">
-                                                    <template x-for="impact in preSubmitModal.quotaImpact.impacts" :key="impact.quota_type">
+                                                    <template x-for="impact in preSubmitModal.quotaImpact.impacts" :key="impact.quota_type + impact.action">
                                                         <div class="alert py-2 px-3 mb-2"
                                                              :class="{
                                                                  'alert-danger': impact.would_exceed && impact.action === 'block',

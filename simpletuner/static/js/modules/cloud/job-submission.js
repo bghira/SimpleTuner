@@ -486,7 +486,10 @@ window.cloudSubmissionMethods = {
             let msg;
             let toastType;
 
-            if (data.idempotent_hit) {
+            if (data.status === 'pending_approval') {
+                msg = 'Waiting for approval. Training has not started.';
+                toastType = 'info';
+            } else if (data.idempotent_hit) {
                 // Duplicate request detected via idempotency key
                 msg = `Duplicate detected: Job ${data.job_id} was already submitted`;
                 toastType = 'info';
@@ -500,6 +503,7 @@ window.cloudSubmissionMethods = {
 
             window.showToast(msg, toastType);
 
+            for (const warning of data.quota_warnings || []) window.showToast(warning, 'warning');
             if (data.cost_limit_warning) {
                 window.showToast(data.cost_limit_warning, 'warning');
             }

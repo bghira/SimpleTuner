@@ -113,6 +113,7 @@ class JobSubmissionService:
         ctx.rate = profile_rate(ctx.hardware_profile, config.get("hardware_info", {}))
         duration = await self.store.average_prediction_duration(ctx.provider, ctx.hardware_profile)
         ctx.estimate = ctx.rate * (duration or 60)
+        return duration
 
     async def submit(
         self,

@@ -101,7 +101,7 @@ async def get_cost_estimate(
 ) -> CostEstimateResponse:
     """Estimate cost for a training job based on historical data."""
     from ...services.cloud.cloud_upload_service import CloudUploadService
-    from ...services.cloud.replicate_client import profile_rate
+    from ...services.cloud.job_submission import JobSubmissionService, SubmissionContext
 
     store = get_job_store()
 
@@ -109,35 +109,23 @@ async def get_cost_estimate(
     data_size_bytes = upload_service.estimate_upload_size(dataloader_config)
     data_size_mb = round(data_size_bytes / (1024 * 1024), 2) if data_size_bytes > 0 else 0
 
-    summary = await store.get_metrics_summary(days=90)
-    avg_duration = summary.get("avg_job_duration_seconds")
-
-    config = await store.get_provider_config("replicate")
+    ctx = SubmissionContext({}, dataloader_config, hardware_profile=hardware_profile)
     try:
-        cost_per_hour = (
-            profile_rate(hardware_profile or config.get("hardware_profile"), config.get("hardware_info", {})) * 3600
-        )
+        duration = await JobSubmissionService(store).quote(ctx)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
-    if avg_duration is None:
-        return CostEstimateResponse(
-            has_estimate=False,
-            hardware_cost_per_hour=round(cost_per_hour, 2),
-            data_size_mb=data_size_mb,
-            message="Not enough completed jobs to estimate cost. Run a few jobs first.",
-        )
-
-    duration_hours = avg_duration / 3600
-    estimated_cost = duration_hours * cost_per_hour
-
     return CostEstimateResponse(
         has_estimate=True,
-        estimated_cost_usd=round(estimated_cost, 2),
-        avg_duration_seconds=round(avg_duration, 0),
-        hardware_cost_per_hour=round(cost_per_hour, 2),
+        estimated_cost_usd=ctx.estimate,
+        avg_duration_seconds=duration,
+        hardware_cost_per_hour=round(ctx.rate * 3600, 2),
         data_size_mb=data_size_mb,
-        message=f"Based on average of {round(avg_duration / 60, 1)} min from recent jobs",
+        message=(
+            f"Based on recent {ctx.hardware_profile} jobs"
+            if duration
+            else "One-minute reservation. No completed jobs on this profile yet."
+        ),
     )
 
 

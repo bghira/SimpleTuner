@@ -126,7 +126,7 @@ window.adminApprovalMethods = {
             if (response.ok) {
                 const data = await response.json();
                 if (window.showToast) {
-                    window.showToast(`Approved ${data.succeeded} of ${data.total} requests`, 'success');
+                    window.showToast(`Approved ${data.succeeded} of ${data.total} requests`, data.succeeded === data.total ? 'success' : 'warning');
                 }
                 this.selectedApprovalIds = [];
                 await this.loadPendingApprovals();
@@ -166,7 +166,7 @@ window.adminApprovalMethods = {
             if (response.ok) {
                 const data = await response.json();
                 if (window.showToast) {
-                    window.showToast(`Rejected ${data.succeeded} of ${data.total} requests`, 'success');
+                    window.showToast(`Rejected ${data.succeeded} of ${data.total} requests`, data.succeeded === data.total ? 'success' : 'warning');
                 }
                 this.selectedApprovalIds = [];
                 await this.loadPendingApprovals();
@@ -186,52 +186,34 @@ window.adminApprovalMethods = {
         this.editingApprovalRule = null;
         this.approvalRuleForm = {
             name: '',
-            trigger_type: 'cost_threshold',
-            trigger_value: '',
-            required_level: 'lead',
+            condition: 'cost_exceeds',
+            threshold: '',
+            required_approver_level: 'lead',
             priority: 0,
-            enabled: true,
+            is_active: true,
         };
         this.approvalRuleFormOpen = true;
     },
 
     showEditApprovalRuleForm(rule) {
         this.editingApprovalRule = rule;
-        this.approvalRuleForm = {
-            name: rule.name,
-            trigger_type: rule.trigger_type,
-            trigger_value: String(rule.trigger_value),
-            required_level: rule.required_level,
-            priority: rule.priority,
-            enabled: rule.enabled,
-        };
+        const {name, description, condition, threshold, required_approver_level, priority,
+            is_active, applies_to_level, applies_to_provider, exempt_levels} = rule;
+        this.approvalRuleForm = {name, description, condition, threshold, required_approver_level,
+            priority, is_active, applies_to_level, applies_to_provider, exempt_levels};
         this.approvalRuleFormOpen = true;
     },
 
     async saveApprovalRule() {
         this.saving = true;
         try {
-            const payload = {
-                ...this.approvalRuleForm,
-                trigger_value: this.approvalRuleForm.trigger_type === 'cost_threshold'
-                    ? parseFloat(this.approvalRuleForm.trigger_value)
-                    : this.approvalRuleForm.trigger_value,
-            };
-
-            let response;
-            if (this.editingApprovalRule) {
-                response = await fetch(`/api/approvals/rules/${this.editingApprovalRule.id}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload),
-                });
-            } else {
-                response = await fetch('/api/approvals/rules', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload),
-                });
-            }
+            const payload = {...this.approvalRuleForm, threshold: String(this.approvalRuleForm.threshold)};
+            const url = '/api/approvals/rules' + (this.editingApprovalRule ? '/' + this.editingApprovalRule.id : '');
+            const response = await fetch(url, {
+                method: this.editingApprovalRule ? 'PATCH' : 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
 
             if (response.ok) {
                 if (window.showToast) {
@@ -241,7 +223,7 @@ window.adminApprovalMethods = {
                 await this.loadApprovalRules();
             } else {
                 const data = await response.json();
-                if (window.showToast) window.showToast(data.detail || 'Failed to save rule', 'error');
+                window.showToast?.(Array.isArray(data.detail) ? data.detail[0].msg : data.detail, 'error');
             }
         } catch (error) {
             console.error('Failed to save approval rule:', error);
@@ -278,7 +260,7 @@ window.adminApprovalMethods = {
         }
         // Fallback to static names
         const names = {
-            'cost_threshold': 'Cost > $',
+            'cost_exceeds': 'Cost > $',
             'hardware_type': 'Hardware',
             'first_job': 'First Job',
             'config_pattern': 'Config Pattern',

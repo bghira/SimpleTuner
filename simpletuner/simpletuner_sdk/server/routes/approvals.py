@@ -7,10 +7,11 @@ global route, as approvals apply to all jobs, not just cloud jobs.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..services.cloud.approval import (
     ApprovalRequest,
@@ -45,6 +46,18 @@ class RuleCreateRequest(BaseModel):
     applies_to_level: Optional[str] = None
     exempt_levels: List[str] = Field(default_factory=list)
     required_approver_level: str = "lead"
+
+    @model_validator(mode="after")
+    def validate_threshold(self):
+        if self.condition == "cost_exceeds":
+            amount = float(self.threshold)
+            if not math.isfinite(amount) or amount < 0:
+                raise ValueError("Enter a finite non-negative cost")
+        elif self.condition == "daily_jobs_exceed" and int(self.threshold) < 0:
+            raise ValueError("Enter a non-negative job count")
+        elif self.condition != "first_job" and not self.threshold.strip():
+            raise ValueError("Enter a threshold")
+        return self
 
 
 class RuleResponse(BaseModel):

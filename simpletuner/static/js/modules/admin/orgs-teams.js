@@ -224,6 +224,9 @@ window.adminOrgTeamMethods = {
 
     async openTeamQuotas(team) {
         this.quotaTargetType = 'team';
+        if (this.newEntityQuota.quota_type === 'local_gpus') {
+            this.newEntityQuota.quota_type = 'concurrent_jobs';
+        }
         this.quotaTargetId = team.id;
         this.quotaTargetName = team.name;
         this.entityQuotaOpen = true;
@@ -348,19 +351,7 @@ window.adminOrgTeamMethods = {
             }
         } catch (error) {
             console.error('Failed to load quota types:', error);
-            // Fallback to defaults if API fails
-            this.quotaTypes = [
-                { value: 'concurrent_jobs', label: 'Concurrent Jobs', description: 'Maximum running jobs at once' },
-                { value: 'jobs_per_day', label: 'Jobs per Day', description: 'Maximum job submissions per day' },
-                { value: 'jobs_per_hour', label: 'Jobs per Hour', description: 'Maximum job submissions per hour' },
-                { value: 'cost_daily', label: 'Daily Cost ($)', description: 'Maximum USD spend per day' },
-                { value: 'cost_monthly', label: 'Monthly Cost ($)', description: 'Maximum USD spend per month' },
-            ];
-            this.quotaActions = [
-                { value: 'block', label: 'Block', description: 'Block action when quota exceeded' },
-                { value: 'warn', label: 'Warn', description: 'Allow but show warning' },
-                { value: 'require_approval', label: 'Require Approval', description: 'Require admin approval' },
-            ];
+            window.showToast?.('Unable to load quota types', 'error');
         }
     },
 

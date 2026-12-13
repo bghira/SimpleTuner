@@ -645,7 +645,7 @@ def _add_jobs_parser(subparsers):
         description="Reject a job that is waiting for approval.",
     )
     approval_reject.add_argument("approval_id", type=int, help="Approval request ID")
-    approval_reject.add_argument("--reason", "-r", help="Reason for rejection")
+    approval_reject.add_argument("--reason", "-r", required=True, help="Reason for rejection")
 
     # approval rules
     approval_rules = approval_subparsers.add_parser(
@@ -690,12 +690,12 @@ def _add_quota_parser(subparsers):
     create_parser.add_argument(
         "--action",
         "-a",
-        choices=["block", "warn", "require_approval"],
+        choices=["block", "warn", "notify", "require_approval"],
         default="block",
         help="Action when quota exceeded (default: block)",
     )
     create_parser.add_argument("--user-id", type=int, help="Apply to specific user")
-    create_parser.add_argument("--team-id", type=int, help="Apply to specific team")
+    create_parser.add_argument("--team-id", type=int, help="Apply to a team within --org-id")
     create_parser.add_argument("--org-id", type=int, help="Apply to specific organization")
 
     # delete

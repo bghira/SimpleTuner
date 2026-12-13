@@ -14,7 +14,7 @@ import re
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..services.cloud.auth import User, get_current_user, require_permission
 
@@ -75,21 +75,26 @@ class TeamMembershipRequest(BaseModel):
 class SetOrgQuotaRequest(BaseModel):
     """Request to set an organization quota ceiling."""
 
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     quota_type: str = Field(
         ..., pattern=r"^(concurrent_jobs|jobs_per_day|jobs_per_hour|cost_daily|cost_monthly|local_gpus)$"
     )
     limit_value: float = Field(..., gt=0)
     action: str = Field(default="block", pattern=r"^(block|warn|notify|require_approval)$")
 
+    @model_validator(mode="after")
+    def validate_ceiling(self):
+        if not self.quota_type.startswith("cost_") and not self.limit_value.is_integer():
+            raise ValueError("Count limits require a whole number")
+        if self.quota_type == "local_gpus" and self.action != "block":
+            raise ValueError("Organization GPU limits require block")
+        return self
 
-class SetTeamQuotaRequest(BaseModel):
+
+class SetTeamQuotaRequest(SetOrgQuotaRequest):
     """Request to set a team quota ceiling."""
 
-    quota_type: str = Field(
-        ..., pattern=r"^(concurrent_jobs|jobs_per_day|jobs_per_hour|cost_daily|cost_monthly|local_gpus)$"
-    )
-    limit_value: float = Field(..., gt=0)
-    action: str = Field(default="block", pattern=r"^(block|warn|notify|require_approval)$")
+    quota_type: str = Field(..., pattern=r"^(concurrent_jobs|jobs_per_day|jobs_per_hour|cost_daily|cost_monthly)$")
 
 
 # ==================== Access Control Helpers ====================
@@ -888,3 +893,30 @@ async def set_team_quota(
 
     logger.info(f"Team {team_id} quota {quota_type.value} set to {request.limit_value} by user {user.id}")
     return {"success": True, "message": f"Team quota ceiling set: {quota_type.value} = {request.limit_value}"}
+
+
+@router.delete("/{org_id}/quotas/{quota_id}")
+async def delete_org_quota(org_id: int, quota_id: int, user=Depends(require_permission("org.manage.quotas"))):
+    from ..services.cloud.container import get_user_store
+
+    require_org_access(user, org_id)
+    store = get_user_store()
+    quota = await store.get_quota(quota_id)
+    if not quota or quota.org_id != org_id or quota.team_id is not None:
+        raise HTTPException(404, "Organization quota not found")
+    return {"success": await store.delete_quota(quota_id)}
+
+
+@router.delete("/{org_id}/teams/{team_id}/quotas/{quota_id}")
+async def delete_team_quota(
+    org_id: int, team_id: int, quota_id: int, user=Depends(require_permission("team.manage.quotas"))
+):
+    from ..services.cloud.container import get_user_store
+
+    require_org_access(user, org_id)
+    store = get_user_store()
+    team = await store.get_team(team_id)
+    quota = await store.get_quota(quota_id)
+    if not team or team.org_id != org_id or not quota or quota.team_id != team_id:
+        raise HTTPException(404, "Team quota not found")
+    return {"success": await store.delete_quota(quota_id)}

@@ -37,6 +37,8 @@ class QuotaRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_scope(self):
+        if self.quota_type == "local_gpus":
+            raise ValueError("Set GPU limits on an organization")
         if self.user_id is not None and self.level_id is not None:
             raise ValueError("Choose either user_id or level_id")
         if not self.quota_type.startswith("cost_") and not self.limit_value.is_integer():
@@ -337,6 +339,7 @@ def _quota_type_description(qt: QuotaType) -> str:
         QuotaType.CONCURRENT_JOBS: "Maximum running jobs at once",
         QuotaType.JOBS_PER_DAY: "Maximum job submissions per day",
         QuotaType.JOBS_PER_HOUR: "Maximum job submissions per hour",
+        QuotaType.LOCAL_GPUS: "Organization GPU ceiling",
     }
     return descriptions.get(qt, "")
 

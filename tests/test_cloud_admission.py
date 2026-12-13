@@ -87,6 +87,24 @@ class AdmissionTests(EnterpriseCase):
         self.assertEqual((await self.submit())["job_id"], "prediction")
         self.assertIsNone(self.reviews.pending_submission(key))
 
+    async def test_rule_edit_preserves_restrictions_and_rejects_invalid_cost(self):
+        payload = dict(
+            name="Cost",
+            condition="cost_exceeds",
+            threshold="10",
+            applies_to_provider="replicate",
+            required_approver_level="lead",
+            exempt_levels=["admin"],
+        )
+        rule = (await self.http.post("approvals/rules", json=payload)).json()
+        url = f"approvals/rules/{rule['id']}"
+        self.assertEqual((await self.http.patch(url, json=dict(payload, threshold="nan"))).status_code, 422)
+        self.assertEqual((await self.http.patch(url, json=dict(payload, threshold="15"))).status_code, 200)
+        updated = (await self.http.get(url)).json()
+        self.assertEqual(updated["threshold"], "15")
+        self.assertEqual(updated["exempt_levels"], ["admin"])
+        self.assertEqual((await self.http.delete(url)).status_code, 200)
+
     async def test_quota_approval(self):
         await self.users.set_quota("cost_daily", 0.1, "require_approval", user_id=self.user.id)
         self.assertEqual((await self.submit())["status"], "pending_approval")
@@ -149,6 +167,16 @@ class AdmissionTests(EnterpriseCase):
             usage = await self.jobs.spending.usage(1, user_id=self.user.id)
             self.assertAlmostEqual(usage.spent, 0.02)
             self.assertEqual(usage.reserved, 0)
+
+    async def test_preview_and_launch_quote_use_same_profile(self):
+        from simpletuner.simpletuner_sdk.server.routes.cloud import job_utils
+
+        with patch.object(job_utils, "get_job_store", return_value=self.jobs):
+            preview = await job_utils.get_cost_estimate([], "h100-x8")
+            self.assertAlmostEqual(preview.estimated_cost_usd, 0.732)
+            self.assertIsNone(preview.avg_duration_seconds)
+            await self.submit()
+            self.assertEqual(preview.estimated_cost_usd, (await self.jobs.spending.usage(1)).reserved)
 
     async def test_unknown_provider_result_is_never_replayed(self):
         self.client.run_job.side_effect = TimeoutError("uncertain")

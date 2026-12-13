@@ -30,7 +30,7 @@
                                     <td x-text="q.limit_value"></td>
                                     <td><span class="badge" :class="getQuotaActionClass(q.action)" x-text="q.action"></span></td>
                                     <td>
-                                        <button class="btn btn-sm btn-outline-danger" @click="deleteEntityQuota(q)" title="Remove">
+                                        <button type="button" class="btn btn-sm btn-outline-danger" @click="deleteEntityQuota(q)" title="Remove">
                                             <i class="fas fa-times"></i>
                                         </button>
                                     </td>
@@ -44,43 +44,26 @@
                 <h6 class="small text-muted mb-2">Add Quota Ceiling</h6>
                 <div class="row g-2">
                     <div class="col-md-4">
-                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="newEntityQuota.quota_type">
-                            <template x-if="quotaTypes.length > 0">
-                                <template x-for="qt in quotaTypes" :key="qt.value">
-                                    <option :value="qt.value" x-text="qt.label" :title="qt.description"></option>
-                                </template>
-                            </template>
-                            <template x-if="quotaTypes.length === 0">
-                                <!-- Fallback if API not loaded -->
-                                <option value="concurrent_jobs">Concurrent Jobs</option>
-                                <option value="jobs_per_day">Jobs per Day</option>
-                                <option value="jobs_per_hour">Jobs per Hour</option>
-                                <option value="cost_daily">Daily Cost ($)</option>
-                                <option value="cost_monthly">Monthly Cost ($)</option>
+                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="newEntityQuota.quota_type"
+                                @change="if ($event.target.value === 'local_gpus') newEntityQuota.action = 'block'">
+                            <template x-for="qt in quotaTypes.filter(t => quotaTargetType === 'organization' || t.value !== 'local_gpus')" :key="qt.value">
+                                <option :value="qt.value" x-text="qt.description"></option>
                             </template>
                         </select>
                     </div>
                     <div class="col-md-3">
                         <input type="number" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model.number="newEntityQuota.limit_value" min="1" placeholder="Limit">
+                               x-model.number="newEntityQuota.limit_value" min="0" :step="newEntityQuota.quota_type.startsWith('cost_') ? 'any' : 1" placeholder="Limit">
                     </div>
                     <div class="col-md-3">
-                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="newEntityQuota.action">
-                            <template x-if="quotaActions.length > 0">
-                                <template x-for="qa in quotaActions" :key="qa.value">
-                                    <option :value="qa.value" x-text="qa.label" :title="qa.description"></option>
-                                </template>
-                            </template>
-                            <template x-if="quotaActions.length === 0">
-                                <!-- Fallback if API not loaded -->
-                                <option value="block">Block</option>
-                                <option value="warn">Warn</option>
-                                <option value="require_approval">Require Approval</option>
+                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="newEntityQuota.action" :disabled="newEntityQuota.quota_type === 'local_gpus'">
+                            <template x-for="qa in quotaActions" :key="qa.value">
+                                <option :value="qa.value" x-text="qa.description"></option>
                             </template>
                         </select>
                     </div>
                     <div class="col-md-2">
-                        <button class="btn btn-sm btn-primary w-100" @click="addEntityQuota()" :disabled="saving">
+                        <button type="button" class="btn btn-sm btn-primary w-100" @click="addEntityQuota()" :disabled="saving">
                             <i class="fas fa-plus"></i>
                         </button>
                     </div>
