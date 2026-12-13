@@ -2474,7 +2474,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     stream.raise_for_status()
                 driver.get(f"{self.base_url}/web/trainer#hardware")
                 self.dismiss_onboarding(driver)
-                section = "section[aria-label='Multi-node setup']"
+                section = "section[aria-label='Worker selection & multi-node setup']"
                 hero = (By.CSS_SELECTOR, "#hardware-tab-content .hero-cta")
                 dismiss = "#hardware-tab-content .hero-dismiss-btn"
 
@@ -2504,6 +2504,16 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
                 row = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f"{section} label.list-group-item")))
                 self.assert_worker_row_uses_theme(driver, row)
+                search = driver.find_element(By.CSS_SELECTOR, f"{section} input[aria-label='Filter workers']")
+                rows = (By.CSS_SELECTOR, f"{section} .worker-group-list input")
+                search.send_keys("h200 BUSY", Keys.ENTER)
+                wait.until(lambda d: [box.get_attribute("value") for box in d.find_elements(*rows)] == ids[:1])
+                self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+                search.send_keys(" missing")
+                wait.until(EC.text_to_be_present_in_element(panel, "No matching workers"))
+                click(f"{section} .worker-selection-summary button")
+                wait.until(lambda d: d.find_element(By.CSS_SELECTOR, f"{section} input[value='{ids[1]}']"))
+                self.assertEqual(driver.switch_to.active_element, search)
                 local = driver.find_element(By.ID, "use-global-gpu-defaults")
                 collapse = driver.execute_script("return arguments[0].closest('.collapse').id", local)
                 header = f"#hardware-tab-content button[data-bs-target='#{collapse}']"
@@ -2516,7 +2526,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                         self.assertFalse(
                             driver.find_element(By.CSS_SELECTOR, f"{section} input[value='{worker}']").is_enabled()
                         )
-                        click(f"{section} input.form-check-input")
+                        click(f"{section} .worker-mixed-models input")
+                        wait.until_not(EC.text_to_be_present_in_element(panel, "Enable mixed GPU models to group"))
                     click(f"{section} input[value='{worker}']")
                     wait.until(lambda _: not local.is_enabled())
                     wait.until(
@@ -2525,7 +2536,12 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                         )
                     )
 
+                search.send_keys(ids[1])
+                wait.until(lambda d: [box.get_attribute("value") for box in d.find_elements(*rows)] == ids[1:])
+                self.assertIn("2 selected", driver.find_element(*panel).text)
+                self.assertIn(hosts[0], driver.find_element(By.CSS_SELECTOR, f"{section} ol").text)
                 click(f"{section} ol li:last-child button:first-of-type")
+                wait.until(lambda d: "Rank 0" in d.find_element(By.CSS_SELECTOR, f"{section} label.list-group-item").text)
                 wait.until(lambda d: "16 GPUs total" in d.find_element(By.CSS_SELECTOR, section).text)
                 click(
                     ".header-actions button[title='Save configuration'], .header-actions button[aria-label='Save configuration'], button.save-config-btn"
@@ -2587,7 +2603,7 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
 
                 dialog = show_run_picker()
                 self.assertEqual(checked_workers(dialog), ids[::-1])
-                mixed = dialog.find_element(By.CSS_SELECTOR, "input.form-check-input")
+                mixed = dialog.find_element(By.CSS_SELECTOR, ".worker-mixed-models input")
                 self.assertTrue(mixed.is_selected())
                 mixed.click()
                 self.assertEqual(checked_workers(dialog), [ids[1]])
@@ -2670,7 +2686,9 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 driver.get(f"{self.base_url}/web/trainer#hardware")
                 self.dismiss_onboarding(driver)
                 dismiss = (By.CSS_SELECTOR, "#hardware-tab-content .hero-dismiss-btn")
-                panel_visible = EC.visibility_of_element_located((By.CSS_SELECTOR, "[aria-label='Multi-node setup']"))
+                panel_visible = EC.visibility_of_element_located(
+                    (By.CSS_SELECTOR, "[aria-label='Worker selection & multi-node setup']")
+                )
                 wait.until(EC.any_of(panel_visible, EC.element_to_be_clickable(dismiss)))
                 if not panel_visible(driver):
                     click(driver.find_element(*dismiss))
@@ -2822,13 +2840,15 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                     ).raise_for_status()
                 driver.get(f"{self.base_url}/web/trainer#hardware")
                 dismiss = (By.CSS_SELECTOR, "#hardware-tab-content .hero-dismiss-btn")
-                panel_visible = EC.visibility_of_element_located((By.CSS_SELECTOR, "[aria-label='Multi-node setup']"))
+                panel_visible = EC.visibility_of_element_located(
+                    (By.CSS_SELECTOR, "[aria-label='Worker selection & multi-node setup']")
+                )
                 wait.until(EC.any_of(panel_visible, EC.element_to_be_clickable(dismiss)))
                 self.dismiss_onboarding(driver)
                 if not panel_visible(driver):
                     driver.find_element(*dismiss).click()
                 panel = wait.until(panel_visible)
-                mixed = panel.find_element(By.CSS_SELECTOR, "input.form-check-input")
+                mixed = panel.find_element(By.CSS_SELECTOR, ".worker-mixed-models input")
                 driver.execute_script("arguments[0].scrollIntoView({block:'center'})", mixed)
                 mixed.click()
                 for host in hosts:

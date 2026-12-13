@@ -448,6 +448,21 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(submitted.disk_warnings, preview.disk_warnings)
             self.assertEqual(self.actions, ["running"])
 
+    async def test_vast_group_capability_requires_a_connection(self):
+        ident = self.worker.worker_id
+        gpu = {"accelerator": "cuda", "name": "RTX 3090", "count": 2, "distributed_address": "node.example"}
+        await self.repo.update_worker(ident, {"gpu_info": gpu})
+        rental = (await list_launch_workers(self.user))[0]
+        self.assertEqual(rental["status"], "on_demand")
+        self.assertEqual(rental["provider"], "vast")
+        self.assertEqual(rental["multinode_gpus"], 0)
+        workers.worker_streams[ident] = asyncio.Queue()
+        await self.repo.update_worker(ident, {"status": "idle"})
+        connected = (await list_launch_workers(self.user))[0]
+        self.assertEqual(connected["multinode_gpus"], 2)
+        self.assertFalse(connected["lifetime_limited"])
+        self.assertEqual(self.actions, [])
+
     async def test_only_owner_can_wake_a_standalone_rental(self):
         self.assertEqual((await list_launch_workers(self.user))[0]["status"], "on_demand")
         self.assertEqual(self.actions, [])

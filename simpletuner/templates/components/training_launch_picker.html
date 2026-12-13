@@ -31,7 +31,7 @@
                 {% endif %}
                 {% include 'components/worker_group_choices.html' %}
             </div>
-            <small class="d-block mb-2" x-show.important="hasCompatiblePair">Select hosts in rank order. The first checked host is rank 0.</small>
+            <small class="d-block mb-2" x-show.important="hasCompatiblePair()">Select hosts in rank order. The first checked host is rank 0.</small>
             <p x-show="selected.length > 1" x-text="groupSummary()"></p>
             <p class="small text-warning" role="status" x-show="selected.length && !canLaunchSelected">
                 {{ 'Review the selected workers.' if remote_only else 'Review the selected workers or choose Local to start on this machine.' }}
