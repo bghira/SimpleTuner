@@ -671,10 +671,10 @@ class ConfigureWorkerTestCase(WebUITestCase):
                             }
                             return Response.json({instance_id:42, missing:true,
                                 current:window.savedImage?.tag || '5.1.1-cu132-vast.1',
-                                tags:['5.2.0-cu132-vast.1', '5.1.1-cu132-vast.1']});
+                                tags:['5.2.0-cu132-vast.1', '5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
                         }
                         return Response.json({instance_id: 42, current: '5.1.0-cu132-vast.1', connection_error: window.connectionIssue, blocked: window.blocked,
-                                              tags: ['5.1.1-cu132-vast.1', '5.1.0-cu132-vast.1']});
+                                              tags: window.connectionIssue ? [] : ['5.1.1-cu132-vast.1']});
                     }
                     return fetch(url, options);
                 };
@@ -693,7 +693,10 @@ class ConfigureWorkerTestCase(WebUITestCase):
             network.send_keys(Keys.END)
             versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
             self.assertAlmostEqual(network.rect["y"], position, delta=1)
-            self.assertEqual(len(versions.options), 2)
+            self.assertEqual(
+                [option.text for option in versions.options],
+                ["5.1.1-cu132-vast.1", "5.1.0-cu132-vast.1 (configured)"],
+            )
             self.assertEqual(versions.first_selected_option.text, "5.1.0-cu132-vast.1 (configured)")
             action = driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Rebuild container']")
             for width in (390, 1280):
@@ -744,6 +747,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             self.select_config_tab(driver, "Storage")
             repair = (By.XPATH, "//dialog//button[normalize-space()='Repair worker']")
             self.assertFalse(wait.until(EC.visibility_of_element_located(repair)).is_enabled())
+            self.assertFalse(driver.find_element(By.NAME, "vast_image_tag").is_enabled())
             driver.execute_script("window.blocked = null")
             driver.find_element(By.XPATH, "//dialog//button[normalize-space()='Reload versions']").click()
             wait.until(EC.element_to_be_clickable(repair)).click()
@@ -768,6 +772,11 @@ class ConfigureWorkerTestCase(WebUITestCase):
             save = dialog.find_element(By.XPATH, ".//button[normalize-space()='Save image']")
             self.assertFalse(save.is_enabled())
             versions = Select(dialog.find_element(By.NAME, "vast_image_tag"))
+            self.assertEqual(
+                [option.text for option in versions.options],
+                ["5.2.0-cu132-vast.1", "5.1.1-cu132-vast.1 (configured)", "5.1.0-cu132-vast.1"],
+            )
+            self.assertEqual(versions.first_selected_option.get_attribute("value"), "5.1.1-cu132-vast.1")
             versions.select_by_value("5.2.0-cu132-vast.1")
             wait.until(lambda _: save.is_enabled())
             save.click()
@@ -782,6 +791,7 @@ class ConfigureWorkerTestCase(WebUITestCase):
             self.select_config_tab(driver, "Storage")
             versions = Select(wait.until(EC.element_to_be_clickable((By.NAME, "vast_image_tag"))))
             self.assertEqual(versions.first_selected_option.text, "5.2.0-cu132-vast.1 (configured)")
+            self.assertEqual(versions.options[0].text, versions.first_selected_option.text)
 
         self.for_each_browser("configure_vast_image", scenario)
 

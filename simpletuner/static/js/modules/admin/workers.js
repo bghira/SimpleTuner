@@ -17,7 +17,8 @@ async function fetchVastWorkerImage(workerId) {
         throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not load Docker image versions.'));
     }
     return {
-        url, instanceId: data.instance_id, current: data.current, selected: data.current, tags: data.tags.filter(tag => tag !== data.current),
+        url, instanceId: data.instance_id, current: data.current, selected: data.current,
+        tags: [...new Set([...data.tags, data.current])],
         missing: !!data.missing, blocked: data.blocked, connectionError: data.connection_error,
     };
 }
