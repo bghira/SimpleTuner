@@ -121,12 +121,13 @@ window.cloudOnboardingMethods = {
                 }),
             });
 
-            if (response.ok) {
-                await this.loadCostLimitStatus();
-                if (window.showToast) {
-                    window.showToast('Cost limit configured', 'success');
-                }
+            if (!response.ok) {
+                window.showToast?.((await response.json()).detail || 'Failed to save spending limit', 'error');
+                return;
             }
+            this.providerConfig = (await response.json()).config;
+            await this.loadCostLimitStatus();
+            window.showToast?.('Cost limit configured', 'success');
         } catch (error) {
             console.error('Failed to save cost limit:', error);
         }

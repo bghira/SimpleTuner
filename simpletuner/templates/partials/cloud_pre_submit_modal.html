@@ -329,18 +329,18 @@
                                                                         <div class="progress flex-grow-1" style="height: 6px;">
                                                                             <div class="progress-bar"
                                                                                  :class="{
-                                                                                     'bg-danger': impact.projected_percent >= 100,
-                                                                                     'bg-warning': impact.projected_percent >= 80 && impact.projected_percent < 100,
-                                                                                     'bg-success': impact.projected_percent < 80
+                                                                                     'bg-danger': impact.percent_after >= 100,
+                                                                                     'bg-warning': impact.percent_after >= 80 && impact.percent_after < 100,
+                                                                                     'bg-success': impact.percent_after < 80
                                                                                  }"
-                                                                                 :style="'width: ' + Math.min(impact.projected_percent, 100) + '%'">
+                                                                                 :style="'width: ' + Math.min(impact.percent_after, 100) + '%'">
                                                                             </div>
                                                                         </div>
-                                                                        <span class="small text-muted" x-text="impact.projected_percent.toFixed(0) + '%'"></span>
+                                                                        <span class="small text-muted" x-text="impact.percent_after.toFixed(0) + '%'"></span>
                                                                     </div>
                                                                     <div class="small text-muted mt-1">
                                                                         <span x-text="'$' + impact.current.toFixed(2)"></span> →
-                                                                        <span x-text="'$' + impact.projected.toFixed(2)"></span>
+                                                                        <span data-testid="quota-projection" x-text="'$' + impact.after.toFixed(2)"></span>
                                                                         / <span x-text="'$' + impact.limit.toFixed(2)"></span>
                                                                     </div>
                                                                 </div>

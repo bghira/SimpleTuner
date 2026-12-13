@@ -4,6 +4,10 @@
 
 This guide provides a user-friendly breakdown of the command-line options available in SimpleTuner's `train.py` script. These options offer a high degree of customization, allowing you to train your model to suit your specific requirements.
 
+### Cloud spending
+
+Set a shared provider limit with `simpletuner cloud cost-limit set --provider vast --amount 50 --period monthly --action block`. Use `--provider replicate` for Replicate. Only add `--stop-running` with `--action block` if interrupting training is acceptable. See [spending limits](experimental/cloud/README.md#spending-limits).
+
 ### Kubeflow single-GPU server options
 
 The optional Kubeflow integration delegates GPU admission to Kueue and creates one-shot Workers through Kubeflow Trainer. Install it with `pip install 'simpletuner[kubernetes]'`, then run the Server in-cluster:

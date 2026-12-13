@@ -4,6 +4,10 @@
 
 本指南以易读方式介绍 SimpleTuner `train.py` 中可用的命令行选项。这些选项提供高度可定制性，使你能按需求训练模型。
 
+### 云端支出
+
+使用 `simpletuner cloud cost-limit set --provider vast --amount 50 --period monthly --action block` 设置共享限额。Replicate 使用 `--provider replicate`。只有在允许中断训练时，才将 `--stop-running` 与 `--action block` 一起使用。请参阅[支出限额](experimental/cloud/README.md#spending-limits)。
+
 ### Kubeflow 单 GPU 服务器选项
 
 可选的 Kubeflow 集成将 GPU 准入委托给 Kueue，并通过 Kubeflow Trainer 创建一次性 Worker。使用 `pip install 'simpletuner[kubernetes]'` 安装，然后在集群内运行服务器：

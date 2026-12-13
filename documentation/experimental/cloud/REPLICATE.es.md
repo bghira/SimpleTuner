@@ -66,9 +66,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### Protección de costos
 
-Configura límites de gasto en la pestaña Cloud → Settings:
-- Habilita "Cost Limit" con monto/período (diario/semanal/mensual)
-- Elige acción: **Warn** o **Block**
+La estimación usa la cantidad de GPU seleccionada y su tarifa. Al finalizar se usa el tiempo de predicción informado, si está disponible. Consulta los [límites de gasto compartidos](README.md#spending-limits) para configurar avisos, bloqueo y cancelación opcional.
 
 ## Entrega de resultados
 

@@ -222,3 +222,34 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
             vast.worker_instance.assert_awaited_once_with(42, "w")
             vast.set_instance_state.assert_awaited_once_with(42, "stopped")
             cog.cancel_job.assert_awaited_once_with("prediction")
+
+    async def test_quota_preview_includes_reservations_and_allows_exact_fit(self):
+        from simpletuner.simpletuner_sdk.server.routes import quotas
+
+        quota = Quota(1, QuotaType.COST_DAILY, 6)
+        with (
+            patch.object(quotas, "get_job_store", return_value=self.store),
+            patch.object(QuotaChecker, "get_effective_quotas", return_value={quota.quota_type: quota}),
+        ):
+            await self.add("previous", 2, "vast")
+            async with self.budget.authorize("replicate", 7, 1):
+                result = await quotas.estimate_cost_impact(3, SimpleNamespace(id=7))
+                self.assertFalse(result["would_exceed"])
+                self.assertEqual(result["impacts"][0]["after"], 6)
+                result = await quotas.estimate_cost_impact(3.01, SimpleNamespace(id=7))
+                self.assertTrue(result["would_exceed"])
+
+    async def test_invalid_spending_settings_cannot_silently_succeed(self):
+        with self.assertRaisesRegex(ValueError, "Unknown spending"):
+            providers.ProviderConfigUpdate(cost_limit_cost_limit_enabled=True)
+        with patch.object(providers, "get_job_store", return_value=self.store):
+            admin = SimpleNamespace(has_permission=lambda _: True)
+            for values in [
+                {"cost_limit_enabled": True, "cost_limit_amount": 0},
+                {"cost_limit_action": "warn", "cost_limit_stop_running": True},
+                {"hardware_info": {"gpu-h100": {"cost_per_second": float("nan")}}},
+            ]:
+                with self.assertRaises(HTTPException) as denied:
+                    await providers.update_provider_config("vast", providers.ProviderConfigUpdate(**values), admin)
+                self.assertEqual(denied.exception.status_code, 400)
+            self.assertEqual(await self.store.get_provider_config("vast"), self.config)

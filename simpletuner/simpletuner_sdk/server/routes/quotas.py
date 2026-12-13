@@ -299,32 +299,32 @@ async def estimate_cost_impact(
     job_store = get_job_store()
 
     quota_checker = QuotaChecker(job_store, user_store)
-    statuses = await quota_checker.check_all_quotas(user.id)
-
+    quotas = await quota_checker.get_effective_quotas(user.id)
     impacts = []
     would_exceed = False
-
-    for s in statuses:
-        if s.quota_type in (QuotaType.COST_DAILY, QuotaType.COST_MONTHLY):
-            new_value = s.current_value + estimated_cost
-            new_percent = (new_value / s.limit_value) * 100 if s.limit_value > 0 else 0
-            exceeds = new_value >= s.limit_value
-
-            if exceeds and s.action == QuotaAction.BLOCK:
-                would_exceed = True
-
-            impacts.append(
-                {
-                    "quota_type": s.quota_type.value,
-                    "current": s.current_value,
-                    "after": new_value,
-                    "limit": s.limit_value,
-                    "percent_before": s.percent_used,
-                    "percent_after": round(new_percent, 1),
-                    "would_exceed": exceeds,
-                    "action": s.action.value,
-                }
-            )
+    for key, days in ((QuotaType.COST_DAILY, 1), (QuotaType.COST_MONTHLY, 30)):
+        quota = quotas.get(key)
+        if not quota:
+            continue
+        usage = await job_store.spending.usage(days, user_id=user.id)
+        projected = usage.spent + usage.reserved + estimated_cost
+        limit = quota.limit_value
+        exceeds = usage.spent >= limit or projected > limit
+        if exceeds and quota.action == QuotaAction.BLOCK:
+            would_exceed = True
+        impacts.append(
+            {
+                "quota_type": key.value,
+                "current": usage.spent,
+                "reserved": usage.reserved,
+                "after": projected,
+                "limit": limit,
+                "percent_before": round(100 * usage.spent / limit, 1) if limit else 0,
+                "percent_after": round(100 * projected / limit, 1) if limit else 0,
+                "would_exceed": exceeds,
+                "action": quota.action.value,
+            }
+        )
 
     return {
         "estimated_cost": estimated_cost,

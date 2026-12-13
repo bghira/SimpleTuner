@@ -119,6 +119,23 @@ describe('cloudSubmissionMethods', () => {
         });
     });
 
+    test('quota preview follows the latest hardware estimate in USD', async () => {
+        let resolve;
+        fetch.mockReset().mockReturnValueOnce(new Promise(done => { resolve = done; }))
+            .mockResolvedValueOnce({ ok: true, json: async () => ({ estimated_cost_usd: 2.25 }) })
+            .mockResolvedValueOnce({ ok: true, json: async () => ({ impacts: ['monthly'] }) });
+        context.preSubmitModal.hardwareProfile = 'l40s';
+        const first = context.loadCostEstimate();
+        context.preSubmitModal.hardwareProfile = 'h100-x8';
+        await context.loadCostEstimate();
+        resolve({ ok: true, json: async () => ({ estimated_cost_usd: 1 }) });
+        await first;
+        expect(fetch).toHaveBeenCalledWith('/api/cloud/cost-estimate?hardware_profile=h100-x8', expect.any(Object));
+        expect(fetch).toHaveBeenLastCalledWith('/api/quotas/cost-estimate?estimated_cost=2.25', { method: 'POST' });
+        expect(context.preSubmitModal.costEstimate.estimated_cost_usd).toBe(2.25);
+        expect(context.preSubmitModal.quotaImpact.impacts).toEqual(['monthly']);
+    });
+
     describe('resetPreSubmitModal', () => {
         test('resets modal to initial state', () => {
             context.preSubmitModal.open = false;

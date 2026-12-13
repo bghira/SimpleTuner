@@ -66,9 +66,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### Cost Protection
 
-Set spending limits in Cloud tab → Settings:
-- Enable "Cost Limit" with amount/period (daily/weekly/monthly)
-- Choose action: **Warn** or **Block**
+The estimate uses the selected GPU count and rate. Completed predictions use reported prediction time when available. See [shared spending limits](README.md#spending-limits) for warning, blocking and optional cancellation.
 
 ## Results Delivery
 

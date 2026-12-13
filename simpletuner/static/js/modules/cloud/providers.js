@@ -47,6 +47,7 @@ window.cloudProviderMethods = {
             this.activeProvider = id;
         }
         if (remember) {
+            this.loadCostLimitStatus();
             try {
                 localStorage.setItem(cloudProviderTabKey(this.currentUser), id);
             } catch (error) {
@@ -99,57 +100,54 @@ window.cloudProviderMethods = {
     },
 
     async loadCostLimitStatus() {
+        const provider = this.workerMarketplace || this.activeProvider;
+        const request = (this.costLimit.request || 0) + 1;
+        this.costLimit.request = request;
         this.costLimit.loading = true;
+        if (this.costLimit.provider !== provider) this.costLimit.status = null;
+        this.costLimit.provider = provider;
         try {
-            const response = await fetch('/api/cloud/cost-limit/status');
-            if (response.ok) {
-                this.costLimit.status = await response.json();
-            }
+            const response = await fetch(`/api/cloud/cost-limit/status?provider=${encodeURIComponent(provider)}`);
+            if (!response.ok) throw new Error('Could not read spending limit');
+            const status = await response.json();
+            if (request === this.costLimit.request) this.costLimit.status = status;
         } catch (error) {
+            if (request === this.costLimit.request) this.costLimit.status = null;
             console.error('Failed to load cost limit status:', error);
         } finally {
-            this.costLimit.loading = false;
+            if (request === this.costLimit.request) this.costLimit.loading = false;
         }
     },
 
     async updateCostLimitSetting(field, value) {
+        const provider = this.workerMarketplace || this.activeProvider;
+        const setting = {
+            enabled: 'cost_limit_enabled',
+            limit_amount: 'cost_limit_amount',
+            period: 'cost_limit_period',
+            action: 'cost_limit_action',
+            stop_running: 'cost_limit_stop_running',
+        }[field];
+        if (!setting || this.costLimit.saving) return;
+        const updates = { [setting]: value };
+        if (field === 'enabled' && value && !this.costLimit.status?.limit_amount) {
+            updates.cost_limit_amount = 50;
+        }
         this.costLimit.saving = true;
         try {
-            // Map UI field names to provider config field names
-            const fieldMapping = {
-                enabled: 'cost_limit_enabled',
-                limit_amount: 'cost_limit_amount',
-                period: 'cost_limit_period',
-                action: 'cost_limit_action',
-            };
-
-            const configField = fieldMapping[field] || `cost_limit_${field}`;
-            const updates = {};
-            updates[configField] = value;
-
-            const response = await fetch('/api/cloud/providers/replicate/config', {
+            const response = await fetch(`/api/cloud/providers/${provider}/config`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(updates),
             });
-
-            if (response.ok) {
-                await this.loadCostLimitStatus();
-                if (window.showToast) {
-                    window.showToast('Cost limit settings updated', 'success');
-                }
-            } else {
-                const data = await response.json();
-                if (window.showToast) {
-                    window.showToast(data.detail || 'Failed to update', 'error');
-                }
-            }
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.detail || 'Failed to update cost limit');
+            if (provider === this.activeProvider) this.providerConfig = data.config;
+            window.showToast?.('Cost limit settings updated', 'success');
         } catch (error) {
-            console.error('Failed to update cost limit setting:', error);
-            if (window.showToast) {
-                window.showToast('Failed to update cost limit', 'error');
-            }
+            window.showToast?.(error.message, 'error');
         } finally {
+            if (provider === (this.workerMarketplace || this.activeProvider)) await this.loadCostLimitStatus();
             this.costLimit.saving = false;
         }
     },
@@ -816,6 +814,7 @@ window.cloudVastMarketplace = function() {
                 error.status = response.status;
                 throw error;
             }
+            if (payload.cost_limit_warning) window.showToast?.(payload.cost_limit_warning, 'warning');
             return payload;
         },
 

@@ -16,6 +16,14 @@ O sistema de treinamento na nuvem oferece:
 - **Rastreamento de custos** - monitore gastos e custos por provedor com limites de gasto
 - **Snapshots de config** - opcionalmente versiona configs de treino com git
 
+## Limites de gastos compartilhados {#spending-limits}
+
+Em **Cloud**, selecione Replicate ou Vast.ai e abra **Configuration**. Um administrador pode definir um limite em USD por provedor para as últimas 24 horas, 7 dias ou 30 dias. Todos os usuários compartilham esse limite. As cotas individuais também somam gastos entre provedores. Limpar o histórico de tarefas preserva os gastos.
+
+**Warn only** permite novas tarefas. **Block new spending** verifica os gastos acumulados e as reservas antes de aceitar novas tarefas. O SimpleTuner reserva o valor da duração estimada das previsões do Replicate ou de um minuto sem histórico. Para aluguéis, reserva um minuto pela tarifa cotada. As cobranças da Vast substituem as estimativas dos intervalos correspondentes dos recursos monitorados.
+
+Por padrão, o trabalho em andamento continua. Com o bloqueio ativo, você pode optar por cancelar previsões ou parar instâncias gerenciadas quando o gasto acumulado atingir o limite. O progresso pode ser perdido. O armazenamento ainda pode gerar custos. O monitoramento exige um servidor ativo e acesso ao provedor. Cobranças atrasadas e tarefas longas podem ultrapassar o limite.
+
 ## Implantar um worker a partir de um grupo
 
 Abra **Cloud → Worker Pools → Members** em qualquer provedor. Dê um nome ao primeiro grupo ou escolha **New pool** para criar outro. Selecione um host confiável da Vast.ai ou um perfil de hardware da Replicate e uma versão do Advanced Trainer compatível com workers. Ao adicionar o primeiro membro, você salva o grupo na sua conta. É possível combinar provedores. Conecte o Remote Access e configure as credenciais de cada provedor antes de iniciar um worker. A Replicate inicia uma predição de até seis horas.

@@ -4,6 +4,8 @@ Cloud cost limit commands.
 Handles cost-limit show, set, and disable commands.
 """
 
+import math
+
 from .api import cloud_api_request
 
 
@@ -22,6 +24,7 @@ def cmd_cloud_cost_limit(args) -> int:
         print(f"  Amount:  ${config.get('cost_limit_amount', 0):.2f}")
         print(f"  Period:  {config.get('cost_limit_period', 'monthly')}")
         print(f"  Action:  {config.get('cost_limit_action', 'warn')}")
+        print(f"  Stop running work: {config.get('cost_limit_stop_running', False)}")
         return 0
 
     elif limit_action == "set":
@@ -29,8 +32,12 @@ def cmd_cloud_cost_limit(args) -> int:
         period = getattr(args, "period", "monthly")
         action = getattr(args, "action", "warn")
 
-        if amount is None:
-            print("Error: Amount is required.")
+        stop = getattr(args, "stop_running", False)
+        if amount is None or not math.isfinite(amount) or amount <= 0:
+            print("Enter a positive, finite amount in USD.")
+            return 1
+        if stop and action != "block":
+            print("--stop-running requires --action block.")
             return 1
 
         update_data = {
@@ -38,6 +45,7 @@ def cmd_cloud_cost_limit(args) -> int:
             "cost_limit_amount": float(amount),
             "cost_limit_period": period,
             "cost_limit_action": action,
+            "cost_limit_stop_running": stop,
         }
 
         result = cloud_api_request(
