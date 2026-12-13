@@ -20,7 +20,7 @@ from simpletuner.helpers.models.all import get_model_flavour_choices as _cli_get
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.simpletuner_sdk.server.services.cache_service import get_config_cache
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIStateStore
-from simpletuner.simpletuner_sdk.server.utils.paths import get_simpletuner_root
+from simpletuner.simpletuner_sdk.server.utils.paths import get_simpletuner_root, resolve_config_path
 
 
 def config_revision(saved: dict) -> str:
@@ -457,28 +457,61 @@ class ConfigStore:
         except Exception:
             pass
 
-    def list_configs(self) -> List[Dict[str, Any]]:
-        """List all available configurations.
+    def _file_reference(self, value: Any) -> dict:
+        """Check saved local references without opening files or contacting remote hosts."""
+        path = value.strip() if isinstance(value, str) else ""
+        if not path:
+            return {"state": "unlinked"}
+        unchecked = {"state": "unchecked", "path": path}
+        if "://" in path:
+            return unchecked
+        try:
+            root = self.config_dir.resolve()
+            if not (root / Path(path).expanduser()).resolve().is_relative_to(root):
+                return unchecked
+            resolved = resolve_config_path(path, config_dir=self.config_dir)
+            if resolved:
+                resolved = resolved.resolve()
+                if not resolved.is_relative_to(root):
+                    return unchecked
+                if resolved.is_file():
+                    # Match the path spelling used by the dataloader inventory, including symlinked config roots.
+                    file = self.config_dir / resolved.relative_to(root)
+                    return {"state": "linked", "path": path, "file": str(file)}
+        except (OSError, ValueError, RuntimeError):
+            return unchecked
+        return {"state": "missing", "path": path}
 
-        Returns:
-            List of configuration metadata.
-        """
+    def list_configs(self, *, include_file_status: bool = False) -> List[Dict[str, Any]]:
+        """List configuration metadata, optionally checking local environment references."""
         configs = []
 
-        def _extract_backend_path(config_obj: Any) -> Optional[str]:
-            if not isinstance(config_obj, dict):
-                return None
-            for key in (
-                "--data_backend_config",
-                "data_backend_config",
-                "--dataloader_config",
-                "dataloader_config",
-                "dataloader_path",
-            ):
-                value = config_obj.get(key)
-                if isinstance(value, str) and value.strip():
-                    return value
-            return None
+        def _add_model_fields(metadata: dict, config_data: dict) -> None:
+            metadata.update(_model_identity(config_data, metadata))
+            for key in ("model_type", "lora_type", "webhook_config"):
+                if f"--{key}" in config_data or key in config_data:
+                    metadata[key] = config_data.get(f"--{key}", config_data.get(key))
+
+            backend_path = next(
+                (
+                    value
+                    for key in ("data_backend_config", "dataloader_config", "dataloader_path", "multidatabackend")
+                    for value in (config_data.get(f"--{key}"), config_data.get(key))
+                    if isinstance(value, str) and value.strip()
+                ),
+                None,
+            )
+            metadata["has_dataloader"] = bool(backend_path)
+            if backend_path:
+                metadata["dataloader_path"] = metadata["data_backend_config"] = backend_path
+
+            if include_file_status:
+                checks = {"dataloader": self._file_reference(backend_path)}
+                if str(metadata.get("lora_type")).lower() == "lycoris":
+                    checks["lycoris"] = self._file_reference(
+                        config_data.get("lycoris_config") or config_data.get("--lycoris_config")
+                    )
+                metadata["file_checks"] = checks
 
         if self.config_type == "model":
             # For model configs, look for config.json in subdirectories
@@ -494,7 +527,8 @@ class ConfigStore:
                                 continue
 
                             config_data = data.get("config", data) if isinstance(data, dict) else data
-                            backend_path = _extract_backend_path(config_data)
+                            if not isinstance(config_data, dict):
+                                continue
                             metadata: Optional[Dict[str, Any]] = None
                             if isinstance(data, dict) and "_metadata" in data:
                                 metadata = data["_metadata"].copy()
@@ -516,31 +550,7 @@ class ConfigStore:
                                         config_file.stat().st_mtime, tz=timezone.utc
                                     ).isoformat(),
                                 }
-                                # Extract model info from config data
-                                if isinstance(config_data, dict):
-                                    if "--model_type" in config_data:
-                                        metadata["model_type"] = config_data["--model_type"]
-                                    elif "model_type" in config_data:
-                                        metadata["model_type"] = config_data["model_type"]
-
-                                    if "--lora_type" in config_data:
-                                        metadata["lora_type"] = config_data["--lora_type"]
-                                    elif "lora_type" in config_data:
-                                        metadata["lora_type"] = config_data["lora_type"]
-
-                                    if "--webhook_config" in config_data:
-                                        metadata["webhook_config"] = config_data["--webhook_config"]
-                                    elif "webhook_config" in config_data:
-                                        metadata["webhook_config"] = config_data["webhook_config"]
-
-                            if isinstance(config_data, dict):
-                                metadata.update(_model_identity(config_data, metadata))
-                            if backend_path:
-                                metadata.setdefault("dataloader_path", backend_path)
-                                metadata.setdefault("data_backend_config", backend_path)
-                                metadata["has_dataloader"] = True
-                            else:
-                                metadata.setdefault("has_dataloader", False)
+                            _add_model_fields(metadata, config_data)
 
                             # Only append configs with valid non-empty names
                             if metadata.get("name") and isinstance(metadata["name"], str) and metadata["name"].strip():
@@ -550,6 +560,8 @@ class ConfigStore:
             # But exclude files that are clearly dataloader configs
             if self.config_dir.exists():
                 for config_file in self.config_dir.glob("*.json"):
+                    if self._get_config_path(config_file.stem) != config_file:
+                        continue
                     if config_file.name.endswith(".metadata.json"):
                         # Skip metadata sidecar files to avoid duplicate pseudo-config entries
                         continue
@@ -572,7 +584,8 @@ class ConfigStore:
                             continue
 
                         config_data = data.get("config", data) if isinstance(data, dict) else data
-                        backend_path = _extract_backend_path(config_data)
+                        if not isinstance(config_data, dict):
+                            continue
 
                         metadata: Optional[Dict[str, Any]] = None
                         if isinstance(data, dict) and "_metadata" in data:
@@ -595,30 +608,7 @@ class ConfigStore:
                                     config_file.stat().st_mtime, tz=timezone.utc
                                 ).isoformat(),
                             }
-                            if isinstance(config_data, dict):
-                                if "--model_type" in config_data:
-                                    metadata["model_type"] = config_data["--model_type"]
-                                elif "model_type" in config_data:
-                                    metadata["model_type"] = config_data["model_type"]
-
-                                if "--lora_type" in config_data:
-                                    metadata["lora_type"] = config_data["--lora_type"]
-                                elif "lora_type" in config_data:
-                                    metadata["lora_type"] = config_data["lora_type"]
-
-                                if "--webhook_config" in config_data:
-                                    metadata["webhook_config"] = config_data["--webhook_config"]
-                                elif "webhook_config" in config_data:
-                                    metadata["webhook_config"] = config_data["webhook_config"]
-
-                        if isinstance(config_data, dict):
-                            metadata.update(_model_identity(config_data, metadata))
-                        if backend_path:
-                            metadata.setdefault("dataloader_path", backend_path)
-                            metadata.setdefault("data_backend_config", backend_path)
-                            metadata["has_dataloader"] = True
-                        else:
-                            metadata.setdefault("has_dataloader", False)
+                        _add_model_fields(metadata, config_data)
 
                         # Only append configs with valid non-empty names
                         if metadata.get("name") and isinstance(metadata["name"], str) and metadata["name"].strip():

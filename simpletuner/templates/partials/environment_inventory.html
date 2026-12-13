@@ -1,0 +1,207 @@
+<div class="env-heading">
+    <h5 class="m-0">
+        <span x-text="configTitle"></span>
+        <span class="env-count" x-text="filteredConfigs().length"></span>
+    </h5>
+    <div class="env-tools">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="restoreAllHints()" title="Show getting started guide and hints" aria-label="Help">
+            <i class="fas fa-question-circle"></i><span>Help</span>
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="$refs.configImport.click()" aria-label="Import configuration" title="Import configuration">
+            <i class="fas fa-upload"></i><span>Import</span>
+        </button>
+        <input type="file" x-ref="configImport" hidden accept=".json" @change="importConfig($event)">
+        <button type="button" class="btn btn-sm btn-primary" x-show="configType === 'model'"
+                @click="openCreateEnvironmentModal()" aria-label="Create Environment">
+            <i class="fas fa-plus"></i> New environment
+        </button>
+        <button type="button" class="btn btn-sm btn-primary" x-show="configType === 'lycoris'"
+                @click="openLycorisLibraryCreator()" aria-label="New LyCORIS Config">
+            <i class="fas fa-plus"></i> New LyCORIS
+        </button>
+        <button type="button" class="btn btn-sm btn-primary" x-show="configType === 'webhook'"
+                @click="openWebhookEditor()" aria-label="New Webhook Config">
+            <i class="fas fa-plus"></i> New webhook
+        </button>
+    </div>
+</div>
+<div class="env-toolbar">
+    <div class="env-switch env-types" role="group" aria-label="Configuration type">
+        {% for key, label in [('model', 'Model'), ('dataloader', 'Dataloader'), ('webhook', 'Webhook'), ('lycoris', 'LyCORIS')] %}
+        <button type="button" :aria-pressed="configType === '{{ key }}'" @click="switchConfigType('{{ key }}')">{{ label }}</button>
+        {% endfor %}
+    </div>
+    <div class="env-tools">
+        <label class="env-search">
+            <i class="fas fa-search" aria-hidden="true"></i>
+            <input type="search" class="form-control" placeholder="Search configurations" aria-label="Search configurations"
+                   x-model="searchTerm" @input="selectedConfigs = []">
+        </label>
+        <div class="env-switch" role="group" aria-label="Configuration layout">
+            <button type="button" :aria-pressed="viewMode === 'list'" @click="setViewMode('list')" title="List view" aria-label="List view">
+                <i class="fas fa-list"></i>
+            </button>
+            <button type="button" :aria-pressed="viewMode === 'cards'" @click="setViewMode('cards')" title="Card view" aria-label="Card view">
+                <i class="fas fa-th-large"></i>
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="env-bulk" x-show="selectedConfigs.length">
+    <span x-text="selectedConfigs.length + ' selected'"></span>
+    <button type="button" class="btn btn-sm btn-outline-secondary" @click="toggleSelectAll(false)">Clear selection</button>
+    <button type="button" class="btn btn-sm btn-outline-danger" @click="deleteSelected()">Delete selected</button>
+</div>
+
+<div x-show="configsError" role="alert" class="alert alert-danger">
+    Could not load configurations. <button class="btn btn-sm btn-outline-secondary" type="button" @click="loadConfigs()">Retry</button>
+</div>
+<div x-show="!configs.length && configsLoading" class="text-muted py-3" role="status">Loading configurations…</div>
+<div x-show="!configsLoading && !configsError && !filteredConfigs().length" class="text-center py-4 text-muted"
+     x-text="searchTerm ? 'No configurations match this search.' : 'No configurations found.'"></div>
+
+<div class="env-inventory" :class="{'env-list': viewMode === 'list', 'env-models': configType === 'model'}"
+     x-show="filteredConfigs().length">
+    <div class="env-columns">
+        <label class="env-select-all">
+            <input type="checkbox" class="env-checkbox" aria-label="Select all visible configurations"
+                   :disabled="!selectableNames.length"
+                   :checked="selectedConfigs.length > 0 && selectedConfigs.length === selectableNames.length"
+                   x-effect="$el.indeterminate = selectedConfigs.length > 0 && selectedConfigs.length < selectableNames.length"
+                   @change.stop="toggleSelectAll($event.target.checked)">
+            <span>Name</span>
+        </label>
+        <span x-text="{model:'Model', dataloader:'Datasets', webhook:'Webhook type', lycoris:'Algorithm'}[configType]"></span>
+        <span x-show="configType === 'model'">Setup</span>
+        <span>Modified</span>
+        <span class="text-end">Actions</span>
+    </div>
+    <ul class="env-items">
+        <template x-for="(config, index) in filteredConfigs()" :key="configType + ':' + config.name">
+            <li class="env-item" :class="{'is-selected': isSelected(config.name), 'is-expanded': expandedEnvironment === config.name}">
+                <div class="env-summary"
+                     @click="if (configType === 'model' && !$event.target.closest('input, button, label, a')) toggleEnvironmentExpansion(config.name)">
+                    <div class="env-identity">
+                        <input type="checkbox" class="env-checkbox" :aria-label="'Select ' + config.name"
+                               :disabled="configType === 'lycoris' && config.source !== 'library'"
+                               :checked="isSelected(config.name)" @change.stop="toggleSelection(config.name)">
+                        <button type="button" class="env-disclosure" x-show="configType === 'model'"
+                                :aria-expanded="expandedEnvironment === config.name" :aria-controls="'env-checks-' + index"
+                                :aria-label="'Setup checks for ' + config.name" @click="toggleEnvironmentExpansion(config.name)">
+                            <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                        </button>
+                        <div>
+                            <strong x-text="config.name"></strong>
+                            <span class="env-active" x-show="configType === 'model' && config.name === $store.trainer.activeEnvironment">Active</span>
+                            <small x-show="config.description" x-text="config.description"></small>
+                            <template x-if="configType === 'lycoris'">
+                                <div>
+                                    <small x-text="config.source === 'library' ? 'Library' : 'Environment · ' + config.environment"></small>
+                                    <small x-text="config.relative_path"></small>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                    <div class="env-info">
+                        <template x-if="configType === 'model'">
+                            <div>
+                                <span x-text="config.model_family || 'No model specified'"></span>
+                                <small x-text="[modelType(config), config.model_flavour].filter(Boolean).join(' · ')"></small>
+                            </div>
+                        </template>
+                        <span x-show="configType === 'dataloader'" x-text="datasetCount(config)"></span>
+                        <span x-show="configType === 'webhook'" x-text="config.webhook_type || 'Unknown'"></span>
+                        <span x-show="configType === 'lycoris'" x-text="config.algo || 'Unknown'"></span>
+                    </div>
+                    <template x-if="configType === 'model'">
+                        <div class="env-status">
+                            <template x-for="check in fileChecks(config)" :key="check.key">
+                                <span :class="{'env-attention':check.attention}">
+                                    <i class="fas" :class="check.attention ? 'fa-exclamation-triangle' : check.state === 'linked' ? 'fa-link' : 'fa-info-circle'" aria-hidden="true"></i>
+                                    <span x-text="check.label"></span>
+                                </span>
+                            </template>
+                        </div>
+                    </template>
+                    <time class="env-modified" :datetime="config.modified_at" :title="'Modified ' + formatDate(config.modified_at)" x-text="formatDate(config.modified_at)"></time>
+                    <div class="env-actions" role="group" :aria-label="'Actions for ' + config.name">
+                        <button type="button" x-show="configType === 'lycoris'" @click="handleLycorisCardEdit(config)"
+                                :title="config.source === 'library' ? 'Edit LyCORIS config' : 'Edit attached environment config'">
+                            <i class="fas fa-brain"></i>
+                        </button>
+                        <button type="button" x-show="configType === 'webhook'" @click="openWebhookEditor(config)" title="Edit Webhook Config">
+                            <i class="fas fa-cog"></i>
+                        </button>
+                        <button type="button" x-show="configType === 'webhook'" @click="testWebhook(config.name)" title="Test Webhook">
+                            <i class="fas fa-plug"></i>
+                        </button>
+                        <button type="button" x-show="configType !== 'lycoris' || config.source === 'library'" @click="renameConfig(config.name)" title="Rename">
+                            <i class="fas fa-pen"></i>
+                        </button>
+                        <button type="button" x-show="configType !== 'lycoris' || config.source === 'library'" @click="duplicateConfig(config.name)" title="Duplicate">
+                            <i class="fas fa-copy"></i>
+                        </button>
+                        <button type="button" x-show="gitReady" @click="openHistoryModal(config.name)" title="Version history">
+                            <i class="fas fa-history"></i>
+                        </button>
+                        <button type="button" @click="exportConfig(config.name)" title="Export">
+                            <i class="fas fa-download"></i>
+                        </button>
+                        <button type="button" class="env-delete" x-show="configType !== 'lycoris' || config.source === 'library'"
+                                @click="deleteConfig(config.name)" title="Delete">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+                <template x-if="configType === 'model' && expandedEnvironment === config.name">
+                    <section class="env-checks" :id="'env-checks-' + index" :aria-label="'Setup checks for ' + config.name">
+                        <h6>Setup checks</h6>
+                        <p>These checks look for local files. Run validation before training.</p>
+                        <template x-for="check in fileChecks(config)" :key="check.key">
+                            <div class="env-check">
+                                <div>
+                                    <strong :class="{'env-attention':check.attention}" x-text="check.label"></strong>
+                                    <code x-show="check.path" x-text="check.path"></code>
+                                    <small x-show="check.state === 'unlinked'">No file selected in the saved configuration.</small>
+                                    <small x-show="check.state === 'missing'">The saved path does not point to a local file.</small>
+                                    <small x-show="check.state === 'unchecked'">The saved reference could not be checked locally.</small>
+                                    <template x-if="check.key === 'dataloader' && $store.dataloaderConfigs.getByPath(check.file)">
+                                        <small x-text="datasetCount($store.dataloaderConfigs.getByPath(check.file))"></small>
+                                    </template>
+                                </div>
+                                <template x-if="check.key === 'dataloader'">
+                                    <div class="env-tools">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" x-show="check.attention"
+                                                @click="openCreateDataloaderModal(config.name)">Create dataloader</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" x-show="check.state === 'linked'"
+                                                @click="copyDataloaderJSON(check.path)">Copy JSON</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" @click="openDatasets(config.name)"
+                                                x-text="$store.trainer.activeEnvironment === config.name ? 'Open Dataset' : 'Switch & open Dataset'"></button>
+                                    </div>
+                                </template>
+                                <template x-if="check.key === 'lycoris'">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            @click="openLycorisEditor(config)">Edit LyCORIS</button>
+                                </template>
+                            </div>
+                        </template>
+                        <div class="env-check">
+                            <label :for="'env-webhook-' + index">Webhook <small>Optional · Changes save immediately</small></label>
+                            <select class="form-select form-select-sm" :id="'env-webhook-' + index"
+                                    @change.stop="linkWebhookToEnvironment(config, $event.target)">
+                                <option value="" :selected="!config.webhook_config">None</option>
+                                <template x-if="config.webhook_config && !$store.webhookConfigs.getByName(config.webhook_config)">
+                                    <option :value="config.webhook_config" x-text="config.webhook_config" selected></option>
+                                </template>
+                                <template x-for="wh in $store.webhookConfigs.list" :key="wh.name">
+                                    <option :value="wh.name" :selected="config.webhook_config === wh.name" x-text="wh.name"></option>
+                                </template>
+                            </select>
+                        </div>
+                    </section>
+                </template>
+            </li>
+        </template>
+    </ul>
+</div>

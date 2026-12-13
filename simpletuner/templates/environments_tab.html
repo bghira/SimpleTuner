@@ -64,13 +64,13 @@ const handleGitResponseWarnings = (data) => {
 
 const safeGetPreferredViewMode = () => {
     if (typeof localStorage === 'undefined') {
-        return 'cards';
+        return 'list';
     }
     try {
-        return localStorage.getItem('environmentsViewMode') || 'cards';
+        return localStorage.getItem('environmentsViewMode') || 'list';
     } catch (error) {
         console.warn('[EnvironmentsTab] Unable to read view mode preference from localStorage', error);
-        return 'cards';
+        return 'list';
     }
 };
 
@@ -171,9 +171,9 @@ window.environmentsTabComponent = function environmentsTabComponent() {
          viewMode: safeGetPreferredViewMode(),
          configType: 'model',  // 'model', 'dataloader', 'webhook', or 'lycoris'
          createEnvironmentModal: false,
-         // Mobile dropdown states
-         mobileConfigMenuOpen: false,
-         mobileMoreMenuOpen: false,
+         expandedEnvironment: null,
+         configsLoading: false,
+         configsError: false,
 
          // Unified Hint Management (includes hero CTA and inline hints)
          ...window.HintMixin.createMultiHint({
@@ -186,8 +186,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
          showHeroCTA() { return this.hints.hero; },
          dismissHeroCTA() { this.dismissHint('hero'); },
          restoreHeroCTA() { this.showHint('hero'); },
-         dataloaderConfigs: [],
-         expandedEnvironments: {},
          dataloaderModal: {
              open: false,
              environment: '',
@@ -270,25 +268,38 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             return new Date(timestamp * 1000).toLocaleString();
         },
 
-        hasDataloader(config) {
-            if (!config) {
-                return false;
-            }
-            const candidateKeys = [
-                'dataloader_path',
-                'data_backend_config',
-                '--data_backend_config',
-                'dataloader_config',
-                '--dataloader_config',
-            ];
-            for (const key of candidateKeys) {
-                const value = config[key];
-                if (typeof value === 'string' && value.trim() !== '') {
-                    return true;
-                }
-            }
-            return Boolean(config.has_dataloader);
+        get configTitle() {
+            return {model: 'Training environments', dataloader: 'Dataloaders', webhook: 'Webhooks', lycoris: 'LyCORIS library'}[this.configType];
         },
+
+        datasetCount(config) {
+            return (config.dataset_count || 0) + (config.dataset_count === 1 ? ' dataset' : ' datasets');
+        },
+
+        modelType(config) {
+            if (config.model_type === 'lora') return config.file_checks.lycoris ? 'LyCORIS' : 'LoRA';
+            return config.model_type?.toUpperCase();
+        },
+
+        fileChecks(config) {
+            const labels = {dataloader: 'Dataloader', lycoris: 'LyCORIS'};
+            const status = {linked: 'linked', missing: 'not found', unlinked: 'not set', unchecked: 'reference only'};
+            return Object.entries(config.file_checks).map(([key, check]) => ({
+                ...check, key, label: labels[key] + ' ' + status[check.state],
+                attention: check.state === 'missing' || check.state === 'unlinked',
+            }));
+        },
+
+        async openDatasets(name) {
+            const trainer = Alpine.store('trainer');
+            if (name !== trainer.activeEnvironment) {
+                if ((trainer.formDirty || trainer.hasUnsavedChanges) &&
+                    !window.confirm('Discard unsaved changes and switch to ' + name + '?')) return;
+                if (!await trainer.switchEnvironment(name)) return;
+            }
+            trainer.activateTab('datasets');
+        },
+
         get captionFilters() {
             const trainer = Alpine.store('trainer');
             return (trainer && Array.isArray(trainer.captionFilters)) ? trainer.captionFilters : [];
@@ -496,6 +507,11 @@ window.environmentsTabComponent = function environmentsTabComponent() {
         },
 
         async switchConfigType(type) {
+            if (this.configType !== type) {
+                this.configs = [];
+                this.searchTerm = '';
+                this.expandedEnvironment = null;
+            }
             this.configType = type;
             this.selectedConfigs = [];
             await this.loadConfigs();
@@ -555,11 +571,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             const environment = detail?.environment || null;
             this.closeCreateEnvironmentModal();
             await this.loadConfigs();
-            const dataloaderStore = Alpine.store('dataloaderConfigs');
-            if (dataloaderStore) {
-                await dataloaderStore.load(true);
-            }
-            this.dataloaderConfigs = [];
             const trainerStore = Alpine.store('trainer');
             if (trainerStore) {
                 if (typeof trainerStore.loadEnvironmentConfigs === 'function') {
@@ -622,7 +633,7 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                 path: this.dataloaderModal.path || null
             };
             try {
-                const response = await fetch(`/api/configs/${this.dataloaderModal.environment}/dataloader`, {
+                const response = await fetch(`/api/configs/${encodeURIComponent(this.dataloaderModal.environment)}/dataloader`, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -634,15 +645,10 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                     const data = await response.json().catch(() => ({}));
                     handleGitResponseWarnings(data);
                     this.closeCreateDataloaderModal();
-                    // Force reload shared dataloader store
-                    const dataloaderStore = Alpine.store('dataloaderConfigs');
-                    if (dataloaderStore) {
-                        await dataloaderStore.load(true);
-                    }
-                    if (this.configType === 'dataloader') {
-                        await this.loadConfigs();
-                    } else {
-                        this.dataloaderConfigs = [];
+                    await this.loadConfigs();
+                    const trainer = Alpine.store('trainer');
+                    if (trainer.activeEnvironment === this.dataloaderModal.environment && !trainer.formDirty && !trainer.hasUnsavedChanges) {
+                        if (await trainer.fetchActiveEnvironmentConfig()) await trainer.loadDatasetsAfterEnvironmentChange();
                     }
                     window.showToast('Dataloader configuration created', 'success');
                 } else {
@@ -658,20 +664,26 @@ window.environmentsTabComponent = function environmentsTabComponent() {
         },
 
         async loadConfigs() {
+            const type = this.configType;
+            this.configsLoading = true;
+            this.configsError = false;
             try {
-                const response = await fetch(`/api/configs/?config_type=${this.configType}`);
+                const params = new URLSearchParams({config_type: type});
+                if (type === 'model') params.set('include_file_status', 'true');
+                const response = await fetch('/api/configs/?' + params);
+                if (!response.ok) throw new Error('Failed to load configurations');
                 const data = await response.json();
-                const configs = Array.isArray(data.configs)
-                    ? data.configs.map((entry) => this.normalizeConfigEntry(entry)).filter(Boolean)
-                    : [];
-                this.configs = configs;
-
-                // Load all dataloader configs if we're viewing model configs
-                if (this.configType === 'model') {
-                    await this.loadAllDataloaderConfigs();
+                if (this.configType !== type) return;
+                this.configs = data.configs.map(entry => this.normalizeConfigEntry(entry)).filter(Boolean);
+                this.selectedConfigs = this.selectedConfigs.filter(name => this.getConfigEntryByName(name));
+                if (type === 'model') {
+                    await Promise.all([Alpine.store('dataloaderConfigs').load(true), Alpine.store('webhookConfigs').load(true)]);
                 }
             } catch (error) {
+                if (this.configType === type) this.configsError = true;
                 console.error('Failed to load configs:', error);
+            } finally {
+                if (this.configType === type) this.configsLoading = false;
             }
         },
 
@@ -885,13 +897,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             return parsed.toLocaleString();
         },
 
-        async loadAllDataloaderConfigs() {
-            const store = Alpine.store('dataloaderConfigs');
-            if (store) {
-                await store.load();
-            }
-        },
-
         async announceConfigChange(detail = {}, { skipTrainerRefresh = false } = {}) {
             const eventDetail = {
                 source: `${this.configType}-manager`,
@@ -917,31 +922,8 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             window.dispatchEvent(new CustomEvent('configs-updated', { detail: eventDetail }));
         },
 
-        get allDataloaderConfigs() {
-            const store = Alpine.store('dataloaderConfigs');
-            return store ? store.configs : [];
-        },
-
-        toggleEnvironmentExpansion(configName) {
-            const key = this.normalizeConfigNameForType(configName);
-            this.expandedEnvironments[key] = !this.expandedEnvironments[key];
-        },
-
-        isEnvironmentExpanded(configName) {
-            const key = this.normalizeConfigNameForType(configName);
-            return Boolean(this.expandedEnvironments[key]);
-        },
-
-        getDataloadersForEnvironment(config) {
-            if (!config) return [];
-            const dataBackendPath = config.data_backend_config || config['--data_backend_config'] || config.dataloader_path;
-            if (!dataBackendPath) return [];
-
-            // Find matching dataloaders by path
-            return this.allDataloaderConfigs.filter(dl => {
-                const dlPath = dl.path || '';
-                return dlPath === dataBackendPath || dlPath.includes(dataBackendPath) || dataBackendPath.includes(dlPath);
-            });
+        toggleEnvironmentExpansion(name) {
+            this.expandedEnvironment = this.expandedEnvironment === name ? null : name;
         },
 
         async copyDataloaderJSON(dataloaderPath) {
@@ -957,32 +939,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             } catch (error) {
                 console.error('Failed to copy dataloader JSON:', error);
                 window.showToast('Failed to copy JSON: ' + error.message, 'error');
-            }
-        },
-
-        async deleteDataloader(dataloaderPath, dataloaderName) {
-            if (!confirm(`Delete dataloader configuration "${dataloaderName}"?\n\nWarning: Any environments referencing this configuration will need to be updated.`)) {
-                return;
-            }
-            try {
-                const response = await fetch(`/api/configs/dataloader?path=${encodeURIComponent(dataloaderPath)}`, {
-                    method: 'DELETE'
-                });
-                if (!response.ok) {
-                    const error = await response.json().catch(() => ({}));
-                    throw new Error(error.detail || 'Failed to delete dataloader');
-                }
-                window.showToast('Dataloader configuration deleted', 'success');
-
-                // Reload shared store
-                const store = Alpine.store('dataloaderConfigs');
-                if (store) {
-                    await store.load(true);
-                }
-                await this.loadConfigs();
-            } catch (error) {
-                console.error('Failed to delete dataloader:', error);
-                window.showToast('Failed to delete dataloader: ' + error.message, 'error');
             }
         },
 
@@ -1056,26 +1012,14 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             }
         },
 
+        get selectableNames() {
+            return this.filteredConfigs()
+                .filter(config => this.configType !== 'lycoris' || config.source === 'library')
+                .map(config => this.normalizeConfigNameForType(config.name));
+        },
+
         toggleSelectAll(checked) {
-            if (!checked) {
-                this.selectedConfigs = [];
-                return;
-            }
-            if (!Array.isArray(this.configs) || this.configs.length === 0) {
-                this.selectedConfigs = [];
-                return;
-            }
-            if (this.configType === 'lycoris') {
-                const libraryEntries = this.configs
-                    .filter((config) => config.source === 'library')
-                    .map((config) => this.normalizeConfigNameForType(config.name));
-                if (libraryEntries.length === 0) {
-                    window.showToast('No LyCORIS library entries available for bulk actions.', 'info');
-                }
-                this.selectedConfigs = libraryEntries;
-                return;
-            }
-            this.selectedConfigs = this.configs.map((config) => this.normalizeConfigNameForType(config.name));
+            this.selectedConfigs = checked ? this.selectableNames : [];
         },
 
         isSelected(configName) {
@@ -1628,7 +1572,10 @@ window.environmentsTabComponent = function environmentsTabComponent() {
             }
         },
 
-        async linkWebhookToEnvironment(envName, webhookName) {
+        async linkWebhookToEnvironment(environment, select) {
+            const envName = environment.name;
+            const webhookName = select.value;
+            select.disabled = true;
             try {
                 // Load the current config
                 const getResponse = await fetch(`/api/configs/${encodeURIComponent(envName)}?config_type=model`);
@@ -1639,11 +1586,11 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                 const config = data.config || {};
 
                 // Update the webhook_config field
+                delete config['webhook_config'];
                 if (webhookName) {
                     config['--webhook_config'] = webhookName;
                 } else {
                     delete config['--webhook_config'];
-                    delete config['webhook_config'];
                 }
 
                 // Save the updated config
@@ -1663,8 +1610,11 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                 );
                 await this.loadConfigs();
             } catch (error) {
+                select.value = environment.webhook_config || '';
                 console.error('Failed to link webhook:', error);
                 window.showToast(error.message || 'Failed to link webhook', 'error');
+            } finally {
+                select.disabled = false;
             }
         },
 
@@ -2084,6 +2034,7 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                     handleGitResponseWarnings(data);
                     window.showToast('LyCORIS configuration saved', 'success');
                     await this.loadLycorisConfig(environmentId);
+                    await this.loadConfigs();
                     console.log('[LyCORIS UI] Saved environment LyCORIS config', environmentId);
                 }
             } catch (error) {
@@ -2182,100 +2133,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
     ], 'activePanel', 'switchPanel') }}
 
     <div class="card mb-4">
-        <div class="env-mobile-toolbar" x-show.important="activePanel === 'configs'">
-            <div class="env-mobile-toolbar-row">
-                <div class="dropdown" @click.away="mobileConfigMenuOpen = false">
-                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" @click.stop="mobileConfigMenuOpen = !mobileConfigMenuOpen; mobileMoreMenuOpen = false">
-                        <i class="fas" :class="configType === 'model' ? 'fa-cog' : configType === 'dataloader' ? 'fa-database' : configType === 'webhook' ? 'fa-plug' : 'fa-brain'"></i>
-                        <span class="env-mobile-dropdown-label" x-text="configType === 'model' ? 'Model' : configType === 'dataloader' ? 'Data' : configType === 'webhook' ? 'Hook' : 'LyCORIS'"></span>
-                    </button>
-                    <div class="dropdown-menu" :class="{ 'show': mobileConfigMenuOpen }">
-                        <button class="dropdown-item" :class="{ 'active': configType === 'model' }" @click="switchConfigType('model'); mobileConfigMenuOpen = false">
-                            <i class="fas fa-cog me-2"></i>Model Configs
-                        </button>
-                        <button class="dropdown-item" :class="{ 'active': configType === 'dataloader' }" @click="switchConfigType('dataloader'); mobileConfigMenuOpen = false">
-                            <i class="fas fa-database me-2"></i>Dataloader Configs
-                        </button>
-                        <button class="dropdown-item" :class="{ 'active': configType === 'webhook' }" @click="switchConfigType('webhook'); mobileConfigMenuOpen = false">
-                            <i class="fas fa-plug me-2"></i>Webhook Configs
-                        </button>
-                        <button class="dropdown-item" :class="{ 'active': configType === 'lycoris' }" @click="switchConfigType('lycoris'); mobileConfigMenuOpen = false">
-                            <i class="fas fa-brain me-2"></i>LyCORIS Configs
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Spacer -->
-                <div class="flex-grow-1"></div>
-
-                <!-- New Button - pushed right -->
-                <button type="button" class="btn btn-sm btn-success" x-show="configType === 'model'" @click="openCreateEnvironmentModal()" title="New Environment">
-                    <i class="fas fa-plus me-1"></i>New
-                </button>
-                <button type="button" class="btn btn-sm btn-success" x-show="configType === 'lycoris'" @click="openLycorisLibraryCreator()" title="New LyCORIS">
-                    <i class="fas fa-plus me-1"></i>New
-                </button>
-                <button type="button" class="btn btn-sm btn-success" x-show="configType === 'webhook'" @click="openWebhookEditor()" title="New Webhook">
-                    <i class="fas fa-plus me-1"></i>New
-                </button>
-            </div>
-
-            <!-- Row 2: [Search] ... [grid|list] [hamburger] -->
-            <div class="env-mobile-toolbar-row env-mobile-toolbar-row-2">
-                <!-- Search -->
-                <div class="env-mobile-search">
-                    <div class="input-group input-group-sm">
-                        <input type="text" class="form-control" placeholder="Search..." x-model="searchTerm">
-                        <span class="input-group-text"><i class="fas fa-search"></i></span>
-                    </div>
-                </div>
-
-                <!-- View Toggle -->
-                <div class="btn-group btn-group-sm">
-                    <button type="button" class="btn" :class="viewMode === 'cards' ? 'btn-primary' : 'btn-outline-secondary'" @click="setViewMode('cards')" title="Card view">
-                        <i class="fas fa-th-large"></i>
-                    </button>
-                    <button type="button" class="btn" :class="viewMode === 'list' ? 'btn-primary' : 'btn-outline-secondary'" @click="setViewMode('list')" title="List view">
-                        <i class="fas fa-list"></i>
-                    </button>
-                </div>
-
-                <!-- More Actions Dropdown -->
-                <div class="dropdown" @click.away="mobileMoreMenuOpen = false">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @click.stop="mobileMoreMenuOpen = !mobileMoreMenuOpen; mobileConfigMenuOpen = false" title="More actions">
-                        <i class="fas fa-ellipsis-v"></i>
-                    </button>
-                    <div class="dropdown-menu dropdown-menu-end" :class="{ 'show': mobileMoreMenuOpen }">
-                        <button class="dropdown-item" @click="restoreAllHints(); mobileMoreMenuOpen = false" x-show="!showHeroCTA() || anyHintsDismissed()">
-                            <i class="fas fa-question-circle me-2"></i>Help
-                        </button>
-                        <button class="dropdown-item" @click="document.getElementById('import-file').click(); mobileMoreMenuOpen = false">
-                            <i class="fas fa-upload me-2"></i>Import
-                        </button>
-                        <button class="dropdown-item text-danger" @click="deleteSelected(); mobileMoreMenuOpen = false" :disabled="selectedConfigs.length === 0">
-                            <i class="fas fa-trash me-2"></i>Delete Selected
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Desktop Card Header - hidden on mobile -->
-        <div class="card-header env-desktop-only">
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <div>
-                    <h5 class="mb-1"><i class="fas fa-folder-open me-2"></i>Configuration Environments</h5>
-                    <p class="text-muted mb-0 small">Manage training configurations, caption filters and prompt libraries</p>
-                </div>
-                <button class="btn btn-sm btn-outline-secondary"
-                        x-show="!showHeroCTA() || anyHintsDismissed()"
-                        @click="restoreAllHints()"
-                        title="Show getting started guide and hints">
-                    <i class="fas fa-question-circle me-1"></i>Help
-                </button>
-            </div>
-        </div>
-
         <!-- Default Environment Hint -->
         <div class="cta-hint"
              x-show="activePanel === 'configs' && configType === 'model' && hints.default_env"
@@ -2307,118 +2164,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
         <div class="card-body">
             <div id="environment-panel-configs" role="tabpanel" aria-labelledby="environment-tab-configs"
                  x-show="activePanel === 'configs'">
-                <!-- Config Type Tabs - desktop only -->
-                <div class="btn-group mb-3 env-desktop-only" role="group">
-                    <button type="button" class="btn"
-                            :class="configType === 'model' ? 'btn-primary' : 'btn-outline-secondary'"
-                            @click="switchConfigType('model')">
-                        <i class="fas fa-cog me-1"></i>Model
-                    </button>
-                    <button type="button" class="btn"
-                            :class="configType === 'dataloader' ? 'btn-primary' : 'btn-outline-secondary'"
-                            @click="switchConfigType('dataloader')">
-                        <i class="fas fa-database me-1"></i>Dataloader
-                    </button>
-                    <button type="button" class="btn"
-                            :class="configType === 'webhook' ? 'btn-primary' : 'btn-outline-secondary'"
-                            @click="switchConfigType('webhook')">
-                        <i class="fas fa-plug me-1"></i>Webhook
-                    </button>
-                    <button type="button" class="btn"
-                            :class="configType === 'lycoris' ? 'btn-primary' : 'btn-outline-secondary'"
-                            @click="switchConfigType('lycoris')">
-                        <i class="fas fa-brain me-1"></i>LyCORIS
-                    </button>
-                </div>
-
-                <!-- Header - desktop only -->
-                <div class="d-flex justify-content-between align-items-center mb-4 env-desktop-only">
-                    <h5>
-                        <i class="fas fa-folder-open"></i>
-                        <span x-text="configType === 'lycoris' ? 'LyCORIS Configuration Library' : 'Configuration Environments'"></span>
-                    </h5>
-
-                    <div class="d-flex align-items-center gap-3">
-                        <!-- Search -->
-                        <div class="input-group input-group-sm" style="width: 250px;">
-                            <input type="text"
-                                   class="form-control"
-                                   placeholder="Search configurations..."
-                                   x-model="searchTerm">
-                            <span class="input-group-text">
-                                <i class="fas fa-search"></i>
-                            </span>
-                        </div>
-
-                        <!-- View Mode -->
-                        <div class="btn-group btn-group-sm">
-                            <button type="button"
-                                    class="btn"
-                                    :class="viewMode === 'cards' ? 'btn-primary' : 'btn-outline-secondary'"
-                                    @click="setViewMode('cards')"
-                                    title="Card view"
-                                    aria-label="Card view">
-                                <i class="fas fa-th-large"></i>
-                            </button>
-                            <button type="button"
-                                    class="btn"
-                                    :class="viewMode === 'list' ? 'btn-primary' : 'btn-outline-secondary'"
-                                    @click="setViewMode('list')"
-                                    title="List view"
-                                    aria-label="List view">
-                                <i class="fas fa-list"></i>
-                            </button>
-                        </div>
-
-                        <!-- Actions -->
-                        <button type="button"
-                                class="btn btn-sm btn-success"
-                                x-show="configType === 'model'"
-                                @click="openCreateEnvironmentModal()"
-                                title="Create Environment"
-                                aria-label="Create Environment">
-                            <i class="fas fa-plus"></i><span class="btn-text"> New</span>
-                        </button>
-                        <button type="button"
-                                class="btn btn-sm btn-success"
-                                x-show="configType === 'lycoris'"
-                                @click="openLycorisLibraryCreator()"
-                                title="New LyCORIS Config"
-                                aria-label="New LyCORIS Config">
-                            <i class="fas fa-plus"></i><span class="btn-text"> New</span>
-                        </button>
-                        <button type="button"
-                                class="btn btn-sm btn-success"
-                                x-show="configType === 'webhook'"
-                                @click="openWebhookEditor()"
-                                title="New Webhook Config"
-                                aria-label="New Webhook Config">
-                            <i class="fas fa-plus"></i><span class="btn-text"> New</span>
-                        </button>
-                        <button type="button"
-                                class="btn btn-sm btn-primary"
-                                onclick="document.getElementById('import-file').click()"
-                                title="Import configuration"
-                                aria-label="Import configuration">
-                            <i class="fas fa-upload"></i><span class="btn-text"> Import</span>
-                        </button>
-                        <input type="file"
-                               id="import-file"
-                               style="display: none;"
-                               accept=".json"
-                               @change="importConfig($event)">
-
-                        <button type="button"
-                                class="btn btn-sm btn-danger"
-                                @click="deleteSelected()"
-                                :disabled="selectedConfigs.length === 0"
-                                title="Delete selected"
-                                aria-label="Delete selected">
-                            <i class="fas fa-trash"></i><span class="btn-text"> Delete</span>
-                        </button>
-                    </div>
-                </div>
-
                 <!-- Templates Section -->
                 <div class="mb-4" x-show="configType === 'model' && templates.length > 0">
                     <h6 class="text-muted mb-3">
@@ -2442,427 +2187,8 @@ window.environmentsTabComponent = function environmentsTabComponent() {
                     </div>
                 </div>
 
-                <!-- Configurations Grid/List -->
-                <div class="configurations-container">
-                    <!-- Cards View -->
-                    <div x-show="viewMode === 'cards'" class="row g-3">
-                        <template x-for="config in filteredConfigs()" :key="config.name">
-                <div class="col-md-4">
-                    <div class="card config-card"
-                         :class="{
-                             'selected': isSelected(config.name),
-                             'bg-dark-subtle text-white': configType === 'lycoris'
-                         }">
-                        <div class="card-body">
-                            <!-- Selection checkbox -->
-                            <div class="form-check position-absolute top-0 end-0 m-2">
-                                <input type="checkbox"
-                                       class="form-check-input"
-                                       :disabled="configType === 'lycoris' && config.source !== 'library'"
-                                       :checked="isSelected(config.name)"
-                                       @change="toggleSelection(config.name)">
-                            </div>
-
-                            <h6 class="card-title">
-                                <i class="fas fa-file-alt text-primary"></i>
-                                <span x-text="config.name"></span>
-                            </h6>
-
-                            <p class="card-text small text-muted" x-text="config.description || 'No description'"></p>
-                            <template x-if="configType === 'lycoris'">
-                                <div class="mb-2 small text-muted">
-                                    <span class="badge" :class="config.source === 'library' ? 'bg-primary' : 'bg-secondary'">
-                                        <span x-text="config.source === 'library' ? 'Library' : 'Environment'"></span>
-                                    </span>
-                                    <template x-if="config.relative_path">
-                                        <code class="d-block mt-1" x-text="config.relative_path"></code>
-                                    </template>
-                                    <template x-if="config.environment && config.source !== 'library'">
-                                        <span class="d-block mt-1">Environment: <strong x-text="config.environment"></strong></span>
-                                    </template>
-                                </div>
-                            </template>
-
-                            <div class="d-flex justify-content-between align-items-center mb-3">
-                                <small class="text-muted">
-                                    <template x-if="configType === 'model'">
-                                        <span>
-                                            <span x-text="config.model_type === 'lora' ? (config.lora_type === 'lycoris' ? 'LyCORIS' : 'LoRA') : (config.model_type ? config.model_type.toUpperCase() : 'UNKNOWN')"></span> •
-                                            <span x-text="config.model_family || '-'"></span>
-                                            <span x-show="config.model_flavour" class="text-muted small">
-                                                (<span x-text="config.model_flavour"></span>)
-                                            </span>
-                                            <span x-show="config.webhook_config" class="ms-2">
-                                                • <i class="fas fa-plug text-success"></i>
-                                                <span x-text="config.webhook_config"></span>
-                                            </span>
-                                        </span>
-                                    </template>
-                                    <template x-if="configType === 'dataloader'">
-                                        <span>
-                                            <i class="fas fa-database"></i>
-                                            <span x-text="config.dataset_count || 0"></span> datasets
-                                        </span>
-                                    </template>
-                                    <template x-if="configType === 'webhook'">
-                                        <span>
-                                            <i class="fas fa-webhook"></i>
-                                            <span x-text="config.webhook_type || 'Unknown'"></span> webhook
-                                        </span>
-                                    </template>
-                                    <template x-if="configType === 'lycoris'">
-                                        <span>
-                                            <i class="fas fa-brain"></i>
-                                            Algorithm: <span x-text="config.algo || 'Unknown'"></span>
-                                        </span>
-                                    </template>
-                                </small>
-                                <small class="text-muted" x-text="formatDate(config.modified_at)"></small>
-                            </div>
-
-                            <div class="btn-group btn-group-sm w-100">
-                                <button type="button"
-                                        class="btn btn-outline-secondary"
-                                        x-show="configType === 'model' && !hasDataloader(config)"
-                                        @click="openCreateDataloaderModal(config.name)"
-                                        title="Create Dataloader">
-                                    <i class="fas fa-database"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-primary"
-                                        x-show="configType === 'model' && config.lora_type === 'lycoris'"
-                                        @click="openLycorisEditor(config)"
-                                        title="Edit LyCORIS Config">
-                                    <i class="fas fa-brain"></i>
-                                </button>
-                                <div class="btn-group" x-show="configType === 'model'" x-data="{ webhookDropdownOpen: false }">
-                                    <button type="button"
-                                            class="btn btn-outline-secondary dropdown-toggle"
-                                            :class="{ 'btn-outline-success': config.webhook_config }"
-                                            @click.stop="webhookDropdownOpen = !webhookDropdownOpen"
-                                            @click.away="webhookDropdownOpen = false"
-                                            :title="config.webhook_config ? 'Change webhook: ' + config.webhook_config : 'Link webhook'">
-                                        <i class="fas fa-plug"></i>
-                                    </button>
-                                    <div class="dropdown-menu dropdown-menu-end" :class="{ 'show': webhookDropdownOpen }" style="min-width: 200px;">
-                                        <button class="dropdown-item" :class="{ 'active': !config.webhook_config }"
-                                                @click="linkWebhookToEnvironment(config.name, null); webhookDropdownOpen = false">
-                                            <i class="fas fa-times me-2"></i>None
-                                        </button>
-                                        <div class="dropdown-divider"></div>
-                                        <template x-for="wh in $store.webhookConfigs.list" :key="wh.name">
-                                            <button class="dropdown-item" :class="{ 'active': config.webhook_config === wh.name }"
-                                                    @click="linkWebhookToEnvironment(config.name, wh.name); webhookDropdownOpen = false">
-                                                <i class="fas fa-plug me-2"></i><span x-text="wh.name"></span>
-                                            </button>
-                                        </template>
-                                        <template x-if="$store.webhookConfigs.list.length === 0">
-                                            <span class="dropdown-item text-muted small">No webhooks configured</span>
-                                        </template>
-                                    </div>
-                                </div>
-                                <button type="button"
-                                        class="btn btn-outline-primary"
-                                        x-show="configType === 'lycoris'"
-                                        @click="handleLycorisCardEdit(config)"
-                                        :title="config.source === 'library' ? 'Edit LyCORIS config' : 'Edit attached environment config'">
-                                    <i class="fas fa-brain"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-primary"
-                                        x-show="configType === 'webhook'"
-                                        @click="openWebhookEditor(config)"
-                                        title="Edit Webhook Config">
-                                    <i class="fas fa-cog"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-success"
-                                        x-show="configType === 'webhook'"
-                                        @click="testWebhook(config.name)"
-                                        title="Test Webhook">
-                                    <i class="fas fa-plug"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-secondary"
-                                        x-show="configType !== 'lycoris' || config.source === 'library'"
-                                        @click="renameConfig(config.name)"
-                                        title="Rename">
-                                    <i class="fas fa-edit"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-secondary"
-                                        x-show="configType !== 'lycoris' || config.source === 'library'"
-                                        @click="duplicateConfig(config.name)"
-                                        title="Duplicate">
-                                    <i class="fas fa-copy"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-secondary"
-                                        :disabled="!gitReady"
-                                        @click="openHistoryModal(config.name)"
-                                        :title="gitReady ? 'Version history' : 'Git not configured'">
-                                    <i class="fas fa-history"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-secondary"
-                                        @click="exportConfig(config.name)"
-                                        title="Export">
-                                    <i class="fas fa-download"></i>
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-danger"
-                                        x-show="configType !== 'lycoris' || config.source === 'library'"
-                                        @click="deleteConfig(config.name)"
-                                        title="Delete">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-
-                            <!-- Expandable Dataloader Configs Section -->
-                            <div x-show="configType === 'model' && hasDataloader(config)" class="mt-3 dataloader-configs">
-                                <button type="button"
-                                        class="btn btn-sm btn-outline-info w-100 dataloader-configs__toggle"
-                                        @click="toggleEnvironmentExpansion(config.name)">
-                                    <i class="fas"
-                                       :class="isEnvironmentExpanded(config.name) ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
-                                    <span x-text="isEnvironmentExpanded(config.name) ? 'Hide' : 'Show'"></span>
-                                    Dataloader Configs
-                                    <span class="badge bg-secondary ms-1 dataloader-configs__badge" x-text="getDataloadersForEnvironment(config).length"></span>
-                                </button>
-
-                                <div x-show="isEnvironmentExpanded(config.name)" x-cloak class="mt-2">
-                                    <template x-if="getDataloadersForEnvironment(config).length === 0">
-                                        <div class="alert alert-sm alert-warning mb-0">
-                                            No dataloader configurations found for this environment.
-                                        </div>
-                                    </template>
-                                    <template x-if="getDataloadersForEnvironment(config).length > 0">
-                                        <div class="list-group list-group-flush dataloader-configs__list">
-                                            <template x-for="dataloader in getDataloadersForEnvironment(config)" :key="dataloader.path">
-                                                <div class="list-group-item bg-dark-subtle dataloader-configs__item">
-                                                    <div class="dataloader-configs__meta">
-                                                        <div class="d-flex align-items-center gap-2 w-100 dataloader-configs__header">
-                                                            <div class="d-flex align-items-center gap-2 flex-grow-1 dataloader-configs__title">
-                                                                <i class="fas fa-database text-info dataloader-configs__icon"></i>
-                                                                <strong class="dataloader-configs__name" x-text="dataloader.name"></strong>
-                                                            </div>
-                                                            <span class="badge bg-secondary dataloader-configs__dataset-count" x-text="`${dataloader.dataset_count || 0} datasets`"></span>
-                                                        </div>
-                                                        <small class="text-muted d-block mt-1 dataloader-configs__path"
-                                                               x-text="(dataloader.path || '').split('/').join('/\u200b')"></small>
-                                                    </div>
-                                                    <div class="btn-group btn-group-sm dataloader-configs__actions">
-                                                        <button type="button"
-                                                                class="btn btn-outline-light dataloader-configs__action-btn"
-                                                                @click="copyDataloaderJSON(dataloader.path)"
-                                                                title="Copy JSON">
-                                                            <i class="fas fa-copy"></i>
-                                                        </button>
-                                                        <button type="button"
-                                                                class="btn btn-outline-danger dataloader-configs__action-btn"
-                                                                @click="deleteDataloader(dataloader.path, dataloader.name)"
-                                                                title="Delete">
-                                                            <i class="fas fa-trash"></i>
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </template>
-                                        </div>
-                                    </template>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </template>
-        </div>
-
-        <!-- List View -->
-        <div x-show="viewMode === 'list'">
-            <table class="table table-dark table-hover">
-                <thead>
-                    <tr>
-                        <th width="30">
-                            <input type="checkbox"
-                                   class="form-check-input"
-                                   @change="toggleSelectAll($event.target.checked)">
-                        </th>
-                        <th>Name</th>
-                        <th>Description</th>
-                        <th x-show="configType === 'model'">Type</th>
-                        <th x-text="configType === 'model' ? 'Model' : configType === 'dataloader' ? 'Datasets' : configType === 'webhook' ? 'Webhook Type' : 'Algorithm'"></th>
-                        <th>Modified</th>
-                        <th width="150">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <template x-for="config in filteredConfigs()" :key="config.name">
-                        <tr :class="{'table-active': isSelected(config.name)}">
-                            <td>
-                                <input type="checkbox"
-                                       class="form-check-input"
-                                       :disabled="configType === 'lycoris' && config.source !== 'library'"
-                                       :checked="isSelected(config.name)"
-                                       @change="toggleSelection(config.name)">
-                            </td>
-                            <td>
-                                <i class="fas fa-file-alt text-primary me-2"></i>
-                                <span x-text="config.name"></span>
-                                <template x-if="configType === 'lycoris'">
-                                    <span class="badge ms-2" :class="config.source === 'library' ? 'bg-primary' : 'bg-secondary'">
-                                        <span x-text="config.source === 'library' ? 'Library' : 'Environment'"></span>
-                                    </span>
-                                </template>
-                                <template x-if="configType === 'lycoris' && config.relative_path">
-                                    <div class="text-muted small mt-1">
-                                        <code x-text="config.relative_path"></code>
-                                    </div>
-                                </template>
-                                <template x-if="configType === 'lycoris' && config.environment && config.source !== 'library'">
-                                    <div class="text-muted small">Environment: <strong x-text="config.environment"></strong></div>
-                                </template>
-                            </td>
-                            <td x-text="config.description || '-'"></td>
-                            <td x-show="configType === 'model'">
-                                <span x-text="config.model_type === 'lora' ? (config.lora_type === 'lycoris' ? 'LyCORIS' : 'LoRA') : (config.model_type ? config.model_type.toUpperCase() : '-')"></span>
-                            </td>
-                            <td>
-                                <template x-if="configType === 'model'">
-                                    <span>
-                                        <span x-text="config.model_family || '-'"></span>
-                                        <span x-show="config.model_flavour" class="text-muted small">
-                                            (<span x-text="config.model_flavour"></span>)
-                                        </span>
-                                        <span x-show="config.webhook_config" class="ms-2">
-                                            <i class="fas fa-plug text-success"></i>
-                                            <span x-text="config.webhook_config"></span>
-                                        </span>
-                                    </span>
-                                </template>
-                                <template x-if="configType === 'dataloader'">
-                                    <span>
-                                        <span x-text="config.dataset_count || 0"></span> datasets
-                                    </span>
-                                </template>
-                                <template x-if="configType === 'webhook'">
-                                    <span>
-                                        <span x-text="config.webhook_type || 'Unknown'"></span> webhook
-                                    </span>
-                                </template>
-                                <template x-if="configType === 'lycoris'">
-                                    <span>
-                                        Algorithm: <span x-text="config.algo || 'Unknown'"></span>
-                                    </span>
-                                </template>
-                            </td>
-                            <td x-text="formatDate(config.modified_at)"></td>
-                            <td>
-                                <div class="btn-group btn-group-sm">
-                                    <button type="button"
-                                            class="btn btn-outline-secondary"
-                                            x-show="configType === 'model' && !hasDataloader(config)"
-                                            @click="openCreateDataloaderModal(config.name)"
-                                            title="Create Dataloader">
-                                        <i class="fas fa-database"></i>
-                                    </button>
-                                    <button type="button"
-                                            class="btn btn-outline-primary"
-                                            x-show="configType === 'model' && config.lora_type === 'lycoris'"
-                                            @click="openLycorisEditor(config)"
-                                            title="Edit LyCORIS Config">
-                                        <i class="fas fa-brain"></i>
-                                    </button>
-                                    <div class="btn-group" x-show="configType === 'model'" x-data="{ webhookDropdownOpen: false }">
-                                        <button type="button"
-                                                class="btn btn-outline-secondary dropdown-toggle"
-                                                :class="{ 'btn-outline-success': config.webhook_config }"
-                                                @click.stop="webhookDropdownOpen = !webhookDropdownOpen"
-                                                @click.away="webhookDropdownOpen = false"
-                                                :title="config.webhook_config ? 'Change webhook: ' + config.webhook_config : 'Link webhook'">
-                                            <i class="fas fa-plug"></i>
-                                        </button>
-                                        <div class="dropdown-menu dropdown-menu-end" :class="{ 'show': webhookDropdownOpen }" style="min-width: 200px;">
-                                            <button class="dropdown-item" :class="{ 'active': !config.webhook_config }"
-                                                    @click="linkWebhookToEnvironment(config.name, null); webhookDropdownOpen = false">
-                                                <i class="fas fa-times me-2"></i>None
-                                            </button>
-                                            <div class="dropdown-divider"></div>
-                                            <template x-for="wh in $store.webhookConfigs.list" :key="wh.name">
-                                                <button class="dropdown-item" :class="{ 'active': config.webhook_config === wh.name }"
-                                                        @click="linkWebhookToEnvironment(config.name, wh.name); webhookDropdownOpen = false">
-                                                    <i class="fas fa-plug me-2"></i><span x-text="wh.name"></span>
-                                                </button>
-                                            </template>
-                                            <template x-if="$store.webhookConfigs.list.length === 0">
-                                                <span class="dropdown-item text-muted small">No webhooks configured</span>
-                                            </template>
-                                        </div>
-                                    </div>
-                                    <button type="button"
-                                            class="btn btn-outline-primary"
-                                            x-show="configType === 'lycoris'"
-                                            @click="handleLycorisCardEdit(config)"
-                                            :title="config.source === 'library' ? 'Edit LyCORIS config' : 'Edit attached environment config'">
-                                        <i class="fas fa-brain"></i>
-                                    </button>
-                                    <button type="button"
-                                            class="btn btn-outline-primary"
-                                            x-show="configType === 'webhook'"
-                                            @click="openWebhookEditor(config)"
-                                            title="Edit Webhook Config">
-                                        <i class="fas fa-cog"></i>
-                                    </button>
-                                    <button type="button"
-                                            class="btn btn-outline-success"
-                                            x-show="configType === 'webhook'"
-                                            @click="testWebhook(config.name)"
-                                            title="Test Webhook">
-                                        <i class="fas fa-plug"></i>
-                                    </button>
-                                    <button type="button"
-                                            class="btn btn-outline-secondary"
-                                            x-show="configType !== 'lycoris' || config.source === 'library'"
-                                            @click="renameConfig(config.name)"
-                                            title="Rename">
-                                        <i class="fas fa-edit"></i>
-                                    </button>
-                                    <button type="button"
-                                            class="btn btn-outline-secondary"
-                                            x-show="configType !== 'lycoris' || config.source === 'library'"
-                                            @click="duplicateConfig(config.name)"
-                                            title="Duplicate">
-                                        <i class="fas fa-copy"></i>
-                                    </button>
-                                    <button type="button"
-                                            class="btn btn-outline-secondary"
-                                            @click="exportConfig(config.name)"
-                                            title="Export">
-                                        <i class="fas fa-download"></i>
-                                    </button>
-                                    <button type="button"
-                                            class="btn btn-outline-danger"
-                                            x-show="configType !== 'lycoris' || config.source === 'library'"
-                                            @click="deleteConfig(config.name)"
-                                            title="Delete">
-                                        <i class="fas fa-trash"></i>
-                                    </button>
-                                </div>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
-        </div>
-
-        <!-- Empty State -->
-        <div x-show="filteredConfigs().length === 0" class="text-center py-5">
-            <i class="fas fa-folder-open fa-3x text-muted mb-3"></i>
-            <h5 class="text-muted">No configurations found</h5>
-            <p class="text-muted">Create your first configuration or import an existing one.</p>
-        </div>
-    </div>
-
-    </div><!-- /configs panel -->
+                {% include 'partials/environment_inventory.html' %}
+            </div><!-- /configs panel -->
 
     <!-- Filters Panel -->
 
@@ -3746,18 +3072,6 @@ window.environmentsTabComponent = function environmentsTabComponent() {
 </div>
 
 <style>
-/* Environments tab inherits card styling from trainer-core.css */
-
-.config-card {
-    /* Background and border now inherited from unified theme */
-    transition: all 0.3s ease;
-}
-
-.config-card.selected {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.1);
-}
-
 .template-card {
     background: rgba(102, 126, 234, 0.1);
     border: 1px solid rgba(102, 126, 234, 0.3);

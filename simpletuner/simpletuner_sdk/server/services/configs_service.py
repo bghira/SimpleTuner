@@ -218,9 +218,9 @@ class ConfigsService:
     # ------------------------------------------------------------------
     # Read operations
     # ------------------------------------------------------------------
-    def list_configs(self, config_type: str = "model") -> Dict[str, Any]:
+    def list_configs(self, config_type: str = "model", *, include_file_status: bool = False) -> Dict[str, Any]:
         store = self._get_store(config_type)
-        configs = store.list_configs()
+        configs = store.list_configs(include_file_status=include_file_status)
         active = store.get_active_config() if config_type == "model" else None
         return {
             "configs": configs,
