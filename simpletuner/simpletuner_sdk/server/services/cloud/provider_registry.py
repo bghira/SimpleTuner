@@ -6,8 +6,8 @@ All provider metadata should be defined here and referenced elsewhere.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
 
 from ...utils.docs import docs_url
 
@@ -112,12 +112,7 @@ async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, A
     """
     from ...routes.cloud._shared import get_job_store
     from .credential_resolver import get_credential_resolver
-    from .replicate_client import (
-        DEFAULT_HARDWARE_INFO,
-        DEFAULT_MODEL,
-        get_default_hardware_cost_per_hour,
-        get_hardware_info_async,
-    )
+    from .replicate_client import DEFAULT_MODEL, get_hardware_info_async, profile_rate
     from .replicate_profiles import (
         DEFAULT_REPLICATE_HARDWARE_PROFILE,
         get_replicate_hardware_profile,
@@ -142,33 +137,17 @@ async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, A
                 default_profile = get_replicate_hardware_profile(DEFAULT_REPLICATE_HARDWARE_PROFILE)
 
             hardware_info = await get_hardware_info_async(store)
-            l40s_info = hardware_info.get(definition.default_hardware_id, {})
-            cost_per_hour = await get_default_hardware_cost_per_hour(store)
+            cost_per_hour = profile_rate(default_profile.id, hardware_info) * 3600
             profile_options = list_replicate_hardware_profiles()
-            base_costs = {
-                "h100": (hardware_info.get("gpu-h100") or DEFAULT_HARDWARE_INFO["gpu-h100"]).get("cost_per_second", 0.001525)
-                * 3600,
-                "l40s": (hardware_info.get("gpu-l40s") or DEFAULT_HARDWARE_INFO["gpu-l40s"]).get(
-                    "cost_per_second", 0.000972222
-                )
-                * 3600,
-            }
             for option in profile_options:
-                base_profile = "h100" if option["id"].startswith("h100") else "l40s"
-                multiplier = 1
-                if "-x" in option["id"]:
-                    try:
-                        multiplier = int(option["id"].rsplit("-x", 1)[1])
-                    except (TypeError, ValueError):
-                        multiplier = 1
-                option["cost_per_hour"] = round(base_costs[base_profile] * multiplier, 2)
-                option["cost_per_second"] = (base_costs[base_profile] / 3600) * multiplier
+                option["cost_per_second"] = profile_rate(option["id"], hardware_info)
+                option["cost_per_hour"] = round(option["cost_per_second"] * 3600, 2)
 
             provider_data.update(
                 {
                     "model": default_profile.model or DEFAULT_MODEL,
                     "version": version_override,
-                    "hardware": l40s_info.get("name", definition.default_hardware),
+                    "hardware": default_profile.hardware_type,
                     "cost_per_hour": round(cost_per_hour, 2),
                     "configured": (
                         await get_credential_resolver().get_replicate_credential_name(user_id) is not None

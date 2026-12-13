@@ -25,7 +25,7 @@ from ..services.cloud.auth.middleware import get_current_user
 from ..services.cloud.auth.models import User
 from ..services.cloud.cache import TTLCache
 from ..services.cloud.credential_resolver import get_replicate_job_auth
-from ..services.cloud.replicate_client import ReplicateCogClient
+from ..services.cloud.replicate_client import ReplicateCogClient, prediction_cost, prediction_metadata
 from ..services.cloud.secrets import get_secrets_manager
 from .cloud._shared import ReplicateWebhookPayload, check_ip_allowlist, emit_cloud_event, get_client_ip, get_job_store
 
@@ -164,6 +164,12 @@ async def replicate_prediction(request: Request):
         raise HTTPException(400, "Invalid prediction status")
 
     state = CloudJobStatus.from_external(event["status"]).value
+    metadata = prediction_metadata(event)
+    cost = prediction_cost(metadata.get("predict_time"), {**metadata, **job.metadata}, config.get("hardware_info", {}))
+    if job.status in CloudJobStatus.terminal_values() and cost is not None and state in CloudJobStatus.terminal_values():
+        if job.cost_usd is None:
+            await store.update_job(job.job_id, {"cost_usd": cost}, expected_status=job.status)
+        return {"status": "received"}
     if (
         job.status in CloudJobStatus.terminal_values()
         or job.status == state
@@ -175,6 +181,8 @@ async def replicate_prediction(request: Request):
         updates["started_at"] = event.get("started_at")
     if state in CloudJobStatus.terminal_values():
         updates["completed_at"] = event.get("completed_at") or datetime.now(timezone.utc).isoformat()
+        if cost is not None:
+            updates["cost_usd"] = cost
         if output_url := ReplicateCogClient.prediction_output_url(event):
             updates["output_url"] = output_url
     if error := ReplicateCogClient.prediction_error(event):

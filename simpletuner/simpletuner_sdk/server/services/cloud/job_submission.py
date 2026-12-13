@@ -186,6 +186,13 @@ class JobSubmissionService:
             if not ctx.hardware_profile:
                 ctx.hardware_profile = provider_config.get("hardware_profile")
 
+        if ctx.provider == "replicate":
+            from .replicate_client import profile_rate
+            from .replicate_profiles import normalize_replicate_hardware_profile
+
+            ctx.hardware_profile = normalize_replicate_hardware_profile(ctx.hardware_profile)
+            rate = profile_rate(ctx.hardware_profile, provider_config.get("hardware_info", {}))
+
         # Submit to provider
         try:
             cloud_job = await client.run_job(
@@ -210,6 +217,8 @@ class JobSubmissionService:
                 await self._mark_upload_job_failed(upload_job_id, str(provider_exc))
             return SubmissionResult(success=False, error=str(provider_exc))
 
+        if ctx.provider == "replicate":
+            cloud_job.metadata["usd_per_second"] = rate
         cloud_job.output_url = local_output_url or cloud_job.output_url or (hub_destination.url if hub_destination else None)
         job_id_for_tracking = cloud_job.job_id
         if upload_job_id:

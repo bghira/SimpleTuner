@@ -9,7 +9,7 @@ import httpx
 from ...models.worker import WorkerStatus, WorkerType
 from .container import get_job_store
 from .credential_resolver import get_credential_resolver
-from .replicate_client import REPLICATE_API_BASE, ReplicateCogClient, get_hardware_info_async
+from .replicate_client import REPLICATE_API_BASE, ReplicateCogClient, get_hardware_info_async, profile_rate
 from .replicate_profiles import REPLICATE_HARDWARE_PROFILES
 from .storage.worker_pools import WorkerPoolStore
 from .vast_client import VAST_WORKER_DISK_GB, VastClient, VastOfferConflict, search_vast_offers, vast_api_token
@@ -185,7 +185,7 @@ class ReplicatePoolProvider:
                     member=Member(provider="replicate", target=target),
                     offer_id=version,
                     hardware=hardware.label,
-                    usd_per_hour=self.hourly_rate(profile, rates),
+                    usd_per_hour=profile_rate(profile, rates) * 3600,
                     labels={"replicate_profile": profile, "replicate_version": version},
                 )
             )
@@ -216,11 +216,6 @@ class ReplicatePoolProvider:
             raise ValueError("Prediction mismatch")
         return prediction
 
-    @staticmethod
-    def hourly_rate(profile, rates):
-        gpu = profile.partition("-x")[0]
-        return rates[f"gpu-{gpu}"]["cost_per_second"] * REPLICATE_HARDWARE_PROFILES[profile].num_gpus * 3600
-
     async def worker_costs(self, workers):
         store = await WorkerPoolStore.get_instance()
         rates = await get_hardware_info_async(get_job_store())
@@ -237,7 +232,7 @@ class ReplicatePoolProvider:
                 try:
                     prediction = await self._prediction(client, f"{REPLICATE_API_BASE}/predictions/{rental.id}", rental)
                     state = prediction["status"]
-                    rate = self.hourly_rate(profile, rates)
+                    rate = profile_rate(profile, rates) * 3600
                     ended = state in ("succeeded", "failed", "canceled")
                     costs[worker.worker_id] = WorkerCost(
                         resource_id=rental.id,

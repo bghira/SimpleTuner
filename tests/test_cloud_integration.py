@@ -49,6 +49,40 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         BaseSQLiteStore._instances.clear()
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
+    async def test_profile_pricing_survives_poll_and_import(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud import job_sync
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        client = ReplicateCogClient()
+        client._secrets = MagicMock()
+        http = AsyncMock()
+        client._get_http_client = AsyncMock(return_value=http)
+        response = http.get.return_value = MagicMock()
+        self.enterContext(patch.object(job_sync.ProviderFactory, "get_provider", return_value=client))
+        await self.store.save_provider_config("replicate", {"hardware_info": {"gpu-h100": {"cost_per_second": 0.002}}})
+        result = dict(
+            id="priced",
+            status="processing",
+            created_at=datetime.now(timezone.utc).isoformat(),
+            model="simpletuner/advanced-trainer-h100-x4",
+            metrics={"predict_time": 100},
+        )
+        response.json.return_value = {
+            "results": [result, {**result, "model": "unknown", "id": "other", "status": "succeeded"}]
+        }
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (2, 0))
+        self.assertIsNone((await self.store.get_job("other")).cost_usd)
+        job = await self.store.get_job("priced")
+        self.assertEqual(job.hardware_type, "4x H100")
+        self.assertAlmostEqual(job.cost_usd, 0.8)
+        await self.store.update_job("priced", {"metadata": {"usd_per_second": 0.01}})
+        response.json.return_value = {"id": "priced", "status": "succeeded", "metrics": {"predict_time": 200}}
+        self.assertEqual(await job_sync.sync_active_job_statuses(self.store), 1)
+        self.assertEqual((await self.store.get_job("priced")).cost_usd, 2)
+        response.json.return_value = {"results": [{**result, "status": "succeeded", "metrics": {}}]}
+        self.assertEqual(await job_sync.sync_replicate_jobs(self.store), (0, 1))
+        self.assertEqual((await self.store.get_job("priced")).cost_usd, 2)
+
     async def test_imported_prediction_is_history_through_poll_and_resync(self):
         from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
         from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, AgentTemplate
@@ -312,6 +346,7 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(config["hub_model_id"], "checkpoint")
                 self.assertNotIn(hf_token, str(job.metadata))
                 self.assertEqual(job.metadata["replicate_credential_name"], "training")
+                self.assertAlmostEqual(job.metadata["usd_per_second"], 0.001525)
                 self.assertNotIn(token, str(job.metadata))
                 self.assertEqual(await job_logs._fetch_cloud_logs(job), "Running")
                 self.assertEqual(await job_sync.sync_active_job_statuses(self.store), 1)

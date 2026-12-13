@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from ._shared import (
     AvailableConfigsResponse,
@@ -97,10 +97,11 @@ async def list_available_configs() -> AvailableConfigsResponse:
 @router.post("/cost-estimate", response_model=CostEstimateResponse)
 async def get_cost_estimate(
     dataloader_config: List[Dict[str, Any]] = [],
+    hardware_profile: str | None = None,
 ) -> CostEstimateResponse:
     """Estimate cost for a training job based on historical data."""
     from ...services.cloud.cloud_upload_service import CloudUploadService
-    from ...services.cloud.replicate_client import get_default_hardware_cost_per_hour
+    from ...services.cloud.replicate_client import profile_rate
 
     store = get_job_store()
 
@@ -111,7 +112,13 @@ async def get_cost_estimate(
     summary = await store.get_metrics_summary(days=90)
     avg_duration = summary.get("avg_job_duration_seconds")
 
-    cost_per_hour = await get_default_hardware_cost_per_hour(store)
+    config = await store.get_provider_config("replicate")
+    try:
+        cost_per_hour = (
+            profile_rate(hardware_profile or config.get("hardware_profile"), config.get("hardware_info", {})) * 3600
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
     if avg_duration is None:
         return CostEstimateResponse(

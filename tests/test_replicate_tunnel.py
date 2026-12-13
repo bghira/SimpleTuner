@@ -33,7 +33,9 @@ class ReplicateTunnelTests(unittest.TestCase):
         )
         self.store = AsyncMock()
         self.store.get_provider_config.return_value = {"webhook_require_signature": False}
-        self.job = SimpleNamespace(provider="replicate", status="running", job_id="tracking-id", user_id=17, metadata={})
+        self.job = SimpleNamespace(
+            provider="replicate", status="running", job_id="tracking-id", user_id=17, metadata={}, cost_usd=None
+        )
         self.store.get_job.return_value = None
         self.store.find_job_by_external_id.return_value = self.job
         self.enterContext(patch.object(webhooks, "get_job_store", return_value=self.store))
@@ -49,9 +51,10 @@ class ReplicateTunnelTests(unittest.TestCase):
         )
         self.path = "/api/webhooks/replicate/prediction"
 
-    def send(self, status="succeeded", key=None, timestamp=None):
+    def send(self, status="succeeded", key=None, timestamp=None, **extra):
         body = json.dumps(
             {
+                **extra,
                 "id": "prediction-id",
                 "status": status,
                 "output": ["https://example.com/result"],
@@ -69,6 +72,18 @@ class ReplicateTunnelTests(unittest.TestCase):
                 "webhook-signature": "v1," + base64.b64encode(signature).decode(),
             },
         )
+
+    def test_completion_prices_exact_profile_and_late_metrics_once(self):
+        self.job.metadata = {"hardware_profile": "h100-x4"}
+        self.assertEqual(self.send(metrics={"predict_time": 3600}).status_code, 200)
+        self.assertAlmostEqual(self.store.update_job.await_args.args[1]["cost_usd"], 21.96)
+        self.job.status = "completed"
+        self.job.metadata["usd_per_second"] = 0.01
+        self.assertEqual(self.send(metrics={"predict_time": 60}).status_code, 200)
+        self.assertEqual(self.store.update_job.await_args.args[1], {"cost_usd": 0.6})
+        self.job.cost_usd = 0.6
+        self.assertEqual(self.send(metrics={"predict_time": 60}).status_code, 200)
+        self.assertEqual(self.store.update_job.await_count, 2)
 
     def test_signed_terminal_delivery_is_scoped_and_idempotent(self):
         self.assertEqual(self.send().status_code, 200)
