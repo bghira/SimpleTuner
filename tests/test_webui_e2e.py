@@ -10287,6 +10287,10 @@ class DatasetLayoutTestCase(WebUITestCase):
         self.for_each_browser("dataset-new-configuration", scenario)
 
     def test_selector_filters_and_loads_long_configuration_names(self):
+        def right_edge(element):
+            rect = element.rect
+            return rect["x"] + rect["width"]
+
         other = "separate-environment-with-a-long-name-for-training"
         folder = self.config_dir / other
         folder.mkdir()
@@ -10301,6 +10305,10 @@ class DatasetLayoutTestCase(WebUITestCase):
             checkbox = driver.find_element(By.ID, "filterByEnvironment")
             option = (By.XPATH, f'//button[contains(@class,"dataset-config-name")][strong[text()="{other}"]]')
             self.assertIn("test-config", toggle.text)
+            label = toggle.find_element(By.CLASS_NAME, "dataset-config-name")
+            filename = label.find_element(By.TAG_NAME, "bdi")
+            self.assertAlmostEqual(right_edge(filename), right_edge(label), delta=1)
+            self.assertEqual(filename.text, self.plan.name)
             checkbox.click()
             toggle.click()
             wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".dataset-config-menu .active")))
@@ -10308,7 +10316,17 @@ class DatasetLayoutTestCase(WebUITestCase):
             toggle.click()
             checkbox.click()
             toggle.click()
-            wait.until(EC.element_to_be_clickable(option)).click()
+            alternate = wait.until(EC.element_to_be_clickable(option))
+            active = driver.find_element(By.CSS_SELECTOR, ".dataset-config-menu .active")
+            self.assertEqual(
+                active.find_element(By.TAG_NAME, "strong").rect["x"], alternate.find_element(By.TAG_NAME, "strong").rect["x"]
+            )
+            current_file = active.find_element(By.TAG_NAME, "span")
+            other_file = alternate.find_element(By.TAG_NAME, "span")
+            self.assertAlmostEqual(right_edge(current_file), right_edge(other_file), delta=1)
+            self.assertEqual(other_file.text, path.name)
+            self.assertEqual(alternate.get_attribute("title"), str(path.relative_to(self.config_dir)))
+            alternate.click()
             wait.until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, '.dataset-list-item[data-dataset-id="alternate"]'))
             )

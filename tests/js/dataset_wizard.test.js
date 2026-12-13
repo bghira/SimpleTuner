@@ -96,6 +96,16 @@ describe('datasetWizardComponent', () => {
         };
     });
 
+    test.each([
+        ['demo/plan.json', 'plan.json'],
+        ['demo\\plan.json', 'plan.json'],
+        ['demo/nested/plan.json', 'nested/plan.json'],
+        ['demo-copy/plan.json', 'demo-copy/plan.json'],
+        ['plan.json', 'plan.json'],
+    ])('dataloader label removes only the repeated environment from %s', (path, expected) => {
+        expect(component.dataloaderFileLabel({ environment: 'demo', path })).toBe(expected);
+    });
+
     describe('component initialization', () => {
         test('initializes with correct default state', () => {
             // Modal state

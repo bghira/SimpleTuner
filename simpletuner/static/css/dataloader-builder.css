@@ -1385,6 +1385,7 @@
 
 .dataset-config-name {
     display: flex;
+    justify-content: space-between;
     gap: 0.75rem;
     align-items: baseline;
     min-width: 0;
@@ -1393,6 +1394,7 @@
 }
 
 .dataset-config-name span {
+    text-align: right;
     font-family: var(--bs-font-monospace);
     font-size: 0.8125rem;
 }
@@ -1425,7 +1427,6 @@
 
 .dataset-config-toggle .dataset-config-name span {
     direction: rtl;
-    text-align: left;
     color: var(--text-secondary);
 }
 

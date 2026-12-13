@@ -1875,6 +1875,13 @@
                 return this.dataloaderChoices.filter(option => option.environment.toLowerCase() === env.toLowerCase());
             },
 
+            dataloaderFileLabel({ environment, path }) {
+                if (environment && (path.startsWith(environment + '/') || path.startsWith(environment + '\\'))) {
+                    return path.slice(environment.length + 1);
+                }
+                return path;
+            },
+
             async selectDataloader(option) {
                 const trainer = Alpine.store('trainer');
                 if (trainer.datasetConfigReadOnly || this.activeDataloader.value === option.value) return;
