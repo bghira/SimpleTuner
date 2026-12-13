@@ -12,7 +12,8 @@ class ApprovalStatus(str, Enum):
     """Status of an approval request."""
 
     PENDING = "pending"  # Waiting for review
-    APPROVED = "approved"  # Approved by authorized user
+    APPROVED = "approved"
+    LAUNCH_FAILED = "launch_failed"  # Approved by authorized user
     REJECTED = "rejected"  # Rejected with reason
     EXPIRED = "expired"  # Auto-expired after timeout
     CANCELLED = "cancelled"  # Cancelled by requester

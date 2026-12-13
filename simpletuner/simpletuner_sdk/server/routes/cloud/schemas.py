@@ -106,6 +106,8 @@ class SubmitJobRequest(BaseModel):
     )
     idempotency_key: Optional[str] = Field(
         None,
+        min_length=1,
+        max_length=255,
         description="Client-generated unique key for deduplication. "
         "If a job with this key was submitted in the last 24h, returns the existing job.",
     )

@@ -158,6 +158,10 @@ class AsyncJobStore:
 
     # ==================== Idempotency ====================
 
+    @property
+    def submission_keys(self) -> IdempotencyStore:
+        return self._idempotency
+
     async def check_idempotency_key(self, key: str, user_id: Optional[int] = None) -> Optional[str]:
         """Check if an idempotency key exists and return the associated job_id."""
         return await self._idempotency.check(key, user_id)
@@ -271,6 +275,9 @@ class AsyncJobStore:
     async def get_job_history_for_chart(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job history aggregated by day."""
         return await self._metrics.get_daily_breakdown(days, provider)
+
+    async def average_prediction_duration(self, provider: str, profile: str):
+        return await self._metrics.average_prediction_duration(provider, profile)
 
     async def get_metrics_summary(self, days: int = 30, provider: str | None = None) -> Dict[str, Any]:
         """Get summary metrics."""

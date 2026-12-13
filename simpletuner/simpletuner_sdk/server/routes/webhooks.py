@@ -357,8 +357,7 @@ async def test_webhook(request: Request, _user: User = Depends(get_current_user)
     """Test webhook connectivity before submitting expensive jobs.
 
     Performs a pre-flight check to verify the webhook URL is reachable.
-    Uses the Replicate webhook-check cog when available (cheaper than GPU),
-    otherwise falls back to a direct HTTP test.
+    External Replicate checks are metered and require an explicit request.
 
     Parameters:
         webhook_url: The URL to test.
@@ -367,16 +366,16 @@ async def test_webhook(request: Request, _user: User = Depends(get_current_user)
         method: Force a specific test method:
             - "direct": Test from this server (internal).
             - "replicate_cog": Test from Replicate's cloud (external).
-            - omit/null: Auto-select (tries cog first for Replicate).
+            - omit/null: Direct test.
     """
     from typing import Literal
 
-    from pydantic import BaseModel
+    from pydantic import BaseModel, Field
 
     class TestRequest(BaseModel):
         webhook_url: str
         provider: str = "replicate"
-        timeout: float = 30.0
+        timeout: float = Field(default=30.0, gt=0, le=120)
         method: Optional[Literal["direct", "replicate_cog"]] = None
 
     body = await request.json()
@@ -396,6 +395,7 @@ async def test_webhook(request: Request, _user: User = Depends(get_current_user)
         provider=req.provider,
         timeout=req.timeout,
         force_method=req.method,
+        user=_user,
     )
 
     return {

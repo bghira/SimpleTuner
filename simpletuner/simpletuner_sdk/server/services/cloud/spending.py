@@ -245,7 +245,7 @@ class Spending:
 
         await asyncio.to_thread(record)
 
-    def _reserve(self, provider, user_id, estimate, quotas):
+    def _reserve(self, provider, user_id, estimate, quotas, approved=False):
         with self.jobs.transaction() as conn:
             conn.execute("BEGIN IMMEDIATE")
             now = time.time()
@@ -275,7 +275,7 @@ class Spending:
                 used = usage.spent + usage.reserved
                 if usage.spent >= quota.limit_value or used + estimate > quota.limit_value:
                     hold.warning = f"User {quota.quota_type.value} quota would be exceeded."
-                    if quota.action.value != "warn":
+                    if quota.action.value == "block" or (quota.action.value == "require_approval" and not approved):
                         raise BudgetDenied(hold.warning)
             if estimate:
                 conn.execute(
@@ -289,7 +289,7 @@ class Spending:
             conn.execute("DELETE FROM budget_holds WHERE id=?", (hold.id,))
 
     @asynccontextmanager
-    async def authorize(self, provider, user_id, estimate=0):
+    async def authorize(self, provider, user_id, estimate=0, *, approved=False):
         from .auth.quotas import QuotaChecker, QuotaType
         from .auth.user_store import UserStore
 
@@ -306,7 +306,7 @@ class Spending:
                     if key in effective
                     for quota in effective[key].thresholds
                 ]
-            hold = await asyncio.to_thread(self._reserve, provider, user_id, estimate, quotas)
+            hold = await asyncio.to_thread(self._reserve, provider, user_id, estimate, quotas, approved)
         except BudgetDenied:
             raise
         except Exception as exc:

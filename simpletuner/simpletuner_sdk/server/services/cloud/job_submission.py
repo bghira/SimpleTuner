@@ -51,6 +51,11 @@ class SubmissionContext:
     idempotency_key: Optional[str] = None
     hardware_profile: Optional[str] = None
 
+    approved: bool = False
+    provider_attempted: bool = False
+    rate: Optional[float] = None
+    estimate: Optional[float] = None
+
     # Quota tracking
     reservation_id: Optional[str] = None
     quota_warnings: List[str] = field(default_factory=list)
@@ -94,6 +99,20 @@ class JobSubmissionService:
 
     def __init__(self, store: "AsyncJobStore"):
         self.store = store
+
+    async def quote(self, ctx: SubmissionContext):
+        """Pin the same profile and estimate for approval, reservation and launch."""
+        from .replicate_client import profile_rate
+        from .replicate_profiles import normalize_replicate_hardware_profile
+
+        if ctx.provider != "replicate":
+            ctx.estimate = 0
+            return
+        config = await self.store.get_provider_config(ctx.provider)
+        ctx.hardware_profile = normalize_replicate_hardware_profile(ctx.hardware_profile or config.get("hardware_profile"))
+        ctx.rate = profile_rate(ctx.hardware_profile, config.get("hardware_info", {}))
+        duration = await self.store.average_prediction_duration(ctx.provider, ctx.hardware_profile)
+        ctx.estimate = ctx.rate * (duration or 60)
 
     async def submit(
         self,
@@ -184,23 +203,12 @@ class JobSubmissionService:
         if ctx.provider == "replicate" and hasattr(client, "_version"):
             version_override = provider_config.get("version_override")
             client._version = version_override or None
-            if not ctx.hardware_profile:
-                ctx.hardware_profile = provider_config.get("hardware_profile")
-
-        if ctx.provider == "replicate":
-            from .replicate_client import profile_rate
-            from .replicate_profiles import normalize_replicate_hardware_profile
-
-            ctx.hardware_profile = normalize_replicate_hardware_profile(ctx.hardware_profile)
-            rate = profile_rate(ctx.hardware_profile, provider_config.get("hardware_info", {}))
-
-            summary = await self.store.get_metrics_summary(days=90)
-            estimate = rate * (summary["avg_job_duration_seconds"] or 60)
-        else:
-            estimate = 0
+        if ctx.estimate is None:
+            await self.quote(ctx)
 
         try:
-            async with self.store.spending.authorize(ctx.provider, ctx.user_id, estimate) as hold:
+            async with self.store.spending.authorize(ctx.provider, ctx.user_id, ctx.estimate, approved=ctx.approved) as hold:
+                ctx.provider_attempted = True
                 try:
                     cloud_job = await client.run_job(
                         config=config,
@@ -225,7 +233,7 @@ class JobSubmissionService:
                     return SubmissionResult(success=False, error=str(provider_exc))
 
                 if ctx.provider == "replicate":
-                    cloud_job.metadata.update(usd_per_second=rate, budget_usd=hold.amount)
+                    cloud_job.metadata.update(usd_per_second=ctx.rate, budget_usd=hold.amount)
                 cloud_job.output_url = (
                     local_output_url or cloud_job.output_url or (hub_destination.url if hub_destination else None)
                 )

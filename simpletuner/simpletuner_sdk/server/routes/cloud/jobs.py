@@ -893,7 +893,7 @@ async def submit_job(
     result = await dispatcher.dispatch(command, ctx)
 
     # Emit event and audit log on success
-    if result.success and result.data:
+    if result.success and result.data and not result.data.idempotent_hit and result.data.status != "pending_approval":
         _emit_job_submitted_event(result.data.job_id, result.data.config_name, provider)
 
         # Audit log

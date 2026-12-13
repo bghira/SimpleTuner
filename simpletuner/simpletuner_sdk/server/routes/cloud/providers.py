@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import time
@@ -14,7 +13,6 @@ from pydantic import BaseModel
 
 from ...services.cloud.auth import get_optional_user
 from ...services.cloud.auth.models import User
-from ...services.cloud.base import CloudJobStatus
 from ...services.cloud.credential_resolver import get_credential_resolver
 from ...services.cloud.factory import ProviderFactory
 from ...services.cloud.replicate_client import managed_replicate_webhook
@@ -38,9 +36,6 @@ from ._shared import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-# Default webhook-check Cog model
-WEBHOOK_CHECK_MODEL = "simpletuner/webhook-check"
 
 
 @router.get("/providers", response_model=ProvidersListResponse)
@@ -417,142 +412,24 @@ async def test_webhook_connection(provider: str) -> WebhookTestResponse:
 async def test_webhook_external(
     provider: str, user: User | None = Depends(get_optional_user)
 ) -> ExternalWebhookTestResponse:
-    """Test webhook reachability from Replicate's infrastructure."""
-    from ...services.cloud.http_client import get_async_client
+    """Run the same metered diagnostic as the webhook service."""
+    from ...services.cloud.webhook_test_service import get_webhook_test_service
 
     if provider != "replicate":
-        return ExternalWebhookTestResponse(
-            success=False,
-            message="External test only supported for Replicate",
-            error=f"Provider '{provider}' does not support external webhook testing",
-        )
-
-    store = get_job_store()
-    config = await store.get_provider_config(provider)
-    webhook_url = config.get("webhook_url")
-
-    if not webhook_url:
-        return ExternalWebhookTestResponse(
-            success=False, message="No webhook URL configured", error="Configure a webhook URL in provider settings first"
-        )
-
-    api_token = await get_credential_resolver().get_replicate_token(user.id if user else None)
-    if not api_token:
-        return ExternalWebhookTestResponse(success=False, message="No API token", error="No Replicate credential configured")
-
-    try:
-        webhook_check_model = config.get("webhook_check_model", WEBHOOK_CHECK_MODEL)
-
-        async with get_async_client(timeout=120.0) as client:
-            model_response = await client.get(
-                f"https://api.replicate.com/v1/models/{webhook_check_model}",
-                headers={"Authorization": f"Bearer {api_token}"},
-            )
-
-            if model_response.status_code == 404:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="Webhook check model not found",
-                    error=f"Model '{webhook_check_model}' not found. Deploy the webhook-check Cog first.",
-                )
-            elif model_response.status_code != 200:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="Failed to get model info",
-                    error=f"HTTP {model_response.status_code}: {model_response.text[:200]}",
-                )
-
-            model_data = model_response.json()
-            latest_version = model_data.get("latest_version", {}).get("id")
-
-            if not latest_version:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="No model version available",
-                    error=f"Model '{webhook_check_model}' has no versions. Push a version first.",
-                )
-
-            prediction_response = await client.post(
-                "https://api.replicate.com/v1/predictions",
-                headers={"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"},
-                json={
-                    "version": latest_version,
-                    "input": {
-                        "webhook_url": managed_replicate_webhook(webhook_url, probe=True) or webhook_url,
-                        "timeout_seconds": 30.0,
-                    },
-                },
-            )
-
-            if prediction_response.status_code != 201:
-                return ExternalWebhookTestResponse(
-                    success=False,
-                    message="Failed to start test",
-                    error=f"HTTP {prediction_response.status_code}: {prediction_response.text[:200]}",
-                )
-
-            prediction = prediction_response.json()
-            prediction_id = prediction.get("id")
-
-            start_time = time.time()
-            max_wait = 60.0
-            poll_interval = 1.0
-
-            while time.time() - start_time < max_wait:
-                status_response = await client.get(
-                    f"https://api.replicate.com/v1/predictions/{prediction_id}",
-                    headers={"Authorization": f"Bearer {api_token}"},
-                )
-
-                if status_response.status_code != 200:
-                    await asyncio.sleep(poll_interval)
-                    continue
-
-                status_data = status_response.json()
-                pred_status = status_data.get("status")
-
-                # Normalize external status using CloudJobStatus
-                normalized_status = CloudJobStatus.from_external(pred_status) if pred_status else None
-
-                if normalized_status == CloudJobStatus.COMPLETED:
-                    output = status_data.get("output", {})
-                    return ExternalWebhookTestResponse(
-                        success=output.get("success", False),
-                        message=(
-                            "Webhook reachable from Replicate"
-                            if output.get("success")
-                            else "Webhook not reachable from Replicate"
-                        ),
-                        latency_ms=output.get("latency_ms"),
-                        status_code=output.get("status_code"),
-                        error=output.get("error"),
-                        prediction_id=prediction_id,
-                        details=output.get("details"),
-                    )
-                elif normalized_status == CloudJobStatus.FAILED:
-                    return ExternalWebhookTestResponse(
-                        success=False,
-                        message="Test prediction failed",
-                        error=status_data.get("error", "Unknown error"),
-                        prediction_id=prediction_id,
-                    )
-                elif normalized_status == CloudJobStatus.CANCELLED:
-                    return ExternalWebhookTestResponse(
-                        success=False, message="Test was cancelled", prediction_id=prediction_id
-                    )
-
-                await asyncio.sleep(poll_interval)
-
-            return ExternalWebhookTestResponse(
-                success=False,
-                message="Test timed out",
-                error=f"Prediction did not complete within {max_wait} seconds",
-                prediction_id=prediction_id,
-            )
-
-    except Exception as exc:
-        logger.exception("External webhook test failed")
-        return ExternalWebhookTestResponse(success=False, message="Test failed", error=str(exc))
+        return ExternalWebhookTestResponse(success=False, message="External test only supported for Replicate")
+    config = await get_job_store().get_provider_config(provider)
+    if not config.get("webhook_url"):
+        return ExternalWebhookTestResponse(success=False, message="No webhook URL configured")
+    result = await get_webhook_test_service().external(config["webhook_url"], user)
+    return ExternalWebhookTestResponse(
+        success=result.success,
+        message="Webhook reachable from Replicate" if result.success else "External webhook check failed",
+        latency_ms=result.latency_ms,
+        status_code=result.status_code,
+        error=result.error,
+        prediction_id=result.prediction_id,
+        details=result.details,
+    )
 
 
 @router.get("/providers/replicate/validate", response_model=ValidateResponse)

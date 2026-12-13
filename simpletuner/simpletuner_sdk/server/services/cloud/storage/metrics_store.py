@@ -28,6 +28,15 @@ class MetricsStore(AsyncSQLiteStore):
         # Just verify connection works.
         await self._get_connection()
 
+    async def average_prediction_duration(self, provider: str, profile: str):
+        row = await self.fetch_one(
+            """SELECT AVG((julianday(completed_at) - julianday(started_at)) * 86400) AS seconds
+               FROM jobs WHERE job_type='cloud' AND provider=? AND status='completed'
+               AND json_extract(metadata, '$.hardware_profile')=? AND completed_at > started_at AND created_at >= ?""",
+            (provider, profile, (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()),
+        )
+        return row["seconds"]
+
     async def get_summary(self, days: int = 30, provider: str | None = None) -> Dict[str, Any]:
         """Get summary metrics for the specified period.
 
