@@ -2684,7 +2684,6 @@ class Trainer:
         if getattr(self.model, "AUTOENCODER_CLASS", None) is None:
             logger.debug(f"Model {self.model.NAME} does not have a VAE.")
             return
-        logger.info(f"Load VAE: {self.config.pretrained_vae_model_name_or_path}")
         with self._loading_stage("init_vae", "Loading VAE"):
             self.model.load_vae(move_to_device=move_to_accelerator)
         StateTracker.set_vae_dtype(self.model.vae.dtype)
