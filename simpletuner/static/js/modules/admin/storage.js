@@ -59,7 +59,11 @@ function outputChoices(settings, scope, parent) {
 async function storageRequest(url, options) {
     const response = await fetch(url, options);
     const data = await response.json();
-    if (!response.ok) throw new Error(Array.isArray(data.detail) ? data.detail[0].msg : data.detail);
+    if (!response.ok) {
+        const validation = data.errors?.[0];
+        const message = validation ? [validation.field, validation.message].join(' · ') : data.error ?? data.detail;
+        throw new Error(Array.isArray(message) ? message[0].msg : message);
+    }
     return data;
 }
 
@@ -69,7 +73,15 @@ function saveStorage(settings) {
     });
 }
 
+function providerRequest(path, data, method = 'POST') {
+    return storageRequest('/api/storage/' + path, {
+        method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+    });
+}
+
 const storageEditor = {
+    accountId: '', accountToken: '', connectedAccount: '', jurisdiction: 'default', newBucket: '',
+    namespaces: [], namespace: '', repos: [], newRepo: '', modelSearch: '', moreModels: false, hubAccountToken: '', setupKind: '',
     editing: false,
     async request(send, done) {
         this.error = this.notice = '';
@@ -82,21 +94,75 @@ const storageEditor = {
             this.busy = false;
         }
     },
-    start(kind) {
-        this.editing = false;
+    start(kind, existing = null) {
+        this.editing = !!existing;
+        this.setupKind = existing?.r2_jurisdiction ? 'r2' : kind;
+        this.jurisdiction = existing?.r2_jurisdiction || 'default';
+        this.accountId = this.accountToken = this.connectedAccount = this.newBucket = '';
+        this.namespace = this.newRepo = this.modelSearch = this.hubAccountToken = '';
+        this.moreModels = false;
+        this.namespaces = [];
+        this.repos = [];
         this.buckets = [];
-        this.draft = {kind, name: '', path: '', repo: '', endpoint: '', region: '', bucket: '',
+        this.draft = existing ? {...existing} : {kind: kind === 'r2' ? 's3' : kind, name: '', path: '', repo: '', endpoint: '', region: '', bucket: '',
             access_key: null, secret_key: null, hub_token: null, checkpoints: false, full_training_state: false, validations: false};
-        this.notice = '';
+        this.error = this.notice = '';
+        if (!existing && kind === 'r2') return this.discover();
+        if (!existing && kind === 'hub') return this.hub('namespaces');
     },
-    discover() {
-        this.request(() => storageRequest('/api/system/remote-access/r2-buckets?jurisdiction=default', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
-        }), data => {
+    clearBuckets() {
+        this.buckets = [];
+        this.draft.bucket = this.connectedAccount = '';
+    },
+    discover(connect = false) {
+        this.clearBuckets();
+        return this.request(async () => {
+            if (connect) {
+                await providerRequest('r2/account', {account: this.accountId, token: this.accountToken}, 'PUT');
+                this.accountToken = '';
+            }
+            return storageRequest('/api/storage/r2/buckets?jurisdiction=' + this.jurisdiction);
+        }, data => {
             this.buckets = data.buckets;
-            Object.assign(this.draft, {endpoint: data.endpoint, region: 'auto', bucket: ''});
-            if (!data.buckets.length) this.notice = 'No R2 buckets found.';
+            this.connectedAccount = data.account;
+            if (!data.buckets.length) this.notice = 'No buckets in this jurisdiction.';
         });
+    },
+    createBucket() {
+        return this.request(() => providerRequest('r2/buckets', {account: this.connectedAccount,
+            jurisdiction: this.jurisdiction, bucket: this.newBucket}), ({bucket}) => {
+            this.buckets.push(bucket);
+            this.draft.bucket = bucket;
+            this.newBucket = '';
+        });
+    },
+    hub(action) {
+        return this.request(() => providerRequest('hub/' + action, {
+            token: this.hubAccountToken || null, namespace: this.namespace, repo: this.newRepo, search: this.modelSearch,
+        }), data => {
+            if (action === 'namespaces') {
+                this.namespaces = data.namespaces;
+                this.namespace = '';
+                this.repos = [];
+            } else if (action === 'models') {
+                this.repos = data.repos;
+                this.moreModels = data.more;
+            } else {
+                this.repos.push(data.repo);
+                this.draft.repo = data.repo;
+                this.newRepo = '';
+            }
+        });
+    },
+    persistDraft() {
+        if (this.setupKind === 'r2' && !this.editing) {
+            const {name, path, bucket, checkpoints, validations} = this.draft;
+            return providerRequest('r2/targets', {name, path, bucket, checkpoints, validations,
+                revision: this.settings.revision, account: this.connectedAccount, jurisdiction: this.jurisdiction});
+        }
+        const destinations = this.editing ? this.settings.destinations.map(target =>
+            target.name === this.draft.name ? this.draft : target) : [...this.settings.destinations, this.draft];
+        return saveStorage({...this.settings, destinations});
     },
 };
 
@@ -218,11 +284,10 @@ window.storagePage = () => ({
         });
     },
     saveTarget() {
-        const destinations = this.editing ? this.settings.destinations.map(target =>
-            target.name === this.draft.name ? this.draft : target) : [...this.settings.destinations, this.draft];
-        return this.request(() => saveStorage({...this.settings, destinations}), settings => {
+        return this.request(() => this.persistDraft(), settings => {
             this.settings = settings;
             this.draft = null;
+            this.accountToken = this.hubAccountToken = '';
             this.notice = 'Target saved. Select it in Training outputs or Configure Worker → Storage.';
         });
     },
@@ -239,8 +304,10 @@ window.storagePage = () => ({
             this.error = 'Change the target in Configure Worker → Storage for ' + active.map(w => w.name).join(', ') + '.';
             return;
         }
+        const target = this.settings.destinations.find(d => d.name === name);
+        const tokenNote = target.r2_jurisdiction ? ' Revoke the “SimpleTuner ' + name + '” token in Cloudflare when its workers finish.' : '';
         const cleanup = users.length ? ' This also clears references from deleted workers.' : '';
-        if (!confirm('Remove “' + name + '”? Stored files will stay in place.' + cleanup)) return;
+        if (!confirm('Remove “' + name + '”? Stored files will stay in place.' + tokenNote + cleanup)) return;
         for (const w of users) delete workers[w.id];
         const destinations = this.settings.destinations.filter(d => d.name !== name);
         return this.request(() => saveStorage({...this.settings, destinations, workers}), settings => {
@@ -356,6 +423,7 @@ window.remoteOutputSetup = () => ({
     },
     get canSubmit() {
         return !this.busy && !this.loadingNames && this.settings && this.source !== '@choose' &&
+            !(this.draft && this.setupKind === 'r2' && !this.draft.bucket) &&
             (!this.source || this.source === '@configured' || this.checkpoint);
     },
     get targets() {
@@ -368,7 +436,7 @@ window.remoteOutputSetup = () => ({
         if (this.source === '@configured' && !this.configuredResume) this.loadSource('@choose');
         this.draft = null;
         this.notice = this.error = '';
-        if (value === '@hub' || value === '@s3') {
+        if (['@hub', '@s3', '@r2'].includes(value)) {
             this.start(value.slice(1));
         }
     },
@@ -385,10 +453,10 @@ window.remoteOutputSetup = () => ({
             return;
         }
         if (this.draft || this.hubToken) {
-            const destinations = this.draft ? [...this.settings.destinations, this.draft] :
-                this.settings.destinations.map(target => target.name === value ? {...target, hub_token: this.hubToken} : target);
+            const updateToken = () => saveStorage({...this.settings, destinations: this.settings.destinations.map(
+                target => target.name === value ? {...target, hub_token: this.hubToken} : target)});
             let saved = false;
-            await this.request(() => saveStorage({...this.settings, destinations}), settings => {
+            await this.request(() => this.draft ? this.persistDraft() : updateToken(), settings => {
                 this.settings = settings;
                 this.draft = null;
                 this.hubToken = '';

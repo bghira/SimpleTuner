@@ -55,7 +55,7 @@
         }
     });
 
-    window.datasetWizardComponent = function() {
+    window.datasetWizardComponent = function(browserOnly = false) {
         console.log('[WIZARD] datasetWizardComponent function called (Alpine initializing component)');
         return {
             // Hint management (must be spread inside component to preserve getters)
@@ -321,6 +321,7 @@
             },
 
             async init() {
+                if (browserOnly === true) return;
                 console.log('[WIZARD] Component initializing...');
 
                 // Wait for auth before making any API calls
@@ -1376,6 +1377,7 @@
 
             async selectDirectory(path) {
                 this.selectedPath = path;
+                if (this.fileBrowserContext === 'storage') return;
 
                 // Check if this directory has dataset metadata
                 try {

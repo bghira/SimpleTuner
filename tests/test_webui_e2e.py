@@ -10645,9 +10645,14 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 By.XPATH,
                 "//*[@id='cloud-settings-panel']//button[normalize-space()='Manage storage defaults' and ancestor::section]",
             ).click()
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, "#storage-tab-content .hero-actions .btn-outline-secondary"))
+            ).click()
             wait.until(lambda d: d.find_element(By.ID, "storage-vast").get_attribute("value") == "@return")
             driver.find_element(By.ID, "storage-tab-targets").click()
-            row = wait.until(EC.visibility_of_element_located((By.XPATH, "//div[@class='storage-target'][strong='Hub']")))
+            row = wait.until(
+                EC.visibility_of_element_located((By.XPATH, "//table[@aria-label='Saved storage targets']//tr[th='Hub']"))
+            )
             self.assertIn("Full training state off", row.text)
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", row)
             row.find_element(By.XPATH, ".//button[.='Edit']").click()
@@ -15539,6 +15544,10 @@ class StorageTestCase(WebUITestCase):
         self.for_each_browser("storage_registration", scenario)
 
     def test_storage_directory_default(self):
+        jail = self.home_path / "storage-folders"
+        jail.mkdir(exist_ok=True)
+        self.seed_defaults(datasets_dir=jail)
+
         def scenario(driver, _browser):
             wait = WebDriverWait(driver, 15)
             root = self.open_storage(driver, ".hero-actions .btn-primary")
@@ -15564,7 +15573,18 @@ class StorageTestCase(WebUITestCase):
             )
             wait.until(EC.element_to_be_clickable((By.XPATH, "//button[strong='+ Directory']"))).click()
             wait.until(EC.visibility_of_element_located((By.ID, "storage-name"))).send_keys("Mounted")
-            driver.find_element(By.ID, "storage-path").send_keys("outputs")
+            driver.find_element(By.XPATH, "//button[normalize-space()='Browse server folders']").click()
+            browser = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "#storage-panel-targets .file-browser-backdrop"))
+            )
+            wait.until(
+                lambda _: browser.find_element(By.CSS_SELECTOR, "input[readonly]").get_attribute("value")
+                == str(jail.resolve())
+            )
+            self.assertFalse(browser.find_element(By.CSS_SELECTOR, "[title='Go up one level']").is_enabled())
+            browser.find_element(By.CSS_SELECTOR, "[aria-label='Use current directory']").click()
+            wait.until(EC.invisibility_of_element(browser))
+            self.assertEqual(driver.find_element(By.ID, "storage-path").get_attribute("value"), str(jail.resolve()))
             driver.find_element(By.ID, "storage-tab-targets").send_keys(Keys.HOME)
             wait.until(EC.visibility_of_element_located((By.ID, "storage-panel-outputs")))
             self.assertFalse(root.find_element(By.CLASS_NAME, "hero-cta").is_displayed())
@@ -15576,7 +15596,7 @@ class StorageTestCase(WebUITestCase):
             self.assertEqual(requests.get(f"{self.base_url}/api/storage", timeout=5).json()["settings"]["cloud"], "")
             driver.find_element(By.ID, "storage-tab-outputs").click()
             Select(driver.find_element(By.ID, "storage-worker")).select_by_visible_text("Mounted")
-            self.assertIn("outputs", driver.find_element(By.ID, "storage-help-worker").text)
+            self.assertIn(str(jail.resolve()), driver.find_element(By.ID, "storage-help-worker").text)
             self.assertIn("webhook", driver.find_element(By.ID, "storage-help-replicate").text)
             self.assertNotIn("Mounted", driver.find_element(By.ID, "storage-replicate").text)
             driver.find_element(By.ID, "storage-save").click()
@@ -15589,6 +15609,86 @@ class StorageTestCase(WebUITestCase):
             )
 
         self.for_each_browser("storage_directory", scenario)
+
+    def test_r2_and_hub_target_setup(self):
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            self.open_storage(driver, ".hero-actions .btn-primary")
+            driver.execute_script(
+                r"""
+                const original = window.fetch;
+                window.providerCalls = [];
+                window.fetch = (url, options = {}) => {
+                    if (!/^\/api\/storage\/(r2|hub)\//.test(url)) return original(url, options);
+                    const body = JSON.parse(options.body || '{}');
+                    window.providerCalls.push({url, body});
+                    const account = '1'.repeat(32);
+                    if (url.endsWith('r2/account')) return Promise.resolve(Response.json({account}));
+                    if (url.includes('r2/buckets?')) {
+                        if (!window.providerCalls.some(call => call.url.endsWith('r2/account')))
+                            return Promise.resolve(Response.json({error:'Connect a Cloudflare account.'}, {status:409}));
+                        return Promise.resolve(Response.json({account, buckets:['existing']}));
+                    }
+                    if (url.endsWith('r2/buckets')) return Promise.resolve(Response.json({bucket:body.bucket}));
+                    if (url.endsWith('r2/targets')) {
+                        const data = Alpine.$data(document.querySelector('#storage-tab-content')).settings;
+                        return Promise.resolve(Response.json({...data, destinations:[...data.destinations,
+                            {name:body.name, kind:'s3', bucket:body.bucket, path:'', r2_jurisdiction:body.jurisdiction}]}));
+                    }
+                    if (url.endsWith('/namespaces')) return Promise.resolve(Response.json({namespaces:['person','team']}));
+                    if (url.endsWith('/models')) return Promise.resolve(Response.json({repos:['team/existing']}));
+                    if (url.endsWith('/create')) return Promise.resolve(Response.json({repo:'team/' + body.repo}));
+                    throw Error('Unexpected request');
+                };
+            """
+            )
+
+            def click(text):
+                item = wait.until(
+                    EC.element_to_be_clickable(
+                        (
+                            By.XPATH,
+                            f"//*[@id='storage-panel-targets']//button[normalize-space()='{text}' or strong='{text}']",
+                        )
+                    )
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", item)
+                item.click()
+
+            click("+ S3")
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, "#storage-panel-targets [x-model='accountToken']"))
+            click("Cancel")
+            click("+ Cloudflare R2")
+            driver.find_element(By.ID, "storage-name").send_keys("R2 test")
+            wait.until(
+                EC.text_to_be_present_in_element(
+                    (By.CSS_SELECTOR, "#storage-tab-content [role=alert]"), "Connect a Cloudflare account"
+                )
+            )
+            driver.find_element(By.CSS_SELECTOR, "[x-model='accountId']").send_keys("1" * 32)
+            driver.find_element(By.CSS_SELECTOR, "[x-model='accountToken']").send_keys("account-fixture")
+            click("Save token and list buckets")
+            bucket = Select(wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[x-model='draft.bucket']"))))
+            bucket.select_by_visible_text("existing")
+            driver.find_element(By.CSS_SELECTOR, "[aria-label='New bucket name']").send_keys("new-bucket")
+            click("Create bucket")
+            wait.until(lambda _: bucket.first_selected_option.text == "new-bucket")
+            click("Save target")
+            row = wait.until(EC.visibility_of_element_located((By.XPATH, "//table//tr[th='R2 test']")))
+            self.assertIn("Cloudflare R2", row.text)
+            self.assertIn("s3://new-bucket/", row.text)
+            click("+ Hugging Face Hub")
+            Select(wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[x-model='namespace']")))).select_by_value(
+                "team"
+            )
+            existing = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "option[value='team/existing']")))
+            Select(existing.find_element(By.XPATH, "..")).select_by_value("team/existing")
+            driver.find_element(By.CSS_SELECTOR, "[aria-label='New model name']").send_keys("new-model")
+            click("Create private model")
+            repo = driver.find_element(By.CSS_SELECTOR, "[x-model='draft.repo']")
+            wait.until(lambda _: repo.get_attribute("value") == "team/new-model")
+
+        self.for_each_browser("storage_provider_setup", scenario)
 
     def test_review_cache_removal(self):
         def scenario(driver, _browser):

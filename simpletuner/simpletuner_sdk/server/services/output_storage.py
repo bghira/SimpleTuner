@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from .cloud.auth.credential_encryption import decrypt_credential, encrypt_credential
 from .cloud.storage.base import BaseSQLiteStore
+from .cloudflare_r2 import Jurisdiction
 
 
 class Destination(BaseModel):
@@ -19,6 +20,7 @@ class Destination(BaseModel):
     bucket: str = ""
     endpoint: str = Field("", pattern=r"^(https://[a-zA-Z0-9.-]+(:[0-9]+)?/?)?$")
     region: str = ""
+    r2_jurisdiction: Jurisdiction | None = None
     checkpoints: bool = False
     full_training_state: bool = False
     validations: bool = False
@@ -28,6 +30,8 @@ class Destination(BaseModel):
 
     @model_validator(mode="after")
     def validate_destination(self):
+        if self.r2_jurisdiction and self.kind != "s3":
+            raise ValueError("An R2 jurisdiction requires an object storage target.")
         if self.kind == "directory" and not self.path:
             raise ValueError("Enter an output directory.")
         if self.kind == "hub":
@@ -167,8 +171,10 @@ class OutputStore(BaseSQLiteStore):
                 elif (
                     dest.name in previous
                     and old
+                    and (dest.r2_jurisdiction or dest.path == old.path)
                     and all(
-                        getattr(old, key) == getattr(dest, key) for key in ("kind", "endpoint", "region", "bucket", "path")
+                        getattr(old, key) == getattr(dest, key)
+                        for key in ("kind", "endpoint", "region", "bucket", "r2_jurisdiction")
                     )
                 ):
                     credentials[dest.name] = previous[dest.name]
