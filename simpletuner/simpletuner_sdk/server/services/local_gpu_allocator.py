@@ -516,8 +516,7 @@ class LocalGPUAllocator:
 
         except Exception as exc:
             logger.warning("Failed to check org GPU quota: %s", exc)
-            # Don't block on quota check failure
-            return None
+            return False, [], "Unable to verify organization GPU limit"
 
     async def allocate(self, job_id: str, gpu_indices: List[int]) -> bool:
         """Record GPU allocation for a job.
@@ -570,6 +569,7 @@ class LocalGPUAllocator:
                 required_count=job.num_processes,
                 preferred_gpus=preferred_gpus,
                 any_gpu=any_gpu,
+                org_id=job.org_id,
             )
 
             if can_start:

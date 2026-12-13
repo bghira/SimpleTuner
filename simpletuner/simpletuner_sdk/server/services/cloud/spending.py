@@ -275,10 +275,13 @@ class Spending:
                 used = usage.spent + usage.reserved
                 if usage.spent >= quota.limit_value or used + estimate > quota.limit_value:
                     hold.warning = f"User {quota.quota_type.value} quota would be exceeded."
-                    if quota.action.value == "block":
+                    if quota.action.value != "warn":
                         raise BudgetDenied(hold.warning)
             if estimate:
-                conn.execute("INSERT INTO budget_holds VALUES(?,?,?,?,?)", (hold.id, provider, user_id, estimate, now + 300))
+                conn.execute(
+                    "INSERT INTO budget_holds VALUES(?,?,?,?,?)",
+                    (hold.id, provider, user_id, estimate, now + 300),
+                )
             return hold
 
     def _release(self, hold):
@@ -295,9 +298,13 @@ class Spending:
             if user_id is not None:
                 effective = await QuotaChecker(self.store, UserStore()).get_effective_quotas(user_id)
                 quotas = [
-                    (days, effective[key])
-                    for key, days in ((QuotaType.COST_DAILY, 1), (QuotaType.COST_MONTHLY, 30))
+                    (days, quota)
+                    for key, days in (
+                        (QuotaType.COST_DAILY, 1),
+                        (QuotaType.COST_MONTHLY, 30),
+                    )
                     if key in effective
+                    for quota in effective[key].thresholds
                 ]
             hold = await asyncio.to_thread(self._reserve, provider, user_id, estimate, quotas)
         except BudgetDenied:

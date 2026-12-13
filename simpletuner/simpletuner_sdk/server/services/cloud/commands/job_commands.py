@@ -6,7 +6,7 @@ Each command encapsulates all data and logic for a specific job operation.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -209,7 +209,10 @@ class SubmitJobCommand(Command[SubmitJobData]):
             if existing_job_id:
                 job = await ctx.job_store.get_job(existing_job_id)
                 if job:
-                    logger.info("Idempotency key hit - returning existing job %s", existing_job_id)
+                    logger.info(
+                        "Idempotency key hit - returning existing job %s",
+                        existing_job_id,
+                    )
                     return SubmitJobData(
                         job_id=existing_job_id,
                         status=job.status,
@@ -230,28 +233,28 @@ class SubmitJobCommand(Command[SubmitJobData]):
         try:
             from ..async_job_store import AsyncJobStore
             from ..auth import QuotaChecker
+            from ..auth.quotas import QuotaAction
 
-            async_store = await AsyncJobStore.get_instance()
+            checker = QuotaChecker(ctx.job_store, ctx.user_store)
+            allowed, statuses = await checker.can_submit_job(self.user.id)
+            for status in statuses:
+                if not allowed and status.is_exceeded and status.action != QuotaAction.WARN:
+                    return f"Quota exceeded: {status.message}"
+                if status.message:
+                    self._quota_warnings.append(status.message)
+
             quotas = await ctx.user_store.get_quotas(self.user.id)
-            max_concurrent = quotas.get("max_concurrent_jobs", 5)
-
+            max_concurrent = quotas["max_concurrent_jobs"]
+            if max_concurrent is None:
+                return None
+            async_store = await AsyncJobStore.get_instance()
             self._reservation_id = await async_store.reserve_job_slot(
                 user_id=self.user.id,
-                max_concurrent=max_concurrent,
+                max_concurrent=int(max_concurrent),
                 ttl_seconds=300,
             )
-
             if self._reservation_id is None:
-                return f"Quota exceeded: Maximum {max_concurrent} concurrent jobs allowed"
-
-            quota_checker = QuotaChecker(ctx.job_store, ctx.user_store)
-            _, quota_statuses = await quota_checker.can_submit_job(self.user.id)
-            for qs in quota_statuses:
-                if qs.message and "concurrent" not in qs.message.lower():
-                    if qs.is_exceeded and qs.action.value == "block":
-                        await self._release_reservation()
-                        return f"Quota exceeded: {qs.message}"
-                    self._quota_warnings.append(qs.message)
+                return f"Quota exceeded: Maximum {max_concurrent:g} concurrent jobs allowed"
 
         except Exception as exc:
             logger.error("Quota reservation failed: %s", exc)
