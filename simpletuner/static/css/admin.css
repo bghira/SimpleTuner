@@ -518,18 +518,87 @@
     background: rgba(255, 255, 255, 0.03);
 }
 
-#workers-tab-content .worker-inventory {
+.worker-inventory {
     container-type: inline-size;
+}
+
+.worker-inventory .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--text-primary);
+    --bs-table-hover-color: var(--text-primary);
+    --bs-table-hover-bg: var(--card-bg);
+    background: var(--panel-bg);
+}
+
+.worker-inventory .table :is(th, td) {
+    padding-inline: .375rem;
+    border-color: var(--border-subtle);
+}
+
+.worker-inventory .table th {
+    background: var(--field-bg);
+    color: var(--text-secondary);
 }
 
 .worker-summary {
     cursor: pointer;
+    overflow-wrap: anywhere;
 }
 
-.worker-summary > td:first-child {
+.worker-inventory .table .worker-name {
     position: relative;
-    padding-inline-start: 2.5rem !important;
-    min-width: 10rem;
+    padding-inline-start: 2.5rem;
+    min-width: min(24cqi, 14rem);
+}
+
+.worker-meta {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: .625rem;
+}
+
+.worker-status :is(.bg-info, .bg-warning) {
+    color: var(--bs-dark);
+}
+
+.worker-gpu {
+    min-width: 9rem;
+    text-wrap: balance;
+}
+
+.worker-clock,
+.worker-rate {
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: normal;
+}
+
+.worker-rate > span {
+    white-space: nowrap;
+}
+
+.worker-label,
+.worker-extra {
+    display: none;
+}
+
+.worker-actions-heading {
+    width: 1%;
+    text-align: center;
+}
+
+.worker-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: .25rem;
+}
+
+.worker-actions .btn {
+    padding: 0 !important;
+    width: 2rem;
+    height: 2rem;
+    justify-content: center;
+    border: 1px solid var(--border-soft);
+    border-radius: .375rem !important;
 }
 
 .worker-summary .worker-disclosure {
@@ -550,6 +619,106 @@
     transform: rotate(90deg);
 }
 
+@container (min-width: 80rem) {
+    .worker-inventory .table :is(th, td) {
+        padding-inline: .75rem;
+    }
+
+    .worker-extra {
+        display: table-cell;
+        white-space: nowrap;
+    }
+}
+
+@container (max-width: 56rem) {
+    .worker-inventory thead {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+    }
+
+    .worker-inventory :is(table, tbody, tbody > tr:not(.worker-summary), td[colspan]) {
+        display: block;
+    }
+
+    .worker-summary {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) 6rem minmax(0, 1fr) 5.5rem;
+        gap: .75rem 1rem;
+        align-items: center;
+        padding: 1rem;
+        border-bottom: 1px solid var(--border-soft);
+    }
+
+    .worker-inventory .worker-summary td {
+        padding: 0;
+        min-width: 0;
+        border: 0;
+    }
+
+    .worker-inventory .worker-summary .worker-name {
+        padding-inline-start: 2rem;
+        min-width: 0;
+    }
+
+    .worker-summary .worker-disclosure {
+        inset-inline-start: -.375rem;
+    }
+
+    .worker-clock {
+        grid-row: 2;
+    }
+
+    .worker-label {
+        display: block;
+        color: var(--text-secondary);
+        font-size: .75rem;
+        font-weight: 500;
+    }
+
+    .worker-controls {
+        grid-column: 3 / -1;
+        grid-row: 2;
+    }
+
+    .worker-actions .btn {
+        width: 2.5rem;
+        height: 2.5rem;
+    }
+}
+
+@container (max-width: 36rem) {
+    .worker-summary {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .worker-status,
+    .worker-rate,
+    .worker-clock + .worker-clock {
+        text-align: end;
+    }
+
+    .worker-gpu,
+    .worker-rate {
+        grid-row: 2;
+    }
+
+    .worker-clock {
+        grid-row: 3;
+    }
+
+    .worker-controls {
+        grid-column: 1 / -1;
+        grid-row: 4;
+    }
+
+    .worker-actions {
+        justify-content: space-between;
+    }
+}
+
 .worker-detail-panel {
     position: sticky;
     left: 0;
@@ -566,6 +735,17 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     gap: .75rem 1.2rem;
     margin-bottom: 0;
+}
+
+.worker-detail-panel > .worker-facts > div:first-of-type {
+    grid-column: span 2;
+}
+
+@container (max-width: 25rem) {
+    .worker-facts {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: .75rem;
+    }
 }
 
 .worker-facts dt {

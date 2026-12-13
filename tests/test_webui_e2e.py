@@ -415,6 +415,52 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("worker_costs", scenario)
 
+    def test_worker_rows_fit_narrow_panels(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            inventory = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "worker-inventory")))
+            wait.until(lambda _: "No workers registered" in inventory.text)
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const page = Alpine.$data(document.getElementById('workers-tab-content'));
+                page.stopWorkerAutoRefresh();
+                page.workers = [
+                    {worker_id:'vast-1-0123456789abcdef123456789abc', name:'Vast #123456 · RTX 3090',
+                     status:'busy', connected:true, current_job_id:'wjob-123', gpu_info:{name:'NVIDIA GeForce RTX 3090', vram_gb:25.3},
+                     connection_uptime_seconds:90, worker_uptime_seconds:94},
+                    {worker_id:'peer', name:'training'.repeat(10), status:'connecting', worker_type:'peer'}
+                ];
+                page.costs = {[page.workers[0].worker_id]: {current:0.2778, state:'running'}};
+                """
+            )
+            wait.until(lambda _: "$0.2778" in inventory.text)
+            row = inventory.find_element(By.CLASS_NAME, "worker-summary")
+            for width in (937, 710, 320):
+                driver.execute_script("arguments[0].style.width = arguments[1] + 'px'", inventory, width)
+                self.assertLessEqual(inventory.get_property("scrollWidth"), width)
+                actions = row.find_elements(By.CSS_SELECTOR, ".worker-actions button")
+                self.assertEqual(len([button for button in actions if button.is_displayed()]), 5)
+                if width == 937:
+                    model = row.find_element(By.CSS_SELECTOR, ".worker-gpu > div")
+                    line_height = float(model.value_of_css_property("line-height").removesuffix("px"))
+                    self.assertLessEqual(model.size["height"], 2 * line_height + 1)
+                else:
+                    self.assertIn("Connection uptime", row.text)
+                    self.assertIn("Worker uptime", row.text)
+                    self.assertIn("Cost/hr", row.text)
+
+            row.find_element(By.CLASS_NAME, "worker-disclosure").send_keys(Keys.ENTER)
+            wait.until(lambda _: "Instance charges" in inventory.text)
+            self.assertIn("vast-1-0123456789abcdef123456789abc", inventory.text)
+            self.assertTrue(
+                inventory.find_element(By.CSS_SELECTOR, ".worker-detail a[href='/jobs/wjob-123']").is_displayed()
+            )
+            self.assertLessEqual(inventory.get_property("scrollWidth"), inventory.get_property("clientWidth"))
+
+        self.for_each_browser("worker_panel_widths", scenario)
+
     def test_worker_table_stays_visible_during_refresh(self):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")
