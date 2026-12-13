@@ -28,11 +28,12 @@ class MetricsStore(AsyncSQLiteStore):
         # Just verify connection works.
         await self._get_connection()
 
-    async def get_summary(self, days: int = 30) -> Dict[str, Any]:
+    async def get_summary(self, days: int = 30, provider: str | None = None) -> Dict[str, Any]:
         """Get summary metrics for the specified period.
 
         Args:
             days: Number of days to include in the summary
+            provider: Restrict the summary to this provider.
 
         Returns:
             Dict with total_cost, job_count, avg_duration, and status breakdown
@@ -43,18 +44,18 @@ class MetricsStore(AsyncSQLiteStore):
         totals_row = await self.fetch_one(
             """
             SELECT COUNT(*) as total_jobs, COALESCE(SUM(cost_usd), 0) as total_cost
-            FROM jobs WHERE created_at >= ?
+            FROM jobs WHERE created_at >= ? AND (? IS NULL OR provider = ?)
             """,
-            (cutoff,),
+            (cutoff, provider, provider),
         )
 
         # Jobs by status
         status_rows = await self.fetch_all(
             """
             SELECT status, COUNT(*) as count FROM jobs
-            WHERE created_at >= ? GROUP BY status
+            WHERE created_at >= ? AND (? IS NULL OR provider = ?) GROUP BY status
             """,
-            (cutoff,),
+            (cutoff, provider, provider),
         )
         status_counts = {row["status"]: row["count"] for row in status_rows}
 
@@ -63,10 +64,10 @@ class MetricsStore(AsyncSQLiteStore):
             """
             SELECT AVG((julianday(completed_at) - julianday(started_at)) * 86400) as avg_duration
             FROM jobs
-            WHERE created_at >= ? AND status = 'completed'
+            WHERE created_at >= ? AND (? IS NULL OR provider = ?) AND status = 'completed'
               AND started_at IS NOT NULL AND completed_at IS NOT NULL
             """,
-            (cutoff,),
+            (cutoff, provider, provider),
         )
 
         return {
@@ -77,11 +78,12 @@ class MetricsStore(AsyncSQLiteStore):
             "period_days": days,
         }
 
-    async def get_daily_breakdown(self, days: int = 30) -> List[Dict[str, Any]]:
+    async def get_daily_breakdown(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job statistics aggregated by day.
 
         Args:
             days: Number of days to include
+            provider: Restrict the breakdown to this provider.
 
         Returns:
             List of daily stats dicts with date, counts, and costs
@@ -100,11 +102,11 @@ class MetricsStore(AsyncSQLiteStore):
                 SUM(CASE WHEN job_type = 'cloud' THEN 1 ELSE 0 END) as cloud_jobs,
                 COALESCE(SUM(cost_usd), 0) as total_cost_usd
             FROM jobs
-            WHERE created_at >= ?
+            WHERE created_at >= ? AND (? IS NULL OR provider = ?)
             GROUP BY date(created_at)
             ORDER BY date_key
             """,
-            (cutoff,),
+            (cutoff, provider, provider),
         )
 
         return [

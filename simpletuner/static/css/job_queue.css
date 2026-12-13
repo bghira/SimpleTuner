@@ -2,13 +2,9 @@
  * Job Queue Styles
  */
 
-/* Header */
-.job-queue-header {
-    margin-bottom: 1.5rem;
-}
-
 /* Filter Bar */
 .job-queue-filters {
+    margin-bottom: 1.5rem;
     display: flex;
     flex-wrap: wrap;
     gap: 1rem;
@@ -106,11 +102,6 @@
 
 .filter-group input[type="text"]::placeholder {
     color: #64748b;
-}
-
-/* Content Area */
-.job-queue-content {
-    margin-top: 1rem;
 }
 
 /* Card Styles */

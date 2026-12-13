@@ -2269,7 +2269,9 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "25"))
             report(125)
             wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "62.5"))
-            queue = driver.find_element(By.CLASS_NAME, "job-queue-list")
+            panel = driver.find_element(By.CSS_SELECTOR, "#job-queue-tab-content > .card")
+            self.assertTrue(panel.find_element(By.CLASS_NAME, "job-queue-filters").is_displayed())
+            queue = panel.find_element(By.CLASS_NAME, "job-queue-list")
             circles = queue.find_elements(By.CLASS_NAME, "job-circle")
             self.assertEqual(len(circles), 5)
             self.assertEqual(len(queue.find_elements(By.CLASS_NAME, "job-interrupted")), 2)
@@ -11241,6 +11243,68 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
 class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def test_cloud_footer_tracks_provider_and_period(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            self._show_configured_cloud_dashboard(driver)
+            wait = WebDriverWait(driver, 12)
+            footer = (By.CSS_SELECTOR, ".cloud-stats-bar")
+            bar = wait.until(EC.visibility_of_element_located(footer))
+            self.assertEqual(len(driver.find_elements(*footer)), 1)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                window.fetch = (url, options) => {
+                    if (typeof url !== 'string' || !url.startsWith('/api/metrics?')) return original(url, options);
+                    const params = new URL(url, location.href).searchParams;
+                    const days = Number(params.get('days'));
+                    if (days === 90) return Promise.resolve(new Response(null, {status: 503}));
+                    const vast = params.get('provider') === 'vast';
+                    const billed = days === 7 ? 2 : 14;
+                    return Promise.resolve(Response.json({
+                        period_days: days, total_cost: vast ? billed + 0.75 : 42,
+                        billed_usd: billed, estimated_usd: 0.75, reserved_usd: 1.25,
+                        job_count: 3, jobs_by_status: {completed: 3}, avg_job_duration_seconds: 120
+                    }));
+                };
+                """
+            )
+
+            def click(selector):
+                control = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", control)
+                control.click()
+
+            click("[data-provider-tab='vast']")
+            wait.until(EC.text_to_be_present_in_element(footer, "$14.75"))
+            self.assertEqual(bar.get_attribute("data-provider"), "vast")
+            for value in ("$14.00", "$0.75", "$1.25"):
+                self.assertIn(value, bar.text)
+            self.assertNotIn("Connected", bar.text)
+            click(".cloud-stats-bar .period-selector button:first-child")
+            wait.until(EC.text_to_be_present_in_element(footer, "$2.75"))
+            self.assertEqual(bar.find_element(By.CSS_SELECTOR, "[aria-pressed=true]").text, "7d")
+            click("[data-provider-tab='replicate']")
+            wait.until(EC.text_to_be_present_in_element(footer, "$42.00"))
+            self.assertIn("Connected", bar.text)
+            self.assertNotIn("$1.25", bar.text)
+            click("[data-provider-tab='vast']")
+            wait.until(EC.text_to_be_present_in_element(footer, "$2.75"))
+            click(".cloud-stats-bar .period-selector button:last-child")
+            wait.until(EC.text_to_be_present_in_element(footer, "Usage unavailable"))
+            self.assertNotIn("$", bar.text)
+            driver.refresh()
+            self.dismiss_onboarding(driver)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-stats-bar[data-provider='vast']")))
+            wait.until(
+                lambda d: d.execute_script(
+                    "return Alpine.$data(document.querySelector('#cloud-tab-content')).metricsProvider === 'vast'"
+                )
+            )
+
+        self.for_each_browser("cloud_footer", scenario)
+
     def test_spending_settings_follow_provider_and_require_stop_opt_in(self):
         def scenario(driver, browser):
             page = self._trainer_page(driver)
@@ -11523,6 +11587,66 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("vast_publishing", scenario)
 
+    def test_vast_dials_presets_and_exact_values(self):
+        from selenium.webdriver.common.action_chains import ActionChains
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 10)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-vast-offers']"))).click()
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers-form")))
+            marketplace = driver.find_element(By.ID, "cloud-vast-marketplace")
+            for width, rows in ((1100, 1), (740, 1), (366, 2), (296, 2)):
+                positions = driver.execute_script(
+                    """
+                    const [panel, width] = arguments;
+                    panel.style.width = width + 'px';
+                    const form = panel.querySelector('#cloud-vast-offers-form');
+                    return Array.from(form.querySelectorAll('.vast-dial'),
+                                      el => Math.round(el.getBoundingClientRect().bottom));
+                    """,
+                    marketplace,
+                    width,
+                )
+                self.assertEqual(len(positions), 4)
+                self.assertEqual(len(set(positions)), rows, positions)
+                self.assertLessEqual(marketplace.get_property("scrollWidth"), marketplace.get_property("clientWidth"))
+            driver.execute_script("arguments[0].style.removeProperty('width')", marketplace)
+
+            def dial(name):
+                return marketplace.find_element(By.CLASS_NAME, "vast-dial--" + name)
+
+            gpu = dial("gpus").find_element(By.TAG_NAME, "svg")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", gpu)
+            radius = round(gpu.rect["width"] * 57 / 144)
+            drag = ActionChains(driver).move_to_element_with_offset(gpu, 0, -radius).click_and_hold()
+            drag.move_by_offset(radius, radius).release().perform()
+            self.assertEqual(driver.find_element(By.ID, "cloud-vast-gpus").get_property("value"), "4")
+            vram = dial("vram").find_element(By.CSS_SELECTOR, "button:last-child")
+            vram.send_keys(Keys.SPACE)
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, ".vast-memory strong"), "320 GB"))
+            self.assertEqual(vram.get_attribute("aria-pressed"), "true")
+
+            hours = dial("hours")
+            hours.find_element(By.CSS_SELECTOR, "button:last-child").click()
+            self.assertEqual(hours.find_element(By.TAG_NAME, "input").get_property("value"), "24")
+            arc = hours.find_element(By.TAG_NAME, "svg")
+            ActionChains(driver).move_to_element_with_offset(arc, 0, -radius).click().perform()
+            self.assertEqual(hours.find_element(By.TAG_NAME, "input").get_property("value"), "6")
+            disk = dial("disk")
+            disk.find_element(By.CSS_SELECTOR, "button:last-child").click()
+            size = disk.find_element(By.TAG_NAME, "input")
+            self.assertEqual(size.get_property("value"), "500")
+            size.clear()
+            size.send_keys("1024")
+            self.assertEqual(size.get_property("value"), "1024")
+            self.assertFalse(disk.find_elements(By.CSS_SELECTOR, "button[aria-pressed='true']"))
+            self.assertFalse(driver.find_element(By.CLASS_NAME, "vast-results").is_displayed())
+
+        self.for_each_browser("vast_dials", scenario)
+
     def test_direct_cloud_load_search_and_provider_switch(self):
 
         def scenario(driver, _browser):
@@ -11620,6 +11744,9 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertIn("1,250.5", cells[2].text)
             self.assertIn("340", cells[2].text)
             self.assertEqual([cell.text for cell in cells[3:5]], ["$2.100", "$2.100"])
+            price = (By.CSS_SELECTOR, ".vast-price strong")
+            wait.until(EC.text_to_be_present_in_element(price, "$2.100/hr"))
+            self.assertIn("L40S", driver.find_element(By.CLASS_NAME, "vast-price").text)
             self.assertIn("—", rows[1].text)
             driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", cells[0])
             cells[0].click()
@@ -11627,17 +11754,35 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             for value in ("Host #31", "Machine #123", "12 h", "$1.25", "$3.75", "$0.128849"):
                 self.assertIn(value, detail.text)
             cells[0].click()
+            network = driver.find_element(By.ID, "vast-network-options")
+            summary = network.find_element(By.TAG_NAME, "summary")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", summary)
+            summary.send_keys(Keys.ENTER)
             upload = driver.find_element(By.ID, "cloud-vast-upload")
             download = driver.find_element(By.ID, "cloud-vast-download")
             upload.clear()
             upload.send_keys("1")
             wait.until(EC.text_to_be_present_in_element(table_rows, "A6000"))
+            wait.until(EC.text_to_be_present_in_element(price, "$3.000/hr"))
+            self.assertIn("A6000", driver.find_element(By.CLASS_NAME, "vast-price").text)
             self.assertIn("$3.000", rows[1].text)
-            self.assertIn("$2.100 $5.850", rows[0].text)
+            self.assertEqual([cell.text for cell in cells[3:5]], ["$2.100", "$5.850"])
+            track = rows[1].find_element(By.CLASS_NAME, "vast-rate-track")
+            price_bar = track.find_element(By.CLASS_NAME, "vast-price-bar")
+            self.assertAlmostEqual(price_bar.rect["width"] / track.rect["width"], 3 / 5.85, places=2)
             download.clear()
             download.send_keys("0.5")
             wait.until(EC.text_to_be_present_in_element(table_rows, "$6.475"))
-            self.assertIn("$3.000 Unavailable", rows[1].text)
+            wait.until(EC.text_to_be_present_in_element(price, "$6.475/hr"))
+            self.assertIn("Transfer $4.375", driver.find_element(By.CLASS_NAME, "vast-price-key").text)
+            bar = driver.find_element(By.CSS_SELECTOR, ".vast-price .vast-price-bar")
+            self.assertAlmostEqual(
+                bar.find_element(By.TAG_NAME, "span").rect["width"] / bar.rect["width"], 2.1 / 6.475, places=2
+            )
+            self.assertEqual(
+                [cell.text for cell in rows[1].find_elements(By.TAG_NAME, "td")[3:5]], ["$3.000", "Unavailable"]
+            )
+            self.assertFalse(track.is_displayed())
             for field in (upload, download):
                 field.send_keys(Keys.END, *[Keys.BACKSPACE] * len(field.get_property("value")))
             wait.until(lambda _d: rows[0].find_elements(By.TAG_NAME, "td")[4].text == "$2.100")
@@ -11779,8 +11924,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             search = control("input[type='search']")
             search.send_keys("rtX 1000")
             self.assertEqual(gpu_names(), ["24GB RTX 10"])
+            offers = driver.find_element(By.ID, "cloud-vast-offers")
+            self.assertEqual(offers.find_element(By.CSS_SELECTOR, ".vast-price strong").text, "$3.000/hr")
             search.send_keys(" oregon")
             self.assertIn("No matching offers", results.text)
+            self.assertNotIn("Lowest estimate", offers.text)
             control("button.btn-link").click()
             self.assertEqual(search.get_property("value"), "")
             self.assertEqual(country.first_selected_option.text, "All countries")
@@ -12051,6 +12199,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click("#vast-disk-estimator button[type=button]")
             wait.until(lambda _driver: disk.get_property("value") == "258")
             click("#vast-disk-estimator > summary")
+            click("#vast-network-options > summary")
             driver.find_element(By.ID, "cloud-vast-min-download").send_keys("1250.5")
             driver.find_element(By.ID, "cloud-vast-min-upload").send_keys("600")
             driver.execute_script("arguments[0].requestSubmit()", form)
@@ -12139,13 +12288,24 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
                 wait.until(EC.visibility_of_element_located(form))
                 self.assertEqual(driver.execute_script("return window.offerRequests.length"), 0)
+                summary = driver.find_element(By.CSS_SELECTOR, "#vast-network-options > summary")
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", summary)
+                return summary
 
             def field(suffix):
                 return driver.find_element(By.ID, "cloud-vast-" + suffix)
 
+            def reload_from_replicate():
+                tab = driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']")
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", tab)
+                tab.click()
+                driver.refresh()
+
             driver.get(f"{self.base_url}/web/trainer#cloud")
             pools = {"render": [42]}
-            open_form(pools)
+            summary = open_form(pools)
+            self.assertFalse(field("min-download").is_displayed())
+            summary.click()
             Select(field("gpus")).select_by_value("8")
             Select(field("vram")).select_by_value("80")
             Select(driver.find_element(*pool)).select_by_value("render")
@@ -12158,21 +12318,32 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             field("hours").clear()
             field("hours").send_keys("72")
 
-            driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']").click()
-            driver.refresh()
-            open_form(pools)
+            reload_from_replicate()
+            summary = open_form(pools)
+            self.assertIn("1250.5 ↓ / 0 ↑ Mbps", summary.text)
+            self.assertIn("0.25 ↓ / 1 ↑ TiB/h", summary.text)
+            summary.click()
             for name, value in {"gpus": "8", "vram": "80", **values}.items():
                 self.assertEqual(field(name).get_property("value"), value, name)
             self.assertEqual(Select(driver.find_element(*pool)).first_selected_option.get_attribute("value"), "render")
 
             download = field("min-download")
-            download.send_keys(Keys.COMMAND if driver.capabilities["platformName"] == "mac" else Keys.CONTROL, "a")
+            select_all = Keys.COMMAND if driver.capabilities["platformName"] == "mac" else Keys.CONTROL
+            download.send_keys(select_all, "a")
+            download.send_keys(Keys.BACKSPACE)
+            download.send_keys("-1")
+            self.assertEqual(download.get_property("value"), "-1")
+            summary.click()
+            driver.find_element(By.CSS_SELECTOR, "#cloud-vast-offers-form button[type=submit]").click()
+            wait.until(EC.visibility_of(download))
+            self.assertEqual(driver.switch_to.active_element, download)
+            self.assertEqual(driver.execute_script("return window.offerRequests.length"), 0)
+            download.send_keys(select_all, "a")
             download.send_keys(Keys.BACKSPACE)
             self.assertEqual(download.get_property("value"), "")
             driver.execute_script("arguments[0].requestSubmit()", driver.find_element(*form))
             wait.until(lambda d: d.execute_script("return window.offerRequests.length === 1"))
-            driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']").click()
-            driver.refresh()
+            reload_from_replicate()
             open_form({})
             self.assertEqual(field("min-download").get_property("value"), "")
             self.assertEqual(driver.find_element(*pool).get_property("value"), "")

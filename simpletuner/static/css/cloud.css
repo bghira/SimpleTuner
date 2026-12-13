@@ -629,6 +629,10 @@
 
 /* Extra small devices (< 375px) */
 @media (max-width: 374.98px) {
+    .cloud-action-links .btn i {
+        display: none;
+    }
+
     .cloud-card-header :is(h6, .h6) {
         font-size: 0.7rem;
     }
@@ -705,6 +709,473 @@
     width: min(30rem, calc(100% - 2rem));
 }
 /* Vast marketplace */
+#cloud-vast-marketplace {
+    container: vast / inline-size;
+}
+
+.vast-resources {
+    display: flex;
+    gap: 0.375rem;
+    margin-bottom: 0.75rem;
+}
+
+.vast-resources button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.875rem;
+    color: var(--text-secondary);
+    background: transparent;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.vast-resources button:hover {
+    background: var(--card-bg-hover);
+    color: var(--text-primary);
+}
+
+.vast-resources button[aria-expanded="true"] {
+    color: var(--text-primary);
+    border-color: color-mix(in srgb, var(--accent-purple) 45%, transparent);
+    background: color-mix(in srgb, var(--accent-purple) 18%, transparent);
+}
+
+#cloud-vast-offers {
+    background: var(--panel-bg);
+    border-color: var(--panel-border);
+}
+
+.vast-search-header {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    justify-items: start;
+    gap: 0.25rem 0.875rem;
+    margin-bottom: 1rem;
+}
+
+#cloud-vast-offers .vast-search-header > i {
+    grid-row: 1 / 3;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 0.75rem;
+    color: white;
+    background: var(--primary-gradient);
+    font-size: 1.125rem;
+}
+
+.vast-search-header a {
+    grid-area: 1 / 3 / 3 / 4;
+    color: var(--accent-blue);
+    white-space: nowrap;
+}
+
+#cloud-vast-offers-form {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(14rem, 1.4fr);
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    align-items: center;
+}
+
+.vast-dial {
+    text-align: center;
+    color: var(--text-primary);
+}
+
+.vast-dial--gpus { --dial: #a294ff; }
+.vast-dial--vram { --dial: #51c9ff; }
+.vast-dial--hours { --dial: #45dfbe; }
+.vast-dial--disk { --dial: #ffbb71; }
+
+.vast-dial label {
+    font-size: 0.875rem;
+    font-weight: 600;
+    margin-bottom: 0;
+}
+
+.vast-dial-face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: min(100%, 9.5rem);
+    aspect-ratio: 1;
+    margin: 0.5rem auto 0;
+    background: radial-gradient(circle, color-mix(in srgb, var(--dial) 9%, transparent), transparent 67%);
+}
+
+.vast-dial-face svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    color: var(--dial);
+    cursor: pointer;
+    pointer-events: none;
+    touch-action: none;
+    user-select: none;
+}
+
+.vast-dial-fill {
+    stroke-dasharray: calc(var(--level) * 75) 100;
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dial) 40%, transparent));
+}
+
+.vast-dial-handle {
+    transform: rotate(calc(var(--level) * 270deg));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .vast-dial-face:not(:active) .vast-dial-fill {
+        transition: stroke-dasharray 160ms ease-out;
+    }
+
+    .vast-dial-face:not(:active) .vast-dial-handle {
+        transition: transform 160ms ease-out;
+    }
+}
+
+.vast-dial-face :is(i, span) {
+    position: absolute;
+    pointer-events: none;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+.vast-dial-face i {
+    top: 22%;
+    color: var(--dial);
+    font-size: 1rem;
+}
+
+.vast-dial-face span {
+    top: 64%;
+}
+
+#cloud-vast-offers .vast-dial-face :is(input, select) {
+    position: relative;
+    width: 62%;
+    color: var(--text-primary) !important;
+    font-family: inherit;
+    font-size: 2rem;
+    font-weight: 650;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    text-align-last: center;
+    border: 0;
+    padding: 0;
+    background: transparent !important;
+    box-shadow: none;
+    appearance: none;
+}
+
+.vast-dial-face input::-webkit-inner-spin-button,
+.vast-dial-face input::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+}
+
+.vast-dial-face select {
+    cursor: pointer;
+}
+
+.vast-dial-face option {
+    color: var(--text-primary);
+    background: var(--dark-bg);
+}
+
+#cloud-vast-offers .vast-dial-face input.vast-long-value {
+    font-size: 1.25rem;
+}
+
+.vast-dial-face :is(input, select):is(:hover, :focus-visible) {
+    outline: 2px solid var(--dial);
+    outline-offset: 2px;
+    border-radius: 0.375rem;
+}
+
+.vast-presets {
+    display: flex;
+    padding: 0.1875rem;
+    gap: 0.125rem;
+    background: var(--field-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 0.625rem;
+    max-width: 11.5rem;
+    margin-inline: auto;
+}
+
+.vast-presets button {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    border-radius: 0.375rem;
+    padding: 0.375rem 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+.vast-presets button:hover {
+    background: var(--card-bg-hover);
+    color: var(--text-primary);
+}
+
+.vast-presets button[aria-pressed="true"] {
+    color: color-mix(in srgb, var(--dial) 80%, var(--text-primary));
+    background: color-mix(in srgb, var(--dial) 16%, transparent);
+}
+
+[data-theme="light"] .vast-presets button[aria-pressed="true"] {
+    color: var(--text-primary);
+    outline: 2px solid var(--accent-purple);
+}
+
+.vast-search-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-self: stretch;
+    align-content: space-between;
+    border-radius: 0.875rem;
+    padding: 1rem;
+    margin-left: 0.375rem;
+    border: 1px solid var(--colors-indigo-border);
+    background:
+        radial-gradient(ellipse at 22% 20%, var(--colors-indigo-bg-active), transparent 70%),
+        var(--colors-indigo-bg);
+}
+
+.vast-memory {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.875rem;
+    margin-bottom: 0.5rem;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+
+.vast-memory svg {
+    width: 42%;
+    max-width: 6.5rem;
+    filter: drop-shadow(0 4px 12px var(--colors-indigo-border));
+}
+
+.vast-memory strong {
+    display: block;
+    color: var(--text-primary);
+    font-size: 1.625rem;
+    line-height: 1.25;
+}
+
+.vast-search-actions label {
+    margin-bottom: 0.25rem;
+}
+
+.vast-search-actions button {
+    margin-top: 0.75rem;
+}
+
+.vast-comparison {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    border-top: 1px solid var(--panel-border);
+    padding-block: 1rem;
+}
+
+.vast-price {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+.vast-price strong {
+    display: block;
+    font-size: 1.25rem;
+    color: var(--text-primary);
+}
+
+.vast-price-bar {
+    height: 0.5rem;
+    border-radius: 1rem;
+    background: var(--accent-cyan);
+    overflow: hidden;
+}
+
+.vast-price-bar span {
+    display: block;
+    height: 100%;
+    background: var(--accent-purple);
+}
+
+.vast-price-key {
+    display: flex;
+    gap: 1.5rem;
+    margin-top: 0.375rem;
+}
+
+.vast-price-key span::before {
+    content: "";
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    margin-right: 0.375rem;
+    background: var(--accent-purple);
+}
+
+.vast-price-key span:last-child::before {
+    background: var(--accent-cyan);
+}
+
+.vast-network-fields,
+.vast-network-fields fieldset {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: 0.75rem;
+}
+
+.vast-network-fields {
+    padding: 0 1rem 1rem;
+    gap: 1.5rem;
+}
+
+.vast-network-fields legend {
+    float: none;
+    font-size: 0.875rem;
+    font-weight: 600;
+    margin: 0;
+}
+
+.vast-network-fields p {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.8125rem;
+}
+
+@container vast (max-width: 58rem) {
+    #cloud-vast-offers-form {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .vast-search-actions {
+        grid-column: 1 / -1;
+        grid-template-columns: 1fr 1fr auto;
+        align-items: center;
+        margin: 0;
+        column-gap: 1rem;
+        padding: 0.75rem 1rem;
+    }
+
+    .vast-memory {
+        grid-row: 1 / 3;
+        margin: 0;
+        justify-content: start;
+    }
+
+    .vast-memory svg {
+        max-width: 4.75rem;
+    }
+
+    .vast-search-actions button {
+        grid-area: 1 / 3 / 3 / 4;
+        margin: 0;
+        align-self: end;
+    }
+}
+
+@container vast (max-width: 43rem) {
+    #cloud-vast-offers-form {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .vast-search-actions {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .vast-search-actions button {
+        grid-area: auto / 1 / auto / -1;
+        margin-top: 0.75rem;
+    }
+
+    .vast-network-fields {
+        grid-template-columns: 1fr;
+    }
+
+    .vast-resources button {
+        flex: 1;
+        padding-inline: 0.25rem;
+        font-size: 0.8125rem;
+    }
+
+    .vast-search-header {
+        grid-template-columns: 1fr auto;
+    }
+
+    #cloud-vast-offers .vast-search-header > i,
+    .vast-search-header a span {
+        display: none;
+    }
+
+    .vast-search-header a {
+        grid-area: 1 / 2;
+    }
+
+    .vast-search-header p {
+        grid-column: 1 / -1;
+    }
+}
+
+@container vast (max-width: 34rem) {
+    .vast-search-actions {
+        grid-template-columns: 1fr;
+    }
+
+    .vast-memory {
+        grid-row: auto;
+        justify-content: center;
+        margin-bottom: 0.5rem;
+    }
+
+    .vast-dial-face {
+        max-width: 8.5rem;
+    }
+
+    .vast-resources button {
+        flex-direction: column;
+        gap: 0.25rem;
+    }
+}
+
+@container vast (max-width: 21rem) {
+    .vast-resources {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .vast-resources button {
+        flex-direction: row;
+    }
+
+    .vast-network-fields fieldset {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 #cloud-vast-marketplace .table,
 #cloud-worker-pools .table {
     --bs-table-bg: transparent;
@@ -714,30 +1185,32 @@
 
 #vast-disk-estimator {
     container: disk-estimator / inline-size;
-    border: 1px solid var(--panel-border);
-    border-radius: 0.875rem;
-    background: var(--panel-bg);
+}
+
+.vast-option {
+    border-top: 1px solid var(--panel-border);
     color: var(--text-primary);
 }
 
-#vast-disk-estimator > summary {
+.vast-option > summary {
     display: flex;
     align-items: center;
     gap: 0.625rem;
-    padding: 0.875rem 1rem;
+    padding: 0.75rem 0.5rem;
     border-radius: inherit;
     cursor: pointer;
     list-style: none;
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     font-weight: 600;
 }
 
-#vast-disk-estimator > summary::-webkit-details-marker {
+.vast-option > summary::-webkit-details-marker {
     display: none;
 }
 
-#vast-disk-estimator > summary::after {
+.vast-option > summary::after {
     content: "";
+    margin-inline-start: auto;
     flex: none;
     width: 0.5rem;
     height: 0.5rem;
@@ -746,29 +1219,40 @@
     transform: rotate(-45deg);
 }
 
-#vast-disk-estimator[open] > summary::after {
+.vast-option[open] > summary::after {
     transform: translateY(-2px) rotate(45deg);
 }
 
-#vast-disk-estimator > summary:focus-visible {
+.vast-option > summary:focus-visible {
     outline: 2px solid var(--accent-purple);
     outline-offset: -2px;
 }
 
-#vast-disk-estimator > summary:hover {
+.vast-option > summary:hover {
     background: var(--glass-bg);
 }
 
-#vast-disk-estimator .vast-disk-environment {
-    margin-inline-start: auto;
-    max-width: 40%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.vast-option > summary > i {
+    width: 1.25rem;
+    color: var(--text-secondary);
+}
+
+.vast-option-value {
     border-radius: 0.375rem;
     background: color-mix(in srgb, var(--accent-purple) 16%, transparent);
     padding: 0.15rem 0.5rem;
     font-size: 0.8125rem;
+}
+
+.vast-disk-environment {
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#vast-network-options > summary {
+    flex-wrap: wrap;
 }
 
 #vast-disk-estimator > p {
@@ -897,6 +1381,29 @@
 
 .vast-offer {
     cursor: pointer;
+}
+
+.vast-rate {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.75rem;
+}
+
+.vast-rate-track {
+    width: 6rem;
+    border-radius: 1rem;
+    background: var(--border-soft);
+}
+
+.vast-rate-track .vast-price-bar {
+    height: 0.375rem;
+}
+
+@container (width < 52rem) {
+    .vast-rate-track {
+        display: none;
+    }
 }
 
 .vast-results tbody:nth-of-type(even) .vast-offer:not(:hover) {

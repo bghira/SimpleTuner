@@ -40,12 +40,14 @@ window.cloudProviderMethods = {
     selectProviderTab(id, remember = true) {
         const provider = this.providers.find(p => p.id === id);
         if (!provider || provider.coming_soon) return;
+        const previous = this.workerMarketplace || this.activeProvider;
         if (provider.supports_job_submission === false) {
             this.workerMarketplace = id;
         } else {
             this.workerMarketplace = null;
             this.activeProvider = id;
         }
+        if (previous !== id) this.loadMetrics();
         if (remember) {
             this.loadCostLimitStatus();
             try {
@@ -451,6 +453,25 @@ window.cloudVastMarketplace = function() {
             return 'cloud_vast_search.' + (this.currentUser?.id ?? 'local');
         },
 
+        dialLevel(value, stops) {
+            const index = stops.findIndex(stop => stop >= value);
+            if (index === -1) return 1;
+            const start = index ? stops[index - 1] : 0;
+            return (index + (Math.max(0, value) - start) / (stops[index] - start)) / stops.length;
+        },
+
+        dialValue(event, stops, discrete) {
+            const rect = event.currentTarget.getBoundingClientRect();
+            const x = event.clientX - rect.left - rect.width / 2;
+            const y = event.clientY - rect.top - rect.height / 2;
+            const angle = Math.atan2(x, -y) * 180 / Math.PI;
+            const position = Math.min(1, Math.max(0, (angle + 135) / 270)) * stops.length;
+            if (discrete) return stops[Math.max(1, Math.round(position)) - 1];
+            const index = Math.min(stops.length - 1, Math.floor(position));
+            const start = index ? stops[index - 1] : 0;
+            return Math.max(1, Math.round(start + (stops[index] - start) * (position - index)));
+        },
+
         restoreSearch() {
             const key = this.searchStorageKey;
             if (restoredSearchKey === key) return;
@@ -691,7 +712,8 @@ window.cloudVastMarketplace = function() {
                 cells[speed] = offer[speed]?.toLocaleString() ?? '—';
                 cells[rate] = offer[rate] == null ? '—' : transferPrice.format(offer[rate]);
             }
-            return {...offer, country, flag: this.countryFlag(offer.geolocation), estimatedUsdPerHour, cells};
+            const baseShare = estimatedUsdPerHour ? 100 * offer.usd_per_hour / estimatedUsdPerHour : null;
+            return {...offer, country, flag: this.countryFlag(offer.geolocation), estimatedUsdPerHour, baseShare, cells};
         },
 
         get filteredOffers() {
@@ -705,6 +727,23 @@ window.cloudVastMarketplace = function() {
             });
         },
 
+        get lowestOfferCost() {
+            let lowest = null;
+            for (const offer of this.filteredOffers) {
+                if (offer.estimatedUsdPerHour == null) continue;
+                if (!lowest || offer.estimatedUsdPerHour < lowest.estimatedUsdPerHour) lowest = offer;
+            }
+            if (!lowest) return null;
+            const total = lowest.estimatedUsdPerHour;
+            return {
+                gpu: lowest.gpu_name,
+                hourly: lowest.cells.estimatedUsdPerHour + '/hr',
+                base: lowest.cells.base,
+                transfer: '$' + (total - lowest.usd_per_hour).toFixed(3),
+                baseShare: lowest.baseShare,
+            };
+        },
+
         get offerPages() {
             return Math.ceil(this.filteredOffers.length / this.offersPerPage);
         },
@@ -712,7 +751,12 @@ window.cloudVastMarketplace = function() {
         get visibleOffers() {
             const start = (this.offerPage - 1) * this.offersPerPage;
             const column = this.offerSort;
-            return this.filteredOffers.sort((left, right) => {
+            const offers = this.filteredOffers;
+            const highest = Math.max(0, ...offers.map(row => row.estimatedUsdPerHour));
+            for (const row of offers) {
+                row.priceShare = highest ? 100 * row.estimatedUsdPerHour / highest : 0;
+            }
+            return offers.sort((left, right) => {
                 const a = left[column];
                 const b = right[column];
                 if (a == null || b == null) return Number(a == null) - Number(b == null);

@@ -77,7 +77,16 @@
                             {% endfor %}
                         </td>
                         <td x-text="offer.cells.base"></td>
-                        <td><strong x-text="offer.cells.estimatedUsdPerHour"></strong></td>
+                        <td>
+                            <div class="vast-rate">
+                                <div class="vast-rate-track" aria-hidden="true" x-show="offer.priceShare > 0">
+                                    <div class="vast-price-bar" :style="{width: offer.priceShare + '%'}">
+                                        <span :style="{width: offer.baseShare + '%'}"></span>
+                                    </div>
+                                </div>
+                                <strong x-text="offer.cells.estimatedUsdPerHour"></strong>
+                            </div>
+                        </td>
                         <td><button type="button" class="btn btn-sm btn-outline-secondary"
                                     :aria-expanded="selectedOfferId === offer.id" :aria-controls="'vast-details-' + offer.id"
                                     x-text="selectedOfferId === offer.id ? 'Close' : 'Select'"></button></td>

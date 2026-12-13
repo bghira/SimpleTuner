@@ -6,23 +6,26 @@
 
 window.cloudMetricsMethods = {
     async loadMetrics() {
-        if (this.metricsLoading) return;
+        const provider = this.workerMarketplace || this.activeProvider;
+        const days = this.metricsPeriod;
+        const request = ++this.metricsRequest;
         this.metricsLoading = true;
+        if (this.metricsProvider !== provider || this.metrics.period_days !== days) this.metricsProvider = null;
 
         try {
-            const params = new URLSearchParams();
-            params.set('days', String(this.metricsPeriod));
-            params.set('provider', this.activeProvider);
-
+            const params = new URLSearchParams({days, provider});
             const response = await fetch(`/api/metrics?${params}`);
-            if (response.ok) {
-                const data = await response.json();
-                Object.assign(this.metrics, data);
-            }
+            if (!response.ok) throw new Error('Could not read provider metrics');
+            const data = await response.json();
+            if (request !== this.metricsRequest) return;
+            this.metrics = data;
+            this.metricsProvider = provider;
         } catch (error) {
+            if (request !== this.metricsRequest) return;
+            this.metricsProvider = null;
             console.error('Failed to load metrics:', error);
         } finally {
-            this.metricsLoading = false;
+            if (request === this.metricsRequest) this.metricsLoading = false;
         }
     },
 

@@ -162,6 +162,9 @@ class MetricsResponse(BaseModel):
     credit_balance: Optional[float] = None
     estimated_jobs_remaining: Optional[int] = None
     total_cost: float = 0.0
+    billed_usd: float = 0.0
+    estimated_usd: float = 0.0
+    reserved_usd: float = 0.0
     job_count: int = 0
     avg_job_duration_seconds: Optional[float] = None
     jobs_by_status: Dict[str, int] = {}

@@ -268,14 +268,17 @@ class AsyncJobStore:
 
     # ==================== Metrics ====================
 
-    async def get_job_history_for_chart(self, days: int = 30) -> List[Dict[str, Any]]:
+    async def get_job_history_for_chart(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job history aggregated by day."""
-        return await self._metrics.get_daily_breakdown(days)
+        return await self._metrics.get_daily_breakdown(days, provider)
 
-    async def get_metrics_summary(self, days: int = 30) -> Dict[str, Any]:
+    async def get_metrics_summary(self, days: int = 30, provider: str | None = None) -> Dict[str, Any]:
         """Get summary metrics."""
-        summary = await self._metrics.get_summary(days)
-        summary["total_cost_usd"] = (await self.spending.usage(days)).spent
+        summary = await self._metrics.get_summary(days, provider)
+        usage = await self.spending.usage(days, provider=provider)
+        summary.update(
+            total_cost_usd=usage.spent, billed_usd=usage.billed, estimated_usd=usage.estimated, reserved_usd=usage.reserved
+        )
         return summary
 
     # ==================== Provider Config ====================

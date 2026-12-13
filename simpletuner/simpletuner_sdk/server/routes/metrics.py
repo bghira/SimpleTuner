@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/metrics", tags=["metrics"])
 
 # Include metrics configuration sub-router at /config
-from .cloud.metrics import check_cost_limit
+from .cloud.metrics import check_cost_limit, dashboard_metrics
 from .cloud.metrics_config import router as metrics_config_router
 
 router.include_router(metrics_config_router, prefix="/config")
@@ -126,23 +126,10 @@ async def get_training_run_report(
 async def get_metrics(
     days: int = Query(30, ge=1, le=365, description="Number of days for metrics period"),
     _user: User = Depends(get_current_user),
+    provider: str | None = None,
 ) -> MetricsResponse:
-    """Get dashboard metrics (without billing - use /billing/refresh for that)."""
-    store = get_job_store()
-
-    summary = await store.get_metrics_summary(days=days)
-    cost_by_day = await store.get_job_history_for_chart(days=days)
-
-    return MetricsResponse(
-        credit_balance=None,
-        estimated_jobs_remaining=None,
-        total_cost=summary.get("total_cost_usd", 0.0),
-        job_count=summary.get("job_count", 0),
-        avg_job_duration_seconds=summary.get("avg_job_duration_seconds"),
-        jobs_by_status=summary.get("jobs_by_status", {}),
-        cost_by_day=cost_by_day,
-        period_days=days,
-    )
+    """Get dashboard metrics for one provider or all jobs."""
+    return await dashboard_metrics(get_job_store(), days, provider)
 
 
 @router.post("/billing/refresh", response_model=BillingResponse)

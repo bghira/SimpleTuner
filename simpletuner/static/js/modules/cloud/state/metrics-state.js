@@ -17,6 +17,8 @@ window.cloudMetricsStateFactory = function() {
             period_days: 30,
         },
         metricsPeriod: 30,
+        metricsProvider: null,
+        metricsRequest: 0,
         metricsLoading: false,
         billingState: {
             loading: false,
