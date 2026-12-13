@@ -16561,6 +16561,21 @@ class StorageTestCase(WebUITestCase):
 
         self.for_each_browser("storage_registration", scenario)
 
+    def test_storage_target_buttons_fit_panel(self):
+        def scenario(driver, _browser):
+            self.open_storage(driver, ".hero-actions .btn-primary")
+            panel = WebDriverWait(driver, 15).until(EC.visibility_of_element_located((By.ID, "storage-panel-targets")))
+            buttons = panel.find_elements(By.CSS_SELECTOR, ".storage-target-types button")
+            self.assertEqual(len(buttons), 4)
+            for width, rows in ((1200, 1), (900, 1), (680, 1), (580, 2), (350, 4)):
+                with self.subTest(width=width):
+                    driver.execute_script("arguments[0].style.width = arguments[1] + 'px'", panel, width)
+                    self.assertEqual(len({button.rect["y"] for button in buttons}), rows)
+                    for element in [panel, *buttons]:
+                        self.assertLessEqual(element.get_property("scrollWidth"), element.get_property("clientWidth"))
+
+        self.for_each_browser("storage_target_layout", scenario)
+
     def test_storage_directory_default(self):
         jail = self.home_path / "storage-folders"
         jail.mkdir(exist_ok=True)

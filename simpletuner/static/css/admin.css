@@ -348,15 +348,23 @@
 .storage-target-types {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: 1rem;
+    gap: clamp(.5rem, 1.5cqi, 1rem);
     margin-top: 1.25rem;
+}
+
+@container (min-width: 38rem) {
+    .storage-target-types {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
 }
 
 .storage-target-types button {
     display: grid;
-    align-content: start;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    text-wrap: balance;
     gap: .5rem;
-    padding: 1.25rem;
+    padding: clamp(.75rem, 2cqi, 1.25rem);
     text-align: left;
     color: var(--text-primary);
     background: var(--field-bg);
