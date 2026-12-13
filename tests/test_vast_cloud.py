@@ -12,7 +12,10 @@ from fastapi import FastAPI
 
 from simpletuner.simpletuner_sdk.server.models.worker import Worker, WorkerStatus, WorkerType
 from simpletuner.simpletuner_sdk.server.routes.cloud import router, vast
+from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
+from simpletuner.simpletuner_sdk.server.services.cloud.auth.quotas import QuotaChecker
 from simpletuner.simpletuner_sdk.server.services.cloud.provider_registry import get_available_provider_ids, get_provider_ids
+from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
 from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_OFFERS_URL, VastClient, worker_environment
 from simpletuner.simpletuner_sdk.server.services.worker_credentials import hash_token
 
@@ -29,7 +32,14 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.app.dependency_overrides[vast.check_vast_access] = lambda: self.user
         self.app.dependency_overrides[vast.manage_workers] = lambda: self.user
         directory = self.enterContext(tempfile.TemporaryDirectory())
+        tmp = Path(directory)
+        self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
         self.store = vast.WorkerPoolStore(Path(directory) / "prefs.db")
+        self.jobs = AsyncJobStore(tmp)
+        await self.jobs._ensure_initialized()
+        self.addAsyncCleanup(self.jobs.close)
+        self.enterContext(patch.object(AsyncJobStore, "_instance", self.jobs))
+        self.enterContext(patch.object(QuotaChecker, "get_effective_quotas", return_value={}))
         await self.store.ensure_initialized()
         self.addAsyncCleanup(self.store.close)
         self.app.dependency_overrides[vast.get_pool_store] = lambda: self.store
@@ -449,6 +459,14 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
             repo.create_worker.assert_not_awaited()
             body["min_upload_mbps"] = 300
+            await self.jobs.save_provider_config(
+                "vast", dict(cost_limit_amount=0.000001, cost_limit_enabled=True, cost_limit_action="block")
+            )
+            denied = await self.client.post(path, json=body)
+            self.assertEqual(denied.status_code, 409)
+            self.assertIn("budget", denied.text)
+            repo.create_worker.assert_not_awaited()
+            await self.jobs.save_provider_config("vast", {"cost_limit_enabled": False})
             body["output_destination"] = "@return"
             result = await self.client.post(path, json=body)
             self.assertEqual(result.status_code, 201)
@@ -600,6 +618,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         methods = []
 
         def handler(request):
+            if request.url.path.endswith("/users/current/"):
+                return httpx.Response(200, json={"id": 9})
             methods.append(request.method)
             self.assertEqual(request.headers["authorization"], "Bearer personal-key")
             payload = json.loads(request.content)
@@ -614,6 +634,14 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
 
         request = {"offer_id": 33, "size_gb": 60, "name": "training", "max_usd_per_hour": 0.03}
         with self.mock_vast(handler):
+            await self.jobs.save_provider_config(
+                "vast", dict(cost_limit_amount=0.000001, cost_limit_enabled=True, cost_limit_action="block")
+            )
+            denied = await self.client.post("/api/cloud/providers/vast/volumes", json=request)
+            self.assertEqual(denied.status_code, 409)
+            self.assertIn("budget", denied.text)
+            self.assertFalse(methods)
+            await self.jobs.save_provider_config("vast", {"cost_limit_enabled": False})
             self.assertEqual((await self.client.post("/api/cloud/providers/vast/volumes", json=request)).status_code, 201)
             request["max_usd_per_hour"] = 0.02
             self.assertEqual((await self.client.post("/api/cloud/providers/vast/volumes", json=request)).status_code, 409)

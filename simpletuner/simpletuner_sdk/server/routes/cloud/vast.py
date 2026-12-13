@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -11,9 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, StringConstraints, ValidationError
 
 from ...models.worker import Worker, WorkerStatus, WorkerType
+from ...services.cloud.async_job_store import AsyncJobStore
 from ...services.cloud.auth import require_permission
 from ...services.cloud.auth.models import User
 from ...services.cloud.credential_resolver import get_credential_resolver
+from ...services.cloud.spending import BudgetDenied
 from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
     VAST_IMAGE_PREFIX,
@@ -48,7 +50,7 @@ router = APIRouter(prefix="/providers/vast", dependencies=[Depends(check_vast_ac
 def vast_api_errors():
     try:
         yield
-    except VastOfferConflict as exc:
+    except (BudgetDenied, VastOfferConflict) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except httpx.RequestError as exc:
         raise HTTPException(status_code=503, detail="Could not reach the Vast.ai marketplace. Try again shortly.") from exc
@@ -287,46 +289,68 @@ async def register_vast_worker(
         labels = {"vast_host": str(body.host_id), "vast_machine": str(body.machine_id), "vast_offer": str(body.offer_id)}
         if body.pool:
             labels["vast_pool"] = body.pool
-        try:
-            credentials = await create_worker_credentials(
-                repo,
-                worker_id=worker_id,
-                user_id=user.id,
-                name=f"Vast #{body.host_id} · {offer.gpu_name}",
-                worker_type=WorkerType.PERSISTENT,
-                provider="vast",
-                labels=labels,
+        guard = nullcontext()
+        if client:
+            spending = (await AsyncJobStore.get_instance()).spending
+            hourly = (
+                offer.storage_usd_per_gb_month * body.disk_gb / 730 if body.deployment == "stopped" else offer.usd_per_hour
             )
-        except sqlite3.IntegrityError as exc:
-            raise HTTPException(409, "This registration already exists. Check GPU Workers and Vast instances.") from exc
-        from ..output_storage import set_initial_destination
+            guard = spending.authorize("vast", user.id, hourly / 60)
+        async with guard as hold:
+            try:
+                credentials = await create_worker_credentials(
+                    repo,
+                    worker_id=worker_id,
+                    user_id=user.id,
+                    name=f"Vast #{body.host_id} · {offer.gpu_name}",
+                    worker_type=WorkerType.PERSISTENT,
+                    provider="vast",
+                    labels=labels,
+                )
+            except sqlite3.IntegrityError as exc:
+                raise HTTPException(409, "This registration already exists. Check GPU Workers and Vast instances.") from exc
+            from ..output_storage import set_initial_destination
 
-        await set_initial_destination(repo, user.id, worker_id, body.output_destination)
-        if not client:
-            return {"worker_id": worker_id, "token": credentials.token}
-        try:
-            instance_id = await client.deploy(
-                offer_id=offer.id,
-                worker_id=worker_id,
-                token=credentials.token,
-                url=url,
-                storage_only=body.deployment == "stopped",
-                volume_id=body.volume_id,
-                disk_gb=body.disk_gb,
-            )
-        except (httpx.HTTPStatusError, VastOfferConflict):
-            await repo.delete_worker(worker_id, expected_job_id=None)
-            raise
-        except (httpx.RequestError, ValidationError) as exc:
-            raise HTTPException(
-                502, f"Rental result unknown. Check Vast instances for {worker_id} before retrying."
-            ) from exc
-        labels["vast_instance"] = str(instance_id)
+            await set_initial_destination(repo, user.id, worker_id, body.output_destination)
+            if not client:
+                return {"worker_id": worker_id, "token": credentials.token}
+            try:
+                instance_id = await client.deploy(
+                    offer_id=offer.id,
+                    worker_id=worker_id,
+                    token=credentials.token,
+                    url=url,
+                    storage_only=body.deployment == "stopped",
+                    volume_id=body.volume_id,
+                    disk_gb=body.disk_gb,
+                )
+                await spending.track(
+                    "vast",
+                    f"instance-{instance_id}",
+                    user.id,
+                    hourly,
+                    worker=worker_id,
+                    account=rental["account"],
+                    committed=hold.amount,
+                )
+            except (httpx.HTTPStatusError, VastOfferConflict):
+                await repo.delete_worker(worker_id, expected_job_id=None)
+                raise
+            except (httpx.RequestError, ValidationError) as exc:
+                raise HTTPException(
+                    502, f"Rental result unknown. Check Vast instances for {worker_id} before retrying."
+                ) from exc
+            labels["vast_instance"] = str(instance_id)
         updates = {"labels": labels, "vast_rental": rental}
         if body.deployment == "stopped":
             updates["status"] = "offline"
         await repo.update_worker(worker_id, updates)
-        return {"worker_id": worker_id, "instance_id": instance_id, "deployment": body.deployment}
+        return {
+            "worker_id": worker_id,
+            "instance_id": instance_id,
+            "deployment": body.deployment,
+            "cost_limit_warning": hold.warning,
+        }
 
 
 async def _worker_tags() -> list[str]:
@@ -559,12 +583,21 @@ async def list_vast_volume_offers(size_gb: int = Query(ge=1), client: VastClient
 
 
 @router.post("/volumes", response_model=VastVolumeCreated, status_code=201)
-async def create_vast_volume(volume: CreateVastVolume, client: VastClient = Depends(get_vast_client)) -> VastVolumeCreated:
+async def create_vast_volume(
+    volume: CreateVastVolume, client: VastClient = Depends(get_vast_client), user: User = Depends(check_vast_access)
+) -> VastVolumeCreated:
     with vast_api_errors():
-        result = await client.create(**volume.model_dump())
-        if not result.success:
-            raise HTTPException(status_code=502, detail="Vast.ai did not create the volume.")
-        return result
+        spending = (await AsyncJobStore.get_instance()).spending
+        account = await client.account_id()
+        async with spending.authorize("vast", user.id, volume.max_usd_per_hour / 60) as hold:
+            result = await client.create(**volume.model_dump())
+            if not result.success:
+                raise HTTPException(status_code=502, detail="Vast.ai did not create the volume.")
+            await spending.track(
+                "vast", f"volume-{result.volume_id}", user.id, result.hourly, account=account, committed=hold.amount
+            )
+            result.cost_limit_warning = hold.warning
+            return result
 
 
 @router.delete("/volumes/{volume_id}", response_model=VastMutationResult)
@@ -573,4 +606,5 @@ async def delete_vast_volume(volume_id: int, client: VastClient = Depends(get_va
         result = await client.delete(volume_id)
         if not result.success:
             raise HTTPException(status_code=502, detail="Vast.ai did not delete the volume.")
+        await (await AsyncJobStore.get_instance()).spending.observe("vast", f"volume-{volume_id}", None)
         return result

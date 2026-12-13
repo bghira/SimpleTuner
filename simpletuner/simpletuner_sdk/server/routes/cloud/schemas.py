@@ -44,7 +44,8 @@ class ProviderConfigUpdate(BaseModel):
     webhook_url: Optional[str] = None
     preferences: Optional[Dict[str, Any]] = None
     cost_limit_enabled: Optional[bool] = None
-    cost_limit_amount: Optional[float] = None
+    cost_limit_stop_running: Optional[bool] = None
+    cost_limit_amount: Optional[float] = Field(None, allow_inf_nan=False)
     cost_limit_period: Optional[str] = None
     cost_limit_action: Optional[str] = None
     hardware_info: Optional[Dict[str, Dict[str, Any]]] = None
@@ -177,6 +178,7 @@ class CostLimitStatusResponse(BaseModel):
     period: Optional[str] = None
     action: Optional[str] = None
     current_spend: float = 0.0
+    stop_running: bool = False
     reserved_usd: float = 0.0
     estimated_usd: float = 0.0
     billed_usd: float = 0.0

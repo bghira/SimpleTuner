@@ -45,6 +45,7 @@ def status(config, usage):
         action=config.get("cost_limit_action", "warn"),
         current_spend=usage.spent,
         estimated_usd=usage.estimated,
+        stop_running=config.get("cost_limit_stop_running", False),
         billed_usd=usage.billed,
         reserved_usd=usage.reserved,
         percent_used=round(percent, 1),
@@ -72,6 +73,14 @@ def init_spending(conn):
     conn.execute(
         """CREATE TABLE IF NOT EXISTS budget_holds (
         id TEXT PRIMARY KEY, provider TEXT, user_id INTEGER, amount REAL, expires REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS rental_rates (
+        resource TEXT, start REAL, end REAL, hourly REAL NOT NULL, PRIMARY KEY(resource,start))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS vast_bills (
+        resource TEXT, start REAL, end REAL, amount REAL NOT NULL, PRIMARY KEY(resource,start,end))"""
     )
     # Both upload IDs and account imports can refer to the same prediction.
     values = """
@@ -106,13 +115,23 @@ def init_spending(conn):
         )
 
 
+def _change_rate(conn, resource, rate, now):
+    row = conn.execute("SELECT hourly FROM rental_rates WHERE resource=? AND end IS NULL", (resource,)).fetchone()
+    if row and row[0] == rate:
+        return
+    conn.execute("UPDATE rental_rates SET end=? WHERE resource=? AND end IS NULL", (now, resource))
+    if rate is not None:
+        conn.execute("INSERT INTO rental_rates VALUES(?,?,NULL,?)", (resource, now, rate))
+
+
 def _usage(conn, now, days, provider=None, user_id=None):
     params = dict(now=now, cutoff=now - days * 86400, provider=provider, user=user_id)
     scope = "(:provider IS NULL OR provider=:provider) AND (:user IS NULL OR user_id=:user)"
     row = conn.execute(
         f"""WITH costs AS (
-        SELECT end,committed,
-            CASE WHEN amount IS NOT NULL AND end IS NOT NULL THEN amount
+        SELECT end,CASE WHEN provider='vast' AND managed THEN committed*MAX(0,1-(:now-start)/60) ELSE committed END committed,
+            CASE WHEN provider='vast' AND managed THEN 0
+                 WHEN amount IS NOT NULL AND end IS NOT NULL THEN amount
                  ELSE MAX(COALESCE(amount,0), hourly * MAX(0,COALESCE(end,:now)-MAX(start,:cutoff))/3600) END usd
         FROM spending WHERE {scope} AND (end IS NULL OR end>=:cutoff))
         SELECT COALESCE(SUM(usd),0),
@@ -121,7 +140,26 @@ def _usage(conn, now, days, provider=None, user_id=None):
         FROM costs""",
         params,
     ).fetchone()
-    return Usage(estimated=row[0], reserved=row[1])
+    usage = Usage(estimated=row[0], reserved=row[1])
+    if provider is None or provider == "vast":
+        # Replace only the covered part of each rate interval with the provider bill.
+        rates = conn.execute(
+            """WITH owned AS (
+              SELECT resource FROM spending WHERE provider='vast' AND managed=1 AND (:user IS NULL OR user_id=:user)),
+            rates AS (SELECT resource,MAX(start,:cutoff) a,MIN(COALESCE(end,:now),:now) b,hourly
+              FROM rental_rates JOIN owned USING(resource) WHERE end IS NULL OR end>:cutoff),
+            bills AS (SELECT resource,MAX(start,:cutoff) a,MIN(end,:now) b,amount/(end-start) per_second
+              FROM vast_bills JOIN owned USING(resource) WHERE end>:cutoff AND start<:now)
+            SELECT COALESCE(SUM(hourly*MAX(0,b-a-COALESCE((
+                SELECT SUM(MAX(0,MIN(bills.b,rates.b)-MAX(bills.a,rates.a)))
+                FROM bills WHERE bills.resource=rates.resource),0))/3600),0),
+                (SELECT COALESCE(SUM((b-a)*per_second),0) FROM bills)
+            FROM rates""",
+            params,
+        ).fetchone()
+        usage.estimated += rates[0]
+        usage.billed += rates[1]
+    return usage
 
 
 @dataclass
@@ -143,6 +181,70 @@ class Spending:
 
         return await asyncio.to_thread(read)
 
+    async def track(self, provider, resource, user_id, hourly, *, worker=None, account=None, committed=0, if_new=False):
+        """Bind an accepted resource before releasing its admission hold."""
+
+        def record():
+            with self.jobs.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                result = conn.execute(
+                    """INSERT INTO spending(provider,resource,user_id,account,worker,start,hourly,committed,managed)
+                    VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(provider,resource) DO UPDATE SET
+                    user_id=excluded.user_id, account=COALESCE(excluded.account,spending.account),
+                    start=excluded.start, worker=excluded.worker, hourly=excluded.hourly, committed=excluded.committed, managed=1, end=NULL WHERE NOT ?""",
+                    (provider, resource, user_id, account, worker, now, hourly, committed, if_new),
+                )
+                if provider == "vast" and result.rowcount:
+                    _change_rate(conn, resource, hourly, now)
+
+        await asyncio.to_thread(record)
+
+    async def rentals(self):
+        def read():
+            with self.jobs.transaction() as conn:
+                return [
+                    dict(r)
+                    for r in conn.execute(
+                        """SELECT * FROM spending WHERE managed=1 AND
+                    (end IS NULL OR (provider='vast' AND end>?))""",
+                        (time.time() - 30 * 86400,),
+                    )
+                ]
+
+        return await asyncio.to_thread(read)
+
+    async def observe(self, provider, resource, hourly, *, amount=None, started=None):
+        """None closes an allocation. Zero is an observed free or queued state."""
+
+        def record():
+            with self.jobs.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                updated = conn.execute(
+                    """UPDATE spending SET end=?,hourly=COALESCE(?,hourly),amount=COALESCE(?,amount),
+                    start=COALESCE(?,start) WHERE provider=? AND resource=? AND end IS NULL""",
+                    (now if hourly is None else None, hourly, amount, started, provider, resource),
+                )
+                if updated.rowcount and provider == "vast":
+                    _change_rate(conn, resource, hourly, now)
+
+        await asyncio.to_thread(record)
+
+    async def reconcile_charges(self, account, charges):
+        def record():
+            with self.jobs.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for resource, items in charges.items():
+                    if not conn.execute(
+                        "SELECT 1 FROM spending WHERE provider='vast' AND resource=? AND account=?", (resource, str(account))
+                    ).fetchone():
+                        continue
+                    conn.execute("DELETE FROM vast_bills WHERE resource=?", (resource,))
+                    conn.executemany("INSERT INTO vast_bills VALUES(?,?,?,?)", [(resource, *item) for item in items])
+
+        await asyncio.to_thread(record)
+
     def _reserve(self, provider, user_id, estimate, quotas):
         with self.jobs.transaction() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -159,7 +261,7 @@ class Spending:
                 if (
                     result["is_exceeded"]
                     or projected > result["limit_amount"]
-                    or usage.spent + usage.reserved >= result["limit_amount"]
+                    or (estimate > 0 and usage.spent + usage.reserved >= result["limit_amount"])
                 ):
                     hold.warning = (
                         result["message"]
@@ -171,7 +273,7 @@ class Spending:
             for days, quota in quotas:
                 usage = _usage(conn, now, days, user_id=user_id)
                 used = usage.spent + usage.reserved
-                if used >= quota.limit_value or used + estimate > quota.limit_value:
+                if usage.spent >= quota.limit_value or used + estimate > quota.limit_value:
                     hold.warning = f"User {quota.quota_type.value} quota would be exceeded."
                     if quota.action.value == "block":
                         raise BudgetDenied(hold.warning)
