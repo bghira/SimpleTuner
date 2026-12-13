@@ -14044,7 +14044,10 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                                         last_context: 'Fixture handoff',
                                     })},
                                 });
-                                const command = {id: 'cmd-1', type: 'command_execution', command: 'git status'};
+                                const command = {
+                                    id: 'cmd-1', type: 'command_execution',
+                                    command: 'git status -- ' + 'nested/'.repeat(24) + 'file.py\\ngit diff --stat',
+                                };
                                 const started = JSON.stringify({type: 'item.started', item: command});
                                 const completed = JSON.stringify({
                                     type: 'item.completed',
@@ -14373,9 +14376,14 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertEqual(events.text.count("Show output"), 1)
         self.assertNotIn("command_execution", events.text)
         self.assertNotIn("Clean", events.text)
-        click_button("Show output", "agents-run-output")
-        wait.until(EC.text_to_be_present_in_element(run_events, "<b>Clean</b>"))
-        click_button("Hide output", "agents-run-output")
+        toggle = events.find_element(By.CSS_SELECTOR, "button[aria-expanded]")
+        for label in ("Show output", "Hide output"):
+            wait.until(lambda _: toggle.text == label)
+            self.assertLessEqual(toggle.get_property("scrollWidth"), toggle.get_property("clientWidth"))
+            self.assertLessEqual(events.get_property("scrollWidth"), events.get_property("clientWidth"))
+            click_element(toggle)
+            if label == "Show output":
+                wait.until(EC.text_to_be_present_in_element(run_events, "<b>Clean</b>"))
         wait.until(lambda _: "Clean" not in events.text)
         click_button("Next page", "agents-run-output")
         wait.until(EC.text_to_be_present_in_element(run_events, "<script>literal log output</script>"))
