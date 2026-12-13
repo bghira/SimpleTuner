@@ -306,7 +306,6 @@ class AuthMiddleware:
         if session_id:
             user = await self.store.get_session_user(session_id)
             if user:
-                logger.debug("Authenticated via session: %s", user.username)
                 return AuthContext(
                     user=user,
                     session_id=session_id,
