@@ -1,3 +1,4 @@
+{% from 'macros/page_tabs.html' import section_tabs %}
 <!-- templates/checkpoints_tab.html - Training Checkpoints Management -->
 {% from 'partials/hero_cta.html' import hero_cta %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
@@ -10,13 +11,9 @@
      data-tab-name="checkpoints"
      x-data="checkpointsManager()">
 
-    <div class="nav nav-tabs mb-3" role="tablist" aria-label="Checkpoint tools" @keydown="navigateSettingsTabs($event)">
-        {% for key, label in [('checkpoints', 'Checkpoints'), ('cleanup', 'Cleanup'), ('usage', 'Usage calculator'), ('inference', 'Inference')] %}
-        <button type="button" role="tab" class="nav-link" id="checkpoint-tab-{{ key }}" aria-controls="checkpoint-panel-{{ key }}"
-                :class="{active: section === '{{ key }}'}" :aria-selected="section === '{{ key }}'"
-                :tabindex="section === '{{ key }}' ? 0 : -1" @click="selectSection('{{ key }}')">{{ label }}</button>
-        {% endfor %}
-    </div>
+    {{ section_tabs('Checkpoint tools', 'checkpoint', [
+        ('checkpoints', 'Checkpoints'), ('cleanup', 'Cleanup'), ('usage', 'Usage calculator'), ('inference', 'Inference')
+    ], 'section', 'selectSection') }}
 
     <section id="checkpoint-panel-checkpoints" role="tabpanel" aria-labelledby="checkpoint-tab-checkpoints"
              x-show="section === 'checkpoints'" x-cloak>

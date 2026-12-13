@@ -1,6 +1,24 @@
 (function() {
     const STORAGE_KEY = 'simpletuner-active-tab';
 
+    window.navigateSettingsTabs = event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]:not(:disabled, [aria-disabled="true"])')];
+        const index = tabs.indexOf(event.target);
+        if (index < 0) return;
+        const next = {
+            ArrowLeft: (index + tabs.length - 1) % tabs.length,
+            ArrowRight: (index + 1) % tabs.length,
+            Home: 0,
+            End: tabs.length - 1,
+            ' ': index,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
+    };
+
     function getContentElementFromButton(button) {
         const targetId = button.getAttribute('data-bs-target');
         if (!targetId) {

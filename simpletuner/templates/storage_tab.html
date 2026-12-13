@@ -1,3 +1,4 @@
+{% from 'macros/page_tabs.html' import section_tabs %}
 {% from 'partials/hero_cta.html' import hero_cta %}
 <link rel="stylesheet" href="/static/css/admin.css" id="css-admin-storage">
 <link rel="stylesheet" href="/static/css/dataset-wizard.css" id="css-storage-directory-browser">
@@ -13,15 +14,9 @@
     <div class="my-2 text-danger" role="alert" x-show="!showHeroCTA && error" x-text="error"></div>
     <template x-if="!showHeroCTA && settings">
         <fieldset :disabled="busy">
-            <div class="settings-tabs" role="tablist" aria-label="Storage" @keydown="navigateSettingsTabs($event)">
-                {% for key, label, icon in [('outputs', 'Training outputs', 'fa-folder-open'), ('targets', 'Storage targets', 'fa-hard-drive'), ('cache', 'Model cache', 'fa-layer-group')] %}
-                <button type="button" role="tab" id="storage-tab-{{ key }}" aria-controls="storage-panel-{{ key }}"
-                        :aria-selected="tab === '{{ key }}'" :tabindex="tab === '{{ key }}' ? 0 : -1"
-                        @click="switchTab('{{ key }}')">
-                    <i class="fas {{ icon }} me-2" aria-hidden="true"></i>{{ label }}
-                </button>
-                {% endfor %}
-            </div>
+            {{ section_tabs('Storage', 'storage', [
+                ('outputs', 'Training outputs'), ('targets', 'Storage targets'), ('cache', 'Model cache')
+            ], 'tab', 'switchTab') }}
             <div class="my-2 text-success" role="status" x-show="notice" x-text="notice"></div>
             <section class="storage-panel" id="storage-panel-outputs" role="tabpanel" aria-labelledby="storage-tab-outputs"
                      x-show="tab === 'outputs'">

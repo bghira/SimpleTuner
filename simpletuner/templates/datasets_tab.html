@@ -1,3 +1,4 @@
+{% from 'macros/page_tabs.html' import section_tabs %}
 <!-- templates/datasets_tab.html - Datasets configuration tab content -->
 {% from 'partials/hero_cta.html' import hero_cta %}
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
@@ -97,30 +98,13 @@
      x-data="datasetWizardComponent()"
      x-init="loadHints(); init()">
 
-    <!-- Sub-tab navigation: Configuration | Viewer | Captioning -->
-    <div class="dataset-subtab-nav mb-3">
-        <button type="button"
-                class="dataset-subtab-btn"
-                :class="{ 'active': activeSubTab === 'configuration' }"
-                @click="activeSubTab = 'configuration'; sessionStorage.setItem('dataset-viewer-subtab', 'configuration')">
-            <i class="fas fa-cog me-1"></i> Configuration
-        </button>
-        <button type="button"
-                class="dataset-subtab-btn"
-                :class="{ 'active': activeSubTab === 'viewer' }"
-                @click="activeSubTab = 'viewer'; sessionStorage.setItem('dataset-viewer-subtab', 'viewer'); window.dispatchEvent(new CustomEvent('viewer-tab-activated'))">
-            <i class="fas fa-eye me-1"></i> Viewer
-        </button>
-        <button type="button"
-                class="dataset-subtab-btn"
-                :class="{ 'active': activeSubTab === 'captioning' }"
-                @click="activeSubTab = 'captioning'; sessionStorage.setItem('dataset-viewer-subtab', 'captioning')">
-            <i class="fas fa-closed-captioning me-1"></i> Captioning
-        </button>
-    </div>
+    {{ section_tabs('Dataset tools', 'dataset', [
+        ('configuration', 'Configuration'), ('viewer', 'Viewer'), ('captioning', 'Captioning')
+    ], 'activeSubTab', 'selectSubTab') }}
 
     <!-- Configuration Sub-tab -->
-    <div x-show="activeSubTab === 'configuration'" x-cloak>
+    <div id="dataset-panel-configuration" role="tabpanel" aria-labelledby="dataset-tab-configuration"
+         x-show="activeSubTab === 'configuration'" x-cloak>
 
     <!-- Hero CTA - Introduction to datasets -->
     {% call hero_cta(
@@ -703,12 +687,14 @@
     <!-- End Configuration Sub-tab -->
 
     <!-- Viewer Sub-tab -->
-    <div x-show="activeSubTab === 'viewer'" x-cloak>
+    <div id="dataset-panel-viewer" role="tabpanel" aria-labelledby="dataset-tab-viewer"
+         x-show="activeSubTab === 'viewer'" x-cloak>
         {% include 'dataset_viewer_tab.html' %}
     </div>
 
     <!-- Captioning Sub-tab -->
-    <div x-show="activeSubTab === 'captioning'" x-cloak>
+    <div id="dataset-panel-captioning" role="tabpanel" aria-labelledby="dataset-tab-captioning"
+         x-show="activeSubTab === 'captioning'" x-cloak>
         {% include 'dataset_captioning_tab.html' %}
     </div>
 

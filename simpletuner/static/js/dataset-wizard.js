@@ -78,6 +78,11 @@
             wizardTitle: 'Create Dataset - Step 1',
             saving: false,
             activeSubTab: sessionStorage.getItem('dataset-viewer-subtab') || 'configuration',
+            selectSubTab(tab) {
+                this.activeSubTab = tab;
+                sessionStorage.setItem('dataset-viewer-subtab', tab);
+                if (tab === 'viewer') window.dispatchEvent(new CustomEvent('viewer-tab-activated'));
+            },
 
             // Dataset blueprints from API
             blueprints: [],

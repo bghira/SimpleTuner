@@ -30,6 +30,10 @@
     border-color: var(--glass-border) var(--glass-border) transparent;
 }
 
+.nav-tabs[role="tablist"] .nav-link:is(:disabled, [aria-disabled="true"]) {
+    opacity: 0.65;
+}
+
 .nav-tabs .nav-link i {
     margin-right: 0.5rem;
 }
