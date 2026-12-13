@@ -82,6 +82,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         return manager
 
     def vast(self, request):
+        if request.url.path == "/api/v0/instances/" and request.method == "GET":
+            return httpx.Response(200, json={"instances": [self.instance]})
         self.assertEqual(request.url.path, "/api/v0/instances/42/")
         if request.method == "GET":
             return httpx.Response(200, json={"instances": self.instance})
@@ -417,6 +419,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         from simpletuner.simpletuner_sdk.server.routes.queue import LocalJobSubmitRequest, submit_local_job
         from simpletuner.simpletuner_sdk.server.services import config_store, webui_state
 
+        self.instance["disk_space"] = 1
         with (
             patch.object(webui_state, "WebUIStateStore") as state,
             patch.object(config_store, "ConfigStore") as configs,
@@ -425,7 +428,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             state.return_value.get_defaults_bundle.return_value = {"resolved": {"output_dir": "."}}
             configs.return_value.config_dir = Path(".")
             configs.return_value.load_config.return_value = (
-                {"model_family": "sdxl"},
+                {"model_family": "sdxl", "pretrained_model_name_or_path": "local-test-model"},
                 SimpleNamespace(allow_mixed_gpu_models=False),
             )
             request = LocalJobSubmitRequest(
@@ -434,12 +437,15 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             preview = await submit_local_job(request, self.user)
             self.assertEqual(preview.status, "on_demand")
             self.assertIn("paid GPU", preview.reason)
+            self.assertIn("Vast #31 has 1 GB allocated", preview.disk_warnings[0])
             request.preview_workers = False
             request.no_wait = True
             self.assertFalse((await submit_local_job(request, self.user)).success)
             self.assertEqual(self.actions, [])
             request.no_wait = False
-            self.assertEqual((await submit_local_job(request, self.user)).status, "queued")
+            submitted = await submit_local_job(request, self.user)
+            self.assertEqual(submitted.status, "queued")
+            self.assertEqual(submitted.disk_warnings, preview.disk_warnings)
             self.assertEqual(self.actions, ["running"])
 
     async def test_only_owner_can_wake_a_standalone_rental(self):

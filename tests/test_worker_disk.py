@@ -150,7 +150,7 @@ class WorkerDiskTest(unittest.TestCase):
         projections["transformer_blocks.0.ff.net.2.weight"] = SimpleNamespace(shape=[2048, 8192])
         api = self.mock_hub(weights)
         api.parse_safetensors_file_metadata.return_value = SimpleNamespace(tensors=projections)
-        from simpletuner.simpletuner_sdk.server.routes import datasets, training
+        from simpletuner.simpletuner_sdk.server.routes import datasets
         from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver
 
         with (
@@ -159,7 +159,7 @@ class WorkerDiskTest(unittest.TestCase):
         ):
             login = resolver.return_value.get_worker_hf_token = AsyncMock(return_value="personal")
             store = SimpleNamespace(config_dir=self.root)
-            result = asyncio.run(training._worker_disk(config, store, {}, SimpleNamespace(id=42)))
+            result = asyncio.run(worker_disk.estimate_disk(config, store, {}, SimpleNamespace(id=42)))
             login.assert_awaited_once_with(42)
         worker_disk.HfApi.assert_called_once_with(token="personal")
         api.model_info.assert_called_once_with(repo, revision="main", files_metadata=True, timeout=3)
@@ -173,6 +173,42 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertFalse(result["partial"])
         self.assertIn("step 100", str(result["notes"]))
         self.assertNotIn("personal", json.dumps(result))
+
+    def test_vast_launch_compares_each_allocation_against_copy_and_resume_estimates(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud import worker_costs
+
+        def worker(name, requested=None, label=None, provider="vast"):
+            return SimpleNamespace(
+                worker_id=name,
+                name=name,
+                provider=provider,
+                vast_rental={"filters": {"disk_gb": requested}},
+                labels={"vast_disk_gb": label} if label else {},
+            )
+
+        hosts = [
+            worker("live", requested=100),
+            worker("equal", requested=30),
+            worker("pool", label="50"),
+            worker("unknown"),
+            worker("other", provider="worker"),
+        ]
+        estimate = dict(
+            disk_gb=30, resume_disk_gb=40, copy=dict(disk_gb=50, resume_disk_gb=60), partial=False, cache_partial=True
+        )
+        with (
+            patch.object(worker_disk, "estimate_disk", return_value=estimate),
+            patch.object(worker_costs, "worker_costs", return_value={"live": SimpleNamespace(disk_gb=25.5)}) as costs,
+        ):
+            disk = asyncio.run(worker_disk.estimate_launch_disk({}, None, hosts, SimpleNamespace(id=7)))
+        costs.assert_awaited_once_with(hosts[:-1], 7)
+        self.assertEqual(len(disk["warnings"]), 1)
+        self.assertIn("live has 25.5 GB allocated. Estimated disk use is at least 30 GB", disk["warnings"][0])
+        self.assertEqual(len(disk["resume_warnings"]), 2)
+        self.assertEqual(len(disk["copy"]["warnings"]), 2)
+        self.assertEqual(len(disk["copy"]["resume_warnings"]), 3)
+        self.assertIn("pool has 50 GB requested", disk["copy"]["resume_warnings"][-1])
+        self.assertIsNone(disk["allocations"][-1]["gb"])
 
     def test_marketplace_includes_container_before_rounding_cosmos_estimate(self):
         from simpletuner.simpletuner_sdk.server.routes import datasets, training

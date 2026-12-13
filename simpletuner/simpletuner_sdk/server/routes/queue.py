@@ -623,6 +623,7 @@ class LocalJobSubmitResponse(BaseModel):
     status: Optional[str] = None  # "running", "queued", "rejected", "blocked", "dispatched"
     allocated_gpus: Optional[List[int]] = None
     allocated_worker_id: Optional[str] = None
+    disk_warnings: list[str] = Field(default_factory=list)
     storage_required: bool = False
     vast_repair_required: bool = False
     vast_retryable: bool = Field(default=False, exclude=True)
@@ -660,6 +661,7 @@ async def submit_selected_worker_job(
         on_demand_instance=on_demand_instance,
         target_worker_ids=ids if len(ids) > 1 else None,
         dataloader=dataloader,
+        disk_store=store if launch is None else None,
         allow_mixed_gpu_models=allow_mixed_gpu_models,
     )
 
@@ -676,6 +678,7 @@ async def submit_worker_job(
     saved_config_revision: str | None = None,
     allow_mixed_gpu_models: bool = False,
     dataloader: Optional[list] = None,
+    disk_store=None,
     launch=None,
 ) -> LocalJobSubmitResponse:
     """Queue a configuration snapshot and let the worker scheduler assign it."""
@@ -694,6 +697,7 @@ async def submit_worker_job(
     metadata = {"config": dict(config), "target": "worker"}
     if not group_check and not user:
         return LocalJobSubmitResponse(success=False, error="Sign in to configure worker output storage.")
+    disk_warnings = []
     if target_worker_id and not group_check:
         from ..services.output_storage import StorageConflict, prepare_worker_output
 
@@ -735,6 +739,15 @@ async def submit_worker_job(
                 raise StorageConflict("Update all selected workers to read and write full managed checkpoints.")
         except StorageConflict as exc:
             return LocalJobSubmitResponse(success=False, error=str(exc))
+        if disk_store and any(worker.provider == "vast" for worker in workers):
+            from ..services.worker_disk import estimate_launch_disk
+
+            inputs = config if dataloader is None else {**config, "data_backend_config": dataloader}
+            disk = await estimate_launch_disk(inputs, disk_store, workers, user)
+            resume = bool(metadata.get("checkpoint_source")) or str(config.get("resume_from_checkpoint")).startswith(
+                ("s3://", "r2://", "https://")
+            )
+            disk_warnings = disk.get("resume_warnings" if resume else "warnings", [])
     if saved_config_revision is not None:
         metadata["saved_config_revision"] = saved_config_revision
     if group_check:
@@ -770,6 +783,7 @@ async def submit_worker_job(
         job_id=job_id,
         status="queued" if job.status == "pending" else job.status,
         allocated_worker_id=job.metadata.get("worker_id"),
+        disk_warnings=disk_warnings,
         vast_quote_id=job.metadata.get("vast_quote_id"),
         vast_quote_details=job.metadata.get("vast_quote_details"),
         vast_retryable=job.metadata.get("vast_retryable", False),
@@ -868,9 +882,17 @@ async def submit_local_job(
             worker_status = launch_status(hosts[0], user) if len(hosts) == 1 else None
             on_demand = worker_status in ("on_demand", "starting")
             if request.preview_workers:
+                disk_warnings = []
+                if any(worker.provider == "vast" for worker in hosts):
+                    from ..services.worker_disk import estimate_launch_disk
+
+                    disk = await estimate_launch_disk(config, config_store, hosts, user)
+                    resume = config.get("--resume_from_checkpoint", config.get("resume_from_checkpoint"))
+                    disk_warnings = disk.get("resume_warnings" if resume and resume != "None" else "warnings", [])
                 available = all(host.status.value == "idle" and not host.current_job_id for host in hosts)
                 return LocalJobSubmitResponse(
                     success=True,
+                    disk_warnings=disk_warnings,
                     status=worker_status if on_demand else "idle" if available else "busy",
                     reason=(
                         f"{hosts[0].name} (on demand, starts a paid GPU)"

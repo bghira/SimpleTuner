@@ -4,11 +4,8 @@
         <template x-if="!disk.error">
             <div>
                 {% if not marketplace %}
-                <template x-for="allocation in disk.allocations">
-                    <p class="mb-1" :class="allocation.gb < requiredGB && 'text-warning'">
-                        <span x-text="allocation.name"></span> · <span x-text="allocation.gb"></span> GB requested
-                        <strong x-show="allocation.gb < requiredGB">· Below estimate</strong>
-                    </p>
+                <template x-for="warning in (stagingCheckpoint ? space.resume_warnings : space.warnings) || []">
+                    <p class="alert alert-warning mb-2" role="alert" x-text="warning"></p>
                 </template>
                 {% endif %}
                 <p class="mb-1" x-show="disk.local_directories">
@@ -60,6 +57,13 @@
                         <strong x-text="partial ? 'Partial disk estimate per worker' : 'Estimated disk per worker'"></strong>
                         <span x-text="requiredGB ? ' · ' + requiredGB + ' GB' : ' · More information needed'"></span>
                     </summary>
+                <template x-for="allocation in disk.allocations">
+                    <p class="mb-1">
+                        <span x-text="allocation.name"></span> ·
+                        <span x-text="allocation.gb == null ? 'Disk allocation unavailable' :
+                            allocation.gb + (allocation.reported ? ' GB allocated' : ' GB requested')"></span>
+                    </p>
+                </template>
                 {% endif %}
                 <section class="disk-preview" aria-label="Disk estimate per worker">
                     <div class="disk-preview__main">

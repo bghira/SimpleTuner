@@ -425,6 +425,8 @@ def _jobs_submit(args) -> int:
                     "preview_workers": True,
                 },
             )
+            for warning in result.get("disk_warnings", []):
+                print(f"Warning: {warning}")
             print(result.get("reason") or result.get("error"))
             return 0 if result.get("success") else 1
         return _jobs_submit_dry_run(config_name, any_gpu=any_gpu, target=target)
@@ -442,6 +444,8 @@ def _jobs_submit(args) -> int:
     print(f"Submitting job '{config_name}'{' ' + target_desc if target_desc else ''}...")
 
     result = cloud_api_request("POST", "/api/queue/submit", data=request_data)
+    for warning in result.get("disk_warnings", []):
+        print(f"Warning: {warning}")
 
     if result.get("success"):
         job_id = result.get("job_id", "unknown")

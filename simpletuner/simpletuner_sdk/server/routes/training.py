@@ -441,31 +441,10 @@ class WorkerDiskInputs(BaseModel):
         return name
 
 
-async def _worker_disk(config, store, inputs, user):
-    from ..services.cloud.credential_resolver import get_credential_resolver
-    from ..services.worker_disk import WorkerDiskEstimator
-    from .datasets import _dataset_browse_scope
-
-    directory, unrestricted = _dataset_browse_scope()
-
-    def estimate():
-        root = Path(directory).expanduser().resolve() if directory else None
-        return WorkerDiskEstimator(config, store.config_dir, root, unrestricted=unrestricted).estimate(
-            hf_token=token, **inputs
-        )
-
-    token = None
-    if not inputs.get("model_gb") or not inputs.get("trainable_millions"):
-        token = await get_credential_resolver().get_worker_hf_token(user.id)
-    try:
-        return await asyncio.to_thread(estimate)
-    except (ValueError, OSError, TypeError, OverflowError) as exc:
-        logger.info("Worker disk preview unavailable: %s", exc)
-        return {"error": "Could not estimate disk usage. Check model and dataset settings."}
-
-
 @router.post("/worker-disk")
 async def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(get_current_user)):
+    from ..services.worker_disk import estimate_disk
+
     store = training_service.get_config_store()
     environment = inputs.environment or store.get_active_config() or "default"
     try:
@@ -477,15 +456,15 @@ async def estimate_worker_disk(inputs: WorkerDiskInputs, _user: User = Depends(g
         from ..services.cloud.vast_client import VAST_WORKER_IMAGE
 
         values["vast_images"] = [VAST_WORKER_IMAGE]
-    return {"environment": environment, **await _worker_disk(config, store, values, _user)}
+    return {"environment": environment, **await estimate_disk(config, store, values, _user)}
 
 
 async def review_worker_launch(user, workers, environment, config, store):
     from simpletuner.worker_artifacts import wants_worker_outputs
 
     from ..services.cloud.storage.job_repository import get_job_repository
-    from ..services.cloud.vast_client import VAST_WORKER_IMAGE
     from ..services.output_storage import OutputStore, StorageConflict, return_directory
+    from ..services.worker_disk import estimate_launch_disk
     from ..services.worker_resume import target_identity
 
     lead = workers[0]
@@ -511,10 +490,7 @@ async def review_worker_launch(user, workers, environment, config, store):
         ),
         None,
     )
-    images = [
-        (worker.vast_rental or {}).get("image") or VAST_WORKER_IMAGE for worker in workers if worker.provider == "vast"
-    ]
-    disk = await _worker_disk(config, store, {"vast_images": images}, user)
+    disk = await estimate_launch_disk(config, store, workers, user)
     if disk.get("copy"):
         from ..services.worker_dataset_copy import check_copy_workers
 
@@ -525,13 +501,6 @@ async def review_worker_launch(user, workers, environment, config, store):
             disk["copy_error"] = str(exc)
         else:
             disk["copy"]["workers"] = len(workers)
-    disk["allocations"] = []
-    for worker in workers:
-        if worker.provider == "vast":
-            filters = (worker.vast_rental or {}).get("filters") or {}
-            capacity = filters.get("disk_gb") or worker.labels.get("vast_disk_gb")
-            if capacity:
-                disk["allocations"].append({"name": worker.name, "gb": capacity})
     review = {
         "disk": disk,
         "output": choice,
@@ -673,21 +642,23 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                         retryable=result.vast_retryable,
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
-            preference_message = ""
+            launch_notices = "".join(
+                f'<p class="alert alert-warning" role="alert">{escape(warning)}</p>' for warning in result.disk_warnings
+            )
             if launch and launch.remember != "run":
                 from ..services.output_storage import OutputStore
 
                 try:
                     OutputStore().remember_output(_user.id, ids[0], launch)
                 except ValueError as exc:
-                    preference_message = f'<p role="alert">Job submitted. Default was not saved. {escape(str(exc))}</p>'
+                    launch_notices += f'<p role="alert">Job submitted. Default was not saved. {escape(str(exc))}</p>'
             if on_demand and result.status == "queued" and selected[0].provider == "vast":
-                return _vast_launch_notice(result.job_id, selected[0].name, selected[0].worker_id) + preference_message
+                return _vast_launch_notice(result.job_id, selected[0].name, selected[0].worker_id) + launch_notices
             names = ", ".join(escape(w.name) for w in selected)
             state = "queued for" if result.status == "queued" else "submitted to"
             return (
                 f'<div class="alert alert-info">Training {state} <strong>{names}</strong>.'
-                f"<br><small>Job ID: {escape(result.job_id)}</small></div>{preference_message}"
+                f"<br><small>Job ID: {escape(result.job_id)}</small></div>{launch_notices}"
             )
 
         result = training_service.start_training_job(

@@ -11603,6 +11603,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
         from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+        from simpletuner.simpletuner_sdk.server.services.worker_repository import WorkerRepository
         from simpletuner.worker_agent import WorkerConfig
         from simpletuner.worker_dataset_copy import DatasetCopy
         from tests.test_checkpoint_storage import save
@@ -11675,6 +11676,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.addCleanup(
                 requests.delete, f"{self.base_url}/api/admin/workers/{worker['worker_id']}?force=true", timeout=5
             )
+            with patch.dict(WorkerRepository._instances, clear=True):
+                workers = WorkerRepository(self.home_path / ".simpletuner" / "cloud" / "workers.db")
+                asyncio.run(
+                    workers.update_worker(worker["worker_id"], {"provider": "vast", "labels": {"vast_disk_gb": "1"}})
+                )
             auth = {"X-Worker-Token": worker["token"]}
             requests.post(
                 f"{self.base_url}/api/workers/register",
@@ -11718,11 +11724,15 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 self.assertEqual(copy.first_selected_option.text, "Use existing worker paths")
                 self.assertIn("Dataset transfer · 0 B", output.text)
                 self.assertIn("12 B per worker", output.text)
+                warning = output.find_element(By.CSS_SELECTOR, ".alert-warning[role=alert]")
+                self.assertIn(f"{name} has 1 GB requested", warning.text)
+                self.assertIn("Estimated disk use", warning.text)
+                self.assertIn("Training may run out of disk space", warning.text)
                 summary = output.find_element(By.CSS_SELECTOR, "details summary")
                 summary.click()
                 self.assertIn("VAE latent cache", output.text)
                 self.assertIn("Text embedding cache", output.text)
-                self.assertNotIn("Container image", output.text)
+                self.assertIn("Container image", output.text)
                 details = output.find_element(By.CSS_SELECTOR, ".disk-preview__details summary")
                 details.click()
                 self.assertIn("1 cached sample", output.text)
