@@ -60,8 +60,11 @@ class AgentStore(BaseSQLiteStore):
             )
             db.execute("BEGIN IMMEDIATE")
             initialize_waits(db)
+            if "trigger_error" not in {row["name"] for row in db.execute("PRAGMA table_info(agent_signals)")}:
+                db.execute("ALTER TABLE agent_signals ADD COLUMN trigger_error TEXT")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_runs)")}
             for name, kind in (
+                ("trigger_error", "TEXT"),
                 ("attempt", "INTEGER"),
                 ("outcome", "TEXT"),
                 ("failure_version", "TEXT"),
@@ -109,6 +112,7 @@ class AgentStore(BaseSQLiteStore):
             ):
                 db.execute(f"DROP TRIGGER IF EXISTS agent_job_{name}")
                 changed = "AND OLD.status != NEW.status" if name == "transition" else ""
+                trigger_error = "NULL" if name == "submitted" else "CASE WHEN NEW.status='failed' THEN NEW.error_message END"
                 db.execute(
                     f"""
                     CREATE TRIGGER agent_job_{name} AFTER {operation} ON jobs
@@ -116,9 +120,9 @@ class AgentStore(BaseSQLiteStore):
                         AND NOT COALESCE(json_extract(NEW.metadata, '$.imported'), 0)
                         AND json_extract(NEW.metadata,'$.parent_job_id') IS NULL {changed}
                     BEGIN
-                        INSERT OR IGNORE INTO agent_signals(template_id,job_id,event,series)
+                        INSERT OR IGNORE INTO agent_signals(template_id,job_id,event,series,trigger_error)
                         SELECT t.id, NEW.job_id, {event},
-                            json_array(NEW.user_id,NEW.provider,COALESCE(NEW.config_name,NEW.job_id))
+                            json_array(NEW.user_id,NEW.provider,COALESCE(NEW.config_name,NEW.job_id)), {trigger_error}
                         FROM agent_templates t WHERE json_extract(t.data,'$.enabled') AND (
                             {event} IN (SELECT value FROM json_each(t.data,'$.events'))
                             OR ({event}='job.completed' AND 'job.failed' IN (SELECT value FROM json_each(t.data,'$.events')))
@@ -129,7 +133,9 @@ class AgentStore(BaseSQLiteStore):
 
             # Retire automatic work queued by older account imports, preserving run history.
             imported = "SELECT job_id FROM jobs WHERE json_extract(metadata, '$.imported')=1"
-            db.execute(f"UPDATE agent_signals SET processed=1 WHERE processed=0 AND job_id IN ({imported})")
+            db.execute(
+                f"UPDATE agent_signals SET processed=1,trigger_error=NULL WHERE processed=0 AND job_id IN ({imported})"
+            )
             db.execute(
                 f"""UPDATE agent_runs SET status='cancelled' WHERE event!='manual'
                     AND status='queued' AND job_id IN ({imported})"""
@@ -229,11 +235,11 @@ class AgentStore(BaseSQLiteStore):
         )
 
     @staticmethod
-    def _enqueue(db, template_id, job_id, event, template):
+    def _enqueue(db, template_id, job_id, event, template, trigger_error=None):
         run_id = uuid4().hex
         db.execute(
-            "INSERT INTO agent_runs(id,template_id,job_id,event,status,template) VALUES(?,?,?,?,'queued',?)",
-            (run_id, template_id, job_id, event, template),
+            "INSERT INTO agent_runs(id,template_id,job_id,event,status,template,trigger_error) VALUES(?,?,?,?,'queued',?,?)",
+            (run_id, template_id, job_id, event, template, trigger_error),
         )
         return run_id
 
@@ -312,8 +318,10 @@ class AgentStore(BaseSQLiteStore):
                         (*series, event),
                     ).fetchone()[0]
                     if n % template["threshold"] == 0:
-                        self._enqueue(db, signal["template_id"], signal["job_id"], event, signal["data"])
-                db.execute("UPDATE agent_signals SET processed=1 WHERE seq=?", (signal["seq"],))
+                        self._enqueue(
+                            db, signal["template_id"], signal["job_id"], event, signal["data"], signal["trigger_error"]
+                        )
+                db.execute("UPDATE agent_signals SET processed=1,trigger_error=NULL WHERE seq=?", (signal["seq"],))
             row = db.execute(
                 """SELECT r.id,r.touched FROM agent_runs r
                    LEFT JOIN agent_event_waits w ON w.kind='run' AND w.target_id=r.id
@@ -362,7 +370,7 @@ class AgentStore(BaseSQLiteStore):
                 (state,),
             )
             return db.execute(
-                f"UPDATE agent_runs SET history_state='cleared',output='',failure_version=NULL WHERE {eligible}",
+                f"UPDATE agent_runs SET history_state='cleared',output='',trigger_error=NULL,failure_version=NULL WHERE {eligible}",
                 (state,),
             ).rowcount
 
@@ -408,7 +416,12 @@ class AgentStore(BaseSQLiteStore):
         with self.transaction() as db:
             db.execute("BEGIN")
             row = db.execute(
-                f"SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,history_state FROM agent_runs WHERE id=?",
+                f"""SELECT {RUN_SUMMARY},output,outcome,acknowledged_at,history_state,trigger_error,
+                           CASE WHEN trigger_error IS NULL AND event IN ('job.failed','host.unavailable')
+                                     AND history_state!='cleared' THEN
+                               (SELECT error_message FROM jobs WHERE job_id=agent_runs.job_id AND status='failed')
+                           END AS current_job_error
+                    FROM agent_runs WHERE id=?""",
                 (run_id,),
             ).fetchone()
             if not row:

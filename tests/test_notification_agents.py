@@ -83,6 +83,47 @@ class AgentTest(unittest.TestCase):
         self.assertIsNone(restarted.next_run())
         self.assertEqual(len(restarted.runs()), 1)
 
+    def test_history_preserves_failure_message_from_before_dispatch(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.store.save_template(
+            AgentTemplate(name="Repair", prompt="Inspect", enabled=True, events=["job.failed"]), "job-repair"
+        )
+        self.job("training")
+        error = "ValueError: missing captions\nDataset: <training>"
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE jobs SET status='failed',error_message=? WHERE job_id='training'", (error,))
+            db.execute("UPDATE jobs SET status='pending',error_message=NULL WHERE job_id='training'")
+        run_id = self.store.next_run()
+        self.assertEqual(self.store.run(run_id)["trigger_error"], error)
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE jobs SET status='failed',error_message='Later error' WHERE job_id='training'")
+        run = self.store.run(run_id)
+        self.assertEqual(run["trigger_error"], error)
+        self.assertIsNone(run["current_job_error"])
+        self.assertNotIn("trigger_error", self.store.runs()[0])
+        manual = self.store.manual("job-repair", "training")
+        self.assertIsNone(manual["trigger_error"])
+        self.assertIsNone(manual["current_job_error"])
+
+    def test_history_exposes_surviving_job_error_separately_for_legacy_failures(self):
+        self.store.save_config(AgentConfig(enabled=True))
+        self.store.save_template(
+            AgentTemplate(name="Repair", prompt="Inspect", enabled=True, events=["job.failed"]), "job-repair"
+        )
+        self.job("legacy", "failed")
+        run_id = self.store.next_run()
+        with self.jobs.transaction() as db:
+            db.execute("UPDATE jobs SET error_message='Recorded on the job' WHERE job_id='legacy'")
+            for trigger in ("submitted", "initial", "transition"):
+                db.execute(f"DROP TRIGGER agent_job_{trigger}")
+            db.execute("ALTER TABLE agent_signals DROP COLUMN trigger_error")
+            db.execute("ALTER TABLE agent_runs DROP COLUMN trigger_error")
+        AgentStore.reset_instance()
+        upgraded = AgentStore(self.jobs.get_database_path())
+        run = upgraded.run(run_id)
+        self.assertIsNone(run["trigger_error"])
+        self.assertEqual(run["current_job_error"], "Recorded on the job")
+
     def test_upgrade_retires_automatic_repairs_for_legacy_imports(self):
         self.store.save_config(AgentConfig(enabled=True))
         template = AgentTemplate(name="repair", prompt="inspect", enabled=True, events=["job.failed"])
