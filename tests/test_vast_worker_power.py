@@ -399,9 +399,10 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 self.refusal = httpx.Response(200, json={"success": False, "msg": "<secret> No available GPUs"})
                 refused = await api.post("/api/training/start", headers=headers)
                 self.assertIn("Training did not start on Vast #31", refused.text)
-                self.assertIn("select another worker", refused.text)
+                self.assertIn(">Queue</button>", refused.text)
+                self.assertIn(">Select another host</button>", refused.text)
                 self.assertNotIn("Repair worker", refused.text)
-                self.assertIn("https://console.vast.ai/instances/", refused.text)
+                self.assertNotIn("Manage Vast instances", refused.text)
                 self.assertNotIn("secret", refused.text)
                 self.assertEqual(self.actions, ["running"])
                 self.refusal = None
@@ -612,6 +613,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.submit()
                 self.assertFalse(result.success)
                 self.assertIn(expected, result.error)
+                self.assertEqual(result.vast_retryable, expected in ("no free GPU", "lacks the resources"))
                 self.assertIn("#42", result.error)
                 self.assertNotIn("secret", result.error)
                 record = await self.repo.get_worker(self.worker.worker_id)
@@ -969,24 +971,122 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.metadata["vast_quote"]["storage"], self.offer["storage_cost"])
         self.assertFalse(self.contracts)
 
-    async def test_deleted_legacy_worker_requires_one_owner_approval_and_requotes_higher_rate(self):
+    def training_api(self):
         from fastapi import FastAPI
 
         from simpletuner.simpletuner_sdk.server.routes import training
         from simpletuner.simpletuner_sdk.server.services.cloud.storage import job_repository
 
+        app = FastAPI()
+        app.include_router(training.router)
+        app.dependency_overrides[training.get_current_user] = lambda: self.user
+        self.enterContext(patch.object(job_repository, "get_job_repository", return_value=self.jobs._jobs))
+        return self.http_client(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+    async def test_missing_replacement_triggers_host_agent(self):
+        from simpletuner.simpletuner_sdk.server.services.agents.store import AgentStore
+        from simpletuner.simpletuner_sdk.server.services.agents.templates import AgentConfig, AgentTemplate
+
+        agents = AgentStore(self.jobs._jobs.get_database_path())
+        agents.save_config(AgentConfig(enabled=True))
+        for event in ("job.failed", "host.unavailable"):
+            agents.save_template(AgentTemplate(name=event, prompt="Inspect", enabled=True, events=[event]))
+
+        await self.deleted_rental()
+        with patch.dict(self.offer, duration=30):
+            result = await self.submit()
+        self.assertTrue(result.vast_retryable)
+        agents.next_run()
+        self.assertEqual([(run["job_id"], run["event"]) for run in agents.runs()], [(result.job_id, "host.unavailable")])
+
+    async def test_capacity_retry_reuses_snapshot_and_stops_after_requested_attempts(self):
+        await self.deleted_rental()
+        self.offer["duration"] = 30
+        result = await self.submit(config={"seed": 42})
+        self.assertTrue(result.vast_retryable)
+        api = await self.enterAsyncContext(self.training_api())
+        path = f"/api/training/vast-retry/{result.job_id}"
+        settings = {"interval_minutes": 2, "limit": "attempts", "value": 2}
+        with patch.object(self.user, "id", 99):
+            self.assertEqual((await api.post(path, json=settings)).status_code, 404)
+        for change in ({"interval_minutes": 0}, {"value": -1}, {"value": 1.2}, {"limit": "minutes", "value": 1}):
+            self.assertEqual((await api.post(path, json={**settings, **change})).status_code, 422)
+        with patch("time.time", return_value=1000) as now:
+            response = await api.post(path, json=settings)
+            self.assertIn("queued for a Vast.ai capacity check", response.text)
+            self.assertEqual((await api.post(path, json=settings)).status_code, 409)
+            with patch.object(worker_power, "search_vast_offers", wraps=worker_power.search_vast_offers) as search:
+                for timestamp, attempts in ((1119, 0), (1120, 1), (1239, 1), (1240, 2), (1500, 2)):
+                    now.return_value = timestamp
+                    await self.manager.dispatch_pending_jobs()
+                    self.assertEqual(search.await_count, attempts)
+                    job = await self.jobs.get_job(result.job_id)
+                    self.assertEqual(job.status, "pending" if attempts < 2 else "failed")
+                    self.assertEqual(job.metadata["config"]["seed"], 42)
+            self.assertIn("Retry limit reached", job.error_message)
+            self.assertNotIn("vast_retry", job.metadata)
+            self.assertTrue(job.metadata["vast_retryable"])
+            self.assertEqual(len(await self.jobs.list_jobs(provider="worker")), 1)
+            self.assertFalse(self.contracts)
+
+    async def test_capacity_retry_wakes_after_restart_and_only_rents_once(self):
+        await self.deleted_rental()
+        with patch.dict(self.offer, duration=30):
+            result = await self.submit()
+        path = f"/api/training/vast-retry/{result.job_id}"
+        with patch("time.time", return_value=1000) as now:
+            api = await self.enterAsyncContext(self.training_api())
+            response = await api.post(path, json={"interval_minutes": 1, "limit": "minutes", "value": 5})
+            self.assertEqual(response.status_code, 200)
+            self.manager = self.new_manager()
+            now.return_value = 1060
+            await self.manager.start()
+            try:
+                async with asyncio.timeout(3):
+                    while not self.contracts:
+                        await asyncio.sleep(0.01)
+                await self.manager.dispatch_pending_jobs()
+            finally:
+                await self.manager.stop()
+        job = await self.jobs.get_job(result.job_id)
+        self.assertNotIn("vast_retry", job.metadata)
+        self.assertEqual(job.status, "pending")
+        self.assertEqual(len(self.contracts), 1)
+
+    async def test_capacity_retry_respects_deadline_cancellation_and_price_approval(self):
+        await self.deleted_rental()
+        api = await self.enterAsyncContext(self.training_api())
+        settings = {"interval_minutes": 1, "limit": "minutes", "value": 2}
+        with patch("time.time", return_value=1000) as now:
+            with patch.dict(self.offer, duration=30):
+                expired, cancelled, higher = [await self.submit(name) for name in ("expired", "cancelled", "higher")]
+                for result, queued_at in ((expired, 1000), (cancelled, 1000), (higher, 1001)):
+                    now.return_value = queued_at
+                    response = await api.post(f"/api/training/vast-retry/{result.job_id}", json=settings)
+                    self.assertEqual(response.status_code, 200)
+                await self.jobs.update_job(cancelled.job_id, {"status": "cancelled"})
+                now.return_value = 1061
+                await self.manager.dispatch_pending_jobs()
+            now.return_value = 1121
+            self.offer["dph_total"] = 0.5
+            await self.manager.dispatch_pending_jobs()
+            self.assertIn("expired", (await self.jobs.get_job(expired.job_id)).error_message)
+            self.assertEqual((await self.jobs.get_job(cancelled.job_id)).status, "cancelled")
+            job = await self.jobs.get_job(higher.job_id)
+            self.assertTrue(job.metadata["vast_quote_id"])
+            self.assertNotIn("vast_retry", job.metadata)
+            self.assertEqual((await api.post(f"/api/training/vast-retry/{higher.job_id}", json=settings)).status_code, 409)
+            self.assertFalse(self.contracts)
+
+    async def test_deleted_legacy_worker_requires_one_owner_approval_and_requotes_higher_rate(self):
         await self.deleted_rental(legacy=True)
         result = await self.submit()
         self.assertFalse(result.success)
         self.assertIn("$0.30/hr", result.error)
         self.assertIn("No attached volume", result.error)
         self.assertEqual(self.contracts, [])
-        app = FastAPI()
-        app.include_router(training.router)
-        app.dependency_overrides[training.get_current_user] = lambda: self.user
-        self.enterContext(patch.object(job_repository, "get_job_repository", return_value=self.jobs._jobs))
         url = f"/api/training/vast-replacement/{result.job_id}/"
-        async with self.http_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        async with self.training_api() as api:
             self.assertEqual((await api.post(url + "stale")).status_code, 409)
             with patch.object(self.user, "id", 99):
                 self.assertEqual((await api.post(url + result.vast_quote_id)).status_code, 404)

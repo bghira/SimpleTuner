@@ -8,7 +8,7 @@ import time
 from uuid import uuid4
 
 from ..cloud.storage.base import BaseSQLiteStore
-from .event_waits import delete_wait, initialize_waits, ready_wait, register_wait
+from .event_waits import STATUS_EVENT_SQL, delete_wait, initialize_waits, ready_wait, register_wait
 from .outcomes import Outcome
 from .templates import (
     DEFAULT_LOG_RETENTION_JOBS,
@@ -27,15 +27,6 @@ RUN_SUMMARY = (
 TRAINING_JOBS_SCOPE = """config_name = ? AND (? IS NULL OR user_id = ?)
                          AND COALESCE(provider, '') != 'captionflow'
                          AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)"""
-STATUS_EVENTS = {
-    "pending": "job.queued",
-    "queued": "job.queued",
-    "running": "job.started",
-    "training": "job.started",
-    "completed": "job.completed",
-    "failed": "job.failed",
-    "cancelled": "job.cancelled",
-}
 
 
 class AgentStore(BaseSQLiteStore):
@@ -111,12 +102,10 @@ class AgentStore(BaseSQLiteStore):
                    WHERE json_type(data, '$.description') IS NULL""",
                 (REPAIR.prompt, REPAIR.description),
             )
-            cases = " ".join(f"WHEN '{status}' THEN '{event}'" for status, event in STATUS_EVENTS.items())
-            state_event = f"(CASE NEW.status {cases} END)"
             for name, operation, event in (
                 ("submitted", "INSERT", "'job.submitted'"),
-                ("initial", "INSERT", state_event),
-                ("transition", "UPDATE OF status", state_event),
+                ("initial", "INSERT", STATUS_EVENT_SQL),
+                ("transition", "UPDATE OF status", STATUS_EVENT_SQL),
             ):
                 db.execute(f"DROP TRIGGER IF EXISTS agent_job_{name}")
                 changed = "AND OLD.status != NEW.status" if name == "transition" else ""

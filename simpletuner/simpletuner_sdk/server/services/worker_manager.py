@@ -11,6 +11,7 @@ Manages:
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -108,12 +109,17 @@ class WorkerManager:
         self._task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
         self._dispatch_lock = asyncio.Lock()
+        self._retry_changed = asyncio.Event()
+        self._next_vast_retry = float("inf")
         self._last_health_check: Optional[datetime] = None
         self._health_checks_resumed_at: Optional[datetime] = None
 
     async def start(self):
         """Start the background health check loop."""
         self._stop_event.clear()
+        for job in await self.job_store.list_jobs(status="pending", provider="worker", limit=-1):
+            if retry := (job.metadata or {}).get("vast_retry"):
+                self.schedule_vast_retry(retry["next_at"])
         self._task = asyncio.create_task(self._health_check_loop())
         logger.info("WorkerManager started")
 
@@ -129,20 +135,31 @@ class WorkerManager:
                 pass
         logger.info("WorkerManager stopped")
 
+    def schedule_vast_retry(self, timestamp: float):
+        if timestamp < self._next_vast_retry:
+            self._next_vast_retry = timestamp
+            self._retry_changed.set()
+
     async def _health_check_loop(self):
-        """Periodic health check for all workers."""
+        """Wake for pending Vast launches even when no worker has a power session."""
+        next_check = 0
         while not self._stop_event.is_set():
             try:
-                await self._check_all_workers()
+                if time.monotonic() >= next_check:
+                    try:
+                        await self._check_all_workers()
+                    finally:
+                        next_check = time.monotonic() + self.check_interval
+                if time.time() >= self._next_vast_retry:
+                    self._next_vast_retry = float("inf")
+                    await self.dispatch_pending_jobs()
             except Exception as e:
                 logger.error(f"Error in worker health check: {e}", exc_info=True)
 
+            self._retry_changed.clear()
+            delay = min(next_check - time.monotonic(), self._next_vast_retry - time.time())
             try:
-                await asyncio.wait_for(
-                    self._stop_event.wait(),
-                    timeout=self.check_interval,
-                )
-                break
+                await asyncio.wait_for(self._retry_changed.wait(), timeout=delay)
             except asyncio.TimeoutError:
                 continue
 
@@ -342,6 +359,24 @@ class WorkerManager:
         logger.info(f"Cleaning up ephemeral worker {worker.worker_id}")
         await self.worker_repository.delete_worker(worker.worker_id)
 
+    async def _vast_retry_due(self, job):
+        from .cloud.storage.job_repository import get_job_repository
+
+        retry = job.metadata["vast_retry"]
+        now = time.time()
+        if now < retry["next_at"]:
+            self.schedule_vast_retry(retry["next_at"])
+            return False
+
+        updates = {"metadata": {"vast_retry": None}}
+        if "deadline" in retry and int(now) > int(retry["deadline"]):
+            updates.update(status="failed", error_message="The Vast retry window expired.")
+            updates["metadata"]["vast_retryable"] = True
+        elif await get_job_repository().list_active_training_jobs(job.config_name):
+            updates.update(status="failed", error_message="This environment already has an active training run.")
+        updated = await self.job_store.update_job(job.job_id, updates, expected_status="pending")
+        return updated and "status" not in updates
+
     async def dispatch_pending_jobs(self, *, reconcile=()):
         """Try to dispatch pending jobs to idle workers."""
         async with self._dispatch_lock:
@@ -352,8 +387,12 @@ class WorkerManager:
                 pending_jobs = [job for job in pending_jobs if job.provider == "worker"]
             from simpletuner.helpers.data_backend.hub_credentials import DatasetCredentialError
 
+            ready = []
             for job in reversed(pending_jobs):
                 try:
+                    if (job.metadata or {}).get("vast_retry") and not await self._vast_retry_due(job):
+                        continue
+                    ready.append(job)
                     if (job.metadata or {}).get("target_worker_ids"):
                         await self._dispatch_group(job)
                         continue
@@ -373,7 +412,7 @@ class WorkerManager:
                     if worker and worker.power_session:
                         waiting = [
                             job
-                            for job in pending_jobs
+                            for job in ready
                             if (job.metadata or {}).get("target_worker_id") == worker_id
                             or worker_id in (job.metadata or {}).get("target_worker_ids", [])
                         ]

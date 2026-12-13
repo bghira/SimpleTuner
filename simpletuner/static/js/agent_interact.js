@@ -30,6 +30,7 @@ window.agentWaitLabel = wait => {
         'job.started': 'Training starts',
         'job.completed': 'Training completes',
         'job.failed': 'Training fails',
+        'host.unavailable': 'Training host is unavailable',
         'job.cancelled': 'Training is cancelled',
         checkpoint_saved: 'Checkpoint saved',
         validation_completed: 'Validation completes',

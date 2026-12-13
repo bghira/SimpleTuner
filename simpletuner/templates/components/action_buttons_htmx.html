@@ -48,6 +48,9 @@
                 aria-label="Start training"
                 x-ref="run"
                 @click="chooseDestination()"
+                {% if is_header %}
+                @select-vast-host.window="if ($event.target.closest('#training-status')) chooseDestination($event.detail)"
+                {% endif %}
                 aria-haspopup="dialog"
                 aria-controls="training-launch-picker-{{ placement }}"
                 {{ launch_htmx("#training-status") }}
@@ -492,19 +495,19 @@ if (!window.__trainerActionHTMXBound) {
                 return this.isAvailable(worker) && (this.selected.length === 1 || this.compatible(worker));
             });
         },
-        async chooseDestination() {
+        async chooseDestination(excludeWorker = null) {
             if (this.loading) return;
             const environment = this.$store.trainer.activeEnvironment || 'default';
             const group = await this.loadWorkers(environment, true);
             if (!group || environment !== (this.$store.trainer.activeEnvironment || 'default')) return;
             this.$refs.run.dataset.environment = environment;
-            this.selected = remoteOnly ? [] : [...group.default_worker_ids];
+            this.selected = remoteOnly || excludeWorker ? [] : [...group.default_worker_ids];
             this.allowMixedGpuModels = group.allow_mixed_gpu_models ?? false;
             this.workers = [
                 ...this.selected.map(id => this.lookup(id) || {id, name: id, status: 'Unavailable'}),
-                ...this.workers.filter(worker => this.isAvailable(worker) && !this.selected.includes(worker.id)),
+                ...this.workers.filter(worker => worker.id !== excludeWorker && this.isAvailable(worker) && !this.selected.includes(worker.id)),
             ];
-            if (!remoteOnly && !this.workers.length) {
+            if (!remoteOnly && !excludeWorker && !this.workers.length) {
                 this.launch('local-only');
                 return;
             }

@@ -45,6 +45,52 @@ async function confirmVastImageUpdate(name, image) {
     throw new Error(window.UIHelpers.extractErrorMessage(failure, 'Could not update the Docker image.'));
 }
 
+window.vastRetryDialog = function() {
+    return {
+        button: null,
+        interval: 5,
+        limit: 'minutes',
+        minutes: 60,
+        attempts: 3,
+        busy: false,
+        error: '',
+        open(button) {
+            this.button = button;
+            this.error = '';
+            this.$refs.dialog.showModal();
+        },
+        async queue() {
+            if (this.busy) return;
+            this.busy = true;
+            this.error = '';
+            const notice = this.button.closest('.alert');
+            try {
+                const response = await ApiClient.fetch('/api/training/vast-retry/' + encodeURIComponent(this.button.dataset.job), {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        interval_minutes: this.interval,
+                        limit: this.limit,
+                        value: this.limit === 'minutes' ? this.minutes : this.attempts,
+                    }),
+                }, {forceApi: true});
+                if (!response.ok) {
+                    this.error = window.UIHelpers.extractErrorMessage(await response.json(), 'Could not queue this launch.');
+                    return;
+                }
+                const html = await response.text();
+                this.$refs.dialog.close();
+                notice.outerHTML = html;
+                this.$store.trainer.refreshManualTargets();
+            } catch {
+                this.error = 'Could not confirm the retry schedule. Check the Job Queue before retrying.';
+            } finally {
+                this.busy = false;
+            }
+        },
+    };
+};
+
 window.approveVastReplacement = async function(button) {
     if (button.disabled) return;
     const notice = button.closest('.alert');

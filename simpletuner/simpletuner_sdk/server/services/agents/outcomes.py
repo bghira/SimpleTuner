@@ -98,7 +98,7 @@ SimpleTuner outcome contract (applies even when the template does not mention it
   {"type":"wait_for_event","event":"job.completed","timeout_seconds":900,
    "job_id":"<the retry job ID, or omit to use this run's original job>",
    "context":"<short handoff for the next invocation>"}
-  Allowed events are job.started, job.completed, job.failed, job.cancelled, checkpoint_saved,
+  Allowed events are job.started, job.completed, job.failed, host.unavailable, job.cancelled, checkpoint_saved,
   and validation_completed. Use a timeout of 1 to 86400 seconds. Wait only on the original job
   or its retry submitted by this run. Context is optional, at most 1000 characters, and must not
   contain credentials or private details. A new invocation for the same run will receive wait_wake

@@ -62,7 +62,7 @@ Wait for switch_result before claiming activation. In terminal chat, switches ap
 answer from the attached numbered images, action null. Report if vision is unavailable.
 {"type":"wait_for_event","job_id":"run ID","event":"checkpoint_saved","timeout_seconds":1800,"context":"what to check next"}.
 Use to watch, with a 1–86400 second deadline. Other events: validation_completed, job.started, job.completed, job.failed,
-job.cancelled. The first event or deadline resumes this conversation. With wake_result, continue the original request;
+job.cancelled, host.unavailable. The first event or deadline resumes this conversation. With wake_result, continue the original request;
 a timeout does not establish completion. Re-register only if the user requested continued monitoring.
 With environment context, {"type":"inspect_config","fields":["learning_rate"]} reads saved values and sources.
 {"type":"preview_config","changes":{"learning_rate":0.0001}} previews edits. Both support up to eight numeric,

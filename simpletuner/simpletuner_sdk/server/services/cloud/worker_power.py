@@ -15,6 +15,7 @@ from .vast_client import (
     VAST_LEGACY_IMAGE,
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
+    VastCapacityUnavailable,
     VastInstance,
     VastInstanceMissing,
     VastOfferConflict,
@@ -181,9 +182,7 @@ async def _replacement_terms(client, worker, job):
         None,
     )
     if offer is None:
-        raise VastOfferConflict(
-            f"The old rental was deleted. Machine #{machine} has no matching offer right now. Retry later or choose another worker."
-        )
+        raise VastCapacityUnavailable(f"The old rental was deleted. Machine #{machine} has no matching offer right now.")
     image = saved.get("image", VAST_WORKER_IMAGE)
     if image == VAST_LEGACY_IMAGE and needs_embedded_files(job.metadata["config"]):
         image = VAST_WORKER_IMAGE
@@ -234,6 +233,35 @@ async def _release_session(manager, worker, *, stopped=False):
         expected_job_id=None,
         expected_power_session=worker.power_session,
         expected_vast_rental=worker.vast_rental,
+    )
+
+
+async def _capacity_unavailable(manager, job, error):
+    retry = job.metadata.get("vast_retry")
+    if retry:
+        interval = retry["interval_minutes"] * 60
+        # Keep the cadence independent of provider latency, skipping missed checks after a pause.
+        next_at = retry["next_at"] + interval
+        now = time.time()
+        if next_at <= now:
+            next_at = now + interval
+        attempts = retry["attempts"] + 1
+        if "max_attempts" in retry:
+            can_retry = attempts < retry["max_attempts"]
+        else:
+            can_retry = next_at <= retry["deadline"]
+        if can_retry:
+            updated = {**retry, "attempts": attempts, "next_at": next_at}
+            if await manager.job_store.update_job(
+                job.job_id, {"metadata": {"vast_retry": updated}}, expected_status="pending"
+            ):
+                manager.schedule_vast_retry(next_at)
+            return
+        error += " Retry limit reached."
+    await manager.job_store.update_job(
+        job.job_id,
+        {"status": "failed", "error_message": error, "metadata": {"vast_retryable": True, "vast_retry": None}},
+        expected_status="pending",
     )
 
 
@@ -326,6 +354,11 @@ async def start_for_job(manager, worker, job, instance_id):
             await _bind_replacement(manager, claimed, replacement)
         else:
             await client.set_instance_state(int(instance_id), "running")
+        return
+    except VastCapacityUnavailable as exc:
+        if claimed:
+            await reconcile_power(manager, claimed, [])
+        await _capacity_unavailable(manager, job, str(exc))
         return
     except VastOfferConflict as exc:
         error = str(exc)
