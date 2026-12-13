@@ -625,6 +625,7 @@ class LocalJobSubmitResponse(BaseModel):
     allocated_worker_id: Optional[str] = None
     storage_required: bool = False
     vast_repair_required: bool = False
+    vast_retryable: bool = Field(default=False, exclude=True)
     vast_quote_id: str | None = None
     vast_quote_details: dict[str, str] | None = Field(default=None, exclude=True)
     queue_position: Optional[int] = None
@@ -771,6 +772,7 @@ async def submit_worker_job(
         allocated_worker_id=job.metadata.get("worker_id"),
         vast_quote_id=job.metadata.get("vast_quote_id"),
         vast_quote_details=job.metadata.get("vast_quote_details"),
+        vast_retryable=job.metadata.get("vast_retryable", False),
         vast_repair_required=job.metadata.get("vast_repair_required", False),
     )
 

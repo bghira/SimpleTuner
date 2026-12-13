@@ -4,6 +4,7 @@
         <button type="button" class="btn btn-primary cloud-submit-btn" x-ref="run"
                 :disabled="workerMarketplace ? loading || $store.trainer.activeEnvironmentIsTraining : submitting || !isActiveProviderConfigured() || !onboardingComplete"
                 :title="!workerMarketplace && (!isActiveProviderConfigured() || !onboardingComplete) ? 'Complete Replicate setup to submit a job' : null"
+                @select-vast-host.window="if ($event.target.closest('#cloud-vast-training-status')) chooseDestination($event.detail)"
                 @click="workerMarketplace ? chooseDestination() : openPreSubmitModal()"
                 aria-haspopup="dialog" :aria-controls="workerMarketplace ? 'training-launch-picker-vast' : 'cloud-pre-submit'"
                 {{ launch_htmx("#cloud-vast-training-status") }}

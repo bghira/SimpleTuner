@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -280,20 +281,40 @@ def _vast_quote_action(
     """
 
 
+def _vast_capacity_actions(job_id: str, worker_id: str, worker_name: str, *, hidden: bool = False) -> str:
+    return f"""
+        <div data-vast-capacity{" hidden" if hidden else ""}>
+            <button type="button" class="btn btn-sm btn-primary" aria-haspopup="dialog" aria-controls="vast-retry-dialog"
+                    data-job="{escape(job_id)}" data-worker-name="{escape(worker_name)}"
+                    @click="$dispatch('queue-vast')">Queue</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" aria-haspopup="dialog"
+                    data-worker-id="{escape(worker_id)}"
+                    @click="$dispatch('select-vast-host', $el.dataset.workerId)">Select another host</button>
+        </div>
+    """
+
+
 def _vast_launch_failure(
-    worker_id: str, worker_name: str, error: str, repair_required: bool, job_id=None, quote_id=None, details=None
+    worker_id: str,
+    worker_name: str,
+    error: str,
+    repair_required: bool,
+    job_id=None,
+    quote_id=None,
+    details=None,
+    *,
+    retryable: bool = False,
 ) -> str:
     if quote_id and details:
         return (
             '<div class="alert alert-warning" role="alert">'
             f"{_vast_quote_action(job_id, worker_name, quote_id, details)}</div>"
         )
-    action = (
-        _vast_repair_action(worker_id, worker_name)
-        if repair_required
-        else '<a class="alert-link" href="https://console.vast.ai/instances/" '
-        'target="_blank" rel="noopener noreferrer">Manage Vast instances</a>'
-    )
+    action = ""
+    if repair_required:
+        action = _vast_repair_action(worker_id, worker_name)
+    elif retryable:
+        action = _vast_capacity_actions(job_id, worker_id, worker_name)
     return (
         '<div class="alert alert-danger" role="alert">'
         f"<span><strong>Training did not start on {escape(worker_name)}.</strong> {escape(error)}</span> "
@@ -301,11 +322,14 @@ def _vast_launch_failure(
     )
 
 
-def _vast_launch_notice(job_id: str, worker_name: str, worker_id: str) -> str:
+def _vast_launch_notice(job_id: str, worker_name: str, worker_id: str, *, waiting: bool = False) -> str:
     return (
         f'<div class="alert alert-info alert-dismissible" role="status" data-vast-launch="{escape(job_id)}">'
-        f"<span><strong>{escape(worker_name)}</strong> is starting on Vast.ai. "
-        "Training is queued until the worker connects.</span>"
+        f"<span><strong>{escape(worker_name)}</strong> "
+        f'<span data-vast-waiting{"" if waiting else " hidden"}>is queued for a Vast.ai capacity check.</span>'
+        f'<span data-vast-starting{" hidden" if waiting else ""}>is starting on Vast.ai. '
+        "Training is queued until the worker connects.</span></span>"
+        f"{_vast_capacity_actions(job_id, worker_id, worker_name, hidden=True)}"
         f"{_vast_repair_action(worker_id, worker_name, hidden=True)}"
         f"{_vast_quote_action(job_id, worker_name)}"
         f'<br><small>Job ID: {escape(job_id)} · <a class="alert-link" href="#job_queue">Job Queue</a></small>'
@@ -313,9 +337,7 @@ def _vast_launch_notice(job_id: str, worker_name: str, worker_id: str) -> str:
     )
 
 
-@router.post("/vast-replacement/{job_id}/{quote_id}", response_class=HTMLResponse)
-async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depends(get_current_user)):
-    """Apply one server-side quote to the original, unlaunched training snapshot."""
+async def _failed_vast_launch(job_id: str, user: User):
     from ..services.cloud.storage.job_repository import get_job_repository
     from ..services.worker_manager import get_worker_manager
 
@@ -326,14 +348,53 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
     if not job or job.user_id != user.id or job.provider != "worker":
         raise HTTPException(404, "Job not found.")
     meta = job.metadata
-    if job.status != "failed" or meta.get("vast_quote_id") != quote_id or not meta.get("vast_quote"):
-        raise HTTPException(409, "This quote is no longer current. Submit again for a fresh quote.")
+    if job.status != "failed" or not meta.get("on_demand_instance"):
+        raise HTTPException(409, "This launch is no longer awaiting a decision.")
     workers = await _launch_workers(user, allow_on_demand=True)
     worker = next((w for w in workers if w.worker_id == meta["target_worker_id"]), None)
     if not worker or worker.power_session or worker.on_demand_instance(user) != meta["on_demand_instance"]:
         raise HTTPException(409, "The worker changed. Submit again to check availability.")
     if await get_job_repository().list_active_training_jobs(job.config_name):
         raise HTTPException(409, "This environment already has an active training run.")
+    return manager, worker, job
+
+
+class VastRetryRequest(BaseModel):
+    interval_minutes: int = Field(strict=True, gt=0)
+    limit: Literal["minutes", "attempts"]
+    value: int = Field(strict=True, gt=0)
+
+
+@router.post("/vast-retry/{job_id}", response_class=HTMLResponse)
+async def queue_vast_retry(job_id: str, request: VastRetryRequest, user: User = Depends(get_current_user)):
+    manager, worker, job = await _failed_vast_launch(job_id, user)
+    if not job.metadata.get("vast_retryable"):
+        raise HTTPException(409, "Only a launch blocked by GPU availability can be queued.")
+    now = time.time()
+    retry = {"interval_minutes": request.interval_minutes, "next_at": now + request.interval_minutes * 60, "attempts": 0}
+    if request.limit == "minutes":
+        if request.value < request.interval_minutes:
+            raise HTTPException(422, "Allow enough time for at least one retry.")
+        retry["deadline"] = now + request.value * 60
+    else:
+        retry["max_attempts"] = request.value
+    if not await manager.job_store.update_job(
+        job_id,
+        {"status": "pending", "error_message": None, "metadata": {"vast_retryable": None, "vast_retry": retry}},
+        expected_status="failed",
+    ):
+        raise HTTPException(409, "This request was already processed.")
+    manager.schedule_vast_retry(retry["next_at"])
+    return _vast_launch_notice(job_id, worker.name, worker.worker_id, waiting=True)
+
+
+@router.post("/vast-replacement/{job_id}/{quote_id}", response_class=HTMLResponse)
+async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depends(get_current_user)):
+    """Apply one server-side quote to the original, unlaunched training snapshot."""
+    manager, worker, job = await _failed_vast_launch(job_id, user)
+    meta = job.metadata
+    if meta.get("vast_quote_id") != quote_id or not meta.get("vast_quote"):
+        raise HTTPException(409, "This quote is no longer current. Submit again for a fresh quote.")
     if not await manager.job_store.update_job(
         job_id,
         {
@@ -360,6 +421,7 @@ async def approve_vast_replacement(job_id: str, quote_id: str, user: User = Depe
             job_id,
             job.metadata.get("vast_quote_id"),
             job.metadata.get("vast_quote_details"),
+            retryable=job.metadata.get("vast_retryable", False),
         )
     return _vast_launch_notice(job_id, worker.name, worker.worker_id)
 
@@ -608,6 +670,7 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                         result.job_id,
                         result.vast_quote_id,
                         result.vast_quote_details,
+                        retryable=result.vast_retryable,
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
             preference_message = ""

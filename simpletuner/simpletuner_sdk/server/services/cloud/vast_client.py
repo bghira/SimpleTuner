@@ -97,6 +97,10 @@ class VastOfferConflict(RentalConflict):
     """An offer or attachment changed since it was displayed."""
 
 
+class VastCapacityUnavailable(VastOfferConflict):
+    """The requested machine cannot supply the GPU right now."""
+
+
 class VastInstanceMissing(VastOfferConflict):
     """Vast confirmed that the referenced instance is absent."""
 
@@ -116,7 +120,7 @@ def _power_error(instance_id: int, state: str, status: int, payload: dict) -> Va
     elif status == 429 or "rate limit" in detail:
         reason = "Vast.ai is rate limiting requests. Wait a moment and try again."
     elif state == "running" and "required resources are currently unavailable" in detail:
-        reason = "This host lacks the resources to restart the instance. Retry later or select another worker."
+        return VastCapacityUnavailable(prefix + "This host lacks the resources to restart the instance.")
     elif (
         state == "running"
         and "gpu" in detail
@@ -137,7 +141,7 @@ def _power_error(instance_id: int, state: str, status: int, payload: dict) -> Va
             )
         )
     ):
-        reason = "This machine has no free GPU for the rental. Retry later or select another worker."
+        return VastCapacityUnavailable(prefix + "This machine has no free GPU for the rental.")
     elif "offline" in detail:
         reason = "The host is offline. Wait for it to reconnect or choose another worker."
     else:

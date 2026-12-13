@@ -3764,6 +3764,7 @@ function trainerComponent() {
                 if (!response.ok) throw new Error(response.statusText);
                 const {job} = await response.json();
                 if (request !== this._manualTargetsRequest || !notice.isConnected) return;
+                const message = notice.querySelector('span');
                 if (job.status === 'failed') {
                     delete notice.dataset.vastLaunch;
                     const quote = job.metadata?.vast_quote_details && job.metadata.vast_quote_id;
@@ -3773,9 +3774,10 @@ function trainerComponent() {
                         action.querySelector('button').dataset.quote = quote;
                         action.dispatchEvent(new CustomEvent('vast-quote', {detail: job.metadata.vast_quote_details}));
                         action.hidden = false;
-                        notice.querySelector('span').hidden = true;
+                        message.hidden = true;
                     } else {
-                        notice.querySelector('span').textContent = 'Training failed. ' + (job.error_message || 'Check the job logs.');
+                        message.textContent = 'Training failed. ' + (job.error_message || 'Check the job logs.');
+                        if (job.metadata?.vast_retryable) notice.querySelector('[data-vast-capacity]').hidden = false;
                         if (job.metadata?.vast_repair_required) notice.querySelector('[data-vast-repair]').hidden = false;
                     }
                     notice.hidden = false;
@@ -3783,6 +3785,15 @@ function trainerComponent() {
                     notice.remove();
                 } else {
                     notice.hidden = !['pending', 'queued'].includes(job.status);
+                    const retry = job.metadata?.vast_retry;
+                    const waiting = notice.querySelector('[data-vast-waiting]');
+                    waiting.hidden = !retry;
+                    notice.querySelector('[data-vast-starting]').hidden = !!retry;
+                    if (retry) {
+                        const when = seconds => new Date(seconds * 1000).toLocaleString();
+                        const limit = retry.max_attempts ? ' of ' + retry.max_attempts : ' · Until ' + when(retry.deadline);
+                        waiting.textContent = '· Retry ' + (retry.attempts + 1) + limit + ' · Next check at ' + when(retry.next_at);
+                    }
                 }
             } catch (error) {
                 console.warn('Could not refresh Vast launch:', error);
@@ -8473,6 +8484,7 @@ if (window.shouldUseModules && window.shouldUseModules()) {
 {% include 'partials/user_profile_modal.html' %}
 {% include 'partials/api_keys_modal.html' %}
 {% include 'partials/worker_output_modal.html' %}
+{% include 'partials/vast_retry_dialog.html' %}
 {% include 'partials/change_password_modal.html' %}
 
 {% endblock %}

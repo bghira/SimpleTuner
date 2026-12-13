@@ -11356,6 +11356,137 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("vast_hero", scenario)
 
+    def test_vast_capacity_retry_and_host_selection(self):
+        from simpletuner.simpletuner_sdk.server.routes.training import _vast_launch_failure, _vast_launch_notice
+
+        def scenario(driver, browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def click(selector):
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector))).click()
+
+            click("[data-provider-tab='vast']")
+            status = (By.ID, "cloud-vast-training-status")
+            worker = "Vast #221174 · RTX 3090"
+            failure = _vast_launch_failure(
+                "old",
+                worker,
+                "The old rental was deleted. Machine #51355 has no matching offer right now.",
+                False,
+                "wjob-retry",
+                retryable=True,
+            )
+            driver.execute_script(
+                """
+                const [failure, queued] = arguments;
+                const original = ApiClient.fetch.bind(ApiClient);
+                window.launchRequests = [];
+                window.schedules = [];
+                window.retryJob = {status: 'pending', metadata: {vast_retry: {
+                    attempts: 0, max_attempts: 4, next_at: Date.now() / 1000 + 120
+                }}};
+                ApiClient.fetch = async (url, options, routing) => {
+                    if (url.startsWith('/api/training/launch-workers?')) {
+                        return Response.json({default_worker_ids:['old'], workers: window.noWorkers ? [] : [
+                            {id:'old', name:'Unavailable host', status:'on_demand'},
+                            {id:'new', name:'Another GPU', status:'on_demand'}
+                        ]});
+                    }
+                    if (url === '/api/training/vast-retry/wjob-retry') {
+                        window.schedules.push(JSON.parse(options.body));
+                        return new Response(queued, {headers: {'Content-Type':'text/html'}});
+                    }
+                    if (url === '/api/cloud/jobs/wjob-retry') return Response.json({job:window.retryJob});
+                    return original(url, options, routing);
+                };
+                document.body.addEventListener('htmx:beforeRequest', event => {
+                    if (event.detail.requestConfig.path === '/api/training/start') {
+                        event.preventDefault();
+                        window.launchRequests.push(event.detail.requestConfig.headers['X-Training-Destination']);
+                    }
+                });
+                document.getElementById('cloud-vast-training-status').innerHTML = failure;
+                """,
+                failure,
+                _vast_launch_notice("wjob-retry", worker, "old", waiting=True),
+            )
+            actions = "#cloud-vast-training-status [data-vast-capacity] "
+            picker = "#training-launch-picker-vast "
+            click(actions + "[data-worker-id]")
+            wait.until(EC.text_to_be_present_in_element((By.ID, "training-launch-picker-vast"), "Another GPU"))
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, picker + "input[value=old]"))
+            click(picker + "input[value=new]")
+            click(picker + ".btn-outline-secondary")
+            self.assertEqual(driver.execute_script("return window.launchRequests"), [])
+            self.assertNotIn("Manage Vast instances", driver.find_element(*status).text)
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            dialog = "#vast-retry-dialog "
+            if browser == "chrome":
+                self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            for width in (390, 1280):
+                if browser == "chrome":
+                    driver.execute_cdp_cmd(
+                        "Emulation.setDeviceMetricsOverride",
+                        {"width": width, "height": 950, "deviceScaleFactor": 1, "mobile": False},
+                    )
+                else:
+                    driver.set_window_size(width, 950)
+                click(actions + "[data-job]")
+                wait.until(EC.visibility_of_element_located((By.ID, "vast-retry-dialog")))
+                for selector in (dialog, "#cloud-vast-training-status .alert"):
+                    element = driver.find_element(By.CSS_SELECTOR, selector.strip())
+                    self.assertTrue(
+                        driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", element)
+                    )
+                for radio in driver.find_elements(By.CSS_SELECTOR, dialog + "input[type=radio]"):
+                    self.assertLessEqual(radio.size["width"], 24)
+                click(dialog + ".btn-outline-secondary")
+            self.assertEqual(driver.execute_script("return window.schedules"), [])
+            click(actions + "[data-job]")
+            interval = driver.find_element(By.CSS_SELECTOR, dialog + "input[autofocus]")
+            interval.clear()
+            interval.send_keys("61")
+            click(dialog + "button[type=submit]")
+            self.assertEqual(driver.execute_script("return window.schedules"), [])
+            interval.clear()
+            interval.send_keys("2")
+            click(dialog + "input[value=attempts]")
+            count = driver.find_element(By.CSS_SELECTOR, dialog + "input[type=number]:enabled:not([autofocus])")
+            count.clear()
+            count.send_keys("4")
+            click(dialog + "button[type=submit]")
+            wait.until(EC.text_to_be_present_in_element(status, "Retry 1 of 4"))
+            self.assertEqual(
+                driver.execute_script("return window.schedules"), [{"interval_minutes": 2, "limit": "attempts", "value": 4}]
+            )
+            driver.execute_script(
+                """
+                window.retryJob = {status:'failed', error_message:'Retry limit reached.', metadata:{vast_retryable:true}};
+                Alpine.store('trainer').refreshManualTargets();
+            """
+            )
+            wait.until(EC.text_to_be_present_in_element(status, "Retry limit reached"))
+            click(actions + "[data-worker-id]")
+            click(picker + "input[value=new]")
+            click(picker + ".btn-primary")
+            wait.until(lambda d: d.execute_script("return window.launchRequests.length"))
+            self.assertEqual(driver.execute_script("return window.launchRequests"), ["new"])
+            driver.execute_script(
+                """
+                document.getElementById('training-status').innerHTML = arguments[0];
+                window.noWorkers = true;
+            """,
+                failure,
+            )
+            click("#training-status [data-vast-capacity] [data-worker-id]")
+            click("#training-launch-picker-header .btn-outline-secondary")
+            self.assertEqual(driver.execute_script("return window.launchRequests"), ["new"])
+
+        self.for_each_browser("vast_retry", scenario)
+
     def test_deleted_vast_worker_can_be_recreated_from_launch_alert(self):
         from simpletuner.simpletuner_sdk.server.routes.training import _vast_launch_failure, _vast_launch_notice
 
