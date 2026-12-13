@@ -1245,6 +1245,24 @@ async def _job_output_worker(job_id: str, token: str, *, output: str):
     return job, worker
 
 
+@router.get("/job/{job_id}/dataset-copy")
+async def stream_dataset_copy(job_id: str, x_worker_token: str = Header(..., alias="X-Worker-Token")):
+    from ..services.cloud.storage.job_repository import get_job_repository
+    from ..services.output_storage import StorageConflict
+    from ..services.worker_dataset_copy import approved_inventory
+
+    worker = await validate_worker_token(x_worker_token)
+    job = await _assigned_job(get_job_repository(), job_id, worker, reports_progress=False)
+    plan = job.metadata.get("dataset_copy")
+    if job.provider != "worker" or worker.user_id != job.user_id or job.status not in WORKER_JOB_ACTIVE_STATUSES or not plan:
+        raise HTTPException(409, "No dataset copy is available for this assignment.")
+    try:
+        inventory = await asyncio.to_thread(approved_inventory, job.metadata["dataloader"], plan["fingerprint"])
+    except StorageConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return StreamingResponse(inventory.archive(), media_type="application/x-tar", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/job/{job_id}/resume-checkpoint")
 async def stream_resume_checkpoint(job_id: str, x_worker_token: str = Header(..., alias="X-Worker-Token")):
     from simpletuner.checkpoint_storage import OrchestratorCheckpointStore, is_checkpoint_name

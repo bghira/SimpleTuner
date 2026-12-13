@@ -246,6 +246,10 @@ O scheduler faz matching de jobs para workers com base em:
 
 Para reutilizar um grupo, abra **Hardware** no ambiente. Feche a introdução se ela aparecer e use **Multi-node setup**. Selecione os hosts, ordene-os com **Move up** e **Move down**, confira os caminhos dos dados e da saída compartilhada e clique em **Save**. **Run** usa o grupo salvo. **Change workers for this run** altera a seleção apenas para essa execução. O grupo aguarda se houver hosts ocupados. Reconecte ou substitua hosts indisponíveis. Cópias locais mantêm o grupo e exportações omitem os identificadores.
 
+Por padrão, os workers usam seus próprios caminhos de dados. Para datasets locais pequenos, escolha **Local datasets → Copy from this server** em **Review worker launch**. Confira o tamanho por worker e escolha por quantas horas ou dias manter os arquivos após o treinamento. O padrão é um dia. Cada worker atribuído baixa as mídias e os arquivos `.txt` e `.caption` correspondentes. Os demais caminhos precisam estar acessíveis. **Test datasets** continua verificando os caminhos originais.
+
+Use agentes atualizados em workers de sua propriedade e subpastas visíveis do diretório de datasets configurado no servidor. Varreduras incompletas e links simbólicos impedem a cópia. Mantenha a origem inalterada até que todos os workers terminem o download. A reutilização reinicia o prazo. As cópias em uso ficam protegidas. Agentes offline removem cópias expiradas ao se reconectar. Excluir uma instância pode apagar a cópia antes do prazo.
+
 Para verificar os datasets antes do treinamento, selecione um ou mais workers em **Hardware → Multi-node setup** e clique em **Test datasets**. O teste usa a configuração salva do ambiente e verifica cada host na ordem exibida. Salve as alterações dos datasets antes de testar. O botão **Datasets → Test connection** verifica o dataset a partir do orquestrador.
 
 Também é possível executar `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Use `--format json` em scripts. Se algum host falhar ou estiver indisponível, o comando retorna um código diferente de zero. O worker usa a cópia gerenciada da configuração do dataset quando disponível e lê sua própria configuração nos demais casos. O teste verifica o acesso à origem e as permissões do cache local, incluindo a pasta pai existente mais próxima caso o cache ainda não exista. Testes de somente leitura podem deixar a escrita em caches remotos sem verificação. O teste não inicia o treinamento nem cria diretórios de cache local.
@@ -490,6 +494,7 @@ Veja [Audit Guide](AUDIT.md) para acesso aos logs.
 | `/api/workers/job/{id}/status` | POST | Reportar progresso de job |
 | `/api/workers/job/{id}/validation` | POST | Publicar resultados da validação |
 | `/api/workers/job/{id}/datasets` | POST | Enviar a configuração de datasets do job |
+| `/api/workers/job/{id}/dataset-copy` | GET | Baixar os arquivos de dados aprovados para uma atribuição ativa |
 
 ### Endpoints admin (requer permissao `admin.workers`)
 

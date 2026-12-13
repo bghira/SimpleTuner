@@ -99,6 +99,7 @@ async def retry_worker_job(
             "output_destination",
             "target",
             "dataloader",
+            "dataset_copy",
             "allow_mixed_gpu_models",
             "saved_config_revision",
         )

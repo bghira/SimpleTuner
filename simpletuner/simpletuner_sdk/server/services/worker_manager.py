@@ -416,6 +416,11 @@ class WorkerManager:
                 if "checkpoint_source" in delivery or "checkpoint_hub" in delivery:
                     if not all(w.gpu_info.get("checkpoint_storage") for w in workers):
                         raise StorageConflict("Update all selected workers to read and write full managed checkpoints.")
+        if plan := metadata.get("dataset_copy"):
+            from .worker_dataset_copy import check_copy_workers
+
+            check_copy_workers(workers, job.user_id)
+            delivery["dataset_copy"] = {**plan, "owner": job.user_id}
         if not wants_worker_outputs(config):
             config.pop("return_worker_outputs", None)
             config.pop("--return_worker_outputs", None)

@@ -347,6 +347,7 @@ window.cloudVastMarketplace = function() {
         numGpus: 1,
         minVram: 24,
         minHours: 6,
+        diskGB: 60,
         minDownloadMbps: null,
         minUploadMbps: null,
         downloadTiB: 0,
@@ -363,6 +364,27 @@ window.cloudVastMarketplace = function() {
         hostBusy: false,
         hostError: '',
         ...searchDefaults,
+        disk: null,
+        estimatingDisk: false,
+        copyDatasets: false,
+        async estimateDisk(form) {
+            this.estimatingDisk = true;
+            this.copyDatasets = false;
+            this.disk = null;
+            const inputs = {};
+            for (const [key, value] of new FormData(form)) {
+                if (value) inputs[key] = Number(value);
+            }
+            try {
+                this.disk = await this.vastRequest('/api/training/worker-disk', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(inputs),
+                });
+            } catch (error) {
+                this.disk = {error: error.message};
+            } finally {
+                this.estimatingDisk = false;
+            }
+        },
         poolName: '',
         instances: [],
         instancesBusy: false,
@@ -638,7 +660,7 @@ window.cloudVastMarketplace = function() {
                 machine: `Machine #${offer.machine_id}`,
                 base: '$' + offer.usd_per_hour.toFixed(3),
                 storage: offer.storage_usd_per_gb_month == null ? '—' : transferPrice.format(offer.storage_usd_per_gb_month * 1.073741824),
-                storageHour: offer.storage_usd_per_gb_month == null ? '—' : transferPrice.format(offer.storage_usd_per_gb_month * 60 / 720),
+                storageHour: offer.storage_usd_per_gb_month == null ? '—' : transferPrice.format(offer.storage_usd_per_gb_month * this.searchFilters.disk_gb / 720),
                 country: country ?? '—',
                 duration_seconds: `${Math.floor(offer.duration_seconds / 3600).toLocaleString()} h`,
                 estimatedUsdPerHour: estimatedUsdPerHour == null ? 'Unavailable' : '$' + estimatedUsdPerHour.toFixed(3),
@@ -735,6 +757,7 @@ window.cloudVastMarketplace = function() {
                 num_gpus: this.numGpus,
                 min_vram_gb: this.minVram,
                 min_hours: this.minHours,
+                disk_gb: this.diskGB,
             };
             if (this.minDownloadMbps) this.searchFilters.min_download_mbps = this.minDownloadMbps;
             if (this.minUploadMbps) this.searchFilters.min_upload_mbps = this.minUploadMbps;

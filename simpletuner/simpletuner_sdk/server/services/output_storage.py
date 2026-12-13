@@ -105,7 +105,14 @@ class StorageSettings(BaseModel):
         return override or self.cloud
 
 
+class DatasetCopyChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    hours: int = Field(strict=True, ge=1, le=366 * 24)
+
+
 class WorkerLaunchChoice(BaseModel):
+    dataset_copy: DatasetCopyChoice | None = None
     output: str = Field(min_length=1)
     mode: Literal["fresh", "source", "configured"]
     source_id: str | None = None

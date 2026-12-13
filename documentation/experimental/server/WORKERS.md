@@ -246,6 +246,10 @@ The scheduler matches jobs to workers based on:
 
 To reuse a group, open **Hardware** for the environment. Dismiss the introduction if it is shown, then use **Multi-node setup**. Check the hosts, use **Move up** or **Move down** to set their ranks, review the dataset and shared output paths, then click **Save**. **Run** uses the saved hosts. **Change workers for this run** overrides them once. A busy group queues together. An unavailable rank must be reconnected or replaced. Local copies retain the group, while portable exports omit the worker IDs.
 
+By default, workers use their own dataset paths. For small local datasets, choose **Local datasets → Copy from this server** in **Review worker launch**. Check the size per worker and choose how many hours or days to keep the files after training. The default is one day. Each assigned worker downloads media and matching `.txt` and `.caption` files. Other paths must already be accessible. **Test datasets** still checks the original paths.
+
+Use updated agents on workers you own and visible subfolders of the server’s configured datasets directory. Incomplete scans and symbolic links disable copying. Keep the source unchanged until all workers have downloaded it. Reuse resets the timer. Active copies stay protected, and offline agents remove expired copies when they reconnect. Deleting a rental can erase its copy earlier.
+
 To check datasets before training, select one or more workers in **Hardware → Multi-node setup** and click **Test datasets**. The check uses the saved environment configuration and tests each host in the displayed rank order. Save dataset edits before testing. The **Datasets → Test connection** button checks the dataset from the orchestrator.
 
 You can also run `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Add `--format json` for scripts. An unsuccessful or unavailable host result produces a nonzero exit status. The worker uses the managed dataset snapshot when present and reads its own dataset config otherwise. Checks cover source access and local cache permissions, including the nearest existing parent for a new cache directory. Remote cache write access may be unavailable to a read-only check. The probe does not start training or create local cache directories.
@@ -490,6 +494,7 @@ See [Audit Guide](AUDIT.md) for log access.
 | `/api/workers/job/{id}/status` | POST | Report job progress |
 | `/api/workers/job/{id}/validation` | POST | Publish validation output |
 | `/api/workers/job/{id}/datasets` | POST | Report the job’s dataset configuration |
+| `/api/workers/job/{id}/dataset-copy` | GET | Download the approved dataset files for an active assignment |
 
 ### Admin Endpoints (Requires `admin.workers` permission)
 

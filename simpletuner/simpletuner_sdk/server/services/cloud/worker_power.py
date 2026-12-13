@@ -207,7 +207,7 @@ async def _replacement_terms(client, worker, job):
     details = {
         "GPU": f"{offer.num_gpus} × {offer.gpu_name}",
         "Running rate": f"{_display_rate(offer.usd_per_hour)}/hr plus transfers",
-        "New disk": f"{VAST_WORKER_DISK_GB} GB at {_display_rate(offer.storage_usd_per_gb_month)}/GB/month",
+        "New disk": f"{filters.get('disk_gb', VAST_WORKER_DISK_GB)} GB at {_display_rate(offer.storage_usd_per_gb_month)}/GB/month",
         "Hardware IDs": f"Host #{host} · Machine #{machine}",
         "Volume": f"Volume #{volume_id}" if volume_id else "No attached volume",
         "Docker image": image,
@@ -320,6 +320,7 @@ async def start_for_job(manager, worker, job, instance_id):
                 url=remote.advertised_url,
                 storage_only=False,
                 volume_id=terms.get("volume_id"),
+                disk_gb=terms["filters"].get("disk_gb", VAST_WORKER_DISK_GB),
                 image=terms["image"],
             )
             await _bind_replacement(manager, claimed, replacement)

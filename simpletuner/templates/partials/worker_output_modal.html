@@ -7,6 +7,8 @@
     <p class="small" x-show="provider === 'vast'">Deleting a Vast.ai rental erases its disk. Save results somewhere you can access after the worker stops.</p>
     <p x-show="error" role="alert" class="text-danger" x-text="error"></p>
     <p x-show="notice" role="status" x-text="notice"></p>
+    <p class="small mb-1" x-show="!copyDatasets">Dataset transfer · 0 B. Each worker must already have access to the configured paths. Only the dataset configuration is sent.</p>
+    {% include 'partials/worker_disk_preview.html' %}
     <form @submit.prevent="submit()">
         <template x-if="settings">
             <fieldset class="d-grid gap-3" :disabled="busy">

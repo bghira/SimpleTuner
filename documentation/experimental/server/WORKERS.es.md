@@ -246,6 +246,10 @@ El scheduler empareja trabajos con workers basado en:
 
 Para reutilizar un grupo, abre **Hardware** en el entorno. Cierra la introducción si aparece y usa **Multi-node setup**. Marca los hosts, ordénalos con **Move up** y **Move down**, revisa las rutas de datos y salida compartida y pulsa **Save**. **Run** usa el grupo guardado. **Change workers for this run** cambia los hosts solo para esa ejecución. Si un host está ocupado, el grupo espera. Reconecta o reemplaza los hosts no disponibles. Las copias locales conservan el grupo y las exportaciones omiten los identificadores.
 
+Por defecto, los workers usan sus propias rutas de datos. Para datasets locales pequeños, selecciona **Local datasets → Copy from this server** en **Review worker launch**. Comprueba el tamaño por worker y elige cuántas horas o días conservar los archivos tras el entrenamiento. El valor predeterminado es un día. Cada worker asignado descarga los archivos multimedia y sus archivos `.txt` y `.caption`. Las demás rutas deben estar accesibles. **Test datasets** sigue comprobando las rutas originales.
+
+Usa agentes actualizados en workers de tu propiedad y subcarpetas visibles del directorio de datasets configurado en el servidor. Los análisis incompletos y los enlaces simbólicos impiden la copia. Mantén el origen sin cambios hasta que todos los workers terminen la descarga. Reutilizar la copia reinicia el plazo. Las copias activas están protegidas. Los agentes desconectados eliminan las copias caducadas al reconectarse. Si eliminas una instancia, su copia puede perderse antes.
+
 Para comprobar los datos antes de entrenar, selecciona uno o varios workers en **Hardware → Multi-node setup** y pulsa **Test datasets**. La prueba usa la configuración guardada del entorno y comprueba cada host en el orden de rango mostrado. Guarda los cambios de los datos antes de realizar la prueba. El botón **Datasets → Test connection** realiza la prueba desde el orquestador.
 
 También puedes ejecutar `simpletuner workers test-datasets ENV WORKER_ID [WORKER_ID ...]`. Añade `--format json` para usarlo en scripts. Si algún host falla o está indisponible, el comando devuelve un código de salida distinto de cero. El worker usa la copia administrada de la configuración de datos si está disponible y lee su propia configuración en caso contrario. Se comprueban el acceso al origen y los permisos de caché local, incluido el directorio padre existente más cercano para una caché nueva. Una prueba de solo lectura puede dejar sin comprobar la escritura en cachés remotas. La prueba no inicia el entrenamiento ni crea directorios de caché locales.
@@ -490,6 +494,7 @@ Consulta [Audit Guide](AUDIT.md) para acceso a logs.
 | `/api/workers/job/{id}/status` | POST | Reportar progreso de trabajo |
 | `/api/workers/job/{id}/validation` | POST | Publicar resultados de validación |
 | `/api/workers/job/{id}/datasets` | POST | Enviar la configuración de datasets del trabajo |
+| `/api/workers/job/{id}/dataset-copy` | GET | Descargar los archivos de datos aprobados para una asignación activa |
 
 ### Endpoints de admin (requiere permiso `admin.workers`)
 

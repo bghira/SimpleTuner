@@ -17,6 +17,7 @@ from ...services.cloud.credential_resolver import get_credential_resolver
 from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
     VAST_IMAGE_PREFIX,
+    VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
     VastClient,
     VastInstance,
@@ -175,6 +176,7 @@ async def list_vast_offers(
     num_gpus: int = Query(1, ge=1, le=8),
     min_vram_gb: int = Query(24, ge=1),
     min_hours: int = Query(6, ge=1),
+    disk_gb: int = Query(VAST_WORKER_DISK_GB, ge=1),
     min_download_mbps: float = Query(0, ge=0, allow_inf_nan=False),
     min_upload_mbps: float = Query(0, ge=0, allow_inf_nan=False),
     volume_id: int | None = Query(None, gt=0),
@@ -189,6 +191,7 @@ async def list_vast_offers(
             num_gpus=num_gpus,
             min_vram_gb=min_vram_gb,
             min_hours=min_hours,
+            disk_gb=disk_gb,
             min_download_mbps=min_download_mbps,
             min_upload_mbps=min_upload_mbps,
             machine_id=machine_id,
@@ -205,6 +208,7 @@ class VastWorkerRequest(BaseModel):
     machine_id: PositiveInt
     num_gpus: int = Field(ge=1, le=8)
     min_hours: PositiveInt
+    disk_gb: PositiveInt = VAST_WORKER_DISK_GB
     min_download_mbps: FiniteFloat = Field(default=0, ge=0)
     min_upload_mbps: FiniteFloat = Field(default=0, ge=0)
     min_vram_gb: PositiveInt
@@ -242,6 +246,7 @@ async def register_vast_worker(
             num_gpus=body.num_gpus,
             min_vram_gb=body.min_vram_gb,
             min_hours=body.min_hours,
+            disk_gb=body.disk_gb,
             min_download_mbps=body.min_download_mbps,
             min_upload_mbps=body.min_upload_mbps,
             machine_id=body.machine_id,
@@ -272,7 +277,7 @@ async def register_vast_worker(
                 "gpu_name": offer.gpu_name,
                 "volume_id": body.volume_id,
                 "filters": body.model_dump(
-                    include={"num_gpus", "min_hours", "min_vram_gb", "min_download_mbps", "min_upload_mbps"}
+                    include={"num_gpus", "min_hours", "disk_gb", "min_vram_gb", "min_download_mbps", "min_upload_mbps"}
                 ),
                 "hourly": body.max_usd_per_hour,
                 "storage": body.max_storage_usd_per_gb_month,
@@ -307,6 +312,7 @@ async def register_vast_worker(
                 url=url,
                 storage_only=body.deployment == "stopped",
                 volume_id=body.volume_id,
+                disk_gb=body.disk_gb,
             )
         except (httpx.HTTPStatusError, VastOfferConflict):
             await repo.delete_worker(worker_id, expected_job_id=None)

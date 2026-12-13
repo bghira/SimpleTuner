@@ -102,8 +102,9 @@
                         {{ pool_input('min_hours', 'Min hours', 1) }}
                     </div>
                     <fieldset x-show="hasVast" :disabled="!hasVast" class="mb-3">
-                        <legend class="h6">Vast.ai network</legend>
+                        <legend class="h6">Vast.ai disk and network</legend>
                         <div class="row row-cols-2 row-cols-md-4 g-2">
+                            {{ pool_input('disk_gb', 'Instance disk (GB)', 1) }}
                             {{ pool_input('min_download_mbps', 'Min download (Mbps)', 0, 'any') }}
                             {{ pool_input('min_upload_mbps', 'Min upload (Mbps)', 0, 'any') }}
                             {{ pool_input('download_tib', 'Download (TiB/hr)', 0, 'any') }}

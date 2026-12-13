@@ -48,7 +48,7 @@ class RemoteAccessGate:
                     method in {"PUT", "POST", "DELETE"}
                     and re.fullmatch(r"/api/workers/job/[^/]+/output-archive/[^/]+", path)
                 )
-                or (method == "GET" and re.fullmatch(r"/api/workers/job/[^/]+/resume-checkpoint", path))
+                or (method == "GET" and re.fullmatch(r"/api/workers/job/[^/]+/(resume-checkpoint|dataset-copy)", path))
                 or (method == "PUT" and path.startswith("/api/cloud/storage/"))
             ):
                 return await self.app(scope, receive, send)

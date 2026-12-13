@@ -41,7 +41,7 @@ window.cloudWorkerPools = function() {
             const first = this.members[0];
             this.filters = {
                 num_gpus: first && !this.hasVast ? this.hardware(first).num_gpus : 1,
-                min_vram_gb: 24, min_hours: 6, download_tib: 0, upload_tib: 0, ...filters,
+                min_vram_gb: 24, min_hours: 6, disk_gb: 60, download_tib: 0, upload_tib: 0, ...filters,
             };
         },
 

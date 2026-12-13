@@ -353,7 +353,26 @@ window.workerStoragePicker = (provider, workerId) => ({
     },
 });
 
+window.workerDiskPreview = () => ({
+    get space() {
+        return this.copyDatasets && this.disk?.copy ? this.disk.copy : this.disk;
+    },
+    size(bytes) {
+        if (bytes == null) return 'Unknown';
+        if (!bytes) return '0 B';
+        if (bytes < 1000) return bytes + ' B';
+        const exponent = Math.min(4, Math.floor(Math.log10(bytes) / 3));
+        return (bytes / 1000 ** exponent).toLocaleString(undefined, {maximumFractionDigits: 2}) +
+            ' ' + ['B', 'KB', 'MB', 'GB', 'TB'][exponent];
+    },
+});
+
 window.remoteOutputSetup = () => ({
+    copyDatasets: false, keepAmount: 1, keepUnit: 24,
+    get retentionHours() {
+        return this.keepAmount * this.keepUnit;
+    },
+    disk: null,
     ...storageEditor,
     settings: null, workerId: '', workerName: '', provider: '', choice: '@return', scope: '',
     reason: '', hubToken: '', busy: false, error: '', notice: '', draft: null, buckets: [], button: null,
@@ -363,6 +382,10 @@ window.remoteOutputSetup = () => ({
         this.workerId = button.dataset.destination.split(',')[0];
         this.provider = provider;
         this.settings = null;
+        this.copyDatasets = false;
+        this.keepAmount = 1;
+        this.keepUnit = 24;
+        this.disk = review?.disk || null;
         this.reason = review?.output_error || reason;
         this.hubToken = '';
         this.choice = review?.output || '@return';
@@ -421,7 +444,11 @@ window.remoteOutputSetup = () => ({
             if (request === this.inventoryRequest) this.loadingNames = false;
         }
     },
+    get validRetention() {
+        return Number.isInteger(this.keepAmount) && this.retentionHours >= 1 && this.retentionHours <= 366 * 24;
+    },
     get canSubmit() {
+        if (this.copyDatasets && (!this.disk?.copy || !this.validRetention)) return false;
         return !this.busy && !this.loadingNames && this.settings && this.source !== '@choose' &&
             !(this.draft && this.setupKind === 'r2' && !this.draft.bucket) &&
             (!this.source || this.source === '@configured' || this.checkpoint);
@@ -468,6 +495,7 @@ window.remoteOutputSetup = () => ({
         const mode = this.source === '@configured' ? 'configured' : this.source ? 'source' : 'fresh';
         button.dataset.workerLaunch = encodeURIComponent(JSON.stringify({
             output: value, remember: this.scope, revision: this.settings.revision, mode,
+            ...(this.copyDatasets ? {dataset_copy: {fingerprint: this.disk.copy.fingerprint, hours: this.retentionHours}} : {}),
             source_id: mode === 'source' ? this.source : null, checkpoint: mode === 'source' ? this.checkpoint : null,
         }));
         this.busy = true;
