@@ -17,6 +17,10 @@ if (!window.checkpointsManager) {
             restoreHeroCTA() { this.showHint('hero'); },
 
             // State
+            section: 'checkpoints',
+            disk: null,
+            estimatingDisk: false,
+            copyDatasets: false,
             checkpoints: [],
             checkpointSource: null,
             checkpointJobId: null,
@@ -85,6 +89,7 @@ if (!window.checkpointsManager) {
                 inferenceAction: false
             },
             cloudOutputs: [],
+            cloudOutputsError: null,
             visibilitySettings: {
                 validity: true,
                 images: true,
@@ -143,17 +148,51 @@ if (!window.checkpointsManager) {
 
                 await this.loadVisibilitySettings();
                 await this.loadInferenceSettings();
-                await this.loadCheckpoints();
+                await this.refreshInventory();
                 await this.loadRetentionConfig();
                 await this.checkHuggingFaceAuth();
                 await this.loadUploadConfig();
-                await this.loadCloudOutputs();
             },
 
             destroy() {
+                window.clearTimeout(this.inference.statusTimer);
                 this.galleryRequest?.abort();
                 this.sseListenerCleanup?.();
                 if (this.lightbox.isOpen) this.closeLightbox();
+            },
+
+            selectSection(section) {
+                if (this.section === section) return;
+                this.section = section;
+                if (section === 'usage' && !this.disk && this.$refs.diskInputs.checkValidity()) {
+                    this.estimateDisk(this.$refs.diskInputs);
+                } else if (section === 'inference') {
+                    this.selectInferenceTool(this.inference.activeTab);
+                    this.loadActiveInferenceSession();
+                }
+            },
+
+            async estimateDisk(form) {
+                if (this.estimatingDisk) return;
+                this.estimatingDisk = true;
+                this.copyDatasets = false;
+                this.disk = null;
+                try {
+                    const environment = this.environment || await this.ensureEnvironment();
+                    this.disk = await window.requestDiskEstimate({environment}, form);
+                } catch (error) {
+                    this.disk = {error: error.message};
+                } finally {
+                    this.estimatingDisk = false;
+                }
+            },
+
+            get inventoryLoading() {
+                return this.loading.checkpoints || this.loading.cloudOutputs;
+            },
+
+            refreshInventory() {
+                return Promise.all([this.loadCheckpoints(), this.loadCloudOutputs()]);
             },
 
             async ensureEnvironment() {
@@ -628,21 +667,9 @@ if (!window.checkpointsManager) {
                 }
             },
 
-            selectedInferenceCheckpoints() {
-                return this.inferenceSelection
-                    .map(name => this.checkpoints.find(checkpoint => checkpoint.name === name))
-                    .filter(Boolean);
-            },
-
-            async openInferenceWorkspace(tab = 'setup') {
+            selectInferenceTool(tab) {
                 this.inference.activeTab = tab;
-                const modalElement = document.getElementById('checkpointInferenceModal');
-                if (modalElement && window.bootstrap) {
-                    window.bootstrap.Modal.getOrCreateInstance(modalElement).show();
-                }
-                const requests = [this.loadInferenceHistory(1), this.loadActiveInferenceSession()];
-                if (tab === 'setup') requests.push(this.loadInferencePromptSources());
-                await Promise.all(requests);
+                return tab === 'history' ? this.loadInferenceHistory(1) : this.loadInferencePromptSources();
             },
 
             async loadActiveInferenceSession() {
@@ -1736,27 +1763,17 @@ if (!window.checkpointsManager) {
 
             // Cloud Outputs Methods
             async loadCloudOutputs() {
+                if (this.loading.cloudOutputs) return;
                 this.loading.cloudOutputs = true;
+                this.cloudOutputsError = null;
                 try {
-                    const response = await fetch('/api/cloud/storage');
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.cloudOutputs = data.Buckets || [];
-                    } else {
-                        this.cloudOutputs = [];
-                    }
+                    const data = await storageRequest('/api/cloud/storage');
+                    this.cloudOutputs = data.Buckets;
                 } catch (error) {
-                    console.error('Failed to load cloud outputs:', error);
-                    this.cloudOutputs = [];
+                    this.cloudOutputsError = error.message;
                 } finally {
                     this.loading.cloudOutputs = false;
                 }
-            },
-
-            browseCloudOutput(bucketName) {
-                // Open a modal or navigate to browse the bucket contents
-                // For now, show an alert with bucket info
-                window.open(`/api/cloud/storage/${bucketName}`, '_blank');
             }
         };
     };

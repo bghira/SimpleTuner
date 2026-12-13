@@ -353,6 +353,17 @@ window.workerStoragePicker = (provider, workerId) => ({
     },
 });
 
+window.requestDiskEstimate = (inputs, form) => {
+    if (form) {
+        for (const field of form.querySelectorAll('[data-disk-input]')) {
+            if (field.value !== '') inputs[field.dataset.diskInput] = Number(field.value);
+        }
+    }
+    return storageRequest('/api/training/worker-disk', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(inputs),
+    });
+};
+
 window.workerDiskPreview = () => ({
     get space() {
         return this.copyDatasets && this.disk?.copy ? this.disk.copy : this.disk;

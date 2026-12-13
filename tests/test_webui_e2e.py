@@ -4886,7 +4886,14 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertIn("adapter_model.safetensors", details.text)
                 notes = details.find_element(By.CSS_SELECTOR, "#checkpointNotesCollapse .readme-content")
                 self.assertIn("Rank zero checkpoint notes", notes.get_property("textContent"))
-                self.assertFalse(driver.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch").is_displayed())
+                driver.find_element(By.ID, "checkpoint-tab-inference").click()
+                wait.until(
+                    EC.text_to_be_present_in_element(
+                        (By.ID, "checkpoint-panel-inference"), "requires checkpoints on this server"
+                    )
+                )
+                self.assertFalse(driver.find_element(By.ID, "inference-steps").is_displayed())
+                driver.find_element(By.ID, "checkpoint-tab-checkpoints").click()
                 media = (By.CSS_SELECTOR, ".checkpoint-gallery .gallery-item")
                 more = (By.CSS_SELECTOR, '[data-testid="checkpoint-load-more-media"]')
                 wait.until(lambda d: len(d.find_elements(*media)) == 4)
@@ -4914,7 +4921,8 @@ class RemoteWorkerCheckpointsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 "const done = arguments[0]; Alpine.store('trainer').switchEnvironment('default').then(done);"
             )
             wait.until(EC.text_to_be_present_in_element(grid, "Step 10"))
-            self.assertTrue(driver.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch").is_displayed())
+            driver.find_element(By.ID, "checkpoint-tab-inference").click()
+            wait.until(EC.visibility_of_element_located((By.ID, "inference-steps")))
 
             finish = Event()
             with (
@@ -4982,11 +4990,12 @@ class LocalCheckpointGalleryTestCase(WebUITestCase):
         (output / "checkpoint-20").mkdir()
         for index in range(6):
             Image.new("RGB", (2, 2)).save(first / f"sample-{index}.png")
-        env = self.config_dir / "default" / "config.json"
-        config = json.loads(env.read_text())
+        env = self.config_dir / "gallery" / "config.json"
+        env.parent.mkdir()
+        config = json.loads((self.config_dir / "default" / "config.json").read_text())
         config["--output_dir"] = str(output)
         env.write_text(json.dumps(config))
-        self.seed_defaults(active_config="default", output_dir=str(output))
+        self.seed_defaults(active_config="gallery", output_dir=str(output))
 
         def scenario(driver, _browser):
             wait = WebDriverWait(driver, 15)
@@ -5089,10 +5098,77 @@ class LocalCheckpointGalleryTestCase(WebUITestCase):
         self.for_each_browser("local-checkpoint-validation-gallery", scenario)
 
 
+class CheckpointToolsTestCase(WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_browse_outputs_and_calculate_usage_for_the_active_environment(self):
+        self.with_sample_environment()
+        output = self.home_path / "training-output"
+        (output / "checkpoint-42").mkdir(parents=True)
+        config = self.config_dir / "test-config" / "config.json"
+        config.write_text(json.dumps({**json.loads(config.read_text()), "--output_dir": str(output)}))
+        bucket = self.home_path / "checkpoint-tool-uploads" / "returned job"
+        bucket.mkdir(parents=True)
+        defaults = self.state_dir / "defaults.json"
+        defaults.write_text(json.dumps({**json.loads(defaults.read_text()), "cloud_outputs_dir": str(bucket.parent)}))
+        (bucket / "adapter.safetensors").write_bytes(b"adapter")
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#checkpoints")
+            wait = WebDriverWait(driver, 15)
+            inventory = wait.until(EC.visibility_of_element_located((By.ID, "checkpoint-panel-checkpoints")))
+            wait.until(lambda d: d.execute_script("return Alpine.store('trainer').onboardingSteps.length > 0"))
+            self.dismiss_onboarding(driver)
+            tabs = driver.find_elements(By.CSS_SELECTOR, "[aria-label='Checkpoint tools'] [role='tab']")
+            self.assertEqual([tab.text for tab in tabs], ["Checkpoints", "Cleanup", "Usage calculator", "Inference"])
+            wait.until(lambda _: "Step 42" in inventory.text and bucket.name in inventory.text)
+            self.assertTrue(inventory.find_element(By.LINK_TEXT, "Browse").get_attribute("href").endswith("/returned%20job"))
+            (bucket / "sample.png").write_bytes(b"sample")
+            refresh = inventory.find_element(By.XPATH, ".//button[normalize-space()='Refresh']")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'});", refresh)
+            refresh.click()
+            wait.until(lambda _: "2 files" in inventory.text)
+
+            tabs[0].send_keys(Keys.ARROW_RIGHT)
+            wait.until(EC.visibility_of_element_located((By.ID, "retention-limit")))
+            self.assertFalse(inventory.is_displayed())
+            tabs[1].send_keys(Keys.ARROW_RIGHT)
+            usage = wait.until(EC.visibility_of_element_located((By.ID, "checkpoint-panel-usage")))
+            self.assertEqual(tabs[2].get_attribute("aria-selected"), "true")
+            chart = (By.CSS_SELECTOR, "#checkpoint-panel-usage .disk-preview")
+            wait.until(EC.text_to_be_present_in_element(chart, "test-config"))
+            for key, value in (("model_gb", "12"), ("trainable_millions", "10"), ("extra_gb", "3")):
+                usage.find_element(By.ID, f"checkpoint-disk-{key}").send_keys(value)
+            self.assertFalse(driver.find_elements(*chart))
+            usage.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+            wait.until(EC.text_to_be_present_in_element(chart, "12 GB"))
+            breakdown = usage.find_element(By.CSS_SELECTOR, ".disk-preview__legend").text
+            self.assertIn("Extra disk", breakdown)
+            self.assertIn("3 GB", breakdown)
+            self.assertNotIn("Container image", breakdown)
+            self.assertTrue(usage.find_element(By.ID, "checkpoint-disk-model_gb").is_enabled())
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            self.assertEqual(
+                driver.execute_script(
+                    "const trainer = Alpine.store('trainer'); trainer.captureFormValues();"
+                    "return Object.keys(trainer.formValueStore).filter(k => /^(--)?(model_gb|trainable_millions|extra_gb)$/.test(k));"
+                ),
+                [],
+            )
+            tabs[2].send_keys(Keys.END)
+            wait.until(EC.visibility_of_element_located((By.ID, "checkpoint-panel-inference")))
+            tabs[3].send_keys(Keys.HOME)
+            wait.until(EC.visibility_of(inventory))
+            tabs[2].click()
+            self.assertEqual(usage.find_element(By.ID, "checkpoint-disk-extra_gb").get_property("value"), "3")
+
+        self.for_each_browser("checkpoint-tools", scenario)
+
+
 class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
-    def test_checkpoint_selection_opens_inference_workspace(self) -> None:
+    def test_run_inference_and_manage_history(self) -> None:
         output_dir = self.home_path / "inference-output"
         (output_dir / "checkpoint-100").mkdir(parents=True)
         history_media = output_dir / "inference" / "session-one" / "checkpoint-100" / "sample.png"
@@ -5145,26 +5221,15 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
             driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='checkpoints']").click()
 
             WebDriverWait(driver, 15).until(EC.presence_of_element_located((By.ID, "checkpoints-tab-content")))
-            driver.execute_script(
-                "const comp = Alpine.$data(document.getElementById('checkpoints-tab-content'));" "comp.hints.hero = false;"
-            )
+            inference_tab = driver.find_element(By.ID, "checkpoint-tab-inference")
+            inference_tab.click()
             checkbox = WebDriverWait(driver, 15).until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, ".checkpoint-inference-check input"))
+                EC.element_to_be_clickable((By.CSS_SELECTOR, ".inference-checkpoint-row input"))
             )
-            history_button = driver.find_element(By.CSS_SELECTOR, "button[title='Inference history']")
-            driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", checkbox)
             checkbox.click()
-
-            WebDriverWait(driver, 5).until(
-                lambda _driver: driver.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch-count").is_displayed()
-            )
-            launch_button = driver.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch")
-            launch_count = launch_button.find_element(By.CSS_SELECTOR, ".checkpoint-inference-launch-count")
-            button_center = launch_button.rect["y"] + launch_button.rect["height"] / 2
-            count_center = launch_count.rect["y"] + launch_count.rect["height"] / 2
-            history_center = history_button.rect["y"] + history_button.rect["height"] / 2
-            self.assertAlmostEqual(count_center, button_center, delta=2)
-            self.assertAlmostEqual(history_center, button_center, delta=2)
+            driver.find_element(By.ID, "checkpoint-tab-checkpoints").click()
+            inference_tab.click()
+            self.assertTrue(checkbox.is_selected())
 
             state = driver.execute_script(
                 "const comp = Alpine.$data(document.getElementById('checkpoints-tab-content'));"
@@ -5173,13 +5238,11 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertEqual(state["selection"], ["checkpoint-100"])
             self.assertIsNone(state["selected"])
 
-            driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", launch_button)
-            launch_button.click()
-            modal = WebDriverWait(driver, 15).until(EC.visibility_of_element_located((By.ID, "checkpointInferenceModal")))
-            self.assertIn("checkpoint-100", modal.text)
-            keep_loaded = modal.find_element(By.ID, "inference-keep-loaded")
+            panel = driver.find_element(By.ID, "checkpoint-panel-inference")
+            self.assertIn("checkpoint-100", panel.text)
+            keep_loaded = panel.find_element(By.ID, "inference-keep-loaded")
             self.assertTrue(keep_loaded.is_enabled())
-            streaming_preview = modal.find_element(By.ID, "inference-streaming-preview")
+            streaming_preview = panel.find_element(By.ID, "inference-streaming-preview")
             self.assertGreater(streaming_preview.rect["y"], keep_loaded.rect["y"])
             streaming_preview.click()
             self.assertTrue(streaming_preview.is_selected())
@@ -5215,28 +5278,28 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
                     for setting in ("keep_loaded", "streaming_preview")
                 )
             )
-            configured_prompt = modal.find_element(By.ID, "inference-configured-prompt")
+            configured_prompt = panel.find_element(By.ID, "inference-configured-prompt")
             WebDriverWait(driver, 10).until(lambda _driver: configured_prompt.is_selected())
-            configured_label = modal.find_element(By.CSS_SELECTOR, "label[for='inference-configured-prompt']")
-            configured_preview = modal.find_element(By.CSS_SELECTOR, ".inference-source-preview")
+            configured_label = panel.find_element(By.CSS_SELECTOR, "label[for='inference-configured-prompt']")
+            configured_preview = panel.find_element(By.CSS_SELECTOR, ".inference-source-preview")
             self.assertEqual(configured_preview.tag_name, "pre")
             self.assertEqual(configured_preview.text, "a configured validation prompt")
             self.assertGreater(configured_preview.rect["y"], configured_label.rect["y"])
             WebDriverWait(driver, 5).until(
-                lambda _driver: modal.find_element(By.ID, "inference-steps").get_attribute("value") == "18"
+                lambda _driver: panel.find_element(By.ID, "inference-steps").get_attribute("value") == "18"
             )
-            self.assertEqual(modal.find_element(By.ID, "inference-guidance").get_attribute("value"), "3.5")
+            self.assertEqual(panel.find_element(By.ID, "inference-guidance").get_attribute("value"), "3.5")
             self.assertEqual(
-                modal.find_element(By.ID, "inference-resolution").get_attribute("value"),
+                panel.find_element(By.ID, "inference-resolution").get_attribute("value"),
                 "512,768x512",
             )
             multigpu_warning = WebDriverWait(driver, 5).until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, ".inference-multigpu-warning"))
             )
             self.assertIn("batch parallel and context parallel validation modes", multigpu_warning.text)
-            modal_body = modal.find_element(By.CSS_SELECTOR, ".modal-body")
-            self.assertGreaterEqual(multigpu_warning.rect["y"], modal_body.rect["y"] + modal_body.rect["height"] - 1)
-            filename_format = Select(modal.find_element(By.ID, "inference-filename-style"))
+            panel_body = panel.find_element(By.CSS_SELECTOR, ".card-body")
+            self.assertGreaterEqual(multigpu_warning.rect["y"], panel_body.rect["y"] + panel_body.rect["height"] - 1)
+            filename_format = Select(panel.find_element(By.ID, "inference-filename-style"))
             self.assertEqual(filename_format.first_selected_option.get_attribute("value"), "descriptive")
             filename_format.select_by_value("prompt")
             WebDriverWait(driver, 5).until(
@@ -5263,33 +5326,19 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
             )
             self.assertIn("latest completed prompt", current_output.text)
 
-            close_geometry = driver.execute_script(
-                "const content = document.querySelector('#checkpointInferenceModal .modal-content').getBoundingClientRect();"
-                "const close = document.querySelector('#checkpointInferenceModal .inference-modal-close').getBoundingClientRect();"
-                "return { right: content.right - close.right, top: close.top - content.top };"
-            )
-            self.assertAlmostEqual(close_geometry["right"], 24, delta=3)
-            self.assertAlmostEqual(close_geometry["top"], 20, delta=3)
-
             for width, height in (
                 (1440, 1000),
                 (390, 844),
             ):
                 driver.set_window_size(width, height)
-                WebDriverWait(driver, 5).until(lambda _driver: modal.is_displayed())
+                WebDriverWait(driver, 5).until(lambda _driver: panel.is_displayed())
                 bounds = driver.execute_script(
-                    "const content = document.querySelector('#checkpointInferenceModal .modal-content');"
-                    "const rect = content.getBoundingClientRect();"
-                    "const main = document.querySelector('.main-content').getBoundingClientRect();"
-                    "return {"
-                    "  left: rect.left, right: rect.right, viewport: window.innerWidth,"
-                    "  modalCenter: rect.left + rect.width / 2, mainCenter: main.left + main.width / 2"
-                    "};"
+                    "const rect = arguments[0].getBoundingClientRect();"
+                    "return {left: rect.left, right: rect.right, viewport: window.innerWidth};",
+                    panel,
                 )
                 self.assertGreaterEqual(bounds["left"], -1)
                 self.assertLessEqual(bounds["right"], bounds["viewport"] + 1)
-                if width > 1024:
-                    self.assertAlmostEqual(bounds["modalCenter"], bounds["mainCenter"], delta=2)
                 output_bounds = driver.execute_script(
                     "const root = document.querySelector('.inference-current-output').getBoundingClientRect();"
                     "const media = document.querySelector('.inference-current-output-media').getBoundingClientRect();"
@@ -5319,9 +5368,7 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.switch_to_basic_tab()
             driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='checkpoints']").click()
             trainer_page.wait_for_tab("checkpoints")
-            driver.execute_script(
-                "const comp = Alpine.$data(document.getElementById('checkpoints-tab-content'));" "comp.hints.hero = false;"
-            )
+            driver.find_element(By.ID, "checkpoint-tab-inference").click()
             restored_format = WebDriverWait(driver, 15).until(
                 EC.presence_of_element_located((By.ID, "inference-filename-style"))
             )
@@ -5331,7 +5378,7 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 and driver.find_element(By.ID, "inference-streaming-preview").is_selected()
             )
 
-            history_button = driver.find_element(By.CSS_SELECTOR, "button[title='Inference history']")
+            history_button = driver.find_element(By.XPATH, "//button[normalize-space()='Inference history']")
             driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", history_button)
             history_button.click()
             history_checkbox = WebDriverWait(driver, 10).until(
@@ -5352,7 +5399,7 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 )
             )
 
-        self.for_each_browser("test_checkpoint_selection_opens_inference_workspace", scenario)
+        self.for_each_browser("test_run_inference_and_manage_history", scenario)
 
 
 class RemoteWorkerSystemMetricsTestCase(_TrainingWorkerFixture, WebUITestCase):
