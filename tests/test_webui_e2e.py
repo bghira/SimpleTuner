@@ -14273,7 +14273,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                     localStorage.setItem('eventDockCollapsed', 'true');
                     const fetchOriginal = window.fetch.bind(window);
                     const run = {
-                        id: 'run-failed', job_id: 'job-failed', template_name: 'Repair training',
+                        id: 'run-failed', job_id: 'job-failed', event: 'job.failed', template_name: 'Repair training',
                         status: 'failed', attempt: 2, created_at: '2026-01-01T00:00:00Z',
                         failure_version: '0123456789abcdef0123456789abcdef',
                         outcome: {status: 'blocked', summary: 'The repair needs operator input'},
@@ -14309,7 +14309,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                             if (!sessionStorage.agentsOpenAllowed) {
                                 return Response.json({detail: 'Details unavailable'}, {status: 503});
                             }
-                            return Response.json({...run, acknowledged_at});
+                            return Response.json({...run, acknowledged_at, trigger_error: 'ValueError: missing captions\\nDataset: <training>'});
                         }
                         if (path === '/api/agents/runs/' + run.id + '/acknowledge') {
                             const details = document.querySelector('#agents-selected-run');
@@ -14374,6 +14374,10 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 driver.execute_script("sessionStorage.agentsOpenAllowed = 'true'")
                 click("View failed run")
                 wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
+                error = driver.find_element(
+                    By.XPATH, "//*[@id='agents-tab-content']//dt[text()='Original job error']/following-sibling::dd[1]"
+                )
+                self.assertEqual(error.text, "ValueError: missing captions\nDataset: <training>")
                 wait.until(EC.invisibility_of_element_located(warning))
                 self.assertFalse(driver.find_element(*badge).is_displayed())
                 self.assertFalse(driver.find_element(*tab_badge).is_displayed())

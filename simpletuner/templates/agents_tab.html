@@ -500,6 +500,10 @@
                                     <dt x-show="selectedRun.retry_job_id">Verification job ID</dt>
                                     <dd x-show="selectedRun.retry_job_id"><code class="text-break user-select-all" x-text="selectedRun.retry_job_id"></code></dd>
                                     <dt>Triggered by</dt><dd x-text="selectedRun.event && selectedRun.event !== 'manual' ? selectedRun.event : 'Manual request'"></dd>
+                                    <dt x-show="selectedRun.trigger_error || selectedRun.current_job_error"
+                                        x-text="selectedRun.trigger_error ? 'Original job error' : 'Current job error'"></dt>
+                                    <dd x-show="selectedRun.trigger_error || selectedRun.current_job_error"
+                                        style="white-space: pre-wrap" x-text="selectedRun.trigger_error || selectedRun.current_job_error"></dd>
                                     <dt>Created</dt><dd><time :datetime="selectedRun.created_at" x-text="new Date(selectedRun.created_at).toLocaleString()"></time></dd>
                                 </dl>
                                 <h6>Agent output</h6>
