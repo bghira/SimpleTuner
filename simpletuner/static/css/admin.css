@@ -374,6 +374,40 @@
     font-size: 1.25rem;
 }
 
+.storage-target-table {
+    border: 1px solid var(--border-soft);
+    border-radius: .625rem;
+}
+
+.storage-target-table .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--text-primary);
+    --bs-table-border-color: var(--border-soft);
+    margin-bottom: 0;
+}
+
+.storage-target-table thead {
+    --bs-table-bg: var(--field-bg);
+    font-size: .875rem;
+}
+
+.storage-target-table :is(th, td) {
+    padding: .75rem clamp(.5rem, 2cqi, 1rem);
+}
+
+.storage-target-table tbody tr:last-of-type > * {
+    border-bottom-width: 0;
+}
+
+.storage-target-table td[colspan] {
+    padding-block: 1.5rem;
+    text-align: center;
+}
+
+.storage-target-table :is(td[colspan], td small) {
+    color: var(--text-secondary);
+}
+
 .storage-draft {
     max-width: 40rem;
     margin-top: 1.5rem;
