@@ -73,3 +73,5 @@ O SimpleTuner converte previsões em velocidades em direção ao ruído para ali
 ### Impacto de desempenho
 
 Cada passo processa o lote inteiro, inclusive linhas concluídas. A maior profundidade entre os processos determina o custo. A compensação de frequência adiciona uma passagem de referência se alfa for diferente de zero. Sem linhas ativas em nenhum processo, não há passagens extras.
+
+O HDiT+ permite combinar amostragem programada com candidatos de ruído XM. Os candidatos de uma imagem compartilham a profundidade. A saída final seleciona o ruído vencedor após a ponderação do ReflexFlow. As saídas anteriores usam esse ruído com a perda nativa. Dois candidatos dobram o tamanho do lote de rollout.

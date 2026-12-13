@@ -73,3 +73,5 @@ SimpleTuner convierte las predicciones en velocidades hacia el ruido para alinea
 ### Impacto en el rendimiento
 
 Cada paso procesa el lote completo, incluidas las filas terminadas. La mayor profundidad entre procesos determina el coste. La compensación de frecuencia añade una pasada de referencia si alfa es distinto de cero. Sin filas activas en ningún proceso no hay pasadas adicionales.
+
+HDiT+ permite combinar el muestreo programado con candidatos de ruido XM. Los candidatos de una imagen comparten la profundidad. La salida final selecciona el ruido ganador tras aplicar los pesos de ReflexFlow. Las salidas anteriores usan el mismo ruido y su pérdida nativa. Dos candidatos duplican el tamaño del lote de rollout.

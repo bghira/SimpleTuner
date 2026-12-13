@@ -47,6 +47,7 @@ class HDiTPlus(ImageModelFoundation):
     SUPPORTS_LORA = False
     SUPPORTS_CONTROLNET = False
     USES_DYNAMIC_SHIFT = False
+    XM_SUPPORTS_SCHEDULED_SAMPLING = True
     XM_SEQUENCE_LIST_KEYS = frozenset({"hdit_conditioning", "intermediate_predictions"})
     REGIONAL_COMPILE_REPEATED_BLOCKS = True
     DEFAULT_MODEL_FLAVOUR = "64px-all-blocks"
@@ -423,8 +424,10 @@ class HDiTPlus(ImageModelFoundation):
             logs = {**(logs or {}), "hdit_router_loss": router_loss.detach()}
         # XM has selected the final prediction's winning noise draw for every exit.
         if intermediate := model_output.get("intermediate_predictions"):
+            # Only the final exit has a matching clean reference for ReflexFlow.
+            exit_batch = dict(prepared_batch, _reflexflow_mask=None)
             losses = [
-                self.loss(prepared_batch, {"model_prediction": prediction}, apply_conditioning_mask)
+                self.loss(exit_batch, {"model_prediction": prediction}, apply_conditioning_mask)
                 for prediction in intermediate
             ]
             early_loss = torch.stack(losses).mean()

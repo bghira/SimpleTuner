@@ -73,3 +73,5 @@ SimpleTuner converts predictions to noise-ward velocities for directional alignm
 ### Performance Impact
 
 Each depth runs one full batch, including finished rows. The deepest rollout across ranks sets the cost. Frequency compensation adds one reference forward when alpha is nonzero. With no active rows across ranks there are no extra forwards.
+
+HDiT+ can combine scheduled sampling with XM noise candidates. Each image draws one depth shared by its candidates. The final exit selects the winning noise draw after ReflexFlow weighting. Earlier exits train on that same draw with their native loss. Two candidates double the rollout batch size.

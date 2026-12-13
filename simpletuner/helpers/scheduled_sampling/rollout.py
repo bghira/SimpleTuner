@@ -144,7 +144,6 @@ def _discrete_rollout(model, batch, noise_schedule, config, steps, depth):
     batch["noisy_latents"] = current
 
 
-@torch.no_grad()
 def apply_scheduled_sampling_rollout(model, prepared_batch: dict, noise_schedule, config, *, global_step=0) -> dict:
     """Roll the finalized training batch once, preserving the exact sampled target coordinates."""
     batch = prepared_batch
@@ -193,18 +192,28 @@ def apply_scheduled_sampling_rollout(model, prepared_batch: dict, noise_schedule
     if not depth:
         return batch
 
-    if getattr(config, "scheduled_sampling_reflexflow", False):
-        batch["_reflexflow_mask"] = steps > 0
-        if getattr(config, "scheduled_sampling_reflexflow_alpha", 1.0):
-            clean = _predict(model, dict(batch), config)
-            batch["_reflexflow_clean_pred"] = flow_coordinates(model, batch, clean["model_prediction"])[1].detach()
-            if batch.get("audio_noisy_latents") is not None:
-                batch["_reflexflow_clean_audio"] = flow_coordinates(model, batch, _audio_prediction(clean), audio=True)[
-                    1
-                ].detach()
-            del clean
-    if continuous:
-        _continuous_rollout(model, batch, config, target, steps, depth, scale, edm)
-    else:
-        _discrete_rollout(model, batch, noise_schedule, config, steps, depth)
+    # Expand once, with autograd for trainable conditioning. Every draw for a given
+    # example must compete at the same depth and with the same target coordinates.
+    if getattr(model, "XM_SUPPORTS_SCHEDULED_SAMPLING", False) and model._xm_noise_candidates_enabled(batch):
+        model._prepare_xm_noise_candidates(batch)
+        count = batch["xm_candidate_count"]
+        steps = steps.repeat(count)
+        if continuous:
+            target = target.repeat(count)
+
+    with torch.no_grad():
+        if getattr(config, "scheduled_sampling_reflexflow", False):
+            batch["_reflexflow_mask"] = steps > 0
+            if getattr(config, "scheduled_sampling_reflexflow_alpha", 1.0):
+                clean = _predict(model, dict(batch), config)
+                batch["_reflexflow_clean_pred"] = flow_coordinates(model, batch, clean["model_prediction"])[1].detach()
+                if batch.get("audio_noisy_latents") is not None:
+                    batch["_reflexflow_clean_audio"] = flow_coordinates(model, batch, _audio_prediction(clean), audio=True)[
+                        1
+                    ].detach()
+                del clean
+        if continuous:
+            _continuous_rollout(model, batch, config, target, steps, depth, scale, edm)
+        else:
+            _discrete_rollout(model, batch, noise_schedule, config, steps, depth)
     return batch
