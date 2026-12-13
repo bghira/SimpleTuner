@@ -205,6 +205,24 @@ describe('checkpoint inference manager', () => {
         );
     });
 
+    test('keeps polling a queued prompt until the inference worker finishes', async () => {
+        manager.inference.session = { session_id: 'one', status: 'loaded' };
+        manager.inference.interactivePrompt = 'new prompt';
+        const poll = jest.spyOn(manager, 'scheduleInferenceStatusPoll').mockImplementation(() => {});
+        for (const status of ['queued', 'queued', 'running', 'completed']) {
+            window.ApiClient.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ session_id: 'one', status }) });
+        }
+        const history = jest.spyOn(manager, 'loadInferenceHistory').mockResolvedValue();
+        await manager.queueInteractivePrompt();
+        expect(manager.inference.session.status).toBe('queued');
+        await manager.pollInferenceStatus();
+        await manager.pollInferenceStatus();
+        expect(poll).toHaveBeenCalledTimes(3);
+        expect(history).not.toHaveBeenCalled();
+        await manager.pollInferenceStatus();
+        expect(history).toHaveBeenCalledWith(1);
+    });
+
     test('recovers active loaded inference session for current environment', async () => {
         window.ApiClient.fetch.mockResolvedValue({
             ok: true,

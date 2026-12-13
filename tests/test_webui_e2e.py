@@ -5246,8 +5246,45 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 ).json()["filename_style"]
                 == "prompt"
             )
+            for button in modal.find_elements(By.CSS_SELECTOR, ".inference-modal-close, .inference-icon-button"):
+                icon = button.find_element(By.TAG_NAME, "i")
+                for axis, size in (("x", "width"), ("y", "height")):
+                    self.assertAlmostEqual(
+                        button.rect[axis] + button.rect[size] / 2, icon.rect[axis] + icon.rect[size] / 2, delta=1
+                    )
+
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                window.trainingBusy = true;
+                window.fetch = (url, ...args) => {
+                    if (String(url).includes('/inference/active?')) {
+                        return Promise.resolve(Response.json({session: null,
+                            local_start_blocker: window.trainingBusy ? 'Local training is using the accelerator.' : null}));
+                    }
+                    if (String(url).endsWith('/inference/start')) {
+                        return Promise.resolve(Response.json({detail: 'Conflicting session'}, {status: 409}));
+                    }
+                    return fetch(url, ...args);
+                };
+                window.dispatchEvent(new CustomEvent('training-status', {detail: {status: 'running'}}));
+                """
+            )
+            wait = WebDriverWait(driver, 5)
+            run = modal.find_element(By.CSS_SELECTOR, ".modal-footer .btn-primary")
+            notice = modal.find_element(By.ID, "inference-notice")
+            wait.until(lambda _: "Local training" in notice.text)
+            self.assertFalse(run.is_enabled())
+            driver.execute_script(
+                "window.trainingBusy = false;"
+                "window.dispatchEvent(new CustomEvent('training-status', {detail: {status: 'completed'}}));"
+            )
+            wait.until(EC.element_to_be_clickable(run)).click()
+            wait.until(lambda _: "Conflicting session" in notice.text)
+            self.assertTrue(run.is_enabled())
             driver.execute_script(
                 "const comp = Alpine.$data(document.getElementById('checkpoints-tab-content'));"
+                "comp.inference.error = null;"
                 "comp.inference.session = {"
                 "  session_id: 'session-one', status: 'running', streaming_preview: false,"
                 "  completed_prompts: 1, total_prompts: 2,"
