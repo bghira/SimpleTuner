@@ -976,6 +976,24 @@ class TestTrainer(unittest.TestCase):
         for weight in lora_weights:
             self.assertEqual(weight.device, device)
 
+    def test_init_vae_leaves_source_logging_to_the_model(self):
+        trainer = object.__new__(Trainer)
+        trainer.job_id = "load"
+        trainer.config = SimpleNamespace(
+            pretrained_vae_model_name_or_path=None, vae_path="nvidia/Cosmos-Predict2-2B-Text2Image"
+        )
+        trainer.model = Mock(AUTOENCODER_CLASS=object)
+        trainer._emit_event = Mock()
+
+        with patch("simpletuner.helpers.training.trainer.StateTracker"), self.assertNoLogs("SimpleTuner", level="INFO"):
+            trainer.init_vae()
+
+        trainer.model.load_vae.assert_called_once_with(move_to_device=True)
+        stages = [call.args[0]["stage"] for call in trainer._emit_event.call_args_list]
+        self.assertEqual(
+            [(stage["key"], stage["status"]) for stage in stages], [("init_vae", "running"), ("init_vae", "completed")]
+        )
+
     def test_preprocessing_reports_loading_and_propagates_errors(self):
         trainer = object.__new__(Trainer)
         trainer.job_id = "load"
