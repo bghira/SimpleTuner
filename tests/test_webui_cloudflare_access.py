@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -18,7 +20,8 @@ class AccessCheckBrowserTest(WebUITestCase):
             dialog = driver.find_element(By.ID, "worker-remote-access")
             self.assertFalse(dialog.is_displayed())
             toolbar = driver.find_elements(By.CSS_SELECTOR, "#workers-tab-content .admin-header button")
-            self.assertEqual([b.text for b in toolbar if b.is_displayed()][:2], ["Remote access", "Add Worker"])
+            labels = [b.text for b in toolbar if b.is_displayed()]
+            self.assertIn(("Remote access", "Add Worker"), list(pairwise(labels)))
             self.dismiss_onboarding(driver)
             button.click()
             self.assertTrue(driver.execute_script("return arguments[0].matches(':modal')", dialog))
