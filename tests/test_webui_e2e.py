@@ -5315,9 +5315,14 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
                 window.fetch = (url, ...args) => {
                     if (String(url).includes('/inference/active?')) {
                         return Promise.resolve(Response.json({session: null,
+                            workers: [{worker_id: 'gpu-one', name: 'Spare GPU'}],
                             local_start_blocker: window.trainingBusy ? 'Local training is using the accelerator.' : null}));
                     }
+                    if (String(url).includes('/inference/worker-check?')) {
+                        return Promise.resolve(Response.json({repo: 'test/model', access: 'cached', gbps: 0.5}));
+                    }
                     if (String(url).endsWith('/inference/start')) {
+                        window.inferenceRequest = JSON.parse(args[0].body);
                         return Promise.resolve(Response.json({detail: 'Conflicting session'}, {status: 409}));
                     }
                     return fetch(url, ...args);
@@ -5330,6 +5335,18 @@ class CheckpointInferenceFlowTestCase(_TrainerPageMixin, WebUITestCase):
             notice = modal.find_element(By.ID, "inference-notice")
             wait.until(lambda _: "Local training" in notice.text)
             self.assertFalse(run.is_enabled())
+            destination = Select(modal.find_element(By.ID, "inference-destination"))
+            destination.select_by_value("gpu-one")
+            wait.until(lambda _: "500.0 Mbps" in modal.text)
+            self.assertFalse(keep_loaded.is_displayed())
+            wait.until(EC.element_to_be_clickable(run)).click()
+            wait.until(lambda _: "Conflicting session" in notice.text)
+            payload = driver.execute_script("return window.inferenceRequest")
+            self.assertEqual(payload["worker_id"], "gpu-one")
+            self.assertFalse(payload["keep_loaded"] or payload["streaming_preview"])
+            destination.select_by_value("")
+            wait.until(lambda _: "Local training" in notice.text)
+            self.assertTrue(keep_loaded.is_selected() and streaming_preview.is_selected())
             driver.execute_script(
                 "window.trainingBusy = false;"
                 "window.dispatchEvent(new CustomEvent('training-status', {detail: {status: 'completed'}}));"

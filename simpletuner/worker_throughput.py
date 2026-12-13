@@ -25,6 +25,10 @@ async def _send(writer):
     await writer.drain()
 
 
+def gigabits_per_second(size: int, elapsed: float) -> float:
+    return size * 8 / elapsed / 1e9
+
+
 async def _receive(reader):
     size = 0
     tag = await reader.readexactly(1)
@@ -35,7 +39,7 @@ async def _receive(reader):
         tag = await reader.readexactly(1)
     if tag != b"E" or not size:
         raise ValueError("Incomplete throughput measurement")
-    return size * 8 / (monotonic() - started) / 1e9
+    return gigabits_per_second(size, monotonic() - started)
 
 
 async def _transfer(reader, writer, *, send, receive):

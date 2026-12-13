@@ -35,6 +35,7 @@ class RemoteAccessGate:
                             "/api/workers/heartbeat",
                             "/api/workers/latency-result",
                             "/api/workers/throughput-result",
+                            "/api/workers/inference/probe",
                             "/api/workers/dataset-preflight-result",
                             "/api/workers/model-cache-result",
                             "/api/workers/update-failed",
@@ -49,6 +50,8 @@ class RemoteAccessGate:
                     method in {"PUT", "POST", "DELETE"}
                     and re.fullmatch(r"/api/workers/job/[^/]+/output-archive/[^/]+", path)
                 )
+                or (method == "GET" and re.fullmatch(r"/api/workers/inference/(probe/[^/]+|[^/]+/file/\d+)", path))
+                or (method == "POST" and re.fullmatch(r"/api/workers/inference/[^/]+/(status|output)", path))
                 or (method == "GET" and re.fullmatch(r"/api/workers/job/[^/]+/(resume-checkpoint|dataset-copy)", path))
                 or (method == "PUT" and path.startswith("/api/cloud/storage/"))
             ):

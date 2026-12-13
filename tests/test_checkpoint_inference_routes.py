@@ -71,7 +71,7 @@ class CheckpointInferenceRoutesTestCase(_WebUIBaseTestCase, unittest.TestCase):
             response = self.client.get("/api/checkpoints/inference/active?environment=test")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"session": response_payload, "local_start_blocker": None})
+        self.assertEqual(response.json(), {"session": response_payload, "local_start_blocker": None, "workers": []})
         active_environment_session.assert_called_once_with("test")
 
     @patch("simpletuner.simpletuner_sdk.server.services.checkpoint_inference_service.APIState.get_state", return_value="job")
