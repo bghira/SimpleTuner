@@ -332,6 +332,10 @@ class TrainingServiceTests(unittest.TestCase):
         self.assertNotIn("accelerate_visible_devices", bundle.save_config)
 
     def test_start_training_job_updates_api_state(self) -> None:
+        from simpletuner.simpletuner_sdk.server.services.callback_service import CallbackService
+        from simpletuner.simpletuner_sdk.server.services.event_store import EventStore
+
+        callbacks = CallbackService(EventStore())
         captured = {}
 
         def fake_submit(job_id, func, config, *, credential_env):
@@ -341,6 +345,7 @@ class TrainingServiceTests(unittest.TestCase):
             captured["config"] = config
 
         with (
+            patch.object(training_service, "get_default_callback_service", return_value=callbacks),
             patch.object(training_service, "get_webui_state", return_value=(None, WebUIDefaults())),
             patch.object(training_service.process_keeper, "submit_job", side_effect=fake_submit),
             patch(
@@ -355,6 +360,8 @@ class TrainingServiceTests(unittest.TestCase):
             result = training_service.start_training_job({"--foo": "bar"})
             job_id = result.job_id
 
+        (row,) = callbacks.training_runs_since(-1)[1]
+        self.assertEqual((row["job_id"], row["status"], row["is_local"]), (job_id, "starting", True))
         self.assertEqual(job_id, captured["job_id"])
         self.assertIs(captured["func"], training_service.run_trainer_job)
         self.assertEqual(captured["config"]["__job_id__"], job_id)

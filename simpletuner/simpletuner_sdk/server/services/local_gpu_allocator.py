@@ -645,6 +645,9 @@ class LocalGPUAllocator:
             credential_env={**credentials, "SIMPLETUNER_LOCAL_RUN_ID": job.job_id},
         )
 
+        training_service.APIState.set_state("training_config", runtime_config)
+        training_service.get_default_callback_service().register_local_start(job.job_id, job.config_name, job.user_id)
+
         # Store PID in job metadata for orphan detection on restart
         pid = process_keeper.get_process_pid(job.job_id)
         if pid:
@@ -653,11 +656,6 @@ class LocalGPUAllocator:
             updated_metadata["pid"] = pid
             await job_repo.update(job.job_id, {"metadata": updated_metadata})
             logger.debug("Stored PID %d for job %s", pid, job.job_id)
-
-        # Update APIState
-        training_service.APIState.set_state("current_job_id", job.job_id)
-        training_service.APIState.set_state("training_status", "starting")
-        training_service.APIState.set_state("training_config", runtime_config)
 
         # Broadcast SSE event so UI updates in real-time
         try:

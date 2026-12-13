@@ -388,7 +388,8 @@ class TrainingAPITestCase(_WebUIBaseTestCase):
                         headers={"X-Training-Destination": target} if target else {},
                         data={"--tracker_project_name": "edited", "--output_dir": "/test/output", "--num_train_epochs": "1"},
                     )
-                    self.assertIn("Training Starting", response.text)
+                    self.assertIn('hidden data-local-training-started="local-job"', response.text)
+                    self.assertNotIn("alert-info", response.text)
                     self.assertEqual(local.call_args.args[0]["--tracker_project_name"], "edited")
             self.assertEqual(local.call_count, 3)
 

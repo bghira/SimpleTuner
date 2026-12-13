@@ -708,20 +708,14 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
 
         if result.status == "queued":
             return f"""
-            <div class="alert alert-info">
+            <div class="alert alert-info" data-local-training-queued="{escape(result.job_id)}">
                 <h6><i class="fas fa-clock"></i> Training Queued</h6>
                 <p>Your job is queued on Local at position {result.queue_position}.</p>
                 <p class="mb-0"><small>Job ID: {result.job_id}</small></p>
             </div>
             """
 
-        return f"""
-        <div class="alert alert-info" data-local-training-started>
-            <h6><i class="fas fa-cog fa-spin"></i> Training Starting</h6>
-            <p>Your training job is being initialized.</p>
-            <p class="mb-0"><small>Job ID: {result.job_id}</small></p>
-        </div>
-        """
+        return f'<span hidden data-local-training-started="{escape(result.job_id)}"></span>'
     except Exception as exc:
         return f"""
         <div class="alert alert-danger">

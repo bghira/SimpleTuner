@@ -402,6 +402,15 @@ class CallbackServiceTestCase(unittest.TestCase):
         self.assertIsNone(remote["stage"])
         self.assertEqual((remote["worker"], remote["is_local"]), ("Local", False))
 
+    def test_startup_row_stays_visible_between_loading_and_training(self):
+        for status in ("running", "completed"):
+            self.service.handle_incoming(
+                {"type": "lifecycle.stage", "job_id": "remote", "stage": {"key": "init_vae", "status": status}},
+                assigned_worker={"assigned_worker": True, "worker": "GPU"},
+            )
+        (row,) = self.service.training_runs_since(-1)[1]
+        self.assertEqual((row["job_id"], row["status"], row["stage"]), ("remote", "starting", None))
+
     def test_cache_progress_is_separate_from_steps_and_ignores_late_updates(self):
         def send(timestamp, **payload):
             self.service.handle_incoming(

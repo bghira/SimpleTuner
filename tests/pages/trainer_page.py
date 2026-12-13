@@ -264,12 +264,7 @@ class TrainerPage(BasePage):
                         }));
                       }
 
-                      const successHtml = `
-                        <div class="alert alert-info">
-                          <h6><i class="fas fa-cog fa-spin"></i> Training Starting</h6>
-                          <p class="mb-0"><small>Job ID: harness-job</small></p>
-                        </div>
-                      `;
+                      const successHtml = '<span hidden data-local-training-started="harness-job"></span>';
                       return Promise.resolve(new Response(successHtml, {
                         status: 200,
                         headers: { 'Content-Type': 'text/html' }
@@ -337,7 +332,7 @@ class TrainerPage(BasePage):
                 "          const items = errors.map(msg => `<li>${msg}</li>`).join('');"
                 '          trainingStatus.innerHTML = `<div class="alert alert-danger"><h6><i class="fas fa-exclamation-triangle"></i> Cannot Start Training</h6><ul class="mb-0">${items}</ul></div>`;'
                 "        } else {"
-                '          trainingStatus.innerHTML = `<div class="alert alert-info"><h6><i class="fas fa-cog fa-spin"></i> Training Starting</h6><p class="mb-0"><small>Job ID: harness-job</small></p></div>`;'
+                '          trainingStatus.innerHTML = `<span hidden data-local-training-started="harness-job"></span>`;'
                 "        }"
                 "      }"
                 "      window.__trainerHarnessLocalJob = errors.length ? null : 'harness-job';"
@@ -771,7 +766,7 @@ class TrainerPage(BasePage):
         self.click_element(*self.START_TRAINING_BUTTON)
         self.wait.until(
             lambda driver: driver.execute_script(
-                "return !!document.querySelector('.toast-body') || !!document.querySelector('#training-status .alert');"
+                "return !!document.querySelector('.toast-body, #training-status .alert, [data-local-training-started]');"
             )
         )
         try:
