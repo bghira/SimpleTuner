@@ -2246,6 +2246,52 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def test_job_queue_aligns_progress_and_keeps_stop_inside_the_running_circle(self):
+        for status in ("completed", "cancelled", "failed", "running", "pending"):
+            self.register_job("circle-" + status, "Queue worker", "L40S", status=status, config_name=status + "-run")
+
+        def report(step):
+            requests.post(
+                f"{self.base_url}/api/workers/job/circle-running/status",
+                json={"progress": {"current": step, "total": 200}},
+                headers={"X-Worker-Token": "circle-running-token"},
+                timeout=10,
+            ).raise_for_status()
+
+        report(50)
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            wait = WebDriverWait(driver, 15)
+            meter = (By.CSS_SELECTOR, '.job-running [role="progressbar"]')
+            wait.until(EC.visibility_of_element_located(meter))
+            self.dismiss_onboarding(driver)
+            wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "25"))
+            report(125)
+            wait.until(EC.text_to_be_present_in_element_attribute(meter, "aria-valuenow", "62.5"))
+            queue = driver.find_element(By.CLASS_NAME, "job-queue-list")
+            circles = queue.find_elements(By.CLASS_NAME, "job-circle")
+            self.assertEqual(len(circles), 5)
+            self.assertEqual(len(queue.find_elements(By.CLASS_NAME, "job-interrupted")), 2)
+            self.assertCountEqual(
+                [bar.get_attribute("aria-valuenow") for bar in queue.find_elements(By.CSS_SELECTOR, '[role="progressbar"]')],
+                ["0", "62.5", "100"],
+            )
+            (stop,) = queue.find_elements(By.CSS_SELECTOR, 'button[aria-label="Stop training run"]')
+            for width in (1280, 390):
+                driver.set_window_size(width, 950)
+                self.assertEqual(len({circle.rect["x"] for circle in circles}), 1)
+                ring = driver.find_element(*meter).rect
+                button = stop.rect
+                for axis, size in (("x", "width"), ("y", "height")):
+                    self.assertAlmostEqual(button[axis] + button[size] / 2, ring[axis] + ring[size] / 2, delta=1)
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'});", stop)
+            stop.click()
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertFalse(queue.find_elements(By.CSS_SELECTOR, ".job-queue-item.selected"))
+
+        self.for_each_browser("job_queue_circles", scenario)
+
     def test_restores_each_dismissed_worker_from_job_queue(self):
         job_ids = ("first-restore", "second-restore")
         for job_id, worker in zip(job_ids, ("First worker", "Second worker")):
