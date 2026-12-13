@@ -1,4 +1,3 @@
-import base64
 import importlib.util
 import logging
 import os
@@ -381,46 +380,43 @@ def log_videos_to_trackers(accelerator, validation_images, validation_resolution
 
 
 def log_videos_to_webhook(validation_images, validation_video_paths, validation_shortname, validation_prompt, eval_scores):
-    """
-    Log validation videos to webhook.
-    """
+    """Publish still images and rendered videos from video-model validation."""
     webhook_handler = StateTracker.get_webhook_handler()
     if webhook_handler is None:
         return
 
     message = (
-        f"Validation video for `{validation_shortname if validation_shortname != '' else '(blank shortname)'}`"
+        f"Validation output for `{validation_shortname if validation_shortname != '' else '(blank shortname)'}`"
         f"\\nValidation prompt: `{validation_prompt if validation_prompt != '' else '(blank prompt)'}`"
         f"\\nEvaluation score: {eval_scores.get(validation_shortname, 'N/A')}"
     )
 
-    video_paths = validation_video_paths.get(validation_shortname, [])
-    videos_for_discord = []
-    videos_for_raw = []
+    images = [sample for sample in validation_images.get(validation_shortname, []) if isinstance(sample, Image.Image)]
+    videos = []
 
-    if video_paths:
-        for path in video_paths:
-            try:
-                with open(path, "rb") as handle:
-                    video_bytes = handle.read()
-            except Exception as exc:  # pragma: no cover - defensive logging
-                logger.warning("Failed to read validation video %s: %s", path, exc)
-                continue
-            video_buffer = BytesIO(video_bytes)
-            video_buffer.name = os.path.basename(path)
-            videos_for_discord.append(video_buffer)
-            data_uri = f"data:video/mp4;base64,{base64.b64encode(video_bytes).decode('utf-8')}"
-            videos_for_raw.append({"src": data_uri, "mime_type": "video/mp4"})
+    for path in validation_video_paths.get(validation_shortname, []):
+        try:
+            with open(path, "rb") as handle:
+                video_bytes = handle.read()
+        except Exception as exc:  # pragma: no cover - defensive logging
+            logger.warning("Failed to read validation video %s: %s", path, exc)
+            continue
+        video_buffer = BytesIO(video_bytes)
+        video_buffer.name = os.path.basename(path)
+        videos.append(video_buffer)
 
-    webhook_handler.send(
-        message,
-        videos=videos_for_discord,
-    )
+    if not images and not videos:
+        return
+    if images:
+        webhook_handler.send(message, images=images)
+    if videos:
+        webhook_handler.send(message, videos=videos)
 
     webhook_handler.send_raw(
         structured_data={"message": f"Validation: {validation_shortname}"},
         message_type="training.validation",
         message_level="info",
         job_id=StateTracker.get_job_id(),
-        videos=videos_for_raw,
+        images=images,
+        videos=videos,
     )
