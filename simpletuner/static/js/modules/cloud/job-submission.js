@@ -120,18 +120,24 @@ window.cloudSubmissionMethods = {
     },
 
     async loadCostEstimate() {
+        const profile = this.preSubmitModal.hardwareProfile;
+        const request = (this.preSubmitModal.estimateRequest || 0) + 1;
+        this.preSubmitModal.estimateRequest = request;
+        this.preSubmitModal.costEstimate = null;
+        this.preSubmitModal.quotaImpact = null;
         try {
             const dataloader = window.Alpine?.store('trainer')?.datasets || [];
-            const response = await fetch('/api/cloud/cost-estimate', {
+            const response = await fetch(`/api/cloud/cost-estimate?hardware_profile=${encodeURIComponent(profile)}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(dataloader),
             });
             if (response.ok) {
-                this.preSubmitModal.costEstimate = await response.json();
-                // Also load quota impact if we have a cost estimate
-                if (this.preSubmitModal.costEstimate?.estimated_cost) {
-                    await this.loadQuotaImpact(this.preSubmitModal.costEstimate.estimated_cost);
+                const estimate = await response.json();
+                if (request !== this.preSubmitModal.estimateRequest) return;
+                this.preSubmitModal.costEstimate = estimate;
+                if (estimate.estimated_cost_usd != null) {
+                    await this.loadQuotaImpact(estimate.estimated_cost_usd, request);
                 }
             }
         } catch (error) {
@@ -139,13 +145,14 @@ window.cloudSubmissionMethods = {
         }
     },
 
-    async loadQuotaImpact(estimatedCost) {
+    async loadQuotaImpact(estimatedCost, request) {
         try {
             const response = await fetch(`/api/quotas/cost-estimate?estimated_cost=${estimatedCost}`, {
                 method: 'POST',
             });
             if (response.ok) {
-                this.preSubmitModal.quotaImpact = await response.json();
+                const impact = await response.json();
+                if (request === this.preSubmitModal.estimateRequest) this.preSubmitModal.quotaImpact = impact;
             }
         } catch (error) {
             // Non-critical - just log and continue
@@ -322,6 +329,7 @@ window.cloudSubmissionMethods = {
     saveHardwareProfile(profile) {
         if (profile) {
             localStorage.setItem('cloud_replicate_hardware_profile', profile);
+            if (this.preSubmitModal.open) this.loadCostEstimate();
         }
     },
 

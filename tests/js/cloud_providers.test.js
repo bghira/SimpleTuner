@@ -281,9 +281,33 @@ describe('cloudProviderMethods', () => {
         });
     });
 
+    test('late Replicate status cannot replace Vast settings', async () => {
+        let resolve;
+        fetch.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+        const first = window.cloudProviderMethods.loadCostLimitStatus.call(context);
+        context.workerMarketplace = 'vast';
+        fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ limit_amount: 4 }) });
+        await window.cloudProviderMethods.loadCostLimitStatus.call(context);
+        expect(fetch).toHaveBeenLastCalledWith('/api/cloud/cost-limit/status?provider=vast');
+        resolve({ ok: true, json: async () => ({ limit_amount: 30 }) });
+        await first;
+        expect(context.costLimit.status.limit_amount).toBe(4);
+    });
+
+    test('Vast opt-in does not change Replicate configuration', async () => {
+        context.workerMarketplace = 'vast';
+        context.providerConfig = { cost_limit_amount: 9 };
+        fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ config: { cost_limit_stop_running: true } }) });
+        await window.cloudProviderMethods.updateCostLimitSetting.call(context, 'stop_running', true);
+        expect(fetch).toHaveBeenCalledWith('/api/cloud/providers/vast/config', expect.objectContaining({
+            body: JSON.stringify({ cost_limit_stop_running: true }),
+        }));
+        expect(context.providerConfig).toEqual({ cost_limit_amount: 9 });
+    });
+
     describe('updateCostLimitSetting', () => {
         test('maps UI field names to config field names', async () => {
-            fetch.mockResolvedValueOnce({ ok: true });
+            fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ config: {} }) });
             fetch.mockResolvedValueOnce({
                 ok: true,
                 json: () => Promise.resolve({}),
@@ -296,12 +320,12 @@ describe('cloudProviderMethods', () => {
             expect(fetch).toHaveBeenCalledWith('/api/cloud/providers/replicate/config', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cost_limit_enabled: true }),
+                body: JSON.stringify({ cost_limit_enabled: true, cost_limit_amount: 50 }),
             });
         });
 
         test('shows success toast on update', async () => {
-            fetch.mockResolvedValueOnce({ ok: true });
+            fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ config: {} }) });
 
             context.loadCostLimitStatus = jest.fn();
 
@@ -322,7 +346,7 @@ describe('cloudProviderMethods', () => {
         });
 
         test('sets saving flag during operation', async () => {
-            fetch.mockResolvedValueOnce({ ok: true });
+            fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ config: {} }) });
             context.loadCostLimitStatus = jest.fn();
 
             const promise = window.cloudProviderMethods.updateCostLimitSetting.call(context, 'enabled', true);

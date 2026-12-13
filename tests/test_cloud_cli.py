@@ -544,6 +544,25 @@ class TestCloudCostLimitCommand(unittest.TestCase):
 
         self.assertEqual(result, 0)
 
+    @patch("simpletuner.cli.cloud.cost_limit.cloud_api_request")
+    def test_stop_requires_explicit_block(self, api):
+        from simpletuner.cli.cloud import add_cloud_parser
+        from simpletuner.cli.cloud.cost_limit import cmd_cloud_cost_limit
+
+        parser = argparse.ArgumentParser()
+        add_cloud_parser(parser.add_subparsers())
+        args = parser.parse_args("cloud cost-limit set --provider vast --amount 10 --stop-running".split())
+        self.assertEqual(cmd_cloud_cost_limit(args), 1)
+        api.assert_not_called()
+        args.action = "block"
+        api.return_value = {"config": {}}
+        self.assertEqual(cmd_cloud_cost_limit(args), 0)
+        self.assertEqual(api.call_args.args[1], "/api/cloud/providers/vast/config")
+        self.assertTrue(api.call_args.kwargs["data"]["cost_limit_stop_running"])
+        args.stop_running = False
+        self.assertEqual(cmd_cloud_cost_limit(args), 0)
+        self.assertFalse(api.call_args.kwargs["data"]["cost_limit_stop_running"])
+
 
 class TestCloudAuditCommand(unittest.TestCase):
     """Tests for audit log CLI commands."""

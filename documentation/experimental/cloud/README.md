@@ -16,6 +16,14 @@ The cloud training system provides:
 - **Cost tracking** - Monitor spending and job costs per provider with spending limits
 - **Config snapshots** - Optionally version-control your training configs with git
 
+## Shared spending limits {#spending-limits}
+
+In **Cloud**, select Replicate or Vast.ai and open **Configuration**. An administrator can set one USD limit per provider for the last 24 hours, 7 days or 30 days. All users share that limit. Individual cost quotas also apply across providers. Clearing job history preserves spending.
+
+**Warn only** allows new work. **Block new spending** checks accrued costs and reservations before accepting new work. SimpleTuner reserves the estimated duration for Replicate predictions, or one minute without history. Rentals reserve one minute at the quoted rate. Reported Vast charges replace estimates for matching intervals on tracked resources.
+
+Running work continues by default. With blocking enabled, you can separately opt in to cancel managed predictions or stop managed instances when accrued spend reaches the limit. Training progress may be lost. Storage can still cost money. Monitoring requires a running server and provider access. Delayed charges and longer jobs can take spending above the limit.
+
 ## Deploy one worker from a pool
 
 Open **Cloud → Worker Pools → Members** from either provider. Name your first pool or select **New pool** to create another. Choose a trusted Vast.ai host or a Replicate hardware profile and a worker-compatible Advanced Trainer version. Adding the first member saves the pool to your account. You can mix providers. Connect Remote Access and configure credentials for each provider before starting a worker. Replicate starts a prediction that can run for up to six hours.

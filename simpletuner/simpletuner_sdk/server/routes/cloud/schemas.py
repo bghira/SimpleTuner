@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class JobListResponse(BaseModel):
@@ -65,6 +65,13 @@ class ProviderConfigUpdate(BaseModel):
     org_id: Optional[str] = None
     api_base_url: Optional[str] = None
     max_runtime_minutes: Optional[int] = Field(None, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_spending_keys(cls, data):
+        if isinstance(data, dict) and any(key.startswith("cost_limit_") and key not in cls.model_fields for key in data):
+            raise ValueError("Unknown spending limit setting")
+        return data
 
 
 class ValidateResponse(BaseModel):

@@ -11180,6 +11180,84 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
         self.for_each_browser("mixed_pool", scenario)
 
 
+class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_spending_settings_follow_provider_and_require_stop_opt_in(self):
+        def scenario(driver, browser):
+            page = self._trainer_page(driver)
+            wait = WebDriverWait(driver, 12)
+
+            def open_cloud():
+                page.navigate_to_trainer()
+                self.dismiss_onboarding(driver)
+                page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+                page.click_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']")
+                self._show_configured_cloud_dashboard(driver)
+
+            def control(name):
+                return wait.until(EC.element_to_be_clickable((By.ID, "cost-limit-" + name)))
+
+            def open_settings(provider):
+                page.click_element(By.CSS_SELECTOR, f"[data-provider-tab='{provider}']")
+                page.click_element(By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']")
+                wait.until(
+                    EC.visibility_of_element_located((By.CSS_SELECTOR, f"#cloud-spending-limit[data-provider='{provider}']"))
+                )
+                control("enabled")
+
+            def close_settings():
+                page.click_element(By.CSS_SELECTOR, "#cloud-settings-panel [aria-label='Close configuration']")
+                wait.until(EC.invisibility_of_element_located((By.ID, "cloud-settings-panel")))
+
+            def saved(provider, key, value):
+                def check(_):
+                    response = requests.get(
+                        f"{self.base_url}/api/cloud/cost-limit/status", params={"provider": provider}, timeout=5
+                    )
+                    response.raise_for_status()
+                    return response.json()[key] == value
+
+                wait.until(check)
+                control("enabled")
+
+            open_cloud()
+            for provider, amount in [("replicate", 14), ("vast", 26)]:
+                open_settings(provider)
+                self.assertFalse(control("enabled").is_selected())
+                field = control("amount")
+                field.send_keys(Keys.HOME, Keys.SHIFT, Keys.END, Keys.NULL, str(amount), Keys.TAB)
+                saved(provider, "limit_amount", amount)
+                control("enabled").click()
+                saved(provider, "enabled", True)
+                Select(control("period")).select_by_value("daily")
+                saved(provider, "period", "daily")
+                Select(control("action")).select_by_value("block")
+                saved(provider, "action", "block")
+                self.assertFalse(control("stop").is_selected())
+                if provider == "vast":
+                    control("stop").click()
+                    wait.until(EC.alert_is_present()).dismiss()
+                    self.assertFalse(control("stop").is_selected())
+                    control("stop").click()
+                    wait.until(EC.alert_is_present()).accept()
+                    saved(provider, "stop_running", True)
+                close_settings()
+            driver.refresh()
+            open_cloud()
+            for provider, amount in [("replicate", 14), ("vast", 26)]:
+                open_settings(provider)
+                self.assertTrue(control("enabled").is_selected())
+                self.assertEqual(float(control("amount").get_attribute("value")), amount)
+                self.assertEqual(control("stop").is_selected(), provider == "vast")
+                control("enabled").click()
+                saved(provider, "enabled", False)
+                saved(provider, "stop_running", False)
+                close_settings()
+
+        self.for_each_browser("cloud_spending_limits", scenario)
+
+
 class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
@@ -13275,12 +13353,20 @@ class CloudHardwareProfileSubmitTestCase(_TrainerPageMixin, WebUITestCase):
                 };
                 comp.preSubmitModal.dataConsentConfirmed = true;
             };
-            comp.loadCostEstimate = async () => {
-                comp.preSubmitModal.costEstimate = {
-                    has_estimate: true,
-                    estimated_cost_usd: 1.23,
-                    hardware_cost_per_hour: 4.0
-                };
+            const originalFetch = window.fetch;
+            window.fetch = async (url, options) => {
+                const request = new URL(url, location.origin);
+                if (request.pathname === '/api/cloud/cost-estimate') {
+                    const profile = hardwareProfiles.find(p => p.id === request.searchParams.get('hardware_profile'));
+                    return Response.json({has_estimate:true, estimated_cost_usd:profile.cost_per_hour,
+                                          hardware_cost_per_hour:profile.cost_per_hour});
+                }
+                if (request.pathname === '/api/quotas/cost-estimate') {
+                    const amount = Number(request.searchParams.get('estimated_cost'));
+                    return Response.json({impacts:[{quota_type:'cost_daily', action:'block', would_exceed:amount>100,
+                        current:0, after:amount, limit:100, percent_after:amount}]});
+                }
+                return originalFetch(url, options);
             };
             comp.loadConfigPreview = async () => {
                 comp.preSubmitModal.configPreview = {};
@@ -13346,6 +13432,11 @@ class CloudHardwareProfileSubmitTestCase(_TrainerPageMixin, WebUITestCase):
                 lambda d: d.execute_script("return localStorage.getItem('cloud_replicate_hardware_profile');") == "h100-x8"
             )
 
+            WebDriverWait(driver, 5).until(
+                lambda d: d.execute_script(
+                    "return Alpine.$data(document.querySelector('#cloud-tab-content')).preSubmitModal.quotaImpact?.impacts[0].after === 43.92"
+                )
+            )
             driver.execute_script(
                 "const el = document.querySelector('#cloud-tab-content');"
                 "const comp = el?._x_dataStack?.[0] || Alpine.$data(el);"
@@ -13368,6 +13459,9 @@ class CloudHardwareProfileSubmitTestCase(_TrainerPageMixin, WebUITestCase):
             next_button.click()
             submit_button = WebDriverWait(driver, 5).until(
                 EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-testid='cloud-submit-final-button']"))
+            )
+            WebDriverWait(driver, 5).until(
+                EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-testid='quota-projection']"), "$43.92")
             )
             submit_button.click()
 

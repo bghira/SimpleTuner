@@ -66,9 +66,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### コスト保護
 
-Cloud タブ → Settings で支出上限を設定:
-- 「Cost Limit」を期間（日/週/月）と金額で有効化
-- アクション: **Warn** または **Block** を選択
+選択した GPU の台数と単価から費用を見積もります。完了後は、利用可能な場合に報告された予測処理時間を使います。警告、ブロック、任意のキャンセルについては[共有の支出上限](README.md#spending-limits)をご覧ください。
 
 ## 結果の受け取り
 

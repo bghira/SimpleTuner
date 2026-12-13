@@ -4,6 +4,10 @@
 
 このガイドでは、SimpleTuner の `train.py` スクリプトで利用できるコマンドラインオプションを分かりやすく説明します。これらのオプションにより高度なカスタマイズが可能になり、要件に合わせてモデルを学習できます。
 
+### クラウドの支出
+
+`simpletuner cloud cost-limit set --provider vast --amount 50 --period monthly --action block` で共有上限を設定します。Replicate には `--provider replicate` を使います。学習を中断してもよい場合に限り、`--action block` に `--stop-running` を追加します。[支出上限](experimental/cloud/README.md#spending-limits)をご覧ください。
+
 ### Kubeflow シングル GPU サーバーオプション
 
 オプションの Kubeflow 統合は GPU アドミッションを Kueue に委任し、Kubeflow Trainer を通じて一回限りの Worker を作成します。`pip install 'simpletuner[kubernetes]'` でインストールし、クラスター内でサーバーを起動してください：

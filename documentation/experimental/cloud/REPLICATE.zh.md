@@ -66,9 +66,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### 成本保护
 
-在 Cloud 选项卡 → Settings 中设置支出上限：
-- 启用“Cost Limit”并设置金额/周期（每日/每周/每月）
-- 选择动作：**Warn** 或 **Block**
+估算依据所选 GPU 数量和费率。预测完成后，若有提供商报告的预测时长，则按该时长计算。有关警告、阻止和可选取消设置，请参阅[共享支出限额](README.md#spending-limits)。
 
 ## 结果交付
 

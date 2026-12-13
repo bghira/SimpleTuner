@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -113,7 +114,8 @@ async def update_provider_config(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Hardware info for '{hw_id}' must include 'cost_per_second'",
                 )
-            if not isinstance(hw_info["cost_per_second"], (int, float)) or hw_info["cost_per_second"] < 0:
+            rate = hw_info["cost_per_second"]
+            if type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"cost_per_second for '{hw_id}' must be a non-negative number",
@@ -218,7 +220,15 @@ async def update_provider_config(
     if update.max_runtime_minutes is not None:
         config["max_runtime_minutes"] = update.max_runtime_minutes
 
+    if (
+        (update.cost_limit_enabled or update.cost_limit_amount is not None)
+        and config.get("cost_limit_enabled")
+        and not config.get("cost_limit_amount")
+    ):
+        raise HTTPException(400, "Set a positive USD amount before enabling a limit.")
     if not config.get("cost_limit_enabled") or config.get("cost_limit_action") != "block":
+        if update.cost_limit_stop_running:
+            raise HTTPException(400, "Automatic stopping requires an enabled blocking limit.")
         config.pop("cost_limit_stop_running", None)
     await store.save_provider_config(provider, config)
 
