@@ -1306,7 +1306,7 @@ class AttentionBackendController:
         parallel = int(getattr(config, "context_parallel_size", 1) or 1) > 1
         sparse = getattr(config, "minimax_h3_sparse_attention", "disabled") not in (None, "disabled")
         backend = "kohaku-fa-auto" if automatic else "kohaku-fa"
-        if automatic and (parallel or sparse or phase != AttentionPhase.TRAIN):
+        if automatic and (parallel or sparse or phase != AttentionPhase.TRAIN or not torch.cuda.is_available()):
             cls.restore_default()
             cls._active_backend = backend
             cls._active_phase = phase

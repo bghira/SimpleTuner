@@ -4000,6 +4000,43 @@ class ValidationEventReplayFlowTestCase(
 ):
     SERVER_MODE = ServerMode.UNIFIED
 
+    def test_local_video_model_still_image_appears_in_the_dock(self):
+        from unittest.mock import patch
+
+        from simpletuner.helpers.training import validation_video
+        from simpletuner.helpers.webhooks.handler import WebhookHandler
+
+        image = Image.new("RGB", (12, 8), "blue")
+        handler = WebhookHandler(
+            None,
+            "test",
+            webhook_config={"webhook_type": "raw", "callback_url": f"{self.base_url}/callback"},
+            send_video=True,
+        )
+
+        def scenario(driver, browser):
+            shortname = f"cosmos-still-{browser}"
+            self._trainer_page(driver).navigate_to_trainer()
+            wait = WebDriverWait(driver, 15)
+            wait.until(lambda d: d.execute_script("return window.sseManager?.getState().connectionState === 'connected'"))
+            with (
+                patch.object(validation_video.StateTracker, "get_webhook_handler", return_value=handler),
+                patch.object(validation_video.StateTracker, "get_job_id", return_value="local-cosmos-validation"),
+            ):
+                validation_video.log_videos_to_webhook({shortname: [image]}, {shortname: []}, shortname, "Blue", {})
+            selector = f'#eventList img.event-image[alt="Validation: {shortname}"]'
+            for reload in (False, True):
+                if reload:
+                    driver.refresh()
+                wait.until(
+                    lambda d: d.execute_script(
+                        "const img = document.querySelector(arguments[0]); return img?.naturalWidth === 12 && img.naturalHeight === 8;",
+                        selector,
+                    )
+                )
+
+        self.for_each_browser("local_video_model_still", scenario)
+
     def test_worker_validation_image_survives_retry_and_refresh(self) -> None:
         import base64
         from os import environ
