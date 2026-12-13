@@ -363,6 +363,53 @@ window.workerDiskPreview = () => ({
     get requiredGB() {
         return this.stagingCheckpoint ? this.space.resume_disk_gb : this.space.disk_gb;
     },
+    get partial() {
+        return this.disk.partial || this.disk.cache_partial;
+    },
+    get unmeasured() {
+        const d = this.disk;
+        const missing = [];
+        if (!d.model_bytes) missing.push('model files');
+        if (!d.trainable_parameters) missing.push('trainable weights');
+        if (d.standard === null || d.rolling === null) missing.push('checkpoint count');
+        if (d.cache_partial) missing.push('some storage costs');
+        return missing.join(', ');
+    },
+    get finalOnly() {
+        return this.disk.standard === 0 && this.disk.rolling === 0;
+    },
+    get segments() {
+        const d = this.disk;
+        const parts = [
+            ['image', 'Container image', d.container_bytes],
+            ['model', 'Model files', d.model_bytes],
+            ['outputs', this.finalOnly ? 'Final export' : 'Peak outputs', d.output_peak_bytes],
+            ['dataset', 'Hub dataset', d.dataset_bytes],
+            ['latents', d.vae_cache_label, d.vae_cache_bytes],
+            ['text', d.text_cache_label, d.text_cache_bytes],
+            ['shards', 'Webshart shards', d.webshart_bytes],
+            ['indexes', 'Indexes & transforms', d.webshart_index_bytes],
+            ['downloads', 'Shard downloads', d.webshart_download_bytes],
+            ['copy', 'Dataset copy', this.space.transfer_bytes],
+            ['resume', 'Staged checkpoint', this.stagingCheckpoint ? d.checkpoint_bytes || null : 0],
+            ['extra', 'Extra disk', d.extra_bytes],
+            ['buffer', 'Buffer (15%)', this.stagingCheckpoint ? this.space.resume_buffer_bytes : this.space.buffer_bytes],
+        ];
+        return parts.filter(([key, , bytes]) => bytes > 0 || (key === 'resume' && bytes === null))
+            .map(([key, label, bytes]) => ({key, label, bytes, color: 'var(--disk-' + key + ')'}));
+    },
+    get chart() {
+        const parts = this.segments.filter(part => part.bytes > 0);
+        const total = parts.reduce((sum, part) => sum + part.bytes, 0);
+        if (!total) return 'none';
+        let used = 0;
+        const stops = parts.map(part => {
+            const start = used;
+            used += part.bytes;
+            return part.color + ' ' + (start * 100 / total) + '% ' + (used * 100 / total) + '%';
+        });
+        return 'conic-gradient(' + stops.join(', ') + ')';
+    },
     size(bytes) {
         if (bytes == null) return 'Unknown';
         if (!bytes) return '0 B';

@@ -35,6 +35,26 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertEqual(result["disk_gb"], 161)
         self.assertEqual(result["resume_disk_gb"], 180)
 
+    def test_vast_reserves_the_largest_known_image_once_per_worker(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import (
+            VAST_IMAGE_DISK_GB,
+            VAST_LEGACY_IMAGE,
+            VAST_WORKER_IMAGE,
+        )
+
+        self.assertEqual(VAST_IMAGE_DISK_GB[VAST_WORKER_IMAGE], 16)
+        self.assertEqual(self.estimate()["container_bytes"], 0)
+        with patch.dict(VAST_IMAGE_DISK_GB, {VAST_LEGACY_IMAGE: 12}):
+            images = [VAST_LEGACY_IMAGE, VAST_WORKER_IMAGE, VAST_WORKER_IMAGE]
+            estimate = self.estimate(vast_images=images)
+            self.assertEqual(estimate["container_bytes"], 16 * GB)
+            self.assertEqual(estimate["container_images"], sorted(set(images)))
+            self.assertEqual(self.estimate(vast_images=[VAST_LEGACY_IMAGE])["container_bytes"], 12 * GB)
+
+        unknown = self.estimate(vast_images=["unknown"])
+        self.assertTrue(unknown["cache_partial"])
+        self.assertIn("Unknown Vast image size", str(unknown["notes"]))
+
     def test_adapter_precision_and_coincident_steps(self):
         self.config.update(
             model_type="lora",
@@ -153,6 +173,28 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertFalse(result["partial"])
         self.assertIn("step 100", str(result["notes"]))
         self.assertNotIn("personal", json.dumps(result))
+
+    def test_marketplace_includes_container_before_rounding_cosmos_estimate(self):
+        from simpletuner.simpletuner_sdk.server.routes import datasets, training
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_WORKER_IMAGE
+
+        with (
+            patch.object(training.training_service, "get_config_store") as store,
+            patch.object(datasets, "_dataset_browse_scope", return_value=(self.root, False)),
+        ):
+            store.return_value.get_active_config.return_value = "cosmos2"
+            store.return_value.config_dir = self.root
+            store.return_value.load_config.return_value = (
+                dict(model_family="cosmos", model_type="lora", max_train_steps=100, data_backend_config=[]),
+                None,
+            )
+            inputs = training.WorkerDiskInputs(provider="vast", model_gb=14.1500763, trainable_millions=3.268608)
+            estimate = asyncio.run(training.estimate_worker_disk(inputs, SimpleNamespace(id=42)))
+
+        self.assertEqual(estimate["environment"], "cosmos2")
+        self.assertEqual(estimate["container_images"], [VAST_WORKER_IMAGE])
+        self.assertEqual(estimate["container_bytes"], 16 * GB)
+        self.assertEqual(estimate["disk_gb"], 35)
 
     def mock_hub(self, weights):
         self.enterContext(patch.object(worker_disk.constants, "HF_HUB_OFFLINE", False))

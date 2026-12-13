@@ -26,6 +26,7 @@ class TrainingDiskUseTest(unittest.TestCase):
             dataset_sizes={0: DatasetSize(3), 1: DatasetSize(4, GB), 2: DatasetSize(1)},
             transfer_bytes=2 * GB + 1,
             extra_bytes=17,
+            container_bytes=16 * GB,
         )
         # One LoRA export. No scheduled checkpoint before step 100.
         model = 2 * GB + 250_000_000 + 8 * (64 * 64 * 4 + 77 * 2048 + 1280) * 2
@@ -34,7 +35,7 @@ class TrainingDiskUseTest(unittest.TestCase):
         self.assertTrue(estimate["cache_partial"])
         self.assertIn("Webshart index", str(estimate["notes"]))
         for scenario, transfer in ((estimate, 0), (estimate["copy"], 2 * GB + 1)):
-            subtotal = model + GB + 1536 * 1024**2 + 17 + transfer
+            subtotal = model + 16 * GB + GB + 1536 * 1024**2 + 17 + transfer
             self.assertEqual(scenario["transfer_bytes"], transfer)
             self.assertEqual(scenario["subtotal_bytes"], subtotal)
             for prefix, unbuffered in (("", subtotal), ("resume_", subtotal + GB)):

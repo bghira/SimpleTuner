@@ -164,7 +164,6 @@ class WorkerDiskEstimator:
         return sizes
 
     def _model(self, model_gb, trainable_millions, notes, hf_token):
-        config = self.config
         model = math.ceil(model_gb * GB) if model_gb else None
         parameters = math.ceil(trainable_millions * 10**6) if trainable_millions else None
         if not model or not parameters:
@@ -175,26 +174,30 @@ class WorkerDiskEstimator:
             notes.append(
                 "Checkpoint size excluded. Enter the trainable parameter count in millions for a complete estimate."
             )
-        elif not trainable_millions and config.get("model_type") == "lora":
-            if config.get("lora_type") == "lycoris":
-                notes.append("LoKr uses the configured factors and matching attention projections.")
-            else:
-                notes.append(
-                    "LoRA count uses the configured rank and matching linear layers. Specialized targets can differ."
-                )
         return model, parameters
 
-    def estimate(self, *, model_gb=None, trainable_millions=None, extra_gb=0, hf_token=None):
+    def estimate(self, *, model_gb=None, trainable_millions=None, extra_gb=0, hf_token=None, vast_images=()):
         inventory = DatasetInventory(self.datasets, self.root, unrestricted=self.unrestricted)
         plan = inventory.plan()
         notes = []
         model, parameters = self._model(model_gb, trainable_millions, notes, hf_token)
+        container_gb = 0
+        unknown_image = False
+        if vast_images:
+            from .cloud.vast_client import VAST_IMAGE_DISK_GB
+
+            # Group launches share one per-worker recommendation. Reserve the largest image once.
+            container_gb = max(VAST_IMAGE_DISK_GB.get(image, 0) for image in vast_images)
+            unknown_image = any(image not in VAST_IMAGE_DISK_GB for image in vast_images)
+            if unknown_image:
+                notes.append("Unknown Vast image size. Allow extra disk for the unpacked container.")
         result = self.estimator.estimate(
             model_bytes=model,
             trainable_parameters=parameters,
             dataset_sizes=self._dataset_sizes(inventory, notes),
             transfer_bytes=plan["bytes"] if plan else None,
             extra_bytes=math.ceil(extra_gb * GB),
+            container_bytes=container_gb * GB,
         )
         if plan:
             result["copy"].update(
@@ -204,6 +207,8 @@ class WorkerDiskEstimator:
         result["notes"].extend(notes)
         return {
             **result,
+            "cache_partial": result["cache_partial"] or unknown_image,
+            "container_images": sorted(set(vast_images)),
             "local_directories": len(inventory.paths),
             "local_bytes": inventory.local_bytes,
             "local_complete": inventory.complete,

@@ -41,7 +41,7 @@
             <p class="small text-muted">Browse verified on-demand GPUs for the SimpleTuner CUDA 13.2 image. Searching is free and needs no API key.</p>
             <details class="mb-3 border rounded p-2" id="vast-disk-estimator">
                 <summary>Estimate disk for the saved training environment</summary>
-                <p class="small mt-2">Leave the model fields blank to read cached weights or Hugging Face metadata. No model download is required. Allow space for unmeasured caches and any files already on the disk. Shared mounts need no copy.</p>
+                <p class="small mt-2">Leave fields blank to estimate from your saved environment. The Vast worker image is included.</p>
                 <form class="row g-2 align-items-end mb-2" @submit.prevent="estimateDisk($event.target)" @input.stop="disk = null" @change.stop>
                     {% for key, label in [('model_gb', 'Model files (GB)'), ('trainable_millions', 'Trainable parameters (millions)'), ('extra_gb', 'Extra disk and caches (GB)')] %}
                         <div class="col-12 col-md-4">

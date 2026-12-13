@@ -21,6 +21,11 @@ VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
 VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
 VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.1-cu132-vast.1"
 VAST_LEGACY_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
+# Rounded unpacked linux/amd64 layer estimates. GHCR advertises compressed transfer sizes.
+VAST_IMAGE_DISK_GB = {
+    f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1": 16,
+    f"{VAST_IMAGE_PREFIX}5.1.1-cu132-vast.1": 16,
+}
 VAST_IMAGE_UPDATE_MESSAGE = (
     "The 5.1.0 Vast worker cannot load embedded LyCORIS or prompt library files. "
     "In GPU Workers → Configure Worker → Storage, change the image to 5.1.1 or newer. "

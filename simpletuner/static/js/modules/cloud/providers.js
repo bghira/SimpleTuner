@@ -371,7 +371,7 @@ window.cloudVastMarketplace = function() {
             this.estimatingDisk = true;
             this.copyDatasets = false;
             this.disk = null;
-            const inputs = {};
+            const inputs = {provider: 'vast'};
             for (const [key, value] of new FormData(form)) {
                 if (value) inputs[key] = Number(value);
             }
