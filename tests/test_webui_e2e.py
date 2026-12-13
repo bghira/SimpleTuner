@@ -14265,7 +14265,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
         click_button("Run for a job")
         self.assertEqual(Select(field("agents-run-template")).first_selected_option.get_attribute("value"), "job-repair")
-        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=configuration']"))
+        click_button("Cancel", "agents-manual-run")
+        self.assertIn("agents=configuration", driver.current_url)
         click_button("Manage automatic runs")
         switch = field("agent-easy-auto-enable")
         self.assertFalse(switch.is_selected())
@@ -14336,6 +14337,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         status("Template saved.")
         wait.until(lambda _: "Custom" in row.text)
         click_element(row.find_element(By.XPATH, ".//button[text()='Run manually']"))
+        self.assertIn("agents=templates", driver.current_url)
+        self.assertTrue(field("agents-manual-run").is_displayed())
 
         contents = wait.until(
             EC.element_to_be_clickable(
@@ -14361,7 +14364,13 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         history_row = timestamp.find_element(By.XPATH, "ancestor::li")
         self.assertIn("default", history_row.text)
         self.assertNotIn("test-job-1", history_row.text)
-        click_button("View run")
+        self.assertIn("agents=runs", driver.current_url)
+        self.assertFalse(driver.find_element(By.ID, "agents-manual-run").is_displayed())
+        self.assertEqual(history_row.find_element(By.TAG_NAME, "button").get_attribute("aria-pressed"), "true")
+        history = driver.find_element(By.CSS_SELECTOR, f"{root} .agent-run-history")
+        reader = driver.find_element(By.CSS_SELECTOR, f"{root} section[aria-labelledby='agents-selected-run']")
+        self.assertGreaterEqual(reader.rect["x"], history.rect["x"] + history.rect["width"] - 1)
+        self.assertGreater(reader.rect["width"], history.rect["width"])
         run_events = (By.ID, "agents-run-output-events")
         wait.until(EC.text_to_be_present_in_element(run_events, "Fixture assistant message"))
         self.assertIn("Fixture assistant message\nSecond line\nFixture handoff", driver.find_element(*run_events).text)
@@ -14379,7 +14388,8 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         wait.until(lambda _: "Clean" not in events.text)
         click_button("Next page", "agents-run-output")
         wait.until(EC.text_to_be_present_in_element(run_events, "<script>literal log output</script>"))
-        detail = driver.find_element(By.CSS_SELECTOR, f"{root} section dl").text
+        click_element(reader.find_element(By.CSS_SELECTOR, "details > summary"))
+        detail = reader.find_element(By.TAG_NAME, "dl").text
         self.assertIn("Completed", detail)
         self.assertIn("test-job-1", detail)
         self.assertIn("Verification job ID", detail)
@@ -14430,6 +14440,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         click_button("Use for another run")
         wait.until(lambda _: field("agents-run-attempt").get_attribute("value") == "test-job-1")
         self.assertEqual(field("agents-run-job").get_attribute("value"), "default")
+        click_button("Cancel", "agents-manual-run")
 
         driver.execute_cdp_cmd(
             "Emulation.setDeviceMetricsOverride",
@@ -14441,7 +14452,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             )
             cards = driver.execute_script(
                 """
-                return Array.from(document.querySelectorAll(arguments[0] + ' .notifications-card'))
+                return Array.from(document.querySelectorAll(arguments[0] + ' .agent-run-viewer > :is(div, section)'))
                     .filter(card => card.getClientRects().length)
                     .map(card => {
                         const { left, right, top, bottom } = card.getBoundingClientRect();
@@ -14464,7 +14475,6 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
         self.assertFalse(driver.find_element(By.XPATH, "//button[normalize-space()='Clear history']").is_enabled())
         click_button("View archive")
-        click_button("View run")
         wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
         driver.execute_script("delete sessionStorage.agentLogState")
         click_button("View log")
@@ -14481,6 +14491,10 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
         click_button("Back to run history")
         wait.until(EC.visibility_of_element_located((By.XPATH, "//p[text()='No runs in history.']")))
 
+        click_element(driver.find_element(By.CSS_SELECTOR, f"{root} nav a[href*='agents=templates']"))
+        click_element(row.find_element(By.XPATH, ".//button[text()='Run manually']"))
+        Select(field("agents-run-job")).select_by_visible_text("default")
+        Select(field("agents-run-attempt")).select_by_value("test-job-1")
         click_button("Run agent")
         status("Agent run submitted.")
         driver.execute_script(
@@ -14528,10 +14542,22 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             wait.until(lambda _: newer.is_enabled() == (number == 2) and older.is_enabled() == (number == 1))
 
         click_button("Refresh")
+        assert_page("current", 1)
+        entries = history.find_elements(By.CSS_SELECTOR, "li button")
+        self.assertEqual(entries[0].get_attribute("aria-pressed"), "true")
+        run_list = history.find_element(By.TAG_NAME, "ul")
+        self.assertGreater(run_list.get_property("scrollHeight"), run_list.get_property("clientHeight"))
+        click_element(entries[-1])
+        wait.until(EC.text_to_be_present_in_element((By.ID, "agents-selected-run"), "current9"))
+        self.assertEqual(entries[-1].get_attribute("aria-pressed"), "true")
+        click_button("Refresh")
+        wait.until(lambda _: entries[-1].is_enabled())
+        self.assertEqual(field("agents-selected-run").text, "current9")
         for scope in ("current", "archived"):
             assert_page(scope, 1)
             click_button("Older runs")
             assert_page(scope, 2)
+            self.assertEqual(field("agents-selected-run").text, scope + "10")
             click_button("Refresh")
             assert_page(scope, 2)
             click_button("Newer runs")
@@ -14683,6 +14709,9 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 wait.until(
                     EC.visibility_of_element_located((By.XPATH, "//*[@id='agents-tab-content']//h5[text()='Run history']"))
                 )
+                reader = wait.until(EC.visibility_of_element_located((By.ID, "agents-selected-run")))
+                history = driver.find_element(By.CSS_SELECTOR, ".agent-run-history")
+                self.assertGreater(reader.rect["x"], history.rect["x"] + history.rect["width"] - 1)
                 self.assertFalse(driver.find_element(*warning).is_displayed())
                 self.assertFalse(driver.find_element(*tab_badge).is_displayed())
 
@@ -14705,7 +14734,7 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
                 wait.until(EC.invisibility_of_element_located(warning))
                 self.assertFalse(driver.find_element(*badge).is_displayed())
                 self.assertFalse(driver.find_element(*tab_badge).is_displayed())
-                self.assertFalse(driver.find_elements(By.ID, "agents-selected-run"))
+                self.assertEqual(driver.find_element(By.ID, "agents-selected-run").text, "Repair training")
                 click("Refresh")
                 self.assertEqual(driver.execute_script("return sessionStorage.agentsAcknowledgement"), "bulk")
             finally:
@@ -14810,8 +14839,10 @@ class NotificationAgentsFlowTestCase(WebUITestCase):
             click(button("Save template"))
             notice("Template saved.")
 
-            open_section("runs")
-            Select(field("agents-run-template")).select_by_visible_text("CLI smoke template")
+            click(
+                driver.find_element(By.XPATH, "//li[.//strong[text()='CLI smoke template']]//button[text()='Run manually']")
+            )
+            self.assertEqual(Select(field("agents-run-template")).first_selected_option.text, "CLI smoke template")
             Select(field("agents-run-job")).select_by_visible_text("default")
             wait.until(EC.text_to_be_present_in_element((By.ID, "agents-job-help"), job_id))
             click(button("Run agent"))

@@ -273,6 +273,11 @@ window.agentsComponent = function() {
                 return;
             }
             await this.loadHeroCTAState();
+            this.$watch('agentSection', section => {
+                if (section === 'runs' && !this.selectedRun && this.runs.length) {
+                    this.$nextTick(() => this.work('Loading run details…', () => this.refreshSelectedRun()));
+                }
+            });
             await this.loadAgents();
         },
 
@@ -555,16 +560,19 @@ window.agentsComponent = function() {
             if (!this.canOpen('runs')) return;
             this.runForm.template_id = templateId;
             this.selectEnvironment(previousRun?.config_name || '', previousRun);
-            this.switchAgentSection('runs');
+            this.$refs.manualRun.showModal();
             this.$nextTick(() => this.$refs.runJob.focus());
         },
 
         async submitRun() {
             await this.work('Submitting agent run…', async () => {
                 const run = await this.request('/runs', 'POST', this.runForm);
-                await this.fetchRunPage(false, 0);
+                this.$refs.manualRun.close();
                 this.showRun(run);
+                this.switchAgentSection('runs');
                 this.notice = 'Agent run submitted.';
+                await this.fetchRunPage(false, 0);
+                this.$refs.runList.scrollTop = 0;
             });
         },
 
@@ -670,8 +678,7 @@ window.agentsComponent = function() {
         async loadRunHistory(archived, page = 0) {
             await this.work('Loading run history…', async () => {
                 await this.fetchRunPage(archived, page);
-                this.selectedRun = null;
-                this.runLog = newAgentLog();
+                await this.refreshSelectedRun();
             });
         },
 
@@ -701,21 +708,20 @@ window.agentsComponent = function() {
         },
 
         async refreshSelectedRun() {
-            if (!this.selectedRun) return;
-            const run = await this.request(`/runs/${encodeURIComponent(this.selectedRun.id)}`);
+            if (!this.runs.some(run => run.id === this.selectedRun?.id)) {
+                this.selectedRun = null;
+                this.runLog = newAgentLog();
+                this.$refs.runList.scrollTop = 0;
+            }
+            const id = this.selectedRun?.id ?? this.runs[0]?.id;
+            if (!id || (!this.selectedRun && this.unreadFailure?.id === id)) return;
+            const run = await this.request(`/runs/${encodeURIComponent(id)}`);
             if (run.history_state === 'cleared' || (run.history_state === 'archived') !== this.viewingArchive) {
                 this.selectedRun = null;
                 this.runLog = newAgentLog();
             } else {
                 this.showRun(run);
             }
-        },
-
-        async refreshRuns() {
-            await this.work('Refreshing agent runs…', async () => {
-                await this.fetchRunPage();
-                await this.refreshSelectedRun();
-            });
         },
     };
 };
