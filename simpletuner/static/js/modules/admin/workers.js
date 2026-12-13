@@ -728,7 +728,6 @@ window.workersPageComponent = function() {
                 ['Hardware', cost?.hardware || worker.gpu_info?.name],
                 ['Assigned GPUs', worker.gpu_ids?.join(', ')],
                 ['Worker build', worker.worker_code],
-                ['Current job', worker.current_job_id],
                 ['Last seen', worker.last_heartbeat && new Date(worker.last_heartbeat).toLocaleString()],
                 ['Worker pool', labels.worker_pool],
                 ['Host', labels.vast_host],
