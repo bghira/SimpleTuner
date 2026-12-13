@@ -14310,6 +14310,143 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class EnvironmentInventoryTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    MAX_BROWSERS = 1
+
+    def setUp(self):
+        super().setUp()
+        self.with_sample_environment()
+        self.sample = self.config_dir / "adapter-test"
+        self.sample.mkdir(exist_ok=True)
+        (self.sample / "config.json").write_text(
+            json.dumps(
+                {
+                    "model_family": "flux",
+                    "model_type": "lora",
+                    "lora_type": "lycoris",
+                    "lycoris_config": "adapter-test/lycoris_config.json",
+                    "data_backend_config": "adapter-test/multidatabackend.json",
+                }
+            )
+        )
+        (self.sample / "lycoris_config.json").write_text(
+            json.dumps({"algo": "lora", "multiplier": 1, "linear_dim": 8, "linear_alpha": 8})
+        )
+        (self.sample / "multidatabackend.json.bak").write_text("[]")
+
+    def open_inventory(self, driver):
+        driver.set_window_size(1242, 1100)
+        driver.get(self.base_url + "/health")
+        driver.execute_script(
+            """
+            localStorage.setItem('st_environments_hints', JSON.stringify({hero_dismissed:true, default_env_dismissed:true}));
+            """
+        )
+        driver.get(self.base_url + "/web/trainer#environments")
+        wait = WebDriverWait(driver, 15)
+        wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".env-item")))
+        self.dismiss_onboarding(driver)
+        if "collapsed" not in driver.find_element(By.CSS_SELECTOR, ".event-dock").get_attribute("class").split():
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Toggle events panel"]').click()
+        return wait
+
+    def test_setup_checks_and_selection_in_both_layouts(self):
+        def scenario(driver, _):
+            wait = self.open_inventory(driver)
+            panel = driver.find_element(By.ID, "environment-panel-configs")
+            self.assertLessEqual(panel.get_property("scrollWidth"), panel.get_property("clientWidth"))
+            self.assertEqual(len(panel.find_elements(By.CSS_SELECTOR, '[aria-label="Select default"]')), 1)
+            entry = panel.find_element(By.CSS_SELECTOR, ".env-item:has([aria-label='Select adapter-test'])")
+            toggle = entry.find_element(By.CLASS_NAME, "env-disclosure")
+            self.assertIn("Dataloader not found", entry.text)
+            self.assertIn("LyCORIS linked", entry.text)
+            self.assertNotIn(
+                "LyCORIS", panel.find_element(By.CSS_SELECTOR, ".env-item:has([aria-label='Select default'])").text
+            )
+            entry.find_element(By.TAG_NAME, "strong").click()
+            wait.until(lambda _: "Create dataloader" in entry.text)
+            self.assertIn("adapter-test/multidatabackend.json", entry.text)
+            self.assertNotIn("Copy JSON", entry.text)
+            entry.find_element(By.CLASS_NAME, "env-checkbox").click()
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+            entry.find_element(By.CSS_SELECTOR, '[title="Rename"]').click()
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+            panel.find_element(By.CSS_SELECTOR, '[title="Card view"]').click()
+            self.assertTrue(entry.find_element(By.CLASS_NAME, "env-checkbox").is_selected())
+            entry.find_element(By.XPATH, ".//button[normalize-space()='Edit LyCORIS']").click()
+            modal = (By.CLASS_NAME, "lycoris-modal-backdrop")
+            wait.until(EC.visibility_of_element_located(modal))
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element_located(modal))
+            toggle.send_keys(Keys.ENTER)
+            wait.until(lambda _: toggle.get_attribute("aria-expanded") == "false")
+            panel.find_element(By.CSS_SELECTOR, '[title="List view"]').click()
+            panel.find_element(By.CSS_SELECTOR, ".env-search input").send_keys("adapter-test")
+            wait.until(lambda _: len(panel.find_elements(By.CLASS_NAME, "env-item")) == 1)
+            select_all = panel.find_element(By.CSS_SELECTOR, ".env-select-all input")
+            self.assertFalse(select_all.is_selected())
+            select_all.click()
+            wait.until(lambda _: "1 selected" in panel.text)
+            for width in (1040, 390):
+                driver.set_window_size(width, 980)
+                self.assertLessEqual(panel.get_property("scrollWidth"), panel.get_property("clientWidth"))
+                self.assertTrue(entry.find_element(By.CSS_SELECTOR, '[title="Delete"]').is_displayed())
+
+        self.for_each_browser("environment_inventory", scenario)
+
+    def test_link_webhook_in_details_and_return_from_the_webhook_library(self):
+        hooks = self.config_dir / "webhooks"
+        hooks.mkdir(exist_ok=True)
+        (hooks / "notify.json").write_text(json.dumps({"webhook_type": "raw"}))
+
+        def scenario(driver, _):
+            wait = self.open_inventory(driver)
+            disclosure = (By.CSS_SELECTOR, '[aria-label="Setup checks for adapter-test"]')
+            driver.find_element(*disclosure).click()
+            picker = (By.CSS_SELECTOR, ".env-checks select")
+            wait.until(lambda d: len(Select(d.find_element(*picker)).options) == 2)
+            Select(driver.find_element(*picker)).select_by_visible_text("notify")
+            wait.until(lambda d: d.find_element(*picker).is_enabled())
+            driver.find_element(By.XPATH, "//button[normalize-space()='Webhook']").click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, '[title="Test Webhook"]')))
+            driver.find_element(By.XPATH, "//div[contains(@class,'env-types')]/button[normalize-space()='Model']").click()
+            wait.until(EC.element_to_be_clickable(disclosure)).click()
+            wait.until(lambda d: Select(d.find_element(*picker)).first_selected_option.text == "notify")
+            self.assertEqual(driver.find_element(*disclosure).get_attribute("aria-expanded"), "true")
+
+        self.for_each_browser("environment_link_webhook", scenario)
+
+    def test_create_dataloader_refreshes_checks_and_opens_the_right_environment(self):
+        def scenario(driver, _):
+            wait = self.open_inventory(driver)
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Setup checks for adapter-test"]').send_keys(Keys.SPACE)
+            create = (By.XPATH, "//button[normalize-space()='Create dataloader']")
+            wait.until(EC.element_to_be_clickable(create)).click()
+            modal = (By.CSS_SELECTOR, '[x-show="dataloaderModal.open"]')
+            wait.until(EC.visibility_of_element_located(modal)).find_element(
+                By.CSS_SELECTOR, "button[type='submit']"
+            ).click()
+            wait.until(EC.invisibility_of_element_located(modal))
+            checks = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "env-checks")))
+            wait.until(lambda _: "Copy JSON" in checks.text and "datasets" in checks.text)
+            self.assertIn("Dataloader linked", checks.text)
+            self.assertNotIn("Create dataloader", checks.text)
+            self.assertTrue((self.sample / "multidatabackend.json").is_file())
+            goto = checks.find_element(By.XPATH, ".//button[normalize-space()='Switch & open Dataset']")
+            driver.execute_script("Alpine.store('trainer').hasUnsavedChanges = true")
+            goto.click()
+            wait.until(EC.alert_is_present()).dismiss()
+            self.assertEqual(driver.execute_script("return Alpine.store('trainer').activeEnvironment"), "test-config")
+            goto.click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.visibility_of_element_located((By.ID, "datasets-tab-content")))
+            self.assertEqual(driver.execute_script("return Alpine.store('trainer').activeEnvironment"), "adapter-test")
+
+        self.for_each_browser("environment_dataset_handoff", scenario)
+
+
 class EnvironmentExampleFilterTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 

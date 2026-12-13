@@ -18,6 +18,63 @@ class ConfigStoreSaveBehaviourTests(unittest.TestCase):
         with path.open("r", encoding="utf-8") as handle:
             return json.load(handle)
 
+    def test_environment_file_checks_use_saved_references_not_similar_filenames(self):
+        store = ConfigStore(config_dir=self.config_root)
+        directory = self.config_root / "demo"
+        directory.mkdir()
+        plan = directory / "multidatabackend.json"
+        plan.with_suffix(".json.bak").write_text("[]")
+        (directory / "config.json").write_text(
+            json.dumps(
+                {
+                    "--data_backend_config": "config/demo/multidatabackend.json",
+                    "--lora_type": "lycoris",
+                    "--lycoris_config": "demo/adapter.json",
+                }
+            )
+        )
+        (directory / "adapter.json").write_text("{}")
+        store._metadata_file_path(directory / "config.json").write_text(json.dumps({"lora_type": "standard"}))
+
+        def listing(**kwargs):
+            return next(row for row in store.list_configs(**kwargs) if row["name"] == "demo")
+
+        self.assertNotIn("file_checks", listing())
+        checks = listing(include_file_status=True)["file_checks"]
+        self.assertEqual(checks["dataloader"]["state"], "missing")
+        self.assertEqual(checks["lycoris"]["state"], "linked")
+        plan.write_text("[]")
+        checks = listing(include_file_status=True)["file_checks"]
+        self.assertEqual(checks["dataloader"]["file"], str(plan))
+
+    def test_environment_listing_uses_the_same_folder_as_loading(self):
+        store = ConfigStore(config_dir=self.config_root)
+        folder = self.config_root / "default"
+        folder.mkdir()
+        saved = {"data_backend_config": "default/plan.json"}
+        (folder / "config.json").write_text(json.dumps(saved))
+        (self.config_root / "default.json").write_text("{}")
+        listing = [item for item in store.list_configs(include_file_status=True) if item["name"] == "default"]
+        self.assertEqual(len(listing), 1)
+        self.assertEqual(listing[0]["data_backend_config"], store.load_config("default")[0]["data_backend_config"])
+
+    def test_environment_file_checks_distinguish_unset_and_external_references(self):
+        store = ConfigStore(config_dir=self.config_root)
+        for path, state in (("", "unlinked"), ("https://example.org/plan.json", "unchecked"), ("../plan.json", "unchecked")):
+            with self.subTest(path=path):
+                (self.config_root / "flat.json").write_text(
+                    json.dumps(
+                        {
+                            "config": {"dataloader_config": path, "lycoris_config": "unused.json"},
+                            "_metadata": {"name": "flat"},
+                        }
+                    )
+                )
+                listing = store.list_configs(include_file_status=True)
+                checks = next(item for item in listing if item["name"] == "flat")["file_checks"]
+                self.assertEqual(checks["dataloader"]["state"], state)
+                self.assertNotIn("lycoris", checks)
+
     def test_save_config_strips_metadata_wrapper(self) -> None:
         store = ConfigStore(config_dir=self.config_root)
 
