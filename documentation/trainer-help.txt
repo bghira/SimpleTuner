@@ -1,5 +1,5 @@
 usage: train.py [-h]
-                --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,minimaxmusic,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
+                --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
                 [--model_flavour MODEL_FLAVOUR]
                 [--hdit_coarse_loops HDIT_COARSE_LOOPS]
                 [--hdit_expert_routing {learned,fixed}]
@@ -524,20 +524,6 @@ usage: train.py [-h]
                 [--minimax_h3_sparse_video_kv_fraction MINIMAX_H3_SPARSE_VIDEO_KV_FRACTION]
                 [--minimax_h3_sparse_share_heads [MINIMAX_H3_SPARSE_SHARE_HEADS]]
                 [--minimax_h3_sparse_start_layer MINIMAX_H3_SPARSE_START_LAYER]
-                [--minimax_music_train_component {transformer,language_model}]
-                [--minimax_music_rvq_encoder_model_name_or_path MINIMAX_MUSIC_RVQ_ENCODER_MODEL_NAME_OR_PATH]
-                [--minimax_music_rvq_encoder_subfolder MINIMAX_MUSIC_RVQ_ENCODER_SUBFOLDER]
-                [--minimax_music_rvq_encoder_revision MINIMAX_MUSIC_RVQ_ENCODER_REVISION]
-                [--minimax_music_rvq_vae_model_name_or_path MINIMAX_MUSIC_RVQ_VAE_MODEL_NAME_OR_PATH]
-                [--minimax_music_lm_adapter MINIMAX_MUSIC_LM_ADAPTER]
-                [--minimax_music_lm_adapter_strength MINIMAX_MUSIC_LM_ADAPTER_STRENGTH]
-                [--minimax_music_lm_precache_mode {text-only,audio-only,audio+text}]
-                [--minimax_music_lm_max_frames MINIMAX_MUSIC_LM_MAX_FRAMES]
-                [--minimax_music_lm_window_mode {prefix,random,continuation}]
-                [--minimax_music_lm_target_frames MINIMAX_MUSIC_LM_TARGET_FRAMES]
-                [--minimax_music_lm_continuation_crop_mode {full,random}]
-                [--minimax_music_lm_min_duration_seconds MINIMAX_MUSIC_LM_MIN_DURATION_SECONDS]
-                [--minimax_music_lm_max_duration_seconds MINIMAX_MUSIC_LM_MAX_DURATION_SECONDS]
                 [--moss_image_auto_json [MOSS_IMAGE_AUTO_JSON]]
                 [--moss_image_prompt_upsample [MOSS_IMAGE_PROMPT_UPSAMPLE]]
                 [--moss_image_prompt_upsampler_model_id MOSS_IMAGE_PROMPT_UPSAMPLER_MODEL_ID]
@@ -562,7 +548,7 @@ The following SimpleTuner command-line options are available:
 
 options:
   -h, --help            show this help message and exit
-  --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,minimaxmusic,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
+  --model_family {ace_step,anima,auraflow,boogu_image,chroma,cosmos,cosmos3,deepfloyd,ernie,flux,flux2,flux3_image,hdit_plus,heartmula,hidream,hunyuanvideo,ideogram,infinitetalk,kandinsky5_image,kandinsky5_video,kolors,krea2,longcat_image,longcat_video,ltxvideo,ltxvideo2,lumina2,mageflow,minimaxh3,moss_image,omnigen,pixart,qwen_image,sana,sanavideo,sd1x,sd3,sdxl,stable_cascade,wan,wan_s2v,z_image,zlab_i1}
                         The overall architecture to train: SD 1.5, SDXL, Flux,
                         Cosmos, HunyuanVideo, etc. Each family has different
                         capabilities, requirements, and compatible tools.
@@ -2143,88 +2129,6 @@ options:
   --minimax_h3_sparse_start_layer MINIMAX_H3_SPARSE_START_LAYER
                         Keep transformer layers below this zero-based index on
                         dense attention.
-  --minimax_music_train_component {transformer,language_model}
-                        Which MiniMax Music 3 component receives training.
-                        transformer trains the flow-matching music DiT on
-                        cached Flow-VAE latents. language_model trains the
-                        Qwen3 autoregressive stage with next-token cross-
-                        entropy on RVQ semantic codes; raw audio datasets are
-                        encoded through the MiniMax Music RVQ cache encoder
-                        unless the dataset provides audio_tokens or
-                        audio_tokens_path metadata alongside caption and
-                        lyrics.
-  --minimax_music_rvq_encoder_model_name_or_path MINIMAX_MUSIC_RVQ_ENCODER_MODEL_NAME_OR_PATH
-                        MiniMax Music language_model training only: model
-                        repository or local directory containing the RVQ
-                        encoder config and weights used to convert cached DAV
-                        audio latents into per-codebook codes.
-  --minimax_music_rvq_encoder_subfolder MINIMAX_MUSIC_RVQ_ENCODER_SUBFOLDER
-                        Subfolder within the RVQ encoder repository or local
-                        directory that contains rvq_encoder_config.json,
-                        rvq_encoder.safetensors, and any muP base-shape
-                        metadata.
-  --minimax_music_rvq_encoder_revision MINIMAX_MUSIC_RVQ_ENCODER_REVISION
-                        Optional Hub revision for the RVQ encoder. If unset,
-                        SimpleTuner uses the main training revision setting
-                        when one is provided.
-  --minimax_music_rvq_vae_model_name_or_path MINIMAX_MUSIC_RVQ_VAE_MODEL_NAME_OR_PATH
-                        MiniMax Music language_model training only: DAV/audio
-                        VAE repository, local directory, or dav.pth file used
-                        before the RVQ encoder. If unset in config, the
-                        standard pretrained VAE path is used before this
-                        default.
-  --minimax_music_lm_adapter MINIMAX_MUSIC_LM_ADAPTER
-                        Path to a language-model LoRA
-                        (pytorch_lora_weights.safetensors with
-                        language_model.-prefixed keys) to apply to the Qwen3
-                        planner while pre-caching conditioning for DiT
-                        training, so the cached hidden states reflect the
-                        adapted planner.
-  --minimax_music_lm_adapter_strength MINIMAX_MUSIC_LM_ADAPTER_STRENGTH
-                        Scale applied to the LM adapter's delta while pre-
-                        caching (lora_B weights are scaled).
-  --minimax_music_lm_precache_mode {text-only,audio-only,audio+text}
-                        How the Qwen3 planner produces the cached DiT
-                        conditioning. text-only samples an autoregressive
-                        rollout from the caption and lyrics (the stock
-                        behaviour). The teacher-forced modes feed the sample's
-                        ground-truth RVQ codes (audio_tokens_path metadata)
-                        through the planner instead, so the per-frame hidden
-                        states line up one-to-one with the DAV latents the DiT
-                        is trained against.
-  --minimax_music_lm_max_frames MINIMAX_MUSIC_LM_MAX_FRAMES
-                        language_model training only: cap prefix and isolated
-                        random windows to this many 25Hz frames. 0 trains on
-                        full tracks. Continuation mode uses its target-frame
-                        and duration settings instead.
-  --minimax_music_lm_window_mode {prefix,random,continuation}
-                        language_model training only: when max audio frames
-                        truncates a track, prefix takes the start of the
-                        track. random samples a different contiguous RVQ
-                        window at collate time, adds its start/end time to the
-                        prompt, and omits full-track lyrics unless a sample
-                        provides lyrics_window metadata. continuation samples
-                        a bounded visible span and applies loss only to its
-                        final target frames.
-  --minimax_music_lm_target_frames MINIMAX_MUSIC_LM_TARGET_FRAMES
-                        Continuation mode only: number of final 25Hz audio
-                        frames supervised in each visible span. The default is
-                        one native MiniMax Music RVQ encoder segment (5.12
-                        seconds).
-  --minimax_music_lm_continuation_crop_mode {full,random}
-                        Continuation mode only: full always starts the visible
-                        span at the beginning of the song. random may omit
-                        earlier song frames but keeps at least one native
-                        128-frame segment before the target.
-  --minimax_music_lm_min_duration_seconds MINIMAX_MUSIC_LM_MIN_DURATION_SECONDS
-                        Continuation mode only: minimum model-visible span
-                        duration. Durations are rounded up to the model-owned
-                        128-frame (5.12 second) sampling interval.
-  --minimax_music_lm_max_duration_seconds MINIMAX_MUSIC_LM_MAX_DURATION_SECONDS
-                        Continuation mode only: maximum model-visible span
-                        duration. 0 uses the available track length. Positive
-                        values are rounded down to the model-owned 128-frame
-                        (5.12 second) sampling interval.
   --moss_image_auto_json [MOSS_IMAGE_AUTO_JSON]
                         Encode positive captions in MOSS-Image's native
                         summary/items JSON format.

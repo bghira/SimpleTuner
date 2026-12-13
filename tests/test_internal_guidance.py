@@ -209,7 +209,6 @@ class InternalGuidanceFieldTests(unittest.TestCase):
 
         self.assertIn("anima", enabled.model_specific)
         self.assertIn("wan", enabled.model_specific)
-        self.assertIn("minimaxmusic", enabled.model_specific)
         self.assertNotIn("heartmula", enabled.model_specific)
         self.assertIsNotNone(registry.get_field("validation_internal_guidance_scale"))
 

@@ -444,13 +444,13 @@ class TrainingServiceTests(unittest.TestCase):
             ),
         ):
             result = training_service.start_training_job(
-                {"--user_prompt_library": "config/examples/_shared/minimaxmusic-prompts.json"}
+                {"--user_prompt_library": "config/examples/_shared/flux3_image-prompts.json"}
             )
 
         runtime_path = Path(captured["config"]["--user_prompt_library"])
         self.assertEqual(result.job_id, captured["job_id"])
         self.assertTrue(runtime_path.exists())
-        self.assertIn("neon_pop_hook", json.loads(runtime_path.read_text(encoding="utf-8")))
+        self.assertIn("portrait", json.loads(runtime_path.read_text(encoding="utf-8")))
 
     def test_start_training_job_missing_prompt_library_raises(self) -> None:
         with (

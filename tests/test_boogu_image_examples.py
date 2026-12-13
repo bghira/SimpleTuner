@@ -67,22 +67,22 @@ class BooguImageExampleTests(unittest.TestCase):
 
 
 class ExampleCopyTests(unittest.TestCase):
-    def test_copy_example_preserves_minimaxmusic_prompt_library(self):
-        config_path = EXAMPLES_DIR / "minimaxmusic/music3/default/peft-lora" / "config.json"
-        self.assertIn("_shared/minimaxmusic-prompts.json", find_referenced_files(config_path))
+    def test_copy_example_preserves_flux3_image_prompt_library(self):
+        config_path = EXAMPLES_DIR / "flux3_image/klein-base/default/peft-lora" / "config.json"
+        self.assertIn("_shared/flux3_image-prompts.json", find_referenced_files(config_path))
 
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch("simpletuner.cli.examples.get_examples_dir", return_value=EXAMPLES_DIR):
-                self.assertTrue(copy_example("minimaxmusic/music3/default/peft-lora", tmpdir))
+                self.assertTrue(copy_example("flux3_image/klein-base/default/peft-lora", tmpdir))
 
-            copied_dir = Path(tmpdir) / "minimaxmusic/music3/default/peft-lora"
+            copied_dir = Path(tmpdir) / "flux3_image/klein-base/default/peft-lora"
             with (copied_dir / "config.json").open("r", encoding="utf-8") as handle:
                 copied_config = json.load(handle)
-            with (copied_dir / "minimaxmusic-prompts.json").open("r", encoding="utf-8") as handle:
+            with (copied_dir / "flux3_image-prompts.json").open("r", encoding="utf-8") as handle:
                 copied_prompts = json.load(handle)
 
-            self.assertEqual(copied_config["user_prompt_library"], "minimaxmusic-prompts.json")
-            self.assertIn("\n", copied_prompts["neon_pop_hook"]["lyrics"])
+            self.assertEqual(copied_config["user_prompt_library"], "flux3_image-prompts.json")
+            self.assertEqual(copied_prompts, json.loads((EXAMPLES_DIR / "_shared/flux3_image-prompts.json").read_text()))
 
 
 if __name__ == "__main__":

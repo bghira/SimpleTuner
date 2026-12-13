@@ -98,9 +98,6 @@ class TestMetadataFunctions(unittest.TestCase):
         self.args.t5_padding = "unmodified"
         self.args.enable_xformers_memory_efficient_attention = False
         self.args.attention_mechanism = "diffusers"
-        self.args.minimax_music_train_component = None
-        self.args.minimax_music_lm_max_frames = None
-        self.args.minimax_music_lm_window_mode = "prefix"
         self.args.nextlat_enabled = False
         self.args.nextlat_block_index = -1
         self.args.nextlat_weight = 0.0
@@ -341,7 +338,7 @@ class TestMetadataFunctions(unittest.TestCase):
         )
 
     def test_audio_model_card_writes_audio_widget_asset(self):
-        self.args.model_family = "minimaxmusic"
+        self.args.model_family = "ace_step"
         self.args.model_type = "lora"
         self.args.lora_type = "standard"
         self.args.peft_lora_mode = "standard"
@@ -357,7 +354,7 @@ class TestMetadataFunctions(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
-                patch("simpletuner.helpers.publishing.metadata.StateTracker.get_model_family", return_value="minimaxmusic"),
+                patch("simpletuner.helpers.publishing.metadata.StateTracker.get_model_family", return_value="ace_step"),
                 patch("simpletuner.helpers.publishing.metadata.StateTracker.get_datasets", return_value={}),
                 patch("simpletuner.helpers.publishing.metadata.StateTracker.get_weight_dtype", return_value=torch.bfloat16),
                 patch(
@@ -390,103 +387,11 @@ class TestMetadataFunctions(unittest.TestCase):
             self.assertTrue(Path(tmpdir, "assets", "audio_0_0.wav").exists())
 
     def test_audio_model_families_use_audio_pipeline_tag(self):
-        for model_family in ("ace_step", "heartmula", "minimaxmusic"):
+        for model_family in ("ace_step", "heartmula"):
             with self.subTest(model_family=model_family):
                 self.args.model_family = model_family
                 self.assertEqual(_pipeline_tag(self.args), "text-to-audio")
                 self.assertEqual(_secondary_pipeline_tag(self.args), "audio")
-
-    def test_minimax_music_model_card_reports_modes_and_disabled_validation(self):
-        self.args.model_family = "minimaxmusic"
-        self.args.model_type = "lora"
-        self.args.lora_type = "standard"
-        self.args.peft_lora_mode = "standard"
-        self.args.controlnet = False
-        self.args.control = False
-        self.args.validation_disable = True
-        self.args.model_card_note = ""
-        self.args.minimax_music_train_component = "language_model"
-        self.args.minimax_music_lm_max_frames = 128
-        self.args.minimax_music_lm_window_mode = "random"
-        self.args.nextlat_enabled = True
-        self.args.nextlat_block_index = -1
-        self.args.nextlat_weight = 0.1
-        self.args.nextlat_state_loss = "smooth_l1"
-        self.args.nextlat_kl_weight = 0.0
-        self.args.xm_enabled = True
-        self.args.xm_candidate_count = 2
-        self.args.xm_selection_scope = "block"
-        self.args.xm_training_target = "route"
-        self.args.xm_block_size = 16
-        model = MagicMock(
-            MODEL_LICENSE="other",
-            PREDICTION_TYPE=SimpleNamespace(value="autoregressive_next_token"),
-            gligen=False,
-        )
-        model.validation_audio_sample_rate.return_value = 44100
-        model.custom_model_card_schedule_info.return_value = ""
-        model.custom_model_card_code_example.return_value = "```python\npass\n```"
-        model.custom_model_card_training_mode_info.return_value = (
-            "- MiniMax Music train component: `language_model (global LM / RVQ planner)`\n"
-            "- MiniMax Music LM max frames: `128`\n"
-            "- MiniMax Music LM window mode: `random`"
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with (
-                patch("simpletuner.helpers.publishing.metadata.StateTracker.get_model_family", return_value="minimaxmusic"),
-                patch("simpletuner.helpers.publishing.metadata.StateTracker.get_datasets", return_value={}),
-                patch("simpletuner.helpers.publishing.metadata.StateTracker.get_weight_dtype", return_value=torch.bfloat16),
-                patch(
-                    "simpletuner.helpers.publishing.metadata.StateTracker.get_accelerator",
-                    return_value=MagicMock(num_processes=1),
-                ),
-                patch("simpletuner.helpers.publishing.metadata.StateTracker.get_args", return_value=self.args),
-                patch("simpletuner.helpers.publishing.metadata.StateTracker.get_model", return_value=model),
-            ):
-                save_model_card(
-                    repo_id="test-repo",
-                    images=None,
-                    audios=None,
-                    base_model="MiniMaxAI/MiniMax-Music3",
-                    train_text_encoder=False,
-                    prompt="",
-                    validation_prompts=None,
-                    validation_shortnames=None,
-                    repo_folder=tmpdir,
-                    model=model,
-                    global_step=6000,
-                    epoch=250,
-                )
-
-            readme = Path(tmpdir, "README.md").read_text(encoding="utf-8")
-            self.assertIn("Validation was disabled during training.", readme)
-            self.assertNotIn("## Validation settings", readme)
-            self.assertNotIn("<Gallery />", readme)
-            self.assertIn("## Training modes", readme)
-            self.assertIn("- MiniMax Music train component: `language_model (global LM / RVQ planner)`", readme)
-            self.assertIn("- MiniMax Music LM max frames: `128`", readme)
-            self.assertIn("- MiniMax Music LM window mode: `random`", readme)
-            self.assertIn("- NextLat: Enabled", readme)
-            self.assertIn("  - Weight: `0.1`", readme)
-            self.assertIn("- XM: Enabled", readme)
-            self.assertIn("  - Candidate count: `2`", readme)
-            self.assertIn("  - Training target: `route`", readme)
-            model.custom_model_card_training_mode_info.assert_called_once_with(self.args)
-
-    def test_minimax_music_model_card_training_mode_info(self):
-        from simpletuner.helpers.models.minimaxmusic.model import MiniMaxMusic
-
-        self.args.minimax_music_train_component = "language_model"
-        self.args.minimax_music_lm_max_frames = 128
-        self.args.minimax_music_lm_window_mode = "random"
-        model = MiniMaxMusic.__new__(MiniMaxMusic)
-
-        details = model.custom_model_card_training_mode_info(self.args)
-
-        self.assertIn("- MiniMax Music train component: `language_model (global LM / RVQ planner)`", details)
-        self.assertIn("- MiniMax Music LM max frames: `128`", details)
-        self.assertIn("- MiniMax Music LM window mode: `random`", details)
 
     def test_hub_commit_message_omits_diffusion_schedule_fields_for_flow_matching(self):
         hub_manager = object.__new__(HubManager)

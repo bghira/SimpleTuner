@@ -53,8 +53,8 @@ class TestAudioBackendConfig(unittest.TestCase):
         # Should still have global defaults for unspecified
         self.assertEqual(audio_conf.get("max_duration_seconds"), 30.0)
 
-    def test_minimaxmusic_textfile_audio_defaults_to_lyrics_sidecar(self):
-        self.args.model_family = "minimaxmusic"
+    def test_ace_step_textfile_audio_defaults_to_lyrics_sidecar(self):
+        self.args.model_family = "ace_step"
         backend_config = {
             "id": "test_audio",
             "type": "local",
@@ -68,8 +68,8 @@ class TestAudioBackendConfig(unittest.TestCase):
         audio_conf = result["config"]["audio"]
         self.assertEqual(audio_conf.get("lyrics_filename_format"), "{filename}.lyrics")
 
-    def test_minimaxmusic_textfile_audio_preserves_explicit_lyrics_sidecar(self):
-        self.args.model_family = "minimaxmusic"
+    def test_ace_step_textfile_audio_preserves_explicit_lyrics_sidecar(self):
+        self.args.model_family = "ace_step"
         backend_config = {
             "id": "test_audio",
             "type": "local",

@@ -607,11 +607,7 @@ def _model_card_family_tag(model_family: str):
 
 
 def _pipeline_tag(args):
-    audio_model_families = {
-        "ace_step",
-        "heartmula",
-        "minimaxmusic",
-    }
+    audio_model_families = {"ace_step", "heartmula"}
     video_model_families = {
         "hunyuanvideo",
         "longcat_video",
