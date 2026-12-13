@@ -6,6 +6,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ def init_spending(conn):
         PRIMARY KEY(provider,resource))"""
     )
     conn.execute("CREATE INDEX IF NOT EXISTS spend_end ON spending(end)")
+    conn.execute("CREATE TABLE IF NOT EXISTS spending_alerts (subject TEXT PRIMARY KEY, level INTEGER, updated REAL)")
     conn.execute(
         """CREATE TABLE IF NOT EXISTS budget_holds (
         id TEXT PRIMARY KEY, provider TEXT, user_id INTEGER, amount REAL, expires REAL)"""
@@ -181,6 +183,68 @@ class Spending:
 
         return await asyncio.to_thread(read)
 
+    async def daily_costs(self, days, *, provider=None):
+        """Difference successive UTC cutoffs against one consistent ledger snapshot."""
+
+        def read():
+            with self.jobs.transaction() as conn:
+                conn.execute("BEGIN")
+                now = time.time()
+                cutoff = now - days * 86400
+                boundary = now - (now % 86400)
+                later = 0
+                totals = {}
+                while True:
+                    start = max(cutoff, boundary)
+                    cumulative = _usage(conn, now, (now - start) / 86400, provider=provider).spent
+                    if cumulative != later:
+                        totals[datetime.fromtimestamp(start, timezone.utc).date().isoformat()] = cumulative - later
+                    if start == cutoff:
+                        return totals
+                    later = cumulative
+                    boundary -= 86400
+
+        return await asyncio.to_thread(read)
+
+    async def alert_users(self):
+        def read():
+            with self.jobs.transaction() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT user_id FROM spending WHERE user_id IS NOT NULL AND (end IS NULL OR end >= unixepoch()-2592000)
+                    UNION SELECT user_id FROM jobs WHERE user_id IS NOT NULL AND
+                        (status IN ('pending','queued','uploading','running') OR unixepoch(created_at)>=unixepoch()-86400)
+                """
+                )
+                return [row[0] for row in rows]
+
+        return await asyncio.to_thread(read)
+
+    async def claim_alerts(self, levels):
+        """Claim rising thresholds across monitor processes. Re-arm after recovery."""
+
+        def claim():
+            with self.jobs.transaction() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("DELETE FROM spending_alerts WHERE updated IS NOT NULL AND updated <= ?", (time.time() - 300,))
+                previous = dict(conn.execute("SELECT subject, level FROM spending_alerts").fetchall())
+                for subject in previous.keys() - levels.keys():
+                    conn.execute("DELETE FROM spending_alerts WHERE subject=?", (subject,))
+                for subject, level in levels.items():
+                    if previous.get(subject) != level:
+                        pending = time.time() if level > previous.get(subject, 0) else None
+                        conn.execute("INSERT OR REPLACE INTO spending_alerts VALUES(?,?,?)", (subject, level, pending))
+                return [key for key, level in levels.items() if level > previous.get(key, 0)]
+
+        return await asyncio.to_thread(claim)
+
+    async def confirm_alert(self, subject, level):
+        def confirm():
+            with self.jobs.transaction() as conn:
+                conn.execute("UPDATE spending_alerts SET updated=NULL WHERE subject=? AND level=?", (subject, level))
+
+        await asyncio.to_thread(confirm)
+
     async def track(self, provider, resource, user_id, hourly, *, worker=None, account=None, committed=0, if_new=False):
         """Bind an accepted resource before releasing its admission hold."""
 
@@ -245,7 +309,7 @@ class Spending:
 
         await asyncio.to_thread(record)
 
-    def _reserve(self, provider, user_id, estimate, quotas):
+    def _reserve(self, provider, user_id, estimate, quotas, approved=False):
         with self.jobs.transaction() as conn:
             conn.execute("BEGIN IMMEDIATE")
             now = time.time()
@@ -275,7 +339,7 @@ class Spending:
                 used = usage.spent + usage.reserved
                 if usage.spent >= quota.limit_value or used + estimate > quota.limit_value:
                     hold.warning = f"User {quota.quota_type.value} quota would be exceeded."
-                    if quota.action.value != "warn":
+                    if quota.action.value == "block" or (quota.action.value == "require_approval" and not approved):
                         raise BudgetDenied(hold.warning)
             if estimate:
                 conn.execute(
@@ -289,7 +353,7 @@ class Spending:
             conn.execute("DELETE FROM budget_holds WHERE id=?", (hold.id,))
 
     @asynccontextmanager
-    async def authorize(self, provider, user_id, estimate=0):
+    async def authorize(self, provider, user_id, estimate=0, *, approved=False):
         from .auth.quotas import QuotaChecker, QuotaType
         from .auth.user_store import UserStore
 
@@ -306,7 +370,7 @@ class Spending:
                     if key in effective
                     for quota in effective[key].thresholds
                 ]
-            hold = await asyncio.to_thread(self._reserve, provider, user_id, estimate, quotas)
+            hold = await asyncio.to_thread(self._reserve, provider, user_id, estimate, quotas, approved)
         except BudgetDenied:
             raise
         except Exception as exc:

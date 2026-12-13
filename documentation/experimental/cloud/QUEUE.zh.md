@@ -158,7 +158,7 @@ POST /api/queue/{job_id}/cancel
 POST /api/queue/{job_id}/approve
 ```
 
-管理员专用。批准需要审批的任务（例如超出成本阈值）。
+此端点用于解除调度器中条目的 `blocked` 状态。如果提交 Replicate 任务后返回 `pending_approval`，请通过 `GET /api/approvals/requests?pending_only=true` 获取**请求 ID**，再调用 `POST /api/approvals/requests/{id}/approve`。队列任务 ID 无法授权这笔支出。
 
 ### 拒绝阻塞任务
 

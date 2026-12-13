@@ -50,7 +50,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <template x-for="s in quotaLookupResult.statuses" :key="s.quota_type">
+                                <template x-for="s in quotaLookupResult.statuses" :key="s.quota_type + s.action">
                                     <tr :class="{'table-danger': s.is_exceeded, 'table-warning': s.is_warning && !s.is_exceeded}">
                                         <td>
                                             <span class="fw-medium" x-text="getQuotaTypeName(s.quota_type)"></span>

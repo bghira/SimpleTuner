@@ -367,7 +367,7 @@
         </template>
 
         <!-- Step 4: Quota Ceilings -->
-        <template x-if="enterpriseOnboarding.team_created && !enterpriseOnboarding.quotas_configured && !enterpriseOnboarding.quotas_skipped">
+        <template x-if="(enterpriseOnboarding.team_created || enterpriseOnboarding.team_skipped) && enterpriseOnboarding.created_org_id && !enterpriseOnboarding.quotas_configured && !enterpriseOnboarding.quotas_skipped">
             <div class="enterprise-hero-content">
                 <div class="enterprise-hero-icon" style="background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);">
                     <i class="fas fa-tachometer-alt"></i>
@@ -406,21 +406,21 @@
 
                 <div class="enterprise-inline-form quota-form">
                     <div class="mb-3">
-                        <label class="form-label small text-muted">Monthly Spending Ceiling for Organization</label>
+                        <label class="form-label small text-muted">30-day spending ceiling per organization member</label>
                         <div class="input-group">
                             <span class="input-group-text bg-dark text-muted border-secondary">$</span>
                             <input type="number"
                                    class="form-control bg-dark text-light border-secondary"
                                    placeholder="e.g., 1000"
                                    min="0"
-                                   step="100"
-                                   x-model.number="quickQuotaForm.monthly_ceiling">
+                                   step="0.01"
+                                   x-model.number="quickQuotaForm.monthly_cost_limit">
                             <span class="input-group-text bg-dark text-muted border-secondary">/ month</span>
                         </div>
                         <div class="form-text text-muted small">Leave empty for no limit</div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label small text-muted">Max Concurrent Jobs</label>
+                        <label class="form-label small text-muted">Concurrent jobs per member</label>
                         <input type="number"
                                class="form-control bg-dark text-light border-secondary"
                                placeholder="e.g., 10"
@@ -460,7 +460,7 @@
         </template>
 
         <!-- Step 5: Credential Security -->
-        <template x-if="(enterpriseOnboarding.quotas_configured || enterpriseOnboarding.quotas_skipped) && !enterpriseOnboarding.credentials_configured && !enterpriseOnboarding.credentials_skipped">
+        <template x-if="(enterpriseOnboarding.org_skipped || enterpriseOnboarding.quotas_configured || enterpriseOnboarding.quotas_skipped) && !enterpriseOnboarding.credentials_configured && !enterpriseOnboarding.credentials_skipped">
             <div class="enterprise-hero-content">
                 <div class="enterprise-hero-icon" style="background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);">
                     <i class="fas fa-key"></i>

@@ -6,6 +6,7 @@ due to unreachable webhook endpoints.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ class WebhookTestResult:
     error: Optional[str] = None
     provider_method: str = "direct"
     details: Optional[Dict[str, Any]] = None
+    prediction_id: Optional[str] = None
 
 
 class WebhookTestService:
@@ -45,102 +47,97 @@ class WebhookTestService:
         provider: str = "generic",
         timeout: Optional[float] = None,
         force_method: Optional[str] = None,
+        user=None,
     ) -> WebhookTestResult:
-        """Test webhook connectivity.
-
-        For Replicate: Uses simpletuner/webhook-check cog (cheap CPU) if available.
-        For others: Direct HTTP POST test.
-
-        Args:
-            webhook_url: The webhook URL to test.
-            provider: The cloud provider (affects test method).
-            timeout: Request timeout in seconds.
-            force_method: Force a specific test method ("direct" or "replicate_cog").
-                If None, tries replicate_cog first for Replicate provider.
-
-        Returns:
-            WebhookTestResult with connectivity status.
-        """
+        """Run a direct check unless a metered Replicate check is explicitly requested."""
         timeout = timeout or self.default_timeout
-
-        # Force direct method if requested
-        if force_method == "direct":
-            return await self._test_direct(webhook_url, timeout)
-
-        # Force replicate cog method if requested
         if force_method == "replicate_cog":
-            result = await self._test_via_replicate_cog(webhook_url, timeout)
-            if result is not None:
-                return result
-            # Return error if cog method was forced but failed
-            return WebhookTestResult(
-                success=False,
-                error="Replicate cog test unavailable. Ensure 'replicate' package is installed and API key is configured.",
-                provider_method="replicate_cog",
-            )
-
-        # Default behavior: try cog first for Replicate, fall back to direct
-        if provider == "replicate":
-            try:
-                result = await self._test_via_replicate_cog(webhook_url, timeout)
-                if result is not None:
-                    return result
-            except Exception as exc:
-                logger.debug("Replicate cog test failed, falling back to direct: %s", exc)
-
-        # Fall back to direct test
+            return await self.external(webhook_url, user, min(timeout, 120.0))
         return await self._test_direct(webhook_url, timeout)
 
-    async def _test_via_replicate_cog(
-        self,
-        webhook_url: str,
-        timeout: float,
-    ) -> Optional[WebhookTestResult]:
-        """Test webhook using the Replicate webhook-check cog.
+    async def external(self, webhook_url, user, timeout=30.0):
+        from .approval.rules_engine import ApprovalRulesEngine, EvaluationContext
+        from .container import get_job_store
+        from .credential_resolver import get_credential_resolver
+        from .http_client import get_async_client
+        from .replicate_client import managed_replicate_webhook
+        from .spending import BudgetDenied
 
-        This runs a minimal CPU-only prediction that sends a test POST
-        to the webhook URL, simulating how Replicate will call the webhook.
+        result = WebhookTestResult(False, provider_method="replicate_cog")
+        if not user or not user.has_permission("job.submit"):
+            result.error = "Submitting a paid webhook check requires job.submit."
+            return result
+        store = get_job_store()
+        config = await store.get_provider_config("replicate")
+        rate = config.get("hardware_info", {}).get("cpu", {}).get("cost_per_second")
+        if rate is None:
+            result.error = "Set the Replicate CPU rate for external checks or use the direct test."
+            return result
+        token = await get_credential_resolver().get_replicate_token(user.id)
+        if not token:
+            result.error = "No Replicate credential configured"
+            return result
 
-        Args:
-            webhook_url: The webhook URL to test.
-            timeout: Timeout for the cog run.
-
-        Returns:
-            WebhookTestResult or None if cog unavailable.
-        """
+        api = "https://api.replicate.com/v1"
+        headers = {"Authorization": f"Bearer {token}"}
+        model = config.get("webhook_check_model", "simpletuner/webhook-check")
+        estimate = rate * timeout
+        context = EvaluationContext(
+            user.id,
+            ["admin"] if user.is_admin else [level.name for level in user.levels],
+            estimated_cost=estimate,
+            hardware_type="cpu",
+            config_name=model,
+        )
+        if (await ApprovalRulesEngine(job_store=store).evaluate(context)).requires_approval:
+            result.error = "This diagnostic requires approval. Use the direct test."
+            return result
         try:
-            import replicate
-        except ImportError:
-            logger.debug("replicate package not available, skipping cog test")
-            return None
+            async with get_async_client(timeout=120.0) as client:
+                async with store.spending.authorize("replicate", user.id, estimate):
+                    info = await client.get(f"{api}/models/{model}", headers=headers)
+                    info.raise_for_status()
+                    version = info.json()["latest_version"]["id"]
+                    payload = {
+                        "version": version,
+                        "input": {
+                            "webhook_url": managed_replicate_webhook(webhook_url, probe=True) or webhook_url,
+                            "timeout_seconds": timeout,
+                        },
+                    }
+                    response = await client.post(f"{api}/predictions", headers=headers, json=payload)
+                    response.raise_for_status()
+                    key = result.prediction_id = response.json()["id"]
+                    await store.spending.track("replicate", key, user.id, rate * 3600, committed=estimate)
 
-        try:
-            # Run the webhook-check cog
-            output = await replicate.async_run(
-                "simpletuner/webhook-check",
-                input={
-                    "webhook_url": webhook_url,
-                    "timeout_seconds": min(timeout, 120.0),
-                },
-            )
-
-            # Parse the cog output
-            if isinstance(output, dict):
-                return WebhookTestResult(
-                    success=output.get("success", False),
-                    latency_ms=output.get("latency_ms"),
-                    status_code=output.get("status_code"),
-                    error=output.get("error"),
-                    provider_method="replicate_cog",
-                    details=output.get("details"),
-                )
-
-            logger.warning("Unexpected webhook-check output format: %s", type(output))
-            return None
-
-        except Exception as exc:
-            logger.debug("Replicate cog webhook test error: %s", exc)
-            return None
+                deadline = time.monotonic() + timeout + 30
+                amount = estimate
+                try:
+                    while time.monotonic() < deadline:
+                        response = await client.get(f"{api}/predictions/{key}", headers=headers)
+                        response.raise_for_status()
+                        data = response.json()
+                        if data["status"] in ("succeeded", "failed", "canceled", "cancelled"):
+                            seconds = (data.get("metrics") or {}).get("predict_time")
+                            if seconds is not None:
+                                amount = rate * seconds
+                            output = data.get("output") or {}
+                            result.success = data["status"] == "succeeded" and bool(output.get("success"))
+                            result.error = data.get("error") or output.get("error")
+                            result.latency_ms = output.get("latency_ms")
+                            result.status_code = output.get("status_code")
+                            result.details = output.get("details")
+                            return result
+                        await asyncio.sleep(1)
+                    result.error = "Webhook test timed out"
+                finally:
+                    await store.spending.observe("replicate", key, None, amount=amount)
+        except BudgetDenied as exc:
+            result.error = str(exc)
+        except (httpx.HTTPError, KeyError, TypeError, ValueError):
+            logger.exception("Replicate webhook check failed")
+            result.error = "External webhook check failed"
+        return result
 
     async def _test_direct(
         self,

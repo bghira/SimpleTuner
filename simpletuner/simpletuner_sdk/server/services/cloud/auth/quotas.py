@@ -30,6 +30,7 @@ class QuotaAction(str, Enum):
 
     BLOCK = "block"  # Block the action
     WARN = "warn"  # Allow but warn
+    NOTIFY = "notify"
     REQUIRE_APPROVAL = "require_approval"  # Require admin approval
 
 
@@ -309,7 +310,8 @@ class QuotaChecker:
         priority = {
             QuotaAction.BLOCK: 0,
             QuotaAction.REQUIRE_APPROVAL: 1,
-            QuotaAction.WARN: 2,
+            QuotaAction.NOTIFY: 2,
+            QuotaAction.WARN: 3,
         }
         thresholds = []
         strongest = len(priority)
@@ -422,7 +424,7 @@ class QuotaChecker:
                 if kind in (QuotaType.COST_DAILY, QuotaType.COST_MONTHLY) and current + estimated_cost > quota.limit_value:
                     status.is_exceeded = True
                     status.message = f"Job would exceed {kind.value} limit"
-                if status.is_exceeded and status.action != QuotaAction.WARN:
+                if status.is_exceeded and status.action in (QuotaAction.BLOCK, QuotaAction.REQUIRE_APPROVAL):
                     blocking_statuses.append(status)
                 elif status.is_warning or status.is_exceeded:
                     warning_statuses.append(status)

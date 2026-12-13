@@ -76,13 +76,11 @@ class ApprovalRulesEngine:
         Returns:
             EvaluationResult indicating if approval is needed and why
         """
-        # Enrich context with historical data if job_store available
-        if self._job_store:
-            await self._enrich_context(context)
-
         # Get active rules, ordered by priority
         rules = await self._approval_store.list_rules(active_only=True)
 
+        if self._job_store and any(r.condition in (RuleCondition.FIRST_JOB, RuleCondition.DAILY_JOBS_EXCEED) for r in rules):
+            await self._enrich_context(context)
         evaluated = []
         for rule in rules:
             matched = self._evaluate_rule(rule, context)
@@ -218,17 +216,10 @@ class ApprovalRulesEngine:
         """Add historical data to the context."""
         from datetime import datetime, timedelta, timezone
 
-        try:
-            # Count today's jobs
-            now = datetime.now(timezone.utc)
-            today_start = now - timedelta(days=1)
-
-            jobs = await self._job_store.list_jobs(limit=1000, user_id=context.user_id)
-
-            context.user_total_job_count = len(jobs)
-            context.user_job_count_today = sum(1 for j in jobs if j.created_at and j.created_at >= today_start.isoformat())
-        except Exception as exc:
-            logger.warning("Failed to enrich context: %s", exc)
+        today_start = datetime.now(timezone.utc) - timedelta(days=1)
+        jobs = await self._job_store.list_jobs(limit=-1, user_id=context.user_id)
+        context.user_total_job_count = len(jobs)
+        context.user_job_count_today = sum(1 for j in jobs if j.created_at and j.created_at >= today_start.isoformat())
 
     async def create_approval_request(
         self,
@@ -236,6 +227,7 @@ class ApprovalRulesEngine:
         context: EvaluationContext,
         rule: ApprovalRule,
         reason: str,
+        submission: Optional[str] = None,
     ) -> ApprovalRequest:
         """Create an approval request for a job.
 
@@ -252,6 +244,7 @@ class ApprovalRulesEngine:
             job_id=job_id,
             user_id=context.user_id,
             rule_id=rule.id,
+            submission=submission,
             reason=reason,
             provider=context.provider,
             config_name=context.config_name,
@@ -291,21 +284,10 @@ class ApprovalRulesEngine:
             logger.debug("Failed to send approval notification: %s", exc)
 
     async def _get_level_hierarchy(self) -> Dict[str, int]:
-        """Get level name to priority mapping from the database.
+        from ..auth import UserStore
 
-        Returns a dict mapping lowercase level names to their priority values.
-        Falls back to minimal defaults if database is unavailable.
-        """
-        try:
-            from ..auth import UserStore
-
-            user_store = UserStore()
-            levels = await user_store.list_levels()
-            return {level.name.lower(): level.priority for level in levels}
-        except Exception as exc:
-            logger.debug("Failed to get level hierarchy from database: %s", exc)
-            # Minimal fallback - just admin at highest priority
-            return {"admin": 100}
+        levels = await UserStore().get_levels()
+        return {level.name.lower(): level.priority for level in levels}
 
     async def _get_approvers_for_level(self, required_level: str) -> List[str]:
         """Get list of approvers who can approve at the given level."""
@@ -313,16 +295,16 @@ class ApprovalRulesEngine:
             from ..auth import UserStore
 
             user_store = UserStore()
-            users = await user_store.list_users()
+            users = await user_store.list_users(limit=-1)
 
             level_hierarchy = await self._get_level_hierarchy()
             required_priority = level_hierarchy.get(required_level.lower(), 50)
 
             approvers = []
             for user in users:
-                if not user.is_active:
+                if not user.is_active or not user.has_permission("admin.approve"):
                     continue
-                for level in user.level_names or []:
+                for level in ["admin"] if user.is_admin else [item.name for item in user.levels]:
                     level_priority = level_hierarchy.get(level.lower(), 0)
                     if level_priority >= required_priority and user.email:
                         approvers.append(user.email)
@@ -349,14 +331,16 @@ class ApprovalRulesEngine:
 
         rule = await self._approval_store.get_rule(request.rule_id)
         if not rule:
-            return True  # Rule deleted, allow any approver
+            return False
 
         required_level = rule.required_approver_level.lower()
 
         # Check if approver has required level or higher
         level_hierarchy = await self._get_level_hierarchy()
 
-        required_priority = level_hierarchy.get(required_level, 0)
+        if required_level not in level_hierarchy:
+            return False
+        required_priority = level_hierarchy[required_level]
 
         for level in approver_user_levels:
             level_priority = level_hierarchy.get(level.lower(), 0)
@@ -391,6 +375,9 @@ class ApprovalRulesEngine:
         # Get request before approval for notification
         request = await self._approval_store.get_request(request_id)
 
+        if request.user_id == approver_id:
+            return False, "A different user must review this submission"
+        submission = self._approval_store.pending_submission(request_id)
         success = await self._approval_store.approve_request(
             request_id=request_id,
             reviewed_by=approver_id,
@@ -399,6 +386,20 @@ class ApprovalRulesEngine:
 
         if not success:
             return False, "Request not found or already processed"
+
+        if submission:
+            from .submission import launch_approved
+
+            try:
+                result = await launch_approved(request, submission)
+            except Exception:
+                self._approval_store.record_launch(request_id, None)
+                logger.exception("Failed to dispatch approved submission %s", request_id)
+                return False, "Approval recorded but launch failed. Check job history before resubmitting."
+            self._approval_store.record_launch(request_id, result.data.job_id if result.success else None)
+            if not result.success:
+                return False, result.error
+            request.job_id = result.data.job_id
 
         # Send approval notification
         if request:

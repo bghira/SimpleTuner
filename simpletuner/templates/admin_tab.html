@@ -53,7 +53,7 @@
                         <span class="stat-label">Pending</span>
                     </div>
                 </div>
-                <button class="btn btn-sm btn-outline-secondary"
+                <button type="button" class="btn btn-sm btn-outline-secondary"
                         x-show="anyHintsDismissed"
                         @click="restoreAllHints()"
                         title="Show all hints">
@@ -96,7 +96,7 @@
                         </div>
                     </div>
                 </div>
-                <button class="btn btn-sm btn-link text-muted" @click="dismissHint('overview')" title="Dismiss">
+                <button type="button" class="btn btn-sm btn-link text-muted" @click="dismissHint('overview')" title="Dismiss">
                     <i class="fas fa-times"></i>
                 </button>
             </div>
@@ -114,44 +114,44 @@
     <div class="admin-tabs">
         <ul class="nav nav-tabs border-0">
             <li class="nav-item">
-                <button class="nav-link" :class="{ active: activeTab === 'users' }"
+                <button type="button" class="nav-link" :class="{ active: activeTab === 'users' }"
                         @click="activeTab = 'users'">
                     <i class="fas fa-users me-1"></i>Users
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link" :class="{ active: activeTab === 'levels' }"
+                <button type="button" class="nav-link" :class="{ active: activeTab === 'levels' }"
                         @click="activeTab = 'levels'">
                     <i class="fas fa-layer-group me-1"></i>Levels
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link" :class="{ active: activeTab === 'rules' }"
+                <button type="button" class="nav-link" :class="{ active: activeTab === 'rules' }"
                         @click="activeTab = 'rules'">
                     <i class="fas fa-shield-alt me-1"></i>Rules
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link" :class="{ active: activeTab === 'approvals' }"
+                <button type="button" class="nav-link" :class="{ active: activeTab === 'approvals' }"
                         @click="activeTab = 'approvals'">
                     <i class="fas fa-check-double me-1"></i>Approvals
                     <span class="badge bg-warning ms-1" x-show="stats.pendingApprovals > 0" x-text="stats.pendingApprovals"></span>
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link" :class="{ active: activeTab === 'orgs' }"
+                <button type="button" class="nav-link" :class="{ active: activeTab === 'orgs' }"
                         @click="activeTab = 'orgs'">
                     <i class="fas fa-building me-1"></i>Orgs
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link" :class="{ active: activeTab === 'auth' }"
+                <button type="button" class="nav-link" :class="{ active: activeTab === 'auth' }"
                         @click="activeTab = 'auth'">
                     <i class="fas fa-key me-1"></i>Auth Providers
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link" :class="{ active: activeTab === 'registration' }"
+                <button type="button" class="nav-link" :class="{ active: activeTab === 'registration' }"
                         @click="activeTab = 'registration'">
                     <i class="fas fa-user-plus me-1"></i>Registration
                 </button>

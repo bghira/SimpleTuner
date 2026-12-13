@@ -13135,6 +13135,148 @@ class CloudCredentialSaveTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("save_and_reload_replicate_credential", scenario)
 
 
+class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_admin_limits_and_approval_rules(self):
+        def scenario(driver, browser):
+            self._trainer_page(driver).navigate_to_trainer()
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 12)
+            driver.execute_script(
+                """
+                window.saves = [];
+                window.limits = [];
+                window.rules = [];
+                localStorage.setItem('admin_enterprise_onboarding', JSON.stringify({
+                    auth_skipped:true,org_created:true,created_org_id:9,team_created:true
+                }));
+                const original = window.fetch.bind(window);
+                window.fetch = async (url, options={}) => {
+                    if (url === '/api/auth/setup/status') return Response.json({needs_setup:false,has_admin:true});
+                    if (url === '/api/users/') return Response.json([{id:7,username:'riley'}]);
+                    if (url === '/api/users/meta/levels') return Response.json({levels:[{id:2,name:'lead'}]});
+                    if (url === '/api/approvals/conditions') return Response.json({conditions:[
+                        {value:'cost_exceeds',description:'Cost exceeds'}]});
+                    if (url === '/api/quotas/types') return Response.json({
+                        quota_types:['concurrent_jobs','local_gpus'].map(value => ({value,description:value})),
+                        actions:['warn','block'].map(value => ({value,description:value}))
+                    });
+                    if (url === '/api/orgs/9/quotas' && !options.body) return Response.json({quotas:[]});
+                    if (url === '/api/orgs/9/quotas' && options.body) {
+                        saves.push([url,options.method,JSON.parse(options.body)]);
+                        if (saves.length === 3) return Response.json({detail:'Denied'},{status:403});
+                        return Response.json({success:true});
+                    }
+                    if (url === '/api/quotas/4' && options.method === 'DELETE') {
+                        window.limits = [];
+                        return Response.json({success:true});
+                    }
+                    if (url === '/api/quotas') {
+                        if (!options.body) return Response.json({quotas:limits});
+                        const body = JSON.parse(options.body);
+                        saves.push([url,options.method,body]);
+                        window.limits = [{id:4,scope:'user',...body}];
+                        return Response.json(limits[0]);
+                    }
+                    if (url === '/api/approvals/rules' || url === '/api/approvals/rules/5') {
+                        if (!options.body) return Response.json({rules});
+                        const body=JSON.parse(options.body);
+                        saves.push([url,options.method,body]);
+                        window.rules = [{id:5,...body}];
+                        return Response.json(rules[0]);
+                    }
+                    return original(url,options);
+                };
+            """
+            )
+
+            def field(selector):
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, selector)))
+
+            def click(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'});", element)
+                element.click()
+
+            def tab(name):
+                driver.execute_script("document.querySelector('.tab-btn[data-tab='+arguments[0]+']').click()", name)
+
+            def fill(selector, value):
+                element = field(selector)
+                element.clear()
+                element.send_keys(value)
+
+            def saved(count):
+                wait.until(lambda d: d.execute_script("return saves.length") == count)
+                return driver.execute_script("return saves.at(-1)")
+
+            tab("quotas")
+            click("#quotas-tab-content button.btn-primary")
+            Select(field("select[x-model='quotaForm.target_type']")).select_by_value("user")
+            Select(field("#quota-target")).select_by_value("7")
+            fill("#quotas-tab-content .modal.show input[type=number]", "18")
+            click("#quotas-tab-content .modal.show .btn-primary")
+            self.assertEqual(
+                saved(1), ["/api/quotas", "POST", dict(quota_type="cost_monthly", user_id=7, limit_value=18, action="warn")]
+            )
+            click("#quotas-tab-content button[title=Edit]")
+            self.assertFalse(field("#quota-target").is_enabled())
+            fill("#quotas-tab-content .modal.show input[type=number]", "20")
+            click("#quotas-tab-content .modal.show .btn-primary")
+            self.assertEqual(saved(2)[2]["user_id"], 7)
+            self.assertEqual(saved(2)[2]["limit_value"], 20)
+            click("#quotas-tab-content button[title=Delete]")
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, "#quotas-tab-content button[title=Delete]")))
+            self.assertEqual(driver.execute_script("return limits"), [])
+            tab("users")
+            fill(".quota-form input[type=number]", "42")
+            click(".quota-form .btn-success")
+            self.assertEqual(
+                saved(3), ["/api/orgs/9/quotas", "POST", dict(quota_type="cost_monthly", limit_value=42, action="block")]
+            )
+            self.assertIn("Could not save", field(".quota-form .text-danger").text)
+            self.assertFalse(
+                driver.execute_script(
+                    "return Alpine.$data(document.querySelector('#admin-tab-content')).enterpriseOnboarding.quotas_configured"
+                )
+            )
+            click(".quota-form .btn-success")
+            self.assertEqual(saved(4), driver.execute_script("return saves[2]"))
+            wait.until(
+                lambda d: d.execute_script(
+                    "return JSON.parse(localStorage.getItem('admin_enterprise_onboarding')).quotas_configured"
+                )
+            )
+            driver.execute_script("Alpine.$data(document.querySelector('#admin-tab-content')).skipEnterpriseOnboarding()")
+            click("#admin-tab-content .admin-tabs button:has(.fa-check-double)")
+            click("#admin-tab-content [x-show*='approvals'] button.btn-primary")
+            fill("input[x-model='approvalRuleForm.name']", "Large runs")
+            fill("input[x-model='approvalRuleForm.threshold']", "10")
+            click("#admin-tab-content .modal.show .btn-primary")
+            self.assertEqual(saved(5)[2]["condition"], "cost_exceeds")
+            self.assertEqual(saved(5)[2]["threshold"], "10")
+            click("#admin-tab-content [x-show*='approvals'] button[title=Edit]")
+            fill("input[x-model='approvalRuleForm.threshold']", "12")
+            click("#admin-tab-content .modal.show .btn-primary")
+            self.assertEqual(saved(6)[:2], ["/api/approvals/rules/5", "PATCH"])
+            self.assertEqual(saved(6)[2]["threshold"], "12")
+            wait.until(lambda d: not d.execute_script("return !!document.querySelector('#admin-tab-content .modal.show')"))
+            driver.execute_script(
+                "Alpine.$data(document.querySelector('#admin-tab-content')).openOrgQuotas({id:9,name:'Test'})"
+            )
+            action = field("select[x-model='newEntityQuota.action']")
+            Select(action).select_by_value("warn")
+            Select(field("select[x-model='newEntityQuota.quota_type']")).select_by_value("local_gpus")
+            self.assertFalse(action.is_enabled())
+            self.assertEqual(action.get_attribute("value"), "block")
+            click("#admin-tab-content .modal.show .btn-primary")
+            self.assertEqual(saved(7)[2], dict(quota_type="local_gpus", limit_value=10, action="block"))
+
+        self.for_each_browser("enterprise_spending", scenario)
+
+
 class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 

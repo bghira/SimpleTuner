@@ -109,6 +109,12 @@ class QuotaTests(EnterpriseCase):
         payload = dict(quota_type="local_gpus", action="block", limit_value=1)
         self.assertEqual((await self.http.post(f"{base}/quotas", json=payload)).status_code, 200)
         self.assertEqual((await self.http.get(f"{base}/quotas")).json()["quotas"][0]["scope"], "org")
+        self.assertEqual((await self.http.post("quotas", json=payload)).status_code, 422)
+        self.assertEqual((await self.http.post(f"{base}/teams/{team.id}/quotas", json=payload)).status_code, 422)
+        for invalid in (dict(payload, action="warn"), dict(payload, limit_value=1.5)):
+            self.assertEqual((await self.http.post(f"{base}/quotas", json=invalid)).status_code, 422)
+        payload["quota_type"] = "cost_daily"
+        self.assertEqual((await self.http.post(f"{base}/quotas", json=payload)).status_code, 200)
         payload["limit_value"] = 2
         result = await self.http.post(f"{base}/teams/{team.id}/quotas", json=payload)
         self.assertEqual(result.status_code, 400)
@@ -118,6 +124,23 @@ class QuotaTests(EnterpriseCase):
             self.assertFalse((await allocator._check_org_gpu_quota(self.org.id, 2))[0])
             with patch.object(self.users, "get_org_quotas", side_effect=RuntimeError("unavailable")):
                 self.assertFalse((await allocator._check_org_gpu_quota(self.org.id, 1))[0])
+
+    async def test_role_upsert_and_scoped_ceiling_delete(self):
+        role = self.user.levels[0]
+        payload = dict(quota_type="concurrent_jobs", action="block", limit_value=3, level_id=role.id)
+        first = await self.http.post("quotas", json=payload)
+        second = await self.http.post("quotas", json=dict(payload, limit_value=2))
+        self.assertEqual(first.json()["id"], second.json()["id"])
+        self.assertEqual((await self.users.get_quotas(self.user.id))["max_concurrent_jobs"], 2)
+        team = await self.users.create_team(self.org.id, "Editors", "editors")
+        base = f"orgs/{self.org.id}"
+        target = f"{base}/teams/{team.id}/quotas"
+        payload = dict(quota_type="cost_daily", action="block", limit_value=10)
+        self.assertEqual((await self.http.post(target, json=payload)).status_code, 200)
+        key = (await self.http.get(target)).json()["quotas"][0]["id"]
+        self.assertEqual((await self.http.delete(f"{base}/quotas/{key}")).status_code, 404)
+        self.assertEqual((await self.http.delete(f"{target}/{key}")).status_code, 200)
+        self.assertEqual((await self.http.get(target)).json()["quotas"], [])
 
     async def test_queued_allocation_keeps_org(self):
         allocator = LocalGPUAllocator()
@@ -140,3 +163,54 @@ class QuotaTests(EnterpriseCase):
         self.assertEqual(results.count(None), 1, results)
         for cmd in commands:
             await cmd._release_reservation()
+
+
+class EnterpriseCliTest(unittest.TestCase):
+    def test_quota_scope_and_responses(self):
+        from simpletuner.cli import quota
+
+        with patch.object(quota, "cloud_api_request") as api, patch("builtins.print") as output:
+            args = SimpleNamespace(quota_action="create", type="COST_DAILY", limit=2, action="notify", team_id=8)
+            self.assertEqual(quota.cmd_quota(args), 1)
+            api.assert_not_called()
+            args.org_id = 5
+            api.return_value = {"success": True}
+            self.assertEqual(quota.cmd_quota(args), 0)
+            api.assert_called_once_with(
+                "POST", "/api/orgs/5/teams/8/quotas", data=dict(quota_type="cost_daily", limit_value=2, action="notify")
+            )
+            api.return_value = {"id": 2}
+            args.team_id = args.org_id = None
+            args.user_id = 9
+            self.assertEqual(quota.cmd_quota(args), 0)
+            api.assert_called_with(
+                "POST", "/api/quotas", data=dict(quota_type="cost_daily", limit_value=2, action="notify", user_id=9)
+            )
+            api.return_value = dict(statuses=[dict(quota_type="cost_daily", limit=2, current=1, action="notify")])
+            self.assertEqual(quota.cmd_quota(SimpleNamespace(quota_action="status")), 0)
+            api.assert_called_with("GET", "/api/quotas/me")
+            output.assert_any_call("  1.00 / 2.00 - OK")
+            api.return_value = dict(quota_types=[dict(value="cost_daily", description="Daily")])
+            self.assertEqual(quota.cmd_quota(SimpleNamespace(quota_action="types")), 0)
+            output.assert_any_call("\n  cost_daily")
+
+    def test_approval_requests(self):
+        from simpletuner.cli import jobs
+
+        with patch.object(jobs, "cloud_api_request") as api, patch("builtins.print") as output:
+            args = SimpleNamespace(jobs_action="approval", approval_action="pending", approval_id=7)
+            api.return_value = dict(
+                requests=[dict(id=7, user_id=4, provider="replicate", estimated_cost=0.002, created_at="today")]
+            )
+            self.assertEqual(jobs.cmd_jobs(args), 0)
+            api.assert_called_once_with("GET", "/api/approvals/requests?status=pending&limit=50")
+            output.assert_any_call("  User 4 on replicate at an estimated $0.0020")
+            api.return_value = {"success": True}
+            for action, reason, data in [
+                ("approve", None, {}),
+                ("approve", "OK", {"notes": "OK"}),
+                ("reject", "Stop", {"reason": "Stop"}),
+            ]:
+                args.approval_action, args.reason = action, reason
+                self.assertEqual(jobs.cmd_jobs(args), 0)
+                api.assert_called_with("POST", f"/api/approvals/requests/7/{action}", data=data)

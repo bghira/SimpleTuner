@@ -41,6 +41,7 @@
                     <select class="form-select form-select-sm mb-2" id="cost-limit-action"
                             :value="costLimit.status.action" @change.stop="updateCostLimitSetting('action', $el.value)">
                         <option value="warn">Warn only</option>
+                        <option value="notify">Notify configured recipients</option>
                         <option value="block">Block new spending</option>
                     </select>
                     <div x-show="costLimit.status.enabled && costLimit.status.action === 'block'">

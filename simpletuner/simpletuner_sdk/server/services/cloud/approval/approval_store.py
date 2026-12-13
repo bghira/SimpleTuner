@@ -14,7 +14,7 @@ from .models import ApprovalRequest, ApprovalRule, ApprovalStatus, RuleCondition
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class ApprovalStore:
@@ -145,6 +145,17 @@ class ApprovalStore:
 
             logger.info("Created approval schema v%d", SCHEMA_VERSION)
 
+        if from_version < 2 <= to_version:
+            cursor.execute("ALTER TABLE approval_requests ADD COLUMN submission TEXT")
+            cursor.execute("ALTER TABLE approval_requests ADD COLUMN launched_job_id TEXT")
+            # Quota approvals also need a stable approver policy for the rule foreign key.
+            cursor.execute(
+                """
+                INSERT INTO approval_rules(id, name, condition, threshold, is_active, required_approver_level, created_at)
+                VALUES(0, 'Quota approval', 'cost_exceeds', '0', 0, 'admin', CURRENT_TIMESTAMP)
+            """
+            )
+
     # --- Rule Management ---
 
     async def create_rule(self, rule: ApprovalRule) -> int:
@@ -214,7 +225,7 @@ class ApprovalStore:
         set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
         values = list(updates.values()) + [rule_id]
 
-        cursor.execute(f"UPDATE approval_rules SET {set_clause} WHERE id = ?", values)
+        cursor.execute(f"UPDATE approval_rules SET {set_clause} WHERE id = ? AND id > 0", values)
         conn.commit()
 
         return cursor.rowcount > 0
@@ -224,7 +235,7 @@ class ApprovalStore:
         conn = self._get_connection()
         cursor = conn.cursor()
 
-        cursor.execute("DELETE FROM approval_rules WHERE id = ?", (rule_id,))
+        cursor.execute("DELETE FROM approval_rules WHERE id = ? AND id > 0", (rule_id,))
         conn.commit()
 
         return cursor.rowcount > 0
@@ -238,7 +249,7 @@ class ApprovalStore:
         conn = self._get_connection()
         cursor = conn.cursor()
 
-        query = "SELECT * FROM approval_rules WHERE 1=1"
+        query = "SELECT * FROM approval_rules WHERE id > 0"
         params: List[Any] = []
 
         if active_only:
@@ -268,6 +279,7 @@ class ApprovalStore:
         estimated_cost: float = 0.0,
         hardware_type: Optional[str] = None,
         expires_hours: int = 24,
+        submission: Optional[str] = None,
     ) -> ApprovalRequest:
         """Create a new approval request."""
         conn = self._get_connection()
@@ -281,8 +293,8 @@ class ApprovalStore:
             INSERT INTO approval_requests (
                 job_id, user_id, rule_id, status, reason, provider,
                 config_name, estimated_cost, hardware_type,
-                created_at, expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_at, expires_at, submission
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -296,6 +308,7 @@ class ApprovalStore:
                 hardware_type,
                 now.isoformat(),
                 expires.isoformat(),
+                submission,
             ),
         )
         conn.commit()
@@ -334,8 +347,8 @@ class ApprovalStore:
         cursor = conn.cursor()
 
         cursor.execute(
-            "SELECT * FROM approval_requests WHERE job_id = ? ORDER BY id DESC LIMIT 1",
-            (job_id,),
+            "SELECT * FROM approval_requests WHERE job_id = ? OR launched_job_id = ? ORDER BY id DESC LIMIT 1",
+            (job_id, job_id),
         )
         row = cursor.fetchone()
 
@@ -343,6 +356,22 @@ class ApprovalStore:
             return None
 
         return self._row_to_request(row)
+
+    def pending_submission(self, request_id: int):
+        row = (
+            self._get_connection()
+            .execute("SELECT submission FROM approval_requests WHERE id=? AND status='pending'", (request_id,))
+            .fetchone()
+        )
+        return row["submission"] if row else None
+
+    def record_launch(self, request_id, job_id):
+        conn = self._get_connection()
+        with conn:
+            conn.execute(
+                "UPDATE approval_requests SET launched_job_id=?, status=? WHERE id=? AND status='approved'",
+                (job_id, "approved" if job_id else "launch_failed", request_id),
+            )
 
     async def approve_request(
         self,
@@ -359,8 +388,8 @@ class ApprovalStore:
         cursor.execute(
             """
             UPDATE approval_requests
-            SET status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?
-            WHERE id = ? AND status = ?
+            SET submission = NULL, status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?
+            WHERE id = ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)
             """,
             (
                 ApprovalStatus.APPROVED.value,
@@ -369,6 +398,7 @@ class ApprovalStore:
                 notes,
                 request_id,
                 ApprovalStatus.PENDING.value,
+                now,
             ),
         )
         conn.commit()
@@ -390,7 +420,7 @@ class ApprovalStore:
         cursor.execute(
             """
             UPDATE approval_requests
-            SET status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?
+            SET submission = NULL, status = ?, reviewed_by = ?, reviewed_at = ?, review_notes = ?
             WHERE id = ? AND status = ?
             """,
             (
@@ -414,7 +444,7 @@ class ApprovalStore:
         cursor.execute(
             """
             UPDATE approval_requests
-            SET status = ?
+            SET submission = NULL, status = ?
             WHERE id = ? AND status = ?
             """,
             (ApprovalStatus.CANCELLED.value, request_id, ApprovalStatus.PENDING.value),
@@ -514,7 +544,7 @@ class ApprovalStore:
         cursor.execute(
             """
             UPDATE approval_requests
-            SET status = ?
+            SET submission = NULL, status = ?
             WHERE status = ? AND expires_at IS NOT NULL AND expires_at < ?
             """,
             (ApprovalStatus.EXPIRED.value, ApprovalStatus.PENDING.value, now),
@@ -551,7 +581,7 @@ class ApprovalStore:
         """Convert a database row to an ApprovalRequest."""
         return ApprovalRequest(
             id=row["id"],
-            job_id=row["job_id"],
+            job_id=row["launched_job_id"] or row["job_id"],
             user_id=row["user_id"],
             rule_id=row["rule_id"],
             status=ApprovalStatus(row["status"]),

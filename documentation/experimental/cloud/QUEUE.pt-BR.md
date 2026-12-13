@@ -158,7 +158,7 @@ Cancela um job que ainda nao comecou.
 POST /api/queue/{job_id}/approve
 ```
 
-Apenas admin. Aprova um job que requer aprovacao (ex.: excede limite de custo).
+Este endpoint libera uma entrada `blocked` do agendador. Para uma resposta `pending_approval` do Replicate, consulte `GET /api/approvals/requests?pending_only=true` e use o **ID da solicitação** com `POST /api/approvals/requests/{id}/approve`. O ID do trabalho na fila não autoriza essa compra.
 
 ### Rejeitar job bloqueado
 

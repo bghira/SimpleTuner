@@ -16,41 +16,28 @@
                 <div class="row mb-3">
                     <div class="col-6">
                         <label class="form-label small">Trigger Type</label>
-                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="approvalRuleForm.trigger_type">
-                            <template x-if="approvalConditions.length > 0">
-                                <template x-for="cond in approvalConditions" :key="cond.value">
-                                    <option :value="cond.value" x-text="cond.description || cond.label"></option>
-                                </template>
-                            </template>
-                            <template x-if="approvalConditions.length === 0">
-                                <!-- Fallback static options (all 7 conditions) -->
-                                <option value="cost_exceeds">Cost Exceeds ($)</option>
-                                <option value="hardware_type">Hardware Type</option>
-                                <option value="provider">Cloud Provider</option>
-                                <option value="user_level">User Level Below</option>
-                                <option value="daily_jobs_exceed">Daily Jobs Exceed</option>
-                                <option value="first_job">First Job</option>
-                                <option value="config_pattern">Config Pattern</option>
+                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="approvalRuleForm.condition">
+                            <template x-for="cond in approvalConditions" :key="cond.value">
+                                <option :value="cond.value" x-text="cond.description"></option>
                             </template>
                         </select>
                     </div>
                     <div class="col-6">
                         <label class="form-label small">Threshold Value</label>
                         <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="approvalRuleForm.trigger_value" placeholder="e.g., 50 or gpu-a100*">
+                               x-model="approvalRuleForm.threshold" placeholder="e.g., 50 or h100*">
                     </div>
                 </div>
                 <div class="mb-3">
                     <label class="form-label small">Required Approver Level</label>
-                    <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="approvalRuleForm.required_level">
+                    <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="approvalRuleForm.required_approver_level">
                         <template x-for="level in levels" :key="level.id">
                             <option :value="level.name" x-text="level.name"></option>
                         </template>
-                        <option value="admin">admin</option>
                     </select>
                 </div>
                 <div class="form-check">
-                    <input class="form-check-input" type="checkbox" id="approval-rule-enabled" x-model="approvalRuleForm.enabled">
+                    <input class="form-check-input" type="checkbox" id="approval-rule-enabled" x-model="approvalRuleForm.is_active">
                     <label class="form-check-label small" for="approval-rule-enabled">Enabled</label>
                 </div>
             </div>

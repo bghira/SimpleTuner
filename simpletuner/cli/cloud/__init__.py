@@ -352,7 +352,7 @@ def _add_cost_limit_parser(subparsers):
     )
     set_parser.add_argument(
         "--action",
-        choices=["warn", "block"],
+        choices=["warn", "notify", "block"],
         default="warn",
         help="Action when limit reached (default: warn)",
     )

@@ -80,8 +80,8 @@ def _approval_list(args) -> int:
         params.append(f"status={status_filter}")
 
     query = "&".join(params)
-    result = cloud_api_request("GET", f"/api/approvals?{query}")
-    approvals = result.get("approvals", [])
+    result = cloud_api_request("GET", f"/api/approvals/requests?{query}")
+    approvals = result["requests"]
 
     if not approvals:
         print("No approval requests found.")
@@ -99,7 +99,7 @@ def _approval_list(args) -> int:
         job_id = (a.get("job_id") or "-")[:12]
         status = a.get("status", "unknown")
         config_name = (a.get("config_name") or "unnamed")[:24]
-        requested_at = a.get("requested_at", "-")[:19]
+        requested_at = a["created_at"][:19]
 
         print(f"{approval_id:<6} {job_id:<14} {status:<12} {config_name:<25} {requested_at:<20}")
 
@@ -111,8 +111,8 @@ def _approval_pending(args) -> int:
     output_format = getattr(args, "format", "table")
     limit = getattr(args, "limit", 50)
 
-    result = cloud_api_request("GET", f"/api/approvals?status=pending&limit={limit}")
-    approvals = result.get("approvals", [])
+    result = cloud_api_request("GET", f"/api/approvals/requests?status=pending&limit={limit}")
+    approvals = result["requests"]
 
     if not approvals:
         print("No pending approval requests.")
@@ -130,10 +130,11 @@ def _approval_pending(args) -> int:
         job_id = a.get("job_id") or "-"
         config_name = a.get("config_name") or "unnamed"
         reason = a.get("reason") or "No reason provided"
-        requested_at = a.get("requested_at", "-")
+        requested_at = a["created_at"]
 
         print(f"\n  ID: {approval_id}  |  Job: {job_id}")
         print(f"  Config: {config_name}")
+        print(f"  User {a['user_id']} on {a['provider']} at an estimated ${a['estimated_cost']:.4f}")
         print(f"  Reason: {reason}")
         print(f"  Requested: {requested_at}")
 
@@ -155,18 +156,18 @@ def _approval_approve(args) -> int:
 
     data = {}
     if reason:
-        data["reason"] = reason
+        data["notes"] = reason
 
     result = cloud_api_request(
         "POST",
-        f"/api/approvals/{approval_id}/approve",
-        data=data if data else None,
+        f"/api/approvals/requests/{approval_id}/approve",
+        data=data,
     )
 
     if result.get("success"):
         print(f"Approval {approval_id} approved.")
         if result.get("job_id"):
-            print(f"  Job {result['job_id']} is now queued for execution.")
+            print(f"  Job {result['job_id']} approved.")
         return 0
     else:
         print(f"Error: {result.get('detail', 'Failed to approve')}")
@@ -188,7 +189,7 @@ def _approval_reject(args) -> int:
 
     result = cloud_api_request(
         "POST",
-        f"/api/approvals/{approval_id}/reject",
+        f"/api/approvals/requests/{approval_id}/reject",
         data=data if data else None,
     )
 
@@ -221,19 +222,15 @@ def _approval_rules(args) -> int:
 
     for rule in rules:
         rule_id = rule.get("id", "-")
-        rule_type = rule.get("type", "unknown")
+        rule_type = rule["name"]
         condition = rule.get("condition", {})
-        enabled = rule.get("enabled", True)
+        enabled = rule["is_active"]
 
         status_icon = "[+]" if enabled else "[-]"
 
         print(f"\n{status_icon} Rule {rule_id}: {rule_type}")
 
-        if isinstance(condition, dict):
-            for key, value in condition.items():
-                print(f"    {key}: {value}")
-        else:
-            print(f"    Condition: {condition}")
+        print(f"    Condition: {condition} {rule['threshold']}")
 
     return 0
 

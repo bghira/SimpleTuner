@@ -48,6 +48,9 @@ def cmd_cloud_submit(args) -> int:
     if result.get("success"):
         job_id = result.get("job_id", "unknown")
         status = result.get("status", "unknown")
+        if status == "pending_approval":
+            print(f"Waiting for approval of {job_id}. Training has not started.")
+            return 0
         print("Job submitted successfully!")
         print(f"  Job ID: {job_id}")
         print(f"  Status: {status}")
@@ -341,6 +344,9 @@ def cmd_cloud_retry(args) -> int:
 
     if result.get("success"):
         new_job_id = result.get("job_id", "unknown")
+        if result.get("status") == "pending_approval":
+            print(f"Waiting for approval of {new_job_id}. Training has not started.")
+            return 0
         print("Job resubmitted successfully!")
         print(f"  New Job ID: {new_job_id}")
         print(f"  Status: {result.get('status', 'unknown')}")

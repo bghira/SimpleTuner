@@ -148,22 +148,22 @@ window.adminPanelComponent = function() {
         quotaFormOpen: false,
         editingQuota: null,
         quotaForm: {
-            quota_type: 'COST_MONTHLY',
+            quota_type: 'cost_monthly',
             target_type: 'global',
             target_id: null,
             limit_value: 0,
-            action: 'WARN',
+            action: 'warn',
         },
 
         approvalRuleFormOpen: false,
         editingApprovalRule: null,
         approvalRuleForm: {
             name: '',
-            trigger_type: 'cost_threshold',
-            trigger_value: '',
-            required_level: 'lead',
+            condition: 'cost_exceeds',
+            threshold: '',
+            required_approver_level: 'lead',
             priority: 0,
-            enabled: true,
+            is_active: true,
         },
 
         authProviderFormOpen: false,
