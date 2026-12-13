@@ -41,7 +41,7 @@ Add the following to your `config.json`:
 
 #### `scheduled_sampling_max_step_offset` (Integer)
 **Default:** `0` (Disabled)
-The maximum number of steps to roll out. If this is set to `10`, the trainer will pick a random rollout length between 0 and 10 for each sample.
+Each selected row draws 1 to `scheduled_sampling_max_step_offset` training ticks, clipped at the noise boundary. A flow schedule with 1,000 ticks advances by 0.001 in noise fraction per tick. Validation step count does not change that spacing.
 > 🟢 **Recommendation:** Start small (e.g., `5` to `10`). Even short rollouts help the model learn error correction without drastically slowing down training.
 
 #### `scheduled_sampling_probability` (Float)
@@ -57,23 +57,19 @@ If set, the probability will linearly ramp from `scheduled_sampling_prob_start` 
 
 #### `scheduled_sampling_sampler` (String)
 **Default:** `unipc`
-The solver used for the rollout generation steps.
+DDPM uses the selected solver. Flow and EDM use Euler in noise fraction.
 *   **Choices:** `unipc` (recommended, fast & accurate), `euler`, `dpm`.
-*   `unipc` is generally the best trade-off between speed and accuracy for these short sampling bursts.
 
-### Flow Matching + ReflexFlow
+### ReflexFlow
 
-For flow-matching models (`--prediction_type flow_matching`), scheduled sampling now supports ReflexFlow-style exposure bias mitigation:
+ReflexFlow applies only to rolled examples. Flow models enable it by default. For epsilon, v or clean-sample prediction, set `scheduled_sampling_reflexflow=true` to opt in.
 
-*   `scheduled_sampling_reflexflow`: Enable ReflexFlow enhancements during rollout (auto-enabled for flow-matching models when scheduled sampling is active; pass `--scheduled_sampling_reflexflow=false` to opt out).
 *   `scheduled_sampling_reflexflow_alpha`: Scale the exposure-bias-based loss weight (frequency compensation).
 *   `scheduled_sampling_reflexflow_beta1`: Scale the directional anti-drift regularizer (default 10.0 to mirror the paper).
 *   `scheduled_sampling_reflexflow_beta2`: Scale the frequency-compensated loss (default 1.0).
 
-These reuse the rollout predictions/latents you already compute, avoiding an extra gradient pass, and help keep biased rollouts aligned with the clean trajectory while emphasizing missing low-frequency components early in denoising.
+SimpleTuner converts predictions to noise-ward velocities for directional alignment. It weights the native training loss on the rolled state by the square of 1 plus alpha times the normalized absolute velocity difference. The clean reference is detached. This adapts the [ReflexFlow objective](https://arxiv.org/abs/2512.04904) to one gradient pass.
 
 ### Performance Impact
 
-> ⚠️ **Warning:** Enabling rollout requires running the model in inference mode *inside* the training loop.
->
-> If you set `max_step_offset=10`, the model might run up to 10 extra forward passes per training step. This will reduce your `it/s` (iterations per second). Adjust `scheduled_sampling_probability` to balance training speed vs. quality gains.
+Each depth runs one full batch, including finished rows. The deepest rollout across ranks sets the cost. Frequency compensation adds one reference forward when alpha is nonzero. With no active rows across ranks there are no extra forwards.

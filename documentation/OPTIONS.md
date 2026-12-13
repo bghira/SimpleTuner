@@ -1469,7 +1469,7 @@ See the [DATALOADER.md](DATALOADER.md#automatic-dataset-oversubscription) guide 
 
 ### `--scheduled_sampling_sampler`
 
-- **What**: The solver used for the rollout generation steps.
+DDPM uses the selected solver. Flow and EDM use Euler in noise fraction.
 - **Choices**: `unipc`, `euler`, `dpm`.
 - **Default**: `unipc`.
 
@@ -1480,8 +1480,9 @@ See the [DATALOADER.md](DATALOADER.md#automatic-dataset-oversubscription) guide 
 
 ### `--scheduled_sampling_reflexflow`
 
-- **What**: Enable ReflexFlow-style enhancements (anti-drift + frequency-compensated weighting) during scheduled sampling for flow-matching models.
-- **Why**: Reduces exposure bias when rolling out flow-matching models by adding directional regularization and bias-aware loss weighting.
+ReflexFlow applies only to rolled examples. Flow models enable it by default. For epsilon, v or clean-sample prediction, set `scheduled_sampling_reflexflow=true` to opt in.
+
+SimpleTuner converts predictions to noise-ward velocities for directional alignment. It weights the native training loss on the rolled state by the square of 1 plus alpha times the normalized absolute velocity difference. The clean reference is detached. This adapts the [ReflexFlow objective](https://arxiv.org/abs/2512.04904) to one gradient pass.
 - **Default**: Auto-enable for flow-matching models when `--scheduled_sampling_max_step_offset` > 0; override with `--scheduled_sampling_reflexflow=false`.
 
 ### `--scheduled_sampling_reflexflow_alpha`

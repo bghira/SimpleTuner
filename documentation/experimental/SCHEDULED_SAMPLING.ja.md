@@ -41,7 +41,7 @@
 
 #### `scheduled_sampling_max_step_offset`（Integer）
 **既定:** `0`（無効）
-ロールアウトの最大ステップ数。`10` にすると、各サンプルで 0〜10 のランダムな長さが選ばれます。
+選んだ各サンプルの学習ステップ数を 1 から `scheduled_sampling_max_step_offset` までの範囲で抽選し、ノイズ上限で打ち切ります。フローの学習が 1000 ステップなら、検証ステップ数に関係なく 1 ステップでノイズ比率が 0.001 変化します。
 > 🟢 **推奨:** 小さく始める（例: `5`〜`10`）。短いロールアウトでも、学習の極端な遅延なしに誤差補正を学べます。
 
 #### `scheduled_sampling_probability`（Float）
@@ -57,23 +57,19 @@ Scheduled Sampling（Rollout）の対象になる確率（0.0〜1.0）。
 
 #### `scheduled_sampling_sampler`（String）
 **既定:** `unipc`
-ロールアウト生成に使うソルバ。
+DDPM は選択したソルバーを使います。フローと EDM はノイズ比率に対してオイラー法を使います。
 *   **選択肢:** `unipc`（推奨・高速・高精度）、`euler`、`dpm`。
-*   `unipc` は短いサンプリングにおける速度と精度のバランスが最も良い傾向です。
 
-### Flow Matching + ReflexFlow
+### ReflexFlow
 
-flow-matching モデル（`--prediction_type flow_matching`）では、Scheduled Sampling が ReflexFlow 風の Exposure Bias 緩和に対応します:
+ReflexFlow はロールアウトしたサンプルだけに適用されます。フローでは既定で有効です。epsilon、v、クリーンサンプルの予測では `scheduled_sampling_reflexflow=true` で有効にできます。
 
-*   `scheduled_sampling_reflexflow`: rollout 中の ReflexFlow 強化を有効化（scheduled sampling が有効な flow-matching モデルでは自動的に有効。無効化するには `--scheduled_sampling_reflexflow=false`）。
 *   `scheduled_sampling_reflexflow_alpha`: Exposure Bias に基づく損失重み（周波数補償）のスケール。
 *   `scheduled_sampling_reflexflow_beta1`: 方向性 anti-drift 正則化のスケール（既定 10.0、論文に合わせる）。
 *   `scheduled_sampling_reflexflow_beta2`: 周波数補償損失のスケール（既定 1.0）。
 
-これらは既に計算しているロールアウト予測/潜在を再利用するため追加の勾配パスは不要で、偏ったロールアウトがクリーントラジェクトリに沿うように保ちつつ、デノイズ初期の低周波成分不足を強調します。
+SimpleTuner は予測をノイズ方向の速度に変換して方向を揃えます。ロールアウト後の標準損失に、速度差の絶対値を正規化して alpha を掛け、1 を足した値の二乗を掛けます。参照予測は勾配計算から外します。この [ReflexFlow](https://arxiv.org/abs/2512.04904) の応用では勾配を伴う順伝播は 1 回です。
 
 ### 性能への影響
 
-> ⚠️ **警告:** ロールアウトを有効化すると、学習ループ内でモデルを推論モードで実行する必要があります。
->
-> `max_step_offset=10` にすると、学習ステップごとに最大 10 回の追加フォワードが走る可能性があります。`it/s`（秒間イテレーション）は低下します。`scheduled_sampling_probability` を調整して、速度と品質のトレードオフを調整してください。
+各ステップで終了済みの行も含めたバッチ全体を処理します。全ランクで最大の深さが計算量を決めます。alpha がゼロ以外なら周波数補償用に参照の順伝播が 1 回加わります。全ランクで対象がゼロなら追加の順伝播はありません。

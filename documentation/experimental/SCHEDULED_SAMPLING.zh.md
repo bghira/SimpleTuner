@@ -41,7 +41,7 @@
 
 #### `scheduled_sampling_max_step_offset`（Integer）
 **默认：** `0`（禁用）
-最大 rollout 步数。设置为 `10` 时，每个样本会在 0–10 之间随机选择 rollout 长度。
+每个选中的样本随机执行 1 到 `scheduled_sampling_max_step_offset` 个训练步，最多到达噪声上限。流匹配调度有 1000 步时，每步噪声比例变化 0.001，与验证步数无关。
 > 🟢 **建议：** 从较小值开始（如 `5` 到 `10`）。短 rollout 也能帮助模型学习纠错且不会显著拖慢训练。
 
 #### `scheduled_sampling_probability`（Float）
@@ -57,23 +57,19 @@
 
 #### `scheduled_sampling_sampler`（String）
 **默认：** `unipc`
-rollout 生成步骤使用的求解器。
+DDPM 使用所选求解器。流匹配和 EDM 在噪声比例空间中使用欧拉法。
 *   **可选项：** `unipc`（推荐，快且准）、`euler`、`dpm`。
-*   `unipc` 通常在这些短采样中速度/精度平衡最好。
 
-### Flow Matching + ReflexFlow
+### ReflexFlow
 
-对于 flow-matching 模型（`--prediction_type flow_matching`），Scheduled Sampling 支持 ReflexFlow 风格的曝光偏差缓解：
+ReflexFlow 仅用于执行了 rollout 的样本。流匹配默认启用。预测 epsilon、v 或干净样本时，设置 `scheduled_sampling_reflexflow=true` 即可启用。
 
-*   `scheduled_sampling_reflexflow`：在 rollout 中启用 ReflexFlow 增强（当 scheduled sampling 激活且为 flow-matching 模型时自动启用；传 `--scheduled_sampling_reflexflow=false` 可关闭）。
 *   `scheduled_sampling_reflexflow_alpha`：基于曝光偏差的损失权重缩放（频率补偿）。
 *   `scheduled_sampling_reflexflow_beta1`：方向性抗漂移正则项缩放（默认 10.0，与论文一致）。
 *   `scheduled_sampling_reflexflow_beta2`：频率补偿损失缩放（默认 1.0）。
 
-这些会复用已计算的 rollout 预测/latent，无需额外梯度传递，并帮助偏差 rollout 与干净轨迹对齐，同时在去噪早期强调缺失的低频分量。
+SimpleTuner 将预测转换为朝向噪声的速度来对齐方向。对 rollout 状态的原生损失，权重为 1 加上 alpha 乘以归一化的速度差绝对值，再将结果平方。参考预测不参与反向传播。这种 [ReflexFlow](https://arxiv.org/abs/2512.04904) 变体只需一次带梯度的前向传播。
 
 ### 性能影响
 
-> ⚠️ **警告：** 启用 rollout 需要在训练循环中运行推理。
->
-> 若设置 `max_step_offset=10`，每个训练步可能额外执行最多 10 次前向。这会降低 `it/s`（每秒迭代数）。请通过 `scheduled_sampling_probability` 平衡训练速度与质量收益。
+每一步都处理完整批次，包括已完成的样本。计算量取决于所有进程中的最大深度。alpha 非零时，频率补偿需要一次额外的参考前向传播。所有进程都没有活跃样本时，无需额外的前向传播。

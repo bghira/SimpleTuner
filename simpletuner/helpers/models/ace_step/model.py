@@ -53,6 +53,7 @@ from simpletuner.helpers.models.common import (
     get_model_config_path,
 )
 from simpletuner.helpers.models.registry import ModelRegistry
+from simpletuner.helpers.scheduled_sampling.reflexflow import apply_reflexflow
 from simpletuner.helpers.training.state_tracker import StateTracker
 
 from .constants import V15_DEFAULT_DIT_INSTRUCTION as ACE_STEP_V15_DEFAULT_DIT_INSTRUCTION
@@ -2180,25 +2181,21 @@ class ACEStep(AudioModelFoundation):
             target = prepared_batch.get("latents")
         attention_mask = prepared_batch.get("attention_mask")
 
-        # If no attention mask, fall back to base implementation
         if attention_mask is None:
-            if self._is_v15_layout_active():
-                return F.mse_loss(model_pred.float(), target.float())
-            return super().loss(prepared_batch, model_output, apply_conditioning_mask)
+            if not self._is_v15_layout_active():
+                return super().loss(prepared_batch, model_output, apply_conditioning_mask)
+            loss = F.mse_loss(model_pred.float(), target.float(), reduction="none")
+            return apply_reflexflow(self, prepared_batch, model_pred, loss).mean()
 
         bsz = model_pred.shape[0]
         if model_pred.ndim == 3:
             mask = attention_mask.unsqueeze(-1).expand_as(model_pred)
         else:
-            mask = attention_mask.unsqueeze(1).unsqueeze(1).expand(-1, model_pred.shape[1], model_pred.shape[2], -1)
+            mask = attention_mask.unsqueeze(1).unsqueeze(1).expand_as(model_pred)
 
-        # Mask predictions and targets to zero out padding regions
-        selected_model_pred = (model_pred * mask).reshape(bsz, -1).contiguous()
-        selected_target = (target * mask).reshape(bsz, -1).contiguous()
-
-        # Compute MSE loss on masked regions
-        loss = F.mse_loss(selected_model_pred.float(), selected_target.float(), reduction="none")
-        loss = loss.mean(1)
+        loss = F.mse_loss((model_pred * mask).float(), (target * mask).float(), reduction="none")
+        loss = apply_reflexflow(self, prepared_batch, model_pred, loss, mask=mask)
+        loss = loss.masked_fill(~mask.bool(), 0).reshape(bsz, -1).mean(1)
         # Weight by the proportion of valid (non-padded) tokens
         loss = loss * mask.reshape(bsz, -1).mean(1)
         loss = loss.mean()
