@@ -165,6 +165,51 @@ class _TrainingWorkerFixture:
             asyncio.run(JobRepository(cloud_dir / "jobs.db").add(job))
 
 
+class ServerConfigTestCase(WebUITestCase):
+    SERVER_MODE = ServerMode.UNIFIED
+    BROWSERS = ("chrome",)
+
+    def test_health_check_waits_for_the_session_on_direct_load(self):
+        def scenario(driver, _browser):
+            script = driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {
+                    "source": """
+                    const originalFetch = window.fetch.bind(window);
+                    const session = new Promise(resolve => { window.releaseSession = resolve; });
+                    window.healthChecks = [];
+                    window.fetch = async (input, options) => {
+                        const url = new URL(input.url || input, location.href);
+                        if (url.pathname === '/api/users/meta/auth-status') {
+                            return Response.json({in_use: true, user_count: 1});
+                        }
+                        if (url.pathname === '/api/users/me') {
+                            await session;
+                        }
+                        if (url.pathname === '/health') {
+                            healthChecks.push(new Request(input, options).credentials);
+                        }
+                        return originalFetch(input, options);
+                    };
+                    """
+                },
+            )
+            self.addCleanup(driver.execute_cdp_cmd, "Page.removeScriptToEvaluateOnNewDocument", script)
+            driver.get(f"{self.base_url}/web/trainer")
+            wait = WebDriverWait(driver, 10)
+            wait.until(lambda d: d.execute_script("return Alpine.store('cloudAuth').authStatus.inUse"))
+            self.assertFalse(driver.execute_script("return Alpine.store('cloudAuth').isReady"))
+            self.assertEqual(driver.execute_script("return healthChecks"), [])
+            driver.execute_script("releaseSession()")
+            wait.until(lambda d: d.execute_script("return ServerConfig.isReady && window.eventHandler?.isConnected"))
+            self.assertEqual(driver.execute_script("return ServerConfig.mode"), "unified")
+            self.assertEqual(driver.execute_script("return healthChecks"), ["same-origin"])
+            self.assertTrue(driver.execute_async_script("eventHandler.checkServerHealth().then(arguments[0])"))
+            self.assertEqual(driver.execute_script("return healthChecks"), ["same-origin", "same-origin"])
+
+        self.for_each_browser("session_health_check", scenario)
+
+
 class ApiKeysModalTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
 

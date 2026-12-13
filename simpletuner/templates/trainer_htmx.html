@@ -248,7 +248,6 @@ document.addEventListener('alpine:init', () => {
                 // Auth API not available - assume no auth configured
                 this.authStatus.inUse = false;
             }
-            this.authStatus.checked = true;
         },
         async loadCurrentUser() {
             if (this.loaded) return;
@@ -328,10 +327,9 @@ document.addEventListener('alpine:init', () => {
                 console.error('Logout failed:', error);
             }
         },
-        init() {
-            // Load auth status and current user on store initialization
-            this.loadAuthStatus();
-            this.loadCurrentUser();
+        async init() {
+            await Promise.all([this.loadAuthStatus(), this.loadCurrentUser()]);
+            this.authStatus.checked = true;
         },
         /**
          * Wait for auth status to be checked.
@@ -8119,8 +8117,6 @@ function trainerComponent() {
 
 {% block extra_js %}
 <!-- Load dataloader builder scripts -->
-<script src="/static/js/server-config.js?v={{ asset_version }}"></script>
-<script src="/static/js/utils/api.js?v={{ asset_version }}"></script>
 <script src="/static/js/dataloader-builder.js?v={{ asset_version }}"></script>
 <script src="/static/js/dataloader-htmx-init.js?v={{ asset_version }}"></script>
 <script src="/static/js/worker-group.js?v={{ asset_version }}"></script>
