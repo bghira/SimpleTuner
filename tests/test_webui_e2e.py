@@ -10670,7 +10670,14 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 """
                 const original = window.fetch.bind(window);
                 window.vastSearches = [];
+                window.diskRequests = [];
                 window.fetch = async (url, options) => {
+                    if (url === '/api/training/worker-disk') {
+                        const inputs = JSON.parse(options.body);
+                        window.diskRequests.push(inputs);
+                        return Response.json({environment: inputs.environment,
+                            disk_gb: inputs.environment === 'test-config' ? 185 : 240, notes: []});
+                    }
                     if (typeof url !== 'string' || !url.startsWith('/api/cloud/providers/vast/offers?')) {
                         return original(url, options);
                     }
@@ -10694,6 +10701,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertTrue(submit_job.is_enabled())
             self.assertEqual(submit_job.get_attribute("aria-controls"), "training-launch-picker-vast")
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
+            self.assertEqual(driver.execute_script("return window.diskRequests"), [])
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
             setup = wait.until(
@@ -10716,6 +10724,12 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
             wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, "#cloud-vast-marketplace .hero-cta")))
 
+            disk = driver.find_element(By.ID, "cloud-vast-disk")
+            wait.until(lambda _: disk.get_property("value") == "185")
+            self.assertEqual(
+                driver.execute_script("return window.diskRequests"), [{"provider": "vast", "environment": "test-config"}]
+            )
+            self.assertEqual(driver.execute_script("return window.vastSearches"), [])
             Select(driver.find_element(By.ID, "cloud-vast-gpus")).select_by_value("4")
             Select(driver.find_element(By.ID, "cloud-vast-vram")).select_by_value("48")
             hours = driver.find_element(By.ID, "cloud-vast-hours")
@@ -10756,7 +10770,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 1)
             self.assertEqual(
                 driver.execute_script("return window.vastSearches[0]"),
-                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12", "disk_gb": "60"},
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12", "disk_gb": "185"},
             )
 
             replicate_button = driver.find_element(*replicate)
@@ -10764,12 +10778,14 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             replicate_button.click()
             wait.until(EC.invisibility_of_element_located(panel))
             self.assertEqual(driver.find_element(*replicate).get_attribute("aria-pressed"), "true")
+            driver.execute_script("Alpine.store('trainer').activeEnvironment = 'second'")
             driver.find_element(*vast).click()
+            wait.until(lambda _: disk.get_property("value") == "240")
             wait.until(EC.element_to_be_clickable(submit)).click()
             wait.until(EC.text_to_be_present_in_element(panel, "No offers match these filters"))
             self.assertEqual(
                 driver.execute_script("return window.vastSearches[1]"),
-                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12", "disk_gb": "60"},
+                {"num_gpus": "4", "min_vram_gb": "48", "min_hours": "12", "disk_gb": "240"},
             )
             configuration = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
             driver.find_element(*configuration).click()
@@ -10982,7 +10998,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             click("[aria-controls='cloud-vast-offers']")
             click("#vast-disk-estimator > summary")
             for key, value in (("model_gb", "20"), ("trainable_millions", "1")):
-                driver.find_element(By.ID, f"vast-{key}").send_keys(value)
+                wait.until(EC.element_to_be_clickable((By.ID, f"vast-{key}"))).send_keys(value)
             click("#vast-disk-estimator button[type=submit]")
             click("#vast-disk-estimator .webshart-disk-plan > summary")
             panel = driver.find_element(By.CSS_SELECTOR, "#vast-disk-estimator .webshart-disk-plan")
@@ -11112,7 +11128,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     """
                     const [panel, width] = arguments;
                     panel.style.width = width + 'px';
-                    return Array.from(panel.querySelectorAll('form input, form button'),
+                    return Array.from(panel.querySelector('form').querySelectorAll('input, button'),
                                       el => Math.round(el.getBoundingClientRect().bottom));
                     """,
                     estimator,
@@ -11122,7 +11138,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 self.assertLessEqual(estimator.get_property("scrollWidth"), estimator.get_property("clientWidth"))
             driver.execute_script("arguments[0].style.removeProperty('width')", estimator)
             for key, value in (("model_gb", "20"), ("trainable_millions", "1"), ("extra_gb", "188")):
-                driver.find_element(By.ID, f"vast-{key}").send_keys(value)
+                wait.until(EC.element_to_be_clickable((By.ID, f"vast-{key}"))).send_keys(value)
             # Another tab activates a different environment while this one still shows test-config.
             requests.post(f"{self.base_url}/api/configs/default/activate", timeout=5).raise_for_status()
             click("#vast-disk-estimator button[type=submit]")
@@ -11156,13 +11172,9 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertIn("before the first regular checkpoint at step 500", panel.text)
             click("#vast-disk-estimator .disk-preview__details summary")
             disk = driver.find_element(By.ID, "cloud-vast-disk")
-            self.assertEqual(disk.get_property("value"), "60")
+            self.assertNotEqual(disk.get_property("value"), "258")
             click("#vast-disk-estimator button[type=button]")
             wait.until(lambda _driver: disk.get_property("value") == "258")
-            driver.execute_script("Alpine.store('trainer').activeEnvironment = 'other-config'")
-            wait.until(EC.staleness_of(panel))
-            self.assertEqual(environment.text, "other-config")
-            driver.execute_script("Alpine.store('trainer').activeEnvironment = 'test-config'")
             click("#vast-disk-estimator > summary")
             driver.find_element(By.ID, "cloud-vast-min-download").send_keys("1250.5")
             driver.find_element(By.ID, "cloud-vast-min-upload").send_keys("600")
@@ -11171,6 +11183,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             filters = driver.execute_script("return window.offerFilters")
             self.assertEqual(filters["disk_gb"], "258")
             self.assertEqual((filters["min_download_mbps"], filters["min_upload_mbps"]), ("1250.5", "600"))
+            driver.execute_script("Alpine.store('trainer').activeEnvironment = 'other-config'")
+            wait.until(EC.staleness_of(panel))
+            self.assertEqual(environment.text, "other-config")
+            driver.execute_script("Alpine.store('trainer').activeEnvironment = 'test-config'")
             click("#vast-deploy-pool")
             pool_disk = wait.until(EC.element_to_be_clickable((By.ID, "pool-disk_gb")))
             self.assertEqual(pool_disk.get_property("value"), "258")
@@ -11848,6 +11864,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 window.volumeWrites = [];
                 window.vastVolumeFilter = null;
                 window.fetch = async (url, options = {}) => {
+                    if (url === '/api/training/worker-disk') {
+                        await new Promise(resolve => { window.finishVolumeEstimate = resolve; });
+                        return Response.json({disk_gb: 175, environment: JSON.parse(options.body).environment, notes: []});
+                    }
                     if (url === '/api/users/me/credentials' && options.method === 'POST') {
                         keySaved = JSON.parse(options.body).provider === 'vast';
                         return Response.json({success: true});
@@ -11866,7 +11886,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                         {id: 33, machine_id: 99, available_gb: 80, usd_per_hour: 0.01}
                     ]});
                     if (path === 'offers') {
-                        window.vastVolumeFilter = request.searchParams.get('volume_id');
+                        window.vastVolumeFilter = Object.fromEntries(request.searchParams);
                         return Response.json({offers: []});
                     }
                     if (path === 'volumes' && options.method === 'POST') {
@@ -11910,7 +11930,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 0)
             click("Confirm")
             click("Find GPUs on this host")
-            wait.until(lambda d: d.execute_script("return window.vastVolumeFilter === '12'"))
+            wait.until(lambda d: d.execute_script("return typeof window.finishVolumeEstimate === 'function'"))
+            self.assertIsNone(driver.execute_script("return window.vastVolumeFilter"))
+            driver.execute_script("window.finishVolumeEstimate()")
+            filters = wait.until(lambda d: d.execute_script("return window.vastVolumeFilter"))
+            self.assertEqual((filters["volume_id"], filters["disk_gb"]), ("12", "175"))
             wait.until(EC.visibility_of_element_located((By.ID, "cloud-vast-offers")))
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
             click("Volumes")

@@ -355,6 +355,8 @@ window.cloudVastMarketplace = function() {
         hostPool: '',
     };
     let restoredSearchKey;
+    let diskRequest = 0;
+    let offerSizing;
 
     return {
         vastPanel: null,
@@ -370,13 +372,31 @@ window.cloudVastMarketplace = function() {
         get diskEnvironment() {
             return this.$store.trainer.activeEnvironment || 'default';
         },
+        get offersEnvironment() {
+            return this.workerMarketplace === 'vast' && this.vastPanel === 'offers' ? this.diskEnvironment : null;
+        },
+        refreshOfferDisk(form) {
+            if (this.offersEnvironment) {
+                form.reset();
+                offerSizing = this.estimateDisk();
+            } else {
+                ++diskRequest;
+                offerSizing = null;
+                this.estimatingDisk = false;
+                this.disk = null;
+            }
+        },
         async estimateDisk(form) {
+            const request = ++diskRequest;
+            const initialGB = this.diskGB;
             this.estimatingDisk = true;
             this.copyDatasets = false;
             this.disk = null;
             const inputs = {provider: 'vast', environment: this.diskEnvironment};
-            for (const [key, value] of new FormData(form)) {
-                if (value) inputs[key] = Number(value);
+            if (form) {
+                for (const [key, value] of new FormData(form)) {
+                    if (value) inputs[key] = Number(value);
+                }
             }
             let result;
             try {
@@ -385,10 +405,14 @@ window.cloudVastMarketplace = function() {
                 });
             } catch (error) {
                 result = {error: error.message};
-            } finally {
-                this.estimatingDisk = false;
             }
-            if (inputs.environment === this.diskEnvironment) this.disk = result;
+            if (request !== diskRequest) return;
+            this.estimatingDisk = false;
+            if (inputs.environment !== this.diskEnvironment) return;
+            this.disk = result;
+            if (!form && result.disk_gb > 0 && this.diskGB === initialGB) {
+                this.diskGB = result.partial || result.cache_partial ? Math.max(initialGB, result.disk_gb) : result.disk_gb;
+            }
         },
         poolName: '',
         instances: [],
@@ -737,11 +761,12 @@ window.cloudVastMarketplace = function() {
             this.$nextTick(() => this.$root.querySelector(`#cloud-vast-${panel}-heading`)?.focus());
         },
 
-        findGpusForVolume(volume) {
+        async findGpusForVolume(volume) {
             this.volumeId = volume.id;
             this.hostPool = '';
             this.openVastPanel('offers');
-            this.search();
+            await this.$nextTick();
+            return this.search();
         },
 
         clearVolumeFilter() {
@@ -751,8 +776,11 @@ window.cloudVastMarketplace = function() {
             this.error = '';
         },
 
-        async search() {
-            if (this.loading) return;
+        async search(remember = false) {
+            const sizing = offerSizing;
+            await sizing;
+            if (sizing !== offerSizing || !this.offersEnvironment || this.loading) return;
+            if (remember) this.rememberSearch();
             this.loading = true;
             this.error = '';
             this.offers = [];
