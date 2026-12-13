@@ -1080,6 +1080,16 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
         self.register_job(failed_id, "Other GPU", "A100", status="failed", error_message="Invalid <config>")
         repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
 
+        def assert_alert_controls(driver, container):
+            self.assert_theme_styles(
+                driver,
+                container,
+                {
+                    ".alert-link": {"color": "var(--text-primary)", "textDecorationLine": "underline"},
+                    ".btn-close": {"color": "var(--text-primary)", "opacity": "1", "backgroundImage": "none"},
+                },
+            )
+
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#cloud")
             wait = WebDriverWait(driver, 20)
@@ -1099,6 +1109,8 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             wait.until(lambda _: "Invalid <config>" in cloud.text)
             self.assertNotIn("is starting", cloud.text)
             self.assertNotIn("Repair worker", cloud.text)
+            assert_alert_controls(driver, status)
+            assert_alert_controls(driver, cloud)
             asyncio.run(
                 repo.update(
                     failed_id,
@@ -1111,6 +1123,7 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             driver.execute_script("Alpine.store('trainer').refreshManualTargets()")
             wait.until(lambda _: "Recreate and run" in cloud.text)
             self.assertIn("Review replacement for Other GPU", cloud.text)
+            assert_alert_controls(driver, cloud)
             self.assertEqual(cloud.find_element(By.TAG_NAME, "dd").text, "$0.3/hr")
             self.assertNotIn("is starting", cloud.text)
             self.assertEqual(cloud.find_element(By.CSS_SELECTOR, "[data-quote]").get_attribute("data-quote"), "updated")
@@ -1140,8 +1153,14 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             )
             self.assertNotIn("is starting", status.text)
             self.assertIn(job_id, status.text)
-            self.assertTrue(status.find_element(By.LINK_TEXT, "Job Queue").get_attribute("href").endswith("#job_queue"))
-            status.find_element(By.CSS_SELECTOR, "[aria-label='Dismiss']").click()
+            assert_alert_controls(driver, status)
+            link = status.find_element(By.LINK_TEXT, "Job Queue")
+            self.assertTrue(link.get_attribute("href").endswith("#job_queue"))
+            link.send_keys(Keys.TAB)
+            dismiss = status.find_element(By.CSS_SELECTOR, "[aria-label='Dismiss']")
+            self.assertEqual(driver.switch_to.active_element, dismiss)
+            self.assertEqual(dismiss.value_of_css_property("outline-style"), "solid")
+            dismiss.click()
             wait.until(lambda _: not status.text)
 
         self.for_each_browser("vast_launch_notice", scenario)

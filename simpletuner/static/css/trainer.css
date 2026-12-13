@@ -654,6 +654,50 @@ body {
     border: 1px solid rgba(245, 158, 11, 0.2);
 }
 
+.training-alerts .alert a:not(.btn) {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-underline-offset: .18em;
+}
+
+.training-alerts .alert a:not(.btn):hover {
+    text-decoration-thickness: 2px;
+}
+
+.training-alerts .alert-dismissible {
+    padding-right: 3.5rem;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+}
+
+.training-alerts .alert-dismissible .btn-close {
+    top: .5rem;
+    right: .5rem;
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    background: none;
+    color: var(--text-primary);
+    opacity: 1;
+    filter: none;
+}
+
+.training-alerts .btn-close::before {
+    content: '×';
+    font: bold 1.5rem/1 Arial, sans-serif;
+}
+
+.training-alerts .alert-dismissible .btn-close:hover {
+    background: var(--card-bg-hover);
+}
+
+.training-alerts .alert :is(a, .btn-close):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
 [data-vast-capacity]:not([hidden]) {
     display: flex;
     flex-wrap: wrap;
