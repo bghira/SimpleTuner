@@ -3423,6 +3423,23 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             driver.refresh()
             check_preparation()
             card = row(first)
+            bar = card.find_element(By.TAG_NAME, "progress")
+            for percent in (12.5, 50):
+                callback(
+                    "lifecycle.stage",
+                    stage={
+                        "key": "init_text_encoder",
+                        "label": "Loading text encoder",
+                        "status": "running",
+                        "progress": {"percent": percent},
+                    },
+                )
+                wait.until(lambda _: bar.get_dom_attribute("value") == str(percent))
+                self.assertIn(f"{percent}%", card.text)
+            callback(
+                "lifecycle.stage", stage={"key": "init_text_encoder", "label": "Loading text encoder", "status": "running"}
+            )
+            wait.until(lambda _: bar.get_dom_attribute("value") is None)
             callback(
                 "lifecycle.stage",
                 stage={
