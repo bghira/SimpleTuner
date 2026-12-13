@@ -110,7 +110,10 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_accounting_error_cannot_authorize_spending(self):
         cmd = SubmitJobCommand({"name": "train"}, [])
-        with patch.object(self.budget, "usage", side_effect=RuntimeError), self.assertLogs(level="ERROR"):
+        with (
+            patch.object(self.budget, "usage", side_effect=RuntimeError),
+            self.assertLogs(SubmitJobCommand.__module__, level="ERROR"),
+        ):
             self.assertIn("Unable to verify", await cmd._check_cost_limit(CommandContext(job_store=self.store)))
 
     async def test_active_then_completed_prediction_replaces_estimate(self):

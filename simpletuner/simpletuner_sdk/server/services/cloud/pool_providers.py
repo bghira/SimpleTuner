@@ -83,7 +83,7 @@ class VastPoolProvider:
                 or item.duration_seconds < requirements.min_hours * 3600
             ):
                 continue
-            total = Decimal(str(item.usd_per_hour))
+            transfer = Decimal(0)
             for traffic, rate in (
                 (requirements.download_tib, item.download_usd_per_tib),
                 (requirements.upload_tib, item.upload_usd_per_tib),
@@ -91,14 +91,17 @@ class VastPoolProvider:
                 if traffic and (rate is None or rate < 0):
                     break
                 if traffic:
-                    total += Decimal(str(traffic)) * Decimal(str(rate))
+                    transfer += Decimal(str(traffic)) * Decimal(str(rate))
             else:
                 quotes.append(
                     Offer(
                         member=Member(provider="vast", target=str(item.host_id)),
                         offer_id=str(item.id),
                         hardware=f"{item.num_gpus} × {item.gpu_name}",
-                        usd_per_hour=float(total),
+                        total_vram_mib=item.vram_mib * item.num_gpus,
+                        usd_per_hour=float(Decimal(str(item.usd_per_hour)) + transfer),
+                        base_usd_per_hour=item.usd_per_hour,
+                        transfer_usd_per_hour=float(transfer),
                         labels={
                             "vast_host": str(item.host_id),
                             "vast_machine": str(item.machine_id),
@@ -174,7 +177,8 @@ class ReplicatePoolProvider:
             hardware = REPLICATE_HARDWARE_PROFILES[profile]
             gpu = profile.partition("-x")[0]
             count = hardware.num_gpus
-            if count != requirements.num_gpus or requirements.min_vram_gb > {"l40s": 48, "h100": 80}[gpu]:
+            vram_gb = {"l40s": 48, "h100": 80}[gpu]
+            if count != requirements.num_gpus or requirements.min_vram_gb > vram_gb:
                 continue
             if profile not in available:
                 available[profile] = await self.versions(profile)
@@ -185,6 +189,7 @@ class ReplicatePoolProvider:
                     member=Member(provider="replicate", target=target),
                     offer_id=version,
                     hardware=hardware.label,
+                    total_vram_mib=vram_gb * 1024 * count,
                     usd_per_hour=profile_rate(profile, rates) * 3600,
                     labels={"replicate_profile": profile, "replicate_version": version},
                 )

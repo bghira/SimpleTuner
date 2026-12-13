@@ -60,7 +60,7 @@
 
     ---
 
-    在 Replicate 或分布式工作节点上运行训练
+    比较 GPU 报价，设置工作节点池的价格优先级，并在 Replicate 或分布式工作节点上训练
 
     [:octicons-arrow-right-24: 云端训练与 GPU 报价](experimental/cloud/README.md) · [:octicons-arrow-right-24: Webshart 缓存与启动](DISTRIBUTED.zh.md#webshart-cache-and-startup)
 

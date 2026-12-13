@@ -705,7 +705,8 @@
     width: min(30rem, calc(100% - 2rem));
 }
 /* Vast marketplace */
-#cloud-vast-marketplace .table {
+#cloud-vast-marketplace .table,
+#cloud-worker-pools .table {
     --bs-table-bg: transparent;
     --bs-table-color: var(--text-primary);
     --bs-table-border-color: var(--border-soft);

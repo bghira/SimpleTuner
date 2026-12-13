@@ -20,9 +20,18 @@ O sistema de treinamento na nuvem oferece:
 
 Abra **Cloud → Worker Pools → Members** em qualquer provedor. Dê um nome ao primeiro grupo ou escolha **New pool** para criar outro. Selecione um host confiável da Vast.ai ou um perfil de hardware da Replicate e uma versão do Advanced Trainer compatível com workers. Ao adicionar o primeiro membro, você salva o grupo na sua conta. É possível combinar provedores. Conecte o Remote Access e configure as credenciais de cada provedor antes de iniciar um worker. A Replicate inicia uma predição de até seis horas.
 
+Escolha **Pricing priority** para cada grupo. As alterações são salvas automaticamente.
+
+- **Lowest estimated total** (padrão) soma a tarifa base por hora e o custo previsto das transferências.
+- **Most GPU memory per dollar** divide a memória total de todas as GPUs pelo custo total estimado por hora. Por exemplo, 80 GiB a 2 USD/h equivalem a 40 GiB·h/USD e superam 24 GiB a 1 USD/h. A velocidade de treinamento depende da carga de trabalho.
+- **Lowest base rate** compara os preços por hora antes das transferências.
+- **Lowest estimated transfer cost** compara o custo previsto de uploads e downloads. A tarifa integral da Replicate conta como custo base. Sem tráfego, todas as estimativas de transferência são zero.
+
+Em caso de empate, vence o menor total. O limite por hora começa no menor total estimado e sempre inclui as transferências. Aumente o limite para autorizar uma oferta mais cara. Cada implantação mantém a prioridade aprovada nas novas tentativas.
+
 1. Em **Compare & start**, escolha o grupo, a quantidade de GPUs, a VRAM mínima por GPU e a duração mínima. Informe o tráfego previsto para incluir os custos de rede do Vast.ai. A Replicate usa a tarifa de hardware configurada e aceita até seis horas.
 2. Selecione **Compare offers** e defina o preço máximo estimado por hora e o tempo limite de conexão. **Start paid worker** autoriza as ofertas elegíveis exibidas. O orquestrador verifica preços e disponibilidade antes de cada tentativa. Os custos de transferência podem variar.
-3. Acompanhe a inicialização em **Launch history**. Se uma oferta for recusada, o SimpleTuner tenta a próxima oferta aprovada mais barata. Se o worker não se conectar, o SimpleTuner confirma o fim do aluguel e ignora esse membro durante a implantação. Se o resultado for incerto, a substituição é suspensa. Consulte o provedor antes de tentar novamente.
+3. Acompanhe a inicialização em **Launch history**. Se uma oferta for recusada, o SimpleTuner tenta a próxima oferta aprovada em ordem de prioridade. Se o worker não se conectar, o SimpleTuner confirma o fim do aluguel e ignora esse membro durante a implantação. Se o resultado for incerto, a substituição é suspensa. Consulte o provedor antes de tentar novamente.
 
 **Cancel startup** interrompe as tentativas e libera o aluguel pendente. Fechar a janela mantém a inicialização em andamento. Após a conexão, use **GPU Workers** e **Submit Job**. Encerre o aluguel no provedor. A substituição cobre apenas a inicialização. Para volumes locais ou aluguel apenas de armazenamento, escolha uma oferta específica do Vast.ai.
 

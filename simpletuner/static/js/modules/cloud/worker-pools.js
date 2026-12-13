@@ -14,12 +14,22 @@ window.cloudWorkerPools = function() {
     }
 
     return {
-        pools: {}, profiles: [], versions: null, deployments: [],
+        pools: {}, pricingPolicies: {}, profiles: [], versions: null, deployments: [],
+        pricingLabels: {
+            lowest_total: 'Lowest estimated total',
+            best_vram_value: 'Most GPU memory per dollar',
+            lowest_base: 'Lowest base rate',
+            lowest_transfer: 'Lowest estimated transfer cost',
+        },
         name: '', newName: '', provider: '', host: '', profile: 'h100', version: '',
         page: 'members', error: '', busy: false, preview: null, limit: null, timeout: 15,
         filters: {},
 
         get members() { return this.pools[this.name] || []; },
+        get pricingPolicy() {
+            return Object.hasOwn(this.pricingPolicies, this.name) ? this.pricingPolicies[this.name] : 'lowest_total';
+        },
+        get showValue() { return this.pricingPolicy === 'best_vram_value'; },
         get hasVast() { return this.members.some(m => m.provider === 'vast'); },
         get hasReplicate() { return this.members.some(m => m.provider === 'replicate'); },
         get target() {
@@ -68,6 +78,7 @@ window.cloudWorkerPools = function() {
             await this.action(async () => {
                 const data = await request('');
                 this.pools = data.pools;
+                this.pricingPolicies = data.pricing_policies;
                 this.profiles = data.profiles;
                 const names = Object.keys(this.pools);
                 const matching = names.find(name => this.pools[name].some(m => m.provider === this.provider));
@@ -93,10 +104,21 @@ window.cloudWorkerPools = function() {
                 this.pools = await request('/members', remove ? 'DELETE' : 'PUT', {
                     pool, member: remove || {provider: this.provider, target: this.target},
                 });
+                if (!Object.hasOwn(this.pools, pool)) delete this.pricingPolicies[pool];
                 this.host = '';
                 this.selectPool(Object.hasOwn(this.pools, pool) ? pool : Object.keys(this.pools)[0] || '');
                 this.$dispatch('worker-pools-changed');
             });
+        },
+
+        async savePricingPolicy(select) {
+            this.preview = null;
+            await this.action(async () => {
+                this.pricingPolicies = await request('/pricing-policy', 'PUT', {
+                    pool: this.name, pricing_policy: select.value,
+                });
+            });
+            select.value = this.pricingPolicy;
         },
 
         hardware(member) {
@@ -117,9 +139,10 @@ window.cloudWorkerPools = function() {
                 filters.min_download_mbps ??= 0;
                 filters.min_upload_mbps ??= 0;
                 const data = await request('/quotes', 'POST', filters);
+                this.pricingPolicies = {...this.pricingPolicies, [this.name]: data.pricing_policy};
                 this.preview = {...data, filters, request_id: Array.from(crypto.getRandomValues(new Uint8Array(16)),
                     byte => byte.toString(16).padStart(2, '0')).join('')};
-                this.limit = data.offers.length ? Math.ceil(data.offers[0].usd_per_hour * 1000) / 1000 : null;
+                this.limit = data.offers.length ? Math.min(...data.offers.map(o => o.usd_per_hour)) : null;
             });
         },
 
@@ -131,9 +154,9 @@ window.cloudWorkerPools = function() {
         async deploy() {
             if (!this.approved.length) return;
             await this.action(async () => {
-                const {request_id, filters} = this.preview;
+                const {request_id, filters, pricing_policy} = this.preview;
                 await request('/deployments', 'POST', {
-                    ...filters, request_id, timeout_minutes: this.timeout, max_usd_per_hour: this.limit,
+                    ...filters, request_id, pricing_policy, timeout_minutes: this.timeout, max_usd_per_hour: this.limit,
                     offers: this.approved.map(({member, offer_id}) => ({member, offer_id})),
                 });
                 this.preview = null;

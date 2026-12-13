@@ -15,7 +15,7 @@
         </nav>
         <p class="alert alert-warning" role="alert" x-show="error" x-text="error"></p>
         <fieldset :disabled="busy" x-show="page !== 'history'">
-            <div class="d-flex gap-2 align-items-end mb-3" x-show.important="name">
+            <div class="d-flex flex-wrap gap-2 align-items-end mb-3" x-show.important="name">
                 <div class="flex-grow-1">
                     <label class="form-label" for="pool-name">Saved pool</label>
                     <select class="form-select" id="pool-name" :value="name" @change="selectPool($event.target.value)">
@@ -24,8 +24,25 @@
                         </template>
                     </select>
                 </div>
+                <div class="flex-grow-1">
+                    <label class="form-label" for="pool-pricing-policy">Pricing priority</label>
+                    <select class="form-select" id="pool-pricing-policy" :value="pricingPolicy"
+                            @change="savePricingPolicy($event.target)" aria-describedby="pool-pricing-help">
+                        <template x-for="(label, key) in pricingLabels" :key="key">
+                            <option :value="key" :selected="key === pricingPolicy" x-text="label"></option>
+                        </template>
+                    </select>
+                </div>
                 <button type="button" class="btn btn-outline-secondary text-nowrap" id="pool-new"
                         @click="selectPool(''); changePage('members')">New pool</button>
+                <p class="small text-muted w-100 mb-0" id="pool-pricing-help">
+                    Changes save automatically for this pool.
+                    <span x-show="pricingPolicy === 'lowest_total'">The total includes estimated transfers.</span>
+                    <span x-show="showValue">Value is total GPU memory divided by estimated hourly cost, including transfers.</span>
+                    <span x-show="pricingPolicy === 'lowest_base'">The base rate excludes transfers.</span>
+                    <span x-show="pricingPolicy === 'lowest_transfer'">Enter expected traffic in Compare &amp; start. Replicate has no separate transfer estimate.</span>
+                    <span x-show="pricingPolicy !== 'lowest_total'">Ties favor the lower total.</span>
+                </p>
             </div>
             <section x-show="page === 'members'">
                 <div x-show="!name" class="mb-3">
@@ -103,7 +120,7 @@
                     </div>
                     <fieldset x-show="hasVast" :disabled="!hasVast" class="mb-3">
                         <legend class="h6">Vast.ai disk and network</legend>
-                        <div class="row row-cols-2 row-cols-md-4 g-2">
+                        <div class="row row-cols-2 row-cols-md-5 g-2">
                             {{ pool_input('disk_gb', 'Instance disk (GB)', 1) }}
                             {{ pool_input('min_download_mbps', 'Min download (Mbps)', 0, 'any') }}
                             {{ pool_input('min_upload_mbps', 'Min upload (Mbps)', 0, 'any') }}
@@ -125,13 +142,23 @@
                         <div x-show="preview.offers.length">
                             <div class="table-responsive my-2">
                                 <table class="table table-sm align-middle">
-                                    <thead><tr><th>Pool member</th><th>GPU</th><th>Estimated $/hr</th><th>Eligible</th></tr></thead>
+                                    <thead>
+                                        <tr>
+                                            <th>Pool member</th><th>GPU</th>
+                                            <th x-text="showValue ? 'VRAM (GiB)' : 'Base $/hr'"></th>
+                                            <th x-text="showValue ? 'GiB·h/$' : 'Transfer $/hr'"></th>
+                                            <th>Total $/hr</th><th>Order</th>
+                                        </tr>
+                                    </thead>
                                     <tbody>
                                         <template x-for="offer in preview.offers" :key="offer.member.provider + offer.offer_id">
                                             <tr>
                                                 <td x-text="describe(offer.member)"></td><td x-text="offer.hardware"></td>
+                                                <td x-text="showValue ? (offer.total_vram_mib / 1024).toFixed(1) : '$' + offer.base_usd_per_hour.toFixed(4)"></td>
+                                                <td x-show="showValue" x-text="offer.usd_per_hour ? (offer.total_vram_mib / 1024 / offer.usd_per_hour).toFixed(2) : 'Free'"></td>
+                                                <td x-show="!showValue" x-text="'$' + offer.transfer_usd_per_hour.toFixed(4)"></td>
                                                 <td x-text="'$' + offer.usd_per_hour.toFixed(4)"></td>
-                                                <td x-text="approved.includes(offer) ? 'Yes' : 'Over limit'"></td>
+                                                <td x-text="approved.includes(offer) ? approved.indexOf(offer) + 1 : 'Over limit'"></td>
                                             </tr>
                                         </template>
                                     </tbody>
@@ -139,7 +166,7 @@
                             </div>
                             <div class="row g-2">
                                 <div class="col-sm-6">
-                                    <label class="form-label" for="pool-limit">Maximum estimated $/hr</label>
+                                    <label class="form-label" for="pool-limit">Maximum estimated total $/hr</label>
                                     <input class="form-control" type="number" step="any" min="0" id="pool-limit" x-model.number="limit">
                                 </div>
                                 <div class="col-sm-6">
@@ -149,7 +176,7 @@
                             </div>
                             <p class="small mt-3 mb-1 fw-semibold" aria-live="polite"
                                x-text="approved.length + ' of ' + preview.offers.length + ' offers within the limit'"></p>
-                            <p class="small mb-3">Start one worker at the lowest eligible rate. Try another approved offer after a rejection. If startup times out, verify termination and skip that member for this deployment. Startup and transfers can incur charges. Actual costs depend on usage.</p>
+                            <p class="small mb-3">The limit starts at the lowest estimated total. Before each attempt, SimpleTuner refreshes prices and ranks approved offers within the limit by your pricing priority. After a timeout, it verifies termination and skips that member. Startup and transfers can incur charges. Actual costs depend on usage.</p>
                             <button type="button" id="pool-start" class="btn btn-primary" @click="deploy()"
                                     :disabled="!approved.length || !Number.isInteger(timeout) || timeout < 1 || timeout > 60">Start paid worker</button>
                         </div>
@@ -166,7 +193,7 @@
             <template x-for="job in deployments" :key="job.request_id">
                 <div class="border-top py-2">
                     <strong x-text="job.pool + ' · ' + job.phase"></strong>
-                    <span x-text="' · Attempts ' + job.attempts"></span>
+                    <span x-text="' · ' + pricingLabels[job.pricing_policy] + ' · Attempts ' + job.attempts"></span>
                     <p class="mb-1 small text-break" x-text="job.message"></p>
                     <p class="mb-1 small text-break" x-show="job.selected" x-text="job.selected && describe(job.selected.member) + (job.resource ? (job.selected.member.provider === 'vast' ? ' · Instance #' : ' · Prediction ') + job.resource : '')"></p>
                     <template x-for="failed in job.timed_out || []" :key="failed.provider + failed.target">

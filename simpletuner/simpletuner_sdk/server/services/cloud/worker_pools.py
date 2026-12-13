@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from .spending import BudgetDenied
 logger = logging.getLogger(__name__)
 PoolName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 Rate = Annotated[FiniteFloat, Field(ge=0)]
+PricingPolicy = Literal["lowest_total", "best_vram_value", "lowest_base", "lowest_transfer"]
 
 
 class Member(BaseModel, frozen=True, extra="forbid"):
@@ -44,12 +46,16 @@ class Choice(BaseModel, extra="forbid"):
 
 class Offer(Choice):
     hardware: str
+    total_vram_mib: int | None = Field(default=None, gt=0)
     usd_per_hour: Rate
+    base_usd_per_hour: Rate = Field(default_factory=lambda data: data["usd_per_hour"])
+    transfer_usd_per_hour: Rate = 0
     labels: dict[str, str] = Field(default_factory=dict)
 
 
 class Start(Requirements):
     request_id: UUID
+    pricing_policy: PricingPolicy = "lowest_total"
     max_usd_per_hour: Rate
     timeout_minutes: int = Field(ge=1, le=60)
     offers: list[Choice] = Field(min_length=1, max_length=100)
@@ -77,7 +83,9 @@ class PoolProvider(Protocol):
         ...
 
 
-async def rank_offers(providers: dict[str, PoolProvider], members: list[Member], requirements: Requirements):
+async def rank_offers(
+    providers: dict[str, PoolProvider], members: list[Member], requirements: Requirements, pricing_policy: PricingPolicy
+):
     grouped = {}
     for member in members:
         grouped.setdefault(member.provider, []).append(member.target)
@@ -93,6 +101,13 @@ async def rank_offers(providers: dict[str, PoolProvider], members: list[Member],
     results = await asyncio.gather(*(lookup(name, targets) for name, targets in grouped.items()))
     offers = [offer for batch, _ in results for offer in batch]
     offers.sort(key=lambda q: (q.usd_per_hour, q.member.provider, q.member.target, q.offer_id))
+    if pricing_policy == "best_vram_value":
+        offers = [q for q in offers if q.total_vram_mib is not None]
+        offers.sort(key=lambda q: Decimal(str(q.usd_per_hour)) / q.total_vram_mib)
+    elif pricing_policy == "lowest_base":
+        offers.sort(key=lambda q: q.base_usd_per_hour)
+    elif pricing_policy == "lowest_transfer":
+        offers.sort(key=lambda q: q.transfer_usd_per_hour)
     return offers, [name for _, name in results if name]
 
 
@@ -166,7 +181,7 @@ class PoolScheduler:
         members = (await self.store.settings(state.user_id)).pools.get(req.pool, [])
         approved = {(q.member, q.offer_id) for q in req.offers if q not in state.attempted}
         eligible = [m for m in members if m not in state.timed_out and any(m == member for member, _ in approved)]
-        quotes, unavailable = await rank_offers(self.providers, eligible, req)
+        quotes, unavailable = await rank_offers(self.providers, eligible, req, req.pricing_policy)
         offer = next(
             (q for q in quotes if (q.member, q.offer_id) in approved and q.usd_per_hour <= req.max_usd_per_hour), None
         )
