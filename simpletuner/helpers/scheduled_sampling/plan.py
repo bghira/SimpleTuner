@@ -10,6 +10,7 @@ class ScheduledSamplingPlan:
     target_timesteps: torch.Tensor
     source_timesteps: torch.Tensor
     rollout_steps: torch.Tensor
+    step_stride: int = 1
 
 
 def build_rollout_schedule(
@@ -21,6 +22,7 @@ def build_rollout_schedule(
     base_timesteps: Optional[torch.Tensor] = None,
     strategy: str = "uniform",
     apply_probability: Optional[float] = None,
+    step_stride: int = 1,
 ) -> ScheduledSamplingPlan:
     """
     Sample target timesteps and optional upstream rollout timesteps for scheduled sampling.
@@ -29,6 +31,8 @@ def build_rollout_schedule(
     sample is eligible, when 0.0 no samples are rolled out.
     base_timesteps can be provided to respect an upstream timestep sampler (e.g., SNR-weighted).
     """
+    if not isinstance(step_stride, int) or isinstance(step_stride, bool) or step_stride < 1:
+        raise ValueError("scheduled_sampling_step_stride must be a positive integer.")
     if base_timesteps is not None:
         base = base_timesteps.to(device=device)
         if base.shape[0] != batch_size:
@@ -40,7 +44,9 @@ def build_rollout_schedule(
         base = torch.randint(0, num_train_timesteps, (batch_size,), device=device)
 
     if max_step_offset <= 0:
-        return ScheduledSamplingPlan(target_timesteps=base, source_timesteps=base, rollout_steps=torch.zeros_like(base))
+        return ScheduledSamplingPlan(
+            target_timesteps=base, source_timesteps=base, rollout_steps=torch.zeros_like(base), step_stride=step_stride
+        )
 
     if apply_probability is not None and apply_probability < 1.0:
         mask = torch.bernoulli(torch.full((batch_size,), apply_probability, device=device)).bool()
@@ -60,8 +66,11 @@ def build_rollout_schedule(
         raise ValueError(f"Unknown scheduled sampling strategy: {strategy}")
 
     offsets = offsets * mask
-    source = torch.clamp(base + offsets, max=num_train_timesteps - 1)
-    return ScheduledSamplingPlan(target_timesteps=base, source_timesteps=source, rollout_steps=source - base)
+    source = torch.clamp(base + offsets * step_stride, max=num_train_timesteps - 1)
+    depth = (source - base + step_stride - 1) // step_stride
+    return ScheduledSamplingPlan(
+        target_timesteps=base, source_timesteps=source, rollout_steps=depth, step_stride=step_stride
+    )
 
 
 def rollout_probability(config, global_step: int) -> float:

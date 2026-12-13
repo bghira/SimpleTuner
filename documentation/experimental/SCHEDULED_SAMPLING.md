@@ -41,8 +41,11 @@ Add the following to your `config.json`:
 
 #### `scheduled_sampling_max_step_offset` (Integer)
 **Default:** `0` (Disabled)
-Each selected row draws 1 to `scheduled_sampling_max_step_offset` training ticks, clipped at the noise boundary. A flow schedule with 1,000 ticks advances by 0.001 in noise fraction per tick. Validation step count does not change that spacing.
-> 🟢 **Recommendation:** Start small (e.g., `5` to `10`). Even short rollouts help the model learn error correction without drastically slowing down training.
+Each selected example draws between 1 and `scheduled_sampling_max_step_offset` rollout steps. The noise boundary can shorten the rollout.
+
+#### `scheduled_sampling_step_stride`
+
+Positive integer, default `1`. Sets the number of training ticks per rollout step independently of validation. With 1,000 flow ticks, a stride of 32 and a maximum offset of 1 move from noise fraction 0.512 to 0.480 in one forward. Discrete diffusion uses scheduler indices. The first step is shortened if the source would exceed the noise limit.
 
 #### `scheduled_sampling_probability` (Float)
 **Default:** `0.0`

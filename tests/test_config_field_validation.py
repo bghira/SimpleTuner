@@ -167,6 +167,25 @@ class TestValidationPreviewField(unittest.TestCase):
         self.assertEqual(interval_field.default_value, 1)
 
 
+class TestScheduledSamplingFields(unittest.TestCase):
+    def test_stride_is_an_integer_in_the_cli_and_webui_registry(self):
+        import argparse
+
+        from simpletuner.helpers.configuration.cmd_args import _add_argument_from_field
+        from simpletuner.simpletuner_sdk.server.services.field_registry.registry import FieldRegistry
+        from simpletuner.simpletuner_sdk.server.services.field_registry.types import FieldType
+
+        field = FieldRegistry().get_field("scheduled_sampling_step_stride")
+        self.assertEqual(field.field_type, FieldType.NUMBER)
+        self.assertEqual(field.default_value, 1)
+        parser = argparse.ArgumentParser()
+        _add_argument_from_field(parser, field)
+        self.assertEqual(parser.parse_args([]).scheduled_sampling_step_stride, 1)
+        stride = parser.parse_args(["--scheduled_sampling_step_stride", "32"]).scheduled_sampling_step_stride
+        self.assertIsInstance(stride, int)
+        self.assertEqual(stride, 32)
+
+
 class TestValidationStartFields(unittest.TestCase):
     """Ensure validation start gate fields are registered correctly."""
 

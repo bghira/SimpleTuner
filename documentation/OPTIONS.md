@@ -1428,6 +1428,10 @@ See the [DATALOADER.md](DATALOADER.md#automatic-dataset-oversubscription) guide 
 - **Why**: Enables Scheduled Sampling (Rollout), where the model generates its own inputs for a few steps during training. This helps the model learn to correct its own errors and reduces exposure bias.
 - **Default**: 0 (disabled). Set to a positive integer (e.g., 5 or 10) to enable.
 
+### `--scheduled_sampling_step_stride`
+
+Positive integer, default `1`. Sets the number of training ticks per rollout step independently of validation. With 1,000 flow ticks, a stride of 32 and a maximum offset of 1 move from noise fraction 0.512 to 0.480 in one forward. Discrete diffusion uses scheduler indices. The first step is shortened if the source would exceed the noise limit.
+
 ### `--scheduled_sampling_strategy`
 
 - **What**: Strategy for choosing the rollout offset.

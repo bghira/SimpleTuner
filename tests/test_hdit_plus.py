@@ -545,7 +545,9 @@ class HDiTPlusTests(unittest.TestCase):
 
     def test_scheduled_sampling_crosses_fixed_gate_with_batched_text_and_reference(self):
         family = HDiTPlus.__new__(HDiTPlus)
-        family.config = SimpleNamespace(scheduled_sampling_max_step_offset=1, scheduled_sampling_probability=1.0)
+        family.config = SimpleNamespace(
+            scheduled_sampling_max_step_offset=1, scheduled_sampling_probability=1.0, scheduled_sampling_step_stride=32
+        )
         family.accelerator = Accelerator(cpu=True)
         family.crepa_regularizer = None
         family.noise_schedule = FlowMatchEulerDiscreteScheduler(shift=3.0)
@@ -558,7 +560,7 @@ class HDiTPlusTests(unittest.TestCase):
             reference_conditioning=True,
         )
         rgb = torch.randn(2, 3, 24, 32)
-        sigma = torch.tensor([0.4995, 0.49975])
+        sigma = torch.tensor([0.47, 0.48])
         noise = torch.randn_like(rgb)
         batch = dict(
             latents=rgb,

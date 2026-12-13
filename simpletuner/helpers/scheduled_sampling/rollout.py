@@ -25,7 +25,7 @@ def _audio_prediction(output):
     return output["audio_prediction"] if "audio_prediction" in output else output["audio_model_prediction"]
 
 
-def _continuous_rollout(model, batch, config, target, steps, depth, scale, edm):
+def _continuous_rollout(model, batch, config, target, steps, depth, scale, edm, stride):
     """Euler in noise fraction. Keep the entire conditioning tree aligned at every depth."""
     latents = batch["latents"]
     noise = batch["input_noise"] if "input_noise" in batch else batch["noise"]
@@ -34,7 +34,7 @@ def _continuous_rollout(model, batch, config, target, steps, depth, scale, edm):
     limit = model.sigma_max / (1 + model.sigma_max) if edm else 1.0
 
     def coordinate(remaining):
-        return (target + remaining / scale).clamp_max(limit)
+        return (target + remaining * stride / scale).clamp_max(limit)
 
     sigma = coordinate(steps)
     active = steps > 0
@@ -96,7 +96,7 @@ def _continuous_rollout(model, batch, config, target, steps, depth, scale, edm):
         batch["audio_noisy_latents"] = current_audio.to(original_audio.dtype)
 
 
-def _discrete_rollout(model, batch, noise_schedule, config, steps, depth):
+def _discrete_rollout(model, batch, noise_schedule, config, steps, depth, stride):
     """Run one denoiser forward per depth. Skrample's scalar steps share history per trajectory."""
     schedule = make_sigma_schedule_from_ddpm(noise_schedule)
     length = len(noise_schedule.alphas_cumprod)
@@ -105,27 +105,33 @@ def _discrete_rollout(model, batch, noise_schedule, config, steps, depth):
     )
     transform = make_data_prediction_transform()
     original = batch["noisy_latents"]
-    source = batch["timesteps"].long() + steps
+    target = batch["timesteps"].long()
+
+    def coordinate(remaining):
+        return (target + remaining * stride).clamp_max(length - 1)
+
+    source = coordinate(steps)
     current = noise_schedule.add_noise(
         batch["latents"].float(), (batch["input_noise"] if "input_noise" in batch else batch["noise"]).float(), source
     )
     current = torch.where(_grid(steps > 0, current), current.to(original.dtype), original)
     groups = {}
-    for row, (start, count) in enumerate(torch.stack((source, steps), dim=1).tolist()):
+    for row, (end, count) in enumerate(torch.stack((target, steps), dim=1).tolist()):
         if count:
-            groups.setdefault((start, count), []).append(row)
-    trajectories = [(start, count, torch.tensor(rows, device=current.device), []) for (start, count), rows in groups.items()]
+            groups.setdefault((end, count), []).append(row)
+    trajectories = [(end, count, torch.tensor(rows, device=current.device), []) for (end, count), rows in groups.items()]
 
     for index in range(depth):
-        time = source - steps.clamp_max(index)
+        time = coordinate((steps - index).clamp_min(0))
         state = dict(batch, noisy_latents=current, timesteps=time)
         prediction = _predict(model, state, config)["model_prediction"]
         updated = current.clone()
-        for start, count, rows, previous in trajectories:
+        for end, count, rows, previous in trajectories:
             if index >= count:
                 continue
-            t = start - index
-            step = (t / length, (t - 1) / length)
+            next_t = end + (count - 1 - index) * stride
+            t = min(next_t + stride, length - 1)
+            step = (t / length, next_t / length)
             point = schedule.ipoint(step[0])
             noisy = current.index_select(0, rows).float()
             pred = prediction.index_select(0, rows).float()
@@ -180,10 +186,14 @@ def apply_scheduled_sampling_rollout(model, prepared_batch: dict, noise_schedule
             base_timesteps=ticks,
             strategy=getattr(config, "scheduled_sampling_strategy", "uniform"),
             apply_probability=probability,
+            step_stride=getattr(config, "scheduled_sampling_step_stride", 1),
         )
-    steps = torch.minimum(plan.rollout_steps, plan.source_timesteps - plan.target_timesteps).clamp_min(0)
+    steps = plan.rollout_steps
+    stride = plan.step_stride
     if edm:
-        steps = torch.where(batch["sigmas"].reshape(size) >= model.sigma_max, 0, steps)
+        limit = model.sigma_max / (1 + model.sigma_max)
+        available = ((limit - target).clamp_min(0) * scale / stride).ceil().long()
+        steps = torch.minimum(steps, available)
     # Sharded models and DDP buffer broadcasts require the same forward count on every rank.
     depth = steps.max()
     if dist.is_initialized():
@@ -213,7 +223,7 @@ def apply_scheduled_sampling_rollout(model, prepared_batch: dict, noise_schedule
                     ].detach()
                 del clean
         if continuous:
-            _continuous_rollout(model, batch, config, target, steps, depth, scale, edm)
+            _continuous_rollout(model, batch, config, target, steps, depth, scale, edm, stride)
         else:
-            _discrete_rollout(model, batch, noise_schedule, config, steps, depth)
+            _discrete_rollout(model, batch, noise_schedule, config, steps, depth, stride)
     return batch
