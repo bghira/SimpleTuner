@@ -660,6 +660,23 @@ describe('cloudProviderMethods', () => {
     });
 });
 
+describe('Vast disk estimates', () => {
+    test.each(['success', 'error'])('ignores a late %s after switching environments', async outcome => {
+        const vast = window.cloudVastMarketplace();
+        vast.$store = {trainer: {activeEnvironment: 'first'}};
+        vast.vastRequest = jest.fn();
+        if (outcome === 'success') vast.vastRequest.mockResolvedValue({environment: 'first'});
+        else vast.vastRequest.mockRejectedValue(new Error('Missing configuration'));
+
+        const pending = vast.estimateDisk(document.createElement('form'));
+        vast.$store.trainer.activeEnvironment = 'second';
+        await pending;
+
+        expect(vast.disk).toBeNull();
+        expect(vast.estimatingDisk).toBe(false);
+    });
+});
+
 describe('Vast worker readiness', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());

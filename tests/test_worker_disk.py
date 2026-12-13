@@ -196,6 +196,29 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertEqual(estimate["container_bytes"], 16 * GB)
         self.assertEqual(estimate["disk_gb"], 35)
 
+    def test_marketplace_does_not_substitute_the_active_config_for_a_missing_environment(self):
+        from fastapi import HTTPException
+
+        from simpletuner.simpletuner_sdk.server.routes import training
+
+        with patch.object(training.training_service, "get_config_store") as store:
+            store.return_value.load_config.side_effect = FileNotFoundError
+            inputs = training.WorkerDiskInputs(provider="vast", environment="deleted-config")
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(training.estimate_worker_disk(inputs, SimpleNamespace(id=42)))
+            self.assertEqual(error.exception.status_code, 404)
+            store.return_value.load_config.assert_called_once_with("deleted-config")
+            store.return_value.get_active_config.assert_not_called()
+
+    def test_marketplace_requires_environment_names_instead_of_paths(self):
+        from pydantic import ValidationError
+
+        from simpletuner.simpletuner_sdk.server.routes.training import WorkerDiskInputs
+
+        for name in ("", " ", "..", "../other", "/other", "other.json"):
+            with self.subTest(name=name), self.assertRaises(ValidationError):
+                WorkerDiskInputs(environment=name)
+
     def mock_hub(self, weights):
         self.enterContext(patch.object(worker_disk.constants, "HF_HUB_OFFLINE", False))
         self.enterContext(

@@ -11141,17 +11141,49 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             pool.send_keys("fast", Keys.ENTER)
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-host-pool"), "fast"))
             Select(driver.find_element(By.ID, "vast-host-pool")).select_by_visible_text("fast")
-            click("#vast-disk-estimator > summary")
+            estimator = driver.find_element(By.ID, "vast-disk-estimator")
+            summary = estimator.find_element(By.CSS_SELECTOR, ":scope > summary")
+            self.assertIn("Disk space estimator", summary.text)
+            environment = summary.find_element(By.CLASS_NAME, "vast-disk-environment")
+            self.assertEqual(environment.text, "test-config")
+            summary.send_keys(Keys.ENTER)
+            self.assert_theme_styles(
+                driver,
+                estimator,
+                {
+                    ":scope > summary": {"color": "var(--text-primary)"},
+                    ":scope > p": {"color": "var(--text-secondary)"},
+                },
+            )
+            for width, rows in ((1000, 1), (680, 2), (335, 4)):
+                positions = driver.execute_script(
+                    """
+                    const [panel, width] = arguments;
+                    panel.style.width = width + 'px';
+                    return Array.from(panel.querySelectorAll('form input, form button'),
+                                      el => Math.round(el.getBoundingClientRect().bottom));
+                    """,
+                    estimator,
+                    width,
+                )
+                self.assertEqual(len(set(positions)), rows, positions)
+                self.assertLessEqual(estimator.get_property("scrollWidth"), estimator.get_property("clientWidth"))
+            driver.execute_script("arguments[0].style.removeProperty('width')", estimator)
             for key, value in (("model_gb", "20"), ("trainable_millions", "1"), ("extra_gb", "188")):
                 driver.find_element(By.ID, f"vast-{key}").send_keys(value)
+            # Another tab activates a different environment while this one still shows test-config.
+            requests.post(f"{self.base_url}/api/configs/default/activate", timeout=5).raise_for_status()
             click("#vast-disk-estimator button[type=submit]")
             wait.until(EC.text_to_be_present_in_element((By.ID, "vast-disk-estimator"), "Use 258 GB"))
+            self.assertEqual(requests.get(f"{self.base_url}/api/configs/active", timeout=5).json()["name"], "default")
+            requests.post(f"{self.base_url}/api/configs/test-config/activate", timeout=5).raise_for_status()
             preview = driver.find_element(By.ID, "vast-disk-estimator").text
             self.assertIn("Final export", preview)
             self.assertIn("Container image", preview)
             self.assertIn("16 GB", preview)
             self.assertNotIn("before the first regular checkpoint", preview)
             panel = driver.find_element(By.CSS_SELECTOR, "#vast-disk-estimator .disk-preview")
+            self.assertIn("test-config", panel.text)
             ring = panel.find_element(By.CSS_SELECTOR, ".disk-preview__ring")
             self.assertIn("conic-gradient", ring.value_of_css_property("background-image"))
             self.assert_theme_styles(
@@ -11175,6 +11207,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(disk.get_property("value"), "60")
             click("#vast-disk-estimator button[type=button]")
             wait.until(lambda _driver: disk.get_property("value") == "258")
+            driver.execute_script("Alpine.store('trainer').activeEnvironment = 'other-config'")
+            wait.until(EC.staleness_of(panel))
+            self.assertEqual(environment.text, "other-config")
+            driver.execute_script("Alpine.store('trainer').activeEnvironment = 'test-config'")
             click("#vast-disk-estimator > summary")
             driver.find_element(By.ID, "cloud-vast-min-download").send_keys("1250.5")
             driver.find_element(By.ID, "cloud-vast-min-upload").send_keys("600")
