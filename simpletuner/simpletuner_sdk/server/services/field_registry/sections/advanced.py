@@ -81,10 +81,32 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
             default_value=0,
             validation_rules=[ValidationRule(ValidationRuleType.MIN, value=0, message="Offset must be non-negative")],
             help_text="Maximum additional reverse steps to roll out from a noisier source timestep during training.",
-            tooltip="Set >0 to enable scheduled sampling rollout for DDPM-style models. Higher values increase compute.",
+            tooltip="Set a positive offset to enable rollout. Larger offsets allow more denoiser forwards.",
             importance=ImportanceLevel.EXPERIMENTAL,
             order=29,
             documentation="OPTIONS.md#--scheduled_sampling_max_step_offset",
+        )
+    )
+
+    registry._add_field(
+        ConfigField(
+            name="scheduled_sampling_step_stride",
+            arg_name="--scheduled_sampling_step_stride",
+            ui_label="Scheduled Sampling Step Stride",
+            field_type=FieldType.NUMBER,
+            tab="training",
+            section="loss_functions",
+            subsection="advanced",
+            default_value=1,
+            validation_rules=[ValidationRule(ValidationRuleType.MIN, value=1, message="Stride must be positive")],
+            help_text="Training ticks per rollout step. The maximum offset still limits the number of forwards.",
+            tooltip="On a 1,000-tick flow schedule, a stride of 32 spans 0.032 in noise fraction per forward.",
+            importance=ImportanceLevel.EXPERIMENTAL,
+            order=30,
+            dependencies=[
+                FieldDependency(field="scheduled_sampling_max_step_offset", operator="greater_than", value=0, action="show")
+            ],
+            documentation="OPTIONS.md#--scheduled_sampling_step_stride",
         )
     )
 
@@ -273,7 +295,7 @@ def register_advanced_fields(registry: "FieldRegistry") -> None:
                 {"value": "euler", "label": "Euler"},
                 {"value": "dpm", "label": "DPM"},
             ],
-            help_text="Solver used for short reverse rollouts during scheduled sampling.",
+            help_text="Solver for discrete diffusion rollouts. Flow and EDM use Euler in noise fraction.",
             tooltip="UniPC predictor-corrector is a good default; others are lighter but lower order.",
             importance=ImportanceLevel.EXPERIMENTAL,
             order=37,

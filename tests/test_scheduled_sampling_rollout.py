@@ -174,6 +174,66 @@ class ScheduledSamplingRolloutTests(unittest.TestCase):
                     self.assertEqual([len(c.kwargs["prepared_batch"]["timesteps"]) for c in predict.call_args_list], [5] * 3)
                     assert_close(result, torch.cat([run(slice(i, i + 1)) for i in range(5)]))
 
+    def test_stride_changes_distance_without_adding_forwards(self):
+        model = _DummyFlowModel(0.0)
+        scheduler = _DummyFlowScheduler(1000)
+        sigma = torch.tensor([0.48, 0.9905, 1.0])
+        batch = dict(
+            latents=torch.zeros(3, 1),
+            noise=torch.ones(3, 1),
+            timesteps=sigma * 1000,
+            sigmas=sigma,
+            noisy_latents=sigma[:, None],
+        )
+        config = SimpleNamespace(
+            scheduled_sampling_step_stride=32, scheduled_sampling_max_step_offset=1, scheduled_sampling_probability=1.0
+        )
+        with patch.object(model, "model_predict", wraps=model.model_predict) as predict:
+            apply_scheduled_sampling_rollout(model, batch, scheduler, config)
+        predict.assert_called_once()
+        assert_close(batch["noisy_latents"].flatten(), torch.tensor([0.512, 1.0, 1.0]))
+        assert_close(batch["sigmas"], sigma)
+        assert_close(predict.call_args.kwargs["prepared_batch"]["timesteps"], torch.tensor([512.0, 1000.0, 1000.0]))
+
+    def test_discrete_stride_clips_first_step_and_preserves_solver_history(self):
+        scheduler = DDPMScheduler(num_train_timesteps=100)
+        target = torch.tensor([5, 72, 91, 99])
+        clean = torch.randn(4, 2, 2, 2)
+        noise = torch.randn_like(clean)
+        model = _DummyModel()
+        model.PREDICTION_TYPE = PredictionTypes.SAMPLE
+        with patch("torch.randint", return_value=torch.tensor([3, 3, 3, 3])):
+            plan = build_rollout_schedule(
+                num_train_timesteps=100, batch_size=4, max_step_offset=3, device="cpu", base_timesteps=target, step_stride=20
+            )
+        self.assertEqual(plan.source_timesteps.tolist(), [65, 99, 99, 99])
+        self.assertEqual(plan.rollout_steps.tolist(), [3, 2, 1, 0])
+        for sampler in ("euler", "unip", "unipc", "dpm"):
+            with self.subTest(sampler=sampler):
+                times = []
+
+                def predict(prepared_batch):
+                    times.append(prepared_batch["timesteps"].tolist())
+                    return clean
+
+                model.model_predict = predict
+                expected = scheduler.add_noise(clean, noise, target)
+                batch = dict(
+                    latents=clean, noise=noise, timesteps=target, noisy_latents=expected, scheduled_sampling_plan=plan
+                )
+                apply_scheduled_sampling_rollout(
+                    model, batch, scheduler, SimpleNamespace(scheduled_sampling_sampler=sampler)
+                )
+                self.assertEqual(times, [[65, 99, 99, 99], [45, 92, 91, 99], [25, 72, 91, 99]])
+                assert_close(batch["noisy_latents"], expected, rtol=2e-5, atol=2e-5)
+
+    def test_stride_requires_positive_integer(self):
+        for stride in (0, -2, 1.5, True):
+            with self.assertRaisesRegex(ValueError, "scheduled_sampling_step_stride"):
+                build_rollout_schedule(
+                    num_train_timesteps=10, batch_size=1, max_step_offset=1, device="cpu", step_stride=stride
+                )
+
     def test_ramp_respects_zero_endpoints_and_delayed_start(self):
         cfg = SimpleNamespace(
             scheduled_sampling_probability=0.7,

@@ -1402,6 +1402,10 @@ Veja o guia [DATALOADER.md](DATALOADER.md#automatic-dataset-oversubscription) pa
 - **Por que**: Habilita Scheduled Sampling (Rollout), onde o modelo gera suas proprias entradas por alguns passos. Isso ajuda o modelo a corrigir seus erros e reduz exposure bias.
 - **Padrao**: 0 (desabilitado). Defina um inteiro positivo (ex.: 5 ou 10) para habilitar.
 
+### `--scheduled_sampling_step_stride`
+
+Inteiro positivo, padrão `1`. Define os intervalos de treino por passo de rollout independentemente da validação. Com 1000 intervalos de fluxo, um salto de 32 e um máximo de 1 passo, uma única passagem leva a fração de ruído de 0,512 a 0,480. A difusão discreta usa índices do agendador. Se a origem ultrapassar o limite de ruído, o primeiro passo fica mais curto.
+
 ### `--scheduled_sampling_strategy`
 
 - **O que**: Estrategia para escolher o offset do rollout.

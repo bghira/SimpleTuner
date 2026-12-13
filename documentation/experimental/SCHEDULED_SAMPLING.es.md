@@ -41,8 +41,11 @@ Agrega lo siguiente a tu `config.json`:
 
 #### `scheduled_sampling_max_step_offset` (Integer)
 **Default:** `0` (Desactivado)
-Cada fila seleccionada avanza de 1 a `scheduled_sampling_max_step_offset` pasos de entrenamiento, hasta el límite de ruido. Con 1000 pasos de flujo, cada paso cambia la fracción de ruido en 0,001 independientemente de la validación.
-> 🟢 **Recomendación:** Empieza pequeño (p. ej., `5` a `10`). Incluso rollouts cortos ayudan al modelo a aprender corrección de errores sin ralentizar drásticamente el entrenamiento.
+Cada ejemplo seleccionado usa entre 1 y `scheduled_sampling_max_step_offset` pasos de rollout. El límite de ruido puede acortar el recorrido.
+
+#### `scheduled_sampling_step_stride`
+
+Entero positivo, valor predeterminado `1`. Define los intervalos de entrenamiento por paso de rollout independientemente de la validación. Con 1000 intervalos de flujo, un salto de 32 y un máximo de 1 paso, una sola pasada lleva la fracción de ruido de 0,512 a 0,480. La difusión discreta usa índices del planificador. Si el origen superaría el límite de ruido, se acorta el primer paso.
 
 #### `scheduled_sampling_probability` (Float)
 **Default:** `0.0`

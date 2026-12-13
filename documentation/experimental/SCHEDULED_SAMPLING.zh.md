@@ -41,8 +41,11 @@
 
 #### `scheduled_sampling_max_step_offset`（Integer）
 **默认：** `0`（禁用）
-每个选中的样本随机执行 1 到 `scheduled_sampling_max_step_offset` 个训练步，最多到达噪声上限。流匹配调度有 1000 步时，每步噪声比例变化 0.001，与验证步数无关。
-> 🟢 **建议：** 从较小值开始（如 `5` 到 `10`）。短 rollout 也能帮助模型学习纠错且不会显著拖慢训练。
+每个选中的样本随机执行 1 到 `scheduled_sampling_max_step_offset` 步 rollout。噪声上限可能缩短这一过程。
+
+#### `scheduled_sampling_step_stride`
+
+正整数，默认为 `1`。指定每步 rollout 跨越的训练刻度数，与验证设置无关。流匹配有 1000 个刻度时，步幅为 32、最大偏移为 1，只需一次前向传播即可将噪声比例从 0.512 降到 0.480。离散扩散使用调度器索引。若起点超过噪声上限，则缩短第一步。
 
 #### `scheduled_sampling_probability`（Float）
 **默认：** `0.0`
