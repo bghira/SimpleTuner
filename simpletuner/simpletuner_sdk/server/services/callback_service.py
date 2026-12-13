@@ -201,6 +201,21 @@ class CallbackService:
         self._run_status_refresh_lock = asyncio.Lock()
         self._bootstrap_from_store()
 
+    def register_local_start(self, job_id: str, config_name: str, user_id: int | None) -> None:
+        """Show a submitted job before the trainer sends its first callback."""
+        with self._lock:
+            if self._job_status.get(job_id) in TERMINAL_STATUSES:
+                return
+            APIState.set_state("current_job_id", job_id)
+            if job_id in self._runs:
+                return
+            self._update_training_state(
+                CallbackEvent(type=EventType.TRAINING_STATUS, job_id=job_id),
+                "starting",
+                {"config_name": config_name, "user_id": user_id, "local_worker": True},
+                received_at=time.time(),
+            )
+
     def handle_incoming(
         self,
         raw_payload: Mapping[str, Any],
@@ -706,7 +721,10 @@ class CallbackService:
                 local = not run.get("assigned_worker") and bool(run.get("local_worker") or run.get("local"))
                 progress = run.get("progress")
                 if progress is None:
-                    if not (run.get("stage") or run.get("validation") or (local and run["status"] == "starting")):
+                    preparing = run["status"] in {"starting", "initializing"} and (
+                        local or run.get("stage_at", 0) > run.get("validation_at", 0)
+                    )
+                    if not (preparing or run.get("stage") or run.get("validation")):
                         continue
                     progress = self._merge_progress_state(None, ProgressData())
                 metrics = progress.get("metrics", {})

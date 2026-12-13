@@ -32,6 +32,7 @@ from simpletuner.simpletuner_sdk.server.services.hardware_service import detect_
 from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIDefaults, WebUIStateStore
 from simpletuner.simpletuner_sdk.server.utils.paths import resolve_config_path
 
+from .callback_service import get_default_callback_service
 from .local_gpu_allocator import dedupe_gpu_ids
 from .webhook_defaults import DEFAULT_WEBHOOK_CONFIG, get_authenticated_webhook_config, get_default_callback_url
 
@@ -1442,6 +1443,8 @@ def start_training_job(
         job_id, run_trainer_job, job_config, credential_env={**credential_env, "SIMPLETUNER_LOCAL_RUN_ID": job_id}
     )
 
+    get_default_callback_service().register_local_start(job_id, config_name, user_id)
+
     # Store PID in job metadata for orphan detection on restart
     pid = process_keeper.get_process_pid(job_id)
     if pid:
@@ -1470,7 +1473,6 @@ def start_training_job(
 
         _store_pid()
 
-    APIState.set_state("current_job_id", job_id)
     return TrainingJobResult(
         job_id=job_id,
         status="running",

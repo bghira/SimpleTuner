@@ -3016,6 +3016,11 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
             startup = run("startup", "starting", 3)
             feed("worker", [startup])
             rows(["startup"])
+            starting = driver.find_element(By.CSS_SELECTOR, '.training-progress-section article[aria-label="startup"]')
+            wait.until(lambda _: "Starting…" in starting.text)
+            self.assertIsNone(starting.find_element(By.TAG_NAME, "progress").get_dom_attribute("value"))
+            self.assertNotIn("Step", starting.text)
+            self.assertNotIn("%", starting.text)
             live = run("concurrent", "running", 4)
             feed("callback", [completed, failed, live])
             rows(["startup", "concurrent"])
@@ -3410,10 +3415,28 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 self.assertIn("3 / 12", row(second).text)
                 self.assertIn("25%", row(second).text)
                 self.assertNotIn("Step", row(second).text)
+                self.assertFalse(
+                    driver.find_elements(By.CSS_SELECTOR, ".startup-progress-alert, #training-status .alert-info")
+                )
 
             check_preparation()
             driver.refresh()
             check_preparation()
+            card = row(first)
+            callback(
+                "lifecycle.stage",
+                stage={
+                    "key": "init_vae_cache",
+                    "label": "Caching VAE latents",
+                    "status": "running",
+                    "progress": {"current": 2, "total": 5},
+                },
+            )
+            wait.until(lambda _: "Caching VAE latents" in card.text)
+            self.assertIn("2 / 5", card.text)
+            self.assertIn("40%", card.text)
+            self.assertNotIn("Loading text encoder", card.text)
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".startup-progress-alert, #training-status .alert-info"))
             report(
                 first,
                 "running",
@@ -3421,7 +3444,8 @@ class TrainingRunStatsTestCase(_TrainingWorkerFixture, WebUITestCase):
                 worker="L40S",
             )
             wait.until(lambda _: "8 samples/s" in row(first).text)
-            self.assertNotIn("Loading text encoder", row(first).text)
+            self.assertEqual(row(first), card)
+            self.assertNotIn("Caching VAE latents", card.text)
             requests.post(
                 worker_url, headers=headers, json={"progress": {"current": 0, "total": 200, "learning_rate": 0}}, timeout=5
             ).raise_for_status()
@@ -6585,32 +6609,6 @@ class TrainingWorkflowTestCase(_TrainerPageMixin, WebUITestCase):
                 )
             )
 
-            WebDriverWait(driver, 5).until(lambda d: d.execute_script("return !!window.__simpletunerLifecycleTestHook;"))
-
-            def send_lifecycle_stage(stage_status, *, key="model_loading", label="Model Loading", percent=50):
-                driver.execute_script(
-                    """
-                    window.__simpletunerLifecycleTestHook && window.__simpletunerLifecycleTestHook({
-                        type: 'lifecycle.stage',
-                        job_id: 'harness-job',
-                        stage: {
-                            key: arguments[1],
-                            label: arguments[2],
-                            status: arguments[0],
-                            progress: {
-                                current: 1,
-                                total: 2,
-                                percent: arguments[3]
-                            }
-                        }
-                    });
-                    """,
-                    stage_status,
-                    key,
-                    label,
-                    percent,
-                )
-
             with self.subTest("running_status_clears_completed_lifecycle_progress"):
                 lifecycle_check = driver.execute_script(
                     """
@@ -6737,63 +6735,17 @@ class TrainingWorkflowTestCase(_TrainerPageMixin, WebUITestCase):
                     "Completed lifecycle stages should schedule progress removal even if percent < 100",
                 )
 
-            with self.subTest("lifecycle_component_shows_only_current_stage"):
-                send_lifecycle_stage("running", key="dataset_indexing", label="Dataset Indexing", percent=25)
-                WebDriverWait(driver, 5).until(
-                    lambda d: d.execute_script(
-                        "return document.querySelectorAll('#training-status .startup-progress-item').length;"
-                    )
-                    == 1
-                )
-                first_label = driver.execute_script(
-                    "const el=document.querySelector('#training-status .startup-progress-item .fw-semibold');"
-                    "return el ? el.textContent.trim() : '';"
-                )
-                self.assertIn("Dataset Indexing", first_label)
-
-                send_lifecycle_stage("completed", key="dataset_indexing", label="Dataset Indexing", percent=100)
-                WebDriverWait(driver, 5).until(
-                    lambda d: bool(
-                        d.execute_script(
-                            "const badge=document.querySelector('#training-status .startup-progress-item .badge');"
-                            "return badge && badge.textContent.includes('Completed');"
-                        )
-                    )
-                )
-
-                send_lifecycle_stage("running", key="model_loading", label="Model Loading", percent=10)
-                WebDriverWait(driver, 5).until(
-                    lambda d: d.execute_script(
-                        "return document.querySelectorAll('#training-status .startup-progress-item').length;"
-                    )
-                    == 1
-                )
-                updated_label = driver.execute_script(
-                    "const el=document.querySelector('#training-status .startup-progress-item .fw-semibold');"
-                    "return el ? el.textContent.trim() : '';"
-                )
-                self.assertIn("Model Loading", updated_label)
-
-            with self.subTest("lifecycle_component_clears_after_running_status"):
+            with self.subTest("startup_and_running_preserve_unrelated_notices"):
+                notice = driver.find_element(By.ID, "training-status")
                 driver.execute_script(
-                    dispatch_script,
-                    {
-                        "type": "training.status",
-                        "status": "running",
-                        "severity": "info",
-                        "message": "Training is running",
-                        "job_id": "harness-job",
-                        "data": {"status": "running", "job_id": "harness-job"},
-                    },
+                    "arguments[0].innerHTML = 'Worker notice<span data-local-training-queued=harness-job>Queued</span>';",
+                    notice,
                 )
-
-                # Lifecycle UI should re-render once another lifecycle event fires after a running status update.
-                send_lifecycle_stage("running", key="refresh_after_running", label="Refresh After Running", percent=30)
-                WebDriverWait(driver, 5).until(
-                    lambda d: d.execute_script(
-                        "return !!document.querySelector('#training-status .startup-progress-alert');"
+                for status in ("starting", "running"):
+                    driver.execute_script(
+                        dispatch_script, {"type": "training.status", "status": status, "job_id": "harness-job"}
                     )
-                )
+                    self.assertEqual(notice.get_attribute("textContent"), "Worker notice")
 
             with self.subTest("notification_error_does_not_stop_training"):
                 driver.execute_script(

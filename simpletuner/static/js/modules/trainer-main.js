@@ -484,18 +484,6 @@ class TrainerMain {
             if (isTraining && window.initSSE) {
                 window.initSSE();
             }
-
-            const statusContainer = document.getElementById('training-status');
-            if (statusContainer && isTraining && !statusContainer.innerHTML.trim()) {
-                statusContainer.innerHTML = `
-                    <div class="alert alert-info">
-                        <h6 class="mb-1"><i class="fas fa-cog fa-spin"></i> Training In Progress</h6>
-                        <p class="mb-0"><small>Job ID: ${jobId || 'pending'}</small></p>
-                    </div>
-                `;
-            } else if (statusContainer && !isTraining) {
-                statusContainer.innerHTML = '';
-            }
         } catch (error) {
             console.warn('Unable to refresh training status', error);
         }

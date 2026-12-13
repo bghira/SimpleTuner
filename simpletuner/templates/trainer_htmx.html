@@ -835,10 +835,12 @@ function trainerComponent() {
                     ?? (metrics.steps_per_second > 0 ? 1 / metrics.steps_per_second : null);
                 const batch = metrics.effective_batch_size ?? metrics.total_batch_size;
                 const samplesPerSecond = metrics.samples_per_second ?? (batch != null && stepSpeed > 0 ? batch / stepSpeed : null);
-                const displayPercent = (run.validation || run.stage || run.progress).percent;
+                const preparing = ['starting', 'initializing'].includes(run.status) && !run.progress.total_steps;
+                const stage = run.stage ?? (preparing ? { label: 'Starting…', percent: null } : null);
+                const displayPercent = (run.validation || stage || run.progress).percent;
                 const timestamp = run.received_at ?? run.updated_at;
                 const lastUpdateAt = timestamp > 0 ? new Date(timestamp * 1000) : null;
-                return { ...run, displayPercent, stepSpeed, samplesPerSecond, lastUpdateAt };
+                return { ...run, stage, displayPercent, stepSpeed, samplesPerSecond, lastUpdateAt };
             });
         },
         connectionStatus: 'connected',
@@ -7749,7 +7751,7 @@ function trainerComponent() {
                                         </span>
                                     </div>
                                 </template>
-                                <div class="training-run-metrics" x-show="!run.validation && !run.stage && (run.status !== 'starting' || run.progress.total_steps > 0)">
+                                <div class="training-run-metrics" x-show="!run.validation && !run.stage">
                                     <span>Step <b x-text="run.progress.step.toLocaleString()"></b> / <b x-text="run.progress.total_steps.toLocaleString()"></b></span>
                                     <span>Epoch <b x-text="run.progress.epoch"></b></span>
                                     <span>Loss <b x-text="run.progress.loss?.toFixed(4) ?? '—'"></b></span>
