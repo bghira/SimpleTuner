@@ -483,6 +483,9 @@ if (!window.__trainerActionHTMXBound) {
 
     window.trainingLaunchPicker = (remoteOnly = false) => ({
         ...window.workerGroupSelection(true),
+        get selectionIssues() {
+            return [...new Set(this.workers.map(worker => this.selectionIssue(worker)).filter(Boolean))];
+        },
         get startsOnDemand() {
             return this.selected.length === 1 && ['on_demand', 'starting'].includes(this.lookup(this.selected[0])?.status);
         },
