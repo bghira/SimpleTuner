@@ -286,7 +286,7 @@ class CheckpointInferenceService:
             "unsupported_multigpu_modes": self._unsupported_multigpu_modes(config),
         }
 
-    def start(
+    def prepare(
         self,
         *,
         environment: str,
@@ -300,15 +300,13 @@ class CheckpointInferenceService:
         streaming_preview: bool,
         idle_timeout_minutes: int,
         settings: dict[str, Any],
-    ) -> dict[str, Any]:
+    ) -> tuple[Path, dict[str, Any], int]:
         if not checkpoint_names:
             raise CheckpointInferenceServiceError("Select at least one checkpoint.")
         if keep_loaded and len(checkpoint_names) != 1:
             raise CheckpointInferenceServiceError("Keep loaded is available only for a single checkpoint.")
         if filename_style not in self.FILENAME_STYLES:
             raise CheckpointInferenceServiceError("Unsupported inference filename style.")
-        if blocker := self.local_start_blocker():
-            raise CheckpointInferenceServiceError(blocker, status.HTTP_409_CONFLICT)
 
         config, output_dir = self._load_environment(environment)
         validation_resolutions = self._inference_resolutions(config, settings)
@@ -330,6 +328,24 @@ class CheckpointInferenceService:
         if not prompt_entries:
             raise CheckpointInferenceServiceError("Select a prompt source or enter a custom prompt.")
 
+        payload = {
+            "environment": environment,
+            "checkpoint_names": checkpoint_names,
+            "prompt_entries": prompt_entries,
+            "filename_style": filename_style,
+            "keep_loaded": keep_loaded,
+            "streaming_preview": streaming_preview,
+            "idle_timeout_seconds": idle_timeout_minutes * 60,
+            "settings": settings,
+            "trainer_config": config,
+        }
+        return output_dir, payload, len(prompt_entries) * len(checkpoint_names) * len(validation_resolutions)
+
+    def start(self, **options) -> dict[str, Any]:
+        if blocker := self.local_start_blocker():
+            raise CheckpointInferenceServiceError(blocker, status.HTTP_409_CONFLICT)
+        output_dir, payload, generation_count = self.prepare(**options)
+        environment = payload["environment"]
         with self._lock:
             active = self.active_session()
             if active:
@@ -341,22 +357,12 @@ class CheckpointInferenceService:
             job_id = f"infer-{uuid.uuid4().hex[:8]}"
             session_dir = output_dir / "inference" / session_id
             session_dir.mkdir(parents=True, exist_ok=False)
-            created_at = datetime.now(timezone.utc).isoformat()
-            payload = {
-                "session_id": session_id,
-                "session_dir": str(session_dir),
-                "job_id": job_id,
-                "environment": environment,
-                "checkpoint_names": checkpoint_names,
-                "prompt_entries": prompt_entries,
-                "filename_style": filename_style,
-                "keep_loaded": keep_loaded,
-                "streaming_preview": streaming_preview,
-                "idle_timeout_seconds": idle_timeout_minutes * 60,
-                "settings": settings,
-                "trainer_config": config,
-                "created_at": created_at,
-            }
+            payload.update(
+                session_id=session_id,
+                session_dir=str(session_dir),
+                job_id=job_id,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
             from simpletuner.inference import run_checkpoint_inference
 
             process_keeper.submit_job(job_id, run_checkpoint_inference, payload)
@@ -367,9 +373,9 @@ class CheckpointInferenceService:
         return {
             **record,
             "status": "loading",
-            "prompt_count": len(prompt_entries),
-            "generation_count": len(prompt_entries) * len(checkpoint_names) * len(validation_resolutions),
-            "streaming_preview": streaming_preview,
+            "prompt_count": len(payload["prompt_entries"]),
+            "generation_count": generation_count,
+            "streaming_preview": payload["streaming_preview"],
         }
 
     def _session_path(self, environment: str, session_id: str) -> Path:

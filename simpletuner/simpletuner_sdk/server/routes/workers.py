@@ -70,12 +70,14 @@ from ..services.worker_dataset_preflight import (
 from ..services.worker_latency import LatencyRequest, LatencyResult, accept_latency_result, measure_worker_latency
 from ..services.worker_run_metrics import WORKER_RUN_METRICS, DatasetRuntimeSample
 from ..services.worker_throughput import ThroughputReply, ThroughputRequest, accept_reply, measure_throughput
+from . import worker_inference
 from .output_storage import CacheReply, accept_cache_reply
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/workers", tags=["workers"])
 admin_router = APIRouter(prefix="/api/admin/workers", tags=["admin-workers"])
+router.include_router(worker_inference.router)
 
 
 class WorkerStream(asyncio.Queue):
@@ -88,11 +90,14 @@ class WorkerStream(asyncio.Queue):
         session_id: str | None = None,
         checkpoint_gallery: bool = False,
         model_cache: bool = False,
+        checkpoint_inference: bool = False,
     ):
         super().__init__()
         self.session_id = session_id
         self.checkpoint_gallery = checkpoint_gallery
         self.model_cache = model_cache
+        self.checkpoint_inference = checkpoint_inference
+        self.inference_check = None
         self.update_request_id: str | None = None
         self.throughput_test = throughput_test
         self.dataset_preflight = dataset_preflight
@@ -145,6 +150,7 @@ class HeartbeatRequest(BaseModel):
     worker_id: str
     status: str
     current_job_id: Optional[str] = None
+    finished_inference_id: str | None = None
     session_id: str | None = None
     job_progress: Optional[Dict[str, Any]] = None
     log_tail: str | None = Field(default=None, max_length=WORKER_LOG_TAIL_SIZE)
@@ -761,6 +767,7 @@ async def worker_stream(
     session_id: str | None = None,
     checkpoint_gallery: bool = False,
     model_cache: bool = False,
+    checkpoint_inference: bool = False,
 ) -> StreamingResponse:
     """SSE stream for commands to worker.
 
@@ -795,10 +802,12 @@ async def worker_stream(
         session_id,
         checkpoint_gallery=checkpoint_gallery and worker.worker_type != WorkerType.PEER,
         model_cache=model_cache and worker.worker_type != WorkerType.PEER,
+        checkpoint_inference=checkpoint_inference and worker.worker_type != WorkerType.PEER,
     )
     previous = worker_streams.get(worker_id)
     if previous is not None:
         disconnect_dataset_preflight(worker_id, previous)
+        worker_inference.disconnect(previous)
         previous.put_nowait(None)
     worker_streams[worker_id] = queue
     if latency_test:
@@ -885,6 +894,7 @@ async def worker_stream(
                 dataset_config_workers.discard(worker_id)
                 checkpoint_browsing_workers.discard(worker_id)
             disconnect_dataset_preflight(worker_id, queue)
+            worker_inference.disconnect(queue)
             logger.info("Worker %s disconnected from SSE stream", worker_id)
 
     return StreamingResponse(
@@ -1047,7 +1057,9 @@ async def worker_heartbeat(
     if ready and worker.current_job_id:
         # An idle heartbeat can cross a newly dispatched command on the wire.
         assigned = await get_job_repository().get(worker.current_job_id)
-        ready = assigned is None or assigned.is_terminal
+        ready = not worker_inference.holds_worker(worker, request.finished_inference_id) and (
+            assigned is None or assigned.is_terminal
+        )
         if ready:
             updates["current_job_id"] = None
         else:

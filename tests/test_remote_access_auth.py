@@ -62,6 +62,30 @@ class RemoteGateTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         authenticate.assert_awaited_once_with("test-worker")
 
+    def test_inference_routes_require_worker_credentials_and_assignment(self):
+        from uuid import uuid4
+
+        probe = str(uuid4())
+        for method, path, kwargs in (
+            ("GET", f"probe/{probe}", {}),
+            ("POST", "probe", {"json": {"request_id": probe, "access": "cached", "gbps": 1}}),
+            ("GET", "one/file/0", {}),
+            ("POST", "one/status", {"json": {"status": "running"}}),
+            ("POST", "one/output", {"data": {"metadata": "{}"}, "files": {"media": ("test.png", b"sample")}}),
+        ):
+            route = f"/api/workers/inference/{path}"
+            with (
+                self.subTest(path=path),
+                patch(
+                    "simpletuner.simpletuner_sdk.server.routes.workers.validate_worker_token",
+                    new=AsyncMock(return_value=SimpleNamespace(worker_id="gpu")),
+                ) as authenticate,
+            ):
+                self.assertEqual(self.client.request(method, route, **kwargs).status_code, 422)
+                response = self.client.request(method, route, headers={"X-Worker-Token": "worker"}, **kwargs)
+                self.assertEqual(response.status_code, 409)
+                authenticate.assert_awaited_once_with("worker")
+
     def test_worker_checkpoint_reply_uses_worker_auth_on_published_listener(self):
         from uuid import uuid4
 
