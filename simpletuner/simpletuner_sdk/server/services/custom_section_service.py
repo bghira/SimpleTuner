@@ -26,7 +26,7 @@ class CustomSectionService:
         self.register_custom_section(
             tab="hardware",
             section_id="multi_node_setup",
-            title="Multi-node setup",
+            title="Worker selection & multi-node setup",
             icon="fas fa-server",
             template="components/worker_group_setup.html",
             order=15,

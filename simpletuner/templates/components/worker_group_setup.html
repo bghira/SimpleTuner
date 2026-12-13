@@ -1,18 +1,39 @@
-<section class="col-12" x-data="hardwareWorkerGroup()"
-         x-init="$watch('$store.trainer.activeEnvironment', () => refresh()); if ($store.trainer.activeEnvironment) refresh()"
+<section class="col-12 worker-selection" x-data="hardwareWorkerGroup()"
+         x-init="$watch('$store.trainer.activeEnvironment', () => { workerQuery = ''; refresh() }); if ($store.trainer.activeEnvironment) refresh()"
          @config-saved.window="refresh()" aria-label="{{ section.title }}">
-    <p>Choose the default workers for <strong x-text="$store.trainer.activeEnvironment || 'default'"></strong>.
-       The first host is machine rank 0.</p>
-    <button type="button" class="btn btn-sm btn-outline-secondary mb-2" :disabled="loading"
-            @click="refresh()">Refresh workers</button>
-    {% include 'components/worker_group_gpu_models.html' %}
+    <div class="worker-selection-intro">
+        <span>Test datasets on individual workers or save a group of two or more for
+            <strong x-text="$store.trainer.activeEnvironment || 'default'"></strong>.</span>
+        <a href="{{ docs_url('experimental/server/WORKERS.md') }}" target="_blank" rel="noopener">Worker setup
+            <i class="fas fa-external-link-alt" aria-hidden="true"></i></a>
+    </div>
+    <div class="worker-selection-tools">
+        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="loading"
+                aria-label="Refresh workers" @click="refresh()">
+            <i class="fas fa-sync-alt" :class="{ 'fa-spin': loading }" aria-hidden="true"></i> Refresh
+        </button>
+        {% include 'components/worker_group_gpu_models.html' %}
+        <div class="worker-search">
+            <i class="fas fa-search" aria-hidden="true"></i>
+            <input type="search" class="form-control" aria-label="Filter workers" placeholder="Filter by name, GPU, status…"
+                   x-ref="workerSearch" autocomplete="off" x-model="workerQuery" @input.stop @change.stop @keydown.enter.prevent>
+        </div>
+    </div>
     <p role="alert" x-show="error" x-text="error"></p>
-    <p x-show="!loading && !hasCompatiblePair">
-        Multi-node training requires at least two compatible CUDA workers.
-        <a href="{{ docs_url('experimental/server/WORKERS.md') }}" target="_blank" rel="noopener">Worker setup</a>
+    <div class="list-group worker-group-list mb-2">
+        {% with worker_list='filteredWorkers' %}{% include 'components/worker_group_choices.html' %}{% endwith %}
+    </div>
+    <div class="worker-selection-summary" role="status">
+        <span x-text="workerListSummary"></span>
+        <span x-show="selected.length" x-text="selected.length + ' selected'"></span>
+        <button type="button" class="btn btn-link btn-sm" x-show="workerQuery && !filteredWorkers.length && workers.length"
+                @click="workerQuery = ''; $refs.workerSearch.focus()">Clear filter</button>
+    </div>
+    <p class="small" x-show="!loading && workers.length && !hasCompatiblePair()">
+        <span x-show="groupHosts().length < 2">A saved group needs at least two connected CUDA workers with distributed addresses.</span>
+        <span x-show="groupHosts().length >= 2">Enable mixed GPU models to group these workers.</span>
     </p>
-    <div class="list-group worker-group-list mb-2">{% include 'components/worker_group_choices.html' %}</div>
-    <ol class="list-unstyled" aria-label="Machine ranks">
+    <ol class="list-unstyled" aria-label="Machine ranks" x-show="selected.length">
         <template x-for="(id, rank) in selected" :key="id">
             <li class="d-flex flex-wrap align-items-center gap-2 mb-2">
                 <div class="d-flex flex-wrap align-items-center gap-2 mw-100">
@@ -29,11 +50,13 @@
             </li>
         </template>
     </ol>
-    <p x-show="selected.length === 1">Choose a second worker, or clear the selection to use the Run picker.</p>
+    <p class="small" x-show="selected.length === 1">Add a compatible worker to save a group. To train on one worker, clear this selection and choose it in Run.</p>
     <div class="mb-3">
-        <button class="btn btn-sm btn-outline-primary" type="button" :disabled="!selected.length || loading || checkingDatasets"
-                @click="testDatasets()">Test datasets</button>
-        <small>Checks the saved dataset configuration on the selected workers. Save dataset changes first.</small>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="!selected.length || loading || checkingDatasets"
+                    @click="testDatasets()">Test datasets</button>
+            <small>Checks the saved configuration on the selected workers. Save dataset edits first.</small>
+        </div>
         <div aria-live="polite" aria-label="Dataset preflight results">
             <p x-show="checkingDatasets">Checking dataset access on the workers…</p>
             <p role="alert" x-show="datasetCheckError" x-text="datasetCheckError"></p>

@@ -19,6 +19,136 @@
     --bs-list-group-action-active-color: var(--text-primary);
 }
 
+.worker-selection-intro,
+.worker-selection-tools,
+.worker-selection-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.875rem;
+}
+
+.worker-selection-intro {
+    justify-content: space-between;
+    overflow-wrap: anywhere;
+}
+
+.worker-selection-intro a {
+    color: var(--accent-blue);
+}
+
+.worker-mixed-models {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    margin-bottom: 0;
+    cursor: pointer;
+}
+
+.worker-search {
+    position: relative;
+    flex: 1 1 13rem;
+    max-width: 20rem;
+    margin-left: auto;
+}
+
+.worker-search i {
+    position: absolute;
+    top: 50%;
+    left: 0.75rem;
+    transform: translateY(-50%);
+    color: var(--text-secondary);
+    pointer-events: none;
+}
+
+.worker-search input.form-control {
+    padding-left: 2.25rem !important;
+}
+
+.worker-selection-summary {
+    color: var(--text-secondary);
+}
+
+.worker-group-list .worker-choice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0;
+    padding: 0.625rem 0.875rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.worker-mixed-models input,
+.worker-choice input {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--accent-purple);
+}
+
+.worker-choice:has(input:disabled) {
+    cursor: not-allowed;
+}
+
+.worker-choice:has(input:checked) {
+    background: var(--card-bg-hover);
+}
+
+.worker-choice:has(input:enabled) strong,
+.worker-choice-rank {
+    color: var(--text-primary);
+}
+
+.worker-choice-info small,
+.worker-choice-state small {
+    display: block;
+}
+
+.worker-choice-state {
+    text-align: right;
+}
+
+.worker-choice-status::before {
+    content: '';
+    display: inline-block;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-right: 0.4rem;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.worker-choice-status[data-status="idle"]::before {
+    background: var(--bs-success);
+}
+
+.worker-choice-status[data-status="busy"]::before {
+    background: var(--bs-warning);
+}
+
+@media (max-width: 600px) {
+    .worker-search {
+        max-width: none;
+        flex-basis: 100%;
+    }
+
+    .worker-group-list .worker-choice {
+        grid-template-columns: auto minmax(0, 1fr);
+        row-gap: 0.2rem;
+    }
+
+    .worker-choice-state {
+        grid-column: 2;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+    }
+}
+
 /* Extend unified card styling to all custom card variants */
 .tab-fragment .card,
 .tab-fragment .checkpoint-card,
