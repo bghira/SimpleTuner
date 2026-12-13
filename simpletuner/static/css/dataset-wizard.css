@@ -266,6 +266,89 @@
     line-height: 1;
 }
 
+/* Dataset Wizard entry screen */
+.dataset-wizard-modal.choosing-setup {
+    max-width: 46rem;
+    color: var(--text-primary);
+    background: var(--colors-modal-surface);
+    border-color: var(--glass-border);
+}
+
+.dataset-wizard-modal.choosing-setup .modal-header {
+    position: static !important;
+    background: var(--colors-modal-surface);
+    border-color: var(--glass-border);
+}
+
+.dataset-wizard-modal.choosing-setup .dataset-setup {
+    flex: 1 1 auto;
+    padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+.dataset-setup section ~ section {
+    border-top: 1px solid var(--glass-border);
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+}
+
+.dataset-setup h6 {
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+.dataset-setup p,
+.dataset-preset-choices span {
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    margin-bottom: 0.75rem;
+}
+
+.dataset-type-choices,
+.dataset-preset-choices {
+    display: grid;
+    gap: var(--spacing-sm);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.75rem), 1fr));
+}
+
+.dataset-setup .dataset-type-choices .btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.625rem 0.25rem !important;
+    white-space: normal;
+    font-size: 0.8125rem;
+}
+
+.dataset-preset-choices {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.75rem), 1fr));
+}
+
+.dataset-preset-choices button {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.75rem;
+    text-align: left;
+    border-radius: var(--border-radius-md);
+    border: 1px solid var(--glass-border);
+    color: var(--text-primary);
+    background: var(--colors-surface-field);
+}
+
+.dataset-preset-choices span {
+    margin-bottom: 0;
+}
+
+.dataset-preset-choices button:enabled:hover,
+.dataset-preset-choices button:focus-visible {
+    border-color: var(--accent-purple);
+    background: var(--card-bg-hover);
+}
+
+.dataset-preset-choices button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 /* Alpine.js cloak */
 [x-cloak] {
     display: none !important;

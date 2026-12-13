@@ -2880,18 +2880,7 @@ function trainingWizardComponent() {
             const datasetWizard = datasetWizardEl ? Alpine.$data(datasetWizardEl) : null;
 
             if (datasetWizard && typeof datasetWizard.openWizard === 'function') {
-                // Set standalone config flag if needed
-                if (createStandalone) {
-                    datasetWizard.createNewConfig = true;
-                }
-
-                // Enable deferred commit mode - dataset wizard will prepare plan but not save
-                datasetWizard.deferCommit = true;
-                console.log('[TRAINING WIZARD] Enabled defer commit mode in dataset wizard');
-
-                // Open dataset wizard FIRST
-                console.log('[TRAINING WIZARD] Opening dataset wizard');
-                datasetWizard.openWizard();
+                datasetWizard.openWizard({ deferCommit: true, createNewConfig: createStandalone });
 
                 // Wait a tick to ensure wizardOpen is set to true
                 await new Promise(resolve => setTimeout(resolve, 50));

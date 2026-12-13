@@ -1296,23 +1296,22 @@ function dataloaderSectionComponent() {
         }
     },
 
-    onAddDatasetClick(type) {
-        if (type === 'video' && !this.isVideoModel) {
-            const confirmed = window.confirm('This model is not marked as video-capable. Add a video dataset anyway?');
-            if (!confirmed) {
-                return;
-            }
-        }
-        this.addDataset(type);
+    async addManualDataset(type) {
+        if (this.datasetConfigReadOnly || this.datasetsLoading || this.dataLoaderMode !== 'builder') return;
+        if (type === 'video' && !this.isVideoModel &&
+            !window.confirm('This model is not marked as video-capable. Add a video dataset anyway?')) return;
+        if (await this.trainer.addDataset(type)) this.finishBuilderSetup();
     },
 
-    addDataset(type) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.addDataset) {
-            window.showToast('Dataset builder not ready. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.addDataset(type);
+    async applyDatasetPreset(preset, name) {
+        if (this.datasetConfigReadOnly || this.datasetsLoading || this.dataLoaderMode !== 'builder') return;
+        if (await this.trainer.loadPreset(preset, name)) this.finishBuilderSetup();
+    },
+
+    finishBuilderSetup() {
+        this.clearDatasetSearch();
+        this.clearParameterFilter();
+        this.closeWizard();
     },
 
     removeDataset(datasetId) {
@@ -1340,15 +1339,6 @@ function dataloaderSectionComponent() {
             return;
         }
         trainer.switchDataLoaderMode(mode);
-    },
-
-    loadPreset(presetName) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.loadPreset) {
-            window.showToast('Cannot load preset. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.loadPreset(presetName);
     },
 
     hasFieldError(datasetId, fieldName) {

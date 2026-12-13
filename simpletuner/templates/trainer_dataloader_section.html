@@ -1,30 +1,5 @@
-<!-- Dataloader Configuration Section -->
-<script src="/static/js/dataloader-section-component.js?v={{ asset_version|default('20241206') }}"></script>
-<script>
-(() => {
-    if (window.dataloaderSectionComponent) {
-        return;
-    }
-    const src = '/static/js/dataloader-section-component.js?v={{ asset_version|default('20241206') }}';
-    try {
-        const request = new XMLHttpRequest();
-        request.open('GET', src, false);
-        request.send(null);
-        if (request.status >= 200 && request.status < 300 && request.responseText) {
-            Function(request.responseText)();
-        } else {
-            console.error('Failed to load dataloader section component script', request.status, request.statusText);
-        }
-    } catch (error) {
-        console.error('Error loading dataloader section component script', error);
-    }
-})();
-</script>
-
-<div id="dataloaderSection" data-builder="alpine" x-data="dataloaderSectionComponent()"
+<div id="dataloaderSection" data-builder="alpine"
      x-init="(() => {
-        init();
-
         const notifyStoreReady = () => {
             onStoreReady();
             $el.dispatchEvent(new CustomEvent('store-ready'));
@@ -85,167 +60,26 @@
     <div x-show="storeReady">
         <p x-show="!datasetsLoading && trainer.remoteDatasetConfig?.error" class="alert alert-secondary" role="status"
            x-text="trainer.remoteDatasetConfig?.error"></p>
-        <!-- Mode Switcher (desktop) -->
-        <div class="mode-switcher mb-3" x-show.important="!datasetConfigReadOnly" x-cloak>
-            <button type="button" class="btn"
-                    :class="{ 'active': dataLoaderMode === 'builder' }"
-                    @click="switchDataLoaderMode('builder')"
-                    :disabled="!storeReady">
-                <i class="fas fa-tools"></i> Builder Mode
-            </button>
-            <button type="button" class="btn"
-                    :class="{ 'active': dataLoaderMode === 'json' }"
-                    @click="switchDataLoaderMode('json')"
-                    :disabled="!storeReady">
-                <i class="fas fa-code"></i> JSON Mode
-            </button>
-        </div>
-
-        <!-- Unified Actions Row (mobile) - All buttons in one row -->
-        <div class="dataset-actions-row" x-show.important="!datasetConfigReadOnly" x-cloak>
-            <button type="button" class="btn"
-                    :class="{ 'active': dataLoaderMode === 'builder' }"
-                    @click="switchDataLoaderMode('builder')"
-                    :disabled="!storeReady"
-                    aria-label="Switch to builder mode">
-                <i class="fas fa-tools"></i><span>Builder</span>
-            </button>
-            <button type="button" class="btn"
-                    :class="{ 'active': dataLoaderMode === 'json' }"
-                    @click="switchDataLoaderMode('json')"
-                    :disabled="!storeReady"
-                    aria-label="Switch to JSON mode">
-                <i class="fas fa-code"></i><span>JSON</span>
-            </button>
-            <button type="button" class="btn btn-primary"
-                    @click.prevent="openNewConfigModal ? openNewConfigModal() : null"
-                    title="Create a new multidatabackend configuration file"
-                    aria-label="Create new configuration">
-                <i class="fas fa-file-plus"></i><span>New</span>
-            </button>
-            <button type="button" class="btn btn-success"
-                    @click.prevent="openWizard ? openWizard() : null"
-                    title="Add a dataset to the current configuration"
-                    aria-label="Open dataset wizard">
-                <i class="fas fa-magic"></i><span>Wizard</span>
+        <div class="dataset-editor-tools" x-show.important="!datasetConfigReadOnly" x-cloak>
+            <div class="mode-switcher" role="group" aria-label="Editor mode">
+                <button type="button" class="btn btn-sm" :class="dataLoaderMode === 'builder' ? 'btn-primary' : 'btn-outline-secondary'"
+                        :aria-pressed="dataLoaderMode === 'builder'" @click="switchDataLoaderMode('builder')">
+                    <i class="fas fa-tools"></i> Builder
+                </button>
+                <button type="button" class="btn btn-sm" :class="dataLoaderMode === 'json' ? 'btn-primary' : 'btn-outline-secondary'"
+                        :aria-pressed="dataLoaderMode === 'json'" @click="switchDataLoaderMode('json')">
+                    <i class="fas fa-code"></i> JSON
+                </button>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="datasetsLoading"
+                    @click="openWizard()" aria-haspopup="dialog" id="open-dataset-wizard">
+                <i class="fas fa-magic me-1"></i> Dataset Wizard
             </button>
         </div>
 
     <!-- Builder Mode -->
     <template x-if="dataLoaderMode === 'builder'">
     <div>
-        <!-- Presets -->
-        <div class="preset-container mb-4" x-show="!datasetConfigReadOnly">
-            <h6 class="subsection-title">Quick Start Presets</h6>
-            <div class="preset-grid">
-                <button type="button" class="preset-btn" data-preset="simple-local" @click="loadPreset('simple-local')" :disabled="!storeReady">
-                    <div class="preset-name">Simple Local</div>
-                    <div class="preset-description">Basic local image training setup</div>
-                </button>
-                <button type="button" class="preset-btn" data-preset="aws-with-local-cache" @click="loadPreset('aws-with-local-cache')" :disabled="!storeReady">
-                    <div class="preset-name">AWS with Local Cache</div>
-                    <div class="preset-description">Cloud storage with fast local caching</div>
-                </button>
-                <button type="button" class="preset-btn" data-preset="video-training"
-                        @click="loadPreset('video-training')"
-                        :disabled="!storeReady || !isVideoModel"
-                        :title="isVideoModel ? 'Load video training preset' : 'Video training is only available for video models'">
-                    <div class="preset-name">Video Training</div>
-                    <div class="preset-description">Configuration for video model training</div>
-                </button>
-                <button type="button" class="preset-btn" data-preset="controlnet-training" @click="loadPreset('controlnet-training')"
-                        :disabled="!storeReady || !conditioningSupported"
-                        :title="conditioningSupported ? 'Load control-focused preset' : 'Active model does not support conditioning features'">
-                    <div class="preset-name">ControlNet Training</div>
-                    <div class="preset-description">Setup with conditioning generation</div>
-                </button>
-            </div>
-        </div>
-
-        <!-- Dataset Builder Header: Search and View Toggle -->
-        <div class="dataset-builder-header mb-3" x-show="!datasetsLoading && datasets.length > 0">
-            <!-- Dataset Search -->
-            <div class="dataset-search">
-                <div class="input-group input-group-sm">
-                    <span class="input-group-text"><i class="fas fa-search"></i></span>
-                    <input type="text"
-                           class="form-control"
-                           x-model="datasetSearchQuery"
-                           placeholder="Search datasets...">
-                    <button type="button" class="btn btn-outline-secondary"
-                            x-show="datasetSearchQuery"
-                            @click="clearDatasetSearch()">
-                        <i class="fas fa-times"></i>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Parameter Filter -->
-            <div class="parameter-filter">
-                <div class="input-group input-group-sm">
-                    <span class="input-group-text"><i class="fas fa-filter"></i></span>
-                    <input type="text"
-                           class="form-control"
-                           x-model="parameterFilterQuery"
-                           placeholder="Filter options...">
-                    <button type="button" class="btn btn-outline-secondary"
-                            x-show="parameterFilterQuery"
-                            @click="clearParameterFilter()">
-                        <i class="fas fa-times"></i>
-                    </button>
-                </div>
-            </div>
-
-            <!-- View Toggle -->
-            <div class="view-toggle btn-group btn-group-sm">
-                <button type="button" class="btn"
-                        :class="viewMode === 'list' ? 'btn-primary' : 'btn-outline-secondary'"
-                        @click="setViewMode('list')"
-                        title="List view">
-                    <i class="fas fa-list"></i>
-                </button>
-                <button type="button" class="btn"
-                        :class="viewMode === 'cards' ? 'btn-primary' : 'btn-outline-secondary'"
-                        @click="setViewMode('cards')"
-                        title="Grid view">
-                    <i class="fas fa-th-large"></i>
-                </button>
-            </div>
-        </div>
-
-        <!-- Add Dataset Buttons -->
-        <div class="mb-4" x-show="!datasetConfigReadOnly">
-            <h6 class="subsection-title">Add Dataset Manually</h6>
-            <p class="text-muted small mb-3">Configure individual datasets with custom settings. For guided setup, use the Dataset Wizard above.</p>
-            <div class="add-dataset-container">
-                <button type="button" class="add-dataset-btn" @click="addDataset('image')" x-show="!isAudioModel">
-                    <i class="fas fa-plus"></i> 🖼️ Add Image Dataset
-                </button>
-                <button type="button" class="add-dataset-btn"
-                        @click="onAddDatasetClick('video')"
-                        :disabled="!storeReady"
-                        :title="isVideoModel ? 'Add a video dataset' : 'Add a video dataset (advanced users only)'"
-                        x-show="!isAudioModel">
-                    <i class="fas fa-plus"></i> 🎬 Add Video Dataset
-                </button>
-                <button type="button" class="add-dataset-btn" @click="addDataset('audio')" x-show="isAudioModel">
-                    <i class="fas fa-plus"></i> 🎵 Add Audio Dataset
-                </button>
-                <button type="button" class="add-dataset-btn" @click="addDataset('text_embeds')">
-                    <i class="fas fa-plus"></i> 💾 Add Text Embeds
-                </button>
-                <button type="button" class="add-dataset-btn" @click="addDataset('image_embeds')">
-                    <i class="fas fa-plus"></i> 💾 Add Image Embeds
-                </button>
-                <button type="button" class="add-dataset-btn"
-                        @click="addDataset('conditioning')"
-                        :disabled="!conditioningSupported"
-                        :title="conditioningSupported ? 'Add a conditioning dataset' : 'No supported model features for conditioning'">
-                    <i class="fas fa-plus"></i> 🎨 Add Conditioning
-                </button>
-            </div>
-        </div>
-
         <!-- Loading Indicator -->
         <div x-show="datasetsLoading" class="text-center py-4">
             <div class="spinner-border text-primary" role="status">
@@ -255,7 +89,60 @@
         </div>
 
         <!-- Dataset List -->
-        <div class="dataset-list" x-show="!datasetsLoading">
+        <div class="dataset-list" x-show.important="!datasetsLoading">
+            <div class="dataset-builder-header">
+                <h6 class="mb-0">Datasets <span class="badge bg-secondary ms-1" x-text="datasets.length"></span></h6>
+                <div class="dataset-list-tools" x-show.important="datasets.length > 0">
+                    <!-- Dataset Search -->
+                    <div class="dataset-search">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text"><i class="fas fa-search"></i></span>
+                            <input type="text"
+                                   class="form-control"
+                                   x-model="datasetSearchQuery"
+                                   aria-label="Search datasets" placeholder="Search datasets">
+                            <button type="button" class="btn btn-outline-secondary"
+                                    x-show="datasetSearchQuery"
+                                    aria-label="Clear dataset search" @click="clearDatasetSearch()">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Parameter Filter -->
+                    <div class="parameter-filter">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text"><i class="fas fa-filter"></i></span>
+                            <input type="text"
+                                   class="form-control"
+                                   x-model="parameterFilterQuery"
+                                   aria-label="Filter settings in datasets" placeholder="Filter settings"
+                                   title="Show matching settings inside dataset editors">
+                            <button type="button" class="btn btn-outline-secondary"
+                                    x-show="parameterFilterQuery"
+                                    aria-label="Clear settings filter" @click="clearParameterFilter()">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- View Toggle -->
+                    <div class="view-toggle btn-group btn-group-sm">
+                        <button type="button" class="btn"
+                                :class="viewMode === 'list' ? 'btn-primary' : 'btn-outline-secondary'"
+                                @click="setViewMode('list')"
+                                :aria-pressed="viewMode === 'list'" aria-label="List view" title="List view">
+                            <i class="fas fa-list"></i>
+                        </button>
+                        <button type="button" class="btn"
+                                :class="viewMode === 'cards' ? 'btn-primary' : 'btn-outline-secondary'"
+                                @click="setViewMode('cards')"
+                                :aria-pressed="viewMode === 'cards'" aria-label="Grid view" title="Grid view">
+                            <i class="fas fa-th-large"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
             <div class="alert alert-warning align-items-start gap-2 mb-3"
                  x-bind:class="{ 'd-flex': requiresStrictI2VDatasets && videoDatasetCount === 0 }"
                  x-show="requiresStrictI2VDatasets && videoDatasetCount === 0"
@@ -282,7 +169,7 @@
             <div x-show="parameterFilterQuery"
                  class="alert alert-secondary small py-2 mb-3" x-cloak>
                 <i class="fas fa-eye-slash"></i>
-                Filtering options by "<span x-text="parameterFilterQuery"></span>" — some fields may be hidden
+                Showing settings matching "<span x-text="parameterFilterQuery"></span>" inside dataset editors
                 <button type="button" class="btn btn-link btn-sm p-0 ms-2" @click="clearParameterFilter()">Show all</button>
             </div>
 
@@ -334,7 +221,7 @@
         {% include 'components/dataloader/dataset_modal.html' %}
 
         <!-- Save Buttons -->
-        <div class="mt-3 d-flex gap-2" x-show.important="!datasetConfigReadOnly">
+        <div class="mt-3 d-flex flex-wrap gap-2" x-show.important="!datasetConfigReadOnly">
             <button type="button" class="btn"
                     :class="{'btn-warning': hasUnsavedChanges, 'btn-primary': !hasUnsavedChanges}"
                     @click="saveDatasets()">

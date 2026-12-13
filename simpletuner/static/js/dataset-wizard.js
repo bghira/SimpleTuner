@@ -55,7 +55,7 @@
         }
     });
 
-    window.datasetWizardComponent = function(browserOnly = false) {
+    window.datasetWizardComponent = function(browserOnly = false, dataloaderChoices = [], initialDataloader = '') {
         console.log('[WIZARD] datasetWizardComponent function called (Alpine initializing component)');
         return {
             // Hint management (must be spread inside component to preserve getters)
@@ -74,6 +74,7 @@
 
             // Modal state
             wizardOpen: false,
+            choosingSetup: false,
             wizardStep: 1,
             wizardTitle: 'Create Dataset - Step 1',
             saving: false,
@@ -388,25 +389,19 @@
                 }
             },
 
-            async openWizard() {
-                console.log('[WIZARD] Opening wizard...');
+            async openWizard({ deferCommit = false, createNewConfig = false } = {}) {
                 this.resetWizard();
-
-                // Load existing datasets to check for text_embeds and validate IDs
-                await this.loadExistingConfig();
-
+                this.deferCommit = deferCommit;
+                this.createNewConfig = createNewConfig;
+                this.pendingDatasetPlan = null;
+                this.choosingSetup = !deferCommit;
                 this.wizardOpen = true;
-                console.log('[WIZARD] wizardOpen set to:', this.wizardOpen);
+                if (deferCommit) await this.loadExistingConfig();
+            },
 
-                // Debug: Check modal element after state change
-                setTimeout(() => {
-                    const modal = document.querySelector('.modal-backdrop');
-                    console.log('[WIZARD] Modal element:', modal);
-                    if (modal) {
-                        console.log('[WIZARD] Modal display:', window.getComputedStyle(modal).display);
-                        console.log('[WIZARD] Modal visibility:', window.getComputedStyle(modal).visibility);
-                    }
-                }, 100);
+            async startGuidedSetup() {
+                this.choosingSetup = false;
+                await this.loadExistingConfig();
             },
 
             closeWizard() {
@@ -416,6 +411,7 @@
                     }
                 }
                 this.wizardOpen = false;
+                this.datasetQueue = [];
                 this.resetWizard();
             },
 
@@ -643,6 +639,8 @@
             wizardPrevStep() {
                 if (this.wizardStep > 1) {
                     this.wizardStep--;
+                } else if (!this.deferCommit && !this.datasetQueue.length) {
+                    this.choosingSetup = true;
                 }
                 this.updateWizardTitle();
             },
@@ -1856,6 +1854,36 @@
                 }
             },
 
+            dataloaderChoices,
+            currentEnvironmentOnly: false,
+
+            get activeDataloader() {
+                const trainer = Alpine.store('trainer');
+                const values = trainer.configValues || {};
+                const active = trainer.activeEnvironmentConfig || {};
+                const path = values.data_backend_config || values['--data_backend_config']
+                    || active.data_backend_config || active['--data_backend_config'] || initialDataloader;
+                const match = this.dataloaderChoices.find(option => option.value === path || option.path === path);
+                if (match) return match;
+                const relative = this.dataloaderChoices.find(option => path.endsWith('/' + option.path));
+                return relative || { environment: trainer.activeEnvironment, path };
+            },
+
+            get visibleDataloaders() {
+                const env = Alpine.store('trainer').activeEnvironment;
+                if (!this.currentEnvironmentOnly || !env) return this.dataloaderChoices;
+                return this.dataloaderChoices.filter(option => option.environment.toLowerCase() === env.toLowerCase());
+            },
+
+            async selectDataloader(option) {
+                const trainer = Alpine.store('trainer');
+                if (trainer.datasetConfigReadOnly || this.activeDataloader.value === option.value) return;
+                trainer.configValues.data_backend_config = option.value;
+                trainer.configValues['--data_backend_config'] = option.value;
+                trainer.markFormDirty();
+                await trainer.loadDatasetsFromConfig(option.value);
+            },
+
             // New Configuration Modal State & Methods
             showNewConfigModal: false,
             newConfigName: '',
@@ -2049,84 +2077,11 @@
                         console.error('[NEW CONFIG] Failed to update trainer store after config creation:', trainerError);
                     }
 
-                    // Keep the datasets dropdown in sync with the newly-created config
-                    try {
-                        const dropdown = document.querySelector('[data-field-id="datasets_page_data_backend_config"]');
-                        if (dropdown && finalConfigPath) {
-                            const menu = dropdown.querySelector('.dataset-dropdown-menu');
-                            const displayEnv =
-                                environmentLabel
-                                || (finalConfigPath.includes('/') ? finalConfigPath.split('/')[0] : finalConfigPath);
-                            const displayPath = returnedPath || finalConfigPath;
-
-                            if (menu) {
-                                let optionFound = false;
-                                menu.querySelectorAll('.dataset-option').forEach(option => {
-                                    if (optionFound) {
-                                        return;
-                                    }
-                                    if ((option.dataset.value || '') === finalConfigPath) {
-                                        optionFound = true;
-                                        option.dataset.environment = displayEnv;
-                                        option.dataset.path = displayPath;
-                                        option.innerHTML = `
-                                            <span class="d-flex justify-content-between align-items-center w-100">
-                                                <span class="dataset-env">${displayEnv}</span>
-                                                <span class="dataset-path">${displayPath}</span>
-                                            </span>
-                                        `;
-                                    }
-                                });
-
-                                if (!optionFound) {
-                                    const optionButton = document.createElement('button');
-                                    optionButton.type = 'button';
-                                    optionButton.className = 'dropdown-item dataset-option';
-                                    optionButton.dataset.value = finalConfigPath;
-                                    optionButton.dataset.environment = displayEnv;
-                                    optionButton.dataset.path = displayPath;
-                                    optionButton.innerHTML = `
-                                        <span class="d-flex justify-content-between align-items-center w-100">
-                                            <span class="dataset-env">${displayEnv}</span>
-                                            <span class="dataset-path">${displayPath}</span>
-                                        </span>
-                                    `;
-
-                                    const divider = menu.querySelector('.dropdown-divider');
-                                    const manageLink = menu.querySelector('a.dropdown-item');
-                                    if (divider) {
-                                        menu.insertBefore(optionButton, divider);
-                                    } else if (manageLink) {
-                                        menu.insertBefore(optionButton, manageLink);
-                                    } else {
-                                        menu.appendChild(optionButton);
-                                    }
-                                }
-                            }
-
-                            if (typeof window.__setDatasetSelection === 'function') {
-                                window.__setDatasetSelection(dropdown, displayEnv, displayPath, finalConfigPath);
-                            } else {
-                                const hiddenInput = dropdown.querySelector('input[type="hidden"]');
-                                if (hiddenInput) {
-                                    hiddenInput.value = finalConfigPath;
-                                }
-                                const toggleLabel = dropdown.querySelector('.dataset-toggle-label');
-                                if (toggleLabel) {
-                                    toggleLabel.innerHTML = `
-                                        <span class="dataset-env">${displayEnv}</span>
-                                        <span class="dataset-path">${displayPath}</span>
-                                    `;
-                                }
-                            }
-
-                            if (typeof window.__refreshDatasetDropdowns === 'function') {
-                                window.__refreshDatasetDropdowns();
-                            }
-                        }
-                    } catch (dropdownError) {
-                        console.error('[NEW CONFIG] Failed to update dataset dropdown:', dropdownError);
-                    }
+                    this.dataloaderChoices.push({
+                        environment: environmentLabel,
+                        path: returnedPath || finalConfigPath,
+                        value: finalConfigPath
+                    });
 
                     // Close the modal
                     this.closeNewConfigModal();

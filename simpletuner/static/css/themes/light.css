@@ -719,13 +719,6 @@ body[data-theme="light"] .btn-link:hover {
   color: #0000c0 !important;
 }
 
-/* Mode switcher button - white text on blue */
-body[data-theme="light"] .mode-switcher,
-body[data-theme="light"] .mode-switcher .btn,
-body[data-theme="light"] .mode-switcher button {
-  color: #ffffff !important;
-}
-
 /* Button group color swap */
 body[data-theme="light"] .btn-group .btn-primary {
   background: #008000;

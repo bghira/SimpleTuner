@@ -91,7 +91,7 @@ class ConfigsService:
         resolved = candidate.resolve(strict=False)
 
         try:
-            resolved.relative_to(base_dir)
+            resolved.relative_to(base_dir.resolve(strict=False))
         except ValueError as exc:
             raise ConfigServiceError(
                 "Dataloader configs must live within the configs directory",
