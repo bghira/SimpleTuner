@@ -190,6 +190,25 @@ class WebhookLoggerTests(unittest.TestCase):
             self.assertFalse(discovery_logger.isEnabledFor(logging.INFO))
             self.assertTrue(discovery_logger.isEnabledFor(logging.WARNING))
 
+    def test_console_omits_routine_io_but_keeps_failures_and_request_summaries(self):
+        from simpletuner.helpers import log_format
+
+        cases = [
+            ("aiosqlite", logging.DEBUG, "executing %s", ("fetchall",), False),
+            ("aiosqlite", logging.DEBUG, "operation %s completed", ("fetchall",), False),
+            ("aiosqlite", logging.DEBUG, "returning exception %s", ("database is locked",), True),
+            ("httpcore.connection", logging.DEBUG, "connect_tcp.started host='127.0.0.1'", (), False),
+            ("httpcore2.http11", logging.DEBUG, "receive_response_headers.complete return_value=200", (), False),
+            ("httpcore.connection", logging.DEBUG, "connect_tcp.failed exception=ConnectTimeout()", (), True),
+            ("httpcore.http11", logging.WARNING, "response_closed.complete", (), True),
+            ("httpx", logging.DEBUG, "HTTP Request: GET /ready", (), True),
+        ]
+        for name, level, message, args, expected in cases:
+            with self.subTest(name=name, message=message):
+                record = logging.LogRecord(name, level, __file__, 0, message, args, None)
+                self.assertEqual(bool(log_format.console_handler.filter(record)), expected)
+                self.assertTrue(log_format.file_handler.filter(record))
+
     def test_http_request_summary_uses_debug_severity(self):
         from simpletuner.helpers import log_format
 

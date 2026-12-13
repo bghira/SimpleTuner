@@ -462,7 +462,7 @@ class QueueScheduler:
             team_running=team_running,
         )
 
-        if decision.entry is None:
+        if pending_entries and decision.entry is None:
             logger.debug("No job ready: %s", decision.reason)
 
         return decision.entry
