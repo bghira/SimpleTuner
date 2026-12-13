@@ -30,7 +30,6 @@ from .cloud._shared import (
     MetricsResponse,
     SystemStatusResponse,
     get_job_store,
-    get_period_days,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,6 +37,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/metrics", tags=["metrics"])
 
 # Include metrics configuration sub-router at /config
+from .cloud.metrics import check_cost_limit
 from .cloud.metrics_config import router as metrics_config_router
 
 router.include_router(metrics_config_router, prefix="/config")
@@ -122,48 +122,6 @@ async def get_training_run_report(
     return FileResponse(path, media_type="text/html")
 
 
-async def check_cost_limit(store, provider: str) -> CostLimitStatusResponse:
-    """Check cost limit status for a provider."""
-    config = await store.get_provider_config(provider)
-
-    enabled = config.get("cost_limit_enabled", False)
-    if not enabled:
-        return CostLimitStatusResponse(enabled=False, message="Cost limits not configured")
-
-    limit_amount = config.get("cost_limit_amount")
-    period = config.get("cost_limit_period", "monthly")
-    action = config.get("cost_limit_action", "warn")
-
-    if not limit_amount or limit_amount <= 0:
-        return CostLimitStatusResponse(enabled=False, message="No limit amount set")
-
-    days = get_period_days(period)
-    summary = await store.get_metrics_summary(days=days)
-    current_spend = summary.get("total_cost_30d", 0.0)
-
-    percent_used = (current_spend / limit_amount) * 100 if limit_amount > 0 else 0
-    is_exceeded = current_spend >= limit_amount
-    is_warning = percent_used >= 80 and not is_exceeded
-
-    message = None
-    if is_exceeded:
-        message = f"Spending limit exceeded: ${current_spend:.2f} / ${limit_amount:.2f} ({period})"
-    elif is_warning:
-        message = f"Approaching limit: ${current_spend:.2f} / ${limit_amount:.2f} ({period})"
-
-    return CostLimitStatusResponse(
-        enabled=True,
-        limit_amount=limit_amount,
-        period=period,
-        action=action,
-        current_spend=current_spend,
-        percent_used=round(percent_used, 1),
-        is_exceeded=is_exceeded,
-        is_warning=is_warning,
-        message=message,
-    )
-
-
 @router.get("", response_model=MetricsResponse)
 async def get_metrics(
     days: int = Query(30, ge=1, le=365, description="Number of days for metrics period"),
@@ -178,8 +136,8 @@ async def get_metrics(
     return MetricsResponse(
         credit_balance=None,
         estimated_jobs_remaining=None,
-        total_cost=summary.get("total_cost_30d", 0.0),
-        job_count=summary.get("job_count_30d", 0),
+        total_cost=summary.get("total_cost_usd", 0.0),
+        job_count=summary.get("job_count", 0),
         avg_job_duration_seconds=summary.get("avg_job_duration_seconds"),
         jobs_by_status=summary.get("jobs_by_status", {}),
         cost_by_day=cost_by_day,
@@ -205,7 +163,7 @@ async def refresh_billing(
         estimated_jobs = None
         if credit_balance is not None and credit_balance > 0:
             provider_config = await store.get_provider_config("replicate")
-            default_cost = get_default_hardware_cost_per_hour(store)
+            default_cost = await get_default_hardware_cost_per_hour(store)
             avg_job_cost = provider_config.get("avg_job_cost_usd", default_cost)
             estimated_jobs = int(credit_balance / avg_job_cost)
 

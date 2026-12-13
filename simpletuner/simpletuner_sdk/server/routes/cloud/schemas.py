@@ -177,6 +177,9 @@ class CostLimitStatusResponse(BaseModel):
     period: Optional[str] = None
     action: Optional[str] = None
     current_spend: float = 0.0
+    reserved_usd: float = 0.0
+    estimated_usd: float = 0.0
+    billed_usd: float = 0.0
     percent_used: float = 0.0
     is_exceeded: bool = False
     is_warning: bool = False

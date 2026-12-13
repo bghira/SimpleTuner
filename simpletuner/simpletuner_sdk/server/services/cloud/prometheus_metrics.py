@@ -291,7 +291,7 @@ class CloudMetricsCollector:
                     name="simpletuner_jobs_total",
                     help_text="Total number of jobs in the last 30 days",
                     metric_type="gauge",
-                    values=[MetricValue(value=summary.get("job_count_30d", 0))],
+                    values=[MetricValue(value=summary.get("job_count", 0))],
                 )
             )
 
@@ -301,7 +301,7 @@ class CloudMetricsCollector:
                     name="simpletuner_cost_usd_total",
                     help_text="Total cost in USD in the last 30 days",
                     metric_type="gauge",
-                    values=[MetricValue(value=summary.get("total_cost_30d", 0.0))],
+                    values=[MetricValue(value=summary.get("total_cost_usd", 0.0))],
                 )
             )
 
@@ -589,35 +589,23 @@ class CloudMetricsCollector:
 
         try:
             from .container import get_job_store
-            from .storage.provider_config_store import ProviderConfigStore
+            from .spending import provider_status
 
-            config_store = ProviderConfigStore()
             job_store = get_job_store()
-
-            for provider in ["replicate"]:
-                config = await config_store.get(provider)
-
-                # Cost limit metrics
-                if config.get("cost_limit_enabled"):
-                    limit_amount = config.get("cost_limit_amount", 0)
-                    period = config.get("cost_limit_period", "monthly")
-
-                    # Get current spend
-                    days = {"daily": 1, "weekly": 7, "monthly": 30}.get(period, 30)
-                    summary = await job_store.get_metrics_summary(days=days)
-                    current_spend = summary.get("total_cost_30d", 0.0)
-
-                    percent_used = (current_spend / limit_amount) * 100 if limit_amount > 0 else 0
-
-                    metrics.append(
-                        Metric(
-                            name="simpletuner_cost_limit_percent_used",
-                            help_text="Cost limit usage percentage",
-                            metric_type="gauge",
-                            values=[MetricValue(value=percent_used, labels={"provider": provider})],
-                        )
+            values = []
+            for provider in ("replicate", "vast"):
+                result = await provider_status(job_store, provider)
+                if result["enabled"]:
+                    values.append(MetricValue(value=result["percent_used"], labels={"provider": provider}))
+            if values:
+                metrics.append(
+                    Metric(
+                        name="simpletuner_cost_limit_percent_used",
+                        help_text="Cost limit usage percentage",
+                        metric_type="gauge",
+                        values=values,
                     )
-
+                )
         except Exception as exc:
             logger.debug("Provider metrics not available: %s", exc)
 
