@@ -31,11 +31,16 @@ class WorkerCostTests(unittest.IsolatedAsyncioTestCase):
             await current_worker_costs(SimpleNamespace(has_permission=lambda _: False))
         self.assertEqual(error.exception.status_code, 403)
 
-    def test_recycled_container_requires_confirmed_stop_and_no_pending_start(self):
+    def test_new_and_recycled_containers_require_confirmed_stop_and_no_pending_start(self):
         stopped = dict(id=42, cur_state="stopped", intended_status="stopped")
-        self.assertTrue(VastInstance(**stopped, actual_status="loading", next_state="stopped").stopped)
-        self.assertFalse(VastInstance(**stopped, actual_status="loading").stopped)
-        for state in ("exited", "stopped", "loading"):
+        for state in ("created", "loading"):
+            self.assertTrue(VastInstance(**stopped, actual_status=state, next_state="stopped").stopped)
+            self.assertFalse(VastInstance(**stopped, actual_status=state).stopped)
+            for key in ("cur_state", "intended_status"):
+                self.assertFalse(
+                    VastInstance(**{**stopped, key: "running"}, actual_status=state, next_state="stopped").stopped
+                )
+        for state in ("exited", "stopped", "loading", "created"):
             self.assertFalse(VastInstance(**stopped, actual_status=state, next_state="running").stopped)
         for state in ("running", "scheduling", None):
             self.assertFalse(VastInstance(**stopped, actual_status=state, next_state="stopped").stopped)
@@ -62,10 +67,18 @@ class WorkerCostTests(unittest.IsolatedAsyncioTestCase):
     async def test_stopped_inventory_does_not_allow_deletion_during_start_or_stop(self):
         client = AsyncMock()
         client.list_instances.return_value = [
-            VastInstance(id=1, label="a", cur_state="stopped", intended_status="stopped", actual_status="exited")
+            VastInstance(
+                id=1,
+                label="a",
+                cur_state="stopped",
+                intended_status="stopped",
+                next_state="stopped",
+                actual_status="created",
+            )
         ]
         node = worker("a", "vast", vast_instance="1")
         with patch.object(providers.VastPoolProvider, "client", return_value=client):
+            self.assertTrue((await worker_costs([node], 7))["a"].can_delete)
             for field, value in (
                 ("status", WorkerStatus.STARTING),
                 ("power_session", {"stopping": True}),

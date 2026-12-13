@@ -2,6 +2,7 @@
 
 import logging
 import math
+import sqlite3
 import time
 from uuid import uuid4
 
@@ -33,6 +34,19 @@ CONNECTION_TIMEOUT_MESSAGE = "The Vast worker did not connect in time. Check the
 STOPPED_RETENTION_SECONDS = 15 * 60
 
 
+async def _stopped_instance(worker) -> VastInstance | None:
+    try:
+        client = await VastPoolProvider(worker.user_id).client()
+        data = await client.worker_instance(int(worker.labels["vast_instance"]), worker.worker_id)
+        instance = VastInstance.model_validate(data)
+        return instance if instance.stopped else None
+    except VastInstanceMissing:
+        # The setting still applies to the next rental for this worker.
+        return None
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RentalConflict("Could not verify the Vast.ai rental. Check the instance and API key.") from exc
+
+
 async def rental_cleanup_changes(worker, enabled: bool) -> dict:
     """Start the grace period now only for a confirmed, already stopped rental."""
     rental = {**(worker.vast_rental or {}), "delete_stopped": enabled}
@@ -47,34 +61,82 @@ async def rental_cleanup_changes(worker, enabled: bool) -> dict:
             raise RentalConflict("Worker scheduler unavailable.")
         changes["power_session"] = manager.new_power_session(worker.labels["vast_instance"])
     elif not worker.power_session and worker.status.value == "offline" and not rental.get("delete_at"):
-        try:
-            client = await VastPoolProvider(worker.user_id).client()
-            instance = await client.worker_instance(int(worker.labels["vast_instance"]), worker.worker_id)
-            if VastInstance.model_validate(instance).stopped:
-                rental["delete_at"] = time.time() + STOPPED_RETENTION_SECONDS
-        except VastInstanceMissing:
-            # The setting still applies to the next rental for this worker.
-            return changes
-        except (httpx.HTTPError, ValueError) as exc:
-            raise RentalConflict("Could not verify the Vast.ai rental. Check the instance and API key.") from exc
+        if await _stopped_instance(worker):
+            rental["delete_at"] = time.time() + STOPPED_RETENTION_SECONDS
     return changes
 
 
-async def expire_stopped_rental(manager, worker):
+async def _recover_created_rental(manager, worker):
+    """Repair explicit cleanup requests missed before Vast's created state was recognized."""
+    from ...routes.workers import is_worker_connected, worker_scheduling_lock
+    from .audit import AuditEventType, get_audit_store
+
+    # The registration default only takes effect after the first job.
+    events = await get_audit_store().query(
+        event_types=[AuditEventType.CONFIG_CHANGED.value],
+        actor_id=worker.user_id,
+        target_type="worker",
+        target_id=worker.worker_id,
+        since=worker.created_at.isoformat(),
+        limit=-1,
+    )
+    requested = next((e.details["delete_stopped"] for e in events if "delete_stopped" in e.details), None)
+    if requested is not True:
+        return
+
+    async with worker_scheduling_lock(worker.worker_id):
+        instance = await _stopped_instance(worker)
+        if not instance or instance.actual_status != "created" or is_worker_connected(worker.worker_id):
+            return
+        latest = await manager.worker_repository.get_worker(worker.worker_id)
+        if latest != worker:
+            return
+        await manager.worker_repository.update_worker(
+            worker.worker_id,
+            {"vast_rental": {**worker.vast_rental, "delete_at": time.time() + STOPPED_RETENTION_SECONDS}},
+            expected_job_id=None,
+            expected_power_session=None,
+            expected_vast_rental=worker.vast_rental,
+        )
+
+
+async def reconcile_stopped_rentals(manager, workers, now: float, retries: set[str] | None) -> set[str]:
+    """Check expired timers every pass. Look for missed timers only at startup or after a failed check."""
     from .auth.user_store import UserStore
 
-    owner = await UserStore().get_user(worker.user_id)
-    if (
-        not owner
-        or not owner.is_active
-        or not owner.has_permission("admin.workers")
-        or not owner.has_permission("api.access")
-    ):
-        return
-    try:
-        await delete_stopped_rental(manager, worker, worker.labels["vast_instance"], scheduled=True)
-    except (httpx.HTTPError, RentalConflict, KeyError) as exc:
-        logger.warning("Could not release stopped worker %s (%s). Retrying.", worker.worker_id, type(exc).__name__)
+    next_retries = set()
+    for worker in workers:
+        rental = worker.vast_rental or {}
+        if (
+            worker.provider != "vast"
+            or not rental.get("delete_stopped")
+            or worker.status.value != "offline"
+            or worker.power_session
+            or worker.current_job_id
+            or worker.is_job_bound
+        ):
+            continue
+        deadline = rental.get("delete_at")
+        if deadline and deadline > now:
+            continue
+        if not deadline and retries is not None and worker.worker_id not in retries:
+            continue
+        try:
+            owner = await UserStore().get_user(worker.user_id)
+            if not owner or not owner.is_active or not owner.has_permission("api.access"):
+                continue
+            instance_id = worker.managed_vast_instance(owner)
+            if not instance_id:
+                continue
+            if deadline:
+                await delete_stopped_rental(manager, worker, instance_id, scheduled=True)
+            else:
+                await _recover_created_rental(manager, worker)
+        except (httpx.HTTPError, RentalConflict, sqlite3.Error) as exc:
+            logger.warning("Could not check stopped worker %s (%s). Retrying.", worker.worker_id, type(exc).__name__)
+            if not deadline:
+                next_retries.add(worker.worker_id)
+    return next_retries
 
 
 async def delete_stopped_rental(manager, worker, resource_id, *, scheduled=False):

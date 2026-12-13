@@ -296,8 +296,8 @@ class VastInstance(BaseModel):
     def stopped(self) -> bool:
         if self.cur_state != "stopped" or self.intended_status != "stopped" or self.next_state not in (None, "stopped"):
             return False
-        # After recycling a stopped rental Vast reports loading until the next GPU start.
-        if self.actual_status == "loading":
+        # Stopped containers can report created before first start or loading after recycling.
+        if self.actual_status in ("created", "loading"):
             return self.next_state == "stopped"
         return self.actual_status in ("exited", "stopped")
 
