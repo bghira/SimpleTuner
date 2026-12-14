@@ -560,6 +560,8 @@ def save_metadata_sample(
         import shutil
 
         file_extension = os.path.splitext(image)[1][1:]  # Get extension without dot
+        if os.path.dirname(os.path.abspath(image)) == os.path.dirname(os.path.abspath(image_path)):
+            return image, file_extension
         output_path = f"{image_path}.{file_extension}"
         shutil.copy2(image, output_path)
     elif torch.is_tensor(image) or isinstance(image, np.ndarray):

@@ -63,7 +63,7 @@ from simpletuner.helpers.distillation.requirements import EMPTY_PROFILE, Distill
 from simpletuner.helpers.models.registry import ModelRegistry
 from simpletuner.helpers.musubi_block_swap import move_musubi_trainable_parameters, prepare_musubi_model_for_ddp
 from simpletuner.helpers.publishing import PublishingManager
-from simpletuner.helpers.publishing.huggingface import HubManager
+from simpletuner.helpers.publishing.huggingface import VALIDATION_AUDIO_SUFFIXES, HubManager, checkpoint_validation_files
 from simpletuner.helpers.publishing.providers.s3 import S3PublishingProvider
 from simpletuner.helpers.ramtorch import profiling as ramtorch_profile
 from simpletuner.helpers.scheduled_sampling.rollout import apply_scheduled_sampling_rollout
@@ -5787,7 +5787,7 @@ class Trainer:
         staged.write_text(json.dumps(training_state))
         staged.replace(training_state_path)
 
-    def _schedule_checkpoint_hub_upload(self, checkpoint_path: str) -> None:
+    def _schedule_checkpoint_hub_upload(self, checkpoint_path: str, checkpoint_assets: dict[str, str] | None = None) -> None:
         if not checkpoint_path or self.hub_manager is None or not self.accelerator.is_main_process:
             return
 
@@ -5804,6 +5804,7 @@ class Trainer:
                 global_step=captured_step,
                 epoch=captured_epoch,
                 checkpoint_path=checkpoint_path,
+                checkpoint_assets=checkpoint_assets,
             )
 
         description = f"checkpoint step {captured_step}"
@@ -6816,52 +6817,40 @@ class Trainer:
         self._run_post_checkpoint_script(local_path=save_path)
         return save_path
 
-    def _populate_checkpoint_assets(self, checkpoint_path: str) -> None:
-        """Copy validation media from this step to the checkpoint's assets folder."""
-        if not checkpoint_path or not os.path.exists(checkpoint_path):
-            return
+    def _finalize_checkpoint_assets(self, checkpoint_path: str | None, upload_to_hub: bool) -> None:
+        publish = checkpoint_path and self.accelerator.is_main_process
+        assets = self._populate_checkpoint_assets(checkpoint_path) if publish else None
+        self.accelerator.wait_for_everyone()
+        if publish and upload_to_hub:
+            self._schedule_checkpoint_hub_upload(checkpoint_path, assets)
 
-        checkpoint_name = os.path.basename(checkpoint_path)
-        match = re.search(r"checkpoint-(\d+)", checkpoint_name)
+    def _populate_checkpoint_assets(self, checkpoint_path: str) -> dict[str, str]:
+        """Map validation filenames to the copies published with this checkpoint."""
+        if not checkpoint_path or not os.path.isdir(checkpoint_path):
+            return {}
+        match = re.search(r"checkpoint-(\d+)", os.path.basename(checkpoint_path))
         if not match:
-            return
-        checkpoint_step = int(match.group(1))
+            return {}
 
-        validation_dir = os.path.join(self.config.output_dir, "validation_images")
-        if not os.path.exists(validation_dir):
-            return
+        files = checkpoint_validation_files(self.config.output_dir, int(match.group(1)))
+        if not files:
+            return {}
 
-        step_pattern = f"step_{checkpoint_step}_"
-        audio_extensions = {".wav", ".flac", ".mp3", ".ogg", ".m4a"}
-        video_extensions = {".mp4", ".avi", ".mov", ".webm"}
-        image_extensions = {".png", ".jpg", ".jpeg", ".webp", ".jxl", ".gif"}
-        supported_extensions = image_extensions | video_extensions | audio_extensions
-
-        matching_files = []
-        for filename in os.listdir(validation_dir):
-            if step_pattern in filename:
-                ext = os.path.splitext(filename)[1].lower()
-                if ext in supported_extensions:
-                    matching_files.append(filename)
-
-        if not matching_files:
-            return
-
-        assets_dir = os.path.join(checkpoint_path, "assets")
+        assets_dir = Path(checkpoint_path) / "assets"
+        assets = {}
         try:
-            os.makedirs(assets_dir, exist_ok=True)
-            asset_counts = {"image": 0, "audio": 0}
-            for filename in sorted(matching_files):
-                src = os.path.join(validation_dir, filename)
-                ext = os.path.splitext(filename)[1]
-                prefix = "audio" if ext.lower() in audio_extensions else "image"
-                idx = asset_counts[prefix]
-                asset_counts[prefix] += 1
-                dst = os.path.join(assets_dir, f"{prefix}_{idx}{ext}")
+            assets_dir.mkdir(exist_ok=True)
+            counts = {"image": 0, "audio": 0}
+            for src in files:
+                prefix = "audio" if src.suffix.lower() in VALIDATION_AUDIO_SUFFIXES else "image"
+                dst = assets_dir / f"{prefix}_{counts[prefix]}{src.suffix}"
                 shutil.copy2(src, dst)
-            logger.debug(f"Copied {len(matching_files)} validation assets to {assets_dir}")
-        except Exception as e:
-            logger.warning(f"Failed to copy validation assets to checkpoint: {e}")
+                assets[src.name] = str(dst)
+                counts[prefix] += 1
+            logger.debug("Copied %d validation assets to %s", len(assets), assets_dir)
+        except OSError as exc:
+            logger.warning("Failed to copy validation assets to checkpoint: %s", exc)
+        return assets
 
     def checkpoint_state_latest(self, output_dir):
         if self.checkpoint_manager:
@@ -7788,10 +7777,7 @@ class Trainer:
                         manual_validation_requested=manual_validation_requested,
                     )
                 if step_checkpoint_path:
-                    self._populate_checkpoint_assets(step_checkpoint_path)
-                    self.accelerator.wait_for_everyone()
-                if step_checkpoint_path and upload_to_hub:
-                    self._schedule_checkpoint_hub_upload(step_checkpoint_path)
+                    self._finalize_checkpoint_assets(step_checkpoint_path, upload_to_hub)
                 if torch_profiler is not None:
                     torch_profiler.step()
 
@@ -7825,11 +7811,7 @@ class Trainer:
                 )
             if epoch_validation_boundary_reached:
                 self._run_intermediary_validation(step, epoch_end=True)
-            if epoch_checkpoint_dir:
-                self._populate_checkpoint_assets(epoch_checkpoint_dir)
-            self.accelerator.wait_for_everyone()
-            if epoch_checkpoint_dir and epoch_upload_to_hub:
-                self._schedule_checkpoint_hub_upload(epoch_checkpoint_dir)
+            self._finalize_checkpoint_assets(epoch_checkpoint_dir, epoch_upload_to_hub)
 
             if self.state["global_step"] >= self.config.max_train_steps or (
                 epoch > self.config.num_train_epochs and self.config.strict_epoch_limit

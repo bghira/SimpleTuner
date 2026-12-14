@@ -3523,6 +3523,7 @@ class TestTrainer(unittest.TestCase):
                         global_step=110,
                         epoch=1,
                         checkpoint_path=str(incoming_checkpoint),
+                        checkpoint_assets=None,
                     )
                     trainer._drain_hub_upload_futures.assert_called_once_with(wait=True)
 
@@ -3605,6 +3606,16 @@ class TestTrainer(unittest.TestCase):
                 global_step=110,
                 epoch=1,
             )
+
+    def test_checkpoint_assets_are_written_only_by_the_main_process(self):
+        trainer = object.__new__(Trainer)
+        trainer.accelerator = Mock(is_main_process=False)
+        trainer._populate_checkpoint_assets = Mock()
+        trainer._schedule_checkpoint_hub_upload = Mock()
+        trainer._finalize_checkpoint_assets("checkpoint-110", upload_to_hub=True)
+        trainer.accelerator.wait_for_everyone.assert_called_once_with()
+        trainer._populate_checkpoint_assets.assert_not_called()
+        trainer._schedule_checkpoint_hub_upload.assert_not_called()
 
     def test_populate_checkpoint_assets_copies_audio_files(self):
         with tempfile.TemporaryDirectory() as tmpdir:

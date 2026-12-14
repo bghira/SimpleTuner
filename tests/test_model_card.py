@@ -755,6 +755,80 @@ class TestMetadataFunctions(unittest.TestCase):
                 {"prompt": ["step_50_prompt_0.wav"]},
             )
 
+    def test_checkpoint_model_card_reuses_copied_assets(self):
+        import shutil
+
+        from simpletuner.helpers.training.trainer import Trainer
+
+        self.args.controlnet = self.args.control = self.args.use_ema = False
+        self.args.push_checkpoints_to_hub = self.args.push_to_hub = True
+        self.args.hub_checkpoint_root_only = False
+        manager = object.__new__(HubManager)
+        manager.config = self.args
+        manager.repo_id = manager._repo_id = "owner/model"
+        manager._hub_api = MagicMock()
+        manager.hub_token = None
+        manager.model = MagicMock(MODEL_LICENSE="other", gligen=False)
+        manager.model.validation_audio_sample_rate.return_value = 44100
+        manager.model.custom_model_card_schedule_info.return_value = ""
+        manager.validation_shortnames = ["portrait", "song"]
+        manager.validation_prompts = ["A portrait", "A song"]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.args.output_dir = tmpdir
+            validation = Path(tmpdir, "validation_images")
+            validation.mkdir()
+            checkpoint = Path(tmpdir, "checkpoint-50")
+            checkpoint.mkdir()
+            for name, color in (("extra_0", "black"), ("portrait_0", "red"), ("portrait_1", "blue")):
+                Image.new("RGB", (8, 8), color).save(validation / f"step_50_{name}_8x8.png")
+            (validation / "step_50_song_0.wav").write_bytes(b"audio")
+            trainer = object.__new__(Trainer)
+            trainer.config = self.args
+            trainer.accelerator = MagicMock(is_main_process=True)
+            trainer.hub_manager = manager
+            trainer.state = {"global_step": 50, "current_epoch": 1}
+            trainer.validation = SimpleNamespace(validation_images={"portrait": []}, validation_audios={"song": []})
+            trainer.webhook_handler = None
+            trainer._schedule_hub_upload = lambda description, upload: upload()
+
+            with (
+                patch("simpletuner.helpers.publishing.huggingface.save_training_config"),
+                patch.object(manager, "upload_lora_model"),
+                patch("simpletuner.helpers.publishing.metadata.StateTracker") as tracker,
+                patch("shutil.copy2", wraps=shutil.copy2) as copy,
+            ):
+                tracker.get_args.return_value = self.args
+                tracker.get_model_family.return_value = "sdxl"
+                tracker.get_datasets.return_value = {}
+                tracker.get_model.return_value = manager.model
+                tracker.get_weight_dtype.return_value = torch.bfloat16
+                tracker.get_accelerator.return_value = SimpleNamespace(num_processes=1)
+                trainer._finalize_checkpoint_assets(str(checkpoint), upload_to_hub=True)
+
+            assets = checkpoint / "assets"
+            self.assertEqual(
+                sorted(p.name for p in assets.iterdir()), ["audio_0.wav", "image_0.png", "image_1.png", "image_2.png"]
+            )
+            self.assertEqual(copy.call_count, 4)
+            self.assertEqual(
+                [call.kwargs["path_in_repo"] for call in manager._hub_api.upload_folder.call_args_list],
+                ["checkpoint-50/assets", "assets"],
+            )
+            readme = (checkpoint / "README.md").read_text()
+            widgets = yaml.safe_load(readme.split("---", 2)[1])["widget"]
+            self.assertEqual(
+                [(w["text"], w["output"]["url"]) for w in widgets],
+                [
+                    ("A portrait", "./assets/image_1.png"),
+                    ("A portrait", "./assets/image_2.png"),
+                    ("A song", "./assets/audio_0.wav"),
+                ],
+            )
+            for index in (0, 1):
+                original = validation / f"step_50_portrait_{index}_8x8.png"
+                self.assertEqual((checkpoint / widgets[index]["output"]["url"]).read_bytes(), original.read_bytes())
+
     def test_model_card_matches_checkpoint_media_to_prompt_shortnames(self):
         self.args.controlnet = False
         self.args.control = False
