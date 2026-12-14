@@ -2228,6 +2228,47 @@ optgroup option {
     color: var(--text-primary);
 }
 
+.training-launch-dialog[open]:has(.training-launch-local) {
+    display: flex;
+    flex-direction: column;
+}
+
+.training-launch-local ~ .worker-group-list {
+    min-height: 4rem;
+    overflow-y: auto;
+}
+
+.training-launch-local {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.875rem;
+    padding: 0.75rem 1rem;
+    background: color-mix(in srgb, var(--accent-purple) 14%, var(--field-bg));
+    color: var(--text-primary);
+    border: 1px solid var(--accent-purple);
+    border-radius: var(--border-radius-md);
+    overflow-wrap: anywhere;
+}
+
+.training-launch-local small {
+    color: var(--text-secondary);
+}
+
+.training-launch-local > small {
+    grid-column: 2 / -1;
+}
+
+.training-launch-local:hover,
+.training-launch-local:focus-visible {
+    background: color-mix(in srgb, var(--accent-purple) 28%, var(--field-bg));
+}
+
+.training-launch-local:focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+}
+
 #vast-retry-dialog {
     width: min(28rem, calc(100% - 2rem));
     background: var(--modal-surface);

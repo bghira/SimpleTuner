@@ -14,21 +14,31 @@
     <template x-teleport="body">
         <dialog id="training-launch-picker-{{ placement }}" x-ref="picker" aria-labelledby="training-launch-title-{{ placement }}"
                 class="training-launch-dialog border border-secondary rounded p-3 text-start">
-            <h2 id="training-launch-title-{{ placement }}" class="h6">{{ 'Submit to GPU workers' if remote_only else 'Run training on' }}</h2>
+            <h2 id="training-launch-title-{{ placement }}" class="h6"{% if not remote_only %} tabindex="-1"{% endif %}>
+                {{ 'Submit to GPU workers' if remote_only else 'Run training on' }}
+            </h2>
             {% if remote_only %}
                 <p class="small text-muted" x-show="workers.length">Choose the worker you registered for your Vast.ai instance.</p>
                 <p class="small text-muted" x-show="!workers.length" role="status">
                     No GPU workers are available. Rent a GPU on Vast.ai and register it in GPU Workers.
                 </p>
+                {% include 'components/worker_group_gpu_models.html' %}
+            {% else %}
+                <button type="button" class="training-launch-local w-100 mb-3 text-start" @click="launch('local')">
+                    <i class="fas fa-desktop fa-lg" aria-hidden="true"></i>
+                    <span>
+                        <strong>Local</strong>
+                        <small class="d-block">This machine</small>
+                    </span>
+                    <span class="fw-semibold"><i class="fas fa-play fa-sm me-1" aria-hidden="true"></i>Run here</span>
+                    <small x-show="localOutputDefault" x-text="'Output default · ' + localOutputDefault"></small>
+                </button>
+                <div class="worker-selection-tools justify-content-between mb-2" x-show="workers.length">
+                    <h3 class="h6 mb-0">GPU workers</h3>
+                    {% include 'components/worker_group_gpu_models.html' %}
+                </div>
             {% endif %}
-            {% include 'components/worker_group_gpu_models.html' %}
-            <div class="list-group worker-group-list mb-3"{% if remote_only %} x-show="workers.length"{% endif %}>
-                {% if not remote_only %}
-                    <button type="button" class="list-group-item list-group-item-action" @click="launch('local')">
-                        Local <small class="text-muted">This machine</small>
-                        <small class="d-block text-break" x-show.important="localOutputDefault" x-text="'Output default · ' + localOutputDefault"></small>
-                    </button>
-                {% endif %}
+            <div class="list-group worker-group-list mb-3" x-show="workers.length">
                 {% with compact=true %}{% include 'components/worker_group_choices.html' %}{% endwith %}
             </div>
             <div role="status">
