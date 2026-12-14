@@ -8803,6 +8803,58 @@ class LocalJobQueueTestCase(WebUITestCase):
     SERVER_MODE = ServerMode.UNIFIED
     MAX_BROWSERS = 1
 
+    def test_runtime_follows_queue_execution_and_period(self):
+        import asyncio
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
+        from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
+
+        with patch.dict(JobRepository._instances, clear=True):
+            repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        for key, provider, age, hours in (("old", None, 15, 1), ("here", "local", 1, 2), ("remote", "worker", 2, 3.5)):
+            start = datetime.now(timezone.utc) - timedelta(days=age)
+            job = UnifiedJob(
+                key,
+                JobType.LOCAL,
+                provider,
+                "completed",
+                key,
+                start.isoformat(),
+                started_at=start.isoformat(),
+                completed_at=(start + timedelta(hours=hours)).isoformat(),
+            )
+            asyncio.run(repo.add(job))
+            self.addCleanup(lambda key=key: asyncio.run(repo.delete(key)))
+
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            wait = WebDriverWait(driver, 15)
+            total = (By.CSS_SELECTOR, ".queue-runtime-total strong")
+            wait.until(EC.text_to_be_present_in_element(total, "6.50 h"))
+            self.dismiss_onboarding(driver)
+            for source, hours in (("local", "3.00 h"), ("worker", "3.50 h")):
+                self.assertIn(hours, driver.find_element(By.CSS_SELECTOR, f".queue-runtime [data-source='{source}']").text)
+
+            def click(selector):
+                el = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
+                el.click()
+
+            click(".queue-runtime button:first-child")
+            wait.until(EC.text_to_be_present_in_element(total, "5.50 h"))
+            click(".job-queue-filters .filter-group:first-child button:nth-child(2)")
+            execution = Select(wait.until(EC.visibility_of_element_located((By.ID, "queue-execution-filter"))))
+            execution.select_by_value("local")
+            wait.until(EC.text_to_be_present_in_element(total, "2.00 h"))
+            execution.select_by_value("worker")
+            wait.until(EC.text_to_be_present_in_element(total, "3.50 h"))
+            click(".job-queue-filters .filter-failed")
+            wait.until(EC.text_to_be_present_in_element(total, "0.00 h"))
+
+        self.for_each_browser("queue_runtime", scenario)
+
     def test_stop_targets_only_the_clicked_local_run(self):
         import asyncio
         from unittest.mock import patch
@@ -8884,6 +8936,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
 
         for index in range(203):
             add(f"older-{index}", "cancelled", "worker")
+        asyncio.run(repo.update("older-0", {"started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T01:30:00Z"}))
         add("finished-local", "completed")
         add("failed-worker", "failed", "worker")
         asyncio.run(repo.update("failed-worker", {"status": "failed"}, worker_log_tail="worker output"))
@@ -8898,7 +8951,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             path.write_text("training output")
 
         def scenario(driver, _):
-            wait = WebDriverWait(driver, 15)
+            wait = WebDriverWait(driver, 15, ignored_exceptions=(StaleElementReferenceException,))
             driver.get(f"{self.base_url}/web/trainer#job_queue")
             queue = wait.until(EC.visibility_of_element_located((By.ID, "job-queue-tab-content")))
             self.dismiss_onboarding(driver)
@@ -8919,6 +8972,8 @@ class ClearVisibleJobsTestCase(WebUITestCase):
                 lambda _: len(queue.find_elements(*rows)) == 100
                 and len(queue.find_elements(By.CSS_SELECTOR, ".job-type-icon[title='GPU worker']")) == 100
             )
+            runtime = (By.CSS_SELECTOR, ".queue-runtime-total strong")
+            wait.until(EC.text_to_be_present_in_element(runtime, "1.50 h"))
             execution.select_by_value("")
             wait.until(lambda _: len(queue.find_elements(*rows)) == 100)
             filtered = requests.get(
@@ -8946,6 +9001,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
                 lambda _: {r.find_element(By.CLASS_NAME, "job-name").text for r in queue.find_elements(*rows)}
                 == {"new-arrival", "active-worker"}
             )
+            wait.until(EC.text_to_be_present_in_element(runtime, "0.00 h"))
             self.assertIsNotNone(asyncio.run(repo.get("hidden-cloud")))
             self.assertIsNone(asyncio.run(repo.get("finished-local")))
             self.assertIsNone(asyncio.run(repo.get("failed-worker")))
@@ -11347,6 +11403,7 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
                     return Promise.resolve(Response.json({
                         period_days: days, total_cost: vast ? billed + 0.75 : 42,
                         billed_usd: billed, estimated_usd: 0.75, reserved_usd: 1.25,
+                        total_runtime_hours: vast ? (days === 7 ? 0.005 : 12.75) : 3.5,
                         job_count: 3, jobs_by_status: {completed: 3}, avg_job_duration_seconds: 120
                     }));
                 };
@@ -11361,14 +11418,16 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
             click("[data-provider-tab='vast']")
             wait.until(EC.text_to_be_present_in_element(footer, "$14.75"))
             self.assertEqual(bar.get_attribute("data-provider"), "vast")
-            for value in ("$14.00", "$0.75", "$1.25"):
+            for value in ("$14.00", "$0.75", "$1.25", "12.75 h"):
                 self.assertIn(value, bar.text)
             self.assertNotIn("Connected", bar.text)
             click(".cloud-stats-bar .period-selector button:first-child")
             wait.until(EC.text_to_be_present_in_element(footer, "$2.75"))
+            self.assertIn("<0.01 h", bar.text)
             self.assertEqual(bar.find_element(By.CSS_SELECTOR, "[aria-pressed=true]").text, "7d")
             click("[data-provider-tab='replicate']")
             wait.until(EC.text_to_be_present_in_element(footer, "$42.00"))
+            self.assertIn("3.50 h", bar.text)
             self.assertIn("Connected", bar.text)
             self.assertNotIn("$1.25", bar.text)
             click("[data-provider-tab='vast']")
@@ -11376,6 +11435,7 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
             click(".cloud-stats-bar .period-selector button:last-child")
             wait.until(EC.text_to_be_present_in_element(footer, "Usage unavailable"))
             self.assertNotIn("$", bar.text)
+            self.assertNotIn("<0.01 h", bar.text)
             driver.refresh()
             self.dismiss_onboarding(driver)
             wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-stats-bar[data-provider='vast']")))
@@ -11384,6 +11444,7 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
                     "return Alpine.$data(document.querySelector('#cloud-tab-content')).metricsProvider === 'vast'"
                 )
             )
+            self.assertIn("0.00 h", driver.find_element(*footer).text)
 
         self.for_each_browser("cloud_footer", scenario)
 

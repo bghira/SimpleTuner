@@ -320,6 +320,15 @@ class CloudMetricsCollector:
                     )
                 )
 
+            metrics.append(
+                Metric(
+                    name="simpletuner_job_runtime_hours",
+                    help_text="Total job runtime in hours within the last 30 days, including active jobs",
+                    metric_type="gauge",
+                    values=[MetricValue(value=summary["total_runtime_hours"])],
+                )
+            )
+
             # Average job duration
             avg_duration = summary.get("avg_job_duration_seconds")
             if avg_duration is not None:

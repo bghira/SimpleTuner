@@ -364,6 +364,11 @@ window.UIHelpers = {
         }
     },
 
+    formatRuntimeHours(hours) {
+        if (hours > 0 && hours < 0.01) return '<0.01 h';
+        return hours.toFixed(2) + ' h';
+    },
+
     /**
      * Format a duration in seconds to human-readable format
      * @param {number} seconds - Duration in seconds

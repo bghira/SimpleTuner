@@ -52,6 +52,7 @@ class MetricsService:
         metrics = DashboardMetrics(
             total_cost_30d=summary.get("total_cost_usd", 0.0),
             job_count_30d=summary.get("job_count", 0),
+            total_runtime_hours=summary["total_runtime_hours"],
             avg_job_duration_seconds=summary.get("avg_job_duration_seconds"),
             jobs_by_status=summary.get("jobs_by_status", {}),
             cost_by_day=cost_by_day,

@@ -114,7 +114,7 @@ def _history_user_id(user: User | None, user_id: int | None) -> int | None:
     return user_id
 
 
-@router.get("/jobs", response_model=JobListResponse)
+@router.get("/jobs", response_model=JobListResponse, response_model_exclude_unset=True)
 async def list_jobs(
     job_type: Optional[str] = Query(None, description="Filter by job type (local/cloud)"),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
@@ -125,6 +125,9 @@ async def list_jobs(
     user: Optional[User] = Depends(get_optional_user),
     user_id: int | None = None,
     summary: bool = False,
+    runtime_days: Annotated[
+        int | None, Query(ge=0, le=365, description="Include runtime across all matching jobs, 0 for all history")
+    ] = None,
 ) -> JobListResponse:
     """List jobs with optional filtering."""
     store = get_job_store()
@@ -142,24 +145,18 @@ async def list_jobs(
                 detail=f"Invalid job_type: {job_type}. Must be 'local' or 'cloud'.",
             )
 
-    filter_user_id = _history_user_id(user, user_id)
-
-    jobs = await store.list_jobs(
-        limit=limit,
-        offset=offset,
-        job_type=jt,
-        status=status_filter,
-        user_id=filter_user_id,
-        provider=provider,
-    )
+    filters = dict(job_type=jt, status=status_filter, user_id=_history_user_id(user, user_id), provider=provider)
+    jobs = await store.list_jobs(limit=limit, offset=offset, **filters)
 
     if summary:
-        return JobListResponse(
-            jobs=[{"job_id": job.job_id, "config_name": job.config_name, "status": job.status} for job in jobs],
-            total=len(jobs),
-        )
-    job_dicts = await enrich_jobs_with_queue_info(jobs)
-    return JobListResponse(jobs=job_dicts, total=len(jobs))
+        job_dicts = [{"job_id": job.job_id, "config_name": job.config_name, "status": job.status} for job in jobs]
+    else:
+        job_dicts = await enrich_jobs_with_queue_info(jobs)
+    result = JobListResponse(jobs=job_dicts, total=len(jobs))
+    if runtime_days is not None:
+        result.runtime_by_source = await store.get_job_runtime(runtime_days, **filters)
+        result.total_runtime_hours = sum(result.runtime_by_source.values())
+    return result
 
 
 @router.get("/jobs/clearable-ids")

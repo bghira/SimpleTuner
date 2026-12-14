@@ -162,6 +162,65 @@ class TestJobStore(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await self.store.get_job("other"))
         self.assertIsNotNone(await self.store.get_job("active"))
 
+    async def test_queue_runtime_respects_ownership_and_filters_across_pages(self):
+        from unittest.mock import Mock, patch
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud import jobs
+        from simpletuner.simpletuner_sdk.server.services.cloud.exceptions import PermissionDeniedError
+
+        now = datetime.now(timezone.utc)
+        for key, provider, owner, status, age, hours in (
+            ("legacy", None, 1, "completed", 100, 1),
+            ("local", "local", 1, "completed", 1, 2),
+            ("worker", "worker", 1, "failed", 2, 0.5),
+            ("cluster", "kubeflow", 1, "completed", 3, 4),
+            ("other", "worker", 2, "completed", 1, 8),
+        ):
+            start = now - timedelta(days=age)
+            await self.store.add_job(
+                UnifiedJob(
+                    key,
+                    JobType.LOCAL,
+                    provider,
+                    status,
+                    "training",
+                    start.isoformat(),
+                    user_id=owner,
+                    started_at=start.isoformat(),
+                    completed_at=(start + timedelta(hours=hours)).isoformat(),
+                    num_processes=4,
+                )
+            )
+        user = Mock(id=1)
+        user.has_permission.return_value = False
+
+        async def page(days=0, provider=None, status=None, owner=None):
+            return await jobs.list_jobs(
+                job_type="local",
+                provider=provider,
+                status_filter=status,
+                limit=1,
+                offset=0,
+                user=user,
+                user_id=owner,
+                sync_active=False,
+                summary=True,
+                runtime_days=days,
+            )
+
+        with patch.object(jobs, "get_job_store", return_value=self.store):
+            result = await page()
+            self.assertEqual(len(result.jobs), 1)
+            self.assertEqual(result.total_runtime_hours, 7.5)
+            self.assertEqual(result.runtime_by_source, {"local": 3, "worker": 0.5, "kubeflow": 4})
+            self.assertEqual((await page(7, "local")).total_runtime_hours, 2)
+            self.assertEqual((await page(provider="local")).total_runtime_hours, 3)
+            self.assertEqual((await page(provider="worker", status="completed")).total_runtime_hours, 0)
+            with self.assertRaises(PermissionDeniedError):
+                await page(owner=2)
+            user.has_permission.return_value = True
+            self.assertEqual((await page(owner=2)).runtime_by_source, {"worker": 8})
+
     async def test_list_jobs(self) -> None:
         """Test listing jobs."""
         for i in range(3):
