@@ -126,7 +126,9 @@ class _TrainingWorkerFixture:
             current_job_id=job_id,
         )
         with patch.dict(WorkerRepository._instances, clear=True):
-            asyncio.run(WorkerRepository(cloud_dir / "workers.db").create_worker(worker))
+            workers = WorkerRepository(cloud_dir / "workers.db")
+            asyncio.run(workers.create_worker(worker))
+        self.addCleanup(lambda: asyncio.run(workers.delete_worker(worker.worker_id)))
         job = UnifiedJob(
             job_id=job_id,
             job_type=JobType.LOCAL,
@@ -139,7 +141,9 @@ class _TrainingWorkerFixture:
             metadata={"worker_id": worker.worker_id, **(group or {})},
         )
         with patch.dict(JobRepository._instances, clear=True):
-            asyncio.run(JobRepository(cloud_dir / "jobs.db").add(job))
+            jobs = JobRepository(cloud_dir / "jobs.db")
+            asyncio.run(jobs.add(job))
+        self.addCleanup(lambda: asyncio.run(jobs.delete(job_id)))
 
 
 class ServerConfigTestCase(WebUITestCase):
