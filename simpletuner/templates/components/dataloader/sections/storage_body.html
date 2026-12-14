@@ -47,6 +47,7 @@
                           x-model.lazy="editingDataset.cache_dir_vae"
                           @input="markAsUnsaved()"
                           placeholder="{output_dir}/cache/vae/{model_family}/{id}"></textarea>
+                <div class="form-text small">Use <code>{resolution}</code> in the path or each resolution gets its own subfolder.</div>
                 <div class="invalid-feedback d-block"
                      x-show="hasFieldError(editingDataset.id, 'cache_dir_vae')"
                      x-text="getFieldError(editingDataset.id, 'cache_dir_vae')"></div>

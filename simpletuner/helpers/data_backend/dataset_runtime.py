@@ -78,13 +78,16 @@ class DatasetRuntime:
 
     @staticmethod
     def preparation_config(config, args):
-        """Convert pixel-area settings to the megapixel geometry used by standalone preparation."""
+        """Convert pixel-area settings to the megapixel geometry used by training and preparation."""
         if config.get("resolution_type", get_arg_value(args, "resolution_type")) != "pixel_area":
             return config
         edge = config.get("resolution", get_arg_value(args, "resolution"))
         if edge is None:
             return config
-        config = {**config, "resolution_type": "area", "resolution": int(edge) ** 2 / 1_000_000}
+        pixels = float(edge)
+        if isinstance(edge, bool) or not pixels.is_integer():
+            raise ValueError(f"Resolution type 'pixel_area' requires an integer edge length, received {edge!r}.")
+        config = {**config, "resolution_type": "area", "resolution": pixels**2 / 1_000_000}
         for key in ("maximum_image_size", "target_downsample_size", "minimum_image_size"):
             value = config.get(key)
             if value is not None and value > 0:

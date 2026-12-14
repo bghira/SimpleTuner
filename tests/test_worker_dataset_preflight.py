@@ -19,6 +19,21 @@ from simpletuner.worker_dataset_preflight import Check, DatasetProbeResult, Prob
 
 
 class DatasetPreflightProbeTests(unittest.TestCase):
+    def test_resolution_list_checks_each_effective_latent_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "768").touch()
+            config = {
+                "id": "images",
+                "instance_data_dir": directory,
+                "cache_dir_vae": directory,
+                "resolution": [512, 768, 512],
+            }
+            result = probe_datasets({}, [config])
+            self.assertEqual([item.id for item in result.datasets], ["images-512", "images-768"])
+            self.assertEqual(
+                [item.caches[0].check for item in result.datasets], [Check.CACHE_PARENT_ACCESSIBLE, Check.CACHE_DENIED]
+            )
+
     def test_worker_local_dataset_checks_input_and_cache_without_creating_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

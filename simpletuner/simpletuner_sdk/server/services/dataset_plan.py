@@ -20,6 +20,7 @@ from simpletuner.helpers.data_backend.config.validators import (
     validate_webshart_window_shards,
 )
 from simpletuner.helpers.data_backend.dataset_types import DatasetType
+from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 from simpletuner.helpers.data_backend.runtime.schedule import dataset_is_active
 from simpletuner.helpers.distillation.registry import DistillationRegistry
 from simpletuner.helpers.distillation.requirements import (
@@ -127,9 +128,11 @@ def compute_validations(
         return validations
 
     try:
-        resolve_dataset_relationships(datasets, authored=True)
+        resolve_dataset_relationships(expand_dataset_resolutions(datasets), authored=True)
     except DatasetRelationshipError as exc:
         validations.append(ValidationMessage(field=f"{exc.dataset_id}.{exc.field}", message=str(exc), level="error"))
+    except ValueError as exc:
+        validations.append(ValidationMessage(field="datasets", message=str(exc), level="error"))
 
     effective_datasets = [
         (

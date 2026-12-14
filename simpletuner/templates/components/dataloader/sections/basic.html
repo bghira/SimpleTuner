@@ -60,20 +60,7 @@
             <div class="dataset-inline-grid sizing-grid">
                 <div class="dataset-inline-field">
                     <label class="form-label mb-1">Resolution</label>
-                    <input type="number"
-                           class="form-control form-control-sm"
-                           min="0"
-                           step="1"
-                           x-model.number.lazy="dataset.resolution"
-                           @input="markAsUnsaved()"
-                           placeholder="1024">
-                    <div class="form-text"
-                         x-text="dataset.resolution_type === 'pixel_area'
-                            ? 'Shorter edge (squared for area)'
-                            : 'Shorter edge in pixels'
-                         ">
-                        Shorter edge (squared for area)
-                    </div>
+                    {% with target="dataset" %}{% include "components/dataloader/resolution_input.html" %}{% endwith %}
                 </div>
                 <div class="dataset-inline-field">
                     <label class="form-label mb-1">Resolution Type</label>

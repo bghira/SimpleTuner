@@ -164,6 +164,52 @@ def reject_scan(connection, *_):
 
 
 class TestDatasetScanProcess(unittest.TestCase):
+    def test_scan_prepares_distinct_geometry_for_the_same_image(self):
+        from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
+        from simpletuner.helpers.training.state_tracker import StateTracker
+        from simpletuner.simpletuner_sdk.server.routes import dataset_viewer
+        from simpletuner.simpletuner_sdk.server.services.dataset_plan import DatasetPlanStore
+        from simpletuner.simpletuner_sdk.server.services.dataset_scan_service import _ScanAcceleratorStub
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        images = root / "images"
+        images.mkdir()
+        Image.new("RGB", (256, 256)).save(images / "sample.png")
+        config = {
+            "id": "sizes",
+            "type": "local",
+            "instance_data_dir": str(images),
+            "resolution_type": "pixel",
+            "resolution": [64, 128, 64],
+            "preserve_data_backend_cache": True,
+        }
+        settings = {"output_dir": str(root / "output"), "aspect_bucket_alignment": 8, "model_family": "sd1x"}
+        service = DatasetScanService()
+        self.addCleanup(StateTracker.set_args, StateTracker.get_args())
+        self.addCleanup(StateTracker.set_accelerator, StateTracker.get_accelerator())
+        store = DatasetPlanStore(root / "datasets.json")
+        store.save([config])
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.datasets._store", return_value=store),
+            patch.object(dataset_viewer, "_get_global_config", return_value=settings),
+        ):
+            plan, _, _ = dataset_viewer._cache_plan()
+            self.assertEqual([item["id"] for item in plan], ["sizes-64", "sizes-128"])
+            self.assertEqual(dataset_viewer._load_plan(), plan)
+            for item in plan:
+                service._execute_scan(item, settings, True, Mock())
+        self.assertEqual(store.load()[0], [config])
+        for item in plan:
+            size = item["resolution"]
+            self.assertTrue((root / "output" / f"all_image_files_sizes-{size}.json").is_file())
+            args = service._build_scan_args(item, settings)
+            with DatasetRuntime.open_preparation(item, args, _ScanAcceleratorStub()) as dataset:
+                dataset.metadata_backend.load_image_metadata()
+                refs, total = dataset.read_page(limit=1)
+                self.assertEqual(total, 1)
+                (record,) = dataset.read_samples(refs)
+                self.assertEqual(tuple(record["target_size"]), (size, size))
+
     def test_scan_uses_a_scoped_runtime_without_setting_dataset_registry_config(self):
         from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
         from simpletuner.helpers.training.state_tracker import StateTracker

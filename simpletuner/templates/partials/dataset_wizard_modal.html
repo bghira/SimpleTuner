@@ -648,13 +648,7 @@
                                     </div>
                                 </template>
                             </div>
-                            <label class="form-label small text-muted mt-2">Or enter custom resolution:</label>
-                            <input type="number"
-                                   class="form-control"
-                                   x-model.number="currentDataset.resolution"
-                                   min="256"
-                                   step="64"
-                                   placeholder="e.g. 1280, 1536, 2560">
+                            {% with target="currentDataset" %}{% include "components/dataloader/resolution_input.html" %}{% endwith %}
                         </div>
 
                         <!-- Advanced Options (Collapsible) -->

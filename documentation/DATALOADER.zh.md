@@ -402,6 +402,21 @@ LTX-2 使用原生纯音频分支；MiniMax-H3 在打包序列中为每个 laten
 
 ### `resolution`
 
+使用单个数字或数字字符串时，数据集 ID 保持不变。要以多种分辨率训练同一份数据，请将 `resolution` 设为非空列表。在 WebUI 中，用英文逗号分隔各个值，例如 `768, 1024`。所有值共用同一个 `resolution_type`，例如选择 `area` 时可填 `[0.5, 1.0]`。
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+此配置按顺序创建 `photos-768` 和 `photos-1024`，继承其余设置，VAE 缓存分别存放在 `cache/vae/photos/768` 和 `cache/vae/photos/1024`。重复值只生效一次。即使列表只有一个值，ID 也会带上后缀。可用 `cache/vae/{resolution}/photos` 指定分辨率在路径中的位置。`text_embeds` 和 `image_embeds` 保持共享。使用配对条件数据时，请为两个条目设置相同的列表，并引用原始条件数据集 ID。
+
 - **resolution_type=area:** 最终图像尺寸按百万像素数确定，这里 1.05 对应 1024^2（1024x1024）左右的总像素面积，约 1_050_000 像素。
 - **resolution_type=pixel_area:** 与 `area` 类似，但以像素而非百万像素计。这里设为 1024 时，对应 1024^2（1024x1024）左右的总像素面积，约 1_050_000 像素。
 - **resolution_type=pixel:** 最终图像尺寸由较短边为该值来决定。

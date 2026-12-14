@@ -14,6 +14,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, conlist
 
+from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
 from simpletuner.helpers.metadata.preparation import DatasetViewChangedError
 from simpletuner.simpletuner_sdk.server.services.cache_job_service import get_cache_service
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.middleware import get_current_user
@@ -56,7 +57,7 @@ def _load_plan() -> List[Dict[str, Any]]:
 
     store = _store()
     datasets, _, _ = store.load()
-    return datasets
+    return expand_dataset_resolutions(datasets)
 
 
 def _get_dataset_config_by_id(dataset_id: str) -> Optional[Dict[str, Any]]:
@@ -819,6 +820,7 @@ def _cache_plan():
     store = _store()
     try:
         plan, _, _ = store.load()
+        plan = expand_dataset_resolutions(plan)
     except ValueError:
         plan = []
     config = _get_global_config()

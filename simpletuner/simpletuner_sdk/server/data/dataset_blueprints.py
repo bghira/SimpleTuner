@@ -161,11 +161,10 @@ _BLUEPRINTS: List[BackendBlueprint] = [
                 {
                     "id": "resolution",
                     "label": "base resolution",
-                    "description": "pixel edge or megapixel target depending on resolution type",
-                    "type": "number",
+                    "description": "one pixel or megapixel target, or a list of targets with separate VAE caches",
+                    "type": "text",
                     "defaultValue": 1024,
-                    "min": 256,
-                    "step": 64,
+                    "placeholder": "768, 1024",
                 },
                 {
                     "id": "resolution_type",

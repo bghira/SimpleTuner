@@ -1,0 +1,16 @@
+<input type="text" class="form-control form-control-sm dataset-resolution" aria-label="Base resolution"
+       :value="Array.isArray({{ target }}.resolution) ? {{ target }}.resolution.join(', ') : {{ target }}.resolution"
+       @input="$el.setCustomValidity(''){% if target != 'currentDataset' %}; markAsUnsaved(){% endif %}"
+       @change="const values = $el.value.split(',').map(Number);
+                if (values.some(v => !Number.isFinite(v) || v <= 0)) {
+                    {{ target }}.resolution = $el.value.split(',').map(value => value.trim());
+                    $el.setCustomValidity('Enter positive numbers separated by commas.');
+                    $el.reportValidity();
+                } else {
+                    {{ target }}.resolution = values.length === 1 ? values[0] : values;
+                }"
+       :placeholder="{{ target }}.resolution_type === 'area' ? '0.5, 1.0' : '768, 1024'">
+<div class="form-text small">
+    <span x-text="{{ target }}.resolution_type === 'area' ? 'Megapixels' : {{ target }}.resolution_type === 'pixel' ? 'Shorter edge in pixels' : 'Square edge in pixels'"></span>.
+    Separate multiple resolutions with commas.
+</div>
