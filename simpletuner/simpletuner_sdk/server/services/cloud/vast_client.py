@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, PositiveInt, computed_field
 from simpletuner.worker_protocol import WORKER_LOG_TAIL_SIZE
 
 from ..worker_credentials import hash_token
+from .vast_volume import VAST_MOUNT, volume_worker_args
 from .worker_costs import Rate, RentalConflict, WorkerCost
 
 VAST_API_URL = "https://console.vast.ai/api/v0"
@@ -33,11 +34,13 @@ VAST_WORKER_DISK_GB = 60
 VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
 VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
 VAST_WORKER_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.1-cu132-vast.1"
+VAST_VOLUME_IMAGE = f"{VAST_IMAGE_PREFIX}5.2.0-cu132-vast.1"
 VAST_LEGACY_IMAGE = f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1"
 # Rounded unpacked linux/amd64 layer estimates. GHCR advertises compressed transfer sizes.
 VAST_IMAGE_DISK_GB = {
     f"{VAST_IMAGE_PREFIX}5.1.0-cu132-vast.1": 16,
-    f"{VAST_IMAGE_PREFIX}5.1.1-cu132-vast.1": 16,
+    VAST_WORKER_IMAGE: 16,
+    VAST_VOLUME_IMAGE: 16,
 }
 VAST_IMAGE_UPDATE_MESSAGE = (
     "The 5.1.0 Vast worker cannot load embedded LyCORIS or prompt library files. "
@@ -552,6 +555,7 @@ class VastClient:
         url: str,
         storage_only: bool,
         volume_id: int | None,
+        volume_data: bool = False,
         image: str = VAST_WORKER_IMAGE,
         disk_gb: int = VAST_WORKER_DISK_GB,
     ) -> int:
@@ -561,13 +565,13 @@ class VastClient:
             "image": image,
             "disk": disk_gb,
             "runtype": "args",
-            "args": ["simpletuner", "worker"],
+            "args": volume_worker_args() if volume_data else ["simpletuner", "worker"],
             "env": worker_environment(worker_id, token, url),
             "target_state": "stopped" if storage_only else "running",
             "cancel_unavail": not storage_only,
         }
         if volume_id is not None:
-            payload["volume_info"] = {"mount_path": "/workspace", "create_new": False, "volume_id": volume_id}
+            payload["volume_info"] = {"mount_path": str(VAST_MOUNT), "create_new": False, "volume_id": volume_id}
         response = await self._request("PUT", f"/asks/{offer_id}/", json=payload)
         result = VastInstanceCreated.model_validate_json(response)
         # Vast returns success=false with a billable contract when created stopped.

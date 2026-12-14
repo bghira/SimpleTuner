@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -645,6 +646,98 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             await self.client.put(self.base + "/hosts/31/ban", json={"note": "Slow"})
             self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
             repo.create_worker.assert_awaited_once()
+
+    @unittest.skipUnless(os.name == "posix", "The Vast worker image runs a POSIX shell")
+    def test_volume_startup_requires_mount_and_only_links_the_copy_cache(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import volume_worker_args
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        volume = root / "volume"
+        data = volume / "data"
+        for name, check in (("mountpoint", 'test -d "$2"'), ("simpletuner", 'test "$1" = worker')):
+            command = root / name
+            command.write_text("#!/bin/sh\n" + check + "\n")
+            command.chmod(0o700)
+        args = volume_worker_args()[:-2] + [str(volume), str(data)]
+        env = {"HOME": str(root), "PATH": str(root) + os.pathsep + os.defpath}
+        copies = root / ".cache" / "simpletuner" / "worker-datasets"
+        self.assertNotEqual(subprocess.run(args, env=env, capture_output=True).returncode, 0)
+        self.assertFalse(copies.is_symlink())
+        volume.mkdir()
+        for _ in range(2):
+            subprocess.run(args, env=env, check=True)
+        self.assertEqual(copies.resolve(), data / "worker-datasets")
+        self.assertFalse(copies.parent.is_symlink())
+        self.assertTrue((data / "cache").is_dir())
+        copies.unlink()
+        copies.mkdir()
+        self.assertNotEqual(subprocess.run(args, env=env, capture_output=True).returncode, 0)
+        self.assertTrue(copies.is_dir())
+        self.assertFalse(copies.is_symlink())
+
+    async def test_volume_data_is_opt_in_and_requires_a_detached_volume_on_this_machine(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import VAST_DATA, VAST_MOUNT, volume_worker_args
+
+        self.app.state.remote_access = SimpleNamespace(advertised_url="https://example.test")
+        os.environ["VAST_API_KEY"] = "test-key"
+        path = self.base + "/workers"
+        body = dict(self.pool_request(), add_to_pool=None, volume_data=True, max_storage_usd_per_gb_month=0.12)
+        self.assertEqual((await self.client.post(path, json=dict(body, volume_id=12))).status_code, 422)
+        body["deployment"] = "stopped"
+        self.assertEqual((await self.client.post(path, json=body)).status_code, 422)
+        body["volume_id"] = 12
+        volume = self.volume()
+        rentals = []
+
+        def handler(request):
+            if request.url.path.endswith("/volumes/"):
+                return httpx.Response(200, json={"volumes": [volume]})
+            if request.url.path.endswith("users/current/"):
+                return httpx.Response(200, json={"id": 9})
+            if request.url.path.endswith("/bundles/"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "offers": [
+                            dict(
+                                id=12,
+                                host_id=31,
+                                machine_id=123,
+                                gpu_name="RTX 4090",
+                                num_gpus=1,
+                                gpu_ram=23900,
+                                dph_total=0.3,
+                                duration=86400,
+                                storage_cost=0.12,
+                            )
+                        ]
+                    },
+                )
+            self.assertTrue(request.url.path.endswith("/asks/12/"))
+            rentals.append(json.loads(request.content))
+            return httpx.Response(200, json={"success": True, "new_contract": 40 + len(rentals)})
+
+        with patch.object(vast, "get_worker_repository", return_value=self.repo), self.mock_vast(handler):
+            self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+            volume.update(machine_id=123, instances=[{"id": 88}])
+            self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+            self.assertFalse(rentals)
+            volume.update(instances=[])
+            for enabled in (True, False):
+                body.update(volume_data=enabled, request_id=str(uuid4()))
+                response = await self.client.post(path, json=body)
+                self.assertEqual(response.status_code, 201, response.text)
+                saved = (await self.repo.get_worker(response.json()["worker_id"])).vast_rental
+                self.assertEqual(saved["volume_data"], enabled)
+                self.assertEqual(saved["image"], rentals[-1]["image"])
+                self.assertEqual(
+                    rentals[-1]["volume_info"], {"volume_id": 12, "mount_path": str(VAST_MOUNT), "create_new": False}
+                )
+        self.assertEqual(rentals[0]["args"], volume_worker_args())
+        self.assertIn(str(VAST_DATA), rentals[0]["args"])
+        self.assertEqual(rentals[0]["image"], vast.VAST_VOLUME_IMAGE)
+        self.assertEqual(rentals[1]["image"], vast.VAST_WORKER_IMAGE)
+        self.assertEqual(rentals[1]["args"], ["simpletuner", "worker"])
 
     async def test_vast_deploy_distinguishes_a_rejected_offer_from_a_stopped_contract(self):
         client = VastClient("test-token")

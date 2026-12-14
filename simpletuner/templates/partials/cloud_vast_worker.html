@@ -12,8 +12,10 @@
             <p x-show="workerPoolName && workerBusy" aria-live="polite">Checking the offer and registering the GPU worker…</p>
             <p x-show="workerPoolName && workerResult"
                x-text="workerResult?.token ? 'GPU worker registered for manual setup. No instance was rented.' : 'This machine already has a GPU worker. Its token is unchanged.'"></p>
-            <p x-show="searchFilters?.volume_id" x-text="'Mount volume #' + searchFilters?.volume_id + ' at /workspace'"></p>
-            <p class="small text-break">Image <code x-text="settings?.worker_image"></code></p>
+            <p x-show="searchFilters?.volume_id && !workerPoolName && !workerResult?.token">
+                Deploy with volume #<span x-text="searchFilters?.volume_id"></span> mounted at <code x-text="settings?.volume_mount"></code>
+            </p>
+            <p class="small text-break">Image <code x-text="volumeData && !workerResult?.token ? settings?.volume_image : settings?.worker_image"></code></p>
             <div x-show="!workerResult && !workerPoolName">
                 {% from 'components/worker_storage_picker.html' import worker_storage_picker %}
                 {{ worker_storage_picker('vast', 'workerOutput') }}
@@ -21,8 +23,20 @@
                 <p class="small text-warning" x-show="!settings?.orchestrator_url">Connect Remote Access for automatic deployment.</p>
                 <p class="small text-warning" x-show="!settings?.server_key && !settings?.saved_key">Set up a Vast.ai API key in Configuration to deploy.</p>
                 <fieldset :disabled="workerBusy || !settings?.orchestrator_url || !(settings?.server_key || settings?.saved_key) || workerOffer.storage_usd_per_gb_month == null">
+                    <div class="vast-rental-body mb-3" x-show="searchFilters?.volume_id">
+                        <label class="d-flex align-items-center gap-2 mb-2">
+                            <input id="vast-volume-data" type="checkbox" class="form-check-input" x-model="volumeData"
+                                   aria-describedby="vast-volume-data-help" @change.stop @input.stop>
+                            Store dataset copies and training caches on this volume
+                        </label>
+                        <p class="small text-muted mb-0" id="vast-volume-data-help">
+                            Approve dataset transfers separately at launch. Copies follow your expiry setting.
+                            Managed datasets use <code x-text="settings?.volume_data_root"></code> for local caches.
+                            Absolute paths stay in place. Caches survive instance deletion and use volume space until removed.
+                        </p>
+                    </div>
                     <label class="d-flex align-items-center gap-2 mb-2">
-                        <input type="checkbox" class="form-check-input" x-model="storageOnly" @change.stop @input.stop>
+                        <input type="checkbox" class="form-check-input" id="vast-storage-only" x-model="storageOnly" @change.stop @input.stop>
                         Deploy on demand (storage only until a job starts)
                     </label>
                     <p class="small text-muted" x-show="storageOnly">
@@ -48,7 +62,7 @@
                     <button class="btn btn-primary w-100" type="button" @click="registerVastWorker(storageOnly ? 'stopped' : 'running')"
                             x-text="storageOnly ? 'Register and rent storage' : 'Register and start paid GPU'"></button>
                 </fieldset>
-                <button type="button" class="btn btn-outline-secondary w-100 mt-2" :disabled="workerBusy"
+                <button type="button" class="btn btn-outline-secondary w-100 mt-2" :disabled="workerBusy || volumeData"
                         @click="registerVastWorker('manual')">Register only</button>
             </div>
             <p class="alert alert-danger mt-2" role="alert" x-show="workerError" x-text="workerError"></p>

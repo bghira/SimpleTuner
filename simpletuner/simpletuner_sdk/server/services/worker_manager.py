@@ -20,6 +20,7 @@ from simpletuner.worker_protocol import bundled_dataloader
 from ..models.worker import WorkerType
 from .cloud.spending import BudgetDenied
 from .cloud.vast_client import VastOfferConflict, check_vast_worker_version, needs_embedded_files
+from .cloud.vast_volume import volume_event
 from .output_storage import OutputStore, StorageConflict, prepare_worker_output, worker_delivery
 
 logger = logging.getLogger(__name__)
@@ -654,7 +655,7 @@ class WorkerManager:
             delivered = push_group_commands(
                 {
                     worker.worker_id: {
-                        **event,
+                        **volume_event(worker, event, job.user_id, job.config_name),
                         **worker.gpu_breaker_options(),
                         **({"gpu_ids": gpu_ids[rank]} if gpu_ids[rank] else {}),
                         **self._replay_event(job, worker),
@@ -784,6 +785,7 @@ class WorkerManager:
         if not preserve_binding:
             await self._check_worker_budget(job, [worker])
         event = await self._submit_event(job, [worker], store=self.job_store)
+        event = volume_event(worker, event, job.user_id, job.config_name)
         event.update(worker.gpu_breaker_options())
 
         if worker.gpu_ids:

@@ -142,6 +142,33 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
                 },
             )
 
+    async def test_group_maps_volume_caches_only_for_the_opted_in_rank(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import VAST_DATA
+
+        worker = self._create_worker(worker_id="lead", provider="vast")
+        worker.vast_rental = {"volume_data": True, "volume_id": 12}
+        workers = [worker, self._create_worker(worker_id="peer")]
+        for host in workers:
+            host.gpu_info.update(accelerator="cuda", distributed_address=host.worker_id)
+        job = self._create_job(metadata={"target_worker_ids": ["lead", "peer"]})
+        job.user_id = worker.user_id
+        event = {"config": {"output_dir": "run"}, "dataloader": [{"id": "main", "instance_data_dir": "data"}]}
+        with (
+            patch.object(self.worker_manager, "_resolve_selected_workers", return_value=workers),
+            patch.object(self.worker_manager, "_submit_event", return_value=event),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_group_commands", return_value=True) as push,
+        ):
+            await self.worker_manager._dispatch_group(job)
+        commands = push.call_args.args[0]
+        main, text = commands["lead"]["dataloader"]
+        self.assertTrue(Path(main["cache_dir_vae"]).is_relative_to(VAST_DATA))
+        self.assertTrue(Path(text["cache_dir"]).is_relative_to(VAST_DATA))
+        self.assertEqual(commands["lead"]["config"]["output_dir"], "run")
+        self.assertNotIn("dataset_copy", commands["lead"])
+        self.assertEqual(commands["peer"]["dataloader"], [{"id": "main", "instance_data_dir": "data"}])
+        self.assertEqual(commands["peer"]["config"], {"output_dir": "run"})
+
     async def test_group_rechecks_submit_permission_before_reserving_hosts(self):
         job = self._create_job(metadata={"target_worker_ids": ["a", "b"]})
         with patch(
@@ -751,6 +778,46 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["gpu_ids"], [2])
         self.assertTrue(payload["gpu_circuit_breaker_enabled"])
         self.assertEqual(payload["gpu_slowdown_polls"], 3)
+
+    async def test_vast_volume_dispatch_preserves_the_saved_config_and_external_paths(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import VAST_DATA, volume_event
+
+        worker = self._create_worker(provider="vast")
+        worker.vast_rental = {"volume_data": True, "volume_id": 12}
+        worker.gpu_info["dataset_copy"] = True
+        rows = [
+            {"id": "media", "instance_data_dir": "photos", "cache_dir_vae": "relative/latents"},
+            {"id": "text", "dataset_type": "text_embeds", "cache_dir": "/shared/text"},
+            {"id": "remote", "type": "aws", "cache_dir_vae": "bucket-prefix"},
+            {"id": "manual", "cache_dir_vae": "{env:SSD}/vae"},
+            {"id": "stream", "type": "webshart", "webshart": {"metadata_cache_dir": "meta", "shard_cache_dir": "/ssd"}},
+            {"id": "hf", "type": "huggingface", "huggingface": {"cache_dir": "downloads"}},
+        ]
+        event = {"config": {"cache_dir": "run-cache"}, "dataloader": rows, "dataset_copy": {"fingerprint": "abc"}}
+        job = self._create_job(metadata={**event, "output_destination": {"kind": "return"}, "hf_token": "fixture"})
+        job.user_id = worker.user_id
+        with (
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.is_worker_connected", return_value=True),
+            patch("simpletuner.simpletuner_sdk.server.routes.workers.push_to_worker", return_value=True) as push,
+        ):
+            self.assertTrue(await self.worker_manager._dispatch_job_to_worker(job, worker))
+        sent = push.await_args.args[1]
+        root = Path(sent["config"]["cache_dir"]).parent
+        self.assertTrue(root.is_relative_to(VAST_DATA))
+        self.assertEqual(sent["dataset_copy"]["owner"], worker.user_id)
+        mapped = sent["dataloader"]
+        self.assertEqual(mapped[0]["instance_data_dir"], "photos")
+        self.assertEqual(mapped[0]["cache_dir_vae"], str(root / "relative/latents"))
+        self.assertEqual(mapped[1:4], rows[1:4])
+        self.assertEqual(mapped[4]["webshart"]["metadata_cache_dir"], str(root / "meta"))
+        self.assertEqual(mapped[4]["webshart"]["shard_cache_dir"], "/ssd")
+        self.assertEqual(mapped[5]["huggingface"]["cache_dir"], str(root / "downloads"))
+        self.assertEqual(rows[0]["cache_dir_vae"], "relative/latents")
+        self.assertEqual(job.metadata["config"]["cache_dir"], "run-cache")
+        self.assertIs(volume_event(worker, event, 92, job.config_name), event)
+        self.assertEqual(volume_event(worker, event, worker.user_id, job.config_name)["dataloader"], mapped)
+        changed = {**event, "dataset_copy": {"fingerprint": "changed"}}
+        self.assertNotEqual(volume_event(worker, changed, worker.user_id, job.config_name)["dataloader"], mapped)
 
     async def test_vast_job_gets_hub_login_at_dispatch_without_persisting_it(self):
         from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import CredentialResolver

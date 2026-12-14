@@ -20,6 +20,8 @@ from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
     VAST_COUNTRY_CODES,
     VAST_IMAGE_PREFIX,
+    VAST_IMAGE_TAG,
+    VAST_VOLUME_IMAGE,
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
     VastClient,
@@ -37,6 +39,7 @@ from ...services.cloud.vast_client import (
     worker_connection_error,
     worker_environment,
 )
+from ...services.cloud.vast_volume import VAST_DATA, VAST_MOUNT
 from ...services.cloud.worker_pools import Member, PoolName
 from ...services.worker_credentials import create_worker_credentials, generate_worker_token, hash_token
 from ...services.worker_repository import get_worker_repository
@@ -83,6 +86,9 @@ async def vast_settings(
         "saved_key": await get_credential_resolver().has_user_credential(user.id, "vast", "api_token"),
         "preferences": (await store.settings(user.id)).vast(),
         "worker_image": VAST_WORKER_IMAGE,
+        "volume_image": VAST_VOLUME_IMAGE,
+        "volume_mount": str(VAST_MOUNT),
+        "volume_data_root": str(VAST_DATA),
         "orchestrator_url": remote.advertised_url if remote else None,
         "can_register": user.has_permission("admin.workers"),
     }
@@ -184,12 +190,14 @@ async def update_country_exclusion(
     return (await store.update(user.id, change)).vast()
 
 
-async def volume_machine(user: User, volume_id: int) -> int:
+async def volume_machine(user: User, volume_id: int, *, deploying: bool = False) -> int:
     client = await get_vast_client(user)
     owned = await client.list()
     volume = next((volume for volume in owned.volumes if volume.id == volume_id), None)
     if volume is None:
         raise HTTPException(status_code=404, detail="Vast.ai volume not found.")
+    if deploying and volume.attached:
+        raise HTTPException(409, "The selected volume is already attached to an instance.")
     return volume.machine_id
 
 
@@ -236,6 +244,7 @@ class VastWorkerRequest(BaseModel):
     min_upload_mbps: FiniteFloat = Field(default=0, ge=0)
     min_vram_gb: PositiveInt
     volume_id: PositiveInt | None = None
+    volume_data: bool = False
     pool: PoolName | None = None
     add_to_pool: PoolName | None = None
     max_usd_per_hour: FiniteFloat = Field(ge=0)
@@ -253,6 +262,8 @@ async def register_vast_worker(
     store: WorkerPoolStore = Depends(get_pool_store),
 ):
     response.headers["Cache-Control"] = "no-store"
+    if body.volume_data and (not body.volume_id or body.deployment == "manual"):
+        raise HTTPException(422, "Choose a volume and deploy a Vast worker to store datasets and caches.")
     if body.add_to_pool and (body.deployment != "manual" or body.output_destination):
         raise HTTPException(422, "Adding an offer to a pool only supports manual registration with default storage.")
     prefs = await store.settings(user.id)
@@ -266,7 +277,7 @@ async def register_vast_worker(
             if not url:
                 raise HTTPException(409, "Connect Remote Access before deploying a Vast worker.")
             client = await get_vast_client(user)
-        if body.volume_id and await volume_machine(user, body.volume_id) != body.machine_id:
+        if body.volume_id and await volume_machine(user, body.volume_id, deploying=client is not None) != body.machine_id:
             raise HTTPException(409, "The selected volume belongs to another machine.")
         offers = await search_vast_offers(
             excluded_countries=prefs.excluded_countries,
@@ -300,7 +311,8 @@ async def register_vast_worker(
             rental = {
                 "account": await client.account_id(),
                 "delete_stopped": body.delete_stopped,
-                "image": VAST_WORKER_IMAGE,
+                "image": VAST_VOLUME_IMAGE if body.volume_data else VAST_WORKER_IMAGE,
+                "volume_data": body.volume_data,
                 "gpu_name": offer.gpu_name,
                 "volume_id": body.volume_id,
                 "filters": body.model_dump(
@@ -371,6 +383,8 @@ async def register_vast_worker(
                     url=url,
                     storage_only=body.deployment == "stopped",
                     volume_id=body.volume_id,
+                    volume_data=body.volume_data,
+                    image=rental["image"],
                     disk_gb=body.disk_gb,
                 )
                 await spending.track(
@@ -496,6 +510,12 @@ class VastImageSelection(BaseModel):
     current: str
     tag: str
 
+    def check_volume_support(self, worker: Worker):
+        if (worker.vast_rental or {}).get("volume_data"):
+            version = VAST_IMAGE_TAG.fullmatch(self.tag)
+            if not version or tuple(map(int, version.groups()[:3])) < (5, 2, 0):
+                raise HTTPException(422, "Volume-backed dataset copies require a 5.2.0 or newer worker image.")
+
 
 class VastReplacementImage(VastImageSelection):
     previous_instance_id: PositiveInt
@@ -507,6 +527,7 @@ async def save_replacement_image(worker_id: str, body: VastReplacementImage, use
     from ..workers import worker_scheduling_lock
 
     worker, instance_id = await _vast_worker(worker_id, user)
+    body.check_volume_support(worker)
     if blocked := _image_blocker(worker):
         raise HTTPException(409, blocked)
     if body.previous_instance_id != instance_id:
@@ -575,6 +596,7 @@ async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Re
     from ..workers import worker_scheduling_lock
 
     worker, instance_id = await _vast_worker(worker_id, user)
+    body.check_volume_support(worker)
     if blocked := _image_blocker(worker):
         raise HTTPException(409, blocked)
     if body.recycle_instance_id is not None and body.recycle_instance_id != instance_id:

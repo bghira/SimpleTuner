@@ -15,8 +15,9 @@
                 <i class="fas fa-hard-drive" aria-hidden="true"></i>
                 <div>
                     <strong>Reuse datasets on one machine</strong>
-                    <p>Choose a volume, find GPUs on its machine, then upload datasets to the mounted volume at <code>/workspace</code>.
-                        Files there survive instance deletion. Set your dataset paths to those files.</p>
+                    <p>Choose a volume and find GPUs on its machine. When deploying the worker, you can store approved dataset copies and training caches here.
+                        You can also upload files to <code x-text="settings?.volume_mount"></code> and use their paths in Datasets.
+                        Files on the volume survive instance deletion.</p>
                 </div>
             </div>
             <div class="vast-callout">

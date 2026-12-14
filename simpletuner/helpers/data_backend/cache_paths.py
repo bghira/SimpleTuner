@@ -21,3 +21,23 @@ def cache_only_directory(backend, args, dataset_type):
 
     default_key = "cache_dir_text" if dataset_type is DatasetType.TEXT_EMBEDS else "cache_dir_vae"
     return backend.get("cache_dir", get_arg_value(args, default_key))
+
+
+def default_text_embed_backend(datasets, cache_dir, write_batch_size):
+    """Build the implicit local text store with an unused dataset ID."""
+    existing_ids = {backend.get("id") for backend in datasets if backend.get("id")}
+    base_id = "text-embeds"
+    candidate_id = base_id
+    suffix = 1
+    while candidate_id in existing_ids:
+        candidate_id = f"{base_id}-{suffix}"
+        suffix += 1
+
+    return {
+        "id": candidate_id,
+        "type": "local",
+        "dataset_type": "text_embeds",
+        "cache_dir": cache_dir,
+        "default": True,
+        "write_batch_size": write_batch_size or 128,
+    }
