@@ -176,19 +176,6 @@
     <div class="cloud-card-body">
         <div class="d-flex gap-2 mb-2">
             <button type="button"
-                    class="btn btn-outline-primary flex-fill"
-                    id="cloud-validate-btn"
-                    hx-post="/api/training/validate"
-                    hx-include="#trainer-form"
-                    hx-target="#validation-results"
-                    hx-swap="innerHTML"
-                    hx-indicator="#cloud-validate-spinner">
-                <i class="fas fa-check-circle me-1"></i>Validate
-                <span id="cloud-validate-spinner" class="htmx-indicator">
-                    <span class="spinner-border spinner-border-sm ms-1" role="status"></span>
-                </span>
-            </button>
-            <button type="button"
                     class="btn btn-primary flex-fill"
                     :disabled="!isActiveProviderConfigured() || submitting"
                     @click="openPreSubmitModal()">
@@ -219,9 +206,6 @@
         <template x-if="submitError">
             <div class="alert alert-danger py-1 px-2 small mb-2" style="font-size: 0.7rem;" x-text="submitError"></div>
         </template>
-        <p class="small text-muted mb-0 d-none d-sm-block" style="font-size: 0.7rem;">
-            <i class="fas fa-info-circle me-1"></i>Validate config, then submit to cloud
-        </p>
     </div>
 </div>
 

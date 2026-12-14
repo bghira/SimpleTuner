@@ -14,7 +14,7 @@ Replicate は ML モデルを実行するクラウドプラットフォームで
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. Web UI → Cloud タブ → **Validate** をクリックして確認
+3. **Cloud → Replicate** でプラグアイコンをクリックして API 接続をテストします。**Submit Job** はデータのアップロード前に、選択したトレーニング設定を確認します。エラーがあれば修正して再送信してください。警告のみの場合はジョブが続行されます。
 
 個人のキーを使う場合は、**Cloud → Replicate → Settings → My API Credentials** でプロバイダーに **Replicate** を選び、キーを保存します。有効なキーが 1 つなら、名前にかかわらず自動的に使われます。複数ある場合は、使うキーに `api_token` という名前を付けます。個人のキーが選ばれていなければ、SimpleTuner は引き続きサーバーの共有トークンを使えます。
 

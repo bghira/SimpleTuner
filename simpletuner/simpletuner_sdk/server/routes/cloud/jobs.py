@@ -770,6 +770,7 @@ async def _build_submit_command(
 
     return await SubmitJobCommand.from_request(
         config=request.config,
+        validate_config=request.validate_config,
         dataloader_config=request.dataloader_config,
         config_name_to_load=request.config_name_to_load,
         config_name=request.config_name,
@@ -910,4 +911,6 @@ async def submit_job(
             details={"provider": provider, "config_name": result.data.config_name},
         )
 
-    return _build_submit_response(result)
+    response = _build_submit_response(result)
+    response.config_warnings = command.config_warnings
+    return response

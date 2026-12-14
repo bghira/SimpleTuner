@@ -336,6 +336,12 @@ def apply_local_accelerate(
             config[key] = value
 
 
+def normalize_saved_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Use the same CLI keys and field types for saved local and cloud configurations."""
+    cli = {f"--{key.removeprefix('--')}": value for key, value in config.items()}
+    return ConfigsService.coerce_config_values_by_field(ConfigsService._migrate_legacy_keys(cli))
+
+
 def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local") -> TrainingConfigBundle:
     """Process raw form data into a complete training configuration bundle."""
 
@@ -548,23 +554,17 @@ def build_config_bundle(form_data: Dict[str, Any], *, destination: str = "local"
 
     metadata = None
     saved_revision = None
-    existing_config_cli: Dict[str, Any] = {}
+    saved_config: Dict[str, Any] = {}
     if active_config:
         try:
             existing_config_data, metadata = store.load_config(active_config)
             if isinstance(existing_config_data, dict):
                 saved_revision = config_revision(existing_config_data)
-                for key, value in existing_config_data.items():
-                    cli_key = key if key.startswith("--") else f"--{key}"
-                    existing_config_cli[cli_key] = value
+                saved_config = existing_config_data
         except (FileNotFoundError, ValueError):
             logger.debug("Active config %s could not be loaded", active_config, exc_info=True)
 
-    existing_config_cli = ConfigsService._migrate_legacy_keys(existing_config_cli)
-
-    # Normalize existing config values using the same type coercion applied to complete_config.
-    # This ensures comparisons for preserve_defaults work correctly (comparing apples-to-apples).
-    existing_config_cli = ConfigsService.coerce_config_values_by_field(existing_config_cli)
+    existing_config_cli = normalize_saved_config(saved_config)
 
     fallback_existing = sanitize_optimizer_mapping(existing_config_cli)
     if fallback_existing:
@@ -1037,14 +1037,14 @@ def validate_training_config(
     store: ConfigStore,
     complete_config: Dict[str, Any],
     config_dict: Optional[Dict[str, Any]] = None,
-    *,
-    strict_epoch_exclusivity: bool = False,
 ) -> TrainingValidationResult:
     """Run validation against the supplied configuration."""
 
     validation = store.validate_config(complete_config)
 
     errors = list(validation.errors) if validation.errors else []
+    if not validation.is_valid and not errors:
+        errors.append("Configuration validation failed. Please review your settings.")
     warnings = list(validation.warnings) if validation.warnings else []
     suggestions = list(validation.suggestions) if validation.suggestions else []
 
@@ -1061,7 +1061,7 @@ def validate_training_config(
         if epochs_val == 0 and steps_val == 0:
             errors.append("Either num_train_epochs or max_train_steps must be greater than 0. You cannot set both to 0.")
 
-        if strict_epoch_exclusivity and epochs_val > 0 and steps_val > 0:
+        if epochs_val > 0 and steps_val > 0:
             errors.append("num_train_epochs and max_train_steps cannot both be set. Set one of them to 0.")
     except ValueError:
         errors.append("Invalid value for num_train_epochs or max_train_steps. Must be numeric.")

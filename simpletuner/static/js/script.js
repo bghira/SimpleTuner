@@ -204,39 +204,6 @@ function buttonUsesHTMX(button) {
 }
 
 // Legacy button handlers (only when HTMX is not wiring the buttons)
-const legacyValidateBtn = document.getElementById('validateBtn');
-if (legacyValidateBtn && !buttonUsesHTMX(legacyValidateBtn)) {
-    legacyValidateBtn.addEventListener('click', function () {
-        const payload = getPayload();
-        if (!payload) return;
-
-        ApiClient.fetch('/training/configuration/check', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(payload),
-        }, { forceApi: true })
-            .then(response => response.json())
-            .then(data => {
-                if (data.detail) {
-                    document.getElementById('submitStatus').innerHTML = `<p class='submit-error'>Error: ${data.detail}</p>`;
-                    showToast(data.detail, 'error');
-                } else if (data.result) {
-                    document.getElementById('submitStatus').innerHTML = `<p class='submit-success'>${data.result}</p>`;
-                    showToast(data.result, 'success');
-                } else {
-                    document.getElementById('submitStatus').innerHTML = `<p class='submit-error'>Unexpected response format</p>`;
-                    showToast('Unexpected response format', 'error');
-                }
-            })
-            .catch(error => {
-                document.getElementById('submitStatus').innerHTML = `<p class='submit-error'>Error: ${error.message}</p>`;
-                showToast(error.message, 'error');
-            });
-    });
-}
-
 const legacyRunBtn = document.getElementById('runBtn');
 if (legacyRunBtn && !buttonUsesHTMX(legacyRunBtn)) {
     legacyRunBtn.addEventListener('click', function () {

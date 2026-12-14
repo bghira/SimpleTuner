@@ -60,9 +60,12 @@ class SubmitJobCommand(Command[SubmitJobData]):
         idempotency_key: Optional[str] = None,
         hardware_profile: Optional[str] = None,
         user: Optional["User"] = None,
+        validate_config: bool = False,
     ):
         super().__init__()
         self.config = config
+        self.validate_config = validate_config
+        self.config_warnings: List[str] = []
         self.dataloader_config = dataloader_config
         self.provider = provider
         self.config_name = config_name
@@ -101,6 +104,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
         idempotency_key: Optional[str] = None,
         hardware_profile: Optional[str] = None,
         config_name: Optional[str] = None,
+        validate_config: bool = False,
     ) -> "SubmitJobCommand":
         """Factory method to create command from request, loading config if needed."""
         final_config = config
@@ -136,6 +140,7 @@ class SubmitJobCommand(Command[SubmitJobData]):
 
         return cls(
             config=final_config or {},
+            validate_config=validate_config,
             dataloader_config=final_dataloader or [],
             provider=provider,
             config_name=final_config_name,
@@ -174,6 +179,15 @@ class SubmitJobCommand(Command[SubmitJobData]):
             )
             if not allowed:
                 return f"Access denied for config '{self.config_name}': {reason}"
+
+        if self.validate_config:
+            from ... import training_service
+
+            config = training_service.get_all_field_defaults() | training_service.normalize_saved_config(self.config)
+            validation = training_service.validate_training_config(training_service.get_config_store(), config)
+            if validation.errors:
+                return " ".join(validation.errors)
+            self.config_warnings = validation.warnings + validation.suggestions
 
         # Completed replays do not buy anything. Check new keyed jobs after claiming the key.
         if ctx.job_store and not self.idempotency_key:

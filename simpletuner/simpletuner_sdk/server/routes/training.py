@@ -60,48 +60,35 @@ class TrainingConfig(BaseModel):
     mixed_precision: str = "bf16"
 
 
+def _validation_alert(result: training_service.TrainingValidationResult, *, launching: bool = False) -> str:
+    if result.errors:
+        heading = "Cannot Start Training" if launching else "Validation Failed"
+        items = " ".join(f"<li>{escape(error)}</li>" for error in result.errors)
+        return (
+            '<div class="alert alert-danger" role="alert">'
+            f'<h6><i class="fas fa-exclamation-triangle"></i> {heading}</h6> '
+            f'<ul class="mb-0">{items}</ul></div>'
+        )
+
+    if not result.warnings and not result.suggestions:
+        return ""
+
+    html = '<div class="alert alert-warning" role="status"><h6>Validation Warnings</h6>'
+    if result.warnings:
+        html += '<ul class="mb-2">' + "".join(f"<li>{escape(w)}</li>" for w in result.warnings) + "</ul>"
+    if result.suggestions:
+        html += '<h6>Suggestions</h6><ul class="mb-0">'
+        html += "".join(f"<li>{escape(s)}</li>" for s in result.suggestions) + "</ul>"
+    return html + "</div>"
+
+
 @router.post("/validate", response_class=HTMLResponse)
 async def validate_config(request: Request, _user: User = Depends(get_current_user)):
     """Validate training configuration and return feedback."""
-    form_data = await request.form()
-
-    bundle = training_service.build_config_bundle(form_data)
-    validation_result = training_service.validate_training_config(
-        bundle.store,
-        bundle.complete_config,
-        bundle.config_dict,
-        strict_epoch_exclusivity=True,
-    )
-
-    errors = validation_result.errors
-    warnings = validation_result.warnings
-    suggestions = validation_result.suggestions
-
-    if errors:
-        return f"""
-        <div class="alert alert-danger">
-            <h6><i class="fas fa-exclamation-triangle"></i> Validation Failed</h6>
-            <ul class="mb-0">
-                {''.join(f'<li>{error}</li>' for error in errors)}
-            </ul>
-        </div>
-        """
-
-    if warnings or suggestions:
-        html = '<div class="alert alert-warning">'
-        html += '<h6><i class="fas fa-exclamation-circle"></i> Validation Warnings</h6>'
-        if warnings:
-            html += '<ul class="mb-2">'
-            html += "".join(f"<li>{warning}</li>" for warning in warnings)
-            html += "</ul>"
-        if suggestions:
-            html += "<h6>Suggestions:</h6>"
-            html += '<ul class="mb-0">'
-            html += "".join(f"<li>{suggestion}</li>" for suggestion in suggestions)
-            html += "</ul>"
-        html += '<small class="text-muted">You can proceed but review these items.</small>'
-        html += "</div>"
-        return html
+    bundle = training_service.build_config_bundle(await request.form())
+    result = training_service.validate_training_config(bundle.store, bundle.complete_config, bundle.config_dict)
+    if alert := _validation_alert(result):
+        return alert
 
     if request.headers.get("HX-Request") == "true":
         return HTMLResponse("", headers={"X-Success-Message": "Configuration valid. Ready to train."})
@@ -564,26 +551,10 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
         except ValueError as exc:
             return f'<div class="alert alert-danger">{escape(str(exc))}</div>'
 
-    validation_result = training_service.validate_training_config(
-        bundle.store,
-        bundle.complete_config,
-        bundle.config_dict,
-    )
-
-    errors = list(validation_result.errors)
-    if not validation_result.raw_validation.is_valid and not errors:
-        errors.append("Configuration validation failed. Please review your settings.")
-
-    if errors:
-        error_list = "".join(f"<li>{error}</li>" for error in errors)
-        return f"""
-        <div class="alert alert-danger">
-            <h6><i class="fas fa-exclamation-triangle"></i> Cannot Start Training</h6>
-            <ul class="mb-0">
-                {error_list}
-            </ul>
-        </div>
-        """
+    validation = training_service.validate_training_config(bundle.store, bundle.complete_config, bundle.config_dict)
+    notices = _validation_alert(validation, launching=True)
+    if validation.errors:
+        return HTMLResponse(notices, headers={"X-Launch-Error": "1"})
 
     try:
         if selected:
@@ -644,7 +615,7 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                         retryable=result.vast_retryable,
                     )
                 return f'<div class="alert alert-danger">{escape(result.error)}</div>'
-            launch_notices = "".join(
+            launch_notices = notices + "".join(
                 f'<p class="alert alert-warning" role="alert">{escape(warning)}</p>' for warning in result.disk_warnings
             )
             if launch and launch.remember != "run":
@@ -685,10 +656,10 @@ async def start_training(request: Request, _user: User = Depends(get_current_use
                 <h6><i class="fas fa-clock"></i> Training Queued</h6>
                 <p>Your job is queued on Local at position {result.queue_position}.</p>
                 <p class="mb-0"><small>Job ID: {result.job_id}</small></p>
-            </div>
+            </div>{notices}
             """
 
-        return f'<span hidden data-local-training-started="{escape(result.job_id)}"></span>'
+        return f'<span hidden data-local-training-started="{escape(result.job_id)}"></span>{notices}'
     except Exception as exc:
         return f"""
         <div class="alert alert-danger">

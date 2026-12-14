@@ -128,13 +128,7 @@
     }
 
     function syncButtonState(isTraining) {
-        if (window.trainerMain && window.trainerMain.actions) {
-            window.trainerMain.actions.updateButtonStates(isTraining);
-            return;
-        }
-
-        const validateBtn = document.getElementById('validateBtn');
-        if (validateBtn) validateBtn.disabled = isTraining;
+        window.trainerMain?.actions?.updateButtonStates(isTraining);
     }
 
     function emitTrainingStatus(status, detail) {

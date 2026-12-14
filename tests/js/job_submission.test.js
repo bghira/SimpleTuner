@@ -519,6 +519,7 @@ describe('cloudSubmissionMethods', () => {
 
             expect(result.success).toBe(true);
             expect(result.payload.config_name_to_load).toBe('saved-config');
+            expect(result.payload.validate_config).toBe(true);
             expect(result.payload.config).toBeUndefined();
         });
 
@@ -543,6 +544,7 @@ describe('cloudSubmissionMethods', () => {
             expect(result.success).toBe(true);
             expect(result.payload.config).toEqual({ learning_rate: 0.0001 });
             expect(result.payload.config_name).toBe('active-config');
+            expect(result.payload.validate_config).toBe(true);
             expect(result.payload.dataloader_config).toEqual([{ name: 'dataset1' }]);
         });
 
@@ -621,6 +623,12 @@ describe('cloudSubmissionMethods', () => {
                 'Approaching cost limit',
                 'warning'
             );
+        });
+
+        test('shows non-blocking configuration warnings with the submitted job', () => {
+            context.handleSubmissionSuccess({ job_id: 'job-123', config_warnings: ['Unknown model family'] });
+            expect(global.showToast).toHaveBeenCalledWith('Unknown model family', 'warning');
+            expect(context.loadJobs).toHaveBeenCalled();
         });
 
         test('reloads cost limit status when enabled', () => {

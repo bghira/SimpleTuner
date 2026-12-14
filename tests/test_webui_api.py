@@ -369,6 +369,46 @@ class TrainingAPITestCase(_WebUIBaseTestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("Configuration saved", response.text)
 
+    def test_start_validates_before_local_launch_or_worker_review(self) -> None:
+        from simpletuner.simpletuner_sdk.server.routes import queue, training
+
+        with (
+            patch.object(training, "_launch_workers", return_value=[]),
+            patch.object(training, "resolve_worker_group", return_value=[Mock()]),
+            patch.object(training, "review_worker_launch") as review,
+            patch.object(queue, "submit_selected_worker_job") as submit,
+            patch.object(training.training_service, "start_training_job") as local,
+        ):
+            for target, launch in (("local", "review"), ("worker-1", "review"), ("worker-1", "{}")):
+                with self.subTest(target=target, launch=launch):
+                    response = self.client.post(
+                        "/api/training/start",
+                        headers={"X-Training-Destination": target, "X-Worker-Launch": launch},
+                        data=self._valid_training_form() | {"--max_train_steps": "5"},
+                    )
+                    self.assertIn("num_train_epochs and max_train_steps cannot both be set", response.text)
+                    self.assertIn("alert-danger", response.text)
+                    self.assertEqual(response.headers["X-Launch-Error"], "1")
+            local.assert_not_called()
+            review.assert_not_awaited()
+            submit.assert_not_awaited()
+
+    def test_start_shows_warnings_without_blocking_or_repeating_launch(self) -> None:
+        from simpletuner.simpletuner_sdk.server.routes import training
+
+        with patch.object(training.training_service, "start_training_job") as local:
+            local.return_value.status = "running"
+            local.return_value.job_id = "local-job"
+            response = self.client.post(
+                "/api/training/start",
+                headers={"X-Training-Destination": "local"},
+                data=self._valid_training_form() | {"--model_family": "unknown<fixture>"},
+            )
+            self.assertIn("alert-warning", response.text)
+            self.assertIn("unknown&lt;fixture&gt;", response.text)
+            self.assertIn('data-local-training-started="local-job"', response.text)
+            local.assert_called_once()
+
     def test_start_training(self) -> None:
         from simpletuner.simpletuner_sdk.server.routes import training
 

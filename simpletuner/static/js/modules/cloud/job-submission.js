@@ -412,6 +412,7 @@ window.cloudSubmissionMethods = {
         const hardwareProfile = this.preSubmitModal.hardwareProfile ||
                                 this.getDefaultReplicateHardwareProfile();
         return {
+            validate_config: true,
             webhook_url: this.savedWebhookUrl || null,
             snapshot_name: this.preSubmitModal.snapshotName || null,
             snapshot_message: this.preSubmitModal.snapshotMessage || null,
@@ -503,6 +504,7 @@ window.cloudSubmissionMethods = {
 
             window.showToast(msg, toastType);
 
+            for (const warning of data.config_warnings || []) window.showToast(warning, 'warning');
             for (const warning of data.quota_warnings || []) window.showToast(warning, 'warning');
             if (data.cost_limit_warning) {
                 window.showToast(data.cost_limit_warning, 'warning');
