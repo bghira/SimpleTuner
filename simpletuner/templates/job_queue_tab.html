@@ -167,7 +167,7 @@
             <template x-if="totalRuntimeHours != null">
                 <section class="queue-runtime" aria-label="Job runtime">
                     <div class="queue-runtime-total"
-                         title="Time spent running across all matching jobs, including active runs. Each job counts once regardless of GPU count.">
+                         title="Runtime includes active runs and cleared jobs that match these filters. Each job counts once regardless of GPU count.">
                         <span class="filter-label"><i class="fas fa-stopwatch me-1" aria-hidden="true"></i>Job runtime</span>
                         <strong x-text="UIHelpers.formatRuntimeHours(totalRuntimeHours)"></strong>
                     </div>
@@ -488,7 +488,7 @@
         <h2 id="clear-jobs-title" class="h5">Clear visible jobs?</h2>
         <p id="clear-jobs-description">Permanently delete the queue records and job-specific logs for
             <strong x-text="clearIds.length"></strong> finished <span x-text="clearIds.length === 1 ? 'job' : 'jobs'"></span>
-            matching the current filters across all pages? Shared training logs, provider-hosted logs, and checkpoints are kept.</p>
+            matching the current filters across all pages? Runtime totals, shared training logs, provider-hosted logs, and checkpoints are kept.</p>
         <div class="d-flex justify-content-end gap-2">
             <button type="button" class="btn btn-sm btn-secondary" autofocus :disabled="clearing"
                     @click="$refs.clearDialog.close()">Cancel</button>

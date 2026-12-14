@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -136,12 +137,84 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(route, "get_job_store", return_value=self.store):
                 week = await route.get_metrics(days=7, provider="replicate")
                 self.assertEqual(week.total_runtime_hours, 3.75)
+                self.assertEqual(week.lifetime_runtime_hours, 5.75)
                 self.assertIsNone(week.avg_job_duration_seconds)
                 month = await route.get_metrics(days=30, provider="replicate")
                 self.assertEqual(month.total_runtime_hours, 5.75)
                 self.assertEqual(month.avg_job_duration_seconds, 10800)
                 combined = await route.get_metrics(days=30)
                 self.assertEqual(combined.total_runtime_hours, 7.25)
+
+    async def test_provider_runtime_survives_clear_restart_and_prediction_reimport(self):
+        await self.add_run("upload", "replicate", 4, 2.5, prediction_id="prediction")
+        job = await self.store.get_job("upload")
+        await self.store.update_job(job.job_id, {"user_id": 7})
+        self.assertTrue(await self.store.clear_job_history(job, clear_logs=False))
+        self.assertIsNone(await self.store.get_job("upload"))
+        await self.store.close()
+        BaseSQLiteStore._instances.clear()
+        reopened = AsyncJobStore(self.root)
+        await reopened._ensure_initialized()
+        self.addAsyncCleanup(reopened.close)
+
+        async def check_runtime(expected_count):
+            result = await cloud.dashboard_metrics(reopened, 7, "replicate")
+            self.assertEqual(result.job_count, expected_count)
+            self.assertEqual((result.total_runtime_hours, result.lifetime_runtime_hours), (1.5, 1.5))
+            self.assertEqual(await reopened.get_job_runtime(0, None, None, 7, None), {"cloud": 1.5})
+            self.assertEqual(await reopened.get_job_runtime(0, None, None, 8, None), {})
+
+        await check_runtime(0)
+        job.job_id = "prediction"
+        job.metadata = {"imported": True}
+        await reopened.add_job(job)
+        await check_runtime(1)
+        await reopened.delete_job(job.job_id)
+        await check_runtime(0)
+
+    async def test_auto_cleanup_keeps_lifetime_without_extending_the_selected_period(self):
+        await self.add_run("old", "local", 4000, 3995, "failed")
+        await self.add_run("recent", "local", 5, 4)
+        self.assertEqual(await self.store.cleanup_old_jobs(90), 1)
+        self.assertEqual(await self.store.get_job_runtime(0, JobType.LOCAL, "failed", None, "local"), {"local": 5})
+        result = await cloud.dashboard_metrics(self.store, 7, "local")
+        self.assertEqual((result.job_count, result.total_runtime_hours, result.lifetime_runtime_hours), (1, 1, 6))
+        self.assertEqual((await cloud.dashboard_metrics(self.store, 7, "worker")).lifetime_runtime_hours, 0)
+
+    async def test_direct_deletion_freezes_active_runtime_only_on_commit(self):
+        await self.add_run("running", "local", 2, None, "running")
+        await self.add_run("pending", "local", None, None, "pending")
+        await self.add_run("invalid", "local", 1, None, "failed")
+        conn = sqlite3.connect(self.store.get_database_path())
+        self.addCleanup(conn.close)
+        conn.execute("DELETE FROM jobs")
+        conn.rollback()
+        self.assertEqual(conn.execute("SELECT count(*) FROM job_runtime_history").fetchone()[0], 0)
+        self.assertIsNotNone(await self.store.get_job("running"))
+        with conn:
+            conn.execute("DELETE FROM jobs")
+        self.assertEqual(conn.execute("SELECT count(*) FROM job_runtime_history").fetchone()[0], 1)
+        summary = await self.store.get_metrics_summary(provider="local")
+        self.assertAlmostEqual(summary["lifetime_runtime_hours"], 2, delta=0.01)
+        with patch("simpletuner.simpletuner_sdk.server.services.cloud.storage.metrics_store.datetime") as clock:
+            clock.now.return_value = self.now + timedelta(days=10)
+            later = await self.store.get_metrics_summary(days=7, provider="local")
+        self.assertEqual(later["total_runtime_hours"], 0)
+        self.assertEqual(later["lifetime_runtime_hours"], summary["lifetime_runtime_hours"])
+
+    async def test_runtime_keeps_assigned_providers_without_a_rental_record(self):
+        await self.add_run("group", "worker", 4, 2, worker_providers=["vast", "vast", "replicate"])
+        await self.add_run("on-demand", "worker", 2, 1, on_demand_instance="instance-1")
+
+        async def check_providers():
+            for provider, expected in (("vast", 3), ("replicate", 2), ("worker", 3), (None, 3)):
+                result = await cloud.dashboard_metrics(self.store, 7, provider)
+                self.assertEqual((result.total_runtime_hours, result.lifetime_runtime_hours), (expected, expected))
+
+        await check_providers()
+        await self.store.delete_job("group")
+        await self.store.delete_job("on-demand")
+        await check_providers()
 
     async def test_runtime_counts_worker_jobs_once_and_excludes_idle_rentals(self):
         await self.budget.track("vast", "instance-1", 7, 2, worker="a")
@@ -165,6 +238,18 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
             gauges = await CloudMetricsCollector()._collect_jobs_metrics()
         runtime = next(metric for metric in gauges if metric.name == "simpletuner_job_runtime_hours")
         self.assertEqual(runtime.values[0].value, 7)
+        for key in ("hosting-prediction", "check", "single", "distributed", "replica"):
+            self.assertTrue(await self.store.delete_job(key))
+        conn = sqlite3.connect(self.store.get_database_path())
+        self.addCleanup(conn.close)
+        with conn:
+            conn.execute("DELETE FROM spending WHERE worker IS NOT NULL")
+        self.assertEqual(await self.store.get_job_runtime(0, JobType.LOCAL, None, None, "worker"), {"worker": 7})
+        for provider, expected in (("vast", 3), ("replicate", 4), (None, 7)):
+            result = await cloud.dashboard_metrics(self.store, 30, provider)
+            self.assertEqual(
+                (result.job_count, result.total_runtime_hours, result.lifetime_runtime_hours), (0, expected, expected)
+            )
 
     async def test_dashboard_counts_rental_bills_and_keeps_holds_out_of_spend(self):
         now = datetime.now(timezone.utc).timestamp()

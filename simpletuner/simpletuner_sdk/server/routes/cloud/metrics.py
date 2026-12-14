@@ -41,6 +41,7 @@ async def dashboard_metrics(store, days: int, provider: str | None) -> MetricsRe
         reserved_usd=summary["reserved_usd"],
         job_count=summary["job_count"],
         total_runtime_hours=summary["total_runtime_hours"],
+        lifetime_runtime_hours=summary["lifetime_runtime_hours"],
         avg_job_duration_seconds=summary["avg_job_duration_seconds"],
         jobs_by_status=summary["jobs_by_status"],
         cost_by_day=await store.get_job_history_for_chart(days=days, provider=provider),

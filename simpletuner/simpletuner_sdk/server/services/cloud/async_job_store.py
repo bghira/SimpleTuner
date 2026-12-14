@@ -249,9 +249,10 @@ class AsyncJobStore:
     async def get_job_runtime(
         self, days: int, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
     ) -> dict[str, float]:
-        return await self._metrics.runtime_by_source(
+        runtime, _ = await self._metrics.runtime_by_source(
             datetime.now(timezone.utc), days, job_type=job_type, status=status, user_id=user_id, provider=provider
         )
+        return runtime
 
     async def finished_job_ids(
         self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None

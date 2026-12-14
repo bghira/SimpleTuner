@@ -13,32 +13,20 @@ from typing import Any, Dict, List, Optional
 from ..base import JobType
 from .async_base import AsyncSQLiteStore
 from .job_repository import JobRepository
+from .job_runtime import RUN_INTERVALS, TRAINING_JOBS
 
 logger = logging.getLogger(__name__)
 
 
-# Managed workers remain identifiable in the spending ledger after teardown.
-# Match assignments by membership so distributed jobs count once. Exclude
-# connectivity checks and the predictions hosting workers between jobs.
-_PROVIDER_JOBS = """
-    WITH provider_workers AS (
-        SELECT worker FROM spending WHERE provider = ?1 AND worker IS NOT NULL
-    ), provider_jobs AS (
-        SELECT * FROM jobs
-        WHERE (
-            ?1 IS NULL OR provider = ?1 OR
-            (?1 = 'local' AND provider IS NULL AND job_type = 'local') OR
-            (provider = 'worker' AND (
-                json_extract(metadata, '$.worker_id') IN provider_workers OR
-                EXISTS (SELECT 1 FROM json_each(metadata, '$.worker_ids') WHERE value IN provider_workers)
-            ))
-        )
-        AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
-        AND NOT EXISTS (
-            SELECT 1 FROM spending s WHERE s.provider = jobs.provider AND s.worker IS NOT NULL
-            AND s.resource = COALESCE(json_extract(jobs.metadata, '$.prediction_id'), jobs.job_id)
-        )
-    )
+_PROVIDER_FILTER = """
+    ?1 IS NULL OR provider = ?1 OR
+    (?1 = 'local' AND provider IS NULL AND job_type = 'local') OR
+    ?1 IN (SELECT value FROM json_each(managed_providers))
+"""
+
+_PROVIDER_JOBS = f"""
+    WITH training_jobs AS ({TRAINING_JOBS}),
+         provider_jobs AS (SELECT * FROM training_jobs WHERE {_PROVIDER_FILTER})
 """
 
 
@@ -90,12 +78,13 @@ class MetricsStore(AsyncSQLiteStore):
         status_counts = {row["status"]: row["count"] for row in status_rows}
         avg_duration = next((row["avg_duration"] for row in status_rows if row["status"] == "completed"), None)
 
-        runtime = await self.runtime_by_source(now, days, cloud_provider=provider)
+        runtime, lifetime = await self.runtime_by_source(now, days, cloud_provider=provider)
 
         return {
             "total_cost_usd": sum(row["cost"] for row in status_rows),
             "job_count": sum(status_counts.values()),
             "total_runtime_hours": sum(runtime.values()),
+            "lifetime_runtime_hours": lifetime,
             "avg_job_duration_seconds": avg_duration,
             "jobs_by_status": status_counts,
             "period_days": days,
@@ -111,31 +100,38 @@ class MetricsStore(AsyncSQLiteStore):
         status: str | None = None,
         user_id: int | None = None,
         provider: str | None = None,
-    ) -> dict[str, float]:
-        """Sum runtime for matching jobs across all pages. Zero days selects all retained history."""
+    ) -> tuple[dict[str, float], float]:
+        """Return hours in the window by source and lifetime hours for the same scope."""
         where, params = JobRepository.list_filters(job_type, status, user_id, provider)
         cutoff = (now - timedelta(days=days)).isoformat() if days else None
-        # Count only the overlapping part of each run, even when it began before the cutoff.
+        # A reimported prediction must not add a second interval or change its original owner.
         rows = await self.fetch_all(
-            _PROVIDER_JOBS
-            + f"""
-            , runs AS (
+            f"""
+            WITH training_jobs AS ({TRAINING_JOBS}), live AS ({RUN_INTERVALS}),
+            intervals AS (
+                SELECT job_type, provider, user_id, status, start,
+                       MIN(COALESCE(finish, julianday(?3)), julianday(?3)) AS finish
+                FROM live WHERE ({_PROVIDER_FILTER}) AND NOT EXISTS (
+                    SELECT 1 FROM job_runtime_history h
+                    WHERE h.provider = live.provider AND h.resource = live.resource
+                )
+                UNION ALL
+                SELECT job_type, provider, user_id, status, start, finish
+                FROM job_runtime_history WHERE {_PROVIDER_FILTER}
+            ), runs AS (
                 SELECT CASE WHEN job_type = 'cloud' THEN 'cloud'
                             WHEN provider IN ('worker', 'kubeflow') THEN provider
                             ELSE 'local' END AS source,
-                       MAX(julianday(started_at), COALESCE(julianday(?2), 0)) AS start,
-                       MIN(julianday(COALESCE(completed_at, ?3)), julianday(?3)) AS finish
-                FROM provider_jobs {where} AND started_at IS NOT NULL AND (
-                    status IN ('starting', 'running', 'training') OR
-                    (completed_at IS NOT NULL AND status IN ('completed', 'failed', 'cancelled', 'canceled'))
-                )
+                       start, finish, MAX(start, COALESCE(julianday(?2), 0)) AS period_start
+                FROM intervals {where} AND finish > start
             )
-            SELECT source, TOTAL(ROUND((finish - start) * 86400, 3)) / 3600 AS hours
-            FROM runs WHERE finish > start GROUP BY source
+            SELECT source, TOTAL(ROUND(MAX(0, finish - period_start) * 86400, 3)) / 3600 AS hours,
+                   TOTAL(ROUND((finish - start) * 86400, 3)) / 3600 AS lifetime
+            FROM runs GROUP BY source
             """,
             (cloud_provider, cutoff, now.isoformat(), *params),
         )
-        return {row["source"]: row["hours"] for row in rows}
+        return {row["source"]: row["hours"] for row in rows if row["hours"]}, sum(row["lifetime"] for row in rows)
 
     async def get_daily_breakdown(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job statistics aggregated by day.

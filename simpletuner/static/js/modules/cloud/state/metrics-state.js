@@ -12,6 +12,7 @@ window.cloudMetricsStateFactory = function() {
             total_cost: 0,
             job_count: 0,
             total_runtime_hours: 0,
+            lifetime_runtime_hours: 0,
             avg_job_duration_seconds: null,
             jobs_by_status: {},
             cost_by_day: [],

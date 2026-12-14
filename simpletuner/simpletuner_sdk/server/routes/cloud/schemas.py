@@ -173,6 +173,7 @@ class MetricsResponse(BaseModel):
     reserved_usd: float = 0.0
     job_count: int = 0
     total_runtime_hours: float = 0.0
+    lifetime_runtime_hours: float = 0.0
     avg_job_duration_seconds: Optional[float] = None
     jobs_by_status: Dict[str, int] = {}
     cost_by_day: List[Dict[str, Any]] = []

@@ -8836,6 +8836,7 @@ class LocalJobQueueTestCase(WebUITestCase):
                 "completed",
                 key,
                 start.isoformat(),
+                user_id=5102,
                 started_at=start.isoformat(),
                 completed_at=(start + timedelta(hours=hours)).isoformat(),
             )
@@ -8846,8 +8847,11 @@ class LocalJobQueueTestCase(WebUITestCase):
             driver.get(f"{self.base_url}/web/trainer#job_queue")
             wait = WebDriverWait(driver, 15)
             total = (By.CSS_SELECTOR, ".queue-runtime-total strong")
-            wait.until(EC.text_to_be_present_in_element(total, "6.50 h"))
+            wait.until(EC.visibility_of_element_located(total))
             self.dismiss_onboarding(driver)
+            user_filter = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, 'input[placeholder="User ID"]')))
+            user_filter.send_keys("5102")
+            wait.until(EC.text_to_be_present_in_element(total, "6.50 h"))
             for source, hours in (("local", "3.00 h"), ("worker", "3.50 h")):
                 self.assertIn(hours, driver.find_element(By.CSS_SELECTOR, f".queue-runtime [data-source='{source}']").text)
 
@@ -8947,6 +8951,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
                 output_url=str(output),
             )
             asyncio.run(repo.add(job))
+            self.addCleanup(lambda: asyncio.run(repo.delete(job_id)))
 
         for index in range(203):
             add(f"older-{index}", "cancelled", "worker")
@@ -8999,6 +9004,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             clear.click()
             dialog = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog[open]")))
             self.assertIn("205 finished jobs", " ".join(dialog.text.split()))
+            self.assertIn("Runtime totals", dialog.text)
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
             wait.until(EC.invisibility_of_element(dialog))
             self.assertTrue(owned.exists())
@@ -9015,7 +9021,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
                 lambda _: {r.find_element(By.CLASS_NAME, "job-name").text for r in queue.find_elements(*rows)}
                 == {"new-arrival", "active-worker"}
             )
-            wait.until(EC.text_to_be_present_in_element(runtime, "0.00 h"))
+            wait.until(EC.text_to_be_present_in_element(runtime, "1.50 h"))
             self.assertIsNotNone(asyncio.run(repo.get("hidden-cloud")))
             self.assertIsNone(asyncio.run(repo.get("finished-local")))
             self.assertIsNone(asyncio.run(repo.get("failed-worker")))
@@ -9025,6 +9031,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             self.assertTrue(shared.is_file())
             queue.find_element(By.XPATH, ".//button[normalize-space()='Running']").click()
             wait.until(lambda _: len(queue.find_elements(*rows)) == 1)
+            wait.until(EC.text_to_be_present_in_element(runtime, "0.00 h"))
             self.assertFalse(clear.is_enabled())
 
         self.for_each_browser("clear_visible_jobs", scenario)
@@ -11418,6 +11425,7 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
                         period_days: days, total_cost: vast ? billed + 0.75 : 42,
                         billed_usd: billed, estimated_usd: 0.75, reserved_usd: 1.25,
                         total_runtime_hours: vast ? (days === 7 ? 0.005 : 12.75) : 3.5,
+                        lifetime_runtime_hours: vast ? 905.25 : 42.5,
                         job_count: 3, jobs_by_status: {completed: 3}, avg_job_duration_seconds: 120
                     }));
                 };
@@ -11432,16 +11440,19 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
             click("[data-provider-tab='vast']")
             wait.until(EC.text_to_be_present_in_element(footer, "$14.75"))
             self.assertEqual(bar.get_attribute("data-provider"), "vast")
-            for value in ("$14.00", "$0.75", "$1.25", "12.75 h"):
+            for value in ("$14.00", "$0.75", "$1.25", "12.75 h", "Lifetime 905.25 h"):
                 self.assertIn(value, bar.text)
             self.assertNotIn("Connected", bar.text)
             click(".cloud-stats-bar .period-selector button:first-child")
             wait.until(EC.text_to_be_present_in_element(footer, "$2.75"))
             self.assertIn("<0.01 h", bar.text)
+            self.assertIn("Lifetime 905.25 h", bar.text)
             self.assertEqual(bar.find_element(By.CSS_SELECTOR, "[aria-pressed=true]").text, "7d")
             click("[data-provider-tab='replicate']")
             wait.until(EC.text_to_be_present_in_element(footer, "$42.00"))
             self.assertIn("3.50 h", bar.text)
+            self.assertIn("Lifetime 42.50 h", bar.text)
+            self.assertNotIn("905.25 h", bar.text)
             self.assertIn("Connected", bar.text)
             self.assertNotIn("$1.25", bar.text)
             click("[data-provider-tab='vast']")
@@ -11450,6 +11461,7 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(footer, "Usage unavailable"))
             self.assertNotIn("$", bar.text)
             self.assertNotIn("<0.01 h", bar.text)
+            self.assertNotIn("905.25 h", bar.text)
             driver.refresh()
             self.dismiss_onboarding(driver)
             wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-stats-bar[data-provider='vast']")))
