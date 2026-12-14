@@ -108,7 +108,12 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
         client.get_effective_version = AsyncMock(return_value="simpletuner/advanced-trainer-h100:version123")
         client._get_http_client = AsyncMock(return_value=http_client)
 
-        config = {"--model_type": "lora", "agent_config": {"enabled": True}, "--agent_config": "private.json"}
+        config = {
+            "--model_type": "lora",
+            "distillation_method": "",
+            "agent_config": {"enabled": True},
+            "--agent_config": "private.json",
+        }
         with patch.object(client, "_get_headers", return_value={"Authorization": "Bearer r8-token"}):
             await client.run_job(config=config, dataloader=[], lycoris_config={"algo": "lokr"})
 

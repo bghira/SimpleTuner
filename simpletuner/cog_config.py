@@ -17,5 +17,17 @@ def cog_nsfw_model_dir(model_key: str) -> Path:
 
 
 def cog_training_config(config: dict[str, Any]) -> dict[str, Any]:
-    """Keep orchestrator agent settings out of standalone Cog training jobs."""
-    return {key: value for key, value in config.items() if key not in ("agent_config", "--agent_config")}
+    """Omit orchestrator settings and blank model defaults before Cog serializes training arguments."""
+    from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
+
+    training = {}
+    for key, value in config.items():
+        name = key.removeprefix("--")
+        if name == "agent_config":
+            continue
+        if value is None or (isinstance(value, str) and not value.strip()):
+            field = field_registry.get_field(name)
+            if field is not None and field.empty_select_uses_default:
+                continue
+        training[key] = value
+    return training
