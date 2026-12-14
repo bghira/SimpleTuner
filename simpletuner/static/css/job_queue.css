@@ -426,7 +426,14 @@
 }
 
 @container (max-width: 56rem) {
-    .queue-tab:not(.filter-approval) .queue-count, .job-meta .job-id, .job-meta .job-id + .job-separator { display: none; }
+    .queue-tab {
+        display: grid;
+        place-items: center;
+        align-content: center;
+        grid-template-rows: repeat(2, 1.2rem);
+    }
+    .queue-count { margin: 0; padding-block: 0; }
+    .job-meta .job-id, .job-meta .job-id + .job-separator { display: none; }
     .job-item-main { gap: .4rem; }
     .queue-runtime { gap: .7rem; }
 }

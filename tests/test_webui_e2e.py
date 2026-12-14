@@ -9025,10 +9025,29 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             self.assertFalse(owned.exists())
             self.assertTrue(other.is_file())
             self.assertTrue(shared.is_file())
+
+            def tab_counts():
+                badges = queue.find_elements(By.CSS_SELECTOR, ".queue-tab .queue-count")
+                return [badge.text for badge in badges if badge.is_displayed()]
+
+            self.assertEqual(tab_counts(), ["2", "1", "0"])
             queue.find_element(By.CSS_SELECTOR, ".filter-running").click()
             wait.until(lambda _: len(queue.find_elements(*rows)) == 1)
             wait.until(EC.text_to_be_present_in_element(runtime, "0.00 h"))
+            self.assertEqual(tab_counts(), ["2", "1", "0"])
             self.assertFalse(clear.is_enabled())
+
+            driver.execute_script("Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = true;")
+            original = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, original["width"], original["height"])
+            driver.set_window_size(320, 640)
+            self.assertEqual(tab_counts(), ["2", "1", "0"])
+            tabs = queue.find_element(By.CLASS_NAME, "job-queue-filters")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", tabs)
+            self.assertLessEqual(tabs.get_property("scrollWidth"), tabs.get_property("clientWidth"))
+            queue.find_element(By.CSS_SELECTOR, ".filter-all").click()
+            wait.until(EC.text_to_be_present_in_element(runtime, "1.50 h"))
+            self.assertEqual(tab_counts(), ["2", "1", "0"])
 
         self.for_each_browser("clear_visible_jobs", scenario)
 

@@ -80,9 +80,12 @@ window.jobQueueManager = function jobQueueManager() {
                     .some(value => value?.toLowerCase().includes(query)));
             return this.oldestFirst ? matches.reverse() : matches;
         },
+        jobsForView(view) {
+            if (view === 'all') return this.queueRows;
+            return this.queueRows.filter(job => job.status === view);
+        },
         get filteredJobs() {
-            if (this.queueView === 'all') return this.queueRows;
-            return this.queueRows.filter(job => job.status === this.queueView);
+            return this.jobsForView(this.queueView);
         },
         get selectedJob() {
             const rows = this.filteredJobs;
@@ -94,11 +97,11 @@ window.jobQueueManager = function jobQueueManager() {
         showJobs(view) {
             if (!this.leaveScheduler()) return;
             this.menu = '';
+            const runtimeChanged = (this.queueView === 'running') !== (view === 'running');
             this.queueView = view;
             this.selectJob(null);
-            const status = view === 'running' ? 'running' : '';
-            if (status !== this.statusFilter) {
-                this.statusFilter = status;
+            if (this.statusFilter || runtimeChanged) {
+                this.statusFilter = '';
                 this.loadJobs();
             }
             this.$refs.list.scrollTop = 0;
@@ -140,7 +143,7 @@ window.jobQueueManager = function jobQueueManager() {
         clearing: false,
         get canClearHistory() {
             return this.queueView === 'all' && (this.filteredJobs.some(job => this.canDelete(job))
-                || (!this.jobSearchQuery.trim() && !this.statusFilter && this.jobs.length === this.pageSize));
+                || (!this.jobSearchQuery.trim() && !this.statusFilter && this.jobs.length >= this.pageSize));
         },
         canDelete(job) {
             return ['completed', 'failed', 'cancelled'].includes(job.status);
@@ -246,6 +249,14 @@ window.jobQueueManager = function jobQueueManager() {
             return params;
         },
 
+        async fetchJobs(params, includeRuntime) {
+            params.set('limit', this.pageSize);
+            if (includeRuntime) params.set('runtime_days', this.runtimeDays);
+            const response = await fetch(`/api/cloud/jobs?${params}`);
+            if (!response.ok) throw new Error('Failed to load filtered jobs');
+            return response.json();
+        },
+
         async loadJobs(silent = false) {
             const request = ++this.jobsRequest;
             if (!silent) {
@@ -254,14 +265,28 @@ window.jobQueueManager = function jobQueueManager() {
 
             try {
                 const params = this.jobFilters();
-                params.set('limit', this.pageSize);
-                params.set('runtime_days', this.runtimeDays);
-                const response = await fetch(`/api/cloud/jobs?${params}`);
-                if (!response.ok) throw new Error('Failed to load filtered jobs');
-                const data = await response.json();
+                const running = this.queueView === 'running';
+                const activeParams = new URLSearchParams(params);
+                activeParams.set('status', 'running');
+                let [history, active] = await Promise.all([
+                    this.fetchJobs(params, !running),
+                    running ? this.fetchJobs(activeParams, true) : null,
+                ]);
+                if (request !== this.jobsRequest) return;
+
+                // Running jobs can be older than the first page of history.
+                if (!running && !params.has('status') && history.jobs.length === this.pageSize) {
+                    active = await this.fetchJobs(activeParams, false);
+                }
                 if (request === this.jobsRequest) {
                     this.jobsError = false;
-                    this.jobs = data.jobs || [];
+                    let jobs = history.jobs;
+                    if (active && jobs.length === this.pageSize) {
+                        const loaded = new Set(jobs.map(job => job.job_id));
+                        jobs = jobs.concat(active.jobs.filter(job => !loaded.has(job.job_id)));
+                    }
+                    this.jobs = jobs;
+                    const data = running ? active : history;
                     for (const job of this.jobs) {
                         if (job.job_type === 'cloud' && job.status === 'running') this.loadCloudProgress(job);
                     }

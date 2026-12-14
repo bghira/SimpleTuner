@@ -47,6 +47,48 @@ test('a late poll cannot replace runtime for a new execution filter and period',
     expect(queue.runtimeBySource).toEqual({worker: 2.5});
 });
 
+test('Running keeps queue badges live across search, polling and jobs older than the history page', async () => {
+    queue.pageSize = 2;
+    queue.typeFilter = 'local';
+    queue.providerFilter = 'worker';
+    queue.adminUserFilter = '7';
+    queue.runtimeDays = 30;
+    const job = (job_id, status) => ({job_id, status, provider: 'worker', user_id: 7});
+    const history = [job('study-done', 'completed'), job('other', 'failed')];
+    let active = [job('study-active', 'running')];
+    queue.queuePendingJobs = [job('study-next', 'pending')];
+    queue.queueBlockedJobs = [job('review', 'blocked')];
+    fetch.mockImplementation(async url => {
+        const params = new URL(url, window.location.origin).searchParams;
+        const running = params.get('status') === 'running';
+        return {ok: true, json: async () => ({
+            jobs: running ? active : history,
+            total_runtime_hours: running ? active.length : 12,
+        })};
+    });
+    const counts = () => ['all', 'running', 'queued', 'approval'].map(view => queue.jobsForView(view).length);
+    await queue.loadJobs();
+    expect(counts()).toEqual([5, 1, 1, 1]);
+    expect(queue.totalRuntimeHours).toBe(12);
+
+    queue.queueView = 'running';
+    await queue.loadJobs();
+    expect(counts()).toEqual([5, 1, 1, 1]);
+    expect(queue.filteredJobs).toEqual(active);
+    expect(queue.totalRuntimeHours).toBe(1);
+    for (const [url] of fetch.mock.calls) {
+        const params = new URL(url, window.location.origin).searchParams;
+        expect(Object.fromEntries(params)).toMatchObject({job_type: 'local', provider: 'worker', user_id: '7', limit: '2'});
+    }
+    queue.jobSearchQuery = 'STUDY';
+    expect(counts()).toEqual([3, 1, 1, 0]);
+    active = [];
+    await queue.loadJobs(true);
+    expect(queue.filteredJobs).toEqual([]);
+    expect(counts()).toEqual([2, 0, 1, 0]);
+    expect(queue.totalRuntimeHours).toBe(0);
+});
+
 test('copy skips loading, empty and failed log responses', async () => {
     queue.logs = 'previous job';
     fetch.mockResolvedValueOnce({ok: true, json: async () => ({logs: ''})});
