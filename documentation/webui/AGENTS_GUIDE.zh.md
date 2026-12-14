@@ -2,6 +2,8 @@
 
 SimpleTuner Agents 在 SimpleTuner 服务器上运行编程助手。用 **Interact** 提问、准备配置或在对话中排查问题。用 **Runs** 将可复用的提示词模板应用到指定训练任务，可手动运行，也可由事件触发。对话 ID 与自主运行 ID 不同。
 
+在 **Interact** 或终端聊天中，你可以让代理推送分支并创建拉取请求。请使用已检出的 Git 仓库，并用运行 SimpleTuner 的系统账户配置 Git 和 GitHub CLI（`gh`）的登录凭据。聊天使用这些已保存的凭据，不会继承服务器的 `GH_TOKEN` 或 `GITHUB_TOKEN` 环境变量。
+
 在 **Agents → Interact** 中请求部署并注册一个 GPU 工作节点，并指出已配置的指令目录中的部署脚本。聊天需要工作节点管理权限。智能体会将有效期为十分钟的注册文件传到目标主机。工作节点直接向编排器换取自己的凭据，聊天中会显示连接状态和检测到的 GPU。 [通过智能体聊天注册](../experimental/server/WORKERS.zh.md#chat-enrollment).
 
 ## 设置 CLI { #setup }
