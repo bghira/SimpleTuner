@@ -109,23 +109,6 @@
                         </div>
                     </div>
 
-                    <!-- Parameter Filter -->
-                    <div class="parameter-filter">
-                        <div class="input-group input-group-sm">
-                            <span class="input-group-text"><i class="fas fa-filter"></i></span>
-                            <input type="text"
-                                   class="form-control"
-                                   x-model="parameterFilterQuery"
-                                   aria-label="Filter settings in datasets" placeholder="Filter settings"
-                                   title="Show matching settings inside dataset editors">
-                            <button type="button" class="btn btn-outline-secondary"
-                                    x-show="parameterFilterQuery"
-                                    aria-label="Clear settings filter" @click="clearParameterFilter()">
-                                <i class="fas fa-times"></i>
-                            </button>
-                        </div>
-                    </div>
-
                     <!-- View Toggle -->
                     <div class="view-toggle btn-group btn-group-sm">
                         <button type="button" class="btn"
@@ -165,15 +148,6 @@
                 <button type="button" class="btn btn-link btn-sm p-0 ms-2" @click="clearDatasetSearch()">Clear filter</button>
             </div>
 
-            <!-- Parameter filter active notice -->
-            <div x-show="parameterFilterQuery"
-                 class="alert alert-secondary small py-2 mb-3" x-cloak>
-                <i class="fas fa-eye-slash"></i>
-                Showing settings matching "<span x-text="parameterFilterQuery"></span>" inside dataset editors
-                <button type="button" class="btn btn-link btn-sm p-0 ms-2" @click="clearParameterFilter()">Show all</button>
-            </div>
-
-            <!-- Validation Error Banner -->
             <div x-show="loadValidationErrors && loadValidationErrors.length > 0" class="alert alert-danger mb-3" x-cloak>
                 <div class="d-flex align-items-start">
                     <i class="fas fa-exclamation-triangle me-2 mt-1"></i>
@@ -184,7 +158,10 @@
                             <template x-for="(error, idx) in loadValidationErrors" :key="idx">
                                 <li>
                                     <span class="badge" :class="error.level === 'error' ? 'bg-danger' : (error.level === 'warning' ? 'bg-warning text-dark' : 'bg-info')" x-text="error.level"></span>
-                                    <strong x-text="error.field"></strong>: <span x-text="error.message"></span>
+                                    <strong x-text="error.field"></strong> · <span x-text="error.message"></span>
+                                    <button type="button" class="btn btn-link btn-sm"
+                                            x-show="!!datasetForIssue(error.field)"
+                                            @click="locateDatasetIssue(error.field)">Go to field</button>
                                 </li>
                             </template>
                         </ul>

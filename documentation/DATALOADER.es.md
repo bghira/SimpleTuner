@@ -1435,6 +1435,8 @@ Para un ejemplo básico de cómo usar un dataset de Hugging Face, configura `"ty
 
 ### Datasets Webshart { #webshart-datasets }
 
+En la interfaz web, abre el conjunto de datos y usa **Find a setting** con una etiqueta o clave JSON. En **Source & format** se definen el origen, el formato y la subcarpeta opcional `webshart.subfolder`. **Cache & downloads** incluye `webshart.parallel_downloads`, el límite de caché de fragmentos y, para Tar, `webshart.buffer_size` y `webshart.max_file_size` (bytes). Un límite de cero activa las lecturas por rangos. Borra el valor para restaurar el predeterminado. La optimización de subtítulos de Tar está en **Captions & mapping**.
+
 Las consultas de captions usan la caché de metadatos por shard de Webshart en lugar de un mapa de captions de todo el dataset en SimpleTuner. Los archivos JSON de captions antiguos de SimpleTuner permanecen en disco y se ignoran. Los entrenamientos con captions nativos de Webshart omiten las estadísticas inferidas de palabras de activación en los metadatos de los checkpoints.
 
 Con una política de muestreo nativa, la preparación VAE lee la vista aceptada en lotes acotados de formas compatibles y divide el trabajo independientemente del orden de entrenamiento. El mantenimiento de la caché VAE anterior agrupa por shard las tareas pendientes.

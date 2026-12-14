@@ -131,12 +131,9 @@ function dataloaderSectionComponent() {
     // Dataset search
     datasetSearchQuery: '',
 
-    // Parameter filter (filters form fields by label text)
-    parameterFilterQuery: '',
-
     // Modal state for card view
     editingDataset: null,
-    modalTab: 'basic',
+
 
     init() {
         window.dataloaderSectionComponentInstance = this;
@@ -393,7 +390,9 @@ function dataloaderSectionComponent() {
             }
             return (
                 (dataset.id && dataset.id.toLowerCase().includes(query)) ||
-                (dataset.instance_data_dir && dataset.instance_data_dir.toLowerCase().includes(query)) ||
+                [this.datasetStorage(dataset).title, dataset.cache_dir_vae, dataset.webshart?.cache_dir,
+                    dataset.webshart?.metadata_cache_dir, dataset.webshart?.shard_cache_dir]
+                    .some(path => path?.toLowerCase().includes(query)) ||
                 (dataset.dataset_type && dataset.dataset_type.toLowerCase().includes(query)) ||
                 (dataset.type && dataset.type.toLowerCase().includes(query))
             );
@@ -415,20 +414,6 @@ function dataloaderSectionComponent() {
         this.datasetSearchQuery = '';
     },
 
-    // Parameter filter methods
-    clearParameterFilter() {
-        this.parameterFilterQuery = '';
-    },
-
-    matchesParamFilter(...labels) {
-        if (!this.parameterFilterQuery.trim()) {
-            return true;
-        }
-        const query = this.parameterFilterQuery.toLowerCase();
-        return labels.some(label =>
-            label && label.toLowerCase().includes(query)
-        );
-    },
     supportsTrainBatchSize(dataset) {
         const datasetType = typeof dataset?.dataset_type === 'string'
             ? dataset.dataset_type.toLowerCase()
@@ -502,29 +487,103 @@ function dataloaderSectionComponent() {
         dataset.webshart.columns ||= {};
         dataset.webshart.format ||= 'tar';
     },
-
-    // Modal methods
     openDatasetModal(dataset) {
         this.editingDataset = dataset;
-        this.modalTab = 'basic';
-        document.body.classList.add('modal-open');
     },
-
     closeDatasetModal() {
+        document.querySelector('dialog.dataset-modal[open]')?.close();
         this.editingDataset = null;
-        document.body.classList.remove('modal-open');
     },
-
-    // List view tab methods (per-dataset tab state)
+    availableDatasetSections(dataset) {
+        const type = dataset.dataset_type;
+        const web = dataset.type === 'webshart';
+        const shard = dataset.webshart || {};
+        const sections = [];
+        const add = (id, label, icon, summary = '') => sections.push({ id, label, icon, summary });
+        add('storage', web ? 'Source & format' : 'Storage', 'database',
+            web ? 'WebShart · ' + (shard.format === 'parquet' ? 'Parquet' : 'Tar') : dataset.type);
+        if (this.isEmbed(dataset)) return sections;
+        if (type !== 'audio') add('basic', 'Basic', 'sliders-h', [dataset.resolution, dataset.crop ? 'Crop' : 'No crop'].join(' · '));
+        if (type !== 'conditioning') add('captions', web ? 'Captions & mapping' : 'Captions & Metadata', 'comment-alt', dataset.caption_strategy);
+        add('sampling', 'Sampling', 'random', 'Batch ' + (dataset.train_batch_size || 'inherited') + ' · ' + (dataset.repeats || 0) + ' repeats');
+        if (web) add('filters', 'Filters', 'filter', Object.keys(dataset.filter_func || {}).length + ' limits');
+        if (type === 'video') add('video', 'Video', 'film');
+        if (['audio', 'video'].includes(type)) add('audio', 'Audio', 'music');
+        if (['image', 'video', 'conditioning'].includes(type) && this.shouldShowConditioningSection(dataset)) add('conditioning', 'Conditioning', 'project-diagram', dataset.conditioning_type);
+        if (['image', 'video'].includes(type)) add('grounding', 'Grounding', 'crosshairs', dataset.grounding?.enabled ? 'Enabled' : 'Off');
+        add('advanced', web ? 'Cache & downloads' : 'Caching', 'database', web
+            ? (shard.shard_cache_gb === 0 ? 'Range reads' : (shard.shard_cache_gb ?? 'Default') + ' GiB') + ' · ' + (shard.parallel_downloads ?? 4) + ' parallel' : '');
+        add('scheduling', 'Scheduling', 'clock', dataset.start_step ? 'Step ' + dataset.start_step : 'Epoch ' + (dataset.start_epoch || 1));
+        return sections;
+    },
     getListTab(dataset) {
-        if (dataset._listTab) return dataset._listTab;
-        // Default to 'storage' for types without a Basic tab
-        const noBasicTypes = ['text_embeds', 'image_embeds'];
-        return noBasicTypes.includes(dataset.dataset_type) ? 'storage' : 'basic';
+        const sections = this.availableDatasetSections(dataset);
+        return sections.some(section => section.id === dataset._listTab) ? dataset._listTab : sections[0].id;
     },
-
     setListTab(dataset, tab) {
         dataset._listTab = tab;
+    },
+    stepEditorTab(event) {
+        const buttons = [...event.currentTarget.querySelectorAll('button')];
+        const index = buttons.indexOf(event.target);
+        const next = {ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: buttons.length - 1}[event.key];
+        if (next == null) return;
+        event.preventDefault();
+        const target = buttons[(next + buttons.length) % buttons.length];
+        target.click();
+        target.focus();
+    },
+    findDatasetSettings(root, dataset, query) {
+        const normalize = value => value.toLowerCase().replace(/[_.-]+/g, ' ').trim();
+        const needle = normalize(query);
+        if (!needle) return [];
+        const sections = this.availableDatasetSections(dataset);
+        const results = [];
+        for (const control of root.querySelectorAll('[data-section] input, [data-section] select, [data-section] textarea')) {
+            const panel = control.closest('[data-section]');
+            const section = sections.find(option => option.id === panel.dataset.section);
+            if (!section) continue;
+            const group = control.closest('[data-setting]');
+            const model = control.getAttributeNames().find(attr => attr.startsWith('x-model'));
+            const key = group?.dataset.setting || control.getAttribute(model)?.replace(/^editingDataset\./, '') || '';
+            const label = (control.labels?.[0]?.firstChild?.textContent?.trim() ||
+                control.getAttribute('aria-label') || control.labels?.[0]?.textContent || key).trim().replace(/\s+/g, ' ');
+            if (!normalize(label).includes(needle) && !normalize(key).includes(needle)) continue;
+            const formatGroup = control.closest('[data-format]');
+            const format = formatGroup?.dataset.format;
+            const unavailable = format && format !== dataset.webshart?.format;
+            let hidden = false;
+            for (let node = control; node !== panel; node = node.parentElement) {
+                if (node.style.display === 'none' && !(node === formatGroup && unavailable)) hidden = true;
+            }
+            if (hidden) continue;
+            results.push({ label, key, section, control, requires: unavailable ? format : '' });
+        }
+        return results;
+    },
+    revealDatasetSetting(root, dataset, match) {
+        if (!match) return;
+        const target = match.requires ? root.querySelector('.webshart-format') : match.control;
+        this.setListTab(dataset, match.requires ? 'storage' : match.section.id);
+        requestAnimationFrame(() => {
+            if (!target.isConnected) return;
+            for (let node = target.parentElement; node && node !== root; node = node.parentElement) {
+                if (node.tagName === 'DETAILS') node.open = true;
+            }
+            target.focus({ preventScroll: true });
+            target.scrollIntoView({ block: 'center' });
+        });
+    },
+    labelEditorFields(root, dataset) {
+        let index = 0;
+        for (const input of root.querySelectorAll('[data-section] input, [data-section] textarea, [data-section] select')) {
+            if (input.labels?.length) continue;
+            const label = input.closest('.input-group')?.previousElementSibling || input.previousElementSibling;
+            if (label?.tagName === 'LABEL' && !label.htmlFor) {
+                input.id ||= dataset._uiKey + '-field-' + index++;
+                label.htmlFor = input.id;
+            }
+        }
     },
 
     ensureCaptionFiltersLoaded() {
@@ -603,7 +662,8 @@ function dataloaderSectionComponent() {
             dataset._showConditioning = true;
         }
         if (dataset._collapsed === undefined) {
-            dataset._collapsed = false;
+            dataset._collapsed = !dataset._new && (this.datasets.filter(d => !this.isEmbed(d)).length > 1 ||
+                (this.datasets.length > 1 && this.isEmbed(dataset)));
         }
         if (dataset._showBasicSection === undefined) {
             dataset._showBasicSection = true;
@@ -721,6 +781,37 @@ function dataloaderSectionComponent() {
             if (dataset.huggingface) delete dataset.huggingface[field];
         }
         this.touchConnectionField(dataset);
+    },
+    datasetForIssue(field) {
+        return this.datasets.filter(row => field === row.id || field.startsWith(row.id + '.'))
+            .sort((a, b) => b.id.length - a.id.length)[0];
+    },
+    matchDatasetIssue(editor, dataset, field) {
+        const key = field.slice(dataset.id.length + 1);
+        return this.findDatasetSettings(editor, dataset, key).find(result => result.key === key);
+    },
+    groupDatasetIssues(editor, dataset, issues) {
+        const grouped = {};
+        for (const issue of issues) {
+            if (this.datasetForIssue(issue.field) !== dataset) continue;
+            const match = this.matchDatasetIssue(editor, dataset, issue.field);
+            if (match) (grouped[match.section.id] ||= []).push(issue);
+        }
+        return grouped;
+    },
+    locateDatasetIssue(field) {
+        const dataset = this.datasetForIssue(field);
+        if (!dataset) return;
+        this.clearDatasetSearch();
+        if (this.viewMode === 'cards') this.openDatasetModal(dataset);
+        else this.expandSectionIfCollapsed(dataset, 'card');
+        this.$nextTick(() => {
+            const editor = document.querySelector('[data-editor-key="' + dataset._uiKey + '"]');
+            if (!editor) return;
+            const match = this.matchDatasetIssue(editor, dataset, field);
+            if (match) this.revealDatasetSetting(editor, dataset, match);
+            else editor.scrollIntoView({ block: 'center' });
+        });
     },
     touchConnectionField(dataset) {
         if (!dataset) {
@@ -1314,7 +1405,6 @@ function dataloaderSectionComponent() {
 
     finishBuilderSetup() {
         this.clearDatasetSearch();
-        this.clearParameterFilter();
         this.closeWizard();
     },
 

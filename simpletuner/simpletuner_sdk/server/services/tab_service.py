@@ -466,8 +466,15 @@ class TabService:
         self, context: Dict[str, Any], fields: List[Dict[str, Any]], config_values: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Customize context for datasets tab."""
-        # This tab uses a different template structure
-        # Add data backend choices if available
+        from ..data.dataset_blueprints import find_blueprint
+
+        groups = {}
+        for backend, kind in (("webshart", "image"), ("memory", "text_embeds")):
+            for field in find_blueprint(backend, kind).fields:
+                if field.editorGroup:
+                    groups.setdefault(field.editorGroup, []).append(field)
+        context["dataset_editor_fields"] = groups
+
         try:
             from .dataset_service import normalize_dataset_config_value
 

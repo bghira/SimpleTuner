@@ -1,0 +1,13 @@
+    <select aria-label="Dataset type" class="form-select form-select-sm list-item-type-select"
+            x-model="{{ row }}.dataset_type"
+            :disabled="datasetConfigReadOnly"
+            @change="onDatasetTypeChange({{ row }})"
+            @click.stop>
+        <option value="caption">Caption</option>
+        <option value="image">Image</option>
+        <option value="video">Video</option>
+        <option value="audio">Audio</option>
+        <option value="conditioning" :disabled="!conditioningSupported && {{ row }}.dataset_type !== 'conditioning'">Conditioning</option>
+        <option value="text_embeds">Text Embeds</option>
+        <option value="image_embeds">Image Embeds</option>
+    </select>

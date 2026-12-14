@@ -1436,6 +1436,8 @@ Hugging Face データセットの基本的な使用例としては、データ�
 
 ### Webshart Datasets
 
+WebUI でデータセットを開き、**Find a setting** にラベルまたは JSON キーを入力します。**Source & format** ではソース、形式、任意のサブフォルダ `webshart.subfolder` を指定します。**Cache & downloads** には `webshart.parallel_downloads`、シャードキャッシュの上限、Tar 専用の `webshart.buffer_size` と `webshart.max_file_size`（バイト）があります。上限をゼロにすると範囲読み込みが有効になり、空欄にすると既定値に戻ります。Tar のキャプション最適化は **Captions & mapping** にあります。
+
 キャプションの取得には、データセット全体を保持する SimpleTuner のキャプションマップではなく、Webshart のシャードメタデータキャッシュを使用します。旧形式の SimpleTuner キャプション JSON ファイルはディスク上に残りますが、読み込まれません。Webshart のネイティブキャプションを使用する実行では、チェックポイントのメタデータに推定トリガーワード統計を含めません。
 
 ネイティブのサンプリングポリシーでは、VAE の事前処理が採用済みビューを形状の揃った有界バッチで読み込みます。作業の分割は学習順序から独立しています。従来の VAE キャッシュ保守処理は未処理の作業をシャードごとにまとめます。

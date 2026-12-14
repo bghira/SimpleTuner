@@ -2,7 +2,7 @@
 <div class="dataset-grid-card"
      x-bind:data-dataset-id="dataset.id"
      :class="{ 'disabled': dataset.disabled }"
-     @click="openDatasetModal(dataset)">
+     @click="if (!$event.target.closest('button')) openDatasetModal(dataset)">
 
     <!-- Card Header -->
     <div class="grid-card-header">
@@ -27,7 +27,10 @@
     <!-- Card Body -->
     <div class="grid-card-body">
         <!-- Type & Status Badges -->
-        <div class="d-flex align-items-center gap-1 mb-1">
+        <div class="d-flex align-items-center flex-wrap gap-1 mb-1">
+            <span class="editor-badge" x-text="dataset.type"></span>
+            <span class="editor-badge" x-show="dataset._editedSections || dataset._new">Edited</span>
+            <span class="text-danger small" x-show="duplicateId(dataset)">Duplicate ID</span>
             <span class="badge grid-card-type-badge" :class="{
                 'bg-primary': dataset.dataset_type === 'image',
                 'bg-info': dataset.dataset_type === 'video',
@@ -127,19 +130,8 @@
     </div>
 
     <!-- Card Footer -->
-    <div class="grid-card-footer" @click.stop>
-        <button type="button"
-                class="btn btn-sm btn-outline-secondary"
-                title="Duplicate"
-                @click="duplicateDataset(dataset)">
-            <i class="fas fa-copy"></i>
-        </button>
-        <button type="button"
-                class="btn btn-sm btn-outline-danger"
-                title="Remove"
-                @click="removeDataset(dataset)">
-            <i class="fas fa-trash"></i>
-        </button>
+    <div class="grid-card-footer">
+        {% include 'components/dataloader/row_actions.html' %}
         <button type="button"
                 class="btn btn-sm btn-primary"
                 @click="openDatasetModal(dataset)">

@@ -6,11 +6,11 @@
                 <div class="form-check">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'grounding-enabled-' + editingDataset.id"
+                           :id="'grounding-enabled-' + editingDataset._uiKey"
                            x-model="editingDataset.grounding.enabled"
                            @change="markAsUnsaved()">
                     <div class="checkbox-content">
-                        <label class="form-check-label" :for="'grounding-enabled-' + editingDataset.id">
+                        <label class="form-check-label" :for="'grounding-enabled-' + editingDataset._uiKey">
                             Enable Grounding
                         </label>
                         <div class="form-text">
@@ -33,12 +33,12 @@
                     <div class="form-check">
                         <input class="form-check-input"
                                type="checkbox"
-                               :id="'grounding-auto-detect-enabled-' + editingDataset.id"
+                               :id="'grounding-auto-detect-enabled-' + editingDataset._uiKey"
                                x-model="editingDataset.grounding.auto_detect.enabled"
                                :disabled="editingDataset.type !== 'local'"
                                @change="markAsUnsaved()">
                         <div class="checkbox-content">
-                            <label class="form-check-label" :for="'grounding-auto-detect-enabled-' + editingDataset.id">
+                            <label class="form-check-label" :for="'grounding-auto-detect-enabled-' + editingDataset._uiKey">
                                 Enable Auto-Detect
                             </label>
                             <div class="form-text" x-show="editingDataset.type === 'local'">
@@ -57,20 +57,20 @@
         <div x-show="editingDataset.grounding.auto_detect && editingDataset.grounding.auto_detect.enabled && editingDataset.type === 'local'" x-cloak>
             <div class="row g-3 mt-1">
                 <div class="col-md-6">
-                    <label :for="'grounding-auto-detect-model-' + editingDataset.id" class="form-label">Model</label>
+                    <label :for="'grounding-auto-detect-model-' + editingDataset._uiKey" class="form-label">Model</label>
                     <input type="text"
                            class="form-control form-control-sm"
-                           :id="'grounding-auto-detect-model-' + editingDataset.id"
+                           :id="'grounding-auto-detect-model-' + editingDataset._uiKey"
                            x-model="editingDataset.grounding.auto_detect.model"
                            @change="markAsUnsaved()"
                            placeholder="florence-community/Florence-2-large">
                     <div class="form-text">HuggingFace Florence-2 model ID.</div>
                 </div>
                 <div class="col-md-6">
-                    <label :for="'grounding-auto-detect-labels-' + editingDataset.id" class="form-label">Labels (optional)</label>
+                    <label :for="'grounding-auto-detect-labels-' + editingDataset._uiKey" class="form-label">Labels (optional)</label>
                     <input type="text"
                            class="form-control form-control-sm"
-                           :id="'grounding-auto-detect-labels-' + editingDataset.id"
+                           :id="'grounding-auto-detect-labels-' + editingDataset._uiKey"
                            x-model="editingDataset.grounding.auto_detect.labels"
                            @change="markAsUnsaved()"
                            placeholder="person, dog, cat">
@@ -79,10 +79,10 @@
             </div>
             <div class="row g-3 mt-1">
                 <div class="col-md-6">
-                    <label :for="'grounding-auto-detect-batch-size-' + editingDataset.id" class="form-label">Batch Size</label>
+                    <label :for="'grounding-auto-detect-batch-size-' + editingDataset._uiKey" class="form-label">Batch Size</label>
                     <input type="number"
                            class="form-control form-control-sm"
-                           :id="'grounding-auto-detect-batch-size-' + editingDataset.id"
+                           :id="'grounding-auto-detect-batch-size-' + editingDataset._uiKey"
                            x-model.number="editingDataset.grounding.auto_detect.batch_size"
                            @change="markAsUnsaved()"
                            min="1" step="1"

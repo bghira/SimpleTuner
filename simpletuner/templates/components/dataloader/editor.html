@@ -1,0 +1,88 @@
+{% from 'components/dataloader/editor_fields.html' import fields with context %}
+<div class="dataset-editor" :data-editor-key="editingDataset._uiKey"
+     x-data="{ query: '', matches: [], sectionIssues: {}, selectMatch(match) {
+        if (!match) return;
+        revealDatasetSetting($root, editingDataset, match); this.query = ''; this.matches = [];
+     } }"
+     x-init="$nextTick(() => labelEditorFields($el, editingDataset))"
+     x-effect="const issues = loadValidationErrors; $nextTick(() => sectionIssues = groupDatasetIssues($el, editingDataset, issues))">
+    <div class="editor-layout">
+        <nav class="editor-nav" aria-label="Dataset settings">
+            <input type="search" class="form-control form-control-sm" placeholder="Find a setting" aria-label="Find a setting"
+                   x-model="query" @input="matches = findDatasetSettings($root, editingDataset, $event.target.value)"
+                   @keydown.enter.prevent="selectMatch(matches[0])"
+                   @keydown.escape="if (query) { $event.preventDefault(); $event.stopPropagation(); query = ''; matches = [] }">
+            <div x-show="query" class="editor-matches">
+                <p class="form-text" role="status" x-text="matches.length + (matches.length === 1 ? ' setting' : ' settings')"></p>
+                <template x-for="(match, index) in matches" :key="index">
+                    <button type="button" @click="selectMatch(match)">
+                        <span x-text="match.label"></span>
+                        <small x-text="match.requires ? 'Requires ' + match.requires + ' · Go to shard format' : match.section.label + ' · ' + match.key"></small>
+                    </button>
+                </template>
+            </div>
+            <select class="form-select form-select-sm editor-nav-select" aria-label="Dataset section"
+                    @change="setListTab(editingDataset, $el.value)" x-show="!query">
+                <template x-for="section in availableDatasetSections(editingDataset)" :key="section.id">
+                    <option :value="section.id" :selected="getListTab(editingDataset) === section.id"
+                            x-text="section.label + (sectionIssues[section.id] ? ' (' + sectionIssues[section.id].length + ')' : '')"></option>
+                </template>
+            </select>
+            <div class="list-item-tabs" role="tablist" aria-label="Dataset sections" aria-orientation="vertical"
+                 x-show="!query" @keydown="stepEditorTab($event)">
+                <template x-for="section in availableDatasetSections(editingDataset)" :key="section.id">
+                    <button type="button" role="tab" :data-editor-tab="section.id"
+                            :id="editingDataset._uiKey + '-tab-' + section.id"
+                            :aria-controls="editingDataset._uiKey + '-panel-' + section.id"
+                            :tabindex="getListTab(editingDataset) === section.id ? 0 : -1"
+                            :aria-selected="getListTab(editingDataset) === section.id"
+                            @click="setListTab(editingDataset, section.id)">
+                        <i class="fas" :class="'fa-' + section.icon"></i>
+                        <span x-text="section.label"></span>
+                        <small x-show="section.summary" x-text="section.summary"></small>
+                        <small class="text-danger" x-show="sectionIssues[section.id]"
+                               x-text="sectionIssues[section.id]?.length + ' to review'"></small>
+                        <small class="editor-edited" x-show="editingDataset._editedSections?.[section.id]">Edited</small>
+                    </button>
+                </template>
+            </div>
+        </nav>
+        <fieldset class="expanded-content" :disabled="datasetConfigReadOnly"
+                  @input="(editingDataset._editedSections ||= {})[getListTab(editingDataset)] = true"
+                  @change="(editingDataset._editedSections ||= {})[getListTab(editingDataset)] = true">
+            <template x-for="issue in sectionIssues[getListTab(editingDataset)] || []" :key="issue.field">
+                <div class="alert alert-danger py-2">
+                    <span x-text="issue.message"></span>
+                    <button type="button" class="btn btn-sm btn-link" @click="locateDatasetIssue(issue.field)">Go to field</button>
+                </div>
+            </template>
+            <p class="form-text" x-show="editingDataset._backendDrafts">
+                Only settings for the selected backend will be saved. Switch back before saving to restore previous choices.
+            </p>
+            {% for section in ['storage', 'basic', 'captions', 'sampling', 'filters', 'video', 'audio', 'conditioning', 'grounding', 'advanced', 'scheduling'] %}
+            <div role="tabpanel" data-section="{{ section }}"
+                 :id="editingDataset._uiKey + '-panel-{{ section }}'"
+                 :aria-labelledby="editingDataset._uiKey + '-tab-{{ section }}'"
+                 :hidden="getListTab(editingDataset) !== '{{ section }}'" x-cloak>
+                {% if section == 'filters' %}<template x-if="editingDataset.type === 'webshart'">{% endif %}
+                {% include 'components/dataloader/sections/' ~ section ~ '_body.html' %}
+                {% if section == 'filters' %}</template>{% endif %}
+            </div>
+            {% endfor %}
+        </fieldset>
+    </div>
+    <footer class="editor-footer">
+        <label class="form-check">
+            <input type="checkbox" class="form-check-input" x-model="editingDataset.disabled"
+                   :disabled="datasetConfigReadOnly" @change="editingDataset._editedSections ||= {}; markAsUnsaved()">
+            <span>Disable dataset</span>
+        </label>
+        {% if expanded %}
+        <button type="button" class="btn btn-sm btn-outline-secondary" title="Duplicate" aria-label="Duplicate"
+                x-show="!datasetConfigReadOnly" @click="duplicateDataset(editingDataset); closeDatasetModal()"><i class="fas fa-copy"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-danger" title="Remove" aria-label="Remove"
+                x-show="!datasetConfigReadOnly" @click="removeDataset(editingDataset)"><i class="fas fa-trash"></i></button>
+        <button type="button" class="btn btn-sm btn-primary" @click="closeDatasetModal()">Done</button>
+        {% endif %}
+    </footer>
+</div>

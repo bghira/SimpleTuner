@@ -1,7 +1,58 @@
 import unittest
+from dataclasses import fields
 
 from simpletuner.helpers.data_backend.config import ImageBackendConfig
 from simpletuner.simpletuner_sdk.server.data.dataset_blueprints import find_blueprint, get_blueprint_lookup
+
+
+class TestWebshartEditor(unittest.TestCase):
+    def test_all_webshart_fields_have_a_renderer(self):
+        # Identity, connection tests, lists and media overrides have specialised controls.
+        custom = {
+            "id",
+            "type",
+            "dataset_type",
+            "source",
+            "metadata",
+            "filter_func.max_white_fraction",
+            "filter_func.max_black_fraction",
+            "train_batch_size",
+            "disable_validation",
+            "compress_cache",
+        }
+        blueprint = find_blueprint("webshart", "image")
+        self.assertEqual({field.id for field in blueprint.fields if not field.editorGroup}, custom)
+        groups = {field.id: field for field in blueprint.fields}
+        for key in ("webshart.buffer_size", "webshart.max_file_size", "webshart_optimize_captions"):
+            self.assertEqual(groups[key].shardFormat, "tar")
+        self.assertEqual(groups["webshart.parallel_downloads"].defaultValue, 4)
+
+    def test_webshart_runtime_coverage(self):
+        blueprint = find_blueprint("webshart", "image")
+        rendered = {field.id.removeprefix("webshart.") for field in blueprint.fields if field.editorGroup}
+        runtime = {
+            field.name.removeprefix("webshart_")
+            for field in fields(ImageBackendConfig)
+            if field.name.startswith("webshart_")
+        }
+        # Source and metadata have connection controls, caption keys accept a list.
+        # Hub credentials are managed separately and should not appear as ordinary text fields.
+        specialised = {"source", "metadata", "caption_key", "hf_token", "optimize_captions"}
+        self.assertFalse(runtime - rendered - specialised)
+
+    def test_editor_keys_reach_the_runtime(self):
+        settings = dict(
+            subfolder="train",
+            buffer_size=112,
+            max_file_size=98765,
+            parallel_downloads=7,
+            shard_cache_gb=0,
+            optimize_captions=False,
+        )
+        row = dict(id="photos", type="webshart", dataset_type="image", source="org/photos", webshart=settings)
+        config = ImageBackendConfig.from_dict(row, {})
+        for name, expected in settings.items():
+            self.assertEqual(getattr(config, "webshart_" + name), expected)
 
 
 class TestMemoryDatasetBlueprints(unittest.TestCase):

@@ -1,0 +1,37 @@
+{% macro fields(group) %}
+{% for field in dataset_editor_fields[group] %}
+    {% set key = 'webshart.optimize_captions' if field.id == 'webshart_optimize_captions' else field.id %}
+    {% set control = key|replace('.', '-')|replace('_', '-') %}
+    {% set class_name = control|replace('-gb', '')|replace('materialize-index', 'materialize') %}
+    {% set toggle = field.type == 'toggle' %}
+    <div class="editor-field{% if toggle %} editor-toggle{% endif %}" data-setting="{{ field.id }}"
+         {% if field.shardFormat %}data-format="{{ field.shardFormat }}" x-show="(editingDataset.webshart.format || 'tar') === '{{ field.shardFormat }}'"
+         {% elif key in ['webshart.sampling_order', 'webshart.shuffle_seed', 'webshart.materialize_index'] %}x-show="shardSampling(editingDataset)"
+         {% elif key == 'webshart.window_shards' %}x-show="editingDataset.webshart.sampling_policy === 'shard_local' && editingDataset.webshart.shuffle_seed == null"
+         {% endif %}>
+        <label class="form-label" :for="editingDataset._uiKey + '-{{ control }}'">{{ field.label[0]|upper }}{{ field.label[1:] }}</label>
+        {% if field.type == 'select' %}
+        <select class="form-select form-select-sm {{ class_name }}" :id="editingDataset._uiKey + '-{{ control }}'"
+                {% if field.defaultValue is not none %}:value="editingDataset.{{ key }} || '{{ field.defaultValue }}'"
+                @change="editingDataset.{{ key }} = $el.value; touchConnectionField(editingDataset)"
+                {% else %}x-model="editingDataset.{{ key }}" @change="touchConnectionField(editingDataset)"{% endif %}>
+            {% for option in field.options %}<option value="{{ option.value }}">{{ option.label }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input class="{{ 'form-check-input' if toggle else 'form-control form-control-sm' }} {{ class_name }}"
+               type="{{ 'checkbox' if toggle else 'password' if key in ['aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'] else field.type }}"
+               :id="editingDataset._uiKey + '-{{ control }}'" autocomplete="off"
+               x-model{% if field.type == 'number' %}.number{% endif %}="editingDataset.{{ key }}"
+               {% for attr in ['min', 'max', 'step'] %}{% if field[attr] is not none %}{{ attr }}="{{ '%g'|format(field[attr]) if field[attr] < 1 else field[attr]|int }}"{% endif %} {% endfor %}
+               {% if not toggle %}placeholder="{{ field.placeholder or (field.defaultValue if field.defaultValue is not none else 'Optional') }}"{% endif %}
+               {% if key == 'webshart.repacked_cache_gb' %}:disabled="!canRepack(editingDataset)"{% endif %}
+               @{{ 'change' if toggle else 'input' }}="touchConnectionField(editingDataset)">
+        {% endif %}
+        {% if key == 'webshart.repacked_cache_gb' %}
+        <div class="form-text" x-show="!canRepack(editingDataset)">Requires a Hub source and a nonzero shard cache.</div>
+        {% elif field.description %}
+        <div class="form-text">{{ field.description }}</div>
+        {% endif %}
+    </div>
+{% endfor %}
+{% endmacro %}
