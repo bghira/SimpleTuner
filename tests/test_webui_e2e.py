@@ -2207,6 +2207,10 @@ class TrainingEventsScrollTestCase(WebUITestCase):
             driver.execute_script(
                 """
                 const timestamp = new Date().toISOString();
+                EventRenderer.renderEvent('validation', {
+                    timestamp, workerId: 'Paged worker A', workerName: 'Paged worker A', severity: 'warning',
+                    message: 'Earlier validation', images: [document.createElement('canvas').toDataURL()],
+                });
                 const sources = [['Paged worker A', 'warning'], ['Paged worker A', 'info'], ['Paged worker B', 'warning']];
                 eventHandler.updateEventList(Array.from({length: 67}, (_, index) => sources.map(([worker, level]) => ({
                     id: 'dock-page-' + worker + level + index, timestamp, message_type: level,
@@ -2221,6 +2225,13 @@ class TrainingEventsScrollTestCase(WebUITestCase):
             self.assertIn("Paged worker A warning 0", copied)
             self.assertNotIn("Paged worker B", copied)
             self.assertNotIn("Paged worker A info", copied)
+            preview = event_list.find_element(
+                By.CSS_SELECTOR, '.event-validation-preview[data-lightbox-label="Earlier validation"]'
+            )
+            self.assertFalse(preview.is_displayed())
+            log_row = event_list.find_element(By.CSS_SELECTOR, ".event-item:not([hidden])")
+            original_width = log_row.rect["width"]
+            self.assertLessEqual(event_list.get_property("scrollWidth"), event_list.get_property("clientWidth"))
 
             scroll(100)
             wait.until(lambda _: event_list.get_property("scrollTop") > 0)
@@ -2254,6 +2265,9 @@ class TrainingEventsScrollTestCase(WebUITestCase):
             wait.until(lambda _: messages() == expected)
             scroll(100_000)
             self.assertEqual(messages(), expected)
+            self.assertTrue(preview.is_displayed())
+            self.assertAlmostEqual(log_row.rect["width"], original_width, delta=1)
+            self.assertLessEqual(event_list.get_property("scrollWidth"), event_list.get_property("clientWidth"))
 
             severity.select_by_value("info")
             self.assertEqual(event_list.get_property("scrollTop"), 0)
