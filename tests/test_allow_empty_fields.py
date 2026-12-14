@@ -70,6 +70,28 @@ class TestAllowEmptyFields(unittest.TestCase):
         self.assertEqual(parsed.validation_noise_scheduler, "euler")
         self.assertEqual(parsed.distillation_method, "anyflow")
 
+    def test_cog_config_can_be_forwarded_as_cli_arguments(self):
+        from simpletuner.cog_config import cog_training_config
+
+        config = {"--distillation_method": "", "--dynamo_mode": "", "--validation_negative_prompt": ""}
+        payload = cog_training_config(config)
+        parsed = self._parse_model_args([f"{key}={value}" for key, value in payload.items()])
+
+        self.assertIsNone(parsed.distillation_method)
+        self.assertEqual(payload, {"--dynamo_mode": "", "--validation_negative_prompt": ""})
+        self.assertEqual(config["--distillation_method"], "")
+
+    def test_cog_config_only_omits_blank_model_default_selections(self):
+        from simpletuner.cog_config import cog_training_config
+
+        config = {
+            "distillation_method": "anyflow",
+            "prediction_type": "  ",
+            "--validation_noise_scheduler": None,
+            "resume_from_checkpoint": "",
+        }
+        self.assertEqual(cog_training_config(config), {"distillation_method": "anyflow", "resume_from_checkpoint": ""})
+
     def test_explicit_empty_select_choice_is_preserved(self):
         from simpletuner.simpletuner_sdk.server.services.field_registry import field_registry
 

@@ -1,5 +1,6 @@
 """Shared dataclasses and enums for the field registry."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
@@ -120,3 +121,11 @@ class ConfigField:
     documentation: Optional[str] = (
         None  # Relative path to documentation file with optional anchor (e.g., "OPTIONS.md#learning_rate")
     )
+
+    @property
+    def empty_select_uses_default(self) -> bool:
+        """Whether a blank selection represents an omitted training argument."""
+        if self.field_type != FieldType.SELECT or not self.allow_empty:
+            return False
+        values = [choice.get("value") if isinstance(choice, Mapping) else choice for choice in self.choices or []]
+        return None in values and "" not in values
