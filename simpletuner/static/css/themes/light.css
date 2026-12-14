@@ -978,7 +978,6 @@ body[data-theme="light"] [class*="provider-name"] {
 }
 
 /* Cloud submit button */
-body[data-theme="light"] [class*="cloud-submit"],
 body[data-theme="light"] .cloud-page .btn-primary,
 body[data-theme="light"] .cloud-page .btn-success {
   background: #000080 !important;

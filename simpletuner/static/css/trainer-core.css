@@ -8,8 +8,7 @@
     color: var(--text-primary);
 }
 
-.list-group.worker-group-list,
-.list-group.training-launch-replicate {
+.list-group.worker-group-list {
     --bs-list-group-bg: var(--field-bg);
     --bs-list-group-color: var(--text-secondary);
     --bs-list-group-border-color: var(--field-border);
@@ -254,14 +253,14 @@
     color: var(--text-primary);
 }
 
-.tab-fragment .btn-outline-secondary {
+:is(.tab-fragment, .launch-modal) .btn-outline-secondary {
     color: var(--text-primary);
     border: 1px solid var(--border-soft) !important;
     background: transparent !important;
 }
 
-.tab-fragment .btn-outline-secondary:hover,
-.tab-fragment .btn-outline-secondary:focus {
+:is(.tab-fragment, .launch-modal) .btn-outline-secondary:hover,
+:is(.tab-fragment, .launch-modal) .btn-outline-secondary:focus {
     border-color: var(--border-strong, rgba(255, 255, 255, 0.25)) !important;
     background: rgba(255, 255, 255, 0.05) !important;
 }
