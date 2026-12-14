@@ -400,21 +400,28 @@ class SimpleTunerCogRunner:
         return dest
 
     def _extract_zip(self, archive_path: Path, dest: Path) -> None:
+        dest_resolved = dest.resolve()
         with zipfile.ZipFile(archive_path, "r") as archive:
             for member in archive.infolist():
                 # Basic traversal guard
-                target = (dest / member.filename).resolve()
-                if dest not in target.parents and target != dest:
+                target = (dest_resolved / member.filename).resolve()
+                if dest_resolved not in target.parents and target != dest_resolved:
                     raise ValueError(f"Unsafe zip path detected: {member.filename}")
-            archive.extractall(dest)
+            archive.extractall(dest_resolved)
 
     def _extract_tar(self, archive_path: Path, dest: Path) -> None:
+        dest_resolved = dest.resolve()
         with tarfile.open(archive_path, "r:*") as archive:
             for member in archive.getmembers():
-                target = (dest / member.name).resolve()
-                if dest not in target.parents and target != dest:
+                if member.issym() or member.islnk() or member.isdev():
+                    raise ValueError(f"Unsafe tar member detected: {member.name}")
+                target = (dest_resolved / member.name).resolve()
+                if dest_resolved not in target.parents and target != dest_resolved:
                     raise ValueError(f"Unsafe tar path detected: {member.name}")
-            archive.extractall(dest)
+            if hasattr(tarfile, "data_filter"):
+                archive.extractall(dest_resolved, filter="data")
+            else:
+                archive.extractall(dest_resolved)
 
     def _load_base_config(self, candidate: Optional[Path]) -> Dict[str, Any]:
         """Load a JSON config mapping to feed run_trainer_job."""
