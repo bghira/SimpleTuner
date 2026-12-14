@@ -1,7 +1,7 @@
 <!-- Conditioning Body (for modal) -->
 <div class="modal-section-body">
     <!-- Conditioning Type (for conditioning datasets only) -->
-    <div class="section-group" x-show="editingDataset.dataset_type === 'conditioning' && matchesParamFilter('conditioning', 'type', 'controlnet', 'mask', 'reference')">
+    <div class="section-group" x-show="editingDataset.dataset_type === 'conditioning'">
         <h6 class="modal-section-title">Conditioning Type</h6>
         <label class="form-label small">Type <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#conditioning_type') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
         <select class="form-select form-select-sm"
@@ -24,7 +24,7 @@
     </div>
 
     <!-- Source Dataset (for reference_strict/loose/mask conditioning datasets) -->
-    <div class="section-group" x-show="editingDataset.dataset_type === 'conditioning' && ['reference_strict', 'reference_loose', 'mask'].includes(editingDataset.conditioning_type) && matchesParamFilter('source', 'dataset', 'reference', 'link')">
+    <div class="section-group" x-show="editingDataset.dataset_type === 'conditioning' && ['reference_strict', 'reference_loose', 'mask'].includes(editingDataset.conditioning_type)">
         <h6 class="modal-section-title">Source Dataset</h6>
         <p class="text-muted small mb-2">
             Link to the source image/video dataset for pixel alignment.
@@ -44,7 +44,7 @@
     </div>
 
     <!-- Conditioning Dataset Links (for image/video datasets only) -->
-    <div class="section-group" x-show="editingDataset.dataset_type !== 'conditioning' && matchesParamFilter('conditioning', 'dataset', 'link', 'control')">
+    <div class="section-group" x-show="editingDataset.dataset_type !== 'conditioning'">
         <h6 class="modal-section-title">Conditioning Datasets</h6>
         <p class="text-muted small mb-2">
             Link existing <code x-text="conditioningDatasetType"></code> datasets to feed control inputs.
@@ -56,7 +56,7 @@
             </div>
         </template>
         <select class="form-select form-select-sm"
-                multiple
+                aria-label="Linked datasets" multiple
                 x-model="editingDataset.conditioning_data"
                 @change="onConditioningDataChange(editingDataset, $event)"
                 style="min-height: 80px;">
@@ -68,7 +68,7 @@
     </div>
 
     <!-- Conditioning Generators (for image/video datasets only) -->
-    <div class="section-group" x-show="editingDataset.dataset_type !== 'conditioning' && matchesParamFilter('conditioning', 'generator', 'canny', 'depth', 'edge', 'lineart', 'normal', 'scribble', 'mask')">
+    <div class="section-group" x-show="editingDataset.dataset_type !== 'conditioning'">
         <div class="d-flex align-items-center justify-content-between mb-2">
             <h6 class="modal-section-title mb-0">Conditioning Generators <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#conditioning') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></h6>
             <button type="button"

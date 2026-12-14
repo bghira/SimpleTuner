@@ -1435,6 +1435,8 @@ SimpleTuner 现在支持直接从 Hugging Face Hub 加载数据集，无需完�
 
 ### Webshart 数据集 { #webshart-datasets }
 
+在 WebUI 中打开数据集，在 **Find a setting** 中输入标签或 JSON 键名。在 **Source & format** 中设置数据源、格式和可选子目录 `webshart.subfolder`。**Cache & downloads** 包含 `webshart.parallel_downloads`、分片缓存上限，以及 Tar 专用的 `webshart.buffer_size` 和 `webshart.max_file_size`（字节）。将缓存上限设为零可启用范围读取，清空字段可恢复默认值。Tar 的描述文本优化位于 **Captions & mapping**。
+
 字幕查询使用 Webshart 的分片元数据缓存，而不是 SimpleTuner 中覆盖整个数据集的字幕映射。旧版 SimpleTuner 字幕 JSON 文件保留在磁盘上，但不再读取。使用 Webshart 原生字幕的训练运行不会在检查点元数据中包含推断的触发词统计信息。
 
 使用原生采样策略时，VAE 预处理按形状兼容的有限批次读取已接受视图，并独立于训练顺序划分工作。旧版 VAE 缓存维护流程会按分片对待处理任务分组。

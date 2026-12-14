@@ -1490,6 +1490,8 @@ For a basic example of how to use a Hugging Face dataset, set `"type": "huggingf
 
 ### Webshart Datasets
 
+In the WebUI, open the dataset and use **Find a setting** with a label or JSON key. Use **Source & format** for the source, format and optional `webshart.subfolder`. **Cache & downloads** includes `webshart.parallel_downloads`, the shard cache budget and, for Tar, `webshart.buffer_size` and `webshart.max_file_size` (bytes). A zero shard budget enables range reads. Clearing the field restores the default. Tar caption optimisation is under **Captions & mapping**.
+
 Caption lookups use Webshart's shard metadata cache instead of a dataset-wide SimpleTuner caption map. Legacy SimpleTuner caption JSON files remain on disk and are ignored. Runs using native Webshart captions omit inferred trigger-word statistics from checkpoint metadata.
 
 With a native sampling policy, VAE preparation reads the accepted view in bounded, shape-compatible batches and partitions that work independently of the training order. The legacy VAE maintenance pass groups its pending work by shard.

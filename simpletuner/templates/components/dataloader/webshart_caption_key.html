@@ -1,6 +1,6 @@
 <div class="mt-2">
     <label class="form-label small">Caption Keys</label>
-    <textarea class="form-control form-control-sm webshart-caption-keys"
+    <textarea aria-label="Caption keys" data-setting="webshart.caption_key" class="form-control form-control-sm webshart-caption-keys"
               rows="2"
               :value="Array.isArray({{ caption_dataset }}.webshart?.caption_key) ? {{ caption_dataset }}.webshart.caption_key.join('\n') : ({{ caption_dataset }}.webshart?.caption_key || '')"
               @input="markAsUnsaved()"

@@ -74,6 +74,7 @@
 
             // Modal state
             wizardOpen: false,
+            handoffEnvironment: null,
             choosingSetup: false,
             wizardStep: 1,
             wizardTitle: 'Create Dataset - Step 1',
@@ -390,6 +391,13 @@
             },
 
             async openWizard({ deferCommit = false, createNewConfig = false } = {}) {
+                const environment = Alpine.store('trainer')?.activeEnvironment;
+                if (!deferCommit && this.handoffEnvironment !== null && this.handoffEnvironment === environment) {
+                    this.handoffEnvironment = null;
+                    this.wizardOpen = true;
+                    return;
+                }
+                this.handoffEnvironment = null;
                 this.resetWizard();
                 this.deferCommit = deferCommit;
                 this.createNewConfig = createNewConfig;
@@ -399,9 +407,48 @@
                 if (deferCommit) await this.loadExistingConfig();
             },
 
+            sendDatasetToAgent() {
+                const trainer = Alpine.store('trainer');
+                const chat = Alpine.store('agentChat');
+                if (!chat?.storageKey || this.deferCommit) return;
+                const handoff = window.SimpleTunerWizardHandoff;
+                const selections = ['id', 'dataset_type', 'type', 'resolution', 'resolution_type',
+                    'crop', 'caption_strategy', 'metadata_backend', 'is_regularisation_data'];
+                const describe = dataset => selections.map(key => handoff.setting(key, dataset[key]));
+                const missing = (this.selectedBlueprint?.fields || [])
+                    .filter(field => field.required && !this.currentDataset[field.id])
+                    .map(field => field.label);
+                const message = handoff.message([
+                    'Help me finish setting up datasets for SimpleTuner.',
+                    'Current step is ' + this.currentStepDef.label + '.',
+                    missing.length ? 'Missing required settings include ' + missing.join(', ') + '.' : '',
+                    this.datasetIdError || '',
+                ], [
+                    ['Current dataset', describe(this.currentDataset)],
+                    ...this.datasetQueue.map((row, i) => ['Queued dataset ' + (i + 1), describe(row)]),
+                ], 'Ask me about missing settings before making changes. Do not start training.');
+                if (chat.handoffFromWizard({source: 'dataset-wizard', message})) {
+                    this.handoffEnvironment = trainer.activeEnvironment;
+                    this.wizardOpen = false;
+                } else {
+                    this.showToast('Could not send selections. Check for a pending agent request.', 'warning');
+                }
+            },
+
             async startGuidedSetup() {
+                const trainer = Alpine.store('trainer');
+                if (trainer.hasUnsavedChanges) {
+                    const draft = trainer.readDatasetDraft();
+                    if (!draft) {
+                        this.wizardOpen = false;
+                        return;
+                    }
+                    this.existingDatasets = draft;
+                    this.existingTextEmbeds = draft.find(row => row.dataset_type === 'text_embeds');
+                } else {
+                    await this.loadExistingConfig();
+                }
                 this.choosingSetup = false;
-                await this.loadExistingConfig();
             },
 
             closeWizard() {
@@ -470,8 +517,16 @@
             },
 
             selectBackend(backendType) {
+                const previous = this.currentDataset.type;
+                if (previous !== backendType) {
+                    for (const field of this.selectedBlueprint?.fields || []) {
+                        if (field.required && field.id !== 'id') delete this.currentDataset[field.id];
+                    }
+                    if (previous === 'webshart') delete this.currentDataset.webshart;
+                }
                 this.selectedBackend = backendType;
                 this.currentDataset.type = backendType;
+                if (backendType === 'webshart') this.currentDataset.webshart ||= {format: 'tar'};
 
                 // Find the blueprint for this backend type
                 this.selectedBlueprint = this.blueprints.find(b =>
@@ -479,7 +534,7 @@
                 );
 
                 // Apply blueprint defaults
-                if (this.selectedBlueprint && this.selectedBlueprint.defaults) {
+                if (previous !== backendType && this.selectedBlueprint?.defaults) {
                     this.currentDataset = {
                         ...this.currentDataset,
                         ...this.selectedBlueprint.defaults
@@ -717,6 +772,10 @@
                 // Prepare the dataset with deep clone to avoid shared references
                 const datasetToAdd = this.deepClone(this.currentDataset);
                 this.applyPathFilterToDataset(datasetToAdd);
+                if (datasetToAdd.dataset_type !== 'caption') {
+                    delete datasetToAdd.data_generator;
+                    delete datasetToAdd.caption_file_extensions;
+                }
 
                 datasetToAdd.is_regularisation_data =
                     datasetToAdd.is_regularisation_data === true ||
@@ -967,6 +1026,17 @@
                         return;
                     }
 
+                    const trainer = Alpine.store('trainer');
+                    if (trainer.hasUnsavedChanges && !this.createNewConfig) {
+                        trainer.datasets = trainer.normalizeDatasets(datasetsToSave);
+                        trainer.dataLoaderMode = 'builder';
+                        trainer.markDatasetsDirty();
+                        this.wizardOpen = false;
+                        this.resetWizard();
+                        this.showToast('Added to your unsaved dataset configuration.', 'info');
+                        return;
+                    }
+
                     // Normal mode: save immediately
                     const response = await ApiClient.fetch('/api/datasets/plan', {
                         method: 'POST',
@@ -1010,7 +1080,6 @@
                     this.datasetQueue = [];
 
                     // Refresh the dataloader section
-                    const trainer = Alpine.store('trainer');
                     if (trainer && typeof trainer.loadDatasets === 'function') {
                         await trainer.loadDatasets();
                     }
@@ -1239,7 +1308,7 @@
                 const rawType = dataset.dataset_type ?? 'image';
                 const datasetType = typeof rawType === 'string' ? rawType.toLowerCase() : '';
 
-                if (!['image', 'video'].includes(datasetType)) {
+                if (!['image', 'video', 'caption', 'audio'].includes(datasetType)) {
                     return false;
                 }
 

@@ -7854,7 +7854,7 @@ class RemoteWorkerDatasetsTestCase(_TrainingWorkerFixture, _TrainerPageMixin, We
                 json_editor,
                 json.dumps(edited),
             )
-            click((By.XPATH, '//div[@id="dataloaderSection"]//button[contains(., "Apply & Save JSON")]'))
+            click((By.CSS_SELECTOR, "#dataloaderSection .json-actions [data-save-dataset]"))
             response = wait.until(lambda d: d.execute_script("return window.datasetSaveResponse"))
             self.assertTrue(response["ok"], response["body"])
             saved = json.loads(local_copy.read_text())[0]
@@ -9396,8 +9396,9 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 button = wrapper.find_element(By.XPATH, f".//div[@class='list-item-tabs']/button[span='{tab}']")
                 click(button)
 
-            def control(control_id):
-                return wait.until(lambda d: next((e for e in d.find_elements(By.ID, control_id) if e.is_displayed()), False))
+            def control(dataset_id, name):
+                selector = f'.dataset-list-item-wrapper:has([data-dataset-id="{dataset_id}"]) [id^="{name}-"]'
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, selector)))
 
             def dirty(expected):
                 wait.until(
@@ -9421,16 +9422,16 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 return {entry["id"]: entry for entry in json.loads(config_path.read_text())}
 
             open_tab("videos", "Storage")
-            video = control("hf-video-column-videos")
+            video = control("videos", "hf-video-column")
             self.assertEqual(video.get_attribute("value"), "legacy_video")
             video.send_keys(Keys.COMMAND if driver.capabilities["platformName"] == "mac" else Keys.CONTROL, "a")
             video.send_keys("clip_frames")
             dirty(True)
             open_tab("audio", "Storage")
-            control("hf-audio-column-audio").send_keys("waveform")
+            control("audio", "hf-audio-column").send_keys("waveform")
             open_tab("images", "Caching")
-            click(control("disable-validation-images"))
-            Select(control("compress-cache-images")).select_by_value("false")
+            click(control("images", "disable-validation"))
+            Select(control("images", "compress-cache")).select_by_value("false")
             saved = save()
             self.assertIs(saved["images"]["disable_validation"], True)
             self.assertIs(saved["images"]["compress_cache"], False)
@@ -9440,7 +9441,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
 
             open_tab("images", "Basic")
             open_tab("images", "Caching")
-            Select(control("compress-cache-images")).select_by_value("")
+            Select(control("images", "compress-cache")).select_by_value("")
             dirty(True)
             self.assertNotIn("compress_cache", save()["images"])
 
@@ -9486,14 +9487,18 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script(
                     """
                     const item = document.querySelector('[data-dataset-id="text-aws"]').closest('.dataset-list-item-wrapper');
-                    [...item.querySelectorAll('button')].find(button => button.textContent.trim() === arguments[0]).click();
+                    [...item.querySelectorAll('[data-editor-tab]')].find(button => button.querySelector('span').textContent === arguments[0]).click();
                     """,
                     tab,
                 )
 
             def visible_listing_control(d):
                 return next(
-                    (element for element in d.find_elements(By.ID, "text-cache-listing-text-aws") if element.is_displayed()),
+                    (
+                        element
+                        for element in d.find_elements(By.CSS_SELECTOR, '[id^="text-cache-listing-"]')
+                        if element.is_displayed()
+                    ),
                     False,
                 )
 
@@ -9515,7 +9520,8 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             dirty(False)
             saved = next(entry for entry in json.loads(config_path.read_text()) if entry["id"] == "text-aws")
             self.assertIs(saved.get("text_cache_use_listing"), True)
-            open_tab("Basic")
+            driver.execute_script("document.querySelector('[data-dataset-id=text-aws] .list-item-toggle').click()")
+            driver.execute_script("document.querySelector('[data-dataset-id=text-aws] .list-item-toggle').click()")
             open_tab("Storage")
             control = WebDriverWait(driver, 10).until(visible_listing_control)
             self.assertTrue(control.is_selected())
@@ -9565,12 +9571,12 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script(
                     """
                     const item = document.querySelector('[data-dataset-id="webshart-captions"]').closest('.dataset-list-item-wrapper');
-                    [...item.querySelectorAll('button')].find(button => button.textContent.trim() === arguments[0]).click();
+                    [...item.querySelectorAll('[data-editor-tab]')].find(button => button.querySelector('span').textContent === arguments[0]).click();
                 """,
                     name,
                 )
 
-            select_tab("Storage")
+            select_tab("Captions & mapping")
             selector = (By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-caption-keys")
 
             def visible_field(d):
@@ -9581,9 +9587,11 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             driver.execute_script("Alpine.store('trainer').hasUnsavedChanges = false;")
 
             def set_limit(color, value):
+                select_tab("Filters")
                 control = driver.find_element(By.CSS_SELECTOR, f".dataset-list-item-expanded .webshart-max-{color}")
                 control.clear()
                 control.send_keys(value, Keys.TAB)
+                select_tab("Captions & mapping")
 
             set_limit("white", "0.98")
             set_limit("black", "0")
@@ -9615,7 +9623,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                         lambda d: d.execute_script("return Alpine.store('trainer').hasUnsavedChanges === false;")
                     )
                     select_tab("Basic")
-                    select_tab("Storage")
+                    select_tab("Captions & mapping")
                     field = WebDriverWait(driver, 10).until(visible_field)
                     self.assertEqual(field.get_attribute("value"), value)
                     if value == "long_caption":
@@ -9665,11 +9673,12 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             driver.execute_script(
                 """
                 document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click();
-                document.querySelector('[data-dataset-id="sidecars"] .list-item-toggle').click();
-                const sidecars = document.querySelector('[data-dataset-id="sidecars"]').closest('.dataset-list-item-wrapper');
-                [...sidecars.querySelectorAll('button')].find(button => button.textContent.trim() === 'Audio').click();
+                const toggle = document.querySelector('[data-dataset-id="sidecars"] .list-item-toggle');
+                if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+
                 """
             )
+            driver.execute_script("document.querySelector('.dataset-list-item-expanded [data-editor-tab=audio]').click()")
             selector = (By.CSS_SELECTOR, ".dataset-list-item-expanded .audio-sidecar-match")
             field = wait.until(
                 lambda d: next((element for element in d.find_elements(*selector) if element.is_displayed()), False)
@@ -9720,10 +9729,9 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 const row = document.querySelector('[data-dataset-id="repacked"]');
                 if (row.querySelector('.list-item-toggle').getAttribute('aria-expanded') !== 'true')
                     row.querySelector('.list-item-toggle').click();
-                const item = row.closest('.dataset-list-item-wrapper');
-                [...item.querySelectorAll('button')].find(b => b.textContent.trim() === 'Storage').click();
             """
             )
+            driver.execute_script("document.querySelector('.dataset-list-item-expanded [data-editor-tab=advanced]').click()")
             field = WebDriverWait(driver, 10).until(
                 EC.visibility_of_element_located(
                     (By.CSS_SELECTOR, '.dataset-list-item-expanded input[placeholder="0"][min="0"].webshart-repacked-cache')
@@ -9732,6 +9740,13 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             field.send_keys("64", Keys.TAB)
             driver.find_element(By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-transform-cache").send_keys(
                 "0.25", Keys.TAB
+            )
+            driver.execute_script(
+                """
+                const item = document.querySelector('.dataset-list-item-expanded');
+                item.querySelector('[data-editor-tab=storage]').click();
+                item.querySelector('.webshart-revision').closest('details').open = true;
+            """
             )
             for selector, commit in (("revision", "a" * 40), ("metadata-revision", "b" * 40)):
                 driver.find_element(By.CSS_SELECTOR, f".dataset-list-item-expanded .webshart-{selector}").send_keys(
@@ -9796,7 +9811,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script(
                     """
                     const item = document.querySelector('[data-dataset-id="webshart-parquet"]').closest('.dataset-list-item-wrapper');
-                    [...item.querySelectorAll('button')].find(button => button.textContent.trim() === arguments[0]).click();
+                    [...item.querySelectorAll('[data-editor-tab]')].find(button => button.querySelector('span').textContent === arguments[0]).click();
                 """,
                     name,
                 )
@@ -9817,12 +9832,13 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             last_step = schedule_field("end_step")
             last_step.clear()
             last_step.send_keys("300", Keys.TAB)
-            select_tab("Storage")
+            select_tab("Source & format")
             selector = (By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-format")
             field = WebDriverWait(driver, 10).until(
                 lambda d: next((e for e in d.find_elements(*selector) if e.is_displayed()), False)
             )
             driver.execute_script("Alpine.store('trainer').hasUnsavedChanges = false;")
+            select_tab("Sampling")
             policy_selector = (By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-sampling-policy")
             policy = WebDriverWait(driver, 10).until(EC.visibility_of_element_located(policy_selector))
             Select(policy).select_by_value("shard_local")
@@ -9843,7 +9859,9 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             self.assertTrue(saved["webshart"]["materialize_index"])
             Select(driver.find_element(*policy_selector)).select_by_value("rank_shard_local")
             WebDriverWait(driver, 5).until(EC.invisibility_of_element_located(width_selector))
-            Select(driver.find_element(*selector)).select_by_value("parquet")
+            select_tab("Source & format")
+            Select(WebDriverWait(driver, 5).until(EC.element_to_be_clickable(selector))).select_by_value("parquet")
+            select_tab("Sampling")
             order_selector = (By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-sampling-order")
             order = WebDriverWait(driver, 10).until(EC.visibility_of_element_located(order_selector))
             self.assertEqual(Select(order).first_selected_option.get_attribute("value"), "sequential")
@@ -9854,15 +9872,20 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             WebDriverWait(driver, 5).until(
                 lambda d: d.execute_script("return Alpine.store('trainer').hasUnsavedChanges === true;")
             )
+            select_tab("Source & format")
+            driver.execute_script("document.querySelector('.webshart-manifest').closest('details').open = true")
             manifest = WebDriverWait(driver, 10).until(
                 EC.visibility_of_element_located((By.CSS_SELECTOR, ".dataset-list-item-expanded .webshart-manifest"))
             )
             manifest.send_keys("combined/dataset.json", Keys.TAB)
+            select_tab("Filters")
             expanded = ".dataset-list-item-expanded "
             driver.find_element(By.CSS_SELECTOR, expanded + ".webshart-max-watermark").send_keys("0.3", Keys.TAB)
             driver.find_element(By.CSS_SELECTOR, expanded + ".webshart-caption-exclusions").send_keys(
                 "watermark", Keys.ENTER, "stock photo", Keys.TAB
             )
+            select_tab("Cache & downloads")
+            driver.execute_script("document.querySelector('.webshart-cache-dir').closest('details').open = true")
             new_cache_paths = {
                 "metadata_cache_dir": "cache/shared-catalogue",
                 "shard_cache_dir": "cache/local-shards",
@@ -9882,12 +9905,16 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 ("dataset.aws_session_token", "example-session"),
                 ("dataset.webshart.columns.captions", "caption_text"),
             ]:
-                field = next(
-                    e
-                    for e in driver.find_elements(
-                        By.CSS_SELECTOR, f'.dataset-list-item-expanded input[x-model$=".{model.split(".", 1)[1]}"]'
+                select_tab("Source & format" if "aws_" in model else "Captions & mapping")
+                driver.execute_script(
+                    "document.querySelector(arguments[0]).closest('details').open = true",
+                    ".webshart-columns-captions" if "columns" in model else ".aws-endpoint-url",
+                )
+                setting = model.split(".", 1)[1]
+                field = WebDriverWait(driver, 5).until(
+                    EC.visibility_of_element_located(
+                        (By.CSS_SELECTOR, f'.dataset-list-item-expanded [data-setting="{setting}"] input')
                     )
-                    if e.is_displayed()
                 )
                 field.clear()
                 field.send_keys(value, Keys.TAB)
@@ -9927,10 +9954,11 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             )
             select_tab("Scheduling")
             self.assertEqual(schedule_field("end_step").get_attribute("value"), "300")
-            select_tab("Storage")
+            select_tab("Source & format")
             field = WebDriverWait(driver, 10).until(
                 lambda d: next((e for e in d.find_elements(*selector) if e.is_displayed()), False)
             )
+            select_tab("Sampling")
             self.assertEqual(
                 Select(driver.find_element(*policy_selector)).first_selected_option.get_attribute("value"),
                 "rank_shard_local",
@@ -9940,6 +9968,8 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             )
             self.assertEqual(field.get_attribute("value"), "parquet")
             self.assertEqual(driver.find_element(*seed_selector).get_attribute("value"), "0")
+            select_tab("Source & format")
+            driver.execute_script("document.querySelector('.aws-endpoint-url').closest('details').open = true")
             endpoint = WebDriverWait(driver, 10).until(
                 lambda d: next(
                     (
@@ -9953,6 +9983,8 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 )
             )
             self.assertEqual(endpoint.get_attribute("value"), "https://storage.example")
+            select_tab("Cache & downloads")
+            driver.execute_script("document.querySelector('.webshart-cache-dir').closest('details').open = true")
             for key, value in expected_cache_options.items():
                 cache_field = (
                     driver.find_element(By.CSS_SELECTOR, f'.dataset-list-item-expanded input[x-model$=".webshart.{key}"]')
@@ -9962,6 +9994,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                     )
                 )
                 self.assertEqual(cache_field.get_attribute("value"), str(value))
+            select_tab("Source & format")
             field = WebDriverWait(driver, 10).until(
                 lambda d: next((e for e in d.find_elements(*selector) if e.is_displayed()), False)
             )
@@ -10023,19 +10056,18 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.switch_to_datasets_tab()
             trainer_page.wait_for_tab("datasets")
 
-            # Add a dataset
+            driver.execute_script("document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click()")
             datasets_tab.add_dataset("image")
 
             # Open modal via JavaScript
-            datasets_tab.open_dataset_modal_by_js(0)
+            datasets_tab.open_dataset_modal_by_js(datasets_tab.get_dataset_count() - 1)
             self.assertTrue(datasets_tab.is_modal_open())
 
-            # Default tab should be basic
-            self.assertEqual(datasets_tab.get_modal_tab(), "basic")
+            self.assertEqual(datasets_tab.get_modal_tab(), "storage")
 
             # Switch tabs
-            datasets_tab.switch_modal_tab("storage")
-            self.assertEqual(datasets_tab.get_modal_tab(), "storage")
+            datasets_tab.switch_modal_tab("basic")
+            self.assertEqual(datasets_tab.get_modal_tab(), "basic")
 
             datasets_tab.switch_modal_tab("advanced")
             self.assertEqual(datasets_tab.get_modal_tab(), "advanced")
@@ -10075,6 +10107,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 )
                 if toggle.get_attribute("aria-expanded") != "true":
                     driver.execute_script("arguments[0].click()", toggle)
+                driver.execute_script("document.querySelector('[data-editor-tab=basic]').click()")
                 field = wait.until(
                     lambda d: next(
                         (e for e in d.find_elements(By.CLASS_NAME, "dataset-resolution") if e.is_displayed()), False
@@ -10119,7 +10152,9 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 "if (store) { store.hasUnsavedChanges = false; }"
             )
 
+            driver.execute_script("document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click()")
             datasets_tab.open_dataset_modal_by_js(dataset_index)
+            datasets_tab.switch_modal_tab("sampling")
             WebDriverWait(driver, 10).until(
                 lambda d: d.execute_script(
                     "return !!document.querySelector('.dataset-modal input[x-model\\\\.number\\\\.lazy=\"editingDataset.train_batch_size\"]');"
@@ -10239,14 +10274,13 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 "if (store) { store.hasUnsavedChanges = false; }"
             )
 
-            dataset_id = driver.execute_script(
+            dataset_id, row_key = driver.execute_script(
                 "const comp = window.dataloaderSectionComponentInstance;"
                 "const dataset = comp && comp.datasets ? comp.datasets[arguments[0]] : null;"
                 "if (!dataset) { return null; }"
                 "if (typeof comp.expandSectionIfCollapsed === 'function') { comp.expandSectionIfCollapsed(dataset, 'card'); }"
-                "if (typeof comp.setListTab === 'function') { comp.setListTab(dataset, 'storage'); }"
-                "comp.parameterFilterQuery = '';"
-                "return dataset.id;",
+                "if (typeof comp.setListTab === 'function') { comp.setListTab(dataset, 'advanced'); }"
+                "return [dataset.id, dataset._uiKey];",
                 dataset_index,
             )
             self.assertIsInstance(dataset_id, str)
@@ -10254,7 +10288,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             WebDriverWait(driver, 10).until(
                 lambda d: d.execute_script(
                     "return !!document.getElementById('vae-cache-ondemand-' + arguments[0]);",
-                    dataset_id,
+                    row_key,
                 )
             )
             self.assertTrue(
@@ -10263,7 +10297,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                     "checkbox.scrollIntoView({ block: 'center' });"
                     "checkbox.click();"
                     "return checkbox.checked;",
-                    dataset_id,
+                    row_key,
                 )
             )
             ondemand_state = WebDriverWait(driver, 5).until(
@@ -10287,13 +10321,13 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             WebDriverWait(driver, 10).until(
                 lambda d: d.execute_script(
                     "return !!document.getElementById('vae-cache-disable-' + arguments[0]);",
-                    dataset_id,
+                    row_key,
                 )
             )
             self.assertFalse(
                 driver.execute_script(
                     "return document.getElementById('vae-cache-disable-' + arguments[0]).checked;",
-                    dataset_id,
+                    row_key,
                 )
             )
             self.assertTrue(
@@ -10302,7 +10336,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                     "checkbox.scrollIntoView({ block: 'center' });"
                     "checkbox.click();"
                     "return checkbox.checked;",
-                    dataset_id,
+                    row_key,
                 )
             )
 
@@ -10346,19 +10380,18 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 "if (store) { store.hasUnsavedChanges = false; }"
             )
 
-            dataset_id = driver.execute_script(
+            dataset_id, row_key = driver.execute_script(
                 "const comp = window.dataloaderSectionComponentInstance;"
                 "const dataset = comp && comp.datasets ? comp.datasets[arguments[0]] : null;"
                 "if (!dataset) { return null; }"
                 "if (typeof comp.expandSectionIfCollapsed === 'function') { comp.expandSectionIfCollapsed(dataset, 'card'); }"
                 "if (typeof comp.setListTab === 'function') { comp.setListTab(dataset, 'audio'); }"
-                "comp.parameterFilterQuery = '';"
-                "return dataset.id;",
+                "return [dataset.id, dataset._uiKey];",
                 dataset_index,
             )
             self.assertIsInstance(dataset_id, str)
 
-            checkbox_id = f"audio-identity-transfer-{dataset_id}"
+            checkbox_id = f"audio-identity-transfer-{row_key}"
             WebDriverWait(driver, 10).until(
                 lambda d: d.execute_script("return !!document.getElementById(arguments[0]);", checkbox_id)
             )
@@ -10468,14 +10501,13 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 "if (store) { store.hasUnsavedChanges = false; }"
             )
 
-            dataset_id = driver.execute_script(
+            dataset_id, row_key = driver.execute_script(
                 "const comp = window.dataloaderSectionComponentInstance;"
                 "const dataset = comp && comp.datasets ? comp.datasets[arguments[0]] : null;"
                 "if (!dataset) { return null; }"
                 "if (typeof comp.expandSectionIfCollapsed === 'function') { comp.expandSectionIfCollapsed(dataset, 'card'); }"
                 "if (typeof comp.setListTab === 'function') { comp.setListTab(dataset, 'storage'); }"
-                "comp.parameterFilterQuery = '';"
-                "return dataset.id;",
+                "return [dataset.id, dataset._uiKey];",
                 dataset_index,
             )
             self.assertIsInstance(dataset_id, str)
@@ -10485,7 +10517,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                     lambda d, prefix=field: d.execute_script(
                         "return !!document.getElementById(arguments[0] + arguments[1]);",
                         prefix,
-                        dataset_id,
+                        row_key,
                     )
                 )
                 self.assertTrue(
@@ -10495,7 +10527,7 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                         "checkbox.click();"
                         "return checkbox.checked;",
                         field,
-                        dataset_id,
+                        row_key,
                     )
                 )
 
@@ -10582,10 +10614,9 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
                 document.querySelector('#datasets-tab-content .hero-dismiss-btn').click();
                 const toggle = document.querySelector('[data-dataset-id="generated-captions"] .list-item-toggle');
                 if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
-                const item = toggle.closest('.dataset-list-item-wrapper');
-                [...item.querySelectorAll('button')].find(button => button.textContent.trim() === 'Captions & Metadata').click();
             """
             )
+            driver.execute_script("document.querySelector('.dataset-list-item-expanded [data-editor-tab=captions]').click()")
 
             def visible_field(selector):
                 self.dismiss_onboarding(driver)
@@ -10633,16 +10664,18 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
             datasets_tab.save_datasets()
             driver.refresh()
             self.dismiss_onboarding(driver)
-            trainer_page.switch_to_datasets_tab()
-            trainer_page.wait_for_tab("datasets")
+            WebDriverWait(driver, 10).until(
+                EC.visibility_of_element_located(
+                    (By.CSS_SELECTOR, '[data-dataset-id="generated-captions"] .list-item-toggle')
+                )
+            )
             driver.execute_script(
                 """
                 const toggle = document.querySelector('[data-dataset-id="generated-captions"] .list-item-toggle');
                 if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
-                const item = toggle.closest('.dataset-list-item-wrapper');
-                [...item.querySelectorAll('button')].find(button => button.textContent.trim() === 'Captions & Metadata').click();
             """
             )
+            driver.execute_script("document.querySelector('.dataset-list-item-expanded [data-editor-tab=captions]').click()")
             self.assertEqual(visible_field(".caption-generator-batch-size").get_attribute("value"), "2")
             self.assertEqual(visible_field(".caption-file-extensions").get_attribute("value"), "jsonl")
             self.assertEqual(visible_field(".caption-generator-resolutions").get_attribute("value"), "512x512\n768x1024")
@@ -10690,32 +10723,283 @@ class DatasetLayoutTestCase(WebUITestCase):
         wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
         return wait
 
+    def test_dataset_header_saves_active_json_and_keeps_invalid_edits(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:last-child").click()
+            editor = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".json-editor")))
+            save = driver.find_element(By.CSS_SELECTOR, '[aria-label="Save dataset configuration"]')
+            original = self.plan.read_text()
+            editor.clear()
+            editor.send_keys("[")
+            save.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "dataset-json-error")))
+            self.assertEqual(driver.switch_to.active_element, editor)
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:first-child").click()
+            self.assertEqual(editor.get_attribute("value"), "[")
+            self.assertEqual(self.plan.read_text(), original)
+            rows = json.loads(original)
+            rows[0].update(repeats=7, compress_cache=False, custom={"_tag": "preserved"})
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            save.click()
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').hasUnsavedChanges"))
+            saved = json.loads(self.plan.read_text())[0]
+            self.assertEqual(saved["repeats"], 7)
+            self.assertIs(saved["compress_cache"], False)
+            self.assertEqual(saved["custom"], {"_tag": "preserved"})
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:first-child").click()
+            self.assertEqual(driver.execute_script("return Alpine.store('trainer').datasets[0].repeats"), 7)
+
+        self.for_each_browser("dataset-json-draft", scenario)
+
+    def test_dataset_duplicate_remove_uses_only_the_clicked_row(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            rows = driver.find_elements(By.CSS_SELECTOR, ".dataset-list-item")
+            second = rows[1].find_element(By.CSS_SELECTOR, ".list-item-id-input")
+            second.clear()
+            second.send_keys("portraits")
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".list-item-id-input[aria-invalid=true]")) == 2)
+            rows[1].find_element(By.CSS_SELECTOR, ".dropdown-toggle").click()
+            rows[1].find_element(By.CSS_SELECTOR, '[title="Remove"]').click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".dataset-list-item")) == 1)
+            self.assertEqual(driver.execute_script("return Alpine.store('trainer').datasets[0].dataset_type"), "image")
+            self.assertEqual(len(json.loads(self.plan.read_text())), 2)
+
+        self.for_each_browser("dataset-remove-collision", scenario)
+
+    def test_review_missing_downsample_target_from_another_section(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+
+            def find_setting(field):
+                search = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".editor-nav input")))
+                search.send_keys(field, Keys.ENTER)
+                return wait.until(
+                    lambda d: (
+                        d.switch_to.active_element
+                        if d.execute_script("return document.activeElement.closest('[data-section]') !== null")
+                        else False
+                    )
+                )
+
+            find_setting("maximum_image_size").send_keys("2048", Keys.TAB)
+            find_setting("repeats")
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Save dataset configuration"]').click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-editor-tab=basic] .text-danger")))
+            go = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".dataset-list .alert-danger .btn-link")))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", go)
+            go.click()
+            target = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, 'input[placeholder="Target size"]')))
+            wait.until(lambda d: d.switch_to.active_element == target)
+            target.send_keys("1024", Keys.TAB)
+            DatasetsTab(driver, base_url=self.base_url).save_datasets()
+            self.assertEqual(json.loads(self.plan.read_text())[0]["target_downsample_size"], 1024)
+
+        self.for_each_browser("dataset-review-target", scenario)
+
+    def test_editor_search_type_transitions_and_tar_settings(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+
+            def visible(selector):
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, selector)))
+
+            def find_setting(query, key):
+                search = visible(".dataset-editor [type=search]")
+                search.send_keys(query, Keys.ENTER)
+                return wait.until(
+                    lambda d: (
+                        d.switch_to.active_element
+                        if d.execute_script(
+                            "return document.activeElement.closest('[data-setting]')?.dataset.setting === arguments[0]", key
+                        )
+                        else False
+                    )
+                )
+
+            backend = 'select[x-model="editingDataset.type"]'
+            Select(visible(backend)).select_by_value("webshart")
+            visible('input[x-model="editingDataset.source"]').send_keys("org/photos")
+            Select(visible(".webshart-format")).select_by_value("parquet")
+            target = find_setting("buffer_size", "webshart.format")
+            self.assertEqual(target.get_attribute("value"), "parquet")
+            Select(target).select_by_value("tar")
+            for label, key, value in [
+                ("Subfolder", "subfolder", "train"),
+                ("webshart.parallel_downloads", "parallel_downloads", "7"),
+                ("Buffer size", "buffer_size", "112"),
+                ("max_file_size", "max_file_size", "98765"),
+                ("shard_cache_gb", "shard_cache_gb", "0"),
+            ]:
+                find_setting(label, "webshart." + key).send_keys(value, Keys.TAB)
+            find_setting("optimize captions", "webshart_optimize_captions").send_keys(Keys.SPACE)
+            DatasetsTab(driver, base_url=self.base_url).save_datasets()
+            saved = json.loads(self.plan.read_text())[0]
+            for key, value in {
+                "subfolder": "train",
+                "parallel_downloads": 7,
+                "buffer_size": 112,
+                "max_file_size": 98765,
+                "shard_cache_gb": 0,
+                "optimize_captions": True,
+            }.items():
+                self.assertEqual(saved["webshart"][key], value)
+            wait = self.open_builder(driver)
+            self.assertEqual(find_setting("Buffer size", "webshart.buffer_size").get_attribute("value"), "112")
+            opener = visible('[data-dataset-id="portraits"] [title="Expand editor"]')
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", opener)
+            opener.click()
+            visible("dialog[open] .webshart-buffer-size")
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(390, 680)
+            mobile = visible("dialog[open] .editor-nav-select")
+            Select(mobile).select_by_value("storage")
+            Select(visible(backend)).select_by_value("huggingface")
+            prepared = driver.execute_script("return Alpine.store('trainer').prepareDatasetsForSave()[0]")
+            self.assertEqual(prepared["caption_strategy"], "huggingface")
+            self.assertNotIn("webshart", prepared)
+            Select(visible(backend)).select_by_value("webshart")
+            self.assertEqual(visible('input[x-model="editingDataset.source"]').get_attribute("value"), "org/photos")
+            Select(visible(backend)).select_by_value("local")
+            visible('textarea[x-model\\.lazy="editingDataset.instance_data_dir"]').send_keys("photos", Keys.TAB)
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, "dialog.dataset-modal")))
+            self.assertEqual(driver.switch_to.active_element, opener)
+            DatasetsTab(driver, base_url=self.base_url).save_datasets()
+            local = json.loads(self.plan.read_text())[0]
+            self.assertEqual(
+                (local["type"], local["caption_strategy"], local["metadata_backend"]), ("local", "textfile", "discovery")
+            )
+            self.assertNotIn("webshart", local)
+            self.assertNotIn("source", local)
+
+        self.for_each_browser("dataset-webshart-search", scenario)
+
+    def test_memory_storage_in_grid_and_agent_draft_resume(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+
+            def click(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", element)
+                element.click()
+
+            click('[title="Grid view"]')
+            click('.dataset-grid-card[data-dataset-id="cached-text"] .btn-primary')
+            backend = (By.CSS_SELECTOR, 'dialog[open] select[x-model="editingDataset.type"]')
+            Select(wait.until(EC.visibility_of_element_located(backend))).select_by_value("memory")
+            size = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog .memory-filesystem-size")))
+            size.send_keys("64G")
+            click("dialog .editor-footer .btn-primary")
+            click('[aria-label="Save dataset configuration"]')
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').hasUnsavedChanges"))
+            cache = next(row for row in json.loads(self.plan.read_text()) if row["id"] == "cached-text")
+            self.assertEqual((cache["type"], cache["memory_filesystem_size"]), ("memory", "64G"))
+
+            driver.execute_script(
+                """
+                Alpine.store('agentChat').handoffFromWizard = request => {
+                    window.datasetHandoff = request;
+                    return true;
+                };
+            """
+            )
+            click("#open-dataset-wizard")
+            click("#dataset-guided-setup")
+            name = (By.CSS_SELECTOR, '[x-model="currentDataset.id"]')
+            wait.until(EC.visibility_of_element_located(name)).send_keys("birds")
+            driver.execute_script(
+                """
+                const draft = Alpine.$data(document.querySelector('.dataset-wizard-modal')).currentDataset;
+                draft.aws_session_token = 'private-fixture';
+                draft.source = 'https://example.org/?token=private-fixture';
+            """
+            )
+            click(".dataset-wizard-modal .modal-footer .btn-link")
+            wait.until(EC.invisibility_of_element_located(name))
+            request = driver.execute_script("return window.datasetHandoff")
+            self.assertEqual(request["source"], "dataset-wizard")
+            self.assertIn("birds", request["message"])
+            self.assertNotIn("private-fixture", request["message"])
+            click("#open-dataset-wizard")
+            self.assertEqual(wait.until(EC.visibility_of_element_located(name)).get_attribute("value"), "birds")
+
+        self.for_each_browser("dataset-memory-and-wizard", scenario)
+
+    def test_edit_while_saving_keeps_draft_dirty_and_backup_uses_active_editor(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:last-child").click()
+            editor = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".json-editor")))
+            driver.execute_script(
+                """
+                const originalFetch = window.fetch;
+                window.fetch = async (url, options) => {
+                    const response = await originalFetch(url, options);
+                    if (url === '/api/datasets/plan' && options?.method === 'POST') {
+                        window.savedPayload = JSON.parse(options.body);
+                        await new Promise(resolve => { window.finishSave = resolve; });
+                    }
+                    return response;
+                };
+            """
+            )
+            rows = json.loads(self.plan.read_text())
+            rows[0]["repeats"] = 3
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            driver.find_element(By.CSS_SELECTOR, ".json-actions button:last-child").click()
+            wait.until(EC.element_to_be_clickable((By.ID, "createBackupCheck"))).click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#createBackupCheck ~ div code")))
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, ".save-dataset-modal:has(#createBackupCheck) .btn-primary"))
+            ).click()
+            wait.until(lambda d: d.execute_script("return !!window.finishSave"))
+            self.assertTrue(driver.execute_script("return window.savedPayload.createBackup"))
+            self.assertEqual(json.loads(self.plan.read_text())[0]["repeats"], 3)
+            rows[0]["repeats"] = 4
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            driver.execute_script("window.finishSave()")
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').datasetSaving"))
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
+            self.assertEqual(json.loads(editor.get_attribute("value"))[0]["repeats"], 4)
+
+        self.for_each_browser("dataset-pending-save", scenario)
+
     def test_list_controls_filter_rows_and_settings(self):
         def scenario(driver, _browser):
             wait = self.open_builder(driver)
             header = driver.find_element(By.CSS_SELECTOR, ".dataset-list .dataset-builder-header")
             search = header.find_element(By.CSS_SELECTOR, ".dataset-search input")
-            settings = header.find_element(By.CSS_SELECTOR, ".parameter-filter input")
             toggle = header.find_element(By.CLASS_NAME, "view-toggle")
-            self.assertLess(search.rect["x"], settings.rect["x"])
-            self.assertLess(settings.rect["x"], toggle.rect["x"])
+            self.assertLess(search.rect["x"], toggle.rect["x"])
             self.assertAlmostEqual(toggle.rect["x"] + toggle.rect["width"], header.rect["x"] + header.rect["width"], delta=2)
             self.assertFalse(
                 driver.find_elements(By.CSS_SELECTOR, ".dataset-list [data-preset], #dataloaderSection .add-dataset-btn")
             )
             rows = (By.CSS_SELECTOR, ".dataset-list-item")
-            crop = (By.CSS_SELECTOR, '.expanded-content input[x-model="editingDataset.crop"]')
-            wait.until(EC.visibility_of_element_located(crop))
-            settings.send_keys("resolution")
-            wait.until(EC.invisibility_of_element_located(crop))
+            driver.execute_script(
+                """
+                const button = document.querySelector('[data-dataset-id=portraits] .list-item-toggle');
+                if (button.getAttribute("aria-expanded") !== "true") button.click();
+            """
+            )
+            settings = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".editor-nav input")))
+            settings.send_keys("resolution", Keys.ENTER)
+            wait.until(lambda d: "dataset-resolution" in d.switch_to.active_element.get_attribute("class"))
             self.assertEqual(len(driver.find_elements(*rows)), 2)
-            header.find_element(By.CSS_SELECTOR, ".parameter-filter button").click()
-            wait.until(EC.visibility_of_element_located(crop))
             search.send_keys("portraits")
             wait.until(lambda d: len(d.find_elements(*rows)) == 1)
             toggle.find_element(By.CSS_SELECTOR, '[title="Grid view"]').click()
             grid = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, ".dataset-grid-card")))
             self.assertEqual([el.get_attribute("data-dataset-id") for el in grid], ["portraits"])
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
             driver.set_window_size(480, 900)
             self.assertTrue(
                 driver.execute_script(
@@ -10728,12 +11012,46 @@ class DatasetLayoutTestCase(WebUITestCase):
             """,
                     header,
                     search,
-                    settings,
                     toggle,
                 )
             )
 
         self.for_each_browser("dataset-list-controls", scenario)
+
+    def test_keyboard_wizard_shows_source_and_format_before_caches(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+
+            def button(selector):
+                return wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+
+            button("#open-dataset-wizard").click()
+            button("#dataset-guided-setup").click()
+            button('[x-model="currentDataset.id"]').send_keys("birds", Keys.ENTER)
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(320, 640)
+            button('.wizard-choice[data-backend="webshart"]').send_keys(Keys.SPACE)
+            button('.dataset-wizard-modal [aria-label="Continue to next step"]').click()
+            source = button("#dataset-wizard-source")
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                const body = arguments[0].closest('.modal-body');
+                return body.scrollTop === 0 && body.scrollWidth <= body.clientWidth;
+            """,
+                    source,
+                )
+            )
+            source.send_keys("org/birds")
+            Select(button('.dataset-wizard-modal [x-model="currentDataset.webshart.format"]')).select_by_value("parquet")
+            self.assertEqual(
+                driver.execute_script("return Alpine.$data(arguments[0]).currentDataset.webshart.format", source), "parquet"
+            )
+            button('.dataset-wizard-modal [aria-label="Cancel and close wizard"]').click()
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
+
+        self.for_each_browser("dataset-wizard-source", scenario)
 
     def test_wizard_distinguishes_append_from_preset_replacement(self):
         saved = self.plan.read_text()

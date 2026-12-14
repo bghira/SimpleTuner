@@ -1,4 +1,4 @@
-<input type="text" class="form-control form-control-sm dataset-resolution" aria-label="Base resolution"
+<input type="text" class="form-control form-control-sm dataset-resolution" data-setting="resolution" aria-label="Base resolution"
        :value="Array.isArray({{ target }}.resolution) ? {{ target }}.resolution.join(', ') : {{ target }}.resolution"
        @input="$el.setCustomValidity(''){% if target != 'currentDataset' %}; markAsUnsaved(){% endif %}"
        @change="const values = $el.value.split(',').map(Number);

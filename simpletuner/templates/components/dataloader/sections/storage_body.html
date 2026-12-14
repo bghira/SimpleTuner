@@ -1,23 +1,65 @@
 <!-- Storage Settings Body (for modal) -->
 <div class="modal-section-body">
-    <!-- Backend Selection -->
-    <div class="section-group" x-show="matchesParamFilter('storage', 'backend', 'local', 'aws', 's3', 'csv', 'huggingface', 'webshart')">
-        <h6 class="modal-section-title">Storage Backend</h6>
-        <label class="form-label small">Backend Type <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#type') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
-        <select class="form-select form-select-sm"
-                x-model="editingDataset.type"
-                @change="onStorageBackendChange(editingDataset)">
-            <option value="local">Local filesystem</option>
-            <option value="aws">AWS S3 / compatible</option>
-            <option value="csv">CSV URL list</option>
-            <option value="huggingface">Hugging Face dataset</option>
-            <option value="webshart">Webshart dataset</option>
-        </select>
+    <div class="section-group">
+        <h6 class="modal-section-title" x-text="editingDataset.type === 'webshart' ? 'Source & format' : 'Storage backend'"></h6>
+        <div class="editor-pair">
+            <label class="form-label">Backend type
+                <select class="form-select form-select-sm" x-model="editingDataset.type"
+                        @change="reconcileDatasetChoices(editingDataset)">
+                    <option value="local">Local filesystem</option>
+                    <option value="aws">AWS S3 / compatible</option>
+                    <option value="csv" :disabled="!['image','video'].includes(editingDataset.dataset_type)">CSV URL list</option>
+                    <option value="huggingface" :disabled="isEmbed(editingDataset)">Hugging Face dataset</option>
+                    <option value="webshart" :disabled="editingDataset.dataset_type !== 'image'">WebShart</option>
+                    <option value="memory" :disabled="!isEmbed(editingDataset)">Memory filesystem</option>
+                </select>
+            </label>
+            <template x-if="editingDataset.type === 'webshart'">{{ fields('format') }}</template>
+        </div>
+        <template x-if="editingDataset.type === 'webshart'">
+            <div class="editor-stack">
+                <div class="editor-source">
+                    <label class="form-label">Dataset source
+                        <input class="form-control form-control-sm" x-model="editingDataset.source"
+                               @input="touchConnectionField(editingDataset)" placeholder="Directory, Hub repository or S3 Parquet source">
+                    </label>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" x-show="!datasetConfigReadOnly"
+                            :disabled="editingDataset._connectionTesting || !supportsConnectionTest(editingDataset)"
+                            @click="testDatasetConnection(editingDataset)">
+                        <i class="fas fa-plug me-1"></i>
+                        <span x-text="editingDataset._connectionTesting ? 'Testing…' : 'Test connection'"></span>
+                    </button>
+                </div>
+                <label class="form-label">Metadata source <span class="text-muted">(optional)</span>
+                    <input class="form-control form-control-sm" x-model="editingDataset.metadata"
+                           @input="touchConnectionField(editingDataset)" placeholder="Separate directory, repository or URL prefix">
+                </label>
+                <details>
+                    <summary>Location details <span x-text="editingDataset.webshart.subfolder"></span></summary>
+                    <div class="editor-pair">{{ fields('location') }}</div>
+                </details>
+                <details x-show="editingDataset.webshart.format === 'parquet'">
+                    <summary>S3 &amp; Cloudflare R2</summary>
+                    <div class="editor-pair" x-show="isS3Source(editingDataset)">{{ fields('s3') }}</div>
+                    <p class="form-text" x-show="!isS3Source(editingDataset)">Use an s3:// source to configure credentials.</p>
+                    {% with storage_dataset='editingDataset' %}{% include 'components/dataloader/r2_picker.html' %}{% endwith %}
+                </details>
+            </div>
+        </template>
+        <p class="form-text" role="status" x-show="editingDataset._connectionMessage"
+           :class="editingDataset._connectionStatus === 'error' ? 'text-danger' : 'text-success'"
+           x-text="editingDataset._connectionMessage"></p>
     </div>
+    <template x-if="editingDataset.type === 'memory'">
+        <div class="section-group">
+            <h6 class="modal-section-title">Memory filesystem</h6>
+            <div class="editor-pair">{{ fields('memory') }}</div>
+        </div>
+    </template>
 
     <!-- Local Storage -->
-    <div class="section-group" x-show="editingDataset.type === 'local' && matchesParamFilter('local', 'path', 'directory', 'cache', 'vae', 'instance')" x-cloak>
-        <h6 class="modal-section-title">Local Paths</h6>
+    <div class="section-group" x-show="['local','memory'].includes(editingDataset.type)" x-cloak>
+        <h6 class="modal-section-title">Filesystem paths</h6>
         <div class="row g-2">
             <div class="col-md-6" x-show="editingDataset.dataset_type !== 'text_embeds' && editingDataset.dataset_type !== 'image_embeds'">
                 <label class="form-label small">Instance Data Directory <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#instance_data_dir--aws_data_prefix') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
@@ -80,7 +122,7 @@
     </div>
 
     <!-- AWS S3 -->
-    <div class="section-group" x-show="editingDataset.type === 'aws' && matchesParamFilter('aws', 's3', 'bucket', 'region', 'endpoint', 'access', 'secret', 'key')" x-cloak>
+    <div class="section-group" x-show="editingDataset.type === 'aws'" x-cloak>
         <h6 class="modal-section-title">AWS S3 Configuration</h6>
         <div class="row g-2">
             <div class="col-md-4">
@@ -160,7 +202,7 @@
     </div>
 
     <!-- CSV -->
-    <div class="section-group" x-show="editingDataset.type === 'csv' && matchesParamFilter('csv', 'url', 'caption', 'cache')" x-cloak>
+    <div class="section-group" x-show="editingDataset.type === 'csv'" x-cloak>
         <h6 class="modal-section-title">CSV Configuration</h6>
         <div class="row g-2">
             <div class="col-md-4">
@@ -191,7 +233,7 @@
     </div>
 
     <!-- Hugging Face -->
-    <div class="section-group" x-show="editingDataset.type === 'huggingface' && matchesParamFilter('hugging', 'face', 'hf', 'dataset', 'config', 'split', 'image', 'caption', 'column', 'streaming', 'token')" x-cloak>
+    <div class="section-group" x-show="editingDataset.type === 'huggingface'" x-cloak>
         <h6 class="modal-section-title">Hugging Face Dataset</h6>
         <div class="row g-2">
             <div class="col-md-4">
@@ -250,10 +292,10 @@
                 <div class="form-check">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'hf-streaming-' + editingDataset.id"
+                           :id="'hf-streaming-' + editingDataset._uiKey"
                            x-model="editingDataset.streaming"
                            @change="touchConnectionField(editingDataset)">
-                    <label class="form-check-label small" :for="'hf-streaming-' + editingDataset.id">
+                    <label class="form-check-label small" :for="'hf-streaming-' + editingDataset._uiKey">
                         Enable streaming <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#hugging-face-datasets-support') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                     </label>
                 </div>
@@ -272,18 +314,18 @@
         </div>
         <div class="row g-2 mt-2" x-show="['video', 'audio'].includes(editingDataset.dataset_type)" x-cloak>
             <div class="col-md-6" x-show="editingDataset.dataset_type === 'video'">
-                <label class="form-label small" :for="'hf-video-column-' + editingDataset.id">Video Column</label>
+                <label class="form-label small" :for="'hf-video-column-' + editingDataset._uiKey">Video Column</label>
                 <input type="text"
-                       :id="'hf-video-column-' + editingDataset.id"
+                       :id="'hf-video-column-' + editingDataset._uiKey"
                        class="form-control form-control-sm"
                        :value="editingDataset.video_column ?? editingDataset.huggingface?.video_column ?? ''"
                        @input="setHuggingFaceMediaColumn(editingDataset, 'video_column', $event.target.value)"
                        placeholder="video">
             </div>
             <div class="col-md-6">
-                <label class="form-label small" :for="'hf-audio-column-' + editingDataset.id">Audio Column</label>
+                <label class="form-label small" :for="'hf-audio-column-' + editingDataset._uiKey">Audio Column</label>
                 <input type="text"
-                       :id="'hf-audio-column-' + editingDataset.id"
+                       :id="'hf-audio-column-' + editingDataset._uiKey"
                        class="form-control form-control-sm"
                        :value="editingDataset.audio_column ?? editingDataset.huggingface?.audio_column ?? ''"
                        @input="setHuggingFaceMediaColumn(editingDataset, 'audio_column', $event.target.value)"
@@ -313,38 +355,8 @@
         </div>
     </div>
 
-    <!-- Webshart -->
-    <div class="section-group" x-show="editingDataset.type === 'webshart' && matchesParamFilter('webshart', 'webdataset', 'source', 'metadata', 'shard', 'cache', 'caption', 'key', 'white', 'black', 'fraction', 'filter')" x-cloak>
-        <h6 class="modal-section-title">Webshart Dataset</h6>
-        {% with caption_dataset='editingDataset' %}
-        {% include 'components/dataloader/webshart_caption_key.html' %}
-        {% endwith %}
-        {% with storage_dataset='editingDataset' %}
-        {% include 'components/dataloader/webshart_parquet.html' %}
-        {% endwith %}
-        <div class="row g-2">
-            <div class="col-md-6">
-                <label class="form-label small">Dataset Source <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#webshart-datasets') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
-                <textarea rows="1"
-                          class="form-control form-control-sm resizable-path"
-                          x-model="editingDataset.source"
-                          @input="touchConnectionField(editingDataset)"
-                          placeholder="laion/conceptual-captions-12m-webdataset"></textarea>
-            </div>
-            <div class="col-md-6">
-                <label class="form-label small">Metadata Source <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#webshart-datasets') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
-                <textarea rows="1"
-                          class="form-control form-control-sm resizable-path"
-                          x-model="editingDataset.metadata"
-                          @input="touchConnectionField(editingDataset)"
-                          placeholder="webshart/conceptual-captions-12m-webdataset-metadata"></textarea>
-                <div class="form-text small">Pass the metadata repo id; Webshart follows shard subfolders like data/.</div>
-            </div>
-        </div>
-    </div>
-
     <!-- VAE Cache Directory (for non-local backends) -->
-    <div class="section-group" x-show="editingDataset.type !== 'local' && !['text_embeds','image_embeds','audio'].includes(editingDataset.dataset_type) && matchesParamFilter('cache', 'vae', 'latent')">
+    <div class="section-group" x-show="editingDataset.type !== 'local' && !['text_embeds','image_embeds','audio'].includes(editingDataset.dataset_type)">
         <h6 class="modal-section-title">Cache Directory</h6>
         <div class="row g-2">
             <div class="col-md-12">
@@ -360,7 +372,7 @@
     </div>
 
     <!-- Embed Options (for text_embeds/image_embeds) -->
-    <div class="section-group" x-show="(editingDataset.dataset_type === 'text_embeds' || editingDataset.dataset_type === 'image_embeds') && matchesParamFilter('embed', 'batch', 'write', 'cache', 'preserve', 'ondemand', 'disable')">
+    <div class="section-group" x-show="(editingDataset.dataset_type === 'text_embeds' || editingDataset.dataset_type === 'image_embeds')">
         <h6 class="modal-section-title">Embed Options</h6>
         <div class="row g-2">
             <div class="col-md-6">
@@ -377,10 +389,10 @@
                 <div class="form-check mt-4">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'preserve-cache-storage-' + editingDataset.id"
+                           :id="'preserve-cache-storage-' + editingDataset._uiKey"
                            x-model="editingDataset.preserve_data_backend_cache"
                            @change="markAsUnsaved()">
-                    <label class="form-check-label small" :for="'preserve-cache-storage-' + editingDataset.id">
+                    <label class="form-check-label small" :for="'preserve-cache-storage-' + editingDataset._uiKey">
                         Preserve backend cache <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#preserve_data_backend_cache') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                     </label>
                 </div>
@@ -392,10 +404,10 @@
                 <div class="form-check mt-2">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'text-cache-ondemand-storage-' + editingDataset.id"
+                           :id="'text-cache-ondemand-storage-' + editingDataset._uiKey"
                            x-model="editingDataset.text_cache_ondemand"
                            @change="markAsUnsaved()">
-                    <label class="form-check-label small" :for="'text-cache-ondemand-storage-' + editingDataset.id">
+                    <label class="form-check-label small" :for="'text-cache-ondemand-storage-' + editingDataset._uiKey">
                         Encode missing text embeds on demand <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#text_cache_ondemand') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                     </label>
                 </div>
@@ -405,10 +417,10 @@
                 <div class="form-check mt-2">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'text-cache-listing-' + editingDataset.id"
+                           :id="'text-cache-listing-' + editingDataset._uiKey"
                            x-model="editingDataset.text_cache_use_listing"
                            @change="markAsUnsaved()">
-                    <label class="form-check-label small" :for="'text-cache-listing-' + editingDataset.id">
+                    <label class="form-check-label small" :for="'text-cache-listing-' + editingDataset._uiKey">
                         Index existing S3 embeddings before preparation
                         <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#text_cache_use_listing') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                     </label>
@@ -418,18 +430,18 @@
                 <div class="form-check mt-2">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'text-cache-encode-only-storage-' + editingDataset.id"
+                           :id="'text-cache-encode-only-storage-' + editingDataset._uiKey"
                            x-model="editingDataset.text_cache_encode_only"
                            @change="markAsUnsaved()">
-                    <label class="form-check-label small" :for="'text-cache-encode-only-storage-' + editingDataset.id">Encode every training batch online</label>
+                    <label class="form-check-label small" :for="'text-cache-encode-only-storage-' + editingDataset._uiKey">Encode every training batch online</label>
                 </div>
                 <div class="form-check mt-2">
                     <input class="form-check-input"
                            type="checkbox"
-                           :id="'text-cache-disable-storage-' + editingDataset.id"
+                           :id="'text-cache-disable-storage-' + editingDataset._uiKey"
                            x-model="editingDataset.text_cache_disable"
                            @change="markAsUnsaved()">
-                    <label class="form-check-label small" :for="'text-cache-disable-storage-' + editingDataset.id">
+                    <label class="form-check-label small" :for="'text-cache-disable-storage-' + editingDataset._uiKey">
                         Disable text cache writes <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#text_cache_disable') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a>
                     </label>
                 </div>

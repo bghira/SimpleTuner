@@ -1435,6 +1435,8 @@ Para um exemplo básico de como usar um dataset do Hugging Face, defina `"type":
 
 ### Datasets Webshart { #webshart-datasets }
 
+Na interface web, abra o conjunto de dados e use **Find a setting** com um rótulo ou chave JSON. Em **Source & format**, defina a origem, o formato e a subpasta opcional `webshart.subfolder`. **Cache & downloads** inclui `webshart.parallel_downloads`, o limite de cache de fragmentos e, para Tar, `webshart.buffer_size` e `webshart.max_file_size` (bytes). O limite zero ativa a leitura por intervalos. Limpe o campo para restaurar o padrão. A otimização de legendas de Tar fica em **Captions & mapping**.
+
 As consultas de legendas usam o cache de metadados por shard do Webshart em vez de um mapa de legendas de todo o dataset no SimpleTuner. Os arquivos JSON antigos de legendas do SimpleTuner permanecem no disco e são ignorados. Treinamentos com legendas nativas do Webshart omitem as estatísticas inferidas de palavras de ativação nos metadados dos checkpoints.
 
 Com uma política de amostragem nativa, a preparação VAE lê a visão aceita em lotes limitados de formas compatíveis e divide o trabalho independentemente da ordem de treinamento. A manutenção do cache VAE legado agrupa o trabalho pendente por shard.

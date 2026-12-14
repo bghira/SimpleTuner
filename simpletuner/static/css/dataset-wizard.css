@@ -20,23 +20,11 @@
     min-width: 70px !important;
     position: relative !important;
     cursor: pointer;
-    opacity: 0.35;
-    transition: opacity 0.2s;
     background: transparent !important;
     width: auto !important;
     height: auto !important;
     border-radius: 0 !important;
     color: inherit !important;
-}
-
-.dataset-wizard-modal .wizard-step.active {
-    opacity: 1;
-    background: transparent !important;
-}
-
-.dataset-wizard-modal .wizard-step.completed {
-    opacity: 0.6;
-    background: transparent !important;
 }
 
 .dataset-wizard-modal .wizard-step:not(:last-child)::after {
@@ -46,12 +34,12 @@
     left: calc(50% + 12px);
     right: calc(-50% + 12px);
     height: 1px;
-    background: rgba(255, 255, 255, 0.2);
+    background: var(--field-border);
     z-index: 0;
 }
 
 .dataset-wizard-modal .wizard-step.completed:not(:last-child)::after {
-    background: #38bdf8;
+    background: var(--accent-blue);
 }
 
 .dataset-wizard-modal .step-number {
@@ -59,13 +47,13 @@
     height: 20px;
     border-radius: 50%;
     background: transparent;
-    border: 2px solid rgba(255, 255, 255, 0.3);
+    border: 2px solid var(--field-border);
     display: flex;
     align-items: center;
     justify-content: center;
     font-weight: 500;
     font-size: 0.65rem;
-    color: rgba(255, 255, 255, 0.5);
+    color: var(--text-secondary);
     margin-bottom: 0.5rem;
     position: relative;
     z-index: 1;
@@ -73,21 +61,21 @@
 }
 
 .dataset-wizard-modal .wizard-step.active .step-number {
-    background: #38bdf8;
-    border-color: #38bdf8;
-    color: white;
+    background: color-mix(in srgb, var(--accent-blue) 25%, transparent);
+    border-color: var(--accent-blue);
+    color: var(--text-primary);
 }
 
 .dataset-wizard-modal .wizard-step.completed .step-number {
     background: transparent;
-    border-color: #38bdf8;
+    border-color: var(--accent-blue);
     color: transparent;
 }
 
 .dataset-wizard-modal .wizard-step.completed .step-number::before {
     content: '✓';
     position: absolute;
-    color: #38bdf8;
+    color: var(--accent-blue);
     font-size: 0.6rem;
     font-weight: 600;
 }
@@ -98,64 +86,78 @@
     font-weight: 400;
     white-space: nowrap;
     line-height: 1.2;
-    color: rgba(255, 255, 255, 0.4);
+    color: var(--text-secondary);
     letter-spacing: -0.01em;
 }
 
 .dataset-wizard-modal .wizard-step.active .step-label {
-    color: #e2e8f0;
+    color: var(--text-primary);
     font-weight: 500;
 }
 
 .dataset-wizard-modal .wizard-step.completed .step-label {
-    color: rgba(255, 255, 255, 0.5);
+    color: var(--text-secondary);
 }
 
 .dataset-wizard-modal .wizard-step-content {
     padding: 1rem 0;
 }
 
-.dataset-wizard-modal .backend-card {
-    padding: 1.5rem;
-    border-radius: 0.5rem;
-    background: rgba(32, 36, 50, 0.9);
-    border: 2px solid rgba(255, 255, 255, 0.08);
-    cursor: pointer;
-    transition: all 0.3s;
-    text-align: center;
+.dataset-wizard-modal .wizard-choice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: .3rem .65rem;
+    width: 100%;
+    height: 100%;
+    padding: 1rem;
+    text-align: left;
+    align-content: start;
+    align-items: center;
+    background: var(--card-bg);
+    border: 2px solid var(--field-border);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
 }
 
-.dataset-wizard-modal .backend-card:hover {
-    border-color: rgba(56, 189, 248, 0.5);
-    background: rgba(32, 36, 50, 1);
+.dataset-wizard-modal .wizard-choice small {
+    grid-column: 1 / -1;
+    color: var(--text-secondary);
+    line-height: 1.4;
 }
 
-.dataset-wizard-modal .backend-card.selected {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.1);
-    box-shadow: 0 0 15px rgba(56, 189, 248, 0.2);
+.dataset-wizard-modal .wizard-choice:hover,
+.dataset-wizard-modal .wizard-choice:focus-visible,
+.dataset-wizard-modal .wizard-choice[aria-pressed=true] {
+    border-color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 12%, var(--card-bg));
 }
 
-.dataset-wizard-modal .backend-icon {
-    font-size: 2.5rem;
-    margin-bottom: 1rem;
-    color: rgba(255, 255, 255, 0.7);
+.dataset-wizard-modal .wizard-choice[aria-pressed=true] strong::after {
+    content: ' ✓';
 }
 
-.dataset-wizard-modal .backend-card.selected .backend-icon {
-    color: #38bdf8;
+.dataset-wizard-modal .wizard-choice[aria-pressed=true] i {
+    color: var(--accent-blue);
 }
 
-.dataset-wizard-modal .backend-card h6 {
-    font-weight: 600;
-    margin-bottom: 0.5rem;
+@media (max-width: 520px) {
+    .dataset-wizard-modal .wizard-step-content .row > div:has(> .wizard-choice) {
+        flex-basis: 100%;
+        max-width: 100%;
+    }
+
+    .dataset-wizard-modal .wizard-choice {
+        padding: .65rem;
+    }
 }
 
 /* Shared dataset dialogs */
 .dataset-wizard-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.75);
+    background: var(--modal-backdrop);
+    backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -170,7 +172,8 @@
 }
 
 .dataset-dialog {
-    background: #1c1f2e;
+    background: var(--modal-surface);
+    color: var(--text-primary);
     border-radius: 0.75rem;
     width: 100%;
     max-width: 900px;
@@ -412,17 +415,16 @@ body[data-theme="tron"] .dataset-dialog .btn-primary {
 
 .dataset-wizard-modal .wizard-step-content .form-control,
 .dataset-wizard-modal .wizard-step-content .form-select {
-    background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    color: #fff;
+    background-color: var(--field-bg);
+    border: 1px solid var(--field-border);
+    color: var(--text-primary);
     pointer-events: auto !important;
 }
 
 .dataset-wizard-modal .wizard-step-content .form-control:focus,
 .dataset-wizard-modal .wizard-step-content .form-select:focus {
-    background: rgba(0, 0, 0, 0.4);
-    border-color: #38bdf8;
-    box-shadow: 0 0 0 0.2rem rgba(56, 189, 248, 0.15);
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 0 0.2rem var(--focus-ring-color);
 }
 
 .dataset-wizard-modal .wizard-step-content input,
@@ -433,21 +435,32 @@ body[data-theme="tron"] .dataset-dialog .btn-primary {
 }
 
 .dataset-wizard-modal .wizard-step-content .form-text {
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--text-secondary);
     font-size: 0.875rem;
     margin-top: 0.25rem;
 }
 
 .dataset-wizard-modal .wizard-step-content .alert-info {
-    background: rgba(56, 189, 248, 0.1);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: #e0f2fe;
+    background: color-mix(in srgb, var(--accent-blue) 10%, transparent);
+    border: 1px solid var(--field-border);
+    color: var(--text-primary);
 }
 
-/* Dataset queue cards */
 .dataset-wizard-modal .wizard-step-content .card {
-    background: rgba(32, 36, 50, 0.8);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--card-bg);
+    border: 1px solid var(--field-border);
+}
+
+.dataset-wizard-modal .wizard-step-content .form-check:has(> .form-text) {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start !important;
+    row-gap: .25rem;
+}
+
+.dataset-wizard-modal .wizard-step-content .form-check > .form-text {
+    grid-column: 2;
+    margin: 0 !important;
 }
 
 /* Hide area resolution type option - not useful in webui */
@@ -866,6 +879,7 @@ textarea.resizable-path::-webkit-scrollbar {
     body:has(.dataset-wizard-backdrop:not([style*="display: none"])) .sidebar,
     body:has(.dataset-wizard-backdrop:not([style*="display: none"])) .sidebar-backdrop,
     body:has(.dataset-wizard-backdrop:not([style*="display: none"])) .event-dock-shell,
+    body:has(.dataset-wizard-backdrop:not([style*="display: none"])) .agent-launcher-button,
     body:has(.dataset-wizard-backdrop:not([style*="display: none"])) .topbar {
         display: none !important;
     }
@@ -890,102 +904,51 @@ textarea.resizable-path::-webkit-scrollbar {
         inset: 0 !important;
         width: 100% !important;
         height: 100dvh !important;
-        height: 100vh !important;
         max-width: 100% !important;
         max-height: 100dvh !important;
-        max-height: 100vh !important;
         border-radius: 0;
         margin: 0;
         z-index: 99999 !important;
     }
 
-    .dataset-wizard-modal form {
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-    }
-
     .dataset-wizard-modal .modal-body {
-        flex: 1;
-        overflow-y: auto !important;
-        -webkit-overflow-scrolling: touch;
-        touch-action: pan-y;
-        overscroll-behavior: contain;
-        min-height: 0;
-        height: auto;
-        padding: 4.5rem 0.5rem 4rem 0.5rem;
+        padding: .75rem;
     }
 
     .dataset-wizard-modal .modal-footer {
-        position: fixed !important;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        background: #1c1f2e;
-        border-top: 1px solid rgba(255, 255, 255, 0.15);
-        padding: 0.3rem;
-        z-index: 100000;
-        display: flex !important;
-        flex-direction: row !important;
-        flex-wrap: nowrap !important;
-        justify-content: stretch;
-        gap: 3px;
+        flex-wrap: wrap;
+        gap: .4rem;
+        padding: .5rem;
     }
 
-    .dataset-wizard-modal .modal-footer .btn:not([style*="display: none"]) {
-        padding: 0.25rem 0.15rem !important;
-        font-size: 0.5rem !important;
+    .dataset-wizard-modal .modal-footer .btn {
+        padding: .4rem .55rem;
+        min-height: 2.25rem;
+        font-size: .83rem;
         flex: 1 1 auto;
-        text-align: center !important;
-        line-height: 1.2;
-        border-radius: 3px;
+        margin: 0;
     }
 
-    /* Hide icons in footer buttons on mobile to save space */
-    .dataset-wizard-modal .modal-footer .btn i,
-    .dataset-wizard-modal .modal-footer .btn .fa-arrow-left,
-    .dataset-wizard-modal .modal-footer .btn .fa-arrow-right,
-    .dataset-wizard-modal .modal-footer .btn .fa-plus,
-    .dataset-wizard-modal .modal-footer .btn .fa-check,
-    .dataset-wizard-modal .modal-footer .btn .fa-spinner {
-        display: none !important;
-    }
-
-    .dataset-wizard-modal .modal-footer .btn .me-1,
-    .dataset-wizard-modal .modal-footer .btn .ms-1,
-    .dataset-wizard-modal .modal-footer .btn .me-2 {
-        margin: 0 !important;
+    .dataset-wizard-modal .modal-footer .btn i {
+        display: none;
     }
 
     .dataset-wizard-modal .modal-header {
-        position: fixed !important;
-        top: 0;
-        left: 0;
-        right: 0;
-        padding: 0.4rem 0.75rem;
-        background: #1c1f2e;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.15);
-        z-index: 100000;
+        padding: .6rem .75rem;
     }
 
     .dataset-wizard-modal .modal-title {
-        font-size: 0.85rem;
+        font-size: .95rem;
     }
 
     .dataset-wizard-modal .wizard-progress {
-        position: fixed !important;
-        top: 1.75rem; /* Below header */
-        left: 0;
-        right: 0;
-        padding: 0.35rem 0.5rem;
-        background: #1c1f2e;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        z-index: 100000;
-        justify-content: center;
+        padding: .45rem .5rem;
     }
 
     .dataset-wizard-modal .wizard-step {
-        padding: 0 0.5rem;
+        flex: 1 !important;
+        min-width: 0 !important;
+        padding: 0 !important;
     }
 
     .dataset-wizard-modal .step-label {
@@ -1022,27 +985,6 @@ textarea.resizable-path::-webkit-scrollbar {
         max-width: 50%;
     }
 
-    .dataset-wizard-modal .backend-card {
-        padding: 0.4rem;
-        min-height: auto;
-    }
-
-    .dataset-wizard-modal .backend-icon {
-        font-size: 1rem;
-        margin-bottom: 0.25rem;
-    }
-
-    .dataset-wizard-modal .backend-card h6 {
-        font-size: 0.65rem;
-        margin-bottom: 0.15rem;
-    }
-
-    .dataset-wizard-modal .backend-card p {
-        font-size: 0.55rem;
-        line-height: 1.2;
-        margin-bottom: 0;
-    }
-
     /* Crop style options - 4 per row on mobile */
     .dataset-wizard-modal .wizard-step-content .row.g-3:has(.crop-style-option) {
         --bs-gutter-x: 4px;
@@ -1069,61 +1011,21 @@ textarea.resizable-path::-webkit-scrollbar {
         line-height: 1.1;
     }
 
-    /* Step 3 - Config step text sizing */
     .dataset-wizard-modal .wizard-step-content h6 {
-        font-size: 0.85rem;
+        font-size: .95rem;
     }
 
-    .dataset-wizard-modal .wizard-step-content .form-label {
-        font-size: 0.75rem;
+    .dataset-wizard-modal .wizard-step-content :is(.form-text, .form-check-label, code) {
+        font-size: .8rem;
+        line-height: 1.4;
     }
 
-    .dataset-wizard-modal .wizard-step-content .form-text {
-        font-size: 0.65rem;
-        line-height: 1.3;
+    .dataset-wizard-modal .wizard-step-content :is(.form-label, .form-control, .form-select) {
+        font-size: .875rem;
     }
 
-    .dataset-wizard-modal .wizard-step-content .form-check-label {
-        font-size: 0.65rem;
-        margin-left: 0 !important;
-        padding-left: 0 !important;
-    }
-
-    .dataset-wizard-modal .wizard-step-content .form-check-label strong {
-        font-size: 0.65rem;
-    }
-
-    .dataset-wizard-modal .wizard-step-content .form-control,
-    .dataset-wizard-modal .wizard-step-content .form-select {
-        font-size: 0.75rem;
-        padding: 0.35rem 0.5rem;
-    }
-
-    .dataset-wizard-modal .wizard-step-content code {
-        font-size: 0.65rem;
-    }
-
-    /* Cache options box - compact */
     .dataset-wizard-modal .wizard-step-content .mb-4.p-3 {
-        padding: 0.5rem !important;
-    }
-
-    .dataset-wizard-modal .wizard-step-content .mb-4.p-3 h6 {
-        font-size: 0.75rem;
-        margin-bottom: 0.35rem !important;
-    }
-
-    .dataset-wizard-modal .wizard-step-content .mb-4.p-3 .form-text {
-        font-size: 0.6rem;
-        margin-bottom: 0.5rem !important;
-    }
-
-    .dataset-wizard-modal .wizard-step-content .form-check {
-        margin-bottom: 0.35rem;
-    }
-
-    .dataset-wizard-modal .wizard-step-content .ms-4 {
-        margin-left: 1rem !important;
+        padding: .7rem !important;
     }
 
     /* Step 4 - Resolution step fixes */
