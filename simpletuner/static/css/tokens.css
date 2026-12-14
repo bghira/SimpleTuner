@@ -178,6 +178,7 @@
 
   /* Border radius */
   --border-radius-sm: 4px;
+  --border-radius-sm-md: 6px;
   --border-radius-md: 8px;
   --border-radius-lg: 12px;
   --border-radius-xl: 16px;
@@ -216,6 +217,7 @@
   --z-tooltip: 1300;
 
   /* Legacy aliases */
+  --radius-sm-md: var(--border-radius-sm-md);
   --accent-blue: var(--colors-accent-blue);
   --accent-cyan: var(--colors-accent-cyan);
   --accent-pink: var(--colors-accent-pink);
