@@ -1311,6 +1311,10 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.prefs.bans[31] = "slow"
         self.assertFalse((await self.submit()).success)
         self.prefs.bans.clear()
+        self.prefs.excluded_countries.add("CN")
+        with patch.dict(self.offer, geolocation="Beijing, CN"):
+            self.assertIn("no matching offer", (await self.submit()).error)
+        self.prefs.excluded_countries.clear()
         for key, value in (("gpu_name", "other"), ("machine_id", 999), ("host_id", 99), ("num_gpus", 2), ("duration", 30)):
             with patch.dict(self.offer, {key: value}):
                 self.assertIn("no matching offer", (await self.submit()).error)

@@ -14,6 +14,7 @@ class PoolSettings(BaseModel):
     pools: dict[PoolName, list[Member]] = Field(default_factory=dict)
     pricing_policies: dict[PoolName, PricingPolicy] = Field(default_factory=dict)
     bans: dict[int, str] = Field(default_factory=dict)
+    excluded_countries: set[str] = Field(default_factory=set)
     hero_dismissed: bool = False
 
     def pricing_policy(self, pool: str) -> PricingPolicy:
@@ -38,7 +39,13 @@ class PoolSettings(BaseModel):
             hosts = [int(m.target) for m in members if m.provider == "vast"]
             if hosts:
                 pools[name] = hosts
-        return {"pool_names": list(self.pools), "pools": pools, "bans": self.bans, "hero_dismissed": self.hero_dismissed}
+        return {
+            "pool_names": list(self.pools),
+            "pools": pools,
+            "bans": self.bans,
+            "excluded_countries": sorted(self.excluded_countries),
+            "hero_dismissed": self.hero_dismissed,
+        }
 
 
 class WorkerPoolStore(AsyncSQLiteStore):

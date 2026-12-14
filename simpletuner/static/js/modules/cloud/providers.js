@@ -418,6 +418,7 @@ window.cloudVastMarketplace = function() {
         banId: '',
         manualBan: false,
         banNote: '',
+        countryToExclude: '',
         searchFilters: null,
         selectedOfferId: null,
         checkedOfferIds: [],
@@ -536,15 +537,21 @@ window.cloudVastMarketplace = function() {
             this.hostError = '';
             try {
                 this.preferences = await this.writeVast(path, method, data);
-                this.poolName = '';
-                this.manualBan = false;
-                this.banId = '';
-                this.banNote = '';
+                if (path.startsWith('excluded-countries/')) {
+                    this.countryToExclude = '';
+                    this.clearOfferFilters();
+                    this.selectedOfferId = null;
+                } else {
+                    this.poolName = '';
+                    this.manualBan = false;
+                    this.banId = '';
+                    this.banNote = '';
+                }
                 if (this.hostPool && !Object.hasOwn(this.preferences.pools, this.hostPool)) this.hostPool = '';
                 if (this.searchFilters?.pool && !Object.hasOwn(this.preferences.pools, this.searchFilters.pool)) {
                     this.resetOffers();
                 } else {
-                    this.offers = this.offers.filter(offer => this.hostAllowed(offer.host_id));
+                    this.offers = this.offers.filter(offer => this.offerAllowed(offer));
                     this.checkedOfferIds = this.checkedOfferIds.filter(id => this.offers.some(offer => offer.id === id));
                 }
                 this.offerPage = Math.min(this.offerPage, this.offerPages || 1);
@@ -571,11 +578,18 @@ window.cloudVastMarketplace = function() {
             return Array.from(hosts, ([id, sources]) => ({id, label: 'Host #' + id + ' · ' + [...sources].join(', ')}));
         },
 
+        get availableCountries() {
+            return (this.settings?.country_codes || [])
+                .filter(code => !this.preferences.excluded_countries?.includes(code))
+                .map(code => ({code, name: regionNames.of(code)}))
+                .sort((a, b) => collator.compare(a.name, b.name));
+        },
+
         get hostCountries() {
             const hosts = new Map();
             for (const {host_id, geolocation} of [...this.instances, ...this.offers]) {
-                const code = geolocation?.split(',').pop().trim();
-                if (host_id && !this.preferences.bans[host_id] && /^[A-Z]{2}$/.test(code)) hosts.set(host_id, code);
+                const code = this.countryCode(geolocation);
+                if (host_id && !this.preferences.bans[host_id] && code) hosts.set(host_id, code);
             }
             const counts = new Map();
             for (const code of hosts.values()) counts.set(code, (counts.get(code) || 0) + 1);
@@ -591,9 +605,11 @@ window.cloudVastMarketplace = function() {
             this.$nextTick(() => this.$refs.banNote.focus());
         },
 
-        hostAllowed(hostId) {
+        offerAllowed(offer) {
             const pool = this.searchFilters?.pool;
-            return !this.preferences.bans[hostId] && (!pool || this.preferences.pools[pool]?.includes(hostId));
+            return !this.preferences.bans[offer.host_id] &&
+                !this.preferences.excluded_countries?.includes(this.countryCode(offer.geolocation)) &&
+                (!pool || this.preferences.pools[pool]?.includes(offer.host_id));
         },
 
         selectOffer(id) {
@@ -743,15 +759,20 @@ window.cloudVastMarketplace = function() {
             };
         },
 
+        countryCode(geolocation) {
+            const code = geolocation?.split(',').pop().trim().toUpperCase();
+            return /^[A-Z]{2}$/.test(code) ? code : null;
+        },
+
         countryFlag(geolocation) {
-            const code = geolocation?.split(',').pop().trim();
-            if (!/^[A-Z]{2}$/.test(code)) return '—';
+            const code = this.countryCode(geolocation);
+            if (!code) return '—';
             return String.fromCodePoint(...Array.from(code, letter => 0x1F1E6 + letter.charCodeAt(0) - 65));
         },
 
         countryName(geolocation) {
-            const country = geolocation?.split(',').pop().trim();
-            return /^[A-Z]{2}$/.test(country) ? regionNames.of(country) : country || null;
+            const code = this.countryCode(geolocation);
+            return code ? regionNames.of(code) : geolocation?.split(',').pop().trim() || null;
         },
 
         get offerCountries() {
@@ -944,7 +965,7 @@ window.cloudVastMarketplace = function() {
                 const response = await fetch(`/api/cloud/providers/vast/offers?${params}`);
                 const data = await response.json();
                 if (response.ok) {
-                    this.offers = data.offers.filter(offer => this.hostAllowed(offer.host_id));
+                    this.offers = data.offers.filter(offer => this.offerAllowed(offer));
                 } else {
                     this.error = typeof data.detail === 'string' ? data.detail : fallback;
                 }

@@ -66,7 +66,10 @@ class VastPoolProvider:
 
     async def quotes(self, targets: list[str], requirements: Requirements):
         await self.client()
+        store = await WorkerPoolStore.get_instance()
+        prefs = await store.settings(self.user_id)
         inventory = await search_vast_offers(
+            excluded_countries=prefs.excluded_countries,
             num_gpus=requirements.num_gpus,
             min_vram_gb=requirements.min_vram_gb,
             min_hours=requirements.min_hours,

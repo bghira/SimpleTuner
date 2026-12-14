@@ -40,6 +40,10 @@
                     Vast.ai<span> marketplace</span> <i class="fas fa-external-link-alt ms-1" aria-hidden="true"></i>
                 </a>
             </header>
+            <p class="small text-muted" x-show="preferences.excluded_countries?.length">
+                Excluding <span x-text="preferences.excluded_countries?.map(code => countryName(code)).join(', ')"></span>.
+                <button type="button" class="pool-inline-link" @click="openVastPanel('hosts')">Manage exclusions</button>
+            </p>
             <p class="small text-info mb-2" x-show="volumeId">
                 Searching the host for volume #<span x-text="volumeId"></span>.
                 <button class="btn btn-link btn-sm p-0" type="button" :disabled="loading"

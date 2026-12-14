@@ -212,7 +212,8 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.put(path + "/ban", json={"note": " "})).status_code, 422)
         banned = await self.client.put(path + "/ban", json={"note": "Bad network"})
         self.assertEqual(
-            banned.json(), {"hero_dismissed": True, "pool_names": [], "pools": {}, "bans": {"31": "Bad network"}}
+            banned.json(),
+            {"hero_dismissed": True, "pool_names": [], "pools": {}, "bans": {"31": "Bad network"}, "excluded_countries": []},
         )
         self.assertEqual((await self.client.put(path + "/pool", json={"pool": "fast"})).status_code, 409)
         expected = {"notin": [31]}
@@ -221,6 +222,46 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.store.settings(8)).hero_dismissed)
         self.assertFalse((await self.store.settings(8)).bans)
         self.assertEqual((await self.client.delete(path + "/ban")).json()["bans"], {})
+
+    async def test_country_exclusions_filter_catalog_and_stale_offers_without_removing_pool_hosts(self):
+        path = self.base + "/excluded-countries/"
+        self.assertEqual((await self.client.put(path + "ZZ")).status_code, 422)
+        await self.client.put(self.base + "/hosts/31/pool", json={"pool": "fast"})
+        for _ in range(2):
+            data = (await self.client.put(path + "CN")).json()
+            self.assertEqual(data["excluded_countries"], ["CN"])
+            self.assertEqual(data["pools"], {"fast": [31]})
+        self.assertFalse((await self.store.settings(8)).excluded_countries)
+
+        def handler(request):
+            self.assertEqual(json.loads(request.content)["geolocation"], {"notin": ["CN"]})
+            item = dict(
+                id=12,
+                host_id=31,
+                machine_id=123,
+                gpu_name="RTX 4090",
+                num_gpus=1,
+                gpu_ram=23900,
+                dph_total=0.3,
+                duration=86400,
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "offers": [
+                        dict(item, geolocation="Shanghai, cn "),
+                        dict(item, id=13, geolocation="US"),
+                        dict(item, id=14),
+                    ]
+                },
+            )
+
+        body = self.pool_request()
+        with self.mock_vast(handler):
+            rows = (await self.client.get(self.path + "?pool=fast")).json()["offers"]
+            self.assertEqual([row["id"] for row in rows], [13, 14])
+            self.assertEqual((await self.client.post(self.base + "/workers", json=body)).status_code, 409)
+        self.assertEqual((await self.client.delete(path + "CN")).json()["excluded_countries"], [])
 
     def pool_offer(self):
         offer = dict(
@@ -234,6 +275,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
 
         self.enterContext(self.mock_vast(handler))
         self.enterContext(patch.object(vast, "get_worker_repository", return_value=self.repo))
+        return self.pool_request()
+
+    def pool_request(self):
         return dict(
             request_id=str(uuid4()),
             offer_id=12,
