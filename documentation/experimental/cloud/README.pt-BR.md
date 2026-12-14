@@ -55,7 +55,9 @@ O Vast retorna até 20 ofertas com os menores preços base. A tabela começa ord
 
 Expanda uma oferta para ver os IDs do host e da máquina, o período de aluguel e as tarifas de disco e rede. **Add to pool** salva o host. Escolha um **Worker pool** para pesquisar apenas nos hosts da Vast.ai daquele grupo. Gerencie os membros em **Worker Pools → Members**.
 
-Se você tiver permissão para gerenciar workers, **Add to pool** também registra a máquina selecionada em **GPU Workers** para configuração manual. Copie o novo token antes de fechar a janela. Adicionar a mesma máquina a outro grupo reutiliza seu worker e mantém o token. Essa ação não aluga uma instância.
+Marque ofertas em uma ou mais páginas, digite o nome de um novo grupo ou escolha um existente e clique em **Add selected to pool**. A caixa de seleção do cabeçalho seleciona apenas a página atual. As ofertas que não puderem ser adicionadas continuam marcadas para você tentar novamente.
+
+Se você tiver permissão para gerenciar workers, as duas ações também registram cada máquina selecionada em **GPU Workers** para configuração manual. Copie cada novo token antes de fechar a janela. Adicionar a mesma máquina a outro grupo reutiliza seu worker e mantém o token. Nenhuma das ações aluga instâncias.
 
 **Instances** lista os aluguéis atuais da conta Vast.ai conectada, incluindo instâncias paradas. **Launch history** mostra apenas os workers iniciados a partir de grupos. Escolha **Ban host** em uma oferta ou instância ou selecione um host conhecido em **Host bans**. Informe um motivo para excluí-lo de todos os seus grupos e de pesquisas futuras até o desbloqueio. Os aluguéis existentes continuam ativos.
 

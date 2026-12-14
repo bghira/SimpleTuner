@@ -38,7 +38,7 @@ class PoolSettings(BaseModel):
             hosts = [int(m.target) for m in members if m.provider == "vast"]
             if hosts:
                 pools[name] = hosts
-        return {"pools": pools, "bans": self.bans, "hero_dismissed": self.hero_dismissed}
+        return {"pool_names": list(self.pools), "pools": pools, "bans": self.bans, "hero_dismissed": self.hero_dismissed}
 
 
 class WorkerPoolStore(AsyncSQLiteStore):

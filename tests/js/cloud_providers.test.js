@@ -687,6 +687,88 @@ describe('cloudProviderMethods', () => {
 });
 
 describe('Vast offer controls', () => {
+    function poolSelection(can_register) {
+        const vast = window.cloudVastMarketplace();
+        vast.settings = {can_register};
+        vast.searchFilters = {pool: 'First', num_gpus: 1, disk_gb: 120, min_hours: 6, min_vram_gb: 24};
+        vast.$refs = {poolResultsDialog: {showModal: jest.fn()}};
+        vast.offers = [
+            {id: 12, host_id: 31, machine_id: 123, usd_per_hour: 0.3, gpu_name: 'RTX 4090'},
+            {id: 13, host_id: 31, machine_id: 124, usd_per_hour: 0.5, gpu_name: 'RTX 4090'},
+            {id: 14, host_id: 32, machine_id: 125, usd_per_hour: 1.2, gpu_name: 'H100'},
+        ];
+        vast.checkedOfferIds = [12, 13, 14];
+        vast.bulkPoolName = '  Second  ';
+        return vast;
+    }
+
+    test('page selection affects only matching rows, and bans and new searches discard stale checks', async () => {
+        const vast = poolSelection(true);
+        vast.offerQuery = '4090';
+        vast.checkOfferPage(false);
+        expect(vast.checkedOfferIds).toEqual([14]);
+        expect(vast.pageSelection).toMatchObject({hidden: 1, partial: false, all: false});
+        vast.checkOfferPage(true);
+        vast.checkOfferPage(true);
+        expect(vast.checkedOfferIds).toEqual([14, 12, 13]);
+        vast.vastRequest = jest.fn().mockResolvedValue({pools: {First: [32]}, bans: {31: 'Unavailable'}});
+        await vast.updateHosts('hosts/31/ban', 'PUT', {note: 'Unavailable'});
+        expect(vast.checkedOfferIds).toEqual([14]);
+        vast.workerMarketplace = 'vast';
+        vast.vastPanel = 'offers';
+        vast.$store = {trainer: {activeEnvironment: 'current'}};
+        fetch.mockResolvedValueOnce({ok: true, json: async () => ({offers: vast.offers})});
+        await vast.search();
+        expect(vast.checkedOfferIds).toEqual([]);
+        expect(vast.bulkPoolName).toBe('');
+    });
+
+    test('batch registers each machine once with the submitted search, keeping failed offers checked', async () => {
+        const vast = poolSelection(true);
+        const refreshed = jest.fn();
+        window.addEventListener('worker-registered', refreshed);
+        const preferences = {pools: {First: [31, 32], Second: [31]}};
+        vast.vastRequest = jest.fn()
+            .mockResolvedValueOnce({preferences, worker_id: 'new', token: 'one-time'})
+            .mockRejectedValueOnce(new Error('Price changed'))
+            .mockResolvedValueOnce({preferences: {pools: {...preferences.pools, Second: [31, 32]}}, worker_id: 'existing'});
+
+        await Promise.all([vast.addSelectedToPool(), vast.addSelectedToPool()]);
+        window.removeEventListener('worker-registered', refreshed);
+        expect(refreshed).toHaveBeenCalledTimes(1);
+        expect(vast.$refs.poolResultsDialog.showModal).toHaveBeenCalledTimes(1);
+        const ids = new Set();
+        expect(vast.vastRequest).toHaveBeenCalledTimes(3);
+        vast.vastRequest.mock.calls.forEach(([url, options], i) => {
+            const offer = vast.offers[i];
+            expect(url).toBe('/api/cloud/providers/vast/workers');
+            const body = JSON.parse(options.body);
+            expect(body).toEqual({
+                ...vast.searchFilters, deployment: 'manual', add_to_pool: 'Second',
+                request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+                offer_id: offer.id, host_id: offer.host_id, machine_id: offer.machine_id,
+                max_usd_per_hour: offer.usd_per_hour,
+            });
+            ids.add(body.request_id);
+        });
+        expect(ids.size).toBe(3);
+        expect(vast.preferences.pools.Second).toEqual([31, 32]);
+        expect(vast.poolResults).toMatchObject([
+            {worker_id: 'new', token: 'one-time'}, {error: 'Price changed'}, {worker_id: 'existing'},
+        ]);
+        expect(vast.checkedOfferIds).toEqual([13]);
+    });
+
+    test('bulk host-only access never requests worker credentials', async () => {
+        const vast = poolSelection(false);
+        vast.checkedOfferIds = [12, 14];
+        vast.vastRequest = jest.fn().mockResolvedValue({pools: {Second: [31, 32]}});
+        await vast.addSelectedToPool();
+        expect(vast.vastRequest.mock.calls.map(([path, request]) => [path, request.method, JSON.parse(request.body)]))
+            .toEqual([31, 32].map(id => ['/api/cloud/providers/vast/hosts/' + id + '/pool', 'PUT', {pool: 'Second'}]));
+        expect(vast.checkedOfferIds).toEqual([]);
+    });
+
     test('users without worker management can still save the host without creating credentials', async () => {
         const vast = window.cloudVastMarketplace();
         vast.poolName = '  Training ';

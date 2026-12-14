@@ -1291,6 +1291,7 @@
 }
 
 .vast-results {
+    --vast-check-width: 2.5rem;
     container-type: inline-size;
     border-top: 1px solid var(--border-soft);
     font-size: 0.875rem;
@@ -1318,6 +1319,27 @@
 
 .vast-filter {
     flex-basis: 17rem;
+}
+
+.vast-bulk-pool {
+    display: grid;
+    grid-template-columns: 1fr minmax(12rem, 16rem) auto;
+}
+
+@container (width < 40rem) {
+    .vast-bulk-pool {
+        grid-template-columns: 1fr auto;
+    }
+
+    .vast-bulk-pool > div {
+        grid-column: 1 / -1;
+    }
+}
+
+@container (width < 26rem) {
+    .vast-bulk-pool {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .vast-results .table-responsive {
@@ -1366,13 +1388,29 @@
     color: #bcc4ff;
 }
 
-.vast-results th:first-child,
-.vast-offer td:first-child {
+.vast-results th:nth-child(2),
+.vast-offer td:nth-child(2) {
     text-align: left;
 }
 
-.vast-results th:nth-child(2) {
+.vast-results th:nth-child(3),
+.vast-results .vast-check {
     text-align: center;
+}
+
+.vast-results .vast-check {
+    width: var(--vast-check-width);
+    min-width: var(--vast-check-width);
+}
+
+#cloud-vast-offers .vast-check input {
+    appearance: auto;
+    accent-color: var(--accent-purple);
+    width: 1.125rem;
+    height: 1.125rem;
+    padding: 0;
+    cursor: pointer;
+    vertical-align: middle;
 }
 
 .vast-results td {
@@ -1588,7 +1626,8 @@
 }
 
 #cloud-worker-pools .pool-inline-link,
-#cloud-vast-hosts .pool-inline-link {
+#cloud-vast-hosts .pool-inline-link,
+#cloud-vast-offers .pool-inline-link {
     background: none;
     color: var(--text-primary);
     border: 0;
@@ -1608,13 +1647,18 @@
 }
 
 @media (max-width: 1199px) {
-    .vast-results thead tr:first-child th:first-child,
-    .vast-results .vast-offer td:first-child {
+    .vast-results thead tr:first-child th:nth-child(-n+2),
+    .vast-results .vast-offer td:nth-child(-n+2) {
         position: sticky;
-        left: 0;
+        left: var(--vast-check-width);
         z-index: 1;
         background-color: #171d29;
         border-right: 1px solid var(--border-soft);
+    }
+
+    .vast-results thead tr:first-child th.vast-check,
+    .vast-results .vast-offer td.vast-check {
+        left: 0;
     }
 }
 

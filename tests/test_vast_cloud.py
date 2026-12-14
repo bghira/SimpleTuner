@@ -176,6 +176,21 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
                 for invalid in ("-1", "NaN", "inf"):
                     self.assertEqual((await self.client.get(self.path, params={key: invalid})).status_code, 422)
 
+    async def test_pool_destinations_include_pools_without_vast_hosts(self):
+        member = vast.Member(provider="replicate", target="h100:version")
+        await self.store.update(7, lambda prefs: prefs.add("Training", member))
+        await self.store.update(8, lambda prefs: prefs.add("Private", member))
+        before = (await self.store.settings(7)).vast()
+        self.assertEqual(before["pool_names"], ["Training"])
+        self.assertEqual(before["pools"], {})
+
+        for host in (31, 32):
+            response = await self.client.put(self.base + f"/hosts/{host}/pool", json={"pool": "Training"})
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["pool_names"], ["Training"])
+        self.assertEqual(response.json()["pools"], {"Training": [31, 32]})
+        self.assertIn(member, (await self.store.settings(7)).pools["Training"])
+
     async def test_pools_bans_and_dismissal_are_user_scoped(self):
         path = self.base + "/hosts/31"
         await self.client.post(self.base + "/dismiss-hero")
@@ -196,7 +211,9 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(removed.json()["pools"], {"nearby": [31]})
         self.assertEqual((await self.client.put(path + "/ban", json={"note": " "})).status_code, 422)
         banned = await self.client.put(path + "/ban", json={"note": "Bad network"})
-        self.assertEqual(banned.json(), {"hero_dismissed": True, "pools": {}, "bans": {"31": "Bad network"}})
+        self.assertEqual(
+            banned.json(), {"hero_dismissed": True, "pool_names": [], "pools": {}, "bans": {"31": "Bad network"}}
+        )
         self.assertEqual((await self.client.put(path + "/pool", json={"pool": "fast"})).status_code, 409)
         expected = {"notin": [31]}
         with self.mock_vast(handler):

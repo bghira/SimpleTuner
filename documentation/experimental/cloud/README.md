@@ -55,7 +55,9 @@ Vast returns up to 20 offers with the lowest base prices. The table initially so
 
 Expand an offer to see host and machine IDs, the rental window and disk and network rates. **Add to pool** saves the host. Choose a **Worker pool** before searching to limit results to its Vast.ai hosts. Manage membership in **Worker Pools → Members**.
 
-If you can manage workers, **Add to pool** also registers the selected machine in **GPU Workers** for manual setup. Copy the new token while the dialog is open. Adding the same machine to another pool reuses your worker and keeps its token. This action never rents an instance.
+Check offers across pages, enter a new pool name or choose an existing one, then select **Add selected to pool**. The header checkbox selects only the current page. Failed offers stay checked for retry.
+
+If you can manage workers, both actions also register each selected machine in **GPU Workers** for manual setup. Copy each new token before closing the dialog. Adding the same machine to another pool reuses your worker and keeps its token. Neither action rents an instance.
 
 **Instances** lists current rentals on the connected Vast.ai account, including stopped instances. **Launch history** only tracks workers started from pools. Choose **Ban host** on an offer or instance, or select a known host under **Host bans**. Enter a reason to exclude that host from all your pools and future searches until you unban it. Existing rentals stay active.
 

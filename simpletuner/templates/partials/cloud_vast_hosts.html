@@ -1,5 +1,5 @@
 <datalist id="vast-pool-names">
-    <template x-for="name in Object.keys(preferences.pools)" :key="name"><option :value="name"></option></template>
+    <template x-for="name in preferences.pool_names" :key="name"><option :value="name"></option></template>
 </datalist>
 <section id="cloud-vast-hosts" class="cloud-card" x-show="vastPanel === 'hosts'">
     <div class="cloud-card-header">

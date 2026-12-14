@@ -11738,7 +11738,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
             table_rows = (By.CSS_SELECTOR, "#cloud-vast-offers tr.vast-offer")
             rows = wait.until(EC.visibility_of_all_elements_located(table_rows))
-            cells = rows[0].find_elements(By.TAG_NAME, "td")
+            cells = rows[0].find_elements(By.CSS_SELECTOR, "td:not(.vast-check)")
             self.assertEqual(cells[0].text, "48GB L40S")
             self.assertEqual(cells[1].find_element(By.TAG_NAME, "span").accessible_name, "United States")
             self.assertIn("1,250.5", cells[2].text)
@@ -11780,12 +11780,13 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 bar.find_element(By.TAG_NAME, "span").rect["width"] / bar.rect["width"], 2.1 / 6.475, places=2
             )
             self.assertEqual(
-                [cell.text for cell in rows[1].find_elements(By.TAG_NAME, "td")[3:5]], ["$3.000", "Unavailable"]
+                [cell.text for cell in rows[1].find_elements(By.CSS_SELECTOR, "td:not(.vast-check)")[3:5]],
+                ["$3.000", "Unavailable"],
             )
             self.assertFalse(track.is_displayed())
             for field in (upload, download):
                 field.send_keys(Keys.END, *[Keys.BACKSPACE] * len(field.get_property("value")))
-            wait.until(lambda _d: rows[0].find_elements(By.TAG_NAME, "td")[4].text == "$2.100")
+            wait.until(lambda _d: rows[0].find_elements(By.CSS_SELECTOR, "td:not(.vast-check)")[4].text == "$2.100")
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 1)
             self.assertEqual(
                 driver.execute_script("return window.vastSearches[0]"),
@@ -11873,7 +11874,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 """
                 const original = window.fetch.bind(window);
                 const root = '/api/cloud/providers/vast';
-                const preferences = {pools: {Training: [42]}, bans:{}, hero_dismissed: true};
+                const preferences = {pool_names:['Training'], pools: {Training: [42]}, bans:{}, hero_dismissed: true};
                 window.registrations = [];
                 const workers = [];
                 window.fetch = async (url, options = {}) => {
@@ -11913,7 +11914,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             control("[aria-controls='cloud-vast-offers']").click()
             form = control("#cloud-vast-offers-form")
             driver.execute_script("arguments[0].requestSubmit()", form)
-            control("#cloud-vast-offers tr.vast-offer td").click()
+            control("#cloud-vast-offers tr.vast-offer td.fw-semibold").click()
             pool = control("#vast-details-12 input[aria-label='Pool name']")
             pool.send_keys(" Training ")
             submit = "#vast-details-12 button[type=submit]"
@@ -11949,6 +11950,108 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, "#workers-tab-content .worker-summary")), 1)
 
         self.for_each_browser("vast_offer_pool", scenario)
+
+    def test_add_checked_offers_across_pages_and_retry_failures(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const root = '/api/cloud/providers/vast';
+                const preferences = {pool_names:['Training'], pools:{}, bans:{}, hero_dismissed:true};
+                const offers = Array.from({length: 12}, (_, i) => ({
+                    id:i+1, host_id:i+101, machine_id:i+201, gpu_name:'RTX 4090', num_gpus:1,
+                    vram_mib:24576, usd_per_hour:i+1, duration_seconds:86400
+                }));
+                window.registrations = [];
+                window.fetch = async (url, options = {}) => {
+                    if (url === root + '/settings') return Response.json({can_register:true, preferences});
+                    if (typeof url === 'string' && url.startsWith(root + '/offers?')) return Response.json({offers});
+                    if (url === root + '/workers') {
+                        const {offer_id, host_id, add_to_pool, deployment} = JSON.parse(options.body);
+                        registrations.push([offer_id, add_to_pool, deployment]);
+                        if (offer_id === 11 && registrations.length === 2) {
+                            return Response.json({detail:'Price changed'}, {status:409});
+                        }
+                        if (!preferences.pool_names.includes(add_to_pool)) preferences.pool_names.push(add_to_pool);
+                        (preferences.pools[add_to_pool] ??= []).push(host_id);
+                        const result = {preferences, worker_id:'vast-' + offer_id};
+                        if (add_to_pool !== 'Training') result.token = 'token-' + offer_id;
+                        return Response.json(result);
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+
+            def control(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                return element
+
+            control("[data-provider-tab='vast']").click()
+            control("[aria-controls='cloud-vast-offers']").click()
+            driver.execute_script("arguments[0].requestSubmit()", control("#cloud-vast-offers-form"))
+            results = control(".vast-results")
+            check_page = control(".vast-check input")
+            check_one = ".vast-offer .vast-check input"
+            submit = ".vast-bulk-pool button[type=submit]"
+            pool = control(".vast-bulk-pool input")
+
+            def pool_names():
+                return driver.execute_script("return Array.from(arguments[0].list.options, el => el.value)", pool)
+
+            self.assertEqual(pool_names(), ["Training"])
+            self.assertNotIn("Training", driver.find_element(By.ID, "vast-host-pool").text)
+            pool.send_keys(" New pool ")
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, submit).is_enabled())
+            control(check_one).click()
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".vast-selected"))
+            self.assertTrue(check_page.get_property("indeterminate"))
+            control(".vast-results nav button:last-child").click()
+            self.assertFalse(check_page.get_property("indeterminate"))
+            check_page.send_keys(Keys.SPACE)
+            self.assertIn("3 selected (1 off page)", results.text)
+            self.assertTrue(check_page.is_selected())
+            driver.execute_script("arguments[0].style.width = '338px'", results)
+            toolbar = control(".vast-bulk-pool")
+            self.assertLessEqual(toolbar.get_property("scrollWidth"), toolbar.get_property("clientWidth"))
+            driver.execute_script("arguments[0].style.removeProperty('width')", results)
+            control(submit).click()
+            dialog = ".vast-worker-dialog[open]"
+            close = control(dialog + " button")
+            self.assertIn("2 of 3 offers added", control(dialog).text)
+            self.assertIn("Price changed", control(dialog).text)
+            tokens = dialog + " input[readonly]"
+            self.assertEqual(
+                [field.get_property("value") for field in driver.find_elements(By.CSS_SELECTOR, tokens)],
+                ["token-1", "token-12"],
+            )
+            close.click()
+            wait.until(lambda d: not d.find_elements(By.CSS_SELECTOR, ".vast-worker-dialog input[readonly]"))
+            self.assertEqual(pool_names(), ["Training", "New pool"])
+            self.assertTrue(control(check_one).is_selected())
+            self.assertEqual(pool.get_property("value").strip(), "New pool")
+            self.assertIn("1 selected", results.text)
+            control(submit).click()
+            self.assertEqual(control(tokens).get_property("value"), "token-11")
+            control(dialog + " button").click()
+            wait.until(lambda _: pool.get_property("value") == "")
+            self.assertFalse(check_page.is_selected())
+            self.assertFalse(check_page.get_property("indeterminate"))
+            control(".vast-check input").click()
+            pool.send_keys("Training", Keys.ENTER)
+            self.assertIn("Existing GPU worker", control(dialog).text)
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, tokens))
+            control(dialog + " button").click()
+            self.assertEqual(
+                driver.execute_script("return registrations"),
+                [[i, "New pool", "manual"] for i in (1, 11, 12, 11)] + [[i, "Training", "manual"] for i in (11, 12)],
+            )
+
+        self.for_each_browser("vast_checked_offers", scenario)
 
     def test_offer_sort_filter_and_pagination(self):
 
@@ -11989,7 +12092,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 return element
 
             def gpu_names():
-                return [cell.text for cell in results.find_elements(By.CSS_SELECTOR, "tr.vast-offer td:first-child")]
+                return [cell.text for cell in results.find_elements(By.CSS_SELECTOR, "tr.vast-offer td.fw-semibold")]
 
             wait.until(lambda _d: len(gpu_names()) == 10)
             self.assertEqual(gpu_names()[0], "24GB RTX 12")
@@ -12370,7 +12473,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     window.offerRequests = [];
                     window.fetch = (url, options) => {
                         if (url === '/api/cloud/providers/vast/settings') {
-                            return Promise.resolve(Response.json({preferences: {pools, bans: {}, hero_dismissed: true}}));
+                            return Promise.resolve(Response.json({preferences: {pool_names: Object.keys(pools), pools, bans: {}, hero_dismissed: true}}));
                         }
                         if (typeof url === 'string' && url.startsWith('/api/cloud/providers/vast/offers?')) {
                             window.offerRequests.push(url);
