@@ -66,13 +66,13 @@
                         {% else %}
                         {{ label }}
                         <span class="queue-count" x-show="!statusFilter"
-                              x-text="queueRows{% if key != 'all' %}.filter(j => j.status === '{{ key }}'){% endif %}.length"></span>
+                              x-text="jobsForView('{{ key }}').length"></span>
                         {% endif %}
                     </button>
                     {% endfor %}
                     <div class="queue-popup" @click.outside="if (menu === 'filters') menu = ''">
                         <button type="button" class="queue-icon" x-ref="filters" aria-label="Filter jobs" title="Filter jobs"
-                                :aria-expanded="menu === 'filters'" :class="{active: typeFilter !== 'all' || adminUserFilter || jobSearchQuery || (statusFilter && queueView === 'all')}"
+                                :aria-expanded="menu === 'filters'" :class="{active: typeFilter !== 'all' || adminUserFilter || jobSearchQuery || statusFilter}"
                                 @click="menu = menu === 'filters' ? '' : 'filters'">
                             <i class="fas fa-filter" aria-hidden="true"></i>
                         </button>
