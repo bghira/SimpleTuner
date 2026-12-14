@@ -28,6 +28,17 @@ VALIDATION_AUDIO_SUFFIXES = {".wav", ".flac", ".mp3", ".ogg", ".m4a"}
 VALIDATION_MEDIA_SUFFIXES = VALIDATION_IMAGE_SUFFIXES | VALIDATION_VIDEO_SUFFIXES | VALIDATION_AUDIO_SUFFIXES
 
 
+def checkpoint_validation_files(output_dir: str, step: int) -> list[Path]:
+    directory = Path(output_dir) / "validation_images"
+    if not directory.is_dir():
+        return []
+    return sorted(
+        path
+        for path in directory.glob(f"step_{step}_*")
+        if path.suffix.lower() in VALIDATION_MEDIA_SUFFIXES and path.is_file()
+    )
+
+
 class HubManager:
     def __init__(self, config, model, repo_id: str = None):
         self.config = config
@@ -436,12 +447,10 @@ class HubManager:
         checkpoint_step: int,
         validation_images: dict | None,
         validation_audios: dict | None,
+        checkpoint_assets: dict[str, str] | None = None,
     ) -> tuple[dict, dict]:
         filtered_images = {}
         filtered_audios = {}
-        validation_dir = Path(self.config.output_dir) / "validation_images"
-        if not validation_dir.exists():
-            return filtered_images, filtered_audios
 
         image_shortnames = set(validation_images.keys()) if validation_images else set()
         audio_shortnames = set(validation_audios.keys()) if validation_audios else set()
@@ -449,20 +458,22 @@ class HubManager:
         if not shortnames:
             return filtered_images, filtered_audios
 
-        for media_path in sorted(validation_dir.iterdir(), key=lambda path: path.name):
-            if not media_path.is_file() or media_path.suffix.lower() not in VALIDATION_MEDIA_SUFFIXES:
-                continue
-            shortname = self._validation_media_shortname(media_path.name, checkpoint_step)
+        if checkpoint_assets is None:
+            checkpoint_assets = {
+                path.name: str(path) for path in checkpoint_validation_files(self.config.output_dir, checkpoint_step)
+            }
+        for filename, asset in checkpoint_assets.items():
+            shortname = self._validation_media_shortname(filename, checkpoint_step)
             if shortname not in shortnames:
                 continue
 
-            suffix = media_path.suffix.lower()
+            suffix = Path(filename).suffix.lower()
             if suffix in VALIDATION_AUDIO_SUFFIXES:
                 if shortname in audio_shortnames:
-                    filtered_audios.setdefault(shortname, []).append(str(media_path))
+                    filtered_audios.setdefault(shortname, []).append(asset)
                 continue
             if shortname in image_shortnames:
-                filtered_images.setdefault(shortname, []).append(str(media_path))
+                filtered_images.setdefault(shortname, []).append(asset)
 
         return filtered_images, filtered_audios
 
@@ -474,6 +485,7 @@ class HubManager:
         global_step: int = None,
         epoch: int = None,
         checkpoint_path: str = None,
+        checkpoint_assets: dict[str, str] | None = None,
     ):
         checkpoint_path = Path(checkpoint_path) if checkpoint_path else self.find_latest_checkpoint()
         if checkpoint_path:
@@ -496,6 +508,7 @@ class HubManager:
                         checkpoint_step,
                         validation_images,
                         validation_audios,
+                        checkpoint_assets,
                     )
 
                 # Only use media generated at this checkpoint step. Previous-step benchmark samples
