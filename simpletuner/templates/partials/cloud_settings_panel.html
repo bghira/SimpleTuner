@@ -1,25 +1,28 @@
 <dialog id="cloud-settings-panel" class="cloud-settings-panel" aria-labelledby="cloud-settings-heading"
-        x-effect="if (showSettingsPanel && $store.trainer.activeTab === 'cloud') { $el.showModal() } else { $el.close() }"
-        @cancel.self.prevent="showSettingsPanel = false" @close.self="showSettingsPanel = false" @click.self="showSettingsPanel = false">
+        x-effect="if (settingsSection && $store.trainer.activeTab === 'cloud') { $el.showModal() } else { $el.close() }"
+        @cancel.self.prevent="settingsSection = null" @close.self="settingsSection = null" @click.self="settingsSection = null">
     <div class="settings-panel-header">
         <h2 class="h5 mb-0" id="cloud-settings-heading">
-            <i class="fas fa-cog me-2" aria-hidden="true"></i>Configuration
+            <i class="fas fa-cog me-2" aria-hidden="true"></i>
+            <span x-text="workerMarketplace ? 'Configuration' : settingsSection === 'limit' ? 'Spending' : 'Account'"></span>
         </h2>
         <a class="ms-auto btn btn-sm btn-outline-secondary doc-link" title="Documentation"
            x-show="selectedProviderTab?.guide_url" :href="selectedProviderTab?.guide_url"
            target="_blank" rel="noopener noreferrer">
             <i class="fas fa-book me-1" aria-hidden="true"></i>Guide
         </a>
-        <button type="button" class="btn btn-sm btn-outline-secondary" @click="showSettingsPanel = false"
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="settingsSection = null"
                 aria-label="Close configuration" autofocus>Close</button>
     </div>
     <div class="settings-panel-body">
         <div x-show="workerMarketplace === 'vast'">
             {% include 'partials/cloud_vast_settings.html' %}
         </div>
-        <div x-show="!workerMarketplace">
+        <div x-show="!workerMarketplace && settingsSection !== 'limit'">
             {% include 'partials/cloud_replicate_settings.html' %}
         </div>
-        {% include 'partials/cloud_cost_limit_config.html' %}
+        <div x-show="workerMarketplace || settingsSection === 'limit' || !isActiveProviderConfigured() || !onboardingComplete">
+            {% include 'partials/cloud_cost_limit_config.html' %}
+        </div>
     </div>
 </dialog>

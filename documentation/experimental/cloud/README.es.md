@@ -18,7 +18,7 @@ El sistema de entrenamiento en la nube ofrece:
 
 ## Límites de gasto compartidos {#spending-limits}
 
-En **Cloud**, selecciona Replicate o Vast.ai y abre **Configuration**. Un administrador puede fijar un límite en USD por proveedor para las últimas 24 horas, 7 días o 30 días. Todos los usuarios lo comparten. Las cuotas individuales también se aplican entre proveedores. Borrar el historial de trabajos conserva el gasto.
+En **Cloud**, abre **Replicate → Manage limit** o **Vast.ai → Configuration**. Un administrador puede fijar un límite en USD por proveedor para las últimas 24 horas, 7 días o 30 días. Todos los usuarios lo comparten. Las cuotas individuales también se aplican entre proveedores. Borrar el historial de trabajos conserva el gasto.
 
 **Warn only** permite nuevos trabajos. **Block new spending** comprueba el gasto acumulado y las reservas antes de aceptar nuevos trabajos. SimpleTuner reserva el coste de la duración estimada de las predicciones de Replicate o un minuto si no hay historial. Para los alquileres reserva un minuto a la tarifa indicada. Los cargos de Vast sustituyen las estimaciones de los intervalos correspondientes de los recursos registrados.
 
@@ -104,7 +104,7 @@ El entrenamiento produce un modelo que necesita un destino. Configura uno de:
 | Destino | Configuración | Mejor para |
 |-------------|-------|----------|
 | **HuggingFace Hub** | Configura la variable de entorno `HF_TOKEN`, habilita en la pestaña Publishing | Compartir modelos, acceso fácil |
-| **Descarga local** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacidad, flujos locales |
+| **Descarga local** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | Privacidad, flujos locales |
 | **Almacenamiento S3** | Configura endpoint en la pestaña Publishing | Acceso del equipo, archivo |
 
 Consulta [Recibir modelos entrenados](TUTORIAL.md#receiving-trained-models) para la configuración paso a paso.
@@ -231,7 +231,7 @@ Esto permite un modo de "solo descarga" donde:
 2. SimpleTuner autoconfigura los ajustes de publicación S3
 3. Los modelos entrenados se suben de vuelta a tu máquina
 
-En **Cloud → Configuration → Webhook**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**.
+En **Cloud → Replicate → Job updates**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**. Pulsa **Save URL** para aplicar una dirección introducida manualmente.
 
 ## Añadir nuevos proveedores
 

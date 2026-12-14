@@ -18,7 +18,7 @@ The cloud training system provides:
 
 ## Shared spending limits {#spending-limits}
 
-In **Cloud**, select Replicate or Vast.ai and open **Configuration**. An administrator can set one USD limit per provider for the last 24 hours, 7 days or 30 days. All users share that limit. Individual cost quotas also apply across providers. Clearing job history preserves spending.
+In **Cloud**, open **Replicate → Manage limit** or **Vast.ai → Configuration**. An administrator can set one USD limit per provider for the last 24 hours, 7 days or 30 days. All users share that limit. Individual cost quotas also apply across providers. Clearing job history preserves spending.
 
 **Warn only** allows new work. **Block new spending** checks accrued costs and reservations before accepting new work. SimpleTuner reserves the estimated duration for Replicate predictions, or one minute without history. Rentals reserve one minute at the quoted rate. Reported Vast charges replace estimates for matching intervals on tracked resources.
 
@@ -110,7 +110,7 @@ Training produces a model that needs somewhere to go. Configure one of:
 | Destination | Setup | Best For |
 |-------------|-------|----------|
 | **HuggingFace Hub** | Set `HF_TOKEN` env var, enable in Publishing tab | Sharing models, easy access |
-| **Local Download** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacy, local workflows |
+| **Local Download** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | Privacy, local workflows |
 | **S3 Storage** | Configure endpoint in Publishing tab | Team access, archival |
 
 See [Receiving Trained Models](TUTORIAL.md#receiving-trained-models) for step-by-step setup.
@@ -237,7 +237,7 @@ This allows "download only" mode where you:
 2. SimpleTuner auto-configures the S3 publishing settings
 3. Trained models are uploaded back to your machine
 
-In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
+In **Cloud → Replicate → Job updates**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**. Choose **Save URL** to apply a manually entered address.
 
 ## Adding New Providers
 

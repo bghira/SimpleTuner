@@ -18,7 +18,7 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 
 ## 共享支出限额 {#spending-limits}
 
-在 **Cloud** 中选择 Replicate 或 Vast.ai，然后打开 **Configuration**。管理员可以为每个提供商设置过去 24 小时、7 天或 30 天的美元支出限额。所有用户共享该限额。个人费用配额还会合计不同提供商的支出。清除任务历史记录会保留支出记录。
+在 **Cloud** 中打开 **Replicate → Manage limit** 或 **Vast.ai → Configuration**。管理员可以为每个提供商设置过去 24 小时、7 天或 30 天的美元支出限额。所有用户共享该限额。个人费用配额还会合计不同提供商的支出。清除任务历史记录会保留支出记录。
 
 **Warn only** 允许新任务继续运行。**Block new spending** 会先检查累计费用和预留金额。SimpleTuner 按 Replicate 预测的预计时长预留费用，没有历史记录时按一分钟计算。租用资源按报价预留一分钟费用。Vast 返回的账单会替换所跟踪资源对应时段的估算费用。
 
@@ -106,7 +106,7 @@ Vast 最多返回基础价格最低的 20 条报价。表格默认按每小时�
 | 目标 | 设置 | 最佳用途 |
 |-------------|-------|----------|
 | **HuggingFace Hub** | 设置 `HF_TOKEN` 环境变量，并在 Publishing 选项卡启用 | 共享模型、易访问 |
-| **本地下载** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | 隐私、本地工作流 |
+| **本地下载** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | 隐私、本地工作流 |
 | **S3 存储** | 在 Publishing 选项卡配置端点 | 团队共享、归档 |
 
 详细步骤请参见 [Receiving Trained Models](TUTORIAL.md#receiving-trained-models)。
@@ -233,7 +233,7 @@ GET /api/cloud/storage  (list buckets)
 2. SimpleTuner 自动配置 S3 发布设置
 3. 训练模型回传到本机
 
-在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
+在 **Cloud → Replicate → Job updates** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。手动输入地址后，点击 **Save URL** 使其生效。
 
 ## 添加新提供商
 

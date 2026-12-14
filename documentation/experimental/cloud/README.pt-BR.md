@@ -18,7 +18,7 @@ O sistema de treinamento na nuvem oferece:
 
 ## Limites de gastos compartilhados {#spending-limits}
 
-Em **Cloud**, selecione Replicate ou Vast.ai e abra **Configuration**. Um administrador pode definir um limite em USD por provedor para as últimas 24 horas, 7 dias ou 30 dias. Todos os usuários compartilham esse limite. As cotas individuais também somam gastos entre provedores. Limpar o histórico de tarefas preserva os gastos.
+Em **Cloud**, abra **Replicate → Manage limit** ou **Vast.ai → Configuration**. Um administrador pode definir um limite em USD por provedor para as últimas 24 horas, 7 dias ou 30 dias. Todos os usuários compartilham esse limite. As cotas individuais também somam gastos entre provedores. Limpar o histórico de tarefas preserva os gastos.
 
 **Warn only** permite novas tarefas. **Block new spending** verifica os gastos acumulados e as reservas antes de aceitar novas tarefas. O SimpleTuner reserva o valor da duração estimada das previsões do Replicate ou de um minuto sem histórico. Para aluguéis, reserva um minuto pela tarifa cotada. As cobranças da Vast substituem as estimativas dos intervalos correspondentes dos recursos monitorados.
 
@@ -106,7 +106,7 @@ O treinamento produz um modelo que precisa ir para algum lugar. Configure um dos
 | Destino | Setup | Melhor para |
 |-------------|-------|----------|
 | **HuggingFace Hub** | Defina env `HF_TOKEN`, habilite na aba Publishing | Compartilhar modelos, acesso facil |
-| **Download local** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacidade, fluxos locais |
+| **Download local** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | Privacidade, fluxos locais |
 | **Armazenamento S3** | Configure endpoint na aba Publishing | Acesso em equipe, arquivamento |
 
 Veja [Recebendo modelos treinados](TUTORIAL.md#receiving-trained-models) para setup passo a passo.
@@ -233,7 +233,7 @@ Isso permite o modo "download only", onde voce:
 2. O SimpleTuner auto-configura as configuracoes de publicacao S3
 3. Modelos treinados sao enviados de volta para sua maquina
 
-Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
+Em **Cloud → Replicate → Job updates**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 
 ## Adicionando novos provedores
 

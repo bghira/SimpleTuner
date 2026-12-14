@@ -92,12 +92,7 @@ window.cloudMetricsMethods = {
             this.webhookTestResult = null;
             this.savedWebhookUrl = savedUrl;
             this.webhookUrl = savedUrl;
-            if (this.publishingStatus) {
-                this.publishingStatus.local_upload_available = savedUrl.length > 0;
-                if (!savedUrl) {
-                    this.publishingStatus.local_upload_dir = null;
-                }
-            }
+            await this.loadPublishingStatus();
 
             if (window.showToast) {
                 window.showToast('Webhook configuration saved', 'success');

@@ -1,7 +1,7 @@
 /**
  * Cloud Dashboard - Onboarding Module
  *
- * Handles progressive disclosure onboarding flow, hints, and setup checklist.
+ * Handles progressive disclosure onboarding flow and hints.
  */
 
 window.cloudOnboardingMethods = {
@@ -28,15 +28,8 @@ window.cloudOnboardingMethods = {
 
     restoreHints() {
         this.hints = {
-            dataloader_dismissed: false,
             git_dismissed: false,
         };
-        this.saveHints();
-    },
-
-    showHint(hintKey) {
-        // Un-dismiss a specific hint
-        this.hints[hintKey + '_dismissed'] = false;
         this.saveHints();
     },
 
@@ -78,7 +71,7 @@ window.cloudOnboardingMethods = {
         this.onboarding.cost_understood = true;
         this.saveOnboardingState();
 
-        if (this.quickCostLimitEnabled) {
+        if (this.hasAdminAccess && this.quickCostLimitEnabled) {
             await this.saveQuickCostLimit();
         }
 
@@ -103,7 +96,7 @@ window.cloudOnboardingMethods = {
         this.onboarding.cost_understood = true;
         this.saveOnboardingState();
         if (window.showToast) {
-            window.showToast('Onboarding skipped. You can restart it from Settings.', 'info');
+            window.showToast('Onboarding skipped. You can restart it from Account.', 'info');
         }
     },
 

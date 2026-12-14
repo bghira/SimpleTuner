@@ -47,7 +47,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
 
 **Web UI による設定:**
 
-1. Cloud タブ → Advanced Configuration に移動
+1. Cloud タブ → Replicate → Account → Advanced Settings に移動
 2. "Webhook Security" セクションで IP 範囲を追加
 3. CIDR（例: `10.0.0.0/8`）または単一 IP（`1.2.3.4/32`）を使用
 
@@ -119,9 +119,9 @@ PUT /api/cloud/providers/{provider}/config
 ```
 </details>
 
-### Web UI（Advanced Configuration）
+### Web UI（Advanced Settings）
 
-Cloud タブの Advanced Configuration パネルでネットワーク設定を変更できます:
+Cloud タブの Advanced Settings パネルでネットワーク設定を変更できます:
 
 | 設定 | 説明 |
 |---------|-------------|
@@ -144,7 +144,7 @@ Cloud タブの Advanced Configuration パネルでネットワーク設定を�
 
 HTTP プロキシ環境向け:
 
-1. Cloud タブ → Advanced Configuration へ移動
+1. Cloud タブ → Replicate → Account → Advanced Settings へ移動
 2. プロキシ URL を入力（例: `http://proxy.corp.example.com:8080`）
 3. プロキシが TLS 検査を行う場合はカスタム CA バンドルを設定
 4. 追加レイテンシがある場合は HTTP タイムアウトを調整
@@ -558,7 +558,7 @@ SimpleTuner は S3 互換エンドポイントを提供し、クラウド学習�
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) はファイアウォールポートを開けずに安全なトンネルを提供します。
 
-**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
+**Cloud → Replicate → Job updates** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。 アドレスを手動で入力した場合は **Save URL** で反映します。
 
 <details>
 <summary>セットアップ手順</summary>
@@ -605,7 +605,7 @@ sudo cloudflared service install
 
 **SimpleTuner の設定:**
 
-**Cloud → Configuration → Webhook** の **Public URL** に HTTPS オリジンを入力します。
+**Cloud → Replicate → Job updates** の **Public URL** に HTTPS オリジンを入力します。 アドレスを手動で入力した場合は **Save URL** で反映します。
 </details>
 
 ### オプション 2: ngrok
@@ -641,7 +641,7 @@ ngrok http 8001
 
 **SimpleTuner の設定:**
 
-**Cloud → Configuration → Webhook** の **Public URL** に HTTPS オリジンを入力します。
+**Cloud → Replicate → Job updates** の **Public URL** に HTTPS オリジンを入力します。 アドレスを手動で入力した場合は **Save URL** で反映します。
 
 **注記:** 無料 ngrok URL は再起動ごとに変わります。本番では予約ドメインのある有料プランまたは Cloudflared を推奨します。
 </details>
@@ -693,7 +693,7 @@ curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
 ```
 </details>
 
-または Cloud タブ → Advanced Configuration から設定します。
+または Cloud タブ → Replicate → Account → Advanced Settings から設定します。
 
 ### アップロード認証
 

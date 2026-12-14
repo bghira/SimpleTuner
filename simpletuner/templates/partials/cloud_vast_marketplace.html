@@ -1,3 +1,4 @@
+{% from 'macros/cloud_dial.html' import cloud_dial %}
 {% from 'partials/hero_cta.html' import hero_cta %}
 {% from 'macros/page_tabs.html' import page_tabs %}
 
@@ -26,7 +27,7 @@
         show_condition="settings && !preferences.hero_dismissed && !vastPanel",
         dismiss_method="updateHosts('dismiss-hero', 'POST')",
         cta_primary={'label': 'Find GPUs', 'icon': 'fa-search', 'action': "openVastPanel('offers')"},
-        cta_secondary={'label': 'API Key Settings', 'action': "showSettingsPanel = true"}
+        cta_secondary={'label': 'API Key Settings', 'action': "settingsSection = 'provider'"}
     ) }}
 
     <section class="cloud-card" id="cloud-vast-offers" x-show="vastPanel === 'offers'"
@@ -58,31 +59,7 @@
                 ] %}
                     <div class="vast-dial vast-dial--{{ key }}" x-data="{stops: {{ steps }}}">
                         <label for="cloud-vast-{{ key }}">{{ label }}</label>
-                        <div class="vast-dial-face" :style="{'--level': dialLevel({{ field }}, stops)}">
-                            <svg viewBox="-72 -72 144 144" fill="none" aria-hidden="true"
-                                 @pointerdown="if (!loading && $event.button === 0) {
-                                     $el.setPointerCapture($event.pointerId);
-                                     {{ field }} = dialValue($event, stops, {{ discrete|tojson }});
-                                 }"
-                                 @pointermove="if (!loading && $el.hasPointerCapture($event.pointerId))
-                                     {{ field }} = dialValue($event, stops, {{ discrete|tojson }})">
-                                <g transform="rotate(135)">
-                                    <circle r="67" pathLength="200" stroke="currentColor" stroke-width="4"
-                                            stroke-dasharray="0.5 2.5" opacity=".55" clip-path="url(#vast-ticks-{{ key }})"/>
-                                    <clipPath id="vast-ticks-{{ key }}"><path d="M0 0H72V72H-72V-72H0Z"/></clipPath>
-                                    <circle r="57" pathLength="100" stroke="var(--border-soft)" stroke-width="8"
-                                            stroke-linecap="round" stroke-dasharray="75 100"/>
-                                    <circle class="vast-dial-fill" r="57" pathLength="100" stroke="currentColor"
-                                            stroke-width="8" stroke-linecap="round"/>
-                                    <g class="vast-dial-handle">
-                                        <circle cx="57" r="7" fill="currentColor"/>
-                                        <circle cx="57" r="3.5" fill="white"/>
-                                    </g>
-                                    <circle r="57" pathLength="100" stroke="transparent" stroke-width="28"
-                                            stroke-linecap="round" stroke-dasharray="75 100" pointer-events="stroke"/>
-                                </g>
-                            </svg>
-                            <i class="fas fa-{{ icon }}" aria-hidden="true"></i>
+                        {% call cloud_dial('vast-' ~ key, field, icon, discrete) %}
                             {% if discrete %}
                                 <select id="cloud-vast-{{ key }}" aria-describedby="vast-{{ key }}-unit" x-model.number="{{ field }}" :disabled="loading" @input.stop @change.stop>
                                     {% for step in steps %}<option value="{{ step }}">{{ step }}</option>{% endfor %}
@@ -93,8 +70,8 @@
                                        :class="{'vast-long-value': {{ field }} >= 1000}">
                             {% endif %}
                             <span id="vast-{{ key }}-unit">{{ unit }}</span>
-                        </div>
-                        <div class="vast-presets" role="group" aria-label="{{ label }} presets ({{ unit }})">
+                        {% endcall %}
+                        <div class="cloud-presets" role="group" aria-label="{{ label }} presets ({{ unit }})">
                             {% for step in steps %}
                                 <button type="button" :disabled="loading" :aria-pressed="{{ field }} === {{ step }}"
                                         @click="{{ field }} = {{ step }}">{{ step }}</button>

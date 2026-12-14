@@ -1,11 +1,17 @@
 <header class="cloud-action-bar" aria-label="Cloud training actions">
-    <div class="d-flex flex-wrap align-items-center gap-2">
+    <div class="cloud-connection d-flex flex-wrap align-items-center gap-2">
         <button type="button" class="sse-status-indicator" x-show="sseConnection"
                 :title="connectionTestLabel" :aria-label="connectionTestLabel" :class="'text-bg-' + sseStatusColor"
                 :disabled="testingConnection" :aria-busy="testingConnection" @click="testProviderConnection()">
             <i class="fas" :class="testingConnection ? 'fa-spinner fa-spin' : sseStatusIcon" aria-hidden="true"></i>
         </button>
 
+        <div class="replicate-identity" x-show="selectedProviderTab?.id === 'replicate' && isActiveProviderConfigured()">
+            <strong x-text="apiKeyState.loading ? 'Checking key…' : apiKeyState.valid ?
+                apiKeyState.userInfo?.username || 'Connected' : 'Check API key'"></strong>
+            <small x-show="apiKeyState.valid && apiKeyState.userInfo?.token_source"
+                   x-text="apiKeyState.userInfo?.token_source === 'user' ? 'Personal credential' : 'Shared credential'"></small>
+        </div>
         <div class="upload-progress-inline" x-show="!workerMarketplace && uploadProgress.active" x-cloak>
             <div class="d-flex align-items-center gap-2">
                 <div class="progress upload-progress-bar">
@@ -26,9 +32,9 @@
                 aria-haspopup="dialog" @click="$dispatch('open-worker-pools')">
             <i class="fas fa-server me-1" aria-hidden="true"></i>Worker Pools
         </button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" @click="showSettingsPanel = true"
-                aria-haspopup="dialog" aria-controls="cloud-settings-panel" :aria-expanded="showSettingsPanel">
-            <i class="fas fa-cog me-1" aria-hidden="true"></i>Configuration
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="settingsSection = 'provider'"
+                aria-haspopup="dialog" aria-controls="cloud-settings-panel" :aria-expanded="settingsSection === 'provider'">
+            <i class="fas me-1" :class="workerMarketplace ? 'fa-cog' : 'fa-key'" aria-hidden="true"></i><span x-text="workerMarketplace ? 'Configuration' : 'Account'"></span>
         </button>
         <a class="btn btn-sm btn-outline-secondary"
            x-show="selectedProviderTab?.billing_url" :href="selectedProviderTab?.billing_url"

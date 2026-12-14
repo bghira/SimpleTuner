@@ -24,9 +24,9 @@ After completing provider setup, return here to submit jobs.
 With your provider configured:
 
 1. Open `http://localhost:8001` and go to the **Cloud** tab
-2. Open **Configuration** (gear icon) and check your connection in the **API Key** card
+2. Open **Replicate → Account** to check the API key.
 3. Configure your training in the Model/Training/Dataloader tabs
-4. Click **Train in Cloud**
+4. Click **Run → Replicate**
 5. Review the upload summary and click **Submit**
 
 **Upload limit (Replicate):** Packaged archives must be 100 MiB or smaller. Larger uploads are blocked before submission.
@@ -50,7 +50,7 @@ Push directly to your HuggingFace account:
 
 Have models upload back to your machine. Requires exposing your server to the internet.
 
-In **Cloud → Configuration → Webhook**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**.
+In **Cloud → Replicate → Job updates**, open **Cloudflare Tunnel** to connect or reuse the orchestrator’s tunnel. Click **Use tunnel for Replicate** to save its public URL. You can also enter an existing HTTPS origin in **Public URL**. Choose **Save URL** to apply a manually entered address.
 
 Models land in `~/.simpletuner/cloud_outputs/`
 
@@ -67,7 +67,7 @@ Upload to any S3-compatible endpoint (AWS S3, MinIO, Backblaze B2, Cloudflare R2
 
 1. **Configure your training** in the Model/Training/Dataloader tabs
 2. **Navigate to Cloud tab** and select your provider
-3. **Click Train in Cloud** to open the pre-submit dialog
+3. **Click Run → Replicate** to open the pre-submit dialog
 4. **Review the upload summary**—local datasets will be packaged and uploaded
 5. **Optionally set a run name** for tracking
 6. **Click Submit**
@@ -85,16 +85,13 @@ Click a job to see details:
 - Real-time logs (click **View Logs**)
 - Actions: Cancel, Delete (after completion)
 
-### Settings Panel
+### Replicate dashboard
 
-Click the gear icon to access:
+Choose the GPU model and count in **Training defaults**. The hourly price covers all selected GPUs. The browser remembers the selection for future runs.
 
-- **API Key validation** and account status
-- **Webhook URL** for local model delivery
-- **Cost limits** to prevent runaway spending
-- **Hardware info** (GPU type, cost per hour)
+Check the active configuration and training datasets. Open **Model delivery** to review the destination or **Job updates** to set a public webhook URL.
 
-Use the separate **Billing** ($) button to open Replicate billing in a new tab. The book icon in the **Configuration** sidebar opens the documentation.
+The footer shows spending for the selected period. **Manage limit** controls a separate shared budget. **Account** contains credentials and the guide. **Billing** opens Replicate in a new tab.
 
 ## API Workflow
 
