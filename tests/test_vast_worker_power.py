@@ -373,7 +373,7 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             saved_config_revision=None,
             allow_mixed_gpu_models=False,
         )
-        valid = SimpleNamespace(errors=[], raw_validation=SimpleNamespace(is_valid=True))
+        valid = training.training_service.TrainingValidationResult()
         with (
             patch.object(training.training_service, "build_config_bundle", return_value=bundle),
             patch.object(training.training_service, "validate_training_config", return_value=valid),

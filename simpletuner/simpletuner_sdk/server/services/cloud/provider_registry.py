@@ -102,6 +102,16 @@ def is_valid_provider(provider_id: str) -> bool:
     return provider_id in PROVIDER_DEFINITIONS
 
 
+async def replicate_configured(user_id: int | None) -> bool:
+    """Check the same personal and shared credentials for Run and Cloud."""
+    from .credential_resolver import get_credential_resolver
+    from .secrets import get_secrets_manager
+
+    return await get_credential_resolver().get_replicate_credential_name(user_id) is not None or bool(
+        get_secrets_manager().get_replicate_token()
+    )
+
+
 async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, Any]]:
     """Get all providers with dynamic runtime data.
 
@@ -111,7 +121,6 @@ async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, A
     - Hardware info and costs
     """
     from ...routes.cloud._shared import get_job_store
-    from .credential_resolver import get_credential_resolver
     from .replicate_client import DEFAULT_MODEL, get_hardware_info_async, profile_rate
     from .replicate_profiles import (
         DEFAULT_REPLICATE_HARDWARE_PROFILE,
@@ -149,10 +158,7 @@ async def get_enriched_providers(user_id: int | None = None) -> List[Dict[str, A
                     "version": version_override,
                     "hardware": default_profile.hardware_type,
                     "cost_per_hour": round(cost_per_hour, 2),
-                    "configured": (
-                        await get_credential_resolver().get_replicate_credential_name(user_id) is not None
-                        or bool(get_secrets_manager().get_replicate_token())
-                    ),
+                    "configured": await replicate_configured(user_id),
                     "hardware_profile": default_profile.id,
                     "hardware_profiles": profile_options,
                 }

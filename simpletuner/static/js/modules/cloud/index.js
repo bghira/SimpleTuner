@@ -88,6 +88,7 @@ if (!window.cloudDashboardComponent) {
              * Groups calls into: core data, optional data, background tasks.
              */
             _runCoreInitialization() {
+                this.skipHardwarePrompt = localStorage.getItem(this.hardwarePromptKey()) === 'true';
                 this._loadCoreData();
                 this._loadOptionalData();
                 this._startBackgroundTasks();

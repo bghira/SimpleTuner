@@ -14,32 +14,6 @@
 <div class="{{ wrapper_classes }}" id="action-buttons" data-placement="{{ placement }}" x-data="trainingLaunchPicker()">
     <!-- Action Buttons -->
     <div class="btn-group" role="group">
-        <!-- Validate Button -->
-        <button type="button"
-                class="trainer-action-btn btn {{ btn_size }}btn-primary me-2"
-                id="validateBtn"
-                title="Validate configuration"
-                aria-label="Validate configuration"
-                hx-post="/api/training/validate"
-                hx-include="#trainer-form"
-                hx-target="#validation-results"
-                hx-swap="innerHTML"
-                hx-indicator="#validate-spinner"
-                hx-on::before-request="this.disabled = true; if(event.detail.parameters){var v=event.detail.parameters.job_id; if(v === null || v === undefined || v === ''){delete event.detail.parameters.job_id;}}"
-                hx-on::after-request="this.disabled = false">
-            <i class="fas fa-check-circle"></i>
-            {% if is_header %}
-                <span class="btn-text">Validate</span>
-            {% else %}
-                <span class="btn-text">Validate Config</span>
-            {% endif %}
-            <span id="validate-spinner" class="htmx-indicator">
-                <span class="spinner-border spinner-border-sm ms-2" role="status">
-                    <span class="visually-hidden">Validating...</span>
-                </span>
-            </span>
-        </button>
-
         <!-- Start Training Button -->
         <button type="button"
                 class="trainer-action-btn btn {{ btn_size }}btn-success me-2"
@@ -53,10 +27,10 @@
                 {% endif %}
                 aria-haspopup="dialog"
                 aria-controls="training-launch-picker-{{ placement }}"
-                {{ launch_htmx("#training-status") }}
+                {{ launch_htmx() }}
                 hx-indicator="#run-spinner"
-                x-bind:disabled="loading || $store.trainer.activeEnvironmentIsTraining || $store.trainer.activeTab === 'cloud'"
-                x-bind:title="$store.trainer.activeEnvironmentIsTraining ? 'This environment is already training' : ($store.trainer.activeTab === 'cloud' ? 'Use Cloud tab to submit jobs' : 'Start training')"
+                x-bind:disabled="loading || $store.trainer.activeEnvironmentIsTraining"
+                x-bind:title="$store.trainer.activeEnvironmentIsTraining ? 'This environment is already training' : 'Start training'"
                 hx-on::before-request="const validationEl = document.getElementById('validation-results'); if(validationEl) validationEl.innerHTML = '';"
                 hx-on::after-request="window.__handleTrainerRunAfterRequest?.(this, event)">
             <i class="fas fa-play"></i>
@@ -269,27 +243,6 @@
     overflow: hidden;
 }
 
-/* Success/Error feedback animations */
-@keyframes successPulse {
-    0% { box-shadow: 0 0 0 0 rgba(25, 135, 84, 0.7); }
-    70% { box-shadow: 0 0 0 10px rgba(25, 135, 84, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(25, 135, 84, 0); }
-}
-
-@keyframes errorPulse {
-    0% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7); }
-    70% { box-shadow: 0 0 0 10px rgba(220, 53, 69, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0); }
-}
-
-.success-pulse {
-    animation: successPulse 1s;
-}
-
-.error-pulse {
-    animation: errorPulse 1s;
-}
-
 .action-buttons--compact .btn {
     padding: var(--spacing-xs-sm) var(--spacing-sm);
 }
@@ -481,8 +434,9 @@ if (!window.__trainerActionHTMXBound) {
         }
     });
 
-    window.trainingLaunchPicker = (remoteOnly = false) => ({
+    window.trainingLaunchPicker = () => ({
         ...window.workerGroupSelection(true),
+        replicateAvailable: false,
         get selectionIssues() {
             return [...new Set(this.workers.map(worker => this.selectionIssue(worker)).filter(Boolean))];
         },
@@ -504,18 +458,25 @@ if (!window.__trainerActionHTMXBound) {
             const group = await this.loadWorkers(environment, true);
             if (!group || environment !== (this.$store.trainer.activeEnvironment || 'default')) return;
             this.$refs.run.dataset.environment = environment;
-            this.selected = remoteOnly || excludeWorker ? [] : [...group.default_worker_ids];
+            this.replicateAvailable = !!group.replicate_available;
+            this.selected = excludeWorker ? [] : [...group.default_worker_ids];
             this.allowMixedGpuModels = group.allow_mixed_gpu_models ?? false;
             this.workers = [
                 ...this.selected.map(id => this.lookup(id) || {id, name: id, status: 'Unavailable'}),
                 ...this.workers.filter(worker => worker.id !== excludeWorker && this.isAvailable(worker) && !this.selected.includes(worker.id)),
             ];
-            if (!remoteOnly && !excludeWorker && !this.workers.length) {
+            if (!excludeWorker && !this.workers.length && !this.replicateAvailable && this.$store.trainer.activeTab !== 'cloud') {
                 this.launch('local-only');
                 return;
             }
             await this.$nextTick();
             this.$refs.picker.showModal();
+        },
+        chooseReplicate() {
+            this.$refs.picker.close();
+            const trainer = this.$store.trainer;
+            trainer.replicateRun = this.$refs.run.dataset.environment;
+            if (trainer.activeTab !== 'cloud') trainer.activateTab('cloud');
         },
         launch(destination) {
             this.$refs.picker.close();
@@ -528,9 +489,9 @@ if (!window.__trainerActionHTMXBound) {
         },
     });
 
-    window.__handleTrainerRunAfterRequest = function(button, evt, allowCloud = false) {
+    window.__handleTrainerRunAfterRequest = function(button, evt) {
         const trainer = window.Alpine.store('trainer');
-        button.disabled = trainer.activeEnvironmentIsTraining || (!allowCloud && trainer.activeTab === 'cloud');
+        button.disabled = trainer.activeEnvironmentIsTraining;
         const provider = evt.detail.xhr.getResponseHeader('X-Worker-Storage');
         if (provider) {
             const response = new DOMParser().parseFromString(evt.detail.xhr.responseText, 'text/html');
@@ -540,36 +501,23 @@ if (!window.__trainerActionHTMXBound) {
             window.dispatchEvent(new CustomEvent('worker-output-required', {detail: {button, provider, reason, review}}));
             return;
         }
+        const launchError = evt.detail.xhr.getResponseHeader('X-Launch-Error');
         if (button.dataset.workerLaunch) {
             delete button.dataset.workerLaunch;
             const xhr = evt.detail.xhr;
             window.dispatchEvent(new CustomEvent('worker-launch-result', {detail: {
-                button, error: xhr.getResponseHeader('X-Launch-Error') || !evt.detail.successful ?
+                button, error: launchError || !evt.detail.successful ?
                     (new DOMParser().parseFromString(xhr.responseText, 'text/html').body.textContent ||
                     'Submission failed. Review the launch and try again.') : ''
             }}));
+        } else if (launchError) {
+            evt.detail.target.scrollIntoView({block: 'center'});
         }
-        if (evt.detail.successful) {
+        if (evt.detail.successful && !launchError) {
             trainer.refreshManualTargets();
             if (evt.detail.xhr.responseText.includes('data-local-training-started')) window.initSSE?.();
         }
     };
-
-    // Enhanced HTMX event handlers
-    document.body.addEventListener('htmx:afterRequest', function(evt) {
-        const button = evt.detail.elt;
-        if (button?.id !== 'validateBtn') return;
-
-        const xhr = evt.detail.xhr;
-        const responseText = xhr && typeof xhr.responseText === 'string' ? xhr.responseText : '';
-        const pulse = evt.detail.successful && !responseText.includes('alert-danger') ? 'success-pulse' : 'error-pulse';
-        button.classList.add(pulse);
-        setTimeout(() => button.classList.remove(pulse), 1000);
-
-        if (!evt.detail.successful && !window.trainerMain && window.showToast) {
-            window.showToast('Operation failed. Please check the details.', 'error');
-        }
-    });
 }
 
 // Initialize SSE connection management functions

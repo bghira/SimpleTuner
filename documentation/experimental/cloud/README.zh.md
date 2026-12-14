@@ -41,7 +41,7 @@ SimpleTuner 的云训练系统支持在云 GPU 提供商上运行训练作业，
 2. 选择 **Compare offers**，设置每小时预估价格上限和连接超时时间。**Start paid worker** 会授权使用列表中符合条件的报价。编排器在每次尝试前重新检查价格和可用性。实际传输费用可能有所不同。
 3. 在 **Launch history** 中查看启动进度。若某个报价被拒绝，SimpleTuner 会尝试优先级排序中的下一个已批准报价。若工作节点未能连接，系统会确认租用已结束，并在本次部署中跳过该成员。若无法确定启动结果，替换会暂停。重试前请先向提供商核实。
 
-**Cancel startup** 会停止后续尝试并释放尚未连接的实例。关闭对话框后启动仍会继续。连接后使用 **GPU Workers** 和 **Submit Job**，并在提供商处结束租用。自动替换仅适用于启动阶段。使用主机本地卷或仅租用存储时，请选择具体的 Vast.ai 报价。
+**Cancel startup** 会停止后续尝试并释放尚未连接的实例。关闭对话框后启动仍会继续。连接后点击 **Run**，在 **GPU Workers** 中选择该工作节点，并在提供商处结束租用。自动替换仅适用于启动阶段。使用主机本地卷或仅租用存储时，请选择具体的 Vast.ai 报价。
 
 ## 在 Vast.ai 上查找 GPU
 
@@ -61,7 +61,7 @@ Vast 最多返回基础价格最低的 20 条报价。表格默认按每小时�
 
 **Instances** 列出当前连接的 Vast.ai 账户租用的所有实例，包括已停止的实例。**Launch history** 仅记录从资源池启动的工作节点。可在报价或实例上选择 **Ban host**，也可在 **Host bans** 中选择已知主机。填写原因后，该主机将从所有资源池中移除，解除封禁前不会出现在搜索结果中。已有租约不受影响。
 
-搜索无需密钥。通过 **Configuration → Test access** 验证当前密钥。选择报价中的 **Register GPU worker**。**Register only** 会创建用于[手动设置](../../DOCKER.zh.md)的令牌。连接 Remote Access 并配置 Vast 密钥后，可启动付费实例，或勾选 **Deploy storage only** 申请使用训练镜像的已停止实例。首次启动时仍可能需要下载训练镜像。存储和数据传输会计费。GPU 可用时在 Vast.ai 启动实例。保持对话框打开，查看工作节点的连接状态。当对话框显示工作节点已准备好接收任务时，选择 **Submit Job**。请在 Vast.ai 销毁实例以结束计费。移除工作节点或封禁主机后，已有租约仍会继续。
+搜索无需密钥。通过 **Configuration → Test access** 验证当前密钥。选择报价中的 **Register GPU worker**。**Register only** 会创建用于[手动设置](../../DOCKER.zh.md)的令牌。连接 Remote Access 并配置 Vast 密钥后，可启动付费实例，或勾选 **Deploy storage only** 申请使用训练镜像的已停止实例。首次启动时仍可能需要下载训练镜像。存储和数据传输会计费。GPU 可用时在 Vast.ai 启动实例。保持对话框打开，查看工作节点的连接状态。工作节点就绪后，点击 **Run**，在 **GPU Workers** 中选择该节点。请在 Vast.ai 销毁实例以结束计费。移除工作节点或封禁主机后，已有租约仍会继续。
 
 对于独立的 Vast.ai 工作节点，打开 **GPU Workers → Configure Worker** 并选择 **Change image**。SimpleTuner 会在更换镜像时暂停调度，并保留手动暂停状态。如果连接设置丢失，请先停止实例，连接 Remote Access，再在启动失败的提示中选择 **Repair worker**。确认更换令牌后，准备好时重新提交任务。Vast.ai 可能会重建容器，执行任一操作前请备份挂载卷以外的文件。
 

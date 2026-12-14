@@ -1941,13 +1941,6 @@ optgroup option {
     box-shadow: 0 0 16px rgba(251, 191, 36, 0.35);
 }
 
-.action-buttons--compact .trainer-action-btn.btn-primary {
-    background: rgba(59, 130, 246, 0.28) !important;
-    border-color: rgba(59, 130, 246, 0.45) !important;
-    color: #dbeafe !important;
-    box-shadow: 0 0 12px rgba(59, 130, 246, 0.25);
-}
-
 .action-buttons--compact .trainer-action-btn.btn-success {
     background: rgba(34, 197, 94, 0.26) !important;
     border-color: rgba(34, 197, 94, 0.45) !important;

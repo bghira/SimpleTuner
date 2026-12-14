@@ -1,46 +1,39 @@
-{% macro launch_htmx(status_target) %}
+{% macro launch_htmx() %}
     hx-trigger="launch-selected"
     hx-sync="this:drop"
     hx-on::config-request="event.detail.headers['X-Worker-Launch'] = this.dataset.workerLaunch || 'review'; event.detail.headers['X-Training-Destination'] = this.dataset.destination; if (this.dataset.onDemand) event.detail.headers['X-On-Demand-Worker'] = this.dataset.onDemand; event.detail.headers['X-Training-Environment'] = this.dataset.environment; if (this.dataset.allowMixedGpuModels !== undefined) event.detail.parameters.__allow_mixed_gpu_models = this.dataset.allowMixedGpuModels"
     hx-vals="js:{...Alpine.store('trainer').localGpuFormFields}"
     hx-post="/api/training/start"
     hx-include="#trainer-form"
-    hx-target="{{ status_target }}"
+    hx-target="#training-status"
     hx-swap="innerHTML"
     hx-disabled-elt="this"
 {% endmacro %}
 
-{% macro launch_dialog(placement, remote_only=false) %}
+{% macro launch_dialog(placement) %}
     <template x-teleport="body">
         <dialog id="training-launch-picker-{{ placement }}" x-ref="picker" aria-labelledby="training-launch-title-{{ placement }}"
                 class="training-launch-dialog border border-secondary rounded p-3 text-start">
-            <h2 id="training-launch-title-{{ placement }}" class="h6"{% if not remote_only %} tabindex="-1"{% endif %}>
-                {{ 'Submit to GPU workers' if remote_only else 'Run training on' }}
-            </h2>
-            {% if remote_only %}
-                <p class="small text-muted" x-show="workers.length">Choose the worker you registered for your Vast.ai instance.</p>
-                <p class="small text-muted" x-show="!workers.length" role="status">
-                    No GPU workers are available. Rent a GPU on Vast.ai and register it in GPU Workers.
-                </p>
+            <h2 id="training-launch-title-{{ placement }}" class="h6" tabindex="-1" autofocus>Run training on</h2>
+            <button type="button" class="training-launch-local w-100 mb-3 text-start" @click="launch('local')">
+                <i class="fas fa-desktop fa-lg" aria-hidden="true"></i>
+                <span>
+                    <strong>Local</strong>
+                    <small class="d-block">This machine</small>
+                </span>
+                <span class="fw-semibold"><i class="fas fa-play fa-sm me-1" aria-hidden="true"></i>Run here</span>
+                <small x-show="localOutputDefault" x-text="'Output default · ' + localOutputDefault"></small>
+            </button>
+            <div class="worker-selection-tools justify-content-between mb-2" x-show="workers.length">
+                <h3 class="h6 mb-0">GPU workers</h3>
                 {% include 'components/worker_group_gpu_models.html' %}
-            {% else %}
-                <button type="button" class="training-launch-local w-100 mb-3 text-start" @click="launch('local')">
-                    <i class="fas fa-desktop fa-lg" aria-hidden="true"></i>
-                    <span>
-                        <strong>Local</strong>
-                        <small class="d-block">This machine</small>
-                    </span>
-                    <span class="fw-semibold"><i class="fas fa-play fa-sm me-1" aria-hidden="true"></i>Run here</span>
-                    <small x-show="localOutputDefault" x-text="'Output default · ' + localOutputDefault"></small>
-                </button>
-                <div class="worker-selection-tools justify-content-between mb-2" x-show="workers.length">
-                    <h3 class="h6 mb-0">GPU workers</h3>
-                    {% include 'components/worker_group_gpu_models.html' %}
-                </div>
-            {% endif %}
+            </div>
             <div class="list-group worker-group-list mb-3" x-show="workers.length">
                 {% with compact=true %}{% include 'components/worker_group_choices.html' %}{% endwith %}
             </div>
+            <p class="small text-muted" x-show="!workers.length && !replicateAvailable">
+                No GPU workers are available. Register a worker in GPU Workers to run on a remote machine.
+            </p>
             <div role="status">
                 <template x-for="issue in selectionIssues" :key="issue">
                     <small class="d-block mb-2" x-text="issue"></small>
@@ -49,14 +42,22 @@
             <small class="d-block mb-2" x-show.important="hasCompatiblePair()">Select hosts in rank order. The first checked host is rank 0.</small>
             <p x-show="selected.length > 1" x-text="groupSummary()"></p>
             <p class="small text-warning" role="status" x-show="selected.length && !canLaunchSelected">
-                {{ 'Review the selected workers.' if remote_only else 'Review the selected workers or choose Local to start on this machine.' }}
+                Review the selected workers or choose another destination.
             </p>
             <p class="small text-warning" role="status" x-show="startsOnDemand">
                 Starting this Vast.ai instance incurs GPU and transfer charges. SimpleTuner stops it when its queue empties.
                 Disk storage stays billable. If the instance was deleted, a new rental on the same machine can start within your approved rates.
             </p>
+            <div class="list-group training-launch-replicate mb-3" x-show="replicateAvailable">
+                <button type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2"
+                        aria-haspopup="dialog" @click="chooseReplicate()" data-testid="run-replicate">
+                    <i class="fas fa-cloud" aria-hidden="true"></i><strong>Replicate</strong>
+                    <small class="text-muted">Hosted GPUs</small>
+                    <i class="fas fa-chevron-right ms-auto" aria-hidden="true"></i>
+                </button>
+            </div>
             <div class="d-flex flex-wrap gap-2">
-                <button type="button" class="btn btn-primary btn-sm" :disabled="!canLaunchSelected" autofocus
+                <button type="button" class="btn btn-primary btn-sm" x-show="workers.length" :disabled="!canLaunchSelected"
                         @click="launch(selected.join(','))"
                         x-text="launchLabel">Review worker launch</button>
                 <button type="button" class="btn btn-outline-secondary btn-sm" @click="$refs.picker.close()">Cancel</button>

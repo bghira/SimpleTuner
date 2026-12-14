@@ -710,6 +710,7 @@ function trainerComponent() {
         },
          // Tab management
          activeTab: trainerTabFromLocation() || localStorage.getItem('activeTab') || 'basic',
+         replicateRun: null,
 
         switchTab(tabName, updateHash = true) {
             console.log('Alpine store switchTab called with:', tabName);
@@ -727,6 +728,7 @@ function trainerComponent() {
             }
 
             this.activeTab = tabName;
+            if (tabName !== 'cloud') this.replicateRun = null;
             localStorage.setItem('activeTab', tabName);
 
             // Update URL if needed

@@ -14,9 +14,10 @@ Replicate は ML モデルを実行するクラウドプラットフォームで
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. Web UI → Cloud タブ → **Validate** をクリックして確認
+3. **Cloud → Replicate** でプラグアイコンをクリックして API 接続をテストします。セットアップを完了し、**Configuration → Hardware** でデフォルトの GPU の種類と台数を選択します。
+4. **Run → Replicate** を選びます。デフォルトのハードウェアを確認するか、今回のジョブに限り別の構成を選びます。送信前に費用とアップロード内容を確認します。SimpleTuner はデータのアップロード前に選択したトレーニング設定を確認します。エラーがあれば修正して再送信してください。警告のみの場合はジョブが続行されます。
 
-個人のキーを使う場合は、**Cloud → Replicate → Settings → My API Credentials** でプロバイダーに **Replicate** を選び、キーを保存します。有効なキーが 1 つなら、名前にかかわらず自動的に使われます。複数ある場合は、使うキーに `api_token` という名前を付けます。個人のキーが選ばれていなければ、SimpleTuner は引き続きサーバーの共有トークンを使えます。
+個人のキーを使う場合は、**Cloud → Replicate → Configuration → My API Credentials** でプロバイダーに **Replicate** を選び、キーを保存します。有効なキーが 1 つなら、名前にかかわらず自動的に使われます。複数ある場合は、使うキーに `api_token` という名前を付けます。個人のキーが選ばれていなければ、SimpleTuner は引き続きサーバーの共有トークンを使えます。
 
 ## データフロー
 
@@ -49,7 +50,9 @@ Replicate は ML モデルを実行するクラウドプラットフォームで
 | H100 | 80GB | Replicate の料金を参照 | 大規模モデル、フル微調整 |
 | L40S | 48GB | Replicate の料金を参照 | 小規模な LoRA 学習 |
 
-WebUI の送信モーダルでは、ジョブごとにハードウェアプロファイルを選択できます。CLI では次のように指定します:
+**Don’t ask again** をオンにすると、次回からハードウェアの確認を省略し、デフォルトの構成を使います。送信前のジョブの確認は毎回行います。確認を再開するには **Cloud → Replicate → Configuration → Hardware** で **Ask me to confirm hardware on Run** をオンにします。
+
+CLI からもプロファイルを選択できます。
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4

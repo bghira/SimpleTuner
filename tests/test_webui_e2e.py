@@ -1185,11 +1185,16 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.dismiss_onboarding(driver)
             wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
             vast.click()
-            cloud = wait.until(EC.presence_of_element_located((By.ID, "cloud-vast-training-status")))
+            cloud, status = driver.execute_script(
+                """
+                const target = document.getElementById('training-status');
+                target.replaceChildren(document.createElement('div'), document.createElement('div'));
+                return [...target.children];
+                """
+            )
             driver.execute_script(
                 "arguments[0].innerHTML = arguments[1]", cloud, _vast_launch_notice(failed_id, "Other GPU", "worker-other")
             )
-            status = driver.find_element(By.ID, "training-status")
             driver.execute_script(
                 "arguments[0].innerHTML = arguments[1]", status, _vast_launch_notice(job_id, "Vast GPU", "worker-vast")
             )
@@ -3970,7 +3975,7 @@ class ResponsiveTrainerLayoutTestCase(WebUITestCase):
             labels = driver.find_elements(
                 By.CSS_SELECTOR, ".btn-view-json .btn-text, .header-actions .trainer-action-btn .btn-text"
             )
-            self.assertEqual(len(labels), 7)
+            self.assertEqual(len(labels), 6)
             for width in (1148, 1025, 1024, 1400, 1401):
                 with self.subTest(width=width):
                     driver.set_window_size(width, 900)
@@ -10986,68 +10991,30 @@ class RemoteAccessWizardTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("remote_access_wizard", scenario)
 
 
-class TrainerValidationToastTestCase(_TrainerPageMixin, WebUITestCase):
+class TrainerRunValidationTestCase(WebUITestCase):
     MAX_BROWSERS = 1
 
-    def test_cloud_validation_shows_a_toast_only_after_a_clean_result(self) -> None:
+    def test_run_shows_configuration_errors_without_a_separate_validation_step(self) -> None:
         self.with_sample_environment()
+        config_path = self.config_dir / "test-config" / "config.json"
+        config = json.loads(config_path.read_text())
+        config.update({"--num_train_epochs": 2, "--max_train_steps": 5})
+        config_path.write_text(json.dumps(config))
 
         def scenario(driver, _browser):
-            page = self._trainer_page(driver)
+            driver.get(f"{self.base_url}/web/trainer#basic")
             wait = WebDriverWait(driver, 10)
-            page.navigate_to_trainer()
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "input[name='tracker_project_name']")))
             self.dismiss_onboarding(driver)
-            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
-            self._show_configured_cloud_dashboard(driver)
-            valid = {
-                "--model_family": "flux",
-                "--model_type": "lora",
-                "--lora_rank": "16",
-                "--num_train_epochs": "1",
-                "--max_train_steps": "0",
-                "--pretrained_model_name_or_path": "fixture/model",
-                "--output_dir": str(self.config_dir / "output"),
-                "--tracker_project_name": "validation-fixture",
-            }
+            self.assertFalse(driver.find_elements(By.ID, "validateBtn"))
+            driver.execute_script("window.scrollTo(0, document.body.scrollHeight)")
+            wait.until(EC.element_to_be_clickable((By.ID, "runBtn"))).click()
+            error = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#training-status .alert-danger")))
+            self.assertIn("num_train_epochs and max_train_steps cannot both be set", error.text)
+            wait.until(lambda d: d.execute_script("return arguments[0].getBoundingClientRect().top >= 0", error))
+            self.assertTrue(driver.find_element(By.ID, "runBtn").is_enabled())
 
-            def validate(button_id, params):
-                driver.execute_script(
-                    """
-                    const [button, fields] = arguments;
-                    function useFixture(event) {
-                        if (event.detail.elt.id !== button) return;
-                        const params = event.detail.parameters;
-                        for (const key of Object.keys(params)) delete params[key];
-                        Object.assign(params, fields);
-                        document.body.removeEventListener('htmx:configRequest', useFixture);
-                    }
-                    document.body.addEventListener('htmx:configRequest', useFixture);
-                    """,
-                    button_id,
-                    valid | params,
-                )
-                page.click_element(By.ID, button_id)
-
-            toast = (
-                By.XPATH,
-                "//div[@id='toast-container']//div[@class='toast-body'][normalize-space(.)='Configuration valid. Ready to train.']",
-            )
-            validate("cloud-validate-btn", {"--num_train_epochs": "0"})
-            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#validation-results .alert-danger")))
-            self.assertFalse(driver.find_elements(*toast))
-
-            validate("cloud-validate-btn", {"--model_family": "unknown-fixture"})
-            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#validation-results .alert-warning")))
-            self.assertFalse(driver.find_elements(*toast))
-
-            for button in ("cloud-validate-btn", "validateBtn"):
-                validate(button, {})
-                growl = wait.until(EC.visibility_of_element_located(toast))
-                wait.until(lambda d: not d.find_element(By.ID, "validation-results").get_property("innerHTML").strip())
-                self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, "#toast-container .toast.success")), 1)
-                wait.until(EC.invisibility_of_element(growl))
-
-        self.for_each_browser("validation_toast", scenario)
+        self.for_each_browser("run_validation", scenario)
 
 
 class _CloudProviderPageMixin(_TrainerPageMixin):
@@ -11412,6 +11379,7 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
 
             toolbar = driver.find_element(By.CSS_SELECTOR, ".cloud-action-bar")
             self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, ".cloud-action-bar")), 1)
+            self.assertFalse(toolbar.find_elements(By.ID, "cloud-validate-btn"))
             settings = toolbar.find_element(By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']")
             billing = toolbar.find_element(By.CSS_SELECTOR, "a[title='Billing']")
             panel = driver.find_element(By.ID, "cloud-settings-panel")
@@ -11422,10 +11390,8 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 page.click_element(By.CSS_SELECTOR, f"[data-provider-tab='{provider}']")
                 controls = [el for el in toolbar.find_elements(By.CSS_SELECTOR, "button, a") if el.is_displayed()]
                 labels = [
-                    "Submit Job",
                     "",
                     "Worker Pools",
-                    "Validate Configuration",
                     "Job Queue",
                     "Configuration",
                     "Billing",
@@ -11477,12 +11443,8 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 wait.until(EC.invisibility_of_element(panel))
                 wait.until(lambda _d: settings.get_attribute("aria-expanded") == "false")
                 self.assertEqual(driver.switch_to.active_element, settings)
-                if provider == "replicate":
-                    toolbar.find_element(By.CLASS_NAME, "cloud-submit-btn").click()
-                    wizard = wait.until(EC.visibility_of_element_located((By.ID, "cloud-pre-submit")))
-                    self.assertFalse(driver.find_element(By.ID, "training-launch-picker-vast").is_displayed())
-                    wizard.find_element(By.CSS_SELECTOR, "[aria-label='Close submit dialog']").click()
-                    wait.until(EC.invisibility_of_element(wizard))
+                self.assertFalse(toolbar.find_elements(By.CLASS_NAME, "cloud-submit-btn"))
+                self.assertTrue(driver.find_element(By.ID, "runBtn").is_enabled())
 
         self.for_each_browser("cloud_toolbar_actions", scenario)
 
@@ -11677,9 +11639,9 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertEqual(driver.find_element(*replicate).get_attribute("aria-selected"), "true")
             self.assertFalse(driver.find_element(*panel).is_displayed())
             toolbar = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-action-bar")))
-            submit_job = toolbar.find_element(By.CLASS_NAME, "cloud-submit-btn")
-            self.assertFalse(submit_job.is_enabled())
-            self.assertEqual(submit_job.get_attribute("aria-controls"), "cloud-pre-submit")
+            self.assertFalse(toolbar.find_elements(By.CLASS_NAME, "cloud-submit-btn"))
+            run = driver.find_element(By.ID, "runBtn")
+            self.assertTrue(run.is_enabled())
             driver.execute_script(
                 """
                 const original = window.fetch.bind(window);
@@ -11712,8 +11674,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             driver.find_element(*vast).click()
             wait.until(EC.visibility_of_element_located(panel))
             self.assertEqual(driver.find_element(*vast).get_attribute("aria-selected"), "true")
-            self.assertTrue(submit_job.is_enabled())
-            self.assertEqual(submit_job.get_attribute("aria-controls"), "training-launch-picker-vast")
+            self.assertTrue(run.is_enabled())
             self.assertEqual(driver.execute_script("return window.vastSearches.length"), 0)
             self.assertEqual(driver.execute_script("return window.diskRequests"), [])
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-offers").is_displayed())
@@ -11847,11 +11808,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 self.assertEqual(tab.get_attribute("aria-selected"), "true")
                 visibility = EC.visibility_of_element_located if provider == vast else EC.invisibility_of_element_located
                 wait.until(visibility(marketplace))
-                submit = driver.find_element(By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn")
-                self.assertEqual(
-                    submit.get_attribute("aria-controls"),
-                    "training-launch-picker-vast" if provider == vast else "cloud-pre-submit",
-                )
+                self.assertTrue(driver.find_element(By.ID, "runBtn").is_enabled())
+                self.assertFalse(driver.find_elements(By.CLASS_NAME, "cloud-submit-btn"))
 
             assert_provider(replicate)
             driver.find_element(*vast).click()
@@ -12597,7 +12555,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector))).click()
 
             click("[data-provider-tab='vast']")
-            status = (By.ID, "cloud-vast-training-status")
+            status = (By.ID, "training-status")
             worker = "Vast #221174 · RTX 3090"
             failure = _vast_launch_failure(
                 "old",
@@ -12636,15 +12594,15 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                         window.launchRequests.push(event.detail.requestConfig.headers['X-Training-Destination']);
                     }
                 });
-                document.getElementById('cloud-vast-training-status').innerHTML = failure;
+                document.getElementById('training-status').innerHTML = failure;
                 """,
                 failure,
                 _vast_launch_notice("wjob-retry", worker, "old", waiting=True),
             )
-            actions = "#cloud-vast-training-status [data-vast-capacity] "
-            picker = "#training-launch-picker-vast "
+            actions = "#training-status [data-vast-capacity] "
+            picker = "#training-launch-picker-header "
             click(actions + "[data-worker-id]")
-            wait.until(EC.text_to_be_present_in_element((By.ID, "training-launch-picker-vast"), "Another GPU"))
+            wait.until(EC.text_to_be_present_in_element((By.ID, "training-launch-picker-header"), "Another GPU"))
             self.assertFalse(driver.find_elements(By.CSS_SELECTOR, picker + "input[value=old]"))
             click(picker + "input[value=new]")
             click(picker + ".btn-outline-secondary")
@@ -12665,7 +12623,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     driver.set_window_size(width, 950)
                 click(actions + "[data-job]")
                 wait.until(EC.visibility_of_element_located((By.ID, "vast-retry-dialog")))
-                for selector in (dialog, "#cloud-vast-training-status .alert"):
+                for selector in (dialog, "#training-status .alert"):
                     element = driver.find_element(By.CSS_SELECTOR, selector.strip())
                     self.assertTrue(
                         driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", element)
@@ -12724,7 +12682,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.dismiss_onboarding(driver)
             wait = WebDriverWait(driver, 15)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
-            status = (By.ID, "cloud-vast-training-status")
+            status = (By.ID, "training-status")
             driver.execute_script(
                 """
                 const [quote, started] = arguments;
@@ -12738,7 +12696,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     if (String(url).endsWith('/api/cloud/jobs/wjob-replace')) return Response.json({job:{status:'pending'}});
                     return original(url, options);
                 };
-                document.getElementById('cloud-vast-training-status').innerHTML = quote;
+                document.getElementById('training-status').innerHTML = quote;
                 """,
                 _vast_launch_failure(
                     "vast-7-test",
@@ -12759,7 +12717,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 _vast_launch_notice("wjob-replace", "Vast #31", "vast-7-test"),
             )
             wait.until(EC.text_to_be_present_in_element(status, "$0.243333/hr"))
-            review = driver.find_element(By.CSS_SELECTOR, "#cloud-vast-training-status [data-vast-replacement]")
+            review = driver.find_element(By.CSS_SELECTOR, "#training-status [data-vast-replacement]")
             self.assertNotIn("Plain text", review.text)
             self.assertIn("cannot be recovered", review.text)
             self.assertIn("future replacements", review.text)
@@ -12776,7 +12734,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 )
                 self.assertTrue(driver.execute_script("return arguments[0].scrollWidth <= arguments[0].clientWidth", review))
             self.assertEqual(driver.execute_script("return window.approvals"), [])
-            button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-vast-training-status [data-quote]")))
+            button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#training-status [data-quote]")))
             self.assertEqual(button.text, "Recreate and run")
             button.click()
             wait.until(EC.text_to_be_present_in_element(status, "is starting on Vast.ai"))
@@ -12831,8 +12789,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             """,
                 _vast_launch_failure("vast-7-test", 'Vast #31 "test"', "Missing settings", True),
             )
-            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn"))).click()
-            picker = (By.ID, "training-launch-picker-vast")
+            wait.until(EC.element_to_be_clickable((By.ID, "runBtn"))).click()
+            picker = (By.ID, "training-launch-picker-header")
             dialog = wait.until(EC.visibility_of_element_located(picker))
             wait.until(EC.text_to_be_present_in_element(picker, "On demand"))
             self.assertNotIn("Offline host", dialog.text)
@@ -12858,8 +12816,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             headers = wait.until(lambda d: d.execute_script("return window.launchHeaders"))
             self.assertEqual(headers["X-Training-Destination"], "vast-7-test")
             self.assertEqual(headers["X-On-Demand-Worker"], "vast-7-test")
-            status = (By.ID, "cloud-vast-training-status")
-            repair = (By.CSS_SELECTOR, "#cloud-vast-training-status .alert-danger [data-vast-repair] button")
+            status = (By.ID, "training-status")
+            repair = (By.CSS_SELECTOR, "#training-status .alert-danger [data-vast-repair] button")
             wait.until(EC.element_to_be_clickable(repair)).click()
             confirmation = wait.until(EC.alert_is_present())
             self.assertIn('Vast #31 "test"', confirmation.text)
@@ -12882,7 +12840,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("vast_on_demand", scenario)
 
-    def test_toolbar_submits_to_the_selected_worker_and_opens_the_queue(self):
+    def test_run_submits_to_the_selected_worker_and_opens_the_queue(self):
 
         import asyncio
         from unittest.mock import patch
@@ -12945,14 +12903,13 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.dismiss_onboarding(driver)
             wait = WebDriverWait(driver, 15)
             wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
-            submit = (By.CSS_SELECTOR, ".cloud-action-bar .cloud-submit-btn")
-            picker = (By.ID, "training-launch-picker-vast")
+            submit = (By.ID, "runBtn")
+            picker = (By.ID, "training-launch-picker-header")
             wait.until(EC.element_to_be_clickable(submit)).click()
             dialog = wait.until(EC.visibility_of_element_located(picker))
             self.assertIn("No GPU workers are available", dialog.text)
-            self.assertFalse(
-                dialog.find_element(By.XPATH, ".//button[normalize-space()='Review worker launch']").is_enabled()
-            )
+            self.assertNotIn("Review worker launch", dialog.text)
+            self.assertNotIn("Replicate", dialog.text)
             dialog.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").click()
 
             name = "Vast test worker"
@@ -12996,11 +12953,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 wait.until(EC.element_to_be_clickable(submit)).click()
                 dialog = wait.until(EC.visibility_of_element_located(picker))
                 wait.until(EC.text_to_be_present_in_element(picker, name))
-                self.assertNotIn("This machine", dialog.text)
+                self.assertIn("This machine", dialog.text)
                 dialog.find_element(By.CSS_SELECTOR, ".worker-group-list input[type='checkbox']").click()
                 run = (
                     By.XPATH,
-                    "//*[@id='training-launch-picker-vast']//button[normalize-space()='Review worker launch']",
+                    "//*[@id='training-launch-picker-header']//button[normalize-space()='Review worker launch']",
                 )
                 wait.until(EC.element_to_be_clickable(run)).click()
                 output = wait.until(EC.visibility_of_element_located((By.ID, "worker-output-dialog")))
@@ -13083,7 +13040,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     )
                 output.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
                 wait.until(EC.invisibility_of_element(output))
-                status = (By.ID, "cloud-vast-training-status")
+                status = (By.ID, "training-status")
                 wait.until(EC.text_to_be_present_in_element(status, f"submitted to {name}"))
                 job_id = driver.find_element(*status).text.split("Job ID: ")[-1].strip()
                 job = requests.get(f"{self.base_url}/api/cloud/jobs/{job_id}", timeout=5)
@@ -13873,263 +13830,147 @@ class CloudRealtimeIndicatorTestCase(_CloudProviderPageMixin, WebUITestCase):
         self.for_each_browser("cloud_realtime_indicator", scenario)
 
 
-class CloudHardwareProfileSubmitTestCase(_TrainerPageMixin, WebUITestCase):
-    """Test Replicate hardware profile modal persistence and submission."""
-
+class CloudHardwareProfileSubmitTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
-    def _open_cloud_tab(self, driver) -> None:
-        trainer_page = self._trainer_page(driver)
-        trainer_page.navigate_to_trainer()
+    def setUp(self):
+        super().setUp()
+        credentials = f"{self.base_url}/api/users/me/credentials"
+        requests.post(
+            credentials,
+            json={"provider": "replicate", "credential_name": "run-test", "value": "dummy-replicate-token"},
+            timeout=5,
+        ).raise_for_status()
+        self.addCleanup(requests.delete, f"{credentials}/replicate/run-test", timeout=5)
+
+    def _configure_replicate(self, driver):
+        driver.get(f"{self.base_url}/web/trainer#basic")
+        WebDriverWait(driver, 15).until(
+            EC.presence_of_element_located((By.CSS_SELECTOR, "input[name='tracker_project_name']"))
+        )
         self.dismiss_onboarding(driver)
-
-        cloud_tab = WebDriverWait(driver, 10).until(
-            EC.element_to_be_clickable((By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']"))
-        )
-        cloud_tab.click()
-        WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, "cloud-tab-content")))
-        trainer_page.wait_for_htmx()
-        WebDriverWait(driver, 10).until(
-            lambda d: d.execute_script(
-                "const el = document.querySelector('#cloud-tab-content');"
-                "const comp = el?._x_dataStack?.[0];"
-                "return !!(window.Alpine && comp && comp.preSubmitModal && typeof comp.openPreSubmitModal === 'function');"
-            )
-        )
-
-    def _install_cloud_modal_harness(self, driver) -> bool:
-        return driver.execute_script(
+        driver.execute_script(
             """
-            const el = document.querySelector('#cloud-tab-content');
-            const comp = el?._x_dataStack?.[0] || (window.Alpine && window.Alpine.$data ? window.Alpine.$data(el) : null);
-            if (!comp) { return false; }
-
-            const hardwareProfiles = [
-                { id: 'h100', label: 'H100', hardware_type: 'H100', cost_per_hour: 5.49, cost_per_second: 0.001525 },
-                { id: 'h100-x8', label: '8x H100', hardware_type: '8x H100', cost_per_hour: 43.92, cost_per_second: 0.0122 },
-                { id: 'l40s', label: 'L40S', hardware_type: 'L40S', cost_per_hour: 3.50, cost_per_second: 0.000972222 },
-                { id: 'l40s-x4', label: '4x L40S', hardware_type: '4x L40S', cost_per_hour: 14.00, cost_per_second: 0.003888888 },
-                { id: 'l40s-x8', label: '8x L40S', hardware_type: '8x L40S', cost_per_hour: 28.00, cost_per_second: 0.007777776 }
-            ];
-            window.__applyCloudHardwareHarness = () => {
-                comp.activeProvider = 'replicate';
-                comp.providers = [{
-                    id: 'replicate',
-                    name: 'Replicate',
-                    hardware_profile: 'l40s-x4',
-                    hardware_profiles: hardwareProfiles
-                }];
-                comp.providerConfig = { config: { hardware_profile: 'l40s-x4' }, cost_limit_enabled: false };
-                comp.selectedConfigName = 'default';
-                comp.webhookUrl = '';
-                comp.quickSubmitMode = false;
-                comp.isActiveProviderConfigured = () => true;
-                comp.getActiveProvider = () => ({ id: 'replicate', name: 'Replicate' });
-                comp.getReplicateHardwareProfiles = () => hardwareProfiles;
-                comp.getDefaultReplicateHardwareProfile = () => localStorage.getItem('cloud_replicate_hardware_profile') || 'l40s-x4';
-            };
-            window.__applyCloudHardwareHarness();
-            comp.preSubmitModal.hardwareProfile = '';
-            comp.loadDataUploadPreview = async () => {
-                comp.preSubmitModal.dataUploadPreview = {
-                    requires_upload: false,
-                    datasets: [],
-                    total_files: 0,
-                    total_size_mb: 0
-                };
-                comp.preSubmitModal.dataConsentConfirmed = true;
-            };
-            const originalFetch = window.fetch;
+            localStorage.setItem('cloud_onboarding', JSON.stringify({
+                data_understood: true, results_understood: true, cost_understood: true
+            }));
+            const original = window.fetch.bind(window);
+            window.submissions = [];
             window.fetch = async (url, options) => {
                 const request = new URL(url, location.origin);
+                if (request.pathname === '/api/cloud/providers') {
+                    const data = await (await original(url, options)).json();
+                    const provider = data.providers.find(p => p.id === 'replicate');
+                    provider.hardware_profile = 'l40s-x4';
+                    return Response.json(data);
+                }
+                if (request.pathname === '/api/cloud/providers/replicate/validate') return Response.json({valid:true});
                 if (request.pathname === '/api/cloud/cost-estimate') {
-                    const profile = hardwareProfiles.find(p => p.id === request.searchParams.get('hardware_profile'));
-                    return Response.json({has_estimate:true, estimated_cost_usd:profile.cost_per_hour,
-                                          hardware_cost_per_hour:profile.cost_per_hour});
+                    window.estimateProfile = request.searchParams.get('hardware_profile');
+                    const cost = window.estimateProfile === 'h100-x8' ? 43.92 : 14;
+                    return Response.json({has_estimate:true, estimated_cost_usd:cost, hardware_cost_per_hour:cost});
                 }
                 if (request.pathname === '/api/quotas/cost-estimate') {
                     const amount = Number(request.searchParams.get('estimated_cost'));
                     return Response.json({impacts:[{quota_type:'cost_daily', action:'block', would_exceed:amount>100,
                         current:0, after:amount, limit:100, percent_after:amount}]});
                 }
-                return originalFetch(url, options);
+                if (request.pathname === '/api/cloud/jobs/submit') {
+                    window.submissions.push(JSON.parse(options.body));
+                    return Response.json({success:true, job_id:'replicate-fixture'});
+                }
+                return original(url, options);
             };
-            comp.loadConfigPreview = async () => {
-                comp.preSubmitModal.configPreview = {};
-                comp.preSubmitModal.dataloaderPreview = [];
-            };
-            comp.checkWebhookReachability = async () => {
-                comp.preSubmitModal.webhookCheck = {
-                    tested: true,
-                    testing: false,
-                    success: true,
-                    error: null,
-                    skipped: false
-                };
-            };
-            comp.loadJobs = () => {};
-            comp.loadCostLimitStatus = () => {};
-            comp.submitJobToProvider = async (payload) => {
-                window.__lastCloudSubmitPayload = payload;
-                return { success: true, job_id: 'cloud-hardware-e2e' };
-            };
-            window.__cloudHardwareComponentReady = true;
-            return true;
             """
         )
 
-    def _open_modal(self, driver) -> None:
-        opened = driver.execute_async_script(
-            """
-            const done = arguments[0];
-            const el = document.querySelector('#cloud-tab-content');
-            const comp = el?._x_dataStack?.[0] || (window.Alpine && window.Alpine.$data ? window.Alpine.$data(el) : null);
-            if (!comp || typeof comp.openPreSubmitModal !== 'function') { done(false); return; }
-            if (typeof window.__applyCloudHardwareHarness === 'function') {
-                window.__applyCloudHardwareHarness();
-            }
-            comp.openPreSubmitModal().then(() => done(true)).catch((err) => {
-                console.error('openPreSubmitModal failed', err);
-                done(false);
-            });
-            """
-        )
-        self.assertTrue(opened)
-        WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".cloud-submit-modal.show")))
-        WebDriverWait(driver, 10).until(
-            EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='replicate-hardware-profile-select']"))
-        )
+    def _choose_replicate(self, driver):
+        wait = WebDriverWait(driver, 10)
+        wait.until(EC.element_to_be_clickable((By.ID, "runBtn"))).click()
+        picker = wait.until(EC.visibility_of_element_located((By.ID, "training-launch-picker-header")))
+        wait.until(EC.text_to_be_present_in_element((By.ID, "training-launch-picker-header"), "Replicate"))
+        self.assertLess(picker.text.index("Local"), picker.text.index("Replicate"))
+        picker.find_element(By.CSS_SELECTOR, "[data-testid='run-replicate']").click()
 
-    def test_replicate_hardware_profile_persists_and_submits(self) -> None:
-        self.with_sample_environment()
-
+    def test_run_override_is_temporary_and_skip_uses_the_default_after_reload(self):
         def scenario(driver, _browser):
-            driver.get(self.base_url)
-            driver.execute_script("localStorage.removeItem('cloud_replicate_hardware_profile');")
-            self._open_cloud_tab(driver)
-            self.assertTrue(self._install_cloud_modal_harness(driver))
-
-            self._open_modal(driver)
-            select_el = driver.find_element(By.CSS_SELECTOR, "[data-testid='replicate-hardware-profile-select']")
-            self.assertEqual(select_el.get_attribute("value"), "l40s-x4")
-
-            Select(select_el).select_by_value("h100-x8")
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script("return localStorage.getItem('cloud_replicate_hardware_profile');") == "h100-x8"
+            wait = WebDriverWait(driver, 15)
+            self._configure_replicate(driver)
+            self._choose_replicate(driver)
+            dialog = wait.until(EC.visibility_of_element_located((By.ID, "replicate-hardware-dialog")))
+            hardware = Select(dialog.find_element(By.ID, "replicate-run-profile"))
+            self.assertEqual(hardware.first_selected_option.get_attribute("value"), "l40s-x4")
+            self.assertCountEqual(
+                [option.get_attribute("value") for option in hardware.options],
+                [model + count for model in ("h100", "l40s") for count in ("", "-x2", "-x4", "-x8")],
             )
+            hardware.select_by_value("h100-x8")
+            dialog.find_element(By.CSS_SELECTOR, "input[type=checkbox]").click()
+            dialog.find_element(By.CSS_SELECTOR, ".btn-primary").click()
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-testid='cloud-submit-next-button']"))).click()
+            wait.until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-testid='quota-projection']"), "$43.92"))
+            self.assertEqual(driver.execute_script("return window.submissions"), [])
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-testid='cloud-submit-final-button']"))).click()
+            payload = wait.until(lambda d: d.execute_script("return window.submissions[0]"))
+            self.assertEqual(payload["hardware_profile"], "h100-x8")
+            self.assertTrue(payload["validate_config"])
+            self.assertIsNone(driver.execute_script("return localStorage.getItem('cloud_replicate_hardware_profile')"))
 
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script(
-                    "return Alpine.$data(document.querySelector('#cloud-tab-content')).preSubmitModal.quotaImpact?.impacts[0].after === 43.92"
-                )
+            self._configure_replicate(driver)
+            self._choose_replicate(driver)
+            wait.until(EC.visibility_of_element_located((By.ID, "cloud-pre-submit")))
+            wait.until(lambda d: d.execute_script("return window.estimateProfile") == "l40s-x4")
+            self.assertFalse(driver.find_element(By.ID, "replicate-hardware-dialog").is_displayed())
+            self.assertEqual(driver.execute_script("return window.submissions"), [])
+            driver.find_element(By.CSS_SELECTOR, "[aria-label='Close submit dialog']").click()
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']"))).click()
+            ask = wait.until(
+                EC.element_to_be_clickable((By.XPATH, "//label[contains(.,'Ask me to confirm hardware')]/input"))
             )
-            driver.execute_script(
-                "const el = document.querySelector('#cloud-tab-content');"
-                "const comp = el?._x_dataStack?.[0] || Alpine.$data(el);"
-                "comp.closePreSubmitModal();"
-            )
-            self._open_modal(driver)
-            select_el = driver.find_element(By.CSS_SELECTOR, "[data-testid='replicate-hardware-profile-select']")
-            self.assertEqual(select_el.get_attribute("value"), "h100-x8")
+            self.assertFalse(ask.is_selected())
+            ask.click()
+            driver.find_element(By.CSS_SELECTOR, "[aria-label='Close configuration']").click()
+            self._choose_replicate(driver)
+            wait.until(EC.visibility_of_element_located((By.ID, "replicate-hardware-dialog")))
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            self.assertEqual(driver.execute_script("return window.submissions"), [])
 
-            driver.refresh()
-            self._open_cloud_tab(driver)
-            self.assertTrue(self._install_cloud_modal_harness(driver))
-            self._open_modal(driver)
-            select_el = driver.find_element(By.CSS_SELECTOR, "[data-testid='replicate-hardware-profile-select']")
-            self.assertEqual(select_el.get_attribute("value"), "h100-x8")
+        self.for_each_browser("replicate_run_override", scenario)
 
-            next_button = WebDriverWait(driver, 5).until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-testid='cloud-submit-next-button']"))
-            )
-            next_button.click()
-            submit_button = WebDriverWait(driver, 5).until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-testid='cloud-submit-final-button']"))
-            )
-            WebDriverWait(driver, 5).until(
-                EC.text_to_be_present_in_element((By.CSS_SELECTOR, "[data-testid='quota-projection']"), "$43.92")
-            )
-            submit_button.click()
-
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script("return window.__lastCloudSubmitPayload?.hardware_profile;") == "h100-x8"
-            )
-
-        self.for_each_browser("test_replicate_hardware_profile_persists_and_submits", scenario)
-
-    def test_replicate_settings_hardware_buttons_update_cost_and_persist(self) -> None:
-        self.with_sample_environment()
-
+    def test_replicate_settings_hardware_buttons_update_cost_and_persist(self):
         def scenario(driver, _browser):
-            self._open_cloud_tab(driver)
-            driver.execute_script("localStorage.setItem('cloud_replicate_hardware_profile', 'h100-x8');")
-            self.assertTrue(self._install_cloud_modal_harness(driver))
-
-            driver.execute_script(
-                """
-                const comp = Alpine.$data(document.querySelector('#cloud-tab-content'));
-                comp.preSubmitModal.hardwareProfile = 'h100-x8';
-                comp.showSettingsPanel = true;
-                """
-            )
-
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script(
-                    "return Array.from(document.querySelectorAll('[data-testid=\"cloud-settings-hardware-profile\"]'))"
-                    ".filter((button) => button.offsetParent !== null).length === 2;"
+            self._configure_replicate(driver)
+            wait = WebDriverWait(driver, 15)
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']").click()
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']"))).click()
+            panel = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
+            h100, l40s = [
+                panel.find_element(
+                    By.XPATH, f".//button[@data-testid='cloud-settings-hardware-profile'][normalize-space()='{name}']"
                 )
+                for name in ("H100", "L40S")
+            ]
+            h100.click()
+            Select(panel.find_element(By.ID, "replicate-default-count")).select_by_value("h100-x8")
+            wait.until(lambda _: "$43.92/hr" in panel.text)
+            self.assertEqual(h100.get_attribute("aria-pressed"), "true")
+            l40s.click()
+            wait.until(lambda _: "$28.00/hr" in panel.text)
+            self.assertEqual(l40s.get_attribute("aria-pressed"), "true")
+            self.assertEqual(
+                driver.execute_script("return localStorage.getItem('cloud_replicate_hardware_profile')"), "l40s-x8"
             )
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script(
-                    "const panel = document.querySelector('.cloud-settings-panel');"
-                    "return panel && panel.innerText.includes('$43.92/hr') && "
-                    "panel.innerText.includes('$0.012200/sec');"
-                )
-            )
-
-            pressed_before = driver.execute_script(
-                """
-                return Array.from(document.querySelectorAll('[data-testid="cloud-settings-hardware-profile"]'))
-                    .filter((button) => button.offsetParent !== null)
-                    .map((button) => ({ text: button.innerText.trim(), pressed: button.getAttribute('aria-pressed') }));
-                """
-            )
-            self.assertIn({"text": "H100", "pressed": "true"}, pressed_before)
-            self.assertIn({"text": "L40S", "pressed": "false"}, pressed_before)
-
-            clicked = driver.execute_script(
-                """
-                const button = Array.from(document.querySelectorAll('[data-testid="cloud-settings-hardware-profile"]'))
-                    .find((candidate) => candidate.offsetParent !== null && candidate.innerText.trim() === 'L40S');
-                if (!button) { return false; }
-                button.click();
-                return true;
-                """
-            )
-            self.assertTrue(clicked)
-
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script("return localStorage.getItem('cloud_replicate_hardware_profile');") == "l40s-x8"
-            )
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script(
-                    "const panel = document.querySelector('.cloud-settings-panel');"
-                    "return panel && panel.innerText.includes('$28.00/hr') && "
-                    "panel.innerText.includes('$0.007778/sec');"
-                )
+            panel.find_element(By.CSS_SELECTOR, "[aria-label='Close configuration']").click()
+            driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='vast']").click()
+            self._choose_replicate(driver)
+            profile = wait.until(EC.visibility_of_element_located((By.ID, "replicate-run-profile")))
+            self.assertEqual(profile.get_attribute("value"), "l40s-x8")
+            self.assertEqual(
+                driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='replicate']").get_attribute("aria-selected"),
+                "true",
             )
 
-            pressed_after = driver.execute_script(
-                """
-                return Array.from(document.querySelectorAll('[data-testid="cloud-settings-hardware-profile"]'))
-                    .filter((button) => button.offsetParent !== null)
-                    .map((button) => ({ text: button.innerText.trim(), pressed: button.getAttribute('aria-pressed') }));
-                """
-            )
-            self.assertIn({"text": "H100", "pressed": "false"}, pressed_after)
-            self.assertIn({"text": "L40S", "pressed": "true"}, pressed_after)
-
-        self.for_each_browser("test_replicate_settings_hardware_buttons_update_cost_and_persist", scenario)
+        self.for_each_browser("replicate_default_profile", scenario)
 
 
 class CloudUploadStatusTestCase(_TrainerPageMixin, WebUITestCase):

@@ -665,20 +665,8 @@
     }
 
     setupButtonHandlers() {
-        const validateBtn = document.getElementById('validateBtn');
         const runBtn = document.getElementById('runBtn');
         const cancelBtn = document.getElementById('cancelBtn');
-
-        const validateUsesHTMX = validateBtn?.hasAttribute('hx-post');
-        if (validateBtn && !validateUsesHTMX && !validateBtn.dataset.listenerAdded) {
-            validateBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                this.handleValidate();
-            });
-            validateBtn.dataset.listenerAdded = 'true';
-        } else if (!validateBtn) {
-            console.error('Validate button not found');
-        }
 
         if (!runBtn) {
             console.error('Run button not found');
@@ -970,30 +958,6 @@
             }
         }
         return this.fsdpModal;
-    }
-
-    async handleValidate() {
-        // Starting validation
-        const payload = this.getPayload();
-        if (!payload) {
-            console.error('Failed to get payload');
-            return;
-        }
-        // Validation payload prepared
-
-        const button = document.getElementById('validateBtn');
-        this.setButtonLoading(button, true, 'Validating...');
-
-        try {
-            const response = await this.apiCall('/api/training/validate', payload);
-            // Validation completed successfully
-            this.handleResponse(response, 'Configuration validated successfully!');
-        } catch (error) {
-            console.error('Validation error:', error);
-            this.showError(error.message);
-        } finally {
-            this.setButtonLoading(button, false, '<i class="fas fa-check-circle"></i> Validate Config');
-        }
     }
 
     async handleRun() {

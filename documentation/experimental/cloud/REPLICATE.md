@@ -14,9 +14,10 @@ Replicate is a cloud platform for running ML models. SimpleTuner uses Replicate'
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. Open the web UI → Cloud tab → click **Validate** to verify
+3. In **Cloud → Replicate**, click the plug icon to test the API connection. Finish setup and choose a default GPU model and count under **Configuration → Hardware**.
+4. Choose **Run → Replicate**. Confirm your default or select different hardware for this job. Review costs and uploads before submitting. SimpleTuner checks the selected training configuration before uploading data. Fix any errors and submit again. Warnings allow the job to proceed.
 
-To use a personal key instead, save it under **Cloud → Replicate → Settings → My API Credentials** with the **Replicate** provider. A single active key is picked up automatically, whatever its name. If you have several Replicate keys, name the one you want to use `api_token`. Without a selected personal key, SimpleTuner can still use the shared server token.
+To use a personal key instead, save it under **Cloud → Replicate → Configuration → My API Credentials** with the **Replicate** provider. A single active key is picked up automatically, whatever its name. If you have several Replicate keys, name the one you want to use `api_token`. Without a selected personal key, SimpleTuner can still use the shared server token.
 
 ## Data Flow
 
@@ -49,7 +50,9 @@ See [Replicate Security Docs](https://replicate.com/docs/reference/security) for
 | H100 | 80GB | See Replicate pricing | Large models, full fine-tuning |
 | L40S | 48GB | See Replicate pricing | Smaller LoRA training |
 
-The WebUI submit modal lets you choose a hardware profile per job. From the CLI:
+**Don’t ask again** skips the hardware prompt and uses your default on future runs. You still review each job before submission. To restore the prompt, enable **Ask me to confirm hardware on Run** under **Cloud → Replicate → Configuration → Hardware**.
+
+You can also select a profile from the CLI.
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4

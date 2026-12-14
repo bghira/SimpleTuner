@@ -1,6 +1,7 @@
 """Exercise the actual HTTP submission, approval and idempotency boundaries."""
 
 import asyncio
+import json
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -75,6 +76,29 @@ class AdmissionTests(EnterpriseCase):
 
     async def decide(self, key, action="approve"):
         return await self.http.post(f"approvals/requests/{key}/{action}", json={"reason": "test"})
+
+    async def test_webui_checks_the_submitted_training_config_before_dispatch(self):
+        config = dict(model_family="flux", output_dir="output", tracker_project_name="demo", num_train_epochs=1)
+        invalid = await self.submit(validate_config=True, config=dict(config, max_train_steps=5))
+        self.assertFalse(invalid["success"])
+        self.assertIn("num_train_epochs and max_train_steps cannot both be set", invalid["error"])
+        self.client.run_job.assert_not_awaited()
+
+        accepted = await self.submit(validate_config=True, config=dict(config, model_family="unknown-fixture"))
+        self.assertTrue(accepted["success"], accepted)
+        self.assertIn("Unknown model family: unknown-fixture", accepted["config_warnings"])
+        self.client.run_job.assert_awaited_once()
+
+    async def test_webui_checks_the_selected_saved_configuration(self):
+        from simpletuner.simpletuner_sdk.server.services.webui_state import WebUIDefaults, WebUIStateStore
+
+        root = self.jobs._db_path.parent
+        (root / "selected.json").write_text(json.dumps({"--num_train_epochs": 0, "--max_train_steps": 0}))
+        with patch.object(WebUIStateStore, "load_defaults", return_value=WebUIDefaults(configs_dir=str(root))):
+            result = await self.submit(validate_config=True, config_name_to_load="selected", dataloader_config=[{}])
+        self.assertFalse(result["success"])
+        self.assertIn("You cannot set both to 0", result["error"])
+        self.client.run_job.assert_not_awaited()
 
     async def test_approval_dispatches_once_under_original_identity(self):
         key = await self.request()

@@ -14,9 +14,10 @@ Replicate 是用于运行机器学习模型的云平台。SimpleTuner 使用 Rep
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. 打开 Web UI → Cloud 选项卡 → 点击 **Validate** 验证
+3. 在 **Cloud → Replicate** 中，点击插头图标测试 API 连接。完成设置后，在 **Configuration → Hardware** 中选择默认 GPU 型号和数量。
+4. 选择 **Run → Replicate**，确认默认配置或仅为本次任务选择其他硬件。提交前请核对费用和要上传的数据。SimpleTuner 会在上传数据前检查所选的训练配置。如有错误，请修正后重新提交。仅有警告时，任务会继续。
 
-要使用个人密钥，请在 **Cloud → Replicate → Settings → My API Credentials** 中选择 **Replicate** 提供商并保存密钥。如果只有一个有效密钥，SimpleTuner 会自动使用它，无论其名称是什么。如果有多个 Replicate 密钥，请将要使用的密钥命名为 `api_token`。没有选定个人密钥时，SimpleTuner 仍可使用服务器的共享令牌。
+要使用个人密钥，请在 **Cloud → Replicate → Configuration → My API Credentials** 中选择 **Replicate** 提供商并保存密钥。如果只有一个有效密钥，SimpleTuner 会自动使用它，无论其名称是什么。如果有多个 Replicate 密钥，请将要使用的密钥命名为 `api_token`。没有选定个人密钥时，SimpleTuner 仍可使用服务器的共享令牌。
 
 ## 数据流向
 
@@ -49,7 +50,9 @@ Replicate 是用于运行机器学习模型的云平台。SimpleTuner 使用 Rep
 | H100 | 80GB | 参见 Replicate 价格 | 大模型、全量微调 |
 | L40S | 48GB | 参见 Replicate 价格 | 较小的 LoRA 训练 |
 
-WebUI 提交弹窗可为每个任务选择硬件配置。CLI 示例：
+勾选 **Don’t ask again** 后，后续运行将跳过硬件确认并使用默认配置。提交前仍需检查每个任务。要恢复提示，请在 **Cloud → Replicate → Configuration → Hardware** 中启用 **Ask me to confirm hardware on Run**。
+
+也可以通过 CLI 选择硬件配置。
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4

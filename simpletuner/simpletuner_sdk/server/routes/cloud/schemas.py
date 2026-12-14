@@ -91,6 +91,7 @@ class ProvidersListResponse(BaseModel):
 class SubmitJobRequest(BaseModel):
     """Request to submit a cloud training job."""
 
+    validate_config: bool = Field(False, description="Apply the WebUI training checks to the resolved configuration.")
     config: Optional[Dict[str, Any]] = None
     dataloader_config: Optional[List[Dict[str, Any]]] = None
     config_name_to_load: Optional[str] = None
@@ -153,6 +154,7 @@ class SubmitJobResponse(BaseModel):
     upload_id: Optional[str] = None
     cost_limit_warning: Optional[str] = None
     quota_warnings: List[str] = Field(default_factory=list)
+    config_warnings: List[str] = Field(default_factory=list)
     idempotent_hit: bool = Field(
         default=False, description="True if this response is for an existing job matched by idempotency_key"
     )
