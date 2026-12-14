@@ -329,6 +329,21 @@ class WorkerRepository(BaseSQLiteStore):
 
         return await loop.run_in_executor(None, _get)
 
+    async def providers_for_workers(self, worker_ids: set[str]) -> dict[str, str]:
+        """Resolve older job history without loading worker credentials or GPU inventories."""
+
+        def lookup():
+            with self.transaction() as conn:
+                return dict(
+                    conn.execute(
+                        """SELECT worker_id, provider FROM workers
+                       WHERE provider IS NOT NULL AND worker_id IN (SELECT value FROM json_each(?))""",
+                        (json.dumps(sorted(worker_ids)),),
+                    ).fetchall()
+                )
+
+        return await asyncio.to_thread(lookup)
+
     async def vast_worker_for_machine(self, user_id: int, host_id: int, machine_id: int) -> str | None:
         """Find the owner's standalone registration without touching its credentials."""
 

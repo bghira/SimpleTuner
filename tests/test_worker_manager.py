@@ -161,6 +161,9 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         ):
             await self.worker_manager._dispatch_group(job)
         commands = push.call_args.args[0]
+        self.assertEqual(
+            self.mock_job_store.update_job.await_args.args[1]["metadata"]["worker_providers"], ["vast", "worker"]
+        )
         main, text = commands["lead"]["dataloader"]
         self.assertTrue(Path(main["cache_dir_vae"]).is_relative_to(VAST_DATA))
         self.assertTrue(Path(text["cache_dir"]).is_relative_to(VAST_DATA))
@@ -774,6 +777,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
         self.assertIn("started_at", updates)
         self.assertIn("metadata", updates)
         self.assertEqual(updates["metadata"]["worker_id"], "worker-1")
+        self.assertEqual(updates["metadata"]["worker_providers"], ["worker"])
         payload = mock_push.call_args.args[1]
         self.assertEqual(payload["gpu_ids"], [2])
         self.assertTrue(payload["gpu_circuit_breaker_enabled"])
@@ -843,6 +847,7 @@ class TestWorkerManager(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.worker_manager._dispatch_job_to_worker(job, worker))
         payload = push.await_args.args[1]
         self.assertEqual(payload.pop("hf_token"), "fixture-hub-login")
+        self.assertEqual(self.mock_job_store.update_job.await_args.args[1]["metadata"]["worker_providers"], ["vast"])
         self.assertNotIn("fixture-hub-login", repr(payload))
         self.assertNotIn("fixture-hub-login", repr(job.metadata))
         self.assertNotIn("fixture-hub-login", repr(self.mock_job_store.update_job.await_args))

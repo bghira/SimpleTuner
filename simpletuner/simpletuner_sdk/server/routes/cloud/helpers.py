@@ -228,6 +228,32 @@ def get_period_days(period: str) -> int:
     return period_map.get(period, 30)
 
 
+async def _attribute_worker_jobs(jobs: list[dict]) -> None:
+    """Keep the worker transport separate from the providers that supplied its GPUs."""
+    from ...services.worker_repository import get_worker_repository
+
+    legacy = []
+    for job in jobs:
+        if job.get("provider") != "worker":
+            continue
+        metadata = job.get("metadata") or {}
+        if providers := metadata.get("worker_providers"):
+            job["worker_providers"] = providers
+        elif metadata.get("on_demand_instance"):
+            job["worker_providers"] = ["vast"]
+        else:
+            ids = metadata.get("worker_ids") or metadata.get("target_worker_ids")
+            if not ids and (worker_id := metadata.get("worker_id") or metadata.get("target_worker_id")):
+                ids = [worker_id]
+            if ids:
+                legacy.append((job, ids))
+
+    if legacy:
+        providers = await get_worker_repository().providers_for_workers({wid for _, ids in legacy for wid in ids})
+        for job, ids in legacy:
+            job["worker_providers"] = [providers.get(wid) or "worker" for wid in ids]
+
+
 async def enrich_jobs_with_queue_info(
     jobs: list,
     pending_statuses: tuple = ("pending", "queued"),
@@ -258,6 +284,8 @@ async def enrich_jobs_with_queue_info(
         status = jd.get("status", "")
         if status in (CloudJobStatus.PENDING.value, CloudJobStatus.QUEUED.value):
             pending_job_ids.append(jd.get("job_id"))
+
+    await _attribute_worker_jobs(job_dicts)
 
     # Batch fetch queue positions for pending jobs
     if pending_job_ids:

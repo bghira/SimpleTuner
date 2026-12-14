@@ -91,6 +91,12 @@ window.jobQueueManager = function jobQueueManager() {
             }
         },
 
+        providerLabel(job) {
+            if (job.provider !== 'worker' || !job.worker_providers?.length) return job.provider;
+            const names = {vast: 'Vast.ai', replicate: 'Replicate'};
+            return [...new Set(job.worker_providers)].map(key => names[key] || key).join(' + ');
+        },
+
         executionTarget(job) {
             if (job.provider === 'worker') return { label: 'GPU worker', icon: 'fa-server' };
             if (job.provider === 'kubeflow') return { label: 'Kubeflow', icon: 'fa-cubes' };

@@ -221,7 +221,7 @@
                                             <template x-if="job.provider">
                                                 <span>
                                                     <span class="job-separator">•</span>
-                                                    <span class="job-provider" x-text="job.provider"></span>
+                                                    <span class="job-provider" x-text="providerLabel(job)"></span>
                                                 </span>
                                             </template>
                                         </div>
@@ -312,7 +312,7 @@
                             <template x-if="selectedJob.provider">
                                 <div class="detail-row">
                                     <span class="detail-label">Provider</span>
-                                    <span class="detail-value" x-text="selectedJob.provider"></span>
+                                    <span class="detail-value" x-text="providerLabel(selectedJob)"></span>
                                 </div>
                             </template>
                             <template x-if="selectedJob.hardware_type">
