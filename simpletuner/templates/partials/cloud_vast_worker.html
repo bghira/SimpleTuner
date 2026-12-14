@@ -72,3 +72,39 @@
         </div>
     </template>
 </dialog>
+
+<dialog class="vast-worker-dialog" x-ref="poolResultsDialog" aria-labelledby="vast-pool-results-title"
+        @cancel="if (hostBusy) $event.preventDefault()" @close="poolResults = []; if (!checkedOfferIds.length) bulkPoolName = ''">
+    <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+        <h3 class="h5 mb-0 text-break" id="vast-pool-results-title" x-text="'Pool · ' + bulkPoolName.trim()"></h3>
+        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="hostBusy"
+                @click="$refs.poolResultsDialog.close()">Close</button>
+    </div>
+    <p role="status" x-text="hostBusy ? 'Processed ' + poolResults.length + ' of ' + checkedOfferIds.length + ' offers'
+        : (poolResults.length - checkedOfferIds.length) + ' of ' + poolResults.length + ' offers added'"></p>
+    <p class="text-warning" x-show="!hostBusy && checkedOfferIds.length">Failed offers stay checked. After closing, use Add selected to pool to retry.</p>
+    <div class="small text-break" x-show="poolResults.some(row => row.token)">
+        <p>Copy each new worker token now. Tokens are shown only once. No instance was rented.</p>
+        <p>Use <code x-text="settings?.worker_image"></code> in Entrypoint mode with <code>simpletuner worker</code>.
+            <a href="{{ docs_url('DOCKER.md') }}" target="_blank" rel="noopener noreferrer">Worker setup guide</a></p>
+        <p>SIMPLETUNER_ORCHESTRATOR_URL<br><code x-text="settings?.orchestrator_url || 'Your reachable orchestrator URL'"></code></p>
+    </div>
+    <template x-for="row in poolResults" :key="row.offer.id">
+        <div class="border-top py-2 text-break">
+            <strong x-text="row.offer.gpu_name + ' · Host #' + row.offer.host_id + ' · Machine #' + row.offer.machine_id"></strong>
+            <div x-text="'Offer #' + row.offer.id"></div>
+            <div class="text-danger" x-show="row.error" x-text="row.error"></div>
+            <div x-show="!row.error && !row.worker_id">Host added</div>
+            <div x-show="row.worker_id">
+                <span x-text="row.token ? 'New GPU worker' : 'Existing GPU worker'"></span>
+                <code x-text="row.worker_id"></code>
+            </div>
+            <template x-if="row.token">
+                <label class="d-block small mt-1">
+                    SIMPLETUNER_WORKER_TOKEN
+                    <input readonly class="form-control form-control-sm" :value="row.token" @click="$el.select()">
+                </label>
+            </template>
+        </div>
+    </template>
+</dialog>

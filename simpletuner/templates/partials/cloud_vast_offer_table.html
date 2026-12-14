@@ -9,7 +9,7 @@
     </th>
 {% endmacro %}
 
-<div class="vast-results" x-show="offers.length">
+<div class="vast-results" x-show="offers.length" x-data="{pageChecks: {}}" x-effect="pageChecks = pageSelection">
     <div class="vast-table-tools">
         <label class="d-flex align-items-center gap-2 me-auto">
             Show
@@ -34,11 +34,31 @@
                    aria-label="Search table" x-model="offerQuery" @input.stop="offerPage = 1" @change.stop>
         </label>
     </div>
+    <form class="vast-bulk-pool gap-2 align-items-center mb-3" @submit.prevent="addSelectedToPool()">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span role="status" x-text="checkedOfferIds.length + ' selected' + (pageChecks.hidden ? ' (' + pageChecks.hidden + ' off page)' : '')"></span>
+            <button type="button" class="pool-inline-link" x-show="checkedOfferIds.length"
+                    @click="checkedOfferIds = []">Clear selection</button>
+        </div>
+        <input type="text" class="form-control form-control-sm" aria-label="Pool for selected offers"
+               placeholder="New or existing pool" list="vast-pool-names" required maxlength="64"
+               x-model="bulkPoolName" @input.stop @change.stop>
+        <button type="submit" class="btn btn-primary btn-sm"
+                :disabled="!checkedOfferIds.length || !bulkPoolName.trim() || !settings || hostBusy || workerBusy">
+            Add selected to pool
+        </button>
+    </form>
     <div class="table-responsive" tabindex="0" role="region" aria-label="Vast.ai offer comparison">
         <table class="table align-middle mb-0">
             <caption class="visually-hidden">GPU offers. Select a column heading to sort.</caption>
             <thead>
                 <tr>
+                    <th scope="col" class="vast-check">
+                        <input type="checkbox" class="m-0" aria-label="Select all offers on this page"
+                               :disabled="!pageChecks.ids?.length" :checked="pageChecks.all"
+                               x-effect="$el.indeterminate = pageChecks.partial"
+                               @change.stop="checkOfferPage($el.checked)" @input.stop>
+                    </th>
                     {{ sort_header('gpu_name', 'GPU') }}
                     {{ sort_header('country', 'Country') }}
                     <th scope="col" class="vast-network"
@@ -55,12 +75,16 @@
                     </th>
                     {{ sort_header('usd_per_hour', 'Base $/hr') }}
                     {{ sort_header('estimatedUsdPerHour', 'Estimated $/hr') }}
-                    <th scope="col"><span class="visually-hidden">Select offer</span></th>
+                    <th scope="col"><span class="visually-hidden">Offer details</span></th>
                 </tr>
             </thead>
             <template x-for="offer in visibleOffers" :key="offer.id">
                 <tbody :class="{'vast-selected': selectedOfferId === offer.id}">
                     <tr class="vast-offer" @click="selectOffer(offer.id)">
+                        <td class="vast-check" @click.stop>
+                            <input type="checkbox" class="m-0" :aria-label="'Select offer #' + offer.id + ' · ' + offer.cells.gpu_name"
+                                   :value="offer.id" x-model.number="checkedOfferIds" @change.stop @input.stop>
+                        </td>
                         <td class="fw-semibold" x-text="offer.cells.gpu_name"></td>
                         <td class="text-center">
                             <span role="img" class="vast-flag" :aria-label="offer.country || 'Country unknown'"
@@ -89,10 +113,10 @@
                         </td>
                         <td><button type="button" class="btn btn-sm btn-outline-secondary"
                                     :aria-expanded="selectedOfferId === offer.id" :aria-controls="'vast-details-' + offer.id"
-                                    x-text="selectedOfferId === offer.id ? 'Close' : 'Select'"></button></td>
+                                    x-text="selectedOfferId === offer.id ? 'Close' : 'Details'"></button></td>
                     </tr>
                     <tr x-show="selectedOfferId === offer.id" :id="'vast-details-' + offer.id">
-                        <td colspan="6" class="vast-offer-details text-start">
+                        <td colspan="7" class="vast-offer-details text-start">
                             <div class="vast-detail-content">
                                 <div class="vast-detail-header">
                                     <div class="d-flex flex-wrap align-items-baseline gap-3">

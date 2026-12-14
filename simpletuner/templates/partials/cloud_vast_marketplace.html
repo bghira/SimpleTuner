@@ -216,7 +216,10 @@
                         x-show="settings?.can_register && searchFilters?.pool && !volumeId"
                         @click="$dispatch('open-worker-pools', {pool: searchFilters.pool,
                             filters: {...searchFilters, download_tib: downloadTiB ?? 0, upload_tib: uploadTiB ?? 0}})">Compare pool offers</button>
-                <span class="small text-muted me-auto" x-show="offers.length">Select an offer to inspect the host.</span>
+                <span class="small text-muted me-auto" x-show="offers.length">
+                    Click a row for details. Check offers to save their hosts to a pool.
+                    <span x-show="settings?.can_register">This also registers GPU workers for manual setup at no charge.</span>
+                </span>
                 <button type="button" class="btn btn-sm btn-outline-secondary" @click="$store.trainer.activateTab('workers')">GPU Workers</button>
             </div>
             {% include 'partials/cloud_vast_offer_table.html' %}

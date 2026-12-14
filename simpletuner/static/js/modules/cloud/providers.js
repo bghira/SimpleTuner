@@ -343,6 +343,10 @@ window.cloudVastMarketplace = function() {
         style: 'currency', currency: 'USD', maximumFractionDigits: 6,
     });
 
+    function newWorkerRequestId() {
+        return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
     const searchDefaults = {
         numGpus: 1,
         minVram: 24,
@@ -361,7 +365,7 @@ window.cloudVastMarketplace = function() {
     return {
         vastPanel: null,
         settings: null,
-        preferences: {pools: {}, bans: {}, hero_dismissed: false},
+        preferences: {pool_names: [], pools: {}, bans: {}, hero_dismissed: false},
         settingsError: '',
         hostBusy: false,
         hostError: '',
@@ -416,6 +420,9 @@ window.cloudVastMarketplace = function() {
         banNote: '',
         searchFilters: null,
         selectedOfferId: null,
+        checkedOfferIds: [],
+        bulkPoolName: '',
+        poolResults: [],
         workerOffer: null,
         workerPoolName: null,
         workerOutput: '',
@@ -517,24 +524,28 @@ window.cloudVastMarketplace = function() {
             });
         },
 
+        writeVast(path, method, data) {
+            return this.vastRequest('/api/cloud/providers/vast/' + path, {
+                method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
+            });
+        },
+
         async updateHosts(path, method, data) {
             if (this.hostBusy) return;
             this.hostBusy = true;
             this.hostError = '';
             try {
-                this.preferences = await this.vastRequest('/api/cloud/providers/vast/' + path, {
-                    method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
-                });
+                this.preferences = await this.writeVast(path, method, data);
                 this.poolName = '';
                 this.manualBan = false;
                 this.banId = '';
                 this.banNote = '';
                 if (this.hostPool && !Object.hasOwn(this.preferences.pools, this.hostPool)) this.hostPool = '';
                 if (this.searchFilters?.pool && !Object.hasOwn(this.preferences.pools, this.searchFilters.pool)) {
-                    this.offers = [];
-                    this.searched = false;
+                    this.resetOffers();
                 } else {
                     this.offers = this.offers.filter(offer => this.hostAllowed(offer.host_id));
+                    this.checkedOfferIds = this.checkedOfferIds.filter(id => this.offers.some(offer => offer.id === id));
                 }
                 this.offerPage = Math.min(this.offerPage, this.offerPages || 1);
                 if (this.preferences.hero_dismissed && !this.vastPanel) this.openVastPanel('offers');
@@ -579,6 +590,56 @@ window.cloudVastMarketplace = function() {
             this.hostError = '';
         },
 
+        get pageSelection() {
+            const ids = this.visibleOffers.map(offer => offer.id);
+            const count = ids.filter(id => this.checkedOfferIds.includes(id)).length;
+            return {
+                ids,
+                all: count > 0 && count === ids.length,
+                partial: count > 0 && count < ids.length,
+                hidden: this.checkedOfferIds.length - count,
+            };
+        },
+
+        checkOfferPage(checked) {
+            const {ids} = this.pageSelection;
+            this.checkedOfferIds = checked
+                ? [...new Set([...this.checkedOfferIds, ...ids])]
+                : this.checkedOfferIds.filter(id => !ids.includes(id));
+        },
+
+        async addSelectedToPool() {
+            const pool = this.bulkPoolName.trim();
+            if (this.hostBusy || this.workerBusy || !pool || !this.settings) return;
+            const offers = this.offers.filter(offer => this.checkedOfferIds.includes(offer.id));
+            if (!offers.length) return;
+
+            const register = this.settings.can_register;
+            this.$refs.poolResultsDialog.showModal();
+            this.hostBusy = true;
+            this.hostError = '';
+            this.poolResults = [];
+            for (const offer of offers) {
+                try {
+                    if (register) {
+                        const {preferences, worker_id, token} = await this.requestVastWorker(offer, {
+                            request_id: newWorkerRequestId(), deployment: 'manual', add_to_pool: pool,
+                        });
+                        this.preferences = preferences;
+                        this.poolResults.push({offer, worker_id, token});
+                    } else {
+                        this.preferences = await this.writeVast('hosts/' + offer.host_id + '/pool', 'PUT', {pool});
+                        this.poolResults.push({offer});
+                    }
+                } catch (error) {
+                    this.poolResults.push({offer, error: error.message});
+                }
+            }
+            this.checkedOfferIds = this.poolResults.filter(row => row.error).map(row => row.offer.id);
+            this.hostBusy = false;
+            if (this.poolResults.some(row => row.worker_id)) window.dispatchEvent(new CustomEvent('worker-registered'));
+        },
+
         addOfferToPool(offer) {
             const pool = this.poolName.trim();
             if (this.hostBusy || this.workerBusy || !pool || !this.settings) return;
@@ -593,29 +654,31 @@ window.cloudVastMarketplace = function() {
             this.workerOffer = offer;
             this.workerPoolName = pool;
             this.workerOutput = '';
-            this.workerRequestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+            this.workerRequestId = newWorkerRequestId();
             this.workerError = '';
             this.storageOnly = false;
             this.deleteStopped = true;
             this.$refs.workerDialog.showModal();
         },
 
+        requestVastWorker(offer, options) {
+            return this.writeVast('workers', 'POST', {
+                ...this.searchFilters, ...options,
+                offer_id: offer.id, host_id: offer.host_id, machine_id: offer.machine_id,
+                max_usd_per_hour: offer.usd_per_hour, max_storage_usd_per_gb_month: offer.storage_usd_per_gb_month,
+            });
+        },
+
         async registerVastWorker(deployment) {
             if (this.workerBusy) return;
             this.workerBusy = true;
             this.workerError = '';
-            const offer = this.workerOffer;
             try {
-                this.workerResult = await this.vastRequest('/api/cloud/providers/vast/workers', {
-                    method: 'POST', headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({
-                        output_destination: this.workerOutput || undefined,
-                        ...this.searchFilters, request_id: this.workerRequestId, deployment,
-                        add_to_pool: this.workerPoolName || undefined,
-                        delete_stopped: deployment === 'manual' ? undefined : this.deleteStopped,
-                        offer_id: offer.id, host_id: offer.host_id, machine_id: offer.machine_id,
-                        max_usd_per_hour: offer.usd_per_hour, max_storage_usd_per_gb_month: offer.storage_usd_per_gb_month,
-                    }),
+                this.workerResult = await this.requestVastWorker(this.workerOffer, {
+                    output_destination: this.workerOutput || undefined,
+                    request_id: this.workerRequestId, deployment,
+                    add_to_pool: this.workerPoolName || undefined,
+                    delete_stopped: deployment === 'manual' ? undefined : this.deleteStopped,
                 });
                 if (this.workerPoolName) {
                     this.preferences = this.workerResult.preferences;
@@ -822,10 +885,17 @@ window.cloudVastMarketplace = function() {
             return this.search();
         },
 
-        clearVolumeFilter() {
-            this.volumeId = null;
+        resetOffers() {
             this.offers = [];
             this.searched = false;
+            this.selectedOfferId = null;
+            this.checkedOfferIds = [];
+            this.bulkPoolName = '';
+        },
+
+        clearVolumeFilter() {
+            this.volumeId = null;
+            this.resetOffers();
             this.error = '';
         },
 
@@ -836,9 +906,8 @@ window.cloudVastMarketplace = function() {
             if (remember) this.rememberSearch();
             this.loading = true;
             this.error = '';
-            this.offers = [];
+            this.resetOffers();
             this.clearOfferFilters();
-            this.selectedOfferId = null;
             this.searchFilters = {
                 num_gpus: this.numGpus,
                 min_vram_gb: this.minVram,
