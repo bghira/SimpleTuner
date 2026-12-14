@@ -2221,45 +2221,122 @@ optgroup option {
     color: var(--text-primary);
 }
 
-.training-launch-dialog[open]:has(.training-launch-local) {
+dialog.launch-modal,
+.launch-modal .modal-content {
+    background-color: var(--slate-800) !important;
+    color: var(--text-primary);
+}
+
+.launch-modal .modal-title {
+    color: inherit !important;
+}
+
+dialog.launch-modal {
+    width: min(45rem, calc(100% - 2rem));
+    max-height: calc(100dvh - 2rem);
+    padding: 0;
+    border: 1px solid var(--modal-border);
+    border-radius: var(--border-radius-md);
+    box-shadow: var(--shadow-modal);
+}
+
+dialog.launch-modal::backdrop {
+    background: var(--black-50);
+}
+
+dialog.launch-modal[open],
+.training-launch-options {
     display: flex;
     flex-direction: column;
 }
 
-.training-launch-local ~ .worker-group-list {
+dialog.launch-modal .modal-header {
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--bs-secondary);
+}
+
+dialog.launch-modal .modal-body {
+    overflow-y: auto;
+    padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+dialog.launch-modal .modal-footer {
+    gap: 0.5rem;
+    padding: 0.625rem 1rem;
+    border-top: 1px solid var(--bs-secondary);
+}
+
+.training-launch-options {
+    --field-bg: var(--card-bg);
+    --text-muted: var(--text-tertiary);
+    gap: 0.75rem;
+    min-height: 0;
+}
+
+.training-launch-options .worker-group-list {
     min-height: 4rem;
     overflow-y: auto;
 }
 
-.training-launch-local {
+.training-launch-option {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     column-gap: 0.875rem;
+    flex-shrink: 0;
     padding: 0.75rem 1rem;
-    background: color-mix(in srgb, var(--accent-purple) 14%, var(--field-bg));
+    text-align: left;
+    background: var(--indigo-bg);
     color: var(--text-primary);
-    border: 1px solid var(--accent-purple);
+    border: 1px solid var(--indigo-border);
     border-radius: var(--border-radius-md);
+    transition-property: background-color, border-color;
     overflow-wrap: anywhere;
 }
 
-.training-launch-local small {
-    color: var(--text-secondary);
+.training-launch-option .wizard-icon {
+    width: 2.75rem;
+    height: 2.75rem;
+    font-size: 1.25rem;
 }
 
-.training-launch-local > small {
-    grid-column: 2 / -1;
+.training-launch-option small {
+    display: block;
+    color: var(--text-tertiary);
 }
 
-.training-launch-local:hover,
-.training-launch-local:focus-visible {
-    background: color-mix(in srgb, var(--accent-purple) 28%, var(--field-bg));
+.training-launch-option:is(:hover, :focus-visible) {
+    border-color: var(--indigo-400);
+    background: var(--indigo-bg-hover);
 }
 
-.training-launch-local:focus-visible {
+.training-launch-option:focus-visible {
     outline: 2px solid var(--text-primary);
     outline-offset: 2px;
+}
+
+@media (max-width: 380px) {
+    .training-launch-option {
+        padding-inline: 0.625rem;
+        column-gap: 0.5rem;
+    }
+
+    .training-launch-option .wizard-icon {
+        width: 2.25rem;
+        height: 2.25rem;
+    }
+
+    .training-launch-option .fw-semibold {
+        font-size: 0.875rem;
+    }
+
+    dialog.launch-modal .modal-footer .btn {
+        padding-inline: 0.625rem;
+    }
+
+    .cloud-submit-modal .modal-title {
+        font-size: 1rem;
+    }
 }
 
 #vast-retry-dialog {
@@ -2600,7 +2677,13 @@ optgroup option {
 
 /* Mobile fullscreen adjustments */
 @media (max-width: 575.98px) {
+    .cloud-submit-modal dialog,
     .cloud-submit-modal .modal-content {
+        width: 100%;
+        max-width: none;
+        height: 100dvh;
+        max-height: 100dvh;
+        border: 0;
         border-radius: 0;
     }
 
@@ -2627,6 +2710,7 @@ optgroup option {
     }
 
     .cloud-submit-modal .modal-footer .btn {
+        justify-content: center;
         padding: 0.75rem 1rem;
         font-size: 1rem;
     }

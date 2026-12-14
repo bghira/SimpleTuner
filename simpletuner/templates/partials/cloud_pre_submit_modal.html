@@ -1,44 +1,53 @@
-<dialog id="replicate-hardware-dialog" x-ref="replicateHardware" aria-labelledby="replicate-hardware-title"
-        class="training-launch-dialog border border-secondary rounded p-4">
-    <h2 class="h5" id="replicate-hardware-title">Run on Replicate</h2>
-    <p class="small text-muted">
-        Your default is <strong x-text="getSelectedReplicateHardwareProfile()?.label"></strong>.
-        Choose different hardware for this run only.
-    </p>
-    <label class="form-label" for="replicate-run-profile">Hardware for this run</label>
-    <select id="replicate-run-profile" class="form-select mb-3" autofocus data-testid="replicate-hardware-profile-select"
-            x-model="hardwarePrompt.profile" @change.stop>
-        <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
-            <option :value="profile.id" x-text="profile.label + (profile.cost_per_hour != null ? ' · $' + profile.cost_per_hour.toFixed(2) + '/hr' : '')"></option>
-        </template>
-    </select>
-    <label class="form-check mb-3">
-        <input type="checkbox" class="form-check-input" x-model="hardwarePrompt.skip" @change.stop>
-        <span class="form-check-label">Don’t ask again. Use my default for future runs.</span>
-    </label>
-    <div class="d-flex justify-content-end gap-2">
+<dialog id="replicate-hardware-dialog" x-ref="replicateHardware" aria-labelledby="replicate-hardware-title" class="launch-modal">
+    <div class="modal-header">
+        <h2 class="modal-title h5" id="replicate-hardware-title">
+            <i class="fas fa-cloud me-2" aria-hidden="true"></i>Run on Replicate
+        </h2>
+    </div>
+    <div class="modal-body">
+        <div class="text-center mb-4">
+            <div class="wizard-icon mb-3"><i class="fas fa-microchip fa-2x text-info" aria-hidden="true"></i></div>
+            <h3 id="replicate-run-label" class="h4 mb-1">Hardware for this run</h3>
+            <p class="text-muted mb-0" id="replicate-run-default">
+                Your default is <strong x-text="getSelectedReplicateHardwareProfile()?.label"></strong>.
+                Changes apply to this run only.
+            </p>
+        </div>
+        <div class="col-md-8 mx-auto">
+            <select id="replicate-run-profile" class="form-select mb-3" autofocus data-testid="replicate-hardware-profile-select"
+                    aria-labelledby="replicate-run-label" aria-describedby="replicate-run-default" x-model="hardwarePrompt.profile" @change.stop>
+                <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
+                    <option :value="profile.id" x-text="profile.label + (profile.cost_per_hour != null ? ' · $' + profile.cost_per_hour.toFixed(2) + '/hr' : '')"></option>
+                </template>
+            </select>
+            <label class="form-check mb-0">
+                <input type="checkbox" class="form-check-input" x-model="hardwarePrompt.skip" @change.stop>
+                <span class="form-check-label">Don’t ask again. Use my default for future runs.</span>
+            </label>
+        </div>
+    </div>
+    <div class="modal-footer">
         <button type="button" class="btn btn-outline-secondary" @click="$refs.replicateHardware.close()">Cancel</button>
         <button type="button" class="btn btn-primary" @click="confirmReplicateHardware()"
-                :disabled="!getReplicateHardwareProfiles().some(p => p.id === hardwarePrompt.profile)">Continue</button>
+                :disabled="!getReplicateHardwareProfiles().some(p => p.id === hardwarePrompt.profile)">
+            Continue<i class="fas fa-chevron-right ms-1" aria-hidden="true"></i>
+        </button>
     </div>
 </dialog>
 
-<!-- partials/cloud_pre_submit_modal.html - Pre-submit wizard modal -->
-<div id="cloud-pre-submit" class="modal fade cloud-submit-modal"
-     :class="{ 'show d-block': preSubmitModal.open }"
-     tabindex="-1" role="dialog" aria-labelledby="cloud-submit-heading"
-     x-show="preSubmitModal.open"
-     @keydown.escape="closePreSubmitModal()">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down">
-        <div class="modal-content bg-dark">
+<div class="cloud-submit-modal">
+    <dialog id="cloud-pre-submit" class="launch-modal" aria-labelledby="cloud-submit-heading"
+            x-effect="if (preSubmitModal.open) { $el.showModal() } else { $el.close() }"
+            @cancel.prevent="closePreSubmitModal()" @click.self="closePreSubmitModal()">
+        <div class="modal-content">
             <!-- Header -->
-            <div class="modal-header border-secondary py-2">
-                <h5 id="cloud-submit-heading" class="modal-title d-flex align-items-center">
-                    <i class="fas fa-cloud-upload-alt me-2"></i>
+            <div class="modal-header">
+                <h5 id="cloud-submit-heading" class="modal-title d-flex align-items-center" tabindex="-1" autofocus>
+                    <i class="fas fa-cloud me-2" aria-hidden="true"></i>
                     <span x-text="quickSubmitMode ? 'Quick Submit' : 'Submit to Cloud'"></span>
                 </h5>
                 <!-- Step indicator (wizard mode only) -->
-                <div class="wizard-steps me-2" x-show="!preSubmitModal.loading && !quickSubmitMode">
+                <div class="wizard-steps mx-2 ms-sm-3" x-show="!preSubmitModal.loading && !quickSubmitMode">
                     <div class="d-flex align-items-center gap-1">
                         <span class="wizard-step" :class="{ 'active': preSubmitModal.wizardStep === 1, 'completed': preSubmitModal.wizardStep > 1 }">1</span>
                         <span class="wizard-step-line"></span>
@@ -47,7 +56,9 @@
                         <span class="wizard-step" :class="{ 'active': wizardIsFinalStep(preSubmitModal.wizardStep) }" x-text="wizardTotalSteps"></span>
                     </div>
                 </div>
-                <button type="button" class="btn-close btn-close-white" style="padding: 0.75rem;" @click="closePreSubmitModal()" aria-label="Close submit dialog"></button>
+                <button type="button" class="btn btn-link ms-auto p-2" @click="closePreSubmitModal()" aria-label="Close submit dialog">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
             </div>
 
             <div class="modal-body p-3 p-sm-4">
@@ -462,8 +473,8 @@
             </div>
 
             <!-- Footer -->
-            <div class="modal-footer border-secondary py-2">
-                <div class="d-flex w-100 gap-2 align-items-center">
+            <div class="modal-footer">
+                <div class="d-flex flex-wrap justify-content-end w-100 gap-2 align-items-center">
                     <!-- Quick submit mode toggle (left side) -->
                     <div class="form-check form-switch me-auto d-none d-sm-block" x-show="!preSubmitModal.loading">
                         <input type="checkbox"
@@ -533,6 +544,5 @@
                 </div>
             </div>
         </div>
-    </div>
+    </dialog>
 </div>
-<div class="modal-backdrop fade show" x-show="preSubmitModal.open" @click="closePreSubmitModal()"></div>

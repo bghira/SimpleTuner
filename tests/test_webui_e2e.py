@@ -13858,6 +13858,11 @@ class CloudHardwareProfileSubmitTestCase(_CloudProviderPageMixin, WebUITestCase)
             window.submissions = [];
             window.fetch = async (url, options) => {
                 const request = new URL(url, location.origin);
+                if (request.pathname === '/api/training/launch-workers') {
+                    const data = await (await original(url, options)).json();
+                    data.local_output_default = 's3://example/training/outputs';
+                    return Response.json(data);
+                }
                 if (request.pathname === '/api/cloud/providers') {
                     const data = await (await original(url, options)).json();
                     const provider = data.providers.find(p => p.id === 'replicate');
@@ -13884,13 +13889,83 @@ class CloudHardwareProfileSubmitTestCase(_CloudProviderPageMixin, WebUITestCase)
             """
         )
 
-    def _choose_replicate(self, driver):
+    def _open_run_picker(self, driver):
         wait = WebDriverWait(driver, 10)
         wait.until(EC.element_to_be_clickable((By.ID, "runBtn"))).click()
         picker = wait.until(EC.visibility_of_element_located((By.ID, "training-launch-picker-header")))
         wait.until(EC.text_to_be_present_in_element((By.ID, "training-launch-picker-header"), "Replicate"))
         self.assertLess(picker.text.index("Local"), picker.text.index("Replicate"))
-        picker.find_element(By.CSS_SELECTOR, "[data-testid='run-replicate']").click()
+        return picker
+
+    def _choose_replicate(self, driver):
+        self._open_run_picker(driver).find_element(By.CSS_SELECTOR, "[data-testid='run-replicate']").click()
+
+    def test_run_destinations_and_replicate_dialogs_share_the_wizard_theme(self):
+        def scenario(driver, browser):
+            self._configure_replicate(driver)
+            wait = WebDriverWait(driver, 15)
+
+            def palette(dialog):
+                return driver.execute_script(
+                    """
+                    const dialog = arguments[0], initial = document.body.dataset.theme;
+                    try {
+                        return ['dark', 'light', 'tron'].map(theme => {
+                            window.applyTheme(theme);
+                            const style = getComputedStyle(dialog);
+                            return [style.backgroundColor, style.color];
+                        });
+                    } finally {
+                        window.applyTheme(initial);
+                    }
+                    """,
+                    dialog,
+                )
+
+            picker = self._open_run_picker(driver)
+            local = picker.find_element(By.CLASS_NAME, "training-launch-local")
+            replicate = picker.find_element(By.CSS_SELECTOR, "[data-testid='run-replicate']")
+            self.assertIn("s3://example/training/outputs", picker.text)
+            for width in (1280, 390, 320):
+                if browser == "chrome":
+                    driver.execute_cdp_cmd(
+                        "Emulation.setDeviceMetricsOverride",
+                        {"width": width, "height": 640, "deviceScaleFactor": 1, "mobile": width < 768},
+                    )
+                else:
+                    driver.set_window_size(width, 640)
+                self.assertEqual(local.size, replicate.size)
+                self.assertGreaterEqual(replicate.size["height"], 44)
+                self.assertEqual(picker.get_property("scrollWidth"), picker.get_property("clientWidth"))
+
+            expected = palette(picker)
+            self.assertNotEqual(expected[0], expected[1])
+            replicate.click()
+            hardware = wait.until(EC.visibility_of_element_located((By.ID, "replicate-hardware-dialog")))
+            self.assertEqual(palette(hardware), expected)
+            hardware.find_element(By.CSS_SELECTOR, ".btn-primary").click()
+            wizard = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#cloud-pre-submit .modal-content")))
+            self.assertEqual(palette(wizard), expected)
+            self.assertEqual(wizard.get_property("scrollWidth"), wizard.get_property("clientWidth"))
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-testid='cloud-submit-next-button']"))).click()
+            submit = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-testid='cloud-submit-final-button']"))
+            )
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    const button = arguments[0], rect = button.getBoundingClientRect();
+                    const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+                    return rect.bottom <= innerHeight && rect.right <= innerWidth && button.contains(center);
+                    """,
+                    submit,
+                )
+            )
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(wizard))
+            self.assertEqual(driver.execute_script("return window.submissions"), [])
+
+        self.for_each_browser("run_picker_theme", scenario)
 
     def test_run_override_is_temporary_and_skip_uses_the_default_after_reload(self):
         def scenario(driver, _browser):
