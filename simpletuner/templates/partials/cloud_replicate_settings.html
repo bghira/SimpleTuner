@@ -69,6 +69,19 @@
                         </template>
                     </div>
                 </div>
+                <label class="form-label" for="replicate-default-count">GPUs per run</label>
+                <select class="form-select form-select-sm mb-2" id="replicate-default-count"
+                        @change.stop="saveHardwareProfile($event.target.value)">
+                    <template x-for="profile in getReplicateHardwareProfiles().filter(p => p.id.split('-')[0] === getSelectedReplicateBaseHardware())" :key="profile.id">
+                        <option :value="profile.id" :selected="profile.id === getDefaultReplicateHardwareProfile()"
+                                x-text="profile.label"></option>
+                    </template>
+                </select>
+                <label class="form-check mb-2">
+                    <input type="checkbox" class="form-check-input" :checked="!skipHardwarePrompt"
+                           @change.stop="setSkipHardwarePrompt(!$event.target.checked)">
+                    <span class="form-check-label">Ask me to confirm hardware on Run</span>
+                </label>
                 <div class="d-flex justify-content-between align-items-start">
                     <span class="text-muted">Cost (per hour)</span>
                     <span class="text-end">

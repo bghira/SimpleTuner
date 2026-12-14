@@ -136,6 +136,7 @@ async def save_config(request: Request, _user: User = Depends(get_current_user))
 async def list_launch_workers(
     _user: User = Depends(get_current_user), include_offline: bool = False, environment: str | None = None
 ):
+    from ..services.cloud.provider_registry import replicate_configured
     from ..services.output_storage import OutputStore
 
     settings = OutputStore().read(_user.id)
@@ -172,6 +173,7 @@ async def list_launch_workers(
         "default_worker_ids": ids,
         "allow_mixed_gpu_models": mixed_models,
         "local_output_default": settings.label("local"),
+        "replicate_available": _user.has_permission("job.submit") and await replicate_configured(_user.id),
     }
 
 

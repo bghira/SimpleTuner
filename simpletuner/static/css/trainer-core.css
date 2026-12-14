@@ -8,7 +8,8 @@
     color: var(--text-primary);
 }
 
-.list-group.worker-group-list {
+.list-group.worker-group-list,
+.list-group.training-launch-replicate {
     --bs-list-group-bg: var(--field-bg);
     --bs-list-group-color: var(--text-secondary);
     --bs-list-group-border-color: var(--field-border);

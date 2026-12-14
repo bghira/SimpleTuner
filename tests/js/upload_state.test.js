@@ -256,14 +256,15 @@ describe('cloudUploadStateFactory', () => {
             expect(state.preSubmitModal.hardwareProfile).toBe('');
         });
 
-        test('hardwareProfile reads a stored user preference', () => {
+        test('the stored preference is separate from the hardware for one run', () => {
             localStorageMock.getItem.mockImplementation((key) => (
                 key === 'cloud_replicate_hardware_profile' ? 'l40s-x2' : null
             ));
 
             const state = window.cloudUploadStateFactory();
 
-            expect(state.preSubmitModal.hardwareProfile).toBe('l40s-x2');
+            expect(state.replicateHardwareDefault).toBe('l40s-x2');
+            expect(state.preSubmitModal.hardwareProfile).toBe('');
         });
     });
 

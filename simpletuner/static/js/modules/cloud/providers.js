@@ -48,8 +48,8 @@ window.cloudProviderMethods = {
             this.activeProvider = id;
         }
         if (previous !== id) this.loadMetrics();
+        if (remember || !this.providersLoading) this.loadCostLimitStatus();
         if (remember) {
-            this.loadCostLimitStatus();
             try {
                 localStorage.setItem(cloudProviderTabKey(this.currentUser), id);
             } catch (error) {
@@ -79,8 +79,8 @@ window.cloudProviderMethods = {
         } catch (error) {
             console.error('Failed to load providers:', error);
         } finally {
+            await this.loadProviderConfig();
             this.providersLoading = false;
-            this.loadProviderConfig();
             await this.validateApiKey();
         }
     },
@@ -712,7 +712,7 @@ window.cloudVastMarketplace = function() {
                         } else if (worker.connected) {
                             this.message = 'Worker connected. Status: ' + worker.status + '.';
                         } else if (deployment === 'stopped') {
-                            this.message = 'Worker offline. Select it in Run or Submit Job to start the GPU on demand.';
+                            this.message = 'Worker offline. Select it in Run to start the GPU on demand.';
                         } else {
                             this.message = 'Waiting for the worker to connect…';
                         }

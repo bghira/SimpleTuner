@@ -5,6 +5,44 @@
  */
 
 window.cloudSubmissionMethods = {
+    hardwarePromptKey() {
+        return 'cloud_replicate_skip_hardware.' + (this.currentUser?.id ?? 'local');
+    },
+
+    setSkipHardwarePrompt(skip) {
+        this.skipHardwarePrompt = skip;
+        localStorage.setItem(this.hardwarePromptKey(), String(skip));
+    },
+
+    async startReplicateRun() {
+        const trainer = this.$store.trainer;
+        const environment = trainer.replicateRun;
+        trainer.replicateRun = null;
+        if (this.submitting || this.preSubmitModal.open) return;
+        if (environment !== (trainer.activeEnvironment || 'default') || trainer.activeEnvironmentIsTraining) {
+            window.showToast('The active environment changed. Choose Run again.', 'warning');
+            return;
+        }
+        this.selectProviderTab('replicate', false);
+        if (this.activeProvider !== 'replicate' || !this.isActiveProviderConfigured() || !this.onboardingComplete) {
+            window.showToast('Complete Replicate setup, then choose Run again.', 'warning');
+            return;
+        }
+        this.selectedConfigName = null;
+        this.submitError = null;
+        const profile = this.getDefaultReplicateHardwareProfile();
+        if (this.skipHardwarePrompt) return this.openPreSubmitModal(profile);
+        this.hardwarePrompt = { profile, skip: false };
+        await this.$nextTick();
+        this.$refs.replicateHardware.showModal();
+    },
+
+    confirmReplicateHardware() {
+        this.$refs.replicateHardware.close();
+        this.setSkipHardwarePrompt(this.hardwarePrompt.skip);
+        return this.openPreSubmitModal(this.hardwarePrompt.profile);
+    },
+
     /**
      * Reset pre-submit modal to initial state
      */
@@ -39,12 +77,9 @@ window.cloudSubmissionMethods = {
         this.preSubmitModal.trackerRunName = data.tracker_run_name || '';
         this.preSubmitModal.configName = data.config_name || '';
         this.preSubmitModal.snapshotName = '';
-        if (!this.preSubmitModal.hardwareProfile) {
-            this.preSubmitModal.hardwareProfile = this.getDefaultReplicateHardwareProfile();
-        }
     },
 
-    async openPreSubmitModal() {
+    async openPreSubmitModal(profile = this.getDefaultReplicateHardwareProfile()) {
         if (!this.isActiveProviderConfigured()) {
             const provider = this.getActiveProvider();
             if (window.showToast) {
@@ -53,6 +88,7 @@ window.cloudSubmissionMethods = {
             return;
         }
 
+        this.preSubmitModal.hardwareProfile = profile;
         this.resetPreSubmitModal();
 
         try {
@@ -252,12 +288,12 @@ window.cloudSubmissionMethods = {
     },
 
     getSelectedReplicateBaseHardware() {
-        const selected = this.preSubmitModal?.hardwareProfile || this.getDefaultReplicateHardwareProfile();
+        const selected = this.getDefaultReplicateHardwareProfile();
         return String(selected || '').startsWith('l40s') ? 'l40s' : 'h100';
     },
 
     getSelectedReplicateHardwareProfile() {
-        const selected = this.preSubmitModal?.hardwareProfile || this.getDefaultReplicateHardwareProfile();
+        const selected = this.getDefaultReplicateHardwareProfile();
         const profiles = this.getReplicateHardwareProfiles();
         return profiles.find((profile) => profile.id === selected) ||
                profiles.find((profile) => profile.id === this.getSelectedReplicateBaseHardware()) ||
@@ -268,14 +304,13 @@ window.cloudSubmissionMethods = {
         if (!profileId) {
             return;
         }
-        const currentProfile = this.preSubmitModal?.hardwareProfile || this.getDefaultReplicateHardwareProfile();
+        const currentProfile = this.getDefaultReplicateHardwareProfile();
         const multiplier = String(currentProfile || '').match(/-x\d+$/)?.[0] || '';
         const candidateProfile = `${profileId}${multiplier}`;
         const profiles = this.getReplicateHardwareProfiles();
         const nextProfile = profiles.some((profile) => profile.id === candidateProfile)
             ? candidateProfile
             : profileId;
-        this.preSubmitModal.hardwareProfile = nextProfile;
         this.saveHardwareProfile(nextProfile);
     },
 
@@ -306,9 +341,8 @@ window.cloudSubmissionMethods = {
     },
 
     getDefaultReplicateHardwareProfile() {
-        const storedProfile = localStorage.getItem('cloud_replicate_hardware_profile');
-        if (storedProfile) {
-            return storedProfile;
+        if (this.replicateHardwareDefault) {
+            return this.replicateHardwareDefault;
         }
 
         const provider = (this.providers || []).find((p) => p.id === 'replicate');
@@ -328,8 +362,8 @@ window.cloudSubmissionMethods = {
 
     saveHardwareProfile(profile) {
         if (profile) {
+            this.replicateHardwareDefault = profile;
             localStorage.setItem('cloud_replicate_hardware_profile', profile);
-            if (this.preSubmitModal.open) this.loadCostEstimate();
         }
     },
 
@@ -396,12 +430,9 @@ window.cloudSubmissionMethods = {
     },
 
     async retryUpload() {
-        // Clear the error and re-open the pre-submit modal
         this.uploadProgress.error = null;
         this.uploadProgress.active = false;
-
-        // Re-open the modal so user can retry submission
-        await this.openPreSubmitModal();
+        await this.openPreSubmitModal(this.preSubmitModal.hardwareProfile);
     },
 
     generateUploadId() {

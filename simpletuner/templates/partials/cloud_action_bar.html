@@ -1,19 +1,5 @@
-{% from 'components/training_launch_picker.html' import launch_dialog, launch_htmx %}
 <header class="cloud-action-bar" aria-label="Cloud training actions">
-    <div class="d-flex flex-wrap align-items-center gap-2" x-data="trainingLaunchPicker(true)">
-        <button type="button" class="btn btn-primary cloud-submit-btn" x-ref="run"
-                :disabled="workerMarketplace ? loading || $store.trainer.activeEnvironmentIsTraining : submitting || !isActiveProviderConfigured() || !onboardingComplete"
-                :title="!workerMarketplace && (!isActiveProviderConfigured() || !onboardingComplete) ? 'Complete Replicate setup to submit a job' : null"
-                @select-vast-host.window="if ($event.target.closest('#cloud-vast-training-status')) chooseDestination($event.detail)"
-                @click="workerMarketplace ? chooseDestination() : openPreSubmitModal()"
-                aria-haspopup="dialog" :aria-controls="workerMarketplace ? 'training-launch-picker-vast' : 'cloud-pre-submit'"
-                {{ launch_htmx("#cloud-vast-training-status") }}
-                hx-on::after-request="window.__handleTrainerRunAfterRequest?.(this, event, true)">
-            <i class="fas me-1" :class="(workerMarketplace ? loading : submitting) ? 'fa-spinner fa-spin' : 'fa-rocket'"
-               aria-hidden="true"></i>
-            <span x-text="!workerMarketplace && submitting ? 'Submitting…' : 'Submit Job'"></span>
-        </button>
-        {{ launch_dialog('vast', remote_only=true) }}
+    <div class="d-flex flex-wrap align-items-center gap-2">
         <button type="button" class="sse-status-indicator" x-show="sseConnection"
                 :title="connectionTestLabel" :aria-label="connectionTestLabel" :class="'text-bg-' + sseStatusColor"
                 :disabled="testingConnection" :aria-busy="testingConnection" @click="testProviderConnection()">
@@ -64,5 +50,4 @@
             <i class="fas fa-dollar-sign me-1" aria-hidden="true"></i>Billing
         </a>
     </nav>
-    <div id="cloud-vast-training-status" class="training-alerts" x-show="workerMarketplace" aria-live="polite"></div>
 </header>

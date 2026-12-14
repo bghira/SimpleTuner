@@ -14,9 +14,10 @@ Replicate e uma plataforma de nuvem para rodar modelos de ML. O SimpleTuner usa 
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. Em **Cloud → Replicate**, clique no ícone de plugue para testar a conexão com a API. **Submit Job** verifica a configuração de treinamento selecionada antes de enviar os dados. Corrija os erros e envie a tarefa novamente. Os avisos permitem continuar.
+3. Em **Cloud → Replicate**, clique no ícone de plugue para testar a conexão com a API. Conclua a configuração e defina o modelo e a quantidade padrão de GPUs em **Configuration → Hardware**.
+4. Escolha **Run → Replicate**. Confirme o padrão ou escolha outro hardware para esta tarefa. Revise os custos e os dados a enviar antes de confirmar. O SimpleTuner verifica a configuração de treinamento selecionada antes de enviar os dados. Corrija os erros e envie a tarefa novamente. Os avisos permitem continuar.
 
-Para usar uma chave pessoal, salve-a com o provedor **Replicate** em **Cloud → Replicate → Settings → My API Credentials**. Se houver uma única chave ativa, ela será usada automaticamente, qualquer que seja o nome. Se houver várias chaves do Replicate, dê o nome `api_token` à que quiser usar. Se não houver uma chave pessoal selecionada, o SimpleTuner ainda pode usar o token compartilhado do servidor.
+Para usar uma chave pessoal, salve-a com o provedor **Replicate** em **Cloud → Replicate → Configuration → My API Credentials**. Se houver uma única chave ativa, ela será usada automaticamente, qualquer que seja o nome. Se houver várias chaves do Replicate, dê o nome `api_token` à que quiser usar. Se não houver uma chave pessoal selecionada, o SimpleTuner ainda pode usar o token compartilhado do servidor.
 
 ## Fluxo de dados
 
@@ -49,7 +50,9 @@ Veja [Replicate Security Docs](https://replicate.com/docs/reference/security) pa
 | H100 | 80GB | Veja os precos da Replicate | Modelos grandes, fine-tuning completo |
 | L40S | 48GB | Veja os precos da Replicate | Treinamento LoRA menor |
 
-O modal de envio da WebUI permite escolher um perfil de hardware por job. Pela CLI:
+**Don’t ask again** pula a confirmação de hardware e usa o padrão nas próximas execuções. Você ainda revisa cada tarefa antes do envio. Para voltar a ver a pergunta, ative **Ask me to confirm hardware on Run** em **Cloud → Replicate → Configuration → Hardware**.
+
+Também é possível selecionar um perfil pela CLI.
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4

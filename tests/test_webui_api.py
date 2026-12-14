@@ -315,6 +315,35 @@ class TrainingAPITestCase(_WebUIBaseTestCase):
         defaults = WebUIDefaults(configs_dir=self.default_configs_dir, output_dir=self.default_output_dir)
         self.state_store.save_defaults(defaults)
 
+    def test_run_offers_replicate_only_with_credentials_and_submission_permission(self):
+        from unittest.mock import AsyncMock
+
+        from simpletuner.simpletuner_sdk.server.routes import training
+        from simpletuner.simpletuner_sdk.server.services.cloud import credential_resolver, secrets
+        from simpletuner.simpletuner_sdk.server.services.cloud.auth.models import User
+
+        environment = training.training_service.get_config_store().get_active_config() or "default"
+        with (
+            patch.object(training, "_launch_workers", return_value=[]),
+            patch.object(credential_resolver, "get_credential_resolver") as resolver,
+            patch.object(secrets, "get_secrets_manager") as manager,
+            patch.object(User, "has_permission", autospec=True) as permitted,
+        ):
+            for personal, shared, allowed, expected in (
+                (None, None, True, False),
+                ("personal", None, True, True),
+                (None, "shared", True, True),
+                ("personal", "shared", False, False),
+            ):
+                with self.subTest(personal=personal, shared=shared, allowed=allowed):
+                    resolver.return_value.get_replicate_credential_name = AsyncMock(return_value=personal)
+                    manager.return_value.get_replicate_token.return_value = shared
+                    permitted.side_effect = lambda user, permission: permission != "job.submit" or allowed
+                    response = self.client.get("/api/training/launch-workers", params={"environment": environment})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()["replicate_available"], expected)
+                    self.assertEqual(response.json()["workers"], [])
+
     def test_validate_config(self) -> None:
         form_data = {"--model_type": "lora", "--model_family": "flux", "--resolution": "1024"}
         response = self.client.post("/api/training/validate", data=form_data)

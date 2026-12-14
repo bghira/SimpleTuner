@@ -978,7 +978,6 @@ body[data-theme="light"] [class*="provider-name"] {
 }
 
 /* Cloud submit button */
-body[data-theme="light"] .cloud-submit-btn,
 body[data-theme="light"] [class*="cloud-submit"],
 body[data-theme="light"] .cloud-page .btn-primary,
 body[data-theme="light"] .cloud-page .btn-success {
@@ -989,7 +988,6 @@ body[data-theme="light"] .cloud-page .btn-success {
   box-shadow: inset -1px -1px 0 #000040, inset 1px 1px 0 #4040c0, inset -2px -2px 0 #000060, inset 2px 2px 0 #6060d0;
 }
 
-body[data-theme="light"] .cloud-submit-btn:hover,
 body[data-theme="light"] .cloud-page .btn-primary:hover {
   background: #0000a0 !important;
 }

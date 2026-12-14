@@ -14,9 +14,10 @@ Replicate ML models चलाने के लिए एक cloud प्ले�
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. **Cloud → Replicate** में प्लग आइकन पर क्लिक करके API कनेक्शन जाँचें। **Submit Job** डेटा अपलोड करने से पहले चुनी गई ट्रेनिंग कॉन्फ़िगरेशन की जाँच करता है। अगर कोई त्रुटि हो तो उसे ठीक करके जॉब फिर से सबमिट करें। केवल चेतावनी मिलने पर जॉब जारी रहती है।
+3. **Cloud → Replicate** में प्लग आइकन पर क्लिक करके API कनेक्शन जाँचें। सेटअप पूरा करें और **Configuration → Hardware** में डिफ़ॉल्ट GPU मॉडल और संख्या चुनें।
+4. **Run → Replicate** चुनें। डिफ़ॉल्ट हार्डवेयर की पुष्टि करें या सिर्फ़ इस जॉब के लिए दूसरा हार्डवेयर चुनें। सबमिट करने से पहले लागत और अपलोड होने वाला डेटा जाँचें। SimpleTuner डेटा अपलोड करने से पहले चुनी गई ट्रेनिंग कॉन्फ़िगरेशन की जाँच करता है। अगर कोई त्रुटि हो तो उसे ठीक करके जॉब फिर से सबमिट करें। केवल चेतावनी मिलने पर जॉब जारी रहती है।
 
-निजी कुंजी इस्तेमाल करने के लिए उसे **Cloud → Replicate → Settings → My API Credentials** में **Replicate** प्रदाता के साथ सहेजें। सिर्फ़ एक सक्रिय कुंजी हो तो उसका नाम चाहे जो हो, वह अपने आप चुनी जाती है। कई Replicate कुंजियाँ हों तो जिस कुंजी का इस्तेमाल करना है, उसका नाम `api_token` रखें। कोई निजी कुंजी न चुनी गई हो, तो SimpleTuner साझा सर्वर टोकन का इस्तेमाल कर सकता है।
+निजी कुंजी इस्तेमाल करने के लिए उसे **Cloud → Replicate → Configuration → My API Credentials** में **Replicate** प्रदाता के साथ सहेजें। सिर्फ़ एक सक्रिय कुंजी हो तो उसका नाम चाहे जो हो, वह अपने आप चुनी जाती है। कई Replicate कुंजियाँ हों तो जिस कुंजी का इस्तेमाल करना है, उसका नाम `api_token` रखें। कोई निजी कुंजी न चुनी गई हो, तो SimpleTuner साझा सर्वर टोकन का इस्तेमाल कर सकता है।
 
 ## Data Flow
 
@@ -49,7 +50,9 @@ Replicate ML models चलाने के लिए एक cloud प्ले�
 | H100 | 80GB | Replicate pricing देखें | बड़े मॉडल, full fine-tuning |
 | L40S | 48GB | Replicate pricing देखें | छोटे LoRA training |
 
-WebUI submit modal में हर job के लिए hardware profile चुना जा सकता है। CLI से:
+**Don’t ask again** चुनने पर आगे से हार्डवेयर की पुष्टि किए बिना डिफ़ॉल्ट का इस्तेमाल होगा। सबमिट करने से पहले आप हर जॉब की समीक्षा कर सकेंगे। दोबारा पुष्टि के लिए **Cloud → Replicate → Configuration → Hardware** में **Ask me to confirm hardware on Run** चालू करें।
+
+आप CLI से भी प्रोफ़ाइल चुन सकते हैं।
 
 ```bash
 simpletuner cloud jobs submit my-config --hardware-profile h100-x4

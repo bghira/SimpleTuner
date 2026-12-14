@@ -10,7 +10,7 @@
      id="cloud-tab-content"
      data-tab-name="cloud"
      x-data='cloudDashboardComponent({{ cloud_ctx | tojson | safe }})'
-     x-init="init()"
+     x-effect="if ($store.trainer.replicateRun && !providersLoading) startReplicateRun()"
      @replicate-credentials-changed="loadProviders()"
      @beforeunload.window="destroy()">
 

@@ -27,10 +27,10 @@
                 {% endif %}
                 aria-haspopup="dialog"
                 aria-controls="training-launch-picker-{{ placement }}"
-                {{ launch_htmx("#training-status") }}
+                {{ launch_htmx() }}
                 hx-indicator="#run-spinner"
-                x-bind:disabled="loading || $store.trainer.activeEnvironmentIsTraining || $store.trainer.activeTab === 'cloud'"
-                x-bind:title="$store.trainer.activeEnvironmentIsTraining ? 'This environment is already training' : ($store.trainer.activeTab === 'cloud' ? 'Use Cloud tab to submit jobs' : 'Start training')"
+                x-bind:disabled="loading || $store.trainer.activeEnvironmentIsTraining"
+                x-bind:title="$store.trainer.activeEnvironmentIsTraining ? 'This environment is already training' : 'Start training'"
                 hx-on::before-request="const validationEl = document.getElementById('validation-results'); if(validationEl) validationEl.innerHTML = '';"
                 hx-on::after-request="window.__handleTrainerRunAfterRequest?.(this, event)">
             <i class="fas fa-play"></i>
@@ -434,8 +434,9 @@ if (!window.__trainerActionHTMXBound) {
         }
     });
 
-    window.trainingLaunchPicker = (remoteOnly = false) => ({
+    window.trainingLaunchPicker = () => ({
         ...window.workerGroupSelection(true),
+        replicateAvailable: false,
         get selectionIssues() {
             return [...new Set(this.workers.map(worker => this.selectionIssue(worker)).filter(Boolean))];
         },
@@ -457,18 +458,25 @@ if (!window.__trainerActionHTMXBound) {
             const group = await this.loadWorkers(environment, true);
             if (!group || environment !== (this.$store.trainer.activeEnvironment || 'default')) return;
             this.$refs.run.dataset.environment = environment;
-            this.selected = remoteOnly || excludeWorker ? [] : [...group.default_worker_ids];
+            this.replicateAvailable = !!group.replicate_available;
+            this.selected = excludeWorker ? [] : [...group.default_worker_ids];
             this.allowMixedGpuModels = group.allow_mixed_gpu_models ?? false;
             this.workers = [
                 ...this.selected.map(id => this.lookup(id) || {id, name: id, status: 'Unavailable'}),
                 ...this.workers.filter(worker => worker.id !== excludeWorker && this.isAvailable(worker) && !this.selected.includes(worker.id)),
             ];
-            if (!remoteOnly && !excludeWorker && !this.workers.length) {
+            if (!excludeWorker && !this.workers.length && !this.replicateAvailable && this.$store.trainer.activeTab !== 'cloud') {
                 this.launch('local-only');
                 return;
             }
             await this.$nextTick();
             this.$refs.picker.showModal();
+        },
+        chooseReplicate() {
+            this.$refs.picker.close();
+            const trainer = this.$store.trainer;
+            trainer.replicateRun = this.$refs.run.dataset.environment;
+            if (trainer.activeTab !== 'cloud') trainer.activateTab('cloud');
         },
         launch(destination) {
             this.$refs.picker.close();
@@ -481,9 +489,9 @@ if (!window.__trainerActionHTMXBound) {
         },
     });
 
-    window.__handleTrainerRunAfterRequest = function(button, evt, allowCloud = false) {
+    window.__handleTrainerRunAfterRequest = function(button, evt) {
         const trainer = window.Alpine.store('trainer');
-        button.disabled = trainer.activeEnvironmentIsTraining || (!allowCloud && trainer.activeTab === 'cloud');
+        button.disabled = trainer.activeEnvironmentIsTraining;
         const provider = evt.detail.xhr.getResponseHeader('X-Worker-Storage');
         if (provider) {
             const response = new DOMParser().parseFromString(evt.detail.xhr.responseText, 'text/html');

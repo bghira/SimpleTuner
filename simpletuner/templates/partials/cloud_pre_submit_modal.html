@@ -1,3 +1,28 @@
+<dialog id="replicate-hardware-dialog" x-ref="replicateHardware" aria-labelledby="replicate-hardware-title"
+        class="training-launch-dialog border border-secondary rounded p-4">
+    <h2 class="h5" id="replicate-hardware-title">Run on Replicate</h2>
+    <p class="small text-muted">
+        Your default is <strong x-text="getSelectedReplicateHardwareProfile()?.label"></strong>.
+        Choose different hardware for this run only.
+    </p>
+    <label class="form-label" for="replicate-run-profile">Hardware for this run</label>
+    <select id="replicate-run-profile" class="form-select mb-3" autofocus data-testid="replicate-hardware-profile-select"
+            x-model="hardwarePrompt.profile" @change.stop>
+        <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
+            <option :value="profile.id" x-text="profile.label + (profile.cost_per_hour != null ? ' · $' + profile.cost_per_hour.toFixed(2) + '/hr' : '')"></option>
+        </template>
+    </select>
+    <label class="form-check mb-3">
+        <input type="checkbox" class="form-check-input" x-model="hardwarePrompt.skip" @change.stop>
+        <span class="form-check-label">Don’t ask again. Use my default for future runs.</span>
+    </label>
+    <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-outline-secondary" @click="$refs.replicateHardware.close()">Cancel</button>
+        <button type="button" class="btn btn-primary" @click="confirmReplicateHardware()"
+                :disabled="!getReplicateHardwareProfiles().some(p => p.id === hardwarePrompt.profile)">Continue</button>
+    </div>
+</dialog>
+
 <!-- partials/cloud_pre_submit_modal.html - Pre-submit wizard modal -->
 <div id="cloud-pre-submit" class="modal fade cloud-submit-modal"
      :class="{ 'show d-block': preSubmitModal.open }"
@@ -55,20 +80,6 @@
                                            x-model="preSubmitModal.trackerRunName"
                                            @input.stop
                                            @change.stop>
-                                </div>
-
-                                <div class="mb-4" x-show="activeProvider === 'replicate'">
-                                    <label class="form-label">
-                                        <i class="fas fa-microchip me-1 text-info"></i>Hardware
-                                    </label>
-                                    <select class="form-select bg-dark text-light border-secondary"
-                                            data-testid="replicate-hardware-profile-select"
-                                            x-model="preSubmitModal.hardwareProfile"
-                                            @change.stop="saveHardwareProfile(preSubmitModal.hardwareProfile)">
-                                        <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
-                                            <option :value="profile.id" x-text="profile.label || profile.id"></option>
-                                        </template>
-                                    </select>
                                 </div>
 
                                 <!-- Summary row -->
@@ -156,18 +167,6 @@
                                                    @input.stop
                                                    @change.stop>
 
-                                            <div class="mt-4" x-show="activeProvider === 'replicate'">
-                                                <label class="form-label small text-muted">Hardware</label>
-                                                <select class="form-select bg-dark text-light border-secondary"
-                                                        data-testid="replicate-hardware-profile-select"
-                                                        x-model="preSubmitModal.hardwareProfile"
-                                                        @change.stop="saveHardwareProfile(preSubmitModal.hardwareProfile)">
-                                                    <template x-for="profile in getReplicateHardwareProfiles()" :key="profile.id">
-                                                        <option :value="profile.id" x-text="profile.label || profile.id"></option>
-                                                    </template>
-                                                </select>
-                                            </div>
-
                                             <!-- Cost preview -->
                                             <div class="wizard-cost-preview mt-4 p-3 rounded" style="background: rgba(129, 140, 248, 0.08);">
                                                 <div class="row text-center">
@@ -190,7 +189,7 @@
                                                     <select class="form-select bg-dark text-light border-secondary"
                                                             x-model="selectedConfigName"
                                                             @change.stop>
-                                                        <option :value="null">Current (unsaved)</option>
+                                                        <option :value="null">Active saved configuration</option>
                                                         <template x-for="cfg in availableConfigs" :key="cfg.name">
                                                             <option :value="cfg.name" x-text="cfg.name"></option>
                                                         </template>

@@ -226,24 +226,44 @@ describe('cloudSubmissionMethods', () => {
 
             expect(context.preSubmitModal.snapshotName).toBe('');
         });
+    });
 
-        test('uses provider metadata default hardware profile when no user preference exists', () => {
-            context.preSubmitModal.hardwareProfile = '';
+    describe('Replicate launch preferences', () => {
+        test('a one-run choice never replaces the configured default', () => {
             context.providers = [{ id: 'replicate', hardware_profile: 'l40s-x4' }];
-
-            context.applyPreSubmitData({ git_available: false });
-
-            expect(context.preSubmitModal.hardwareProfile).toBe('l40s-x4');
+            expect(context.getDefaultReplicateHardwareProfile()).toBe('l40s-x4');
+            context.saveHardwareProfile('l40s-x2');
+            context.$refs = { replicateHardware: { close: jest.fn() } };
+            context.hardwarePrompt = { profile: 'h100-x8', skip: true };
+            context.currentUser = { id: 42 };
+            context.openPreSubmitModal = jest.fn();
+            context.confirmReplicateHardware();
+            expect(context.openPreSubmitModal).toHaveBeenCalledWith('h100-x8');
+            expect(context.getDefaultReplicateHardwareProfile()).toBe('l40s-x2');
+            expect(localStorage.getItem('cloud_replicate_hardware_profile')).toBe('l40s-x2');
+            expect(localStorage.getItem('cloud_replicate_skip_hardware.42')).toBe('true');
         });
 
-        test('stored hardware profile takes precedence over provider default', () => {
-            context.preSubmitModal.hardwareProfile = '';
+        test('a retry keeps the override and a fresh launch uses the default', async () => {
             context.providers = [{ id: 'replicate', hardware_profile: 'l40s-x4' }];
-            localStorage.setItem('cloud_replicate_hardware_profile', 'h100-x8');
+            fetch.mockResolvedValue({ ok: false });
+            await context.openPreSubmitModal('h100-x8');
+            expect(context.buildBasePayload('first').hardware_profile).toBe('h100-x8');
+            context.closePreSubmitModal();
+            await context.retryUpload();
+            expect(context.buildBasePayload('retry').hardware_profile).toBe('h100-x8');
+            context.closePreSubmitModal();
+            await context.openPreSubmitModal();
+            expect(context.buildBasePayload('second').hardware_profile).toBe('l40s-x4');
+        });
 
-            context.applyPreSubmitData({ git_available: false });
-
-            expect(context.preSubmitModal.hardwareProfile).toBe('h100-x8');
+        test('a pending Replicate launch cannot follow an environment switch', async () => {
+            context.$store = { trainer: { replicateRun: 'original', activeEnvironment: 'other' } };
+            context.openPreSubmitModal = jest.fn();
+            await context.startReplicateRun();
+            expect(context.$store.trainer.replicateRun).toBeNull();
+            expect(context.openPreSubmitModal).not.toHaveBeenCalled();
+            expect(global.showToast).toHaveBeenCalledWith(expect.stringContaining('environment changed'), 'warning');
         });
     });
 
@@ -466,11 +486,11 @@ describe('cloudSubmissionMethods', () => {
                     { id: 'l40s-x4', label: '4x L40S' },
                 ],
             }];
-            context.preSubmitModal.hardwareProfile = 'h100-x4';
+            context.replicateHardwareDefault = 'h100-x4';
 
             context.setReplicateBaseHardwareProfile('l40s');
 
-            expect(context.preSubmitModal.hardwareProfile).toBe('l40s-x4');
+            expect(context.replicateHardwareDefault).toBe('l40s-x4');
             expect(localStorage.getItem('cloud_replicate_hardware_profile')).toBe('l40s-x4');
         });
 
@@ -483,11 +503,11 @@ describe('cloudSubmissionMethods', () => {
                     { id: 'l40s', label: 'L40S' },
                 ],
             }];
-            context.preSubmitModal.hardwareProfile = 'h100-x4';
+            context.replicateHardwareDefault = 'h100-x4';
 
             context.setReplicateBaseHardwareProfile('l40s');
 
-            expect(context.preSubmitModal.hardwareProfile).toBe('l40s');
+            expect(context.replicateHardwareDefault).toBe('l40s');
             expect(localStorage.getItem('cloud_replicate_hardware_profile')).toBe('l40s');
         });
 
@@ -501,11 +521,11 @@ describe('cloudSubmissionMethods', () => {
                 ],
             }];
 
-            context.preSubmitModal.hardwareProfile = 'h100-x4';
+            context.replicateHardwareDefault = 'h100-x4';
             expect(context.getReplicateBaseHardwareCostDisplay()).toBe('$26.64/hr');
             expect(context.getReplicateBaseHardwareCostDetail()).toBe('$0.007407/sec');
 
-            context.preSubmitModal.hardwareProfile = 'l40s';
+            context.replicateHardwareDefault = 'l40s';
             expect(context.getReplicateBaseHardwareCostDisplay()).toBe('$4.44/hr');
             expect(context.getReplicateBaseHardwareCostDetail()).toBe('$0.001233/sec');
         });
