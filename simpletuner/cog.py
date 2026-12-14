@@ -18,6 +18,7 @@ import tarfile
 import threading
 import uuid
 import zipfile
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -331,9 +332,8 @@ class SimpleTunerCogRunner:
             merged_config["webhook_config"] = webhook_config
 
         self._force_nsfw_check(merged_config)
-        self._apply_hf_token(hf_token)
-
-        training_result = run_trainer_job(merged_config)
+        with self._hub_login(hf_token):
+            training_result = run_trainer_job(merged_config)
 
         return {
             "job_id": job,
@@ -488,11 +488,22 @@ class SimpleTunerCogRunner:
         self._set_cli_arg(config, "nsfw_check_backend_types", COG_NSFW_BACKEND_TYPES)
         self._set_cli_arg(config, "nsfw_check_sample_types", COG_NSFW_SAMPLE_TYPES)
 
-    def _apply_hf_token(self, hf_token: Optional[str]) -> None:
-        """Expose the HF token to downstream libraries via standard env vars."""
-
+    @staticmethod
+    @contextmanager
+    def _hub_login(hf_token: Optional[str]):
+        """Limit the supplied Hub login to this prediction on a reusable Cog runner."""
         if not hf_token:
+            yield
             return
 
-        for var in ("HUGGINGFACEHUB_API_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HF_TOKEN", "HF_API_TOKEN"):
-            os.environ[var] = hf_token
+        keys = ("HUGGINGFACEHUB_API_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HF_TOKEN", "HF_API_TOKEN")
+        previous = {key: os.getenv(key) for key in keys}
+        try:
+            os.environ.update(dict.fromkeys(keys, hf_token))
+            yield
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value

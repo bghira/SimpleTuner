@@ -388,7 +388,7 @@ class ReplicateCogClient(CloudTrainerService):
             dataloader: Dataloader configuration list
             data_archive_url: Optional URL to data archive
             webhook_url: Optional webhook URL for status updates
-            hf_token: Optional HuggingFace token for pushing
+            hf_token: Optional Hugging Face token for model downloads and Hub publishing
             hub_model_id: Optional HuggingFace Hub model ID
             user_id: Optional user ID for per-user API key delegation
             lycoris_config: Optional LyCORIS configuration dict
