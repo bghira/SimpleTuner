@@ -2,6 +2,8 @@
 
 SimpleTuner Agents ejecuta un asistente de programación en el servidor de SimpleTuner. Usa **Interact** para hacer preguntas, preparar configuraciones o resolver un problema en el chat. Usa **Runs** para aplicar una plantilla a un trabajo de entrenamiento, manualmente o en respuesta a un evento. Los ID de conversación y de ejecución autónoma son distintos.
 
+En **Interact** o en el chat de la terminal, puedes pedir al agente que suba una rama y abra una solicitud de incorporación de cambios (pull request). Usa una copia local del repositorio e inicia sesión en Git y en la CLI de GitHub (`gh`) con la cuenta que ejecuta SimpleTuner. El chat usa esas credenciales guardadas y no hereda las variables `GH_TOKEN` ni `GITHUB_TOKEN` del servidor.
+
 En **Agents → Interact**, pide que se despliegue y registre un worker con GPU. Indica el script de aprovisionamiento en un directorio de instrucciones configurado. El chat necesita permiso para administrar workers. El agente transfiere al host un archivo de registro válido durante diez minutos. El worker lo canjea directamente por su credencial y el chat informa de la conexión y de las GPU detectadas. [Registro desde el chat del agente](../experimental/server/WORKERS.es.md#chat-enrollment).
 
 ## Configurar la CLI { #setup }
