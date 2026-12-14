@@ -12116,26 +12116,33 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 window.fetch = async (url, options) => {
                     if (url !== '/api/cloud/providers/vast/instances') return original(url, options);
                     return Response.json(++calls > 1 ? [] : [
-                        {id:99,host_id:52,gpu_name:'H100',num_gpus:2,actual_status:'running'},
+                        {id:99,host_id:52,gpu_name:'H100',num_gpus:2,actual_status:'running',geolocation:'Oregon, US'},
                         {id:101,host_id:55,gpu_name:'L40S',num_gpus:1,cur_state:'stopped',cost:{current:0.0111,running:0.2778,storage:0.0111,state:'stopped'}}]);
                 };
                 """
             )
             click("[data-provider-tab='vast']")
-            click("[aria-controls='cloud-vast-instances']")
+            click("#vast-tab-offers")
+            driver.find_element(By.ID, "vast-tab-offers").send_keys(Keys.ARROW_RIGHT)
+            tab = driver.find_element(By.ID, "vast-tab-instances")
+            wait.until(lambda d: d.switch_to.active_element == tab and tab.get_attribute("aria-selected") == "true")
             panel = (By.ID, "cloud-vast-instances")
-            rows = (By.CSS_SELECTOR, "#cloud-vast-instances tbody")
+            rows = (By.ID, "cloud-vast-instances")
             wait.until(EC.text_to_be_present_in_element(rows, "stopped"))
             self.assertIn("running", driver.find_element(*rows).text)
             self.assertIn("0.0111", driver.find_element(*rows).text)
-            self.assertIn("0.2778", driver.find_element(*rows).text)
-            click("#cloud-vast-instances tbody .btn-outline-secondary")
+            self.assertNotIn("0.2778", driver.find_element(*rows).text)
+            click("#cloud-vast-instances details:last-of-type summary")
+            self.assertIn("$0.2778/hr", driver.find_element(*rows).text)
+            driver.find_element(By.CSS_SELECTOR, ".vast-rental summary").send_keys(Keys.ENTER)
+            click(".vast-rental .btn-outline-secondary")
             host = wait.until(EC.visibility_of_element_located((By.ID, "pool-host")))
             self.assertEqual(host.get_property("value"), "52")
             click("[aria-label='Close worker pools']")
-            click("#cloud-vast-instances tbody .btn-outline-danger")
+            click(".vast-rental .btn-outline-danger")
             selected = wait.until(EC.visibility_of_element_located((By.ID, "vast-ban-host")))
             self.assertIn("Instance #99", Select(selected).first_selected_option.text)
+            self.assertIn("🇺🇸", driver.find_element(By.CLASS_NAME, "vast-region").text)
             self.assertFalse(driver.find_element(By.ID, "vast-ban-id").is_displayed())
             driver.find_element(By.ID, "vast-ban-note").send_keys("Connection failed", Keys.ENTER)
             wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-vast-hosts"), "Connection failed"))
@@ -13164,6 +13171,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.element_to_be_clickable((By.ID, "vast-volume-name"))).send_keys("training")
             click("Find volume offers")
             click("Rent volume")
+            self.assertIn("$7.20 for 30 days", driver.find_element(By.ID, "cloud-vast-volumes").text)
             self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 0)
             click("Confirm")
             click("Find GPUs on this host")
@@ -13185,6 +13193,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 driver.execute_script("return window.volumeWrites[0]"),
                 {"offer_id": 33, "size_gb": 60, "name": "training", "max_usd_per_hour": 0.01},
             )
+
+            click("Set up storage targets")
+            wait.until(EC.visibility_of_element_located((By.ID, "storage-panel-targets")))
+            self.assertEqual(driver.find_element(By.ID, "storage-tab-targets").get_attribute("aria-selected"), "true")
+            self.assertEqual(driver.execute_script("return location.hash"), "#storage")
 
         self.for_each_browser("vast_volume_lifecycle", scenario)
 

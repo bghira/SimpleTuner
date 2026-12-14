@@ -280,6 +280,7 @@ class VastMutationResult(BaseModel):
 
 class VastInstance(BaseModel):
     id: PositiveInt
+    geolocation: str | None = None
     host_id: PositiveInt | None = None
     gpu_name: str | None = None
     num_gpus: int | None = None

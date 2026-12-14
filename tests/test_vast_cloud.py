@@ -474,7 +474,7 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
     async def test_instance_inventory_only_exposes_hardware_and_state(self):
         os.environ["VAST_API_KEY"] = "test-key"
         instances = [
-            {"id": 22, "host_id": 31, "actual_status": "running", "gpu_name": "H100", "num_gpus": 2},
+            {"id": 22, "host_id": 31, "actual_status": "running", "gpu_name": "H100", "num_gpus": 2, "geolocation": "US"},
             {"id": 23, "host_id": 32, "cur_state": "stopped"},
         ]
 
