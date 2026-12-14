@@ -3,6 +3,26 @@
  * Extracted from cloud_tab.html for better maintainability.
  */
 
+#cloud-tab-content {
+    --bs-code-color: var(--indigo-300);
+    --success-text: color-mix(in srgb, var(--success) 40%, var(--text-primary));
+    --error-text: color-mix(in srgb, var(--error) 40%, var(--text-primary));
+    --info-text: color-mix(in srgb, var(--info) 40%, var(--text-primary));
+    --warning-text: color-mix(in srgb, var(--warning) 40%, var(--text-primary));
+}
+
+#cloud-tab-content .input-group-text {
+    background: var(--field-bg);
+    border-color: var(--field-border);
+    color: var(--text-secondary);
+}
+
+#cloud-tab-content :is(.form-control, .form-select) {
+    --glass-bg: var(--field-bg);
+    --glass-border: var(--field-border);
+    --text-soft: var(--text-secondary);
+}
+
 /* Shared provider toolbar */
 .cloud-action-bar,
 .cloud-action-links {
@@ -88,17 +108,18 @@
 
 /* Cloud card base */
 .cloud-card {
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 0.5rem;
-    background: rgba(15, 23, 42, 0.5);
+    border: 1px solid var(--panel-border);
+    border-radius: var(--border-radius-md);
+    background: var(--panel-bg);
+    color: var(--text-primary);
     backdrop-filter: blur(8px);
     overflow: hidden;
 }
 
 .cloud-card-header {
     padding: 0.5rem 0.75rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-    background: rgba(0, 0, 0, 0.15);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--black-15);
 }
 
 .cloud-card-header :is(h6, .h6) {
@@ -239,8 +260,7 @@
 }
 
 .job-details-empty {
-    border: 2px dashed rgba(255, 255, 255, 0.1);
-    background: rgba(15, 23, 42, 0.3);
+    border-style: dashed;
     min-height: 300px;
     display: flex;
     align-items: center;
@@ -255,7 +275,7 @@
     width: 48px;
     height: 48px;
     margin: 0 auto;
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--card-bg);
     border-radius: 50%;
     display: flex;
     align-items: center;
@@ -264,25 +284,37 @@
 
 .job-details-empty .empty-icon i {
     font-size: 1.25rem;
-    color: #64748b;
+    color: var(--text-secondary);
+}
+
+.job-queue-status {
+    background: var(--warning-bg);
+    border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+}
+
+.job-snapshot,
+.quick-submit-summary,
+.wizard-cost-preview {
+    background: var(--indigo-bg);
+    border: 1px solid var(--indigo-border);
 }
 
 /* Job list items */
 .job-list-item {
     padding: 0.875rem 1rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid var(--border-subtle);
     cursor: pointer;
     transition: all 0.15s ease;
     position: relative;
 }
 
 .job-list-item:hover {
-    background: rgba(129, 140, 248, 0.08);
+    background: var(--indigo-bg-hover);
 }
 
 .job-list-item.active {
-    background: rgba(129, 140, 248, 0.15);
-    border-left: 3px solid #818cf8;
+    background: var(--indigo-bg-active);
+    border-left: 3px solid var(--indigo-400);
 }
 
 /* Selection indicator arrow */
@@ -296,7 +328,7 @@
     height: 0;
     border-top: 8px solid transparent;
     border-bottom: 8px solid transparent;
-    border-left: 8px solid #818cf8;
+    border-left: 8px solid var(--indigo-400);
 }
 
 .job-list-item:last-child {
@@ -307,7 +339,7 @@
 .metric-value {
     font-size: 2rem;
     font-weight: 700;
-    color: #818cf8;
+    color: var(--indigo-400);
     line-height: 1.2;
 }
 
@@ -318,7 +350,7 @@
 .metric-value-sm {
     font-size: 1.5rem;
     font-weight: 600;
-    color: #e2e8f0;
+    color: var(--text-heading);
 }
 
 .metric-label-sm {
@@ -329,16 +361,29 @@
 
 /* Status bars */
 .status-bars .progress {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--border-subtle);
     border-radius: 3px;
 }
 
-/* Log viewer */
+.approval-summary,
+.approval-modal code,
+.cloud-submit-modal pre,
 .log-viewer {
-    background: #0f172a;
-    color: #e2e8f0;
+    background: var(--field-bg);
+    color: var(--text-heading);
+}
+
+/* Log viewer */
+.logs-toolbar {
+    background: var(--modal-header-bg);
+    border-bottom: 1px solid var(--modal-border);
+}
+
+.log-viewer {
     padding: 1rem;
-    border-radius: 0.375rem;
+    border-radius: var(--radius-sm-md);
+    font-family: var(--typography-font-family-mono);
+    margin: 0;
     font-size: 0.8rem;
     max-height: 60vh;
     overflow: auto;
@@ -346,13 +391,48 @@
     word-break: break-all;
 }
 
-/* Modal overrides */
-.modal-content.bg-dark {
-    background-color: #1e293b !important;
+.log-viewer .log-error {
+    color: var(--error-text);
+    background: var(--error-bg);
 }
 
-.modal.show {
-    background: rgba(0, 0, 0, 0.5);
+.log-viewer .log-warn {
+    color: var(--warning-text);
+    background: var(--warning-bg);
+}
+
+.log-viewer .log-info {
+    color: var(--info-text);
+}
+
+.log-viewer .log-debug {
+    color: var(--text-body);
+}
+
+.log-viewer .log-highlight {
+    background: color-mix(in srgb, var(--warning) 35%, transparent);
+    border-radius: 2px;
+    padding: 0 2px;
+}
+
+.log-viewer .log-timestamp {
+    color: var(--text-secondary);
+}
+
+/* Modal overrides */
+#cloud-tab-content .modal {
+    --bs-modal-border-color: var(--modal-border);
+    --bs-modal-header-border-color: var(--modal-border);
+    --bs-modal-footer-border-color: var(--modal-border);
+}
+
+#cloud-tab-content .modal .modal-content {
+    background-color: var(--modal-surface) !important;
+}
+
+#cloud-tab-content .modal-backdrop {
+    --bs-backdrop-bg: var(--modal-backdrop);
+    --bs-backdrop-opacity: 1;
 }
 
 /* Settings panel (slide-out) */
@@ -483,6 +563,11 @@
         display: none;
     }
 
+    /* Let the sheet and dialogs stack above the event dock. */
+    .content-wrapper:has(.cloud-job-details-sheet.open, #cloud-tab-content .modal.show) {
+        z-index: auto;
+    }
+
     .cloud-job-details-sheet {
         display: block;
         position: fixed;
@@ -490,14 +575,14 @@
         left: 0;
         right: 0;
         z-index: 1055;
-        background: #1e293b;
-        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        background: var(--modal-surface);
+        border-top: 1px solid var(--modal-border);
         border-radius: 1rem 1rem 0 0;
         max-height: 70vh;
         overflow-y: auto;
         transform: translateY(100%);
         transition: transform 0.25s ease-out;
-        box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.4);
+        box-shadow: var(--shadow-modal);
         -webkit-overflow-scrolling: touch;
     }
 
@@ -512,7 +597,7 @@
     .cloud-job-details-sheet .sheet-handle {
         width: 36px;
         height: 4px;
-        background: rgba(255, 255, 255, 0.25);
+        background: var(--border-strong);
         border-radius: 2px;
         margin: 0.625rem auto 0.375rem;
     }
@@ -525,14 +610,13 @@
 
     .cloud-job-details-sheet .cloud-card-header {
         background: transparent;
-        border-bottom-color: rgba(255, 255, 255, 0.06);
     }
 
     .cloud-sheet-backdrop {
         display: block;
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.4);
+        background: var(--overlay-backdrop);
         z-index: 1054;
     }
 
@@ -708,8 +792,7 @@
     margin: 0;
 }
 
-#cloud-vast-marketplace > .nav-tabs .nav-link.active,
-#cloud-vast-marketplace > [role="tabpanel"] {
+#cloud-vast-marketplace > .nav-tabs .nav-link.active {
     background: var(--panel-bg);
     border-color: var(--panel-border);
 }
@@ -912,10 +995,10 @@
     color: var(--text-primary);
 }
 
-.vast-dial--gpus { --dial: #a294ff; }
-.vast-dial--vram { --dial: #51c9ff; }
-.vast-dial--hours { --dial: #45dfbe; }
-.vast-dial--disk { --dial: #ffbb71; }
+.vast-dial--gpus { --dial: var(--violet-400); }
+.vast-dial--vram { --dial: var(--accent-cyan); }
+.vast-dial--hours { --dial: var(--emerald-400); }
+.vast-dial--disk { --dial: var(--amber-400); }
 
 .vast-dial label {
     font-size: 0.875rem;
@@ -1495,9 +1578,23 @@
     white-space: nowrap;
 }
 
-.vast-results thead {
-    background: rgba(130, 149, 194, 0.1);
+.vast-results thead tr {
+    background: var(--dark-bg);
     font-size: 0.8125rem;
+}
+
+.vast-results tbody {
+    background: var(--colors-dark-surface);
+}
+
+.vast-results tbody:nth-of-type(even) {
+    background: var(--slate-800);
+}
+
+/* Keep sticky cells opaque and match their row, including on hover. */
+.vast-results .table th:not([aria-sort]),
+.vast-results .table .vast-offer td {
+    background-color: inherit;
 }
 
 .vast-results th {
@@ -1519,15 +1616,16 @@
     opacity: 0.5;
 }
 
-.vast-results th[aria-sort],
+.vast-results .table th[aria-sort],
 .vast-results th button:hover,
-.vast-results .vast-offer:hover {
-    background: rgba(129, 140, 248, 0.14);
+.vast-results .vast-offer:hover,
+.vast-results tbody.vast-selected {
+    background: color-mix(in srgb, var(--indigo-400) 15%, var(--colors-dark-surface));
 }
 
-.vast-results th[aria-sort] {
-    box-shadow: inset 0 -2px #818cf8;
-    color: #bcc4ff;
+.vast-results .table th[aria-sort] {
+    box-shadow: inset 0 -2px var(--indigo-400);
+    color: var(--indigo-300);
 }
 
 .vast-results th:nth-child(2),
@@ -1560,6 +1658,7 @@
 }
 
 .vast-offer {
+    background: inherit;
     cursor: pointer;
 }
 
@@ -1586,13 +1685,8 @@
     }
 }
 
-.vast-results tbody:nth-of-type(even) .vast-offer:not(:hover) {
-    background: rgba(148, 163, 184, 0.055);
-}
-
-.vast-results .vast-selected {
-    background: rgba(129, 140, 248, 0.11);
-    box-shadow: inset 3px 0 #818cf8;
+.vast-selected .vast-offer td:first-child {
+    box-shadow: inset 3px 0 var(--indigo-400);
 }
 
 .vast-results .vast-offer-details {
@@ -1699,7 +1793,7 @@
 
 .vast-speed i {
     font-size: 0.75rem;
-    color: #a5b4fc;
+    color: var(--indigo-300);
 }
 
 .vast-results .vast-network button {
@@ -1707,7 +1801,7 @@
 }
 
 .vast-network button[aria-pressed="true"] {
-    color: #a5b4fc;
+    color: var(--indigo-300);
 }
 
 .vast-worker-dialog, #cloud-worker-pools {
@@ -1793,7 +1887,6 @@
         position: sticky;
         left: var(--vast-check-width);
         z-index: 1;
-        background-color: #171d29;
         border-right: 1px solid var(--border-soft);
     }
 

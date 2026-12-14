@@ -14,7 +14,7 @@
                 </div>
                 <div class="col-6">
                     <div class="small text-muted" style="font-size: 0.65rem;">Status</div>
-                    <span class="badge" style="font-size: 0.65rem;" :class="'bg-' + statusColor(selectedJob.status)" x-text="selectedJob.status"></span>
+                    <span class="status-badge" :class="'status-' + selectedJob.status" x-text="selectedJob.status"></span>
                 </div>
             </div>
             <div class="row g-2 mb-2">
@@ -29,7 +29,7 @@
             </div>
             <!-- Queue Status - shown for pending/queued jobs -->
             <template x-if="['pending', 'queued'].includes(selectedJob.status) && selectedJob.queue_position">
-                <div class="mb-2 p-2 rounded" style="background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.3);">
+                <div class="job-queue-status mb-2 p-2 rounded">
                     <div class="small text-muted mb-1" style="font-size: 0.65rem;">
                         <i class="fas fa-clock me-1"></i>Queue Status
                     </div>
@@ -108,7 +108,7 @@
             </template>
             <!-- Snapshot Info -->
             <template x-if="selectedJob.metadata && selectedJob.metadata.snapshot && selectedJob.metadata.snapshot.commit">
-                <div class="mb-2 p-2 rounded" style="background: rgba(129, 140, 248, 0.1); border: 1px solid rgba(129, 140, 248, 0.2);">
+                <div class="job-snapshot mb-2 p-2 rounded">
                     <div class="small text-muted mb-1" style="font-size: 0.65rem;">
                         <i class="fas fa-code-branch me-1"></i>Environment Snapshot
                     </div>

@@ -11363,6 +11363,63 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
         self.for_each_browser("cloud_spending_limits", scenario)
 
 
+class CloudDashboardThemeTestCase(_CloudProviderPageMixin, WebUITestCase):
+    MAX_BROWSERS = 1
+
+    def test_job_panels_and_selection_follow_the_theme(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            self._show_configured_cloud_dashboard(driver)
+            cloud = driver.find_element(By.ID, "cloud-tab-content")
+            driver.execute_script(
+                """
+                const dashboard = Alpine.$data(arguments[0]);
+                dashboard.jobs = [{job_id: 'theme-test', status: 'queued', job_type: 'cloud'}];
+                dashboard.selectedJob = dashboard.jobs[0];
+                """,
+                cloud,
+            )
+            WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.CSS_SELECTOR, ".job-list-item.active")))
+            panel = {"backgroundColor": "var(--panel-bg)", "borderTopColor": "var(--panel-border)"}
+            self.assert_theme_styles(
+                driver,
+                cloud,
+                {
+                    ".cloud-job-list-panel .cloud-card": panel,
+                    ".cloud-job-details-inline .cloud-card": panel,
+                    ".cloud-job-list-panel .btn": {"borderRadius": "var(--border-radius-sm-md)"},
+                    ".cloud-logs-modal .modal-content": {"backgroundColor": "var(--modal-surface)"},
+                },
+                # Light draws its own beveled cards and square buttons.
+                themes=("dark", "tron"),
+            )
+            self.assert_theme_styles(
+                driver,
+                cloud,
+                {
+                    ".job-list-item.active": {
+                        "backgroundColor": "var(--indigo-bg-active)",
+                        "borderLeftColor": "var(--indigo-400)",
+                    },
+                    ".job-list-item.active .status-queued": {"backgroundColor": "var(--warning-bg)"},
+                    ".cloud-job-details-inline .status-queued": {"backgroundColor": "var(--warning-bg)"},
+                },
+            )
+            driver.set_window_size(390, 844)
+            sheet = driver.find_element(By.CSS_SELECTOR, ".cloud-job-details-sheet.open")
+            WebDriverWait(driver, 5).until(
+                lambda d: d.execute_script(
+                    "return arguments[0].contains(document.elementFromPoint(innerWidth / 2, innerHeight - 24));", sheet
+                )
+            )
+            self.assert_theme_styles(
+                driver, cloud, {".cloud-job-details-sheet": {"backgroundColor": "var(--modal-surface)"}}
+            )
+
+        self.for_each_browser("cloud_dashboard_theme", scenario)
+
+
 class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
@@ -12090,13 +12147,21 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             offers = driver.find_element(By.ID, "cloud-vast-offers")
             self.assertEqual(offers.find_element(By.CSS_SELECTOR, ".vast-price strong").text, "$3.000/hr")
             search.send_keys(" oregon")
-            self.assertIn("No matching offers", results.text)
+            wait.until(lambda _d: "No matching offers" in results.text)
             self.assertNotIn("Lowest estimate", offers.text)
             control("button.btn-link").click()
             self.assertEqual(search.get_property("value"), "")
             self.assertEqual(country.first_selected_option.text, "All countries")
             self.assertEqual(len(gpu_names()), 5)
             self.assertEqual(driver.execute_script("return window.vastSearchCount"), 1)
+            self.assert_theme_styles(
+                driver,
+                results,
+                {
+                    "th[aria-sort]": {"color": "var(--indigo-300)"},
+                    "tbody:nth-of-type(even)": {"backgroundColor": "var(--slate-800)"},
+                },
+            )
 
         self.for_each_browser("vast_offer_table", scenario)
 

@@ -431,7 +431,7 @@ body {
 .form-select:focus {
     background: var(--card-bg-hover) !important;
     border-color: var(--accent-purple) !important;
-    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1) !important;
+    box-shadow: 0 0 0 3px var(--focus-ring-color) !important;
     outline: none;
 }
 
@@ -444,7 +444,7 @@ body {
 /* Fix white-on-white dropdown issue: browsers insert white backgrounds on
    <option> elements when <select> has transparent background */
 .form-select option {
-    background: #12151e;
+    background: var(--colors-dark-surface);
     color: var(--text-primary);
 }
 
@@ -2548,12 +2548,12 @@ dialog.launch-modal .modal-footer {
 }
 
 .queue-job-item.blocked {
-    border-left: 3px solid #f59e0b;
+    border-left: 3px solid var(--warning);
 }
 
 .queue-position {
     font-weight: 600;
-    color: var(--blue-400);
+    color: var(--accent-blue);
     margin-right: 0.5rem;
 }
 
@@ -2602,7 +2602,7 @@ dialog.launch-modal .modal-footer {
 .job-search-bar {
     padding: 0.5rem 0.75rem;
     border-bottom: 1px solid var(--border-subtle);
-    background: rgba(0, 0, 0, 0.1);
+    background: var(--black-15);
 }
 .job-search-bar .form-control {
     color: var(--text-heading);
@@ -2735,7 +2735,7 @@ dialog.launch-modal .modal-footer {
     border-radius: 4px;
     background: var(--white-10);
 }
-.job-type-cloud { color: var(--blue-400); }
+.job-type-cloud { color: var(--accent-blue); }
 .job-type-local { color: var(--violet-400); }
 
 /* Status badge improvements - WCAG AA compliant colors */
@@ -2748,31 +2748,30 @@ dialog.launch-modal .modal-footer {
     font-weight: 600;
     text-transform: capitalize;
 }
-/* Colors adjusted for 4.5:1 contrast ratio against dark backgrounds */
-.status-pending { background: rgba(156, 163, 175, 0.25); color: #cbd5e1; }
-.status-queued { background: rgba(251, 191, 36, 0.25); color: #fcd34d; }
-.status-uploading { background: rgba(96, 165, 250, 0.25); color: #93c5fd; }
-.status-running { background: rgba(52, 211, 153, 0.25); color: #6ee7b7; }
-.status-completed { background: rgba(16, 185, 129, 0.25); color: #6ee7b7; }
-.status-failed { background: rgba(239, 68, 68, 0.25); color: #fca5a5; }
-.status-cancelled { background: rgba(107, 114, 128, 0.25); color: #d1d5db; }
+.status-pending,
+.status-cancelled { background: var(--card-bg-hover); color: var(--text-body); }
+.status-queued { background: var(--warning-bg); color: var(--warning-text); }
+.status-uploading { background: var(--info-bg); color: var(--info-text); }
+.status-running,
+.status-completed { background: var(--success-bg); color: var(--success-text); }
+.status-failed { background: var(--error-bg); color: var(--error-text); }
 
 /* Running job highlight */
 .job-list-item.job-running {
-    border-left: 3px solid #34d399;
-    background: rgba(52, 211, 153, 0.05);
+    border-left: 3px solid var(--success);
+    background: color-mix(in srgb, var(--success) 5%, transparent);
 }
 
 /* Failed job subtle highlight */
 .job-list-item.job-failed {
-    border-left: 3px solid #ef4444;
+    border-left: 3px solid var(--error);
 }
 
 /* Pulse animation for running */
 .status-pulse {
     width: 6px;
     height: 6px;
-    background: #6ee7b7;
+    background: var(--emerald-400);
     border-radius: 50%;
     animation: pulse 1.5s ease-in-out infinite;
 }
