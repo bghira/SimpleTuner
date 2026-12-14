@@ -403,6 +403,21 @@ Hugging Face の音声データセットでは、キャプション（プロン�
 
 ### `resolution`
 
+数値または数値文字列を 1 つ指定すると、元のデータセット ID が維持されます。同じデータを複数の解像度で学習するには、`resolution` に空でないリストを指定します。WebUI では `768, 1024` のように半角カンマで区切ります。すべての値に同じ `resolution_type` が適用されます。`area` の場合は `[0.5, 1.0]` などを指定できます。
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+この例では、他の設定を引き継いだ `photos-768` と `photos-1024` が順に作成され、VAE キャッシュはそれぞれ `cache/vae/photos/768` と `cache/vae/photos/1024` に保存されます。重複する値は 1 回だけ使われます。要素が 1 つのリストでも ID に接尾辞が付きます。`cache/vae/{resolution}/photos` のように解像度を入れる位置を指定できます。`text_embeds` と `image_embeds` は共有されます。条件付けデータとペアにする場合は、両方に同じリストを指定し、元の条件付けデータセット ID を参照してください。
+
 - **resolution_type=area:** 最終的な画像サイズはメガピクセル数で決まります。ここで 1.05 を指定すると、1024^2（1024x1024）相当の総ピクセル面積、約 1_050_000 ピクセルのアスペクトバケットになります。
 - **resolution_type=pixel_area:** `area` と同様に面積で決まりますが、メガピクセルではなくピクセルで測定します。ここで 1024 を指定すると、1024^2（1024x1024）相当の総ピクセル面積、約 1_050_000 ピクセルのアスペクトバケットになります。
 - **resolution_type=pixel:** 最終的な画像サイズは短辺がこの値になるように決定されます。

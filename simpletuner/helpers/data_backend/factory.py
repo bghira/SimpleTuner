@@ -11,6 +11,7 @@ from math import sqrt
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
+from urllib.parse import quote
 
 import psutil
 
@@ -76,6 +77,7 @@ from simpletuner.helpers.data_backend.filters import resolve_filter_config
 from simpletuner.helpers.data_backend.huggingface import HuggingfaceDatasetsBackend
 from simpletuner.helpers.data_backend.local import LocalDataBackend
 from simpletuner.helpers.data_backend.memory import MemoryDataBackend
+from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions, validate_unique_dataset_ids
 from simpletuner.helpers.data_backend.runtime.schedule import (
     normalize_end_epoch,
     normalize_end_step,
@@ -897,20 +899,9 @@ def from_instance_representation(representation: dict) -> "BaseDataBackend":
         raise ValueError(f"Unknown backend type: {backend_type}")
 
 
-def _validate_unique_dataset_ids(configs):
-    seen_ids = set()
-    for config in configs:
-        dataset_id = config.get("id")
-        if not dataset_id or config.get("disabled") or config.get("disable"):
-            continue
-        if dataset_id in seen_ids:
-            raise ValueError(f"Each dataset needs a unique 'id' field. Duplicate id: {dataset_id!r}.")
-        seen_ids.add(dataset_id)
-
-
 def sort_dataset_configs_by_dependencies(data_backend_config):
     """Place every source before metadata consumers, preserving enabled declarations."""
-    _validate_unique_dataset_ids(data_backend_config)
+    validate_unique_dataset_ids(data_backend_config)
     enabled = [config for config in data_backend_config if not (config.get("disabled") or config.get("disable"))]
     by_id = {config["id"]: config for config in enabled if config.get("id")}
     dependencies = {}
@@ -1635,6 +1626,7 @@ class FactoryRegistry:
         if len(data_backend_config) == 0:
             raise ValueError("Must provide at least one data backend in the data backend config file.")
 
+        data_backend_config = expand_dataset_resolutions(data_backend_config)
         caption_supported = self._caption_batches_supported()
         training_types = {DatasetType.IMAGE, DatasetType.VIDEO, DatasetType.AUDIO, DatasetType.CONDITIONING}
         if caption_supported:
@@ -2387,6 +2379,10 @@ class FactoryRegistry:
                 if backend["type"] == "memory"
                 else cache_only_directory(backend, self.args, DatasetType.IMAGE_EMBEDS)
             )
+            if backend["type"] == "memory":
+                init_backend["shared_mount"] = (
+                    sum(item.get("image_embeds") == backend["id"] for item in data_backend_config) > 1
+                )
             if backend.get("vae_cache_clear_each_epoch", False):
                 init_backend["clear_cache_each_epoch"] = True
 
@@ -2649,23 +2645,7 @@ class FactoryRegistry:
         dataset_type = ensure_dataset_type(backend.get("dataset_type"), default=DatasetType.IMAGE)
         if dataset_type is DatasetType.AUDIO:
             return
-        resolution_type = backend.get("resolution_type", self.args.resolution_type)
-        if resolution_type == "pixel_area":
-            pixel_edge_length = backend.get("resolution", int(self.args.resolution))
-            if pixel_edge_length is None or (type(pixel_edge_length) is not int and not str(pixel_edge_length).isdigit()):
-                raise ValueError(
-                    f"Resolution type 'pixel_area' requires a 'resolution' field to be set in the backend config using an integer in the format: 1024, but {pixel_edge_length} was given"
-                )
-            backend["resolution_type"] = "area"
-            backend["resolution"] = (pixel_edge_length * pixel_edge_length) / (1000**2)
-            if backend.get("maximum_image_size", None) is not None and backend["maximum_image_size"] > 0:
-                backend["maximum_image_size"] = (backend["maximum_image_size"] * backend["maximum_image_size"]) / 1_000_000
-            if backend.get("target_downsample_size", None) is not None and backend["target_downsample_size"] > 0:
-                backend["target_downsample_size"] = (
-                    backend["target_downsample_size"] * backend["target_downsample_size"]
-                ) / 1_000_000
-            if backend.get("minimum_image_size", None) is not None and backend["minimum_image_size"] > 0:
-                backend["minimum_image_size"] = (backend["minimum_image_size"] * backend["minimum_image_size"]) / 1_000_000
+        backend.update(DatasetRuntime.preparation_config(backend, self.args))
 
     def _configure_backend_by_type(self, backend: Dict[str, Any], init_backend: Dict[str, Any]) -> None:
         """Configure backend based on its type using the builder pattern."""
@@ -2732,6 +2712,10 @@ class FactoryRegistry:
                     f"Could not find image embed backend ID in multidatabackend config: {image_embed_backend_id}"
                 )
             image_embed_data_backend = self.image_embed_backends[image_embed_backend_id]
+            if image_embed_data_backend.get("shared_mount"):
+                mount = image_embed_data_backend["cache_dir"]
+                subdir = "dataset-" + quote(backend["id"], safe="")
+                return {**image_embed_data_backend, "cache_dir": os.path.join(mount, subdir)}
         return image_embed_data_backend
 
     def _get_conditioning_image_embed_backend(self, backend: Dict[str, Any], init_backend: Dict[str, Any]) -> Dict[str, Any]:
@@ -4131,7 +4115,8 @@ class FactoryRegistry:
         if data_backend_config is None:
             data_backend_config = self.load_configuration()
         else:
-            _validate_unique_dataset_ids(data_backend_config)
+            data_backend_config = expand_dataset_resolutions(data_backend_config)
+            validate_unique_dataset_ids(data_backend_config)
 
         data_backend_config = self._inject_i2v_conditioning_configs(data_backend_config)
         data_backend_config = self._inject_grounding_configs(data_backend_config)

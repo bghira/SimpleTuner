@@ -146,6 +146,48 @@ class TestFactoryEdgeCases(unittest.TestCase):
             json.dump(config_data, f, indent=2)
         return config_path
 
+    def test_resolution_list_expands_before_templates_and_pixel_area_conversion(self):
+        from simpletuner.helpers.data_backend.factory import FactoryRegistry
+
+        config = [
+            {
+                "id": "clips",
+                "type": "local",
+                "dataset_type": "video",
+                "instance_data_dir": self.temp_dir,
+                "resolution": [768, "512", 768.0, 512],
+                "resolution_type": "pixel_area",
+                "cache_dir_vae": "{output_dir}/vae/{id}/r{resolution}",
+                "text_embeds": "text",
+                "image_embeds": "latents",
+                "video": {"num_frames": 17},
+            },
+            {"id": "text", "dataset_type": "text_embeds", "type": "local", "cache_dir": "text"},
+            {"id": "latents", "dataset_type": "image_embeds", "type": "local", "cache_dir": "store"},
+        ]
+        factory = FactoryRegistry(self.args, self.accelerator, self.text_encoders, self.tokenizers, self.model)
+        self.args.data_backend_config = self._create_temp_config(config)
+        loaded = factory.load_configuration()
+        self.assertEqual([entry["id"] for entry in loaded], ["clips-768", "clips-512", "text", "latents"])
+        self.assertEqual(loaded[2:], config[1:])
+        self.assertEqual(factory._declared_data_backends, 2)
+        for entry, size in zip(loaded, (768, "512")):
+            self.assertEqual(entry["resolution"], size)
+            self.assertEqual(entry["cache_dir_vae"], f"{self.temp_dir}/vae/clips-{size}/r{size}")
+            self.assertEqual((entry["image_embeds"], entry["text_embeds"]), ("latents", "text"))
+            factory._handle_resolution_conversion(entry)
+            self.assertEqual(entry["resolution"], int(size) ** 2 / 1_000_000)
+
+    def test_in_memory_plan_expands_before_configuring_providers(self):
+        from simpletuner.helpers.data_backend.factory import FactoryRegistry
+
+        factory = FactoryRegistry(self.args, self.accelerator, self.text_encoders, self.tokenizers, self.model)
+        datasets = [{"id": "images", "type": "local", "resolution": [0.5, 1.0], "cache_dir_vae": "vae"}]
+        with patch.object(factory, "_inject_i2v_conditioning_configs", side_effect=RuntimeError("stop")) as prepare:
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                factory.configure(datasets)
+        self.assertEqual([entry["cache_dir_vae"] for entry in prepare.call_args.args[0]], ["vae/0.5", "vae/1.0"])
+
     def test_duplicate_enabled_ids_rejected_before_opening_artifact_providers(self):
         from simpletuner.helpers.data_backend.factory import FactoryRegistry
 
@@ -2333,6 +2375,26 @@ class TestFactoryEdgeCases(unittest.TestCase):
         configured = factory.image_embed_backends[backend["id"]]
         self.assertIs(configured["data_backend"], memory_backend)
         self.assertEqual(configured["cache_dir"], memory_backend.mount_path)
+
+    def test_resolution_variants_share_a_memory_store_with_separate_subdirectories(self):
+        from simpletuner.helpers.data_backend.factory import FactoryRegistry
+        from simpletuner.helpers.data_backend.resolutions import expand_dataset_resolutions
+
+        store = {"id": "latents", "dataset_type": "image_embeds", "type": "memory"}
+        plan = expand_dataset_resolutions([{"id": "photos", "image_embeds": "latents", "resolution": [512, 768]}, store])
+        factory = FactoryRegistry(self.args, self.accelerator, self.text_encoders, self.tokenizers, self.model)
+        with (
+            patch("simpletuner.helpers.data_backend.factory.StateTracker") as state,
+            patch("simpletuner.helpers.data_backend.factory.create_backend_builder") as builder,
+        ):
+            self._setup_state_tracker_mocks(state)
+            builder.return_value.build.return_value = MagicMock(type="memory", mount_path=self.temp_dir)
+            factory.configure_image_embed_backends(plan)
+        first, second = [factory._get_image_embed_backend(item, {}) for item in plan[:2]]
+        self.assertIs(first["data_backend"], second["data_backend"])
+        self.assertNotEqual(first["cache_dir"], second["cache_dir"])
+        for item in (first, second):
+            self.assertEqual(Path(item["cache_dir"]).parent, Path(self.temp_dir))
 
     def test_memory_text_embed_backend_uses_tmpfs_mount_as_cache_dir(self):
         from simpletuner.helpers.data_backend.factory import FactoryRegistry

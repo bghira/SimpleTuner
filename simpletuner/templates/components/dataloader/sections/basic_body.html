@@ -6,16 +6,7 @@
         <div class="row g-2">
             <div class="col-md-4" x-show="matchesParamFilter('resolution')">
                 <label class="form-label small">Resolution <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#resolution') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
-                <input type="number"
-                       class="form-control form-control-sm"
-                       min="0"
-                       step="1"
-                       x-model.number.lazy="editingDataset.resolution"
-                       @input="markAsUnsaved()"
-                       placeholder="1024">
-                <div class="form-text small"
-                     x-text="editingDataset.resolution_type === 'pixel_area' ? 'Shorter edge (squared)' : 'Shorter edge px'">
-                </div>
+                {% with target="editingDataset" %}{% include "components/dataloader/resolution_input.html" %}{% endwith %}
             </div>
             <div class="col-md-4" x-show="matchesParamFilter('resolution', 'type')">
                 <label class="form-label small">Resolution Type <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#resolution') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>

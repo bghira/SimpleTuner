@@ -18,7 +18,7 @@ class BaseBackendConfig(ABC):
     disabled: bool = False
     dataset_type: DatasetType = DatasetType.IMAGE
 
-    resolution: Optional[Union[int, float]] = None
+    resolution: Optional[Union[int, float, str]] = None
     resolution_type: Optional[str] = None
 
     caption_strategy: Optional[str] = None

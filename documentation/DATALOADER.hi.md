@@ -403,6 +403,21 @@ Data augmentation के लिए tag-based captions के deterministic shuff
 
 ### `resolution`
 
+डेटासेट की मूल ID बनाए रखने के लिए एक संख्या या संख्यात्मक स्ट्रिंग दें। एक ही स्रोत को कई आकारों पर प्रशिक्षित करने के लिए `resolution` में कम से कम एक मान वाली सूची दें। WebUI में मानों को कॉमा से अलग करें, जैसे `768, 1024`। सभी आकारों का `resolution_type` एक ही होता है। उदाहरण के लिए, `area` के साथ `[0.5, 1.0]` इस्तेमाल करें।
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+इससे क्रम से `photos-768` और `photos-1024` बनते हैं। बाकी सेटिंग्स समान रहती हैं और VAE कैश अलग-अलग `cache/vae/photos/768` और `cache/vae/photos/1024` में रहते हैं। दोहराए गए मान केवल एक बार गिने जाते हैं। एक मान वाली सूची में भी ID के अंत में आकार जुड़ता है। पथ में आकार की जगह चुनने के लिए `cache/vae/{resolution}/photos` जैसा पथ दें। `text_embeds` और `image_embeds` साझा रहते हैं। कंडीशनिंग डेटा के लिए दोनों प्रविष्टियों में एक ही सूची दें और कंडीशनिंग डेटासेट की मूल ID का संदर्भ दें।
+
 - **resolution_type=area:** final image size megapixel count पर निर्भर है — यहाँ 1.05 का मान 1024^2 (1024x1024) कुल pixel area के आसपास aspect buckets देगा, ~1_050_000 pixels।
 - **resolution_type=pixel_area:** `area` जैसा, लेकिन megapixels की जगह pixels में मापा जाता है। यहाँ 1024 का मान 1024^2 (1024x1024) कुल pixel area के आसपास aspect buckets देगा, ~1_050_000 pixels।
 - **resolution_type=pixel:** final image size का छोटा edge इस मान पर निर्धारित होगा।

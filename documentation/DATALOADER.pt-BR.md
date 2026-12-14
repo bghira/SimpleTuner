@@ -403,6 +403,21 @@ A primeira tag "dog" permanece fixa enquanto as tags restantes são embaralhadas
 
 ### `resolution`
 
+Use um número ou uma string numérica para manter o ID original do conjunto de dados. Para treinar com os mesmos dados em vários tamanhos, defina `resolution` como uma lista não vazia. Na WebUI, digite os valores separados por vírgulas, como `768, 1024`. Todos os tamanhos usam o mesmo `resolution_type`, por exemplo `[0.5, 1.0]` para `area`.
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+São criados `photos-768` e `photos-1024` nessa ordem, com as mesmas configurações e diretórios VAE separados em `cache/vae/photos/768` e `cache/vae/photos/1024`. Valores repetidos contam apenas uma vez. Mesmo uma lista de um item acrescenta o sufixo ao ID. Para escolher a posição do tamanho, use um caminho como `cache/vae/{resolution}/photos`. Os conjuntos `text_embeds` e `image_embeds` são compartilhados. Para dados de condicionamento pareados, use a mesma lista nas duas entradas e faça referência ao ID de condicionamento original.
+
 - **resolution_type=area:** O tamanho final da imagem é determinado pela contagem de megapixels - um valor de 1.05 aqui corresponde a buckets de aspecto em torno de 1024^2 (1024x1024) de área total de pixels, ~1_050_000 pixels.
 - **resolution_type=pixel_area:** Como `area`, o tamanho final da imagem é pela área, mas medido em pixels em vez de megapixels. Um valor de 1024 aqui gerará buckets de aspecto em torno de 1024^2 (1024x1024) de área total de pixels, ~1_050_000 pixels.
 - **resolution_type=pixel:** O tamanho final da imagem será determinado pela menor borda ter este valor.

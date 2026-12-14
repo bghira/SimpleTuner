@@ -405,6 +405,21 @@ The first tag "dog" stays fixed while the remaining tags are shuffled.
 
 ### `resolution`
 
+Use a single number or numeric string to keep the original dataset ID. To train the same source at several sizes, set `resolution` to a non-empty list. In the WebUI, enter comma-separated values such as `768, 1024`. All sizes use the same `resolution_type`, for example `[0.5, 1.0]` for `area`.
+
+```json
+{
+  "id": "photos",
+  "type": "local",
+  "instance_data_dir": "data/photos",
+  "resolution_type": "pixel_area",
+  "resolution": [768, 1024, 768],
+  "cache_dir_vae": "cache/vae/photos"
+}
+```
+
+This creates `photos-768` and `photos-1024` in order, with the same settings and separate VAE directories `cache/vae/photos/768` and `cache/vae/photos/1024`. Equal values count once. Even in a one-item list the ID gets a suffix. To choose where the size appears, use a path such as `cache/vae/{resolution}/photos`. Keep `text_embeds` and `image_embeds` shared. For paired conditioning data, give both entries the same list and reference the original conditioning ID.
+
 - **resolution_type=area:** The final image size is determined by megapixel count - a value of 1.05 here will correspond to aspect buckets around 1024^2 (1024x1024) total pixel area, ~1_050_000 pixels.
 - **resolution_type=pixel_area:** Like `area`, the final image size is by its area, but measures in pixels rather than megapixels. A value of 1024 here will generate aspect buckets around 1024^2 (1024x1024) total pixel area, ~1_050_000 pixels.
 - **resolution_type=pixel:** The final image size will be determined by the smaller edge being this value.

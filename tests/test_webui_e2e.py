@@ -10050,6 +10050,59 @@ class DatasetBuilderViewModeTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("test_dataset_modal", scenario)
 
+    def test_dataset_resolution_list_survives_save_and_reopens_as_one_entry(self):
+        self.seed_defaults()
+        path = self.config_dir / "default" / "multidatabackend.json"
+        dataset = {
+            "id": "sizes",
+            "type": "local",
+            "dataset_type": "image",
+            "instance_data_dir": "data/images",
+            "resolution": 768,
+            "resolution_type": "pixel_area",
+            "cache_dir_vae": "cache/{resolution}",
+        }
+        path.write_text(json.dumps([dataset]), encoding="utf-8")
+
+        def scenario(driver, _browser):
+            trainer = self._trainer_page(driver)
+            tab = DatasetsTab(driver, base_url=self.base_url)
+            wait = WebDriverWait(driver, 12)
+            trainer.navigate_to_trainer()
+            for before, after, expected in (("768", "512, 1024", [512, 1024]), ("512, 1024", "896", 896)):
+                self.dismiss_onboarding(driver)
+                trainer.switch_to_datasets_tab()
+                trainer.wait_for_tab("datasets")
+                driver.execute_script("document.querySelector('#datasets-tab-content .hero-dismiss-btn')?.click()")
+                toggle = wait.until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, '[data-dataset-id="sizes"] .list-item-toggle'))
+                )
+                if toggle.get_attribute("aria-expanded") != "true":
+                    driver.execute_script("arguments[0].click()", toggle)
+                field = wait.until(
+                    lambda d: next(
+                        (e for e in d.find_elements(By.CLASS_NAME, "dataset-resolution") if e.is_displayed()), False
+                    )
+                )
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'})", field)
+                self.assertEqual(field.get_attribute("value"), before)
+                field.clear()
+                field.send_keys(after, Keys.TAB)
+                wait.until(lambda d: d.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
+                tab.save_datasets()
+                wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').hasUnsavedChanges"))
+                saved = [entry for entry in json.loads(path.read_text()) if entry.get("dataset_type") == "image"]
+                self.assertEqual([(item["id"], item["resolution"]) for item in saved], [("sizes", expected)])
+                self.assertEqual(saved[0]["cache_dir_vae"], "cache/{resolution}")
+                summaries = driver.execute_script(
+                    "return fetch('/api/datasets/viewer/summaries').then(response => response.json())"
+                )
+                ids = ["sizes-512", "sizes-1024"] if isinstance(expected, list) else ["sizes"]
+                self.assertEqual([item["dataset_id"] for item in summaries], ids)
+                driver.refresh()
+
+        self.for_each_browser("dataset_resolution_list", scenario)
+
     def test_dataset_train_batch_size_marks_unsaved_and_saves_clean_json(self) -> None:
         """Dataset train_batch_size should only render and serialize for supported dataset types."""
         self.seed_defaults()
