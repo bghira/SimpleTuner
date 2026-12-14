@@ -763,7 +763,7 @@ def _add_notifications_parser(subparsers):
     channel_update = notif_subparsers.add_parser("channel-update", help="Update a channel")
     channel_update.add_argument("channel_id", type=int, help="Channel ID")
     channel_update.add_argument("--name", "-n", help="New name")
-    channel_update.add_argument("--enabled", type=bool, help="Enable/disable")
+    channel_update.add_argument("--enabled", action=argparse.BooleanOptionalAction, help="Enable/disable")
 
     # channel-delete
     channel_delete = notif_subparsers.add_parser("channel-delete", help="Delete a channel")
