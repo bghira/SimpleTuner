@@ -15,6 +15,8 @@ class JobListResponse(BaseModel):
 
     jobs: List[Dict[str, Any]]
     total: int
+    total_runtime_hours: float | None = None
+    runtime_by_source: dict[str, float] | None = None
 
 
 class JobResponse(BaseModel):
@@ -170,6 +172,7 @@ class MetricsResponse(BaseModel):
     estimated_usd: float = 0.0
     reserved_usd: float = 0.0
     job_count: int = 0
+    total_runtime_hours: float = 0.0
     avg_job_duration_seconds: Optional[float] = None
     jobs_by_status: Dict[str, int] = {}
     cost_by_day: List[Dict[str, Any]] = []

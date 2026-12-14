@@ -161,6 +161,44 @@
                     </button>
                 </div>
             </div>
+
+            {% set sources = [('local', 'Local', 'var(--colors-indigo-400)'), ('worker', 'GPU workers', 'var(--success-text)'),
+                              ('kubeflow', 'Kubeflow', 'var(--warning-text)'), ('cloud', 'Cloud', 'var(--info-text)')] %}
+            <template x-if="totalRuntimeHours != null">
+                <section class="queue-runtime" aria-label="Job runtime">
+                    <div class="queue-runtime-total"
+                         title="Time spent running across all matching jobs, including active runs. Each job counts once regardless of GPU count.">
+                        <span class="filter-label"><i class="fas fa-stopwatch me-1" aria-hidden="true"></i>Job runtime</span>
+                        <strong x-text="UIHelpers.formatRuntimeHours(totalRuntimeHours)"></strong>
+                    </div>
+                    <div class="queue-runtime-breakdown" x-show="totalRuntimeHours > 0">
+                        <div class="d-flex flex-wrap column-gap-3 row-gap-1">
+                            {% for source, label, color in sources %}
+                            <span class="queue-runtime-source" data-source="{{ source }}" style="--source-color: {{ color }}"
+                                  x-show="runtimeBySource.{{ source }}">
+                                {{ label }}
+                                <strong x-text="runtimeBySource.{{ source }} && UIHelpers.formatRuntimeHours(runtimeBySource.{{ source }})"></strong>
+                            </span>
+                            {% endfor %}
+                        </div>
+                        <div class="queue-runtime-track" aria-hidden="true">
+                            {% for source, label, color in sources %}
+                            <template x-if="runtimeBySource.{{ source }}">
+                                <span style="background: {{ color }}"
+                                      :style="{ flexGrow: runtimeBySource.{{ source }} / totalRuntimeHours }"></span>
+                            </template>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <div class="filter-pills ms-auto" role="group" aria-label="Runtime period">
+                        {% for days in [7, 30, 90, 0] %}
+                        <button type="button" class="filter-pill" :aria-pressed="runtimeDays === {{ days }}"
+                                :class="{active: runtimeDays === {{ days }}}"
+                                @click="runtimeDays = {{ days }}; loadJobs()">{{ days ~ 'd' if days else 'All time' }}</button>
+                        {% endfor %}
+                    </div>
+                </section>
+            </template>
         </div>
 
         <div class="row g-3">

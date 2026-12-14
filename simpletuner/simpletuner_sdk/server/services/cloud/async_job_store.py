@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -244,6 +245,13 @@ class AsyncJobStore:
     ) -> List[UnifiedJob]:
         """List jobs with filtering."""
         return await self._jobs.list(limit, offset, job_type, status, user_id, provider)
+
+    async def get_job_runtime(
+        self, days: int, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
+    ) -> dict[str, float]:
+        return await self._metrics.runtime_by_source(
+            datetime.now(timezone.utc), days, job_type=job_type, status=status, user_id=user_id, provider=provider
+        )
 
     async def finished_job_ids(
         self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None

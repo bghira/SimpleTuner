@@ -20,6 +20,28 @@ test('provider labels survive completion without changing worker controls', () =
     expect(queue.providerLabel({provider: 'replicate'})).toBe('replicate');
 });
 
+test('a late poll cannot replace runtime for a new execution filter and period', async () => {
+    let resolve;
+    fetch.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const poll = queue.loadJobs(true);
+    queue.typeFilter = 'local';
+    queue.providerFilter = 'worker';
+    queue.runtimeDays = 7;
+    const result = (source, hours) => ({
+        ok: true,
+        json: async () => ({jobs: [], total_runtime_hours: hours, runtime_by_source: {[source]: hours}}),
+    });
+    fetch.mockResolvedValueOnce(result('worker', 2.5));
+    await queue.loadJobs();
+    const url = new URL(fetch.mock.calls.at(-1)[0], window.location.origin);
+    expect(url.searchParams.get('runtime_days')).toBe('7');
+    expect(url.searchParams.get('provider')).toBe('worker');
+    resolve(result('local', 8));
+    await poll;
+    expect(queue.totalRuntimeHours).toBe(2.5);
+    expect(queue.runtimeBySource).toEqual({worker: 2.5});
+});
+
 test('copy skips loading, empty and failed log responses', async () => {
     queue.logs = 'previous job';
     fetch.mockResolvedValueOnce({ok: true, json: async () => ({logs: ''})});

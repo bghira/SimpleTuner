@@ -1072,7 +1072,7 @@ class JobRepository(BaseSQLiteStore):
         return await asyncio.to_thread(_list)
 
     @staticmethod
-    def _list_filters(
+    def list_filters(
         job_type: JobType | None,
         status: str | tuple[str, ...] | None,
         user_id: int | None,
@@ -1109,7 +1109,7 @@ class JobRepository(BaseSQLiteStore):
         self, job_type: JobType | None, status: str | None, user_id: int | None, provider: str | None
     ) -> list[str]:
         """Snapshot matching IDs without fetching job metadata or limiting the result to one page."""
-        where, params = self._list_filters(job_type, status, user_id, provider)
+        where, params = self.list_filters(job_type, status, user_id, provider)
         terminal = sorted(CloudJobStatus.terminal_values())
         placeholders = ", ".join("?" for _ in terminal)
 
@@ -1155,7 +1155,7 @@ class JobRepository(BaseSQLiteStore):
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
-                where, params = self._list_filters(job_type, status, user_id, provider, requires_approval=requires_approval)
+                where, params = self.list_filters(job_type, status, user_id, provider, requires_approval=requires_approval)
                 query = "SELECT * FROM jobs " + where
 
                 if job_ids:

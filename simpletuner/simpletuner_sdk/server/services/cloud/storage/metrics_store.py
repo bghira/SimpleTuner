@@ -10,9 +10,36 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from ..base import JobType
 from .async_base import AsyncSQLiteStore
+from .job_repository import JobRepository
 
 logger = logging.getLogger(__name__)
+
+
+# Managed workers remain identifiable in the spending ledger after teardown.
+# Match assignments by membership so distributed jobs count once. Exclude
+# connectivity checks and the predictions hosting workers between jobs.
+_PROVIDER_JOBS = """
+    WITH provider_workers AS (
+        SELECT worker FROM spending WHERE provider = ?1 AND worker IS NOT NULL
+    ), provider_jobs AS (
+        SELECT * FROM jobs
+        WHERE (
+            ?1 IS NULL OR provider = ?1 OR
+            (?1 = 'local' AND provider IS NULL AND job_type = 'local') OR
+            (provider = 'worker' AND (
+                json_extract(metadata, '$.worker_id') IN provider_workers OR
+                EXISTS (SELECT 1 FROM json_each(metadata, '$.worker_ids') WHERE value IN provider_workers)
+            ))
+        )
+        AND NOT COALESCE(json_extract(metadata, '$.group_check'), 0)
+        AND NOT EXISTS (
+            SELECT 1 FROM spending s WHERE s.provider = jobs.provider AND s.worker IS NOT NULL
+            AND s.resource = COALESCE(json_extract(jobs.metadata, '$.prediction_id'), jobs.job_id)
+        )
+    )
+"""
 
 
 class MetricsStore(AsyncSQLiteStore):
@@ -45,47 +72,70 @@ class MetricsStore(AsyncSQLiteStore):
             provider: Restrict the summary to this provider.
 
         Returns:
-            Dict with total_cost, job_count, avg_duration, and status breakdown
+            Costs, job counts, runtime hours, average duration and status breakdown
         """
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(days=days)).isoformat()
 
-        # Total jobs and cost
-        totals_row = await self.fetch_one(
-            """
-            SELECT COUNT(*) as total_jobs, COALESCE(SUM(cost_usd), 0) as total_cost
-            FROM jobs WHERE created_at >= ? AND (? IS NULL OR provider = ?)
-            """,
-            (cutoff, provider, provider),
-        )
-
-        # Jobs by status
         status_rows = await self.fetch_all(
-            """
-            SELECT status, COUNT(*) as count FROM jobs
-            WHERE created_at >= ? AND (? IS NULL OR provider = ?) GROUP BY status
+            _PROVIDER_JOBS
+            + """
+            SELECT status, COUNT(*) AS count, TOTAL(cost_usd) AS cost,
+                   AVG(ROUND((julianday(completed_at) - julianday(started_at)) * 86400, 3))
+                       FILTER (WHERE status = 'completed' AND julianday(completed_at) >= julianday(started_at)) AS avg_duration
+            FROM provider_jobs WHERE created_at >= ? GROUP BY status
             """,
-            (cutoff, provider, provider),
+            (provider, cutoff),
         )
         status_counts = {row["status"]: row["count"] for row in status_rows}
+        avg_duration = next((row["avg_duration"] for row in status_rows if row["status"] == "completed"), None)
 
-        # Average duration for completed jobs
-        avg_row = await self.fetch_one(
-            """
-            SELECT AVG((julianday(completed_at) - julianday(started_at)) * 86400) as avg_duration
-            FROM jobs
-            WHERE created_at >= ? AND (? IS NULL OR provider = ?) AND status = 'completed'
-              AND started_at IS NOT NULL AND completed_at IS NOT NULL
-            """,
-            (cutoff, provider, provider),
-        )
+        runtime = await self.runtime_by_source(now, days, cloud_provider=provider)
 
         return {
-            "total_cost_usd": totals_row["total_cost"] if totals_row else 0,
-            "job_count": totals_row["total_jobs"] if totals_row else 0,
-            "avg_job_duration_seconds": avg_row["avg_duration"] if avg_row else None,
+            "total_cost_usd": sum(row["cost"] for row in status_rows),
+            "job_count": sum(status_counts.values()),
+            "total_runtime_hours": sum(runtime.values()),
+            "avg_job_duration_seconds": avg_duration,
             "jobs_by_status": status_counts,
             "period_days": days,
         }
+
+    async def runtime_by_source(
+        self,
+        now: datetime,
+        days: int,
+        *,
+        cloud_provider: str | None = None,
+        job_type: JobType | None = None,
+        status: str | None = None,
+        user_id: int | None = None,
+        provider: str | None = None,
+    ) -> dict[str, float]:
+        """Sum runtime for matching jobs across all pages. Zero days selects all retained history."""
+        where, params = JobRepository.list_filters(job_type, status, user_id, provider)
+        cutoff = (now - timedelta(days=days)).isoformat() if days else None
+        # Count only the overlapping part of each run, even when it began before the cutoff.
+        rows = await self.fetch_all(
+            _PROVIDER_JOBS
+            + f"""
+            , runs AS (
+                SELECT CASE WHEN job_type = 'cloud' THEN 'cloud'
+                            WHEN provider IN ('worker', 'kubeflow') THEN provider
+                            ELSE 'local' END AS source,
+                       MAX(julianday(started_at), COALESCE(julianday(?2), 0)) AS start,
+                       MIN(julianday(COALESCE(completed_at, ?3)), julianday(?3)) AS finish
+                FROM provider_jobs {where} AND started_at IS NOT NULL AND (
+                    status IN ('starting', 'running', 'training') OR
+                    (completed_at IS NOT NULL AND status IN ('completed', 'failed', 'cancelled', 'canceled'))
+                )
+            )
+            SELECT source, TOTAL(ROUND((finish - start) * 86400, 3)) / 3600 AS hours
+            FROM runs WHERE finish > start GROUP BY source
+            """,
+            (cloud_provider, cutoff, now.isoformat(), *params),
+        )
+        return {row["source"]: row["hours"] for row in rows}
 
     async def get_daily_breakdown(self, days: int = 30, provider: str | None = None) -> List[Dict[str, Any]]:
         """Get job statistics aggregated by day.
@@ -100,7 +150,8 @@ class MetricsStore(AsyncSQLiteStore):
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
         rows = await self.fetch_all(
-            """
+            _PROVIDER_JOBS
+            + """
             SELECT
                 date(created_at) as date_key,
                 COUNT(*) as total_jobs,
@@ -109,12 +160,11 @@ class MetricsStore(AsyncSQLiteStore):
                 SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled,
                 SUM(CASE WHEN job_type = 'local' THEN 1 ELSE 0 END) as local_jobs,
                 SUM(CASE WHEN job_type = 'cloud' THEN 1 ELSE 0 END) as cloud_jobs
-            FROM jobs
-            WHERE created_at >= ? AND (? IS NULL OR provider = ?)
+            FROM provider_jobs WHERE created_at >= ?
             GROUP BY date(created_at)
             ORDER BY date_key
             """,
-            (cutoff, provider, provider),
+            (provider, cutoff),
         )
 
         return [

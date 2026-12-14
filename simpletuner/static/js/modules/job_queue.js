@@ -14,6 +14,9 @@ window.jobQueueManager = function jobQueueManager() {
 
         // State
         jobs: [],
+        runtimeDays: 0,
+        totalRuntimeHours: null,
+        runtimeBySource: {},
         selectedJob: null,
         datasetHistory: null,
         datasetRequest: 0,
@@ -138,11 +141,14 @@ window.jobQueueManager = function jobQueueManager() {
             try {
                 const params = this.jobFilters();
                 params.set('limit', this.pageSize);
+                params.set('runtime_days', this.runtimeDays);
                 const response = await fetch(`/api/cloud/jobs?${params}`);
                 if (!response.ok) throw new Error('Failed to load filtered jobs');
                 const data = await response.json();
                 if (request === this.jobsRequest) {
                     this.jobs = data.jobs || [];
+                    this.totalRuntimeHours = data.total_runtime_hours;
+                    this.runtimeBySource = data.runtime_by_source;
 
                     // Update selected job if still in list
                     if (this.selectedJob) {
@@ -152,6 +158,8 @@ window.jobQueueManager = function jobQueueManager() {
             } catch (error) {
                 if (request === this.jobsRequest && !silent) {
                     this.jobs = [];
+                    this.totalRuntimeHours = null;
+                    this.runtimeBySource = {};
                     this.selectJob(null);
                 }
                 console.error('Failed to load jobs:', error);

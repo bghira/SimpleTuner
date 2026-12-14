@@ -184,6 +184,13 @@ describe('UIHelpers', () => {
         });
     });
 
+    test('formats job runtime in hours and distinguishes short runs from no usage', () => {
+        expect(window.UIHelpers.formatRuntimeHours(0)).toBe('0.00 h');
+        expect(window.UIHelpers.formatRuntimeHours(5 / 3600)).toBe('<0.01 h');
+        expect(window.UIHelpers.formatRuntimeHours(0.01)).toBe('0.01 h');
+        expect(window.UIHelpers.formatRuntimeHours(125.999)).toBe('126.00 h');
+    });
+
     describe('formatDuration', () => {
         test('returns -- for null/undefined/zero', () => {
             expect(window.UIHelpers.formatDuration(null)).toBe('--');

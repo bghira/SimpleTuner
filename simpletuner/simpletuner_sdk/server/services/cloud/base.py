@@ -424,6 +424,7 @@ class DashboardMetrics:
     estimated_jobs_remaining: Optional[int] = None
     total_cost_30d: float = 0.0
     job_count_30d: int = 0
+    total_runtime_hours: float = 0.0
     avg_job_duration_seconds: Optional[float] = None
     jobs_by_status: Dict[str, int] = field(default_factory=dict)
     cost_by_day: List[Dict[str, Any]] = field(default_factory=list)

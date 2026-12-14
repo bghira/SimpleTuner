@@ -19,6 +19,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import As
 from simpletuner.simpletuner_sdk.server.services.cloud.auth.quotas import Quota, QuotaChecker, QuotaType
 from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
 from simpletuner.simpletuner_sdk.server.services.cloud.commands import CommandContext, SubmitJobCommand
+from simpletuner.simpletuner_sdk.server.services.cloud.metrics_service import MetricsService
 from simpletuner.simpletuner_sdk.server.services.cloud.prometheus_metrics import CloudMetricsCollector
 from simpletuner.simpletuner_sdk.server.services.cloud.spending import BudgetDenied
 from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import BaseSQLiteStore
@@ -27,6 +28,7 @@ from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VastCl
 
 class SpendingTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.now = datetime.now(timezone.utc)
         self.enterContext(patch.object(BaseSQLiteStore, "_instances", {}))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = AsyncJobStore(self.root)
@@ -99,6 +101,70 @@ class SpendingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((replica.total_cost, replica.job_count), (3, 1))
                 combined = await route.get_metrics(days=30)
                 self.assertEqual((combined.total_cost, combined.job_count), (9, 3))
+
+    async def add_run(self, key, provider, start, end, status="completed", **metadata):
+        def hours_ago(hours):
+            return (self.now - timedelta(hours=hours)).isoformat() if hours is not None else None
+
+        await self.store.add_job(
+            UnifiedJob(
+                key,
+                JobType.LOCAL if provider in ("worker", "local") else JobType.CLOUD,
+                provider,
+                status,
+                "trainer",
+                hours_ago((start or 0) + 1),
+                started_at=hours_ago(start),
+                completed_at=hours_ago(end),
+                metadata=metadata,
+            )
+        )
+
+    async def test_runtime_counts_only_time_running_inside_the_period(self):
+        clock = self.enterContext(patch("simpletuner.simpletuner_sdk.server.services.cloud.storage.metrics_store.datetime"))
+        clock.now.return_value = self.now
+        await self.add_run("crossed-cutoff", "replicate", 170, 167)
+        await self.add_run("active", "replicate", 2, None, "running")
+        await self.add_run("failed", "replicate", 3, 2.5, "failed")
+        await self.add_run("cancelled", "replicate", 3, 2.75, "cancelled")
+        await self.add_run("queued", "replicate", None, None, "queued")
+        await self.add_run("missing-end", "replicate", 8, None, "failed")
+        await self.add_run("reversed", "replicate", 2, 3)
+        await self.add_run("other", "vast", 1, 0)
+        await self.add_run("local", "local", 0.5, None, "starting")
+        for route in (metrics, cloud):
+            with patch.object(route, "get_job_store", return_value=self.store):
+                week = await route.get_metrics(days=7, provider="replicate")
+                self.assertEqual(week.total_runtime_hours, 3.75)
+                self.assertIsNone(week.avg_job_duration_seconds)
+                month = await route.get_metrics(days=30, provider="replicate")
+                self.assertEqual(month.total_runtime_hours, 5.75)
+                self.assertEqual(month.avg_job_duration_seconds, 10800)
+                combined = await route.get_metrics(days=30)
+                self.assertEqual(combined.total_runtime_hours, 7.25)
+
+    async def test_runtime_counts_worker_jobs_once_and_excludes_idle_rentals(self):
+        await self.budget.track("vast", "instance-1", 7, 2, worker="a")
+        await self.budget.track("vast", "instance-2", 7, 2, worker="b")
+        await self.budget.track("replicate", "host", 7, 2, worker="c")
+        await self.add_run("hosting-prediction", "replicate", 6, 0, prediction_id="host")
+        await self.add_run("check", "worker", 5, 4, worker_id="a", group_check=True)
+        self.assertEqual((await self.store.get_metrics_summary())["total_runtime_hours"], 0)
+        await self.add_run("single", "worker", 4, 3, worker_id="a")
+        await self.add_run("distributed", "worker", 3, 1, worker_id="lead", worker_ids=["lead", "a", "b"])
+        await self.add_run("replica", "worker", 5, 1, worker_id="c")
+        vast = await cloud.dashboard_metrics(self.store, 30, "vast")
+        self.assertEqual((vast.job_count, vast.total_runtime_hours), (2, 3))
+        self.assertEqual(vast.avg_job_duration_seconds, 5400)
+        self.assertEqual(sum(day["total_jobs"] for day in vast.cost_by_day), 2)
+        replicate = await cloud.dashboard_metrics(self.store, 30, "replicate")
+        self.assertEqual((replicate.job_count, replicate.total_runtime_hours), (1, 4))
+        dashboard = await MetricsService(self.store).get_dashboard_metrics(include_billing=False)
+        self.assertEqual(dashboard.total_runtime_hours, 7)
+        with patch("simpletuner.simpletuner_sdk.server.services.cloud.container.get_job_store", return_value=self.store):
+            gauges = await CloudMetricsCollector()._collect_jobs_metrics()
+        runtime = next(metric for metric in gauges if metric.name == "simpletuner_job_runtime_hours")
+        self.assertEqual(runtime.values[0].value, 7)
 
     async def test_dashboard_counts_rental_bills_and_keeps_holds_out_of_spend(self):
         now = datetime.now(timezone.utc).timestamp()
