@@ -31,9 +31,5 @@ window.cloudUIStateFactory = function() {
             configured: false,
             count: 0,
         },
-        sheetDragging: false,
-        sheetStartY: 0,
-        sheetCurrentY: 0,
-        sheetTransformStyle: '',
     };
 };

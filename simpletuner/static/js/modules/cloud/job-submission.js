@@ -542,8 +542,6 @@ window.cloudSubmissionMethods = {
             }
         }
 
-        this.loadJobs();
-
         if (this.providerConfig.cost_limit_enabled) {
             this.loadCostLimitStatus();
         }

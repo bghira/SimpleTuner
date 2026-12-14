@@ -62,7 +62,7 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 ## Status da fila
 
-Acesse o painel da fila clicando no **icone de fila** na barra de acoes da aba Cloud. O painel mostra:
+Em **Job Queue**, selecione **Queued** para ver os jobs pendentes ou **Approvals** para analisar as solicitações. Os administradores podem ajustar a simultaneidade em **Scheduler → Limits** e gerenciar consultas, execução e limpeza em **Scheduler → Operations**. O gráfico de tempo de execução em **Job Queue** reflete a origem, o status e o período selecionados.
 
 | Metrica | Descricao |
 |--------|-------------|
@@ -678,7 +678,7 @@ Nota: Jobs na nuvem sao tratados pelo scheduler de fila da nuvem separado, que t
 
 Limites de concorrencia da fila sao configurados via API e persistidos no banco da fila.
 
-**Via Web UI:** Cloud tab -> Queue Panel -> Settings
+**Via Web UI:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>Exemplo de configuracao via API</summary>
@@ -728,7 +728,7 @@ Jobs sem `team_id` nao estao sujeitos aos limites de time.
 
 #### Habilitando fair-share
 
-**Via UI:** Cloud tab -> Queue Panel -> Toggle "Fair-Share Scheduling"
+**Via UI:** Job Queue → Scheduler → Limits → Ativar "Fair-Share Scheduling"
 
 <details>
 <summary>Exemplo de API</summary>
@@ -779,7 +779,7 @@ Jobs podem ser marcados como requerendo aprovacao (ex.: quando o custo estimado 
 
 1. Job enviado com `requires_approval: true`
 2. Job entra em status `blocked`
-3. Admin revisa no painel de fila ou via API
+3. O administrador analisa a solicitação em **Job Queue → Approvals** ou pela API.
 4. Admin aprova ou rejeita
 5. Se aprovado, o job vai para `pending` e e agendado normalmente
 

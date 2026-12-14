@@ -12,12 +12,124 @@ window.jobQueueManager = function jobQueueManager() {
         }) || { heroDismissed: false, loadHeroCTAState() {}, dismissHeroCTA() {}, restoreHeroCTA() {} }),
         loaded: false,
 
-        // State
+        ...window.cloudQueueStateFactory(),
+        ...window.cloudQueueMethods,
+
+        hasQueuePermission(permission) {
+            const auth = this.$store.cloudAuth;
+            return auth.shouldShowAdminTab || auth.currentUser?.permissions?.includes(permission);
+        },
+        get canManage() {
+            return this.hasQueuePermission('queue.manage');
+        },
+        get canApprove() {
+            return this.hasQueuePermission('queue.approve');
+        },
+        canCancelEntry(entry) {
+            return this.hasQueuePermission('queue.cancel.all') ||
+                (entry.user_id === this.$store.cloudAuth.currentUser?.id && this.hasQueuePermission('queue.cancel.own'));
+        },
+        get limitsChanged() {
+            return Object.keys(this.savedSettings).some(key => this.queueSettings[key] !== this.savedSettings[key]);
+        },
+        entryType(entry) {
+            return ['worker', 'local', 'kubeflow'].includes(entry.provider) ? 'local' : 'cloud';
+        },
+        visibleEntries(entries) {
+            if (!entries.length) return [];
+            const all = this.hasQueuePermission('queue.view.all');
+            const owner = this.$store.cloudAuth.currentUser?.id;
+            return entries.filter(entry => {
+                if (!all && entry.user_id !== owner) return false;
+                if (this.isAdmin && this.adminUserFilter.trim() && String(entry.user_id) !== this.adminUserFilter.trim()) return false;
+                if (this.providerFilter && entry.provider !== this.providerFilter) return false;
+                return this.typeFilter === 'all' || this.typeFilter === this.entryType(entry);
+            });
+        },
+        get visiblePendingJobs() {
+            return this.visibleEntries(this.queuePendingJobs);
+        },
+        get visibleBlockedJobs() {
+            return this.visibleEntries(this.queueBlockedJobs);
+        },
+
         jobs: [],
+        jobSearchQuery: '',
+        oldestFirst: false,
+        menu: '',
+        queueView: 'all',
+        mobileDetails: false,
+        jobsError: false,
+        selectedId: null,
+
+        get queueRows() {
+            const rows = new Map(this.jobs.map(job => [job.job_id, job]));
+            if (!this.statusFilter) {
+                for (const entry of [...this.visiblePendingJobs, ...this.visibleBlockedJobs]) {
+                    const job = rows.get(entry.job_id);
+                    rows.set(entry.job_id, {
+                        ...entry, ...job, entry,
+                        job_type: job?.job_type ?? this.entryType(entry),
+                        status: entry.status === 'blocked' ? 'approval' : 'queued',
+                    });
+                }
+            }
+            const query = this.jobSearchQuery.trim().toLowerCase();
+            const matches = Array.from(rows.values()).filter(job => !query ||
+                [job.job_id, job.config_name, this.jobDisplayName(job), job.status, this.providerLabel(job)]
+                    .some(value => value?.toLowerCase().includes(query)));
+            return this.oldestFirst ? matches.reverse() : matches;
+        },
+        get filteredJobs() {
+            if (this.queueView === 'all') return this.queueRows;
+            return this.queueRows.filter(job => job.status === this.queueView);
+        },
+        get selectedJob() {
+            const rows = this.filteredJobs;
+            return (this.selectedId && rows.find(job => job.job_id === this.selectedId)) || rows[0] || null;
+        },
+        get selectedProgress() {
+            return this.$store.trainer.trainingRuns.find(run => run.job_id === this.selectedJob?.job_id)?.progress;
+        },
+        showJobs(view) {
+            if (!this.leaveScheduler()) return;
+            this.menu = '';
+            this.queueView = view;
+            this.selectJob(null);
+            const status = view === 'running' ? 'running' : '';
+            if (status !== this.statusFilter) {
+                this.statusFilter = status;
+                this.loadJobs();
+            }
+            this.$refs.list.scrollTop = 0;
+        },
+        openJob(job) {
+            if (!this.leaveScheduler()) return;
+            this.selectJob(job);
+            this.mobileDetails = true;
+            this.$nextTick(() => {
+                this.$refs.details.scrollTop = 0;
+                if (!this.$refs.list.offsetWidth) this.$refs.back.focus();
+            });
+        },
+        closeDetails() {
+            if (this.showQueuePanel) return this.toggleQueuePanel();
+            this.mobileDetails = false;
+            this.$nextTick(() => this.$refs.list.querySelector('.selected')?.focus());
+        },
+        resetFilters() {
+            this.typeFilter = 'all';
+            this.providerFilter = this.statusFilter = this.jobSearchQuery = this.adminUserFilter = '';
+            this.oldestFirst = false;
+            this.queueView = 'all';
+            this.loadJobs();
+        },
+        refreshJobs(silent = false) {
+            return Promise.all([this.loadJobs(silent), this.refreshQueuePanel()]);
+        },
         runtimeDays: 0,
         totalRuntimeHours: null,
         runtimeBySource: {},
-        selectedJob: null,
         datasetHistory: null,
         datasetRequest: 0,
         loading: false,
@@ -27,7 +139,8 @@ window.jobQueueManager = function jobQueueManager() {
         clearIds: [],
         clearing: false,
         get canClearHistory() {
-            return this.jobs.some(job => this.canDelete(job)) || (!this.statusFilter && this.jobs.length === this.pageSize);
+            return this.queueView === 'all' && (this.filteredJobs.some(job => this.canDelete(job))
+                || (!this.jobSearchQuery.trim() && !this.statusFilter && this.jobs.length === this.pageSize));
         },
         canDelete(job) {
             return ['completed', 'failed', 'cancelled'].includes(job.status);
@@ -39,7 +152,9 @@ window.jobQueueManager = function jobQueueManager() {
         statusFilter: '',   // '', 'running', 'pending', 'completed', 'failed'
 
         // Admin filters
-        isAdmin: false,
+        get isAdmin() {
+            return this.$store.cloudAuth.shouldShowAdminTab;
+        },
         adminUserFilter: '',  // User ID to filter by (admin only)
 
         // Logs modal
@@ -47,10 +162,21 @@ window.jobQueueManager = function jobQueueManager() {
         logsError: '',
         logsJobId: '',
         logsLoading: false,
-        logsModal: null,
+        logSearch: '',
+        logLevel: '',
+        logAutoScroll: true,
+        logRequest: 0,
+        get filteredLogs() {
+            const query = this.logSearch.toLowerCase();
+            if (!query && !this.logLevel) return this.logs;
+            return this.logs.split('\n').filter(line =>
+                line.toLowerCase().includes(query) && line.toUpperCase().includes(this.logLevel)
+            ).join('\n');
+        },
 
         // Polling
         pollingInterval: null,
+        destroyed: false,
 
         async init() {
             // Wait for auth before making any API calls
@@ -61,29 +187,17 @@ window.jobQueueManager = function jobQueueManager() {
 
             // Load hero CTA dismissed state
             await this.loadHeroCTAState();
-            await this.checkAdminStatus();
-            await this.loadJobs();
+            await this.refreshJobs();
+            if (this.destroyed) return;
             this.loaded = true;
             this.startPolling();
-        },
-
-        async checkAdminStatus() {
-            try {
-                const response = await fetch('/api/users/me');
-                if (response.ok) {
-                    const data = await response.json();
-                    this.isAdmin = data.is_admin || false;
-                }
-            } catch (error) {
-                console.error('Failed to check admin status:', error);
-            }
         },
 
         startPolling() {
             this.stopPolling();
             // Poll every 10 seconds for job updates
             this.pollingInterval = setInterval(() => {
-                this.loadJobs(true);  // silent refresh
+                this.refreshJobs(true);
             }, 10000);
         },
 
@@ -146,16 +260,16 @@ window.jobQueueManager = function jobQueueManager() {
                 if (!response.ok) throw new Error('Failed to load filtered jobs');
                 const data = await response.json();
                 if (request === this.jobsRequest) {
+                    this.jobsError = false;
                     this.jobs = data.jobs || [];
+                    for (const job of this.jobs) {
+                        if (job.job_type === 'cloud' && job.status === 'running') this.loadCloudProgress(job);
+                    }
                     this.totalRuntimeHours = data.total_runtime_hours;
                     this.runtimeBySource = data.runtime_by_source;
-
-                    // Update selected job if still in list
-                    if (this.selectedJob) {
-                        this.selectJob(this.jobs.find(j => j.job_id === this.selectedJob.job_id) || null);
-                    }
                 }
             } catch (error) {
+                if (request === this.jobsRequest) this.jobsError = true;
                 if (request === this.jobsRequest && !silent) {
                     this.jobs = [];
                     this.totalRuntimeHours = null;
@@ -168,12 +282,22 @@ window.jobQueueManager = function jobQueueManager() {
             }
         },
 
+        async loadCloudProgress(job) {
+            try {
+                const response = await fetch('/api/cloud/jobs/' + encodeURIComponent(job.job_id) + '/inline-progress');
+                if (response.ok) job.inlineProgress = await response.json();
+            } catch (error) {
+                console.error('Failed to load cloud progress:', error);
+            }
+        },
+
         selectJob(job) {
-            if (this.selectedJob?.job_id !== job?.job_id) {
+            if (this.selectedId !== job?.job_id) {
                 ++this.datasetRequest;
                 this.datasetHistory = null;
             }
-            this.selectedJob = job;
+            this.selectedId = job?.job_id;
+            if (!job) this.mobileDetails = false;
         },
 
         async toggleDatasetHistory(job) {
@@ -204,7 +328,7 @@ window.jobQueueManager = function jobQueueManager() {
             }
 
             try {
-                const response = await fetch(`/api/cloud/jobs/${jobId}/cancel`, {
+                const response = await fetch(`/api/cloud/jobs/${encodeURIComponent(jobId)}/cancel`, {
                     method: 'POST'
                 });
                 if (response.ok) {
@@ -228,14 +352,17 @@ window.jobQueueManager = function jobQueueManager() {
         },
 
         async openClearDialog() {
-            if (this.preparingClear || this.clearing) return;
+            if (this.preparingClear || this.clearing || this.queueView !== 'all') return;
             const filters = this.jobFilters().toString();
+            const search = this.jobSearchQuery.trim();
+            const visible = search && new Set(this.filteredJobs.map(job => job.job_id));
             this.preparingClear = true;
             try {
                 const response = await fetch('/api/cloud/jobs/clearable-ids?' + filters, {cache: 'no-store'});
                 if (!response.ok) throw new Error('Could not load matching jobs.');
-                const ids = await response.json();
-                if (filters !== this.jobFilters().toString()) return;
+                const eligible = await response.json();
+                if (this.queueView !== 'all' || filters !== this.jobFilters().toString() || search !== this.jobSearchQuery.trim()) return;
+                const ids = visible ? eligible.filter(id => visible.has(id)) : eligible;
                 if (!ids.length) {
                     window.showToast?.('No finished jobs to clear for these filters.', 'info');
                     return;
@@ -295,39 +422,68 @@ window.jobQueueManager = function jobQueueManager() {
         },
 
         async viewLogs(jobId) {
+            this.logSearch = '';
+            this.logLevel = '';
             this.logsJobId = jobId;
             this.logs = '';
             this.logsError = '';
+            this.$refs.logsModal.showModal();
+            return this.refreshLogs();
+        },
+
+        async refreshLogs() {
+            const request = ++this.logRequest;
+            const jobId = this.logsJobId;
             this.logsLoading = true;
-
-            // Show modal
-            if (!this.logsModal) {
-                const modalEl = this.$refs.logsModal;
-                if (modalEl) {
-                    this.logsModal = new bootstrap.Modal(modalEl);
-                }
-            }
-            if (this.logsModal) {
-                this.logsModal.show();
-            }
-
+            this.logsError = '';
             try {
-                const response = await fetch(`/api/cloud/jobs/${jobId}/logs`);
+                const response = await fetch(`/api/cloud/jobs/${encodeURIComponent(jobId)}/logs`);
                 if (!response.ok) {
                     throw new Error(response.statusText || String(response.status));
                 }
                 const data = await response.json();
-                if (this.logsJobId === jobId) {
+                if (request === this.logRequest) {
                     this.logs = data.logs || '';
                 }
             } catch (error) {
-                if (this.logsJobId === jobId) {
+                if (request === this.logRequest) {
+                    this.logs = '';
                     this.logsError = 'Failed to load logs: ' + error.message;
                 }
             } finally {
-                if (this.logsJobId === jobId) {
+                if (request === this.logRequest) {
                     this.logsLoading = false;
+                    if (this.logAutoScroll && this.logs) {
+                        this.$nextTick(() => {
+                            const viewer = this.$refs.logViewer;
+                            if (viewer) viewer.scrollTop = viewer.scrollHeight;
+                        });
+                    }
                 }
+            }
+        },
+
+        downloadLogs() {
+            const logs = this.logs;
+            if (!logs) return;
+
+            const blob = new Blob([logs], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `logs-${this.logsJobId}.txt`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        },
+
+        async copySnapshot(commit) {
+            try {
+                await window.UIHelpers.writeToClipboard(commit);
+                window.showToast('Commit hash copied', 'success');
+            } catch {
+                window.showToast('Could not copy commit hash', 'error');
             }
         },
 
@@ -349,7 +505,7 @@ window.jobQueueManager = function jobQueueManager() {
             if (job.status === 'completed') return 100;
             if (!['running', 'starting'].includes(job.status)) return 0;
             const run = window.Alpine.store('trainer').trainingRuns.find(run => run.job_id === job.job_id);
-            const percent = Math.min(100, Math.max(0, run?.progress.percent ?? 0));
+            const percent = Math.min(100, Math.max(0, run?.progress.percent ?? job.inlineProgress?.progress ?? 0));
             return Math.round(percent * 100) / 100;
         },
 
@@ -402,6 +558,7 @@ window.jobQueueManager = function jobQueueManager() {
 
         // Cleanup on destroy
         destroy() {
+            this.destroyed = true;
             this.stopPolling();
         }
     };

@@ -606,7 +606,7 @@ describe('cloudSubmissionMethods', () => {
                 'Job submitted: job-abc123',
                 'success'
             );
-            expect(context.loadJobs).toHaveBeenCalled();
+            expect(context.loadJobs).not.toHaveBeenCalled();
         });
 
         test('shows info toast for idempotent hit (duplicate)', () => {
@@ -648,7 +648,7 @@ describe('cloudSubmissionMethods', () => {
         test('shows non-blocking configuration warnings with the submitted job', () => {
             context.handleSubmissionSuccess({ job_id: 'job-123', config_warnings: ['Unknown model family'] });
             expect(global.showToast).toHaveBeenCalledWith('Unknown model family', 'warning');
-            expect(context.loadJobs).toHaveBeenCalled();
+            expect(context.loadJobs).not.toHaveBeenCalled();
         });
 
         test('reloads cost limit status when enabled', () => {

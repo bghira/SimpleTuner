@@ -2499,97 +2499,6 @@ dialog.launch-modal .modal-footer {
     font-size: 1.5rem;
 }
 
-/* Cloud Queue Panel Styles */
-.cloud-queue-panel {
-    margin-bottom: 1rem;
-}
-
-.queue-stats-row {
-    display: flex;
-    gap: 1.5rem;
-    flex-wrap: wrap;
-}
-
-.queue-stat {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-}
-
-.queue-stat-value {
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--text-heading);
-}
-
-.queue-stat-label {
-    font-size: 0.7rem;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-}
-
-.queue-controls {
-    background: var(--black-20);
-    border-radius: 0.375rem;
-    padding: 0.75rem;
-}
-
-.queue-job-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-}
-
-.queue-job-item {
-    background: var(--black-20);
-    border-radius: 0.375rem;
-    padding: 0.5rem 0.75rem;
-}
-
-.queue-job-item.blocked {
-    border-left: 3px solid var(--warning);
-}
-
-.queue-position {
-    font-weight: 600;
-    color: var(--accent-blue);
-    margin-right: 0.5rem;
-}
-
-.queue-job-name {
-    color: var(--text-heading);
-    font-size: 0.875rem;
-}
-
-.queue-priority {
-    font-size: 0.65rem;
-    margin-left: 0.5rem;
-    text-transform: uppercase;
-}
-
-.queue-cost {
-    font-size: 0.75rem;
-    margin-left: 0.5rem;
-}
-
-.queue-job-actions .btn {
-    padding: 0.125rem 0.375rem;
-    font-size: 0.75rem;
-}
-
-/* Mobile */
-@media (max-width: 767.98px) {
-    .queue-stats-row {
-        gap: 1rem;
-    }
-
-    .queue-stat-value {
-        font-size: 1rem;
-    }
-}
-
-/* Cloud Job List Styles */
 .empty-state-icon {
     opacity: 0.8;
 }
@@ -2599,22 +2508,6 @@ dialog.launch-modal .modal-footer {
     background: var(--white-05);
     border-radius: 50%;
 }
-.job-search-bar {
-    padding: 0.5rem 0.75rem;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--black-15);
-}
-.job-search-bar .form-control {
-    color: var(--text-heading);
-    font-size: 0.8rem;
-}
-.job-search-bar .form-control::placeholder {
-    color: var(--text-muted);
-}
-.job-search-bar .form-control:focus {
-    box-shadow: none;
-}
-
 /* Cloud Pre-Submit Modal Wizard Styles */
 .wizard-steps {
     display: flex;
@@ -2756,17 +2649,6 @@ dialog.launch-modal .modal-footer {
 .status-completed { background: var(--success-bg); color: var(--success-text); }
 .status-failed { background: var(--error-bg); color: var(--error-text); }
 
-/* Running job highlight */
-.job-list-item.job-running {
-    border-left: 3px solid var(--success);
-    background: color-mix(in srgb, var(--success) 5%, transparent);
-}
-
-/* Failed job subtle highlight */
-.job-list-item.job-failed {
-    border-left: 3px solid var(--error);
-}
-
 /* Pulse animation for running */
 .status-pulse {
     width: 6px;
@@ -2785,46 +2667,6 @@ dialog.launch-modal .modal-footer {
     .status-pulse {
         animation: none;
     }
-}
-
-/* Focus styles for keyboard navigation */
-.job-list-item:focus {
-    outline: 2px solid var(--indigo-400);
-    outline-offset: -2px;
-}
-.job-list-item:focus:not(:focus-visible) {
-    outline: none;
-}
-.job-list-item:focus-visible {
-    outline: 2px solid var(--indigo-400);
-    outline-offset: -2px;
-}
-
-/* Delete button hover */
-.job-list-item:hover .job-delete-btn {
-    opacity: 1 !important;
-}
-
-/* Running job inline progress */
-.running-progress {
-    max-width: 160px;
-}
-
-.log-preview {
-    font-size: 0.6rem;
-    font-family: 'Menlo', 'Monaco', 'Consolas', monospace;
-    max-width: 140px;
-    opacity: 0.7;
-    margin-top: 2px;
-}
-
-.inline-progress-bar {
-    margin-top: 4px;
-}
-
-.inline-progress-bar .progress {
-    background: var(--white-10);
-    border-radius: 2px;
 }
 
 /* Config selector button - no hover effect */

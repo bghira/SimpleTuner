@@ -1,33 +1,11 @@
 /**
  * Modals State Factory
  *
- * State for logs modal, approval modal, and admin modal.
+ * State for the admin modal.
  */
 
 window.cloudModalsStateFactory = function() {
     return {
-        logsModal: {
-            open: false,
-            jobId: null,
-            logs: '',
-            loading: false,
-            searchQuery: '',
-            levelFilter: '',
-            autoScroll: true,
-            streaming: false,
-            filteredLogsHtml: '',
-            matchCount: 0,
-            lineCount: 0,
-            eventSource: null,
-        },
-        approvalModal: {
-            open: false,
-            action: null,
-            job: null,
-            reason: '',
-            notes: '',
-            processing: false,
-        },
         adminModal: {
             open: false,
             tab: 'users',

@@ -62,7 +62,7 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 ## 队列状态
 
-在 Cloud 标签页操作栏点击 **队列图标** 可打开队列面板，包含：
+打开 **Job Queue**，选择 **Queued** 查看排队中的任务，或选择 **Approvals** 审核请求。管理员可在 **Scheduler → Limits** 中设置并发限制，在 **Scheduler → Operations** 中管理轮询、调度和清理。**Job Queue** 上的运行时间图表会随所选来源、状态和时间范围更新。
 
 | 指标 | 说明 |
 |--------|-------------|
@@ -678,7 +678,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 队列并发限制通过 API 配置并持久化到队列数据库。
 
-**Web UI：**Cloud 标签 → Queue Panel → Settings
+**Web UI：**Job Queue → Scheduler → Limits
 
 <details>
 <summary>API 配置示例</summary>
@@ -728,7 +728,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 #### 启用公平份额
 
-**UI：**Cloud 标签 → Queue Panel → 切换 “Fair-Share Scheduling”
+**UI：**Job Queue → Scheduler → Limits → 切换 “Fair-Share Scheduling”
 
 <details>
 <summary>API 示例</summary>
@@ -779,7 +779,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 1. 提交任务时 `requires_approval: true`
 2. 任务进入 `blocked` 状态
-3. 管理员在队列面板或 API 中审核
+3. 管理员在 **Job Queue → Approvals** 或通过 API 审核请求。
 4. 管理员批准或拒绝
 5. 批准后任务转为 `pending`，按正常流程调度
 

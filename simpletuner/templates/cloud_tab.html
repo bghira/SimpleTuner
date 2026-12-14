@@ -20,7 +20,6 @@
     <div id="cloud-provider-panel" role="tabpanel" :aria-labelledby="'cloud-provider-tab-' + (workerMarketplace || activeProvider)">
     <div x-show="selectedProviderTab && !selectedProviderTab.coming_soon" x-cloak>
         {% include 'partials/cloud_action_bar.html' %}
-        {% include 'partials/cloud_queue_panel.html' %}
     </div>
 
     {% include 'partials/cloud_worker_pools.html' %}
@@ -48,62 +47,10 @@
             {% include 'partials/cloud_dataloader_hint.html' %}
             {% include 'partials/cloud_git_hint.html' %}
         </div>
-
-        <!-- Main Content Area: Job List + Details -->
-        <div class="cloud-main-content">
-            <div class="row g-3">
-                <!-- Job List (primary, larger) -->
-                <div class="col-lg-7 col-xl-8">
-                    <div class="cloud-job-list-panel">
-                        {% include 'partials/cloud_job_list.html' %}
-                    </div>
-                </div>
-
-                <!-- Job Details Panel (contextual) -->
-                <div class="col-lg-5 col-xl-4">
-                    <div class="cloud-job-details-panel">
-                        <!-- Empty state when no job selected -->
-                        <div class="cloud-card job-details-empty" x-show="!selectedJob">
-                            <div class="cloud-card-body text-center py-4">
-                                <div class="empty-icon mb-3">
-                                    <i class="fas fa-hand-pointer"></i>
-                                </div>
-                                <p class="text-muted small mb-0">Select a job to view details</p>
-                            </div>
-                        </div>
-                        <!-- Job details when selected -->
-                        <div class="cloud-job-details-inline" x-show="selectedJob">
-                            {% include 'partials/cloud_job_details.html' %}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
     </div>
-
-    <!-- Mobile: Job Details Bottom Sheet -->
-    <div class="cloud-job-details-sheet"
-         :class="{ 'open': selectedJob, 'dragging': sheetDragging }"
-         :style="sheetTransformStyle"
-         x-cloak
-         @touchstart="handleSheetTouchStart($event)"
-         @touchmove="handleSheetTouchMove($event)"
-         @touchend="handleSheetTouchEnd()">
-        <div class="sheet-handle"></div>
-        {% include 'partials/cloud_job_details.html' %}
-    </div>
-    <div class="cloud-sheet-backdrop"
-         x-show="selectedJob"
-         x-cloak
-         @click="selectedJob = null"></div>
 
     <!-- Upload Progress (floating, shown when active) -->
     {% include 'partials/cloud_upload_progress.html' %}
-
-    <!-- Logs Modal -->
-    <div class="cloud-logs-modal">
-        {% include 'partials/cloud_job_logs_modal.html' %}
-    </div>
 
     <!-- Pre-Submit Modal -->
     {% include 'partials/cloud_pre_submit_modal.html' %}

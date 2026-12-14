@@ -132,9 +132,9 @@ Veja [Custos](REPLICATE.md#costs) para precos e limites.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        Web UI (Cloud Tab)                       │
+│                   Web UI (Cloud and Job Queue)                  │
 ├─────────────────────────────────────────────────────────────────┤
-│  Job List  │  Metrics/Charts  │  Actions/Config  │  Job Details │
+│ Cloud · Providers and spending │  Job Queue · Jobs and runtime  │
 └─────────────────────────────────────────────────────────────────┘
                                │
                     ┌──────────┴──────────┐

@@ -72,7 +72,7 @@ Sube a cualquier endpoint compatible con S3 (AWS S3, MinIO, Backblaze B2, Cloudf
 
 ### Monitorear trabajos
 
-La lista de trabajos muestra todos los trabajos de nube y locales con:
+Abre **Job Queue** para supervisar los trabajos locales y en la nube.
 
 - **Indicador de estado**: Queued → Running → Completed/Failed
 - **Progreso en vivo**: Paso de entrenamiento, valores de loss (cuando están disponibles)

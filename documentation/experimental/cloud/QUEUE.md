@@ -1,7 +1,7 @@
 # Queue System
 
 > **Status:** Experimental
-> **Available in:** Web UI (Cloud tab)
+> **Available in:** Web UI (Job Queue tab)
 
 The queue system manages job scheduling, concurrency limits, and fair-share allocation for cloud training jobs. It's always active, even in single-user mode, enabling features like overnight job scheduling and controlled resource usage.
 
@@ -15,7 +15,7 @@ When you submit a cloud training job, it's added to the queue and processed base
 
 ## Queue Status
 
-Access the queue panel by clicking the **queue icon** in the Cloud tab action bar. The panel shows:
+Open **Job Queue** and choose **Queued** for pending jobs or **Approvals** to review requests. Administrators can change concurrency under **Scheduler → Limits** and manage polling, dispatch and cleanup under **Scheduler → Operations**. The runtime chart on **Job Queue** follows the selected source, status, and period.
 
 | Metric | Description |
 |--------|-------------|
@@ -487,7 +487,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
   }'
 ```
 
-**Via Web UI:** Cloud tab → Queue Panel → Settings
+**Via Web UI:** Job Queue → Scheduler → Limits
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -521,7 +521,7 @@ Jobs without a `team_id` are not subject to team limits.
 
 #### Enabling Fair-Share
 
-**Via UI:** Cloud tab → Queue Panel → Toggle "Fair-Share Scheduling"
+**Via UI:** Job Queue → Scheduler → Limits → Toggle "Fair-Share Scheduling"
 
 **Via API:**
 

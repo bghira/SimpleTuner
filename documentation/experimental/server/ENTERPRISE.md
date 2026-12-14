@@ -279,7 +279,7 @@ The scheduler manages fair usage of resources. See its [dedicated documentation]
 
 *   **Priority:** Admins > Leads > Researchers > Viewers.
 *   **Concurrency:** Limits are enforced globally and per-user.
-    *   Update limits via UI: **Cloud tab → Job Queue panel** (admin only)
+    *   Update limits via UI: **Job Queue → Scheduler → Limits** (admin only)
     *   Update limits via API: `POST /api/queue/concurrency` with `{"max_concurrent": 10, "user_max_concurrent": 3}`
 
 ### Job Status Polling (No Webhooks Required)
@@ -564,7 +564,7 @@ There is no built-in support for resuming interrupted, failed, or cancelled trai
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | Users | Administration → Users | `/api/users` |
 | Audit Logs | Sidebar → Audit Log | `/api/audit` |
-| Queue | Cloud tab → Job Queue | `/api/queue/concurrency` |
+| Queue | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
 | Approvals | Administration → Approvals | `/api/approvals/requests` |
 
 The Administration section is visible when no auth is configured (single-user mode) or the user has admin privileges.

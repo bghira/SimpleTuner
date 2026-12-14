@@ -6,13 +6,7 @@
 
 window.cloudConnectionStateFactory = function() {
     return {
-        pollingStatus: {
-            active: false,
-            preference: null,
-            loading: false,
-        },
         pollingInterval: null,
-        inlineProgressInterval: null,
         sseConnection: {
             status: 'unknown',  // 'connected', 'disconnected', 'reconnecting', 'unknown'
             message: '',

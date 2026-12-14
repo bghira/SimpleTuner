@@ -8,11 +8,9 @@
  * State modules (loaded first):
  *   state/setup-state.js
  *   state/provider-state.js
- *   state/jobs-state.js
  *   state/metrics-state.js
  *   state/publishing-state.js
  *   state/system-status-state.js
- *   state/queue-state.js
  *   state/upload-state.js
  *   state/ui-state.js
  *   state/modals-state.js
@@ -21,12 +19,9 @@
  *
  * Method modules:
  *   providers.js
- *   jobs.js
  *   job-submission.js
- *   job-logs.js
  *   metrics.js
  *   system-status.js
- *   queue.js
  *   admin-modal.js
  *   onboarding.js
  *   utilities.js
@@ -50,7 +45,6 @@ if (!window.cloudDashboardComponent) {
              */
             _loadCoreData() {
                 this.loadProviders();
-                this.loadJobs();
                 this.loadMetrics();
             },
 
@@ -65,9 +59,6 @@ if (!window.cloudDashboardComponent) {
                 this.loadHints();
                 this.loadOnboardingState();
                 this.loadAvailableConfigs();
-                this.loadPendingApprovals();
-                this.fetchPollingStatus();
-                this.refreshQueueStats();
             },
 
             /**
@@ -78,7 +69,6 @@ if (!window.cloudDashboardComponent) {
                     this.initJobNotifications();
                 }
                 this.startPolling();
-                this.startInlineProgressPolling();
                 this.startHealthCheckAutoRefresh();
                 this.updateSetupStatus();
             },
@@ -106,8 +96,6 @@ if (!window.cloudDashboardComponent) {
                 this.initSSEConnectionMonitor();
 
                 this.$watch('activeProvider', () => {
-                    this.jobsInitialized = false;
-                    this.loadJobs();
                     this.loadProviderConfig();
                 });
             },
@@ -264,8 +252,6 @@ if (!window.cloudDashboardComponent) {
                             this.initSSEConnectionMonitor();
 
                             this.$watch('activeProvider', () => {
-                                this.jobsInitialized = false;
-                                this.loadJobs();
                                 this.loadProviderConfig();
                             });
                         }
@@ -315,8 +301,6 @@ if (!window.cloudDashboardComponent) {
                             this.initSSEConnectionMonitor();
 
                             this.$watch('activeProvider', () => {
-                                this.jobsInitialized = false;
-                                this.loadJobs();
                                 this.loadProviderConfig();
                             });
                         }
@@ -333,7 +317,6 @@ if (!window.cloudDashboardComponent) {
 
             destroy() {
                 this.stopPolling();
-                this.stopInlineProgressPolling();
                 this.stopHealthCheckAutoRefresh();
 
                 // Clean up SSE connection monitor
@@ -359,9 +342,7 @@ if (!window.cloudDashboardComponent) {
             startPolling() {
                 this.stopPolling();
                 this.pollingInterval = setInterval(() => {
-                    this.loadJobs(true);
                     this.loadMetrics();
-                    this.loadPendingApprovals();
                 }, 30000);
             },
 
@@ -369,42 +350,6 @@ if (!window.cloudDashboardComponent) {
                 if (this.pollingInterval) {
                     clearInterval(this.pollingInterval);
                     this.pollingInterval = null;
-                }
-            },
-
-            startInlineProgressPolling() {
-                this.stopInlineProgressPolling();
-                this.inlineProgressInterval = setInterval(() => {
-                    this.fetchInlineProgress();
-                }, 5000);
-            },
-
-            stopInlineProgressPolling() {
-                if (this.inlineProgressInterval) {
-                    clearInterval(this.inlineProgressInterval);
-                    this.inlineProgressInterval = null;
-                }
-            },
-
-            async fetchInlineProgress() {
-                const runningJobs = this.jobs.filter(j => j.status === 'running');
-                if (runningJobs.length === 0) return;
-
-                for (const job of runningJobs) {
-                    try {
-                        const response = await fetch(`/api/cloud/jobs/${job.job_id}/inline-progress`);
-                        if (response.ok) {
-                            const data = await response.json();
-                            const idx = this.jobs.findIndex(j => j.job_id === job.job_id);
-                            if (idx !== -1) {
-                                this.jobs[idx].inline_stage = data.stage;
-                                this.jobs[idx].inline_log = data.last_log;
-                                this.jobs[idx].inline_progress = data.progress;
-                            }
-                        }
-                    } catch (error) {
-                        // Silently ignore
-                    }
                 }
             },
 
@@ -536,47 +481,6 @@ if (!window.cloudDashboardComponent) {
                 this.advancedConfig.webhook_allowed_ips = this.advancedConfig.webhook_allowed_ips.filter(i => i !== ip);
                 await this.saveAdvancedSetting('webhook_allowed_ips', this.advancedConfig.webhook_allowed_ips);
             },
-
-            debounceJobSearch() {
-                if (this.jobSearchDebounceTimer) {
-                    clearTimeout(this.jobSearchDebounceTimer);
-                }
-                this.jobSearchDebounceTimer = setTimeout(() => {
-                    this.filterJobsDebounced();
-                }, 200);
-            },
-
-            filterJobsDebounced() {
-                // Triggers reactivity
-            },
-
-            handleSheetTouchStart(e) {
-                const handle = e.target.closest('.sheet-handle') || e.target.classList.contains('sheet-handle');
-                if (handle) {
-                    this.sheetDragging = true;
-                    this.sheetStartY = e.touches[0].clientY;
-                    this.sheetCurrentY = 0;
-                }
-            },
-
-            handleSheetTouchMove(e) {
-                if (!this.sheetDragging) return;
-                const deltaY = e.touches[0].clientY - this.sheetStartY;
-                if (deltaY > 0) {
-                    this.sheetCurrentY = deltaY;
-                    this.sheetTransformStyle = `transform: translateY(${deltaY}px)`;
-                }
-            },
-
-            handleSheetTouchEnd() {
-                if (!this.sheetDragging) return;
-                this.sheetDragging = false;
-                if (this.sheetCurrentY > 100) {
-                    this.selectedJob = null;
-                }
-                this.sheetTransformStyle = '';
-                this.sheetCurrentY = 0;
-            },
         };
 
         // Merge all modules together
@@ -584,12 +488,9 @@ if (!window.cloudDashboardComponent) {
             ...state,
             ...coreMethods,
             ...(window.cloudProviderMethods || {}),
-            ...(window.cloudJobMethods || {}),
             ...(window.cloudSubmissionMethods || {}),
-            ...(window.cloudLogMethods || {}),
             ...(window.cloudMetricsMethods || {}),
             ...(window.cloudSystemMethods || {}),
-            ...(window.cloudQueueMethods || {}),
             ...(window.cloudAdminModalMethods || {}),
             ...(window.cloudOnboardingMethods || {}),
             ...(window.cloudUtilityMethods || {}),
@@ -598,45 +499,6 @@ if (!window.cloudDashboardComponent) {
                 return this.providers.find(provider => provider.id === (this.workerMarketplace || this.activeProvider));
             },
 
-            // Computed properties from utilities module
-            get activeJobs() {
-                return this.jobs.filter(j => ['pending', 'uploading', 'queued', 'running'].includes(j.status));
-            },
-            get completedJobs() {
-                return this.jobs.filter(j => ['completed', 'failed', 'cancelled'].includes(j.status));
-            },
-            get filteredJobs() {
-                let filtered = [...this.jobs];
-                if (this.statusFilter) {
-                    filtered = filtered.filter(j => j.status === this.statusFilter);
-                }
-                if (this.jobSearchQuery && this.jobSearchQuery.trim()) {
-                    const query = this.jobSearchQuery.toLowerCase().trim();
-                    filtered = filtered.filter(j => {
-                        const jobId = (j.job_id || '').toLowerCase();
-                        const configName = (j.config_name || '').toLowerCase();
-                        const trackerName = this.jobDisplayName(j).toLowerCase();
-                        const status = (j.status || '').toLowerCase();
-                        const provider = (j.provider || '').toLowerCase();
-                        return jobId.includes(query) || configName.includes(query) ||
-                               trackerName.includes(query) || status.includes(query) ||
-                               provider.includes(query);
-                    });
-                }
-                filtered.sort((a, b) => {
-                    const dateA = new Date(a.created_at || 0);
-                    const dateB = new Date(b.created_at || 0);
-                    return this.jobsSortOrder === 'desc' ? dateB - dateA : dateA - dateB;
-                });
-                return filtered;
-            },
-            get failedCount() {
-                return this.jobs.filter(j => j.status === 'failed').length;
-            },
-            get runningCount() {
-                return this.jobs.filter(j => j.status === 'running').length;
-            },
-            // Getters that were in coreMethods - moved here to avoid spread evaluation
             get testingConnection() {
                 return !!this.testingProviderConnections[this.selectedProviderTab?.id];
             },
@@ -755,37 +617,6 @@ if (!window.cloudDashboardComponent) {
             get hasAdminAccess() {
                 return this.$store.cloudAuth.shouldShowAdminTab;
             },
-            // From queue.js - queue getters
-            get visiblePendingJobs() {
-                if (this.hasAdminAccess) {
-                    return this.queuePendingJobs || [];
-                }
-                const userId = this.currentUser?.id;
-                return (this.queuePendingJobs || []).map(job => ({
-                    ...job,
-                    is_own: job.user_id === userId,
-                })).filter(job => job.is_own);
-            },
-            get visibleBlockedJobs() {
-                if (this.hasAdminAccess) {
-                    return this.queueBlockedJobs || [];
-                }
-                const userId = this.currentUser?.id;
-                return (this.queueBlockedJobs || []).map(job => ({
-                    ...job,
-                    is_own: job.user_id === userId,
-                })).filter(job => job.is_own);
-            },
-            get userQueuePosition() {
-                if (this.hasAdminAccess) return null;
-                const userId = this.currentUser?.id;
-                const ownJob = (this.queuePendingJobs || []).find(job => job.user_id === userId);
-                return ownJob?.position || null;
-            },
-            get userEstimatedWait() {
-                if (!this.userQueuePosition || !this.queueStats?.avg_wait_seconds) return null;
-                return this.userQueuePosition * this.queueStats.avg_wait_seconds;
-            },
             // From job-notifications.js - notification settings
             get notificationsEnabled() {
                 const stored = localStorage.getItem('cloud_notifications_enabled');
@@ -814,7 +645,6 @@ if (!window.cloudDashboardComponent) {
             return {
                 setupState: { loading: false, needsSetup: false, error: 'Component failed to load: ' + err.message, form: {} },
                 sseConnection: { status: 'unknown', message: '', lastUpdated: null },
-                jobs: [],
                 providers: [],
                 init() { console.error('Cloud dashboard failed to initialize'); },
             };

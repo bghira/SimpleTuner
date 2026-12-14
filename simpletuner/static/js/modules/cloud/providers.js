@@ -317,23 +317,6 @@ window.cloudProviderMethods = {
             console.error('Failed to load available configs:', error);
         }
     },
-
-    async loadPendingApprovals() {
-        if (this.pendingApprovals.loading) return;
-        this.pendingApprovals.loading = true;
-        try {
-            const response = await fetch('/api/queue?status=blocked&limit=100');
-            if (response.ok) {
-                const data = await response.json();
-                this.pendingApprovals.count = (data.entries || []).filter(job => job.status === 'blocked' && job.requires_approval).length;
-                this.pendingApprovals.lastLoaded = new Date();
-            }
-        } catch (error) {
-            console.warn('Failed to load pending approvals:', error);
-        } finally {
-            this.pendingApprovals.loading = false;
-        }
-    },
 };
 
 window.cloudVastMarketplace = function() {
