@@ -21,7 +21,10 @@ build:
     - uv pip install --system --break-system-packages --no-cache 'mup>=1.0.0'
     # Use the same Ubuntu Python interpreter as the system package installs.
     - ln -sf /usr/bin/python3.12 /usr/local/bin/python && ln -sf /usr/bin/python3.12 /usr/local/bin/python3
-    - python -c "from huggingface_hub import snapshot_download; models={'hf_falconsai':'Falconsai/nsfw_image_detection','hf_adamcodd':'AdamCodd/vit-base-nsfw-detector','hf_hoangtrung':'hoangtrung1801/nsfw-vit-model'}; [snapshot_download(repo_id=repo, allow_patterns=['*.json','*.safetensors','*.bin','*.txt'], local_dir=f'/opt/nsfw-classifier-comparison/{key}') for key, repo in models.items()]"
+    # Cog runs build commands before copying the checkout into the image.
+    - >-
+      --mount=type=bind,source=simpletuner/cog_config.py,target=/build/cog_config.py
+      cd /build && python -c "from cog_config import bake_cog_nsfw_models; bake_cog_nsfw_models()"
     # Cog generates image metadata using python -m pip freeze.
     - uv pip install --system --break-system-packages --no-cache pip
 
