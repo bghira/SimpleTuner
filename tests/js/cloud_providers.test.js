@@ -687,6 +687,20 @@ describe('cloudProviderMethods', () => {
 });
 
 describe('Vast offer controls', () => {
+    test('exclusions clear stale offers and selections without changing the pool', async () => {
+        const vast = window.cloudVastMarketplace();
+        vast.offers = [{id: 1, host_id: 31, geolocation: 'Shenzhen, cn'}, {id: 2, host_id: 32}];
+        vast.checkedOfferIds = [1, 2];
+        vast.offerCountry = 'China';
+        vast.searchFilters = {pool: 'fast'};
+        vast.writeVast = jest.fn().mockResolvedValue({pools: {fast: [31, 32]}, bans: {}, excluded_countries: ['CN']});
+        await vast.updateHosts('excluded-countries/CN', 'PUT');
+        expect(vast.offers.map(o => o.id)).toEqual([2]);
+        expect(vast.checkedOfferIds).toEqual([2]);
+        expect(vast.offerCountry).toBe('');
+        expect(vast.searchFilters.pool).toBe('fast');
+    });
+
     test('country totals count distinct known hosts with a reported country', () => {
         const vast = window.cloudVastMarketplace();
         vast.preferences.bans = {3: 'Unreliable'};

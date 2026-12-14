@@ -17,6 +17,18 @@ from .worker_costs import Rate, RentalConflict, WorkerCost
 
 VAST_API_URL = "https://console.vast.ai/api/v0"
 VAST_OFFERS_URL = f"{VAST_API_URL}/bundles/"
+# ISO 3166-1 alpha-2 codes. Vast reports a country code at the end of geolocation.
+VAST_COUNTRY_CODES = (
+    "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ "
+    "BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM "
+    "DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS "
+    "GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN "
+    "KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ "
+    "MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM "
+    "PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV "
+    "SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI "
+    "VN VU WF WS YE YT ZA ZM ZW"
+).split()
 VAST_WORKER_DISK_GB = 60
 VAST_IMAGE_REPOSITORY = "bghira/simpletuner"
 VAST_IMAGE_PREFIX = f"ghcr.io/{VAST_IMAGE_REPOSITORY}:"
@@ -185,6 +197,7 @@ async def search_vast_offers(
     machine_id: int | None = None,
     host_ids: list[int] | None = None,
     banned_hosts: set[int] | None = None,
+    excluded_countries: set[str] | None = None,
     offer_id: int | None = None,
 ) -> VastOffers:
     """Find verified, rentable hosts compatible with the CUDA 13.2 worker image."""
@@ -220,6 +233,8 @@ async def search_vast_offers(
         query["host_id"] = {"in": host_ids}
     elif banned_hosts:
         query["host_id"] = {"notin": sorted(banned_hosts)}
+    if excluded_countries:
+        query["geolocation"] = {"notin": sorted(excluded_countries)}
     # Public catalog search does not require a user or server API key.
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.post(VAST_OFFERS_URL, json=query)
@@ -230,6 +245,9 @@ async def search_vast_offers(
         for offer in results.offers
         if (host_ids is None or offer.host_id in host_ids)
         and (not banned_hosts or offer.host_id not in banned_hosts)
+        and (
+            not excluded_countries or (offer.geolocation or "").rsplit(",", 1)[-1].strip().upper() not in excluded_countries
+        )
         and (offer.disk_space_gb is None or offer.disk_space_gb >= disk_gb)
         and (not min_download_mbps or (offer.download_mbps is not None and offer.download_mbps >= min_download_mbps))
         and (not min_upload_mbps or (offer.upload_mbps is not None and offer.upload_mbps >= min_upload_mbps))

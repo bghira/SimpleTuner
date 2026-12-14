@@ -25,6 +25,29 @@
                 </template>
             </div>
         </div>
+        <h4 class="h6">Exclude countries</h4>
+        <p class="small text-muted">Skip hosts in these countries for new GPU searches and rentals, including pool launches.
+            Hosts without a reported country remain eligible. Current rentals and pool memberships stay unchanged.</p>
+        <form class="vast-actions mb-3" @input.stop @change.stop
+              @submit.prevent="updateHosts('excluded-countries/' + countryToExclude, 'PUT')">
+            <select class="form-select" id="vast-exclude-country" aria-label="Country to exclude" required
+                    x-model="countryToExclude" :disabled="hostBusy">
+                <option value="">Choose a country</option>
+                <template x-for="country in availableCountries" :key="country.code">
+                    <option :value="country.code" x-text="countryFlag(country.code) + ' ' + country.name + ' (' + country.code + ')'"></option>
+                </template>
+            </select>
+            <button type="submit" class="btn btn-outline-danger" :disabled="!countryToExclude || hostBusy">Exclude country</button>
+        </form>
+        <div class="vast-actions mb-3" aria-live="polite">
+            <template x-for="code in preferences.excluded_countries || []" :key="code">
+                <button type="button" class="vast-region" :disabled="hostBusy" :aria-label="'Allow ' + countryName(code)"
+                        @click="updateHosts('excluded-countries/' + code, 'DELETE')">
+                    <span x-text="countryFlag(code) + ' ' + countryName(code)"></span>
+                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                </button>
+            </template>
+        </div>
         <h4 class="h6">Ban a host</h4>
         <form class="row g-2 align-items-end mb-3" @input.stop @change.stop
               @submit.prevent="updateHosts('hosts/' + banId + '/ban', 'PUT', {note: banNote.trim()})">

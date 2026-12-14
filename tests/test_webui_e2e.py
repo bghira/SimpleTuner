@@ -12100,6 +12100,37 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("vast_offer_table", scenario)
 
+    def test_country_exclusion_survives_reload_and_can_be_removed(self):
+        def scenario(driver, _browser):
+            wait = WebDriverWait(driver, 15)
+            country = (By.ID, "vast-exclude-country")
+
+            def open_hosts():
+                driver.get(f"{self.base_url}/web/trainer#cloud")
+                self.dismiss_onboarding(driver)
+                wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+                wait.until(EC.element_to_be_clickable((By.ID, "vast-tab-hosts"))).click()
+
+            open_hosts()
+            select = Select(wait.until(EC.element_to_be_clickable(country)))
+            select.select_by_value("CN")
+            button = driver.find_element(By.CSS_SELECTOR, "#cloud-vast-hosts button[type=submit]")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
+            button.click()
+            remove = (By.CSS_SELECTOR, "#cloud-vast-hosts button.vast-region")
+            wait.until(EC.element_to_be_clickable(remove))
+            driver.refresh()
+            open_hosts()
+            allow = wait.until(EC.element_to_be_clickable(remove))
+            self.assertIn("🇨🇳", allow.text)
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, "#vast-exclude-country option[value=CN]"))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", allow)
+            allow.click()
+            wait.until(EC.invisibility_of_element_located(remove))
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "#vast-exclude-country option[value=CN]")))
+
+        self.for_each_browser("vast_country_exclusion", scenario)
+
     def test_instance_inventory_and_host_actions(self):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")

@@ -18,6 +18,7 @@ from ...services.cloud.credential_resolver import get_credential_resolver
 from ...services.cloud.spending import BudgetDenied
 from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
+    VAST_COUNTRY_CODES,
     VAST_IMAGE_PREFIX,
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
@@ -77,6 +78,7 @@ async def vast_settings(
 ):
     remote = getattr(request.app.state, "remote_access", None)
     return {
+        "country_codes": VAST_COUNTRY_CODES,
         "server_key": bool(os.environ.get("VAST_API_KEY", "").strip()),
         "saved_key": await get_credential_resolver().has_user_credential(user.id, "vast", "api_token"),
         "preferences": (await store.settings(user.id)).vast(),
@@ -165,6 +167,23 @@ async def unban_host(
     return (await store.update(user.id, lambda prefs: prefs.bans.pop(host_id, None))).vast()
 
 
+@router.put("/excluded-countries/{code}")
+@router.delete("/excluded-countries/{code}")
+async def update_country_exclusion(
+    code: str, request: Request, user: User = Depends(check_vast_access), store: WorkerPoolStore = Depends(get_pool_store)
+):
+    if code not in VAST_COUNTRY_CODES:
+        raise HTTPException(422, "Choose a valid two-letter country code.")
+
+    def change(prefs: PoolSettings):
+        if request.method == "PUT":
+            prefs.excluded_countries.add(code)
+        else:
+            prefs.excluded_countries.discard(code)
+
+    return (await store.update(user.id, change)).vast()
+
+
 async def volume_machine(user: User, volume_id: int) -> int:
     client = await get_vast_client(user)
     owned = await client.list()
@@ -200,6 +219,7 @@ async def list_vast_offers(
             machine_id=machine_id,
             host_ids=prefs.vast()["pools"].get(pool, []) if pool else None,
             banned_hosts=set(prefs.bans),
+            excluded_countries=prefs.excluded_countries,
         )
 
 
@@ -249,6 +269,7 @@ async def register_vast_worker(
         if body.volume_id and await volume_machine(user, body.volume_id) != body.machine_id:
             raise HTTPException(409, "The selected volume belongs to another machine.")
         offers = await search_vast_offers(
+            excluded_countries=prefs.excluded_countries,
             num_gpus=body.num_gpus,
             min_vram_gb=body.min_vram_gb,
             min_hours=body.min_hours,

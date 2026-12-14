@@ -887,7 +887,12 @@
     gap: 0.5rem;
 }
 
+#vast-exclude-country {
+    width: min(100%, 23rem);
+}
+
 .vast-region {
+    color: var(--text-primary);
     background: var(--input-bg);
     padding: 0.375rem 0.75rem;
     border: 1px solid var(--panel-border);

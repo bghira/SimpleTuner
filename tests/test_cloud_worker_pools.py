@@ -53,6 +53,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(AsyncJobStore, "_instance", self.jobs))
         self.enterContext(patch.object(QuotaChecker, "get_effective_quotas", return_value={}))
         await self.store.ensure_initialized()
+        self.enterContext(patch.object(WorkerPoolStore, "get_instance", return_value=self.store))
         self.addAsyncCleanup(self.store.close)
 
         self.vast = Member(provider="vast", target="31")
@@ -367,12 +368,14 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(quotes[0].total_vram_mib, 23900)
 
     async def test_pool_search_keeps_speed_requirements_and_excludes_unmeasured_profiles(self):
+        await self.store.update(7, lambda prefs: prefs.excluded_countries.add("CN"))
         self.start.min_download_mbps = 800
         self.start.min_upload_mbps = 300
         provider = pool_providers.VastPoolProvider(7)
         provider.client = AsyncMock()
         with patch.object(pool_providers, "search_vast_offers", return_value=VastOffers(offers=[])) as search:
             await provider.quotes(["31"], self.start)
+            self.assertEqual(search.await_args.kwargs["excluded_countries"], {"CN"})
             self.assertEqual(search.await_args.kwargs["min_download_mbps"], 800)
             self.assertEqual(search.await_args.kwargs["min_upload_mbps"], 300)
         self.assertEqual(await pool_providers.ReplicatePoolProvider(7).quotes(["h100:version"], self.start), [])

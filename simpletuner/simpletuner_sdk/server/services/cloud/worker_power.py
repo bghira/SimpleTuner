@@ -228,7 +228,9 @@ async def _replacement_terms(client, worker, job):
         if not any(v.id == volume_id and v.machine_id == machine and not v.attached for v in volumes):
             raise VastOfferConflict("The original Vast volume is unavailable. Check its attachment before retrying.")
     filters = terms.get("filters") or {"num_gpus": worker.gpu_info.get("count") or 1, "min_hours": 1, "min_vram_gb": 1}
-    offers = await search_vast_offers(machine_id=machine, host_ids=[host], **filters)
+    offers = await search_vast_offers(
+        machine_id=machine, host_ids=[host], excluded_countries=prefs.excluded_countries, **filters
+    )
     offer = next(
         (
             o
