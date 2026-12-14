@@ -7854,7 +7854,7 @@ class RemoteWorkerDatasetsTestCase(_TrainingWorkerFixture, _TrainerPageMixin, We
                 json_editor,
                 json.dumps(edited),
             )
-            click((By.XPATH, '//div[@id="dataloaderSection"]//button[contains(., "Apply & Save JSON")]'))
+            click((By.CSS_SELECTOR, "#dataloaderSection .json-actions [data-save-dataset]"))
             response = wait.until(lambda d: d.execute_script("return window.datasetSaveResponse"))
             self.assertTrue(response["ok"], response["body"])
             saved = json.loads(local_copy.read_text())[0]
@@ -10689,6 +10689,93 @@ class DatasetLayoutTestCase(WebUITestCase):
         self.dismiss_onboarding(driver)
         wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, ".onboarding-overlay")))
         return wait
+
+    def test_dataset_header_saves_active_json_and_keeps_invalid_edits(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:last-child").click()
+            editor = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".json-editor")))
+            save = driver.find_element(By.CSS_SELECTOR, '[aria-label="Save dataset configuration"]')
+            original = self.plan.read_text()
+            editor.clear()
+            editor.send_keys("[")
+            save.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "dataset-json-error")))
+            self.assertEqual(driver.switch_to.active_element, editor)
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:first-child").click()
+            self.assertEqual(editor.get_attribute("value"), "[")
+            self.assertEqual(self.plan.read_text(), original)
+            rows = json.loads(original)
+            rows[0].update(repeats=7, compress_cache=False, custom={"_tag": "preserved"})
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            save.click()
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').hasUnsavedChanges"))
+            saved = json.loads(self.plan.read_text())[0]
+            self.assertEqual(saved["repeats"], 7)
+            self.assertIs(saved["compress_cache"], False)
+            self.assertEqual(saved["custom"], {"_tag": "preserved"})
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:first-child").click()
+            self.assertEqual(driver.execute_script("return Alpine.store('trainer').datasets[0].repeats"), 7)
+
+        self.for_each_browser("dataset-json-draft", scenario)
+
+    def test_dataset_duplicate_remove_uses_only_the_clicked_row(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            rows = driver.find_elements(By.CSS_SELECTOR, ".dataset-list-item")
+            second = rows[1].find_element(By.CSS_SELECTOR, ".list-item-id-input")
+            second.clear()
+            second.send_keys("portraits")
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".list-item-id-input[aria-invalid=true]")) == 2)
+            rows[1].find_element(By.CSS_SELECTOR, '[title="Remove"]').click()
+            wait.until(EC.alert_is_present()).accept()
+            wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".dataset-list-item")) == 1)
+            self.assertEqual(driver.execute_script("return Alpine.store('trainer').datasets[0].dataset_type"), "image")
+            self.assertEqual(len(json.loads(self.plan.read_text())), 2)
+
+        self.for_each_browser("dataset-remove-collision", scenario)
+
+    def test_edit_while_saving_keeps_draft_dirty_and_backup_uses_active_editor(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+            driver.find_element(By.CSS_SELECTOR, ".mode-switcher button:last-child").click()
+            editor = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".json-editor")))
+            driver.execute_script(
+                """
+                const originalFetch = window.fetch;
+                window.fetch = async (url, options) => {
+                    const response = await originalFetch(url, options);
+                    if (url === '/api/datasets/plan' && options?.method === 'POST') {
+                        window.savedPayload = JSON.parse(options.body);
+                        await new Promise(resolve => { window.finishSave = resolve; });
+                    }
+                    return response;
+                };
+            """
+            )
+            rows = json.loads(self.plan.read_text())
+            rows[0]["repeats"] = 3
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            driver.find_element(By.CSS_SELECTOR, ".json-actions button:last-child").click()
+            wait.until(EC.element_to_be_clickable((By.ID, "createBackupCheck"))).click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#createBackupCheck ~ div code")))
+            wait.until(
+                EC.element_to_be_clickable((By.CSS_SELECTOR, ".save-dataset-modal:has(#createBackupCheck) .btn-primary"))
+            ).click()
+            wait.until(lambda d: d.execute_script("return !!window.finishSave"))
+            self.assertTrue(driver.execute_script("return window.savedPayload.createBackup"))
+            self.assertEqual(json.loads(self.plan.read_text())[0]["repeats"], 3)
+            rows[0]["repeats"] = 4
+            editor.clear()
+            editor.send_keys(json.dumps(rows))
+            driver.execute_script("window.finishSave()")
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').datasetSaving"))
+            self.assertTrue(driver.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
+            self.assertEqual(json.loads(editor.get_attribute("value"))[0]["repeats"], 4)
+
+        self.for_each_browser("dataset-pending-save", scenario)
 
     def test_list_controls_filter_rows_and_settings(self):
         def scenario(driver, _browser):

@@ -21,8 +21,10 @@
                :readonly="datasetConfigReadOnly"
                @input="markAsUnsaved()"
                :title="dataset.id"
-               placeholder="dataset-id">
+               aria-label="Dataset ID" :aria-invalid="!!duplicateId(dataset)" placeholder="dataset-id">
     </div>
+
+    <span class="text-danger small" x-show="duplicateId(dataset)">Duplicate ID</span>
 
     <!-- Type Selector -->
     <select class="form-select form-select-sm list-item-type-select"
@@ -102,13 +104,13 @@
         <button type="button"
                 class="btn btn-sm btn-outline-secondary"
                 title="Duplicate"
-                @click.stop="duplicateDataset(dataset.id)">
+                @click.stop="duplicateDataset(dataset)">
             <i class="fas fa-copy"></i>
         </button>
         <button type="button"
                 class="btn btn-sm btn-outline-danger"
                 title="Remove"
-                @click.stop="removeDataset(dataset.id)">
+                @click.stop="removeDataset(dataset)">
             <i class="fas fa-trash"></i>
         </button>
     </div>

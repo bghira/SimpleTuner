@@ -184,14 +184,14 @@
                         class="btn btn-sm btn-outline-secondary"
                         title="Duplicate dataset"
                         x-show="!datasetConfigReadOnly"
-                        @click="duplicateDataset(editingDataset.id); closeDatasetModal()">
+                        @click="duplicateDataset(editingDataset); closeDatasetModal()">
                     <i class="fas fa-copy"></i>
                 </button>
                 <button type="button"
                         class="btn btn-sm btn-outline-danger"
                         title="Remove dataset"
                         x-show="!datasetConfigReadOnly"
-                        @click="if (confirm('Remove this dataset?')) { removeDataset(editingDataset.id); closeDatasetModal(); }">
+                        @click="removeDataset(editingDataset)">
                     <i class="fas fa-trash"></i>
                 </button>
                 <button type="button"

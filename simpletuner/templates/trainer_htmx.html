@@ -2506,9 +2506,7 @@ function trainerComponent() {
                 }
             }
 
-            if (!normalized._uiKey) {
-                normalized._uiKey = `${datasetId || 'dataset'}-${index}-${Math.random().toString(36).slice(2, 8)}`;
-            }
+            normalized._uiKey = `ds-${index}-${Math.random().toString(36).slice(2, 8)}`;
 
             return normalized;
         },
@@ -3406,6 +3404,7 @@ function trainerComponent() {
         },
         markDatasetsDirty(options = {}) {
             const { refresh = true } = options || {};
+            this.datasetRevision++;
             this.hasUnsavedChanges = true;
             if (refresh && this.dataLoaderMode !== 'json') {
                 this.refreshDatasetsJson();
@@ -3584,6 +3583,9 @@ function trainerComponent() {
          workerDatasetPrompt: null,
          workerDatasetCopyPending: false,
          dataLoaderMode: 'builder', // 'builder' or 'json'
+         datasetJsonError: '',
+         datasetSaving: false,
+         datasetRevision: 0,
          dataLoaderJson: '',
          hasUnsavedChanges: false,
          loadValidationErrors: [], // Validation errors returned when loading config
@@ -4225,6 +4227,8 @@ function trainerComponent() {
 
             request.promise = (async () => {
                 this.remoteDatasetConfig = null;
+                this.datasetJsonError = '';
+                this.datasetRevision++;
                 this.datasets = [];
                 this.dataLoaderJson = JSON.stringify([], null, 2);
                 this.hasUnsavedChanges = false;
@@ -4378,10 +4382,10 @@ function trainerComponent() {
                 }
 
                 const normalized = this.normalizeDataset(dataset, this.datasets.length);
+                normalized._new = true;
                 this.datasets.push(normalized);
                 this.ensureTextEmbedDefaults(this.datasets);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
+                this.markDatasetsDirty();
                 window.showToast(`Added ${type} dataset (unsaved)`, 'info');
                 return true;
             } catch (error) {
@@ -4389,9 +4393,10 @@ function trainerComponent() {
                 window.showToast('Failed to add dataset', 'error');
             }
         },
-        async duplicateDataset(datasetId) {
+        async duplicateDataset(rowKey) {
+            if (this.datasetConfigReadOnly) return;
             try {
-                const index = this.datasets.findIndex(d => d.id === datasetId);
+                const index = this.datasets.findIndex(d => d._uiKey === rowKey);
                  if (index === -1) {
                      window.showToast('Dataset not found', 'error');
                      return;
@@ -4399,6 +4404,8 @@ function trainerComponent() {
 
                 const clone = JSON.parse(JSON.stringify(this.datasets[index]));
                 delete clone._uiKey;
+                clone._new = true;
+                clone._collapsed = false;
                 clone._showAdvanced = false;
                 if (Array.isArray(clone.conditioning)) {
                     clone.conditioning.forEach((entry) => {
@@ -4421,28 +4428,20 @@ function trainerComponent() {
                 normalizedClone._connectionDetails = null;
                 normalizedClone._connectionTesting = false;
                 this.datasets.splice(index + 1, 0, normalizedClone);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
+                this.markDatasetsDirty();
                 window.showToast('Dataset duplicated (unsaved)', 'info');
             } catch (error) {
                 console.error('Error duplicating dataset:', error);
                 window.showToast('Failed to duplicate dataset', 'error');
             }
         },
-        async removeDataset(datasetId) {
-            if (!confirm('Are you sure you want to remove this dataset?')) {
-                return; // User cancelled
-            }
-
-            try {
-                this.datasets = this.datasets.filter(d => d.id !== datasetId);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
-                window.showToast('Dataset removed (unsaved)', 'info');
-            } catch (error) {
-                console.error('Error removing dataset:', error);
-                window.showToast('Failed to remove dataset', 'error');
-            }
+        removeDataset(rowKey) {
+            if (this.datasetConfigReadOnly) return false;
+            const index = this.datasets.findIndex(d => d._uiKey === rowKey);
+            if (index < 0 || !confirm(`Remove dataset “${this.datasets[index].id}” from this configuration?`)) return false;
+            this.datasets.splice(index, 1);
+            this.markDatasetsDirty();
+            return true;
         },
         showDatasetSaveResult(result) {
             if (result.restart_required) {
@@ -4454,7 +4453,7 @@ function trainerComponent() {
         },
         async saveDatasets({ showToast = true, createBackup = false, skipConfirmation = false } = {}) {
             if (this.datasetConfigReadOnly) return;
-            // Show confirmation dialog unless skipped
+            if (this.datasetSaving || this.datasetsLoading) return;
             if (!skipConfirmation) {
                 // Show the save dialog and wait for user response
                 this.showSaveDialog = true;
@@ -4466,10 +4465,11 @@ function trainerComponent() {
                  });
              }
 
-            // Perform the actual save
+            const payloadDatasets = this.readDatasetDraft();
+            if (!payloadDatasets) return;
+            const revision = this.datasetRevision;
+            this.datasetSaving = true;
             try {
-                const payloadDatasets = this.prepareDatasetsForSave();
-                this.datasetValidationErrors = {};
                 const response = await fetch('/api/datasets/plan', {
                     method: 'POST',
                     headers: {
@@ -4481,85 +4481,83 @@ function trainerComponent() {
                     })
                 });
 
+                const result = await response.json();
                 if (response.ok) {
-                    this.hasUnsavedChanges = false;
-                    this.datasetValidationErrors = {}; // Clear validation errors
-                    const result = await response.json();
+                    if (revision === this.datasetRevision) {
+                        if (this.dataLoaderMode === 'json') this.datasets = this.normalizeDatasets(payloadDatasets);
+                        this.hasUnsavedChanges = false;
+                        this.datasetValidationErrors = {};
+                        this.loadValidationErrors = [];
+                        for (const dataset of this.datasets) {
+                            delete dataset._new;
+                            delete dataset._editedSections;
+                        }
+                    }
                     if (showToast) this.showDatasetSaveResult(result);
-                    this.refreshDatasetsJson();
-                } else {
-                    const error = await response.json();
-
-                     // Handle validation errors specifically
-                     if (response.status === 422 && error.detail?.validations) {
-                         const validationErrors = {};
-                         let errorMessages = [];
-
-                         error.detail.validations.forEach(v => {
-                             if (v.field) {
-                                 // Store field-specific errors
-                                 validationErrors[v.field] = v.message;
-                                 // Extract dataset ID from field name (e.g., "dataset-123.dataset_type")
-                                 const parts = v.field.split('.');
-                                 if (parts.length > 1) {
-                                     errorMessages.push(`${parts[0]}: ${v.message}`);
-                                 } else {
-                                     errorMessages.push(v.message);
-                                 }
-                             }
-                         });
-
-                         this.datasetValidationErrors = validationErrors;
-
-                         // Show informative error message
-                         const errorCount = errorMessages.length;
-                         if (errorCount > 0) {
-                             window.showToast(`Validation failed (${errorCount} error${errorCount > 1 ? 's' : ''}): ${errorMessages.join(', ')}`, 'error');
-                         } else {
-                             window.showToast('Validation failed. Please check required fields.', 'error');
-                         }
-                     } else {
-                         window.showToast(error.detail?.message || 'Failed to save datasets', 'error');
-                     }
-                 }
+                } else if (revision === this.datasetRevision) {
+                    const errors = result.detail?.validations?.filter(issue => issue.level === 'error');
+                    if (errors?.length) {
+                        this.loadValidationErrors = errors;
+                        if (this.dataLoaderMode === 'json') {
+                            this.datasetJsonError = errors.map(issue => issue.field + ' · ' + issue.message).join(' · ');
+                            document.querySelector('#dataloaderSection .json-editor')?.focus();
+                        }
+                        this.datasetValidationErrors = Object.fromEntries(errors.map(issue => [issue.field, issue.message]));
+                        window.showToast(errors.map(issue => issue.field + ' · ' + issue.message).join(', '), 'error');
+                    } else {
+                        window.showToast(result.detail?.message || 'Failed to save datasets', 'error');
+                    }
+                }
             } catch (error) {
                 console.error('Error saving datasets:', error);
                 window.showToast('Failed to save dataset configuration', 'error');
+            } finally {
+                this.datasetSaving = false;
             }
         },
-        async saveJsonDatasets() {
-            if (this.datasetConfigReadOnly) return;
-            try {
-                // Parse JSON to validate it
-                const parsedDatasets = JSON.parse(this.dataLoaderJson);
-
-                // Update datasets array
-                this.datasets = this.normalizeDatasets(parsedDatasets);
-                this.hasUnsavedChanges = true;
-                this.refreshDatasetsJson();
-
-                // Call regular save with confirmation
-                await this.saveDatasets({ showToast: true, skipConfirmation: true });
-            } catch (e) {
-                window.showToast('Invalid JSON format. Please fix the JSON and try again.', 'error');
-            }
-        },
-        switchDataLoaderMode(mode) {
-            this.dataLoaderMode = mode;
-            if (this.datasetConfigReadOnly) return;
-            if (mode === 'json') {
-                this.refreshDatasetsJson();
-            } else if (mode === 'builder') {
+        readDatasetDraft() {
+            if (this.dataLoaderMode === 'json') {
                 try {
-                    const parsedDatasets = JSON.parse(this.dataLoaderJson);
-                    this.datasets = this.normalizeDatasets(parsedDatasets);
-                    // Mark as having unsaved changes when successfully importing from JSON
-                    this.hasUnsavedChanges = true;
-                    this.refreshDatasetsJson();
-                } catch (e) {
-                    window.showToast('Invalid JSON format', 'error');
+                    const parsed = JSON.parse(this.dataLoaderJson);
+                    if (!Array.isArray(parsed) || parsed.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+                        throw new Error('Expected an array of dataset objects.');
+                    }
+                    this.datasetJsonError = '';
+                    return parsed;
+                } catch (error) {
+                    this.datasetJsonError = error.message;
+                    document.querySelector('#dataloaderSection .json-editor')?.focus();
+                    return null;
                 }
             }
+            const prepared = this.prepareDatasetsForSave();
+            if (Object.keys(this.datasetValidationErrors).length) {
+                this.loadValidationErrors = Object.entries(this.datasetValidationErrors)
+                    .map(([field, message]) => ({ field, message, level: 'error' }));
+                window.showToast(Object.values(this.datasetValidationErrors).join(' · '), 'error');
+                return null;
+            }
+            return prepared;
+        },
+        formatDatasetJson() {
+            const draft = this.readDatasetDraft();
+            if (draft) this.dataLoaderJson = JSON.stringify(draft, null, 2);
+        },
+        switchDataLoaderMode(mode) {
+            if (this.datasetConfigReadOnly || mode === this.dataLoaderMode) return;
+            const draft = this.readDatasetDraft();
+            if (!draft) return;
+            if (mode === 'json') {
+                this.dataLoaderJson = JSON.stringify(draft, null, 2);
+            } else {
+                try {
+                    this.datasets = this.normalizeDatasets(draft);
+                } catch (error) {
+                    this.datasetJsonError = error.message;
+                    return;
+                }
+            }
+            this.dataLoaderMode = mode;
         },
         async initializeWebUIState() {
             try {
@@ -7604,6 +7602,7 @@ function trainerComponent() {
                             x-show="activeTab === 'datasets' && !$store.trainer.datasetConfigReadOnly"
                             x-transition
                             @click="$store.trainer.saveDatasets && $store.trainer.saveDatasets({ showToast: true, skipConfirmation: true })"
+                            :disabled="$store.trainer.datasetSaving || $store.trainer.datasetsLoading"
                             title="Save dataset configuration"
                             aria-label="Save dataset configuration">
                         <i class="fas fa-database"></i>

@@ -28,7 +28,7 @@
         const handleConfigSaved = async () => {
             console.log('Config saved, reloading dataset builder');
             const trainer = Alpine.store('trainer');
-            if (trainer && trainer.loadDatasetsAfterEnvironmentChange) {
+            if (trainer && !trainer.hasUnsavedChanges && trainer.loadDatasetsAfterEnvironmentChange) {
                 await trainer.loadDatasetsAfterEnvironmentChange();
             }
         };
@@ -224,7 +224,7 @@
         <div class="mt-3 d-flex flex-wrap gap-2" x-show.important="!datasetConfigReadOnly">
             <button type="button" class="btn"
                     :class="{'btn-warning': hasUnsavedChanges, 'btn-primary': !hasUnsavedChanges}"
-                    @click="saveDatasets()">
+                    data-save-dataset :disabled="trainer.datasetSaving || datasetsLoading" @click="saveDatasets()">
                 <i class="fas fa-save"></i>
                 <span x-text="hasUnsavedChanges ? 'Save Dataset Configuration (unsaved changes)' : 'Save Dataset Configuration'"></span>
                 <span x-show="hasUnsavedChanges" class="badge bg-danger ms-2">
@@ -232,7 +232,7 @@
                 </span>
             </button>
             <button type="button" class="btn btn-outline-secondary"
-                    @click="if (Alpine.store('trainer')) { Alpine.store('trainer').showSaveDialog = true; }"
+                    @click="trainer.saveDatasets()"
                     title="Save with backup option">
                 <i class="fas fa-cog"></i> Save Options
             </button>
@@ -245,7 +245,7 @@
     <div>
         <div class="json-editor-container">
             <div class="json-actions" x-show.important="!datasetConfigReadOnly">
-                <button type="button" class="btn btn-secondary" @click="if (trainer.dataLoaderJson) { trainer.dataLoaderJson = JSON.stringify(JSON.parse(trainer.dataLoaderJson), null, 2) }">
+                <button type="button" class="btn btn-secondary" @click="trainer.formatDatasetJson()">
                     <i class="fas fa-magic"></i> Format
                 </button>
                 <button type="button" class="btn btn-primary" @click="switchDataLoaderMode('builder')">
@@ -253,20 +253,23 @@
                 </button>
                 <button type="button" class="btn"
                         :class="{'btn-warning': hasUnsavedChanges, 'btn-success': !hasUnsavedChanges}"
-                        @click="saveJsonDatasets()">
+                        data-save-dataset :disabled="trainer.datasetSaving || datasetsLoading" @click="saveDatasets()">
                     <i class="fas fa-save"></i>
-                    <span x-text="hasUnsavedChanges ? 'Apply & Save JSON (unsaved changes)' : 'Apply & Save JSON'"></span>
+                    <span x-text="hasUnsavedChanges ? 'Save Dataset (unsaved changes)' : 'Save Dataset'"></span>
                     <span x-show="hasUnsavedChanges" class="badge bg-danger ms-2">
                         <i class="fas fa-exclamation-circle"></i> Unsaved
                     </span>
                 </button>
+                <button type="button" class="btn btn-outline-secondary" @click="trainer.saveDatasets()">Save options</button>
             </div>
+            <p id="dataset-json-error" class="text-danger" role="alert" x-show="trainer.datasetJsonError" x-text="trainer.datasetJsonError"></p>
             <div class="form-group">
                 <textarea
-                    class="form-control json-editor"
+                    class="form-control json-editor" aria-label="Dataset JSON"
+                    :aria-invalid="!!trainer.datasetJsonError"
+                    aria-describedby="dataset-json-error"
                     x-model="dataLoaderJson"
                     :readonly="datasetConfigReadOnly"
-                    @input="markAsUnsaved()"
                     rows="20"
                     placeholder='[
   {

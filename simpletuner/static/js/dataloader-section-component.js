@@ -227,6 +227,7 @@ function dataloaderSectionComponent() {
         const trainer = Alpine.store('trainer');
         if (trainer) {
             trainer.dataLoaderJson = value;
+            trainer.datasetJsonError = '';
             this.markAsUnsaved();
         }
     },
@@ -431,6 +432,10 @@ function dataloaderSectionComponent() {
             ? dataset.dataset_type.toLowerCase()
             : '';
         return TRAIN_BATCH_SIZE_DATASET_TYPES.has(datasetType);
+    },
+    duplicateId(dataset) {
+        const id = dataset.id?.trim();
+        return id && this.datasets.some(other => other._uiKey !== dataset._uiKey && other.id?.trim() === id);
     },
     onDatasetTypeChange(dataset) {
         if (dataset && !this.supportsTrainBatchSize(dataset)) {
@@ -1229,71 +1234,8 @@ function dataloaderSectionComponent() {
     },
 
     // Direct method calls with error handling
-    async saveDatasets() {
-        if (this.datasetConfigReadOnly) return;
-        const trainer = Alpine.store('trainer');
-        if (!trainer) {
-            window.showToast('Dataset builder not ready. Please wait and try again.', 'error');
-            return;
-        }
-
-        try {
-            // Direct save without going through the trainer's dialog system
-            const payloadDatasets = trainer.prepareDatasetsForSave();
-            if (trainer.datasetValidationErrors && Object.keys(trainer.datasetValidationErrors).length > 0) {
-                window.showToast('Resolve dataset validation errors before saving.', 'error');
-                return;
-            }
-            const response = await fetch('/api/datasets/plan', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    datasets: payloadDatasets,
-                    createBackup: false
-                })
-            });
-
-            if (response.ok) {
-                trainer.hasUnsavedChanges = false;
-                trainer.datasetValidationErrors = {};
-                const result = await response.json();
-                trainer.showDatasetSaveResult(result);
-                trainer.refreshDatasetsJson();
-            } else {
-                const error = await response.json();
-                if (error.detail && error.detail.validations) {
-                    // Map validation errors to field-specific errors
-                    const fieldErrors = {};
-                    const errorMessages = [];
-                    error.detail.validations.forEach(validation => {
-                        if (validation.field && validation.field.includes('.')) {
-                            fieldErrors[validation.field] = validation.message;
-                            // Extract dataset ID and field name for display
-                            const parts = validation.field.split('.');
-                            const datasetId = parts[0];
-                            const fieldName = parts.slice(1).join('.');
-                            errorMessages.push(`${datasetId}: ${validation.message}`);
-                        }
-                    });
-                    trainer.datasetValidationErrors = fieldErrors;
-
-                    // Show detailed error messages
-                    if (errorMessages.length > 0) {
-                        const errorList = errorMessages.map(msg => `• ${msg}`).join('\n');
-                        window.showToast(errorList, 'error', 8000, 'Validation errors');
-                    } else {
-                        window.showToast('Failed to save: validation errors', 'error');
-                    }
-                } else {
-                    window.showToast(`Failed to save: ${error.detail || 'Unknown error'}`, 'error');
-                }
-            }
-        } catch (error) {
-            console.error('Error saving datasets:', error);
-            window.showToast('Failed to save dataset configuration', 'error');
-        }
+    saveDatasets() {
+        return this.trainer.saveDatasets({ skipConfirmation: true });
     },
 
     async addManualDataset(type) {
@@ -1314,22 +1256,12 @@ function dataloaderSectionComponent() {
         this.closeWizard();
     },
 
-    removeDataset(datasetId) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.removeDataset) {
-            window.showToast('Cannot remove dataset. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.removeDataset(datasetId);
+    removeDataset(dataset) {
+        if (this.trainer.removeDataset(dataset._uiKey) && this.editingDataset === dataset) this.closeDatasetModal();
     },
 
-    duplicateDataset(datasetId) {
-        const trainer = Alpine.store('trainer');
-        if (!trainer || !trainer.duplicateDataset) {
-            window.showToast('Cannot duplicate dataset. Please wait and try again.', 'error');
-            return;
-        }
-        trainer.duplicateDataset(datasetId);
+    duplicateDataset(dataset) {
+        return this.trainer.duplicateDataset(dataset._uiKey);
     },
 
     switchDataLoaderMode(mode) {
@@ -1356,27 +1288,6 @@ function dataloaderSectionComponent() {
         return trainer && trainer.getDatasetTypeIcon ? trainer.getDatasetTypeIcon(type) : '';
     },
 
-    async saveJsonDatasets() {
-        if (this.datasetConfigReadOnly) return;
-        const trainer = Alpine.store('trainer');
-        if (!trainer) {
-            window.showToast('Dataset builder not ready. Please wait and try again.', 'error');
-            return;
-        }
-
-        try {
-            // Parse the JSON
-            const parsedDatasets = JSON.parse(this.dataLoaderJson);
-
-            // Update trainer datasets
-            trainer.datasets = parsedDatasets;
-
-            // Save using the direct method
-            await this.saveDatasets();
-        } catch (e) {
-            window.showToast('Invalid JSON format. Please fix the JSON and try again.', 'error');
-        }
-    },
     onCaptionFilterSelect(dataset) {
         if (!dataset) {
             return;
@@ -1546,19 +1457,7 @@ function dataloaderSectionComponent() {
     },
 
     markAsUnsaved() {
-        if (!this._markAsUnsavedDebounce) {
-            this._markAsUnsavedDebounce = requestAnimationFrame(() => {
-                const trainer = Alpine.store('trainer');
-                if (trainer) {
-                    if (typeof trainer.markDatasetsDirty === 'function') {
-                        trainer.markDatasetsDirty({ refresh: this.dataLoaderMode !== 'json' });
-                    } else {
-                        trainer.hasUnsavedChanges = true;
-                    }
-                }
-                this._markAsUnsavedDebounce = null;
-            });
-        }
+        this.trainer.markDatasetsDirty({ refresh: false });
     }
     }
 }
