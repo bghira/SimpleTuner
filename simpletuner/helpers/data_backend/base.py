@@ -10,6 +10,7 @@ from pathlib import Path
 import torch
 
 from simpletuner.helpers.data_backend.source_inventory import SourceFileInventory
+from simpletuner.helpers.utils.pathing import data_path_root
 
 
 def conditioning_file_path(relative_ref, root, config):
@@ -20,6 +21,7 @@ def conditioning_file_path(relative_ref, root, config):
         relative_ref = WebshartDataBackend.parse_sample_id(relative_ref).filename
         if os.path.isabs(relative_ref) or ".." in relative_ref.split("/"):
             raise ValueError("Webshart pairing requires a filename relative to the conditioning dataset.")
+    root = data_path_root(root)
     if root:
         relative_ref = os.path.normpath(relative_ref)
         if os.path.isabs(relative_ref) or relative_ref.startswith(f"..{os.sep}"):

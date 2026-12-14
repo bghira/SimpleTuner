@@ -6,7 +6,7 @@ from simpletuner.helpers.data_backend.resolutions import expand_dataset_resoluti
 class DatasetResolutionsTest(unittest.TestCase):
     def test_scalar_entries_and_shared_stores_are_unchanged(self):
         untouched = [
-            {"id": "pixels", "resolution": 768, "cache_dir_vae": "cache"},
+            {"id": "pixels", "resolution": 768, "cache_dir_vae": "cache", "cache_file_suffix": "fixed"},
             {"id": "string", "resolution": "1024"},
             {"id": "area", "resolution": 0.75},
             {"id": "default"},
@@ -36,6 +36,18 @@ class DatasetResolutionsTest(unittest.TestCase):
         first["conditioning"][0]["params"]["low_threshold"] = 100
         self.assertEqual(second["conditioning"], dataset["conditioning"])
         self.assertEqual(dataset["conditioning"][0]["params"]["low_threshold"], 80)
+
+    def test_metadata_suffixes_are_unique_per_resolution(self):
+        for suffix, expected in (
+            ("fixed", ["fixed-128", "fixed-1280"]),
+            ("r{resolution}-v1", ["r128-v1", "r1280-v1"]),
+            ("", ["photos-128", "photos-1280"]),
+            (None, ["photos-128", "photos-1280"]),
+        ):
+            with self.subTest(suffix=suffix):
+                dataset = {"id": "photos", "resolution": [128, "1280"], "cache_file_suffix": suffix}
+                entries = expand_dataset_resolutions([dataset])
+                self.assertEqual([entry.get("cache_file_suffix", entry["id"]) for entry in entries], expected)
 
     def test_paired_geometry_uses_matching_resolution(self):
         source = {"id": "photos", "resolution": [512, 768], "conditioning_data": ["edges", "shared"]}

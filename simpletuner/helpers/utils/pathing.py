@@ -16,7 +16,14 @@ def _is_uri(path: str) -> bool:
     return bool(parsed.scheme and parsed.netloc)
 
 
-def normalize_data_path(path: str, root: str | None = None) -> str:
+def data_path_root(root):
+    """Multiple S3 prefixes share the bucket root, so keep their full object keys."""
+    if isinstance(root, (list, tuple)):
+        return root[0] if len(root) == 1 else ""
+    return root
+
+
+def normalize_data_path(path: str, root: str | list[str] | tuple[str, ...] | None = None) -> str:
     """Return a stable identifier for a dataset path, relative to root when possible."""
     if not isinstance(path, str):
         return ""
@@ -25,6 +32,7 @@ def normalize_data_path(path: str, root: str | None = None) -> str:
     if _is_uri(path):
         return path
 
+    root = data_path_root(root)
     if not root:
         candidate_path = os.path.normpath(path)
         return os.path.normcase(candidate_path)

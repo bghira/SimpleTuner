@@ -418,6 +418,8 @@ Use um número ou uma string numérica para manter o ID original do conjunto de 
 
 São criados `photos-768` e `photos-1024` nessa ordem, com as mesmas configurações e diretórios VAE separados em `cache/vae/photos/768` e `cache/vae/photos/1024`. Valores repetidos contam apenas uma vez. Mesmo uma lista de um item acrescenta o sufixo ao ID. Para escolher a posição do tamanho, use um caminho como `cache/vae/{resolution}/photos`. Os conjuntos `text_embeds` e `image_embeds` são compartilhados. Para dados de condicionamento pareados, use a mesma lista nas duas entradas e faça referência ao ID de condicionamento original.
 
+Neste exemplo, se você definir `cache_file_suffix` como `buckets`, os sufixos serão `buckets-768` e `buckets-1024`. Use `{resolution}` para escolher a posição do tamanho no sufixo. No S3, defina `cache_dir_vae` como um prefixo relativo ao bucket. Se `aws_data_prefix` listar vários prefixos de origem, os índices e metadados de agrupamento serão salvos no primeiro. As chaves do cache VAE mantêm cada prefixo de origem para distinguir arquivos com o mesmo nome.
+
 - **resolution_type=area:** O tamanho final da imagem é determinado pela contagem de megapixels - um valor de 1.05 aqui corresponde a buckets de aspecto em torno de 1024^2 (1024x1024) de área total de pixels, ~1_050_000 pixels.
 - **resolution_type=pixel_area:** Como `area`, o tamanho final da imagem é pela área, mas medido em pixels em vez de megapixels. Um valor de 1024 aqui gerará buckets de aspecto em torno de 1024^2 (1024x1024) de área total de pixels, ~1_050_000 pixels.
 - **resolution_type=pixel:** O tamanho final da imagem será determinado pela menor borda ter este valor.

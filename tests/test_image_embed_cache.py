@@ -170,6 +170,22 @@ class TestImageEmbedCache(unittest.TestCase):
         self.assertEqual(os.path.basename(full_path), expected_filename)
         self.assertEqual(os.path.dirname(full_path), os.path.abspath("cache"))
 
+    def test_multiple_source_prefixes_keep_same_named_image_embeddings_separate(self):
+        backend = SimpleNamespace(type="aws")
+        cache = ImageEmbedCache(
+            id="photos",
+            dataset_type="image",
+            model=None,
+            accelerator=None,
+            metadata_backend=None,
+            image_data_backend=backend,
+            instance_data_dir=["train/", "other/"],
+            cache_dir="inputs",
+            hash_filenames=False,
+        )
+        for prefix in cache.instance_data_dir:
+            self.assertEqual(cache.generate_embed_filename(f"{prefix}day/photo.png")[0], f"inputs/{prefix}day/photo.pt")
+
     def test_native_preparation_and_demand_reads_do_not_retain_inventory(self):
         from simpletuner.helpers.data_backend.webshart import WebshartDataBackend
 

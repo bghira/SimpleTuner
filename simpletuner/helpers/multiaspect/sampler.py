@@ -19,7 +19,7 @@ from simpletuner.helpers.multiaspect.state import BucketStateManager
 from simpletuner.helpers.training.exceptions import MultiDatasetExhausted
 from simpletuner.helpers.training.multi_process import rank_info
 from simpletuner.helpers.training.state_tracker import StateTracker
-from simpletuner.helpers.utils.pathing import canonicalize_data_uri
+from simpletuner.helpers.utils.pathing import canonicalize_data_uri, data_path_root
 
 logger = logging.getLogger(__name__)
 logger.setLevel(os.environ.get("SIMPLETUNER_LOG_LEVEL", "NOTSET"))
@@ -648,15 +648,7 @@ class MultiAspectSampler(torch.utils.data.Sampler):
 
         If the path prefix isn't in the path, we'll add it.
         """
-        filepath = canonicalize_data_uri(filepath)
-        if (
-            self.metadata_backend.instance_data_dir is not None
-            and self.metadata_backend.instance_data_dir not in filepath
-            and not filepath.startswith(("http", "webshart://"))
-        ):
-            filepath = os.path.join(self.metadata_backend.instance_data_dir, filepath)
-        image_data = self.data_backend.read_image(filepath)
-        return image_data
+        return self.data_backend.read_image(self._sample_path(filepath))
 
     def _bucket_name_to_id(self, bucket_name: str) -> int:
         """
@@ -743,11 +735,11 @@ class MultiAspectSampler(torch.utils.data.Sampler):
 
     def _sample_path(self, image):
         image = canonicalize_data_uri(image)
-        return (
-            image
-            if image.startswith(("http", "webshart://"))
-            else os.path.join(self.metadata_backend.instance_data_dir, image)
-        )
+        root = data_path_root(self.metadata_backend.instance_data_dir)
+        if not root or image.startswith(("http", "webshart://")):
+            return image
+        prefix = root if self.data_backend.type == "aws" else os.path.join(root, "")
+        return image if image.startswith(prefix) else os.path.join(root, image)
 
     def _warn_if_bucket_empty(self, bucket, bucket_images):
         if len(bucket_images) == 0:

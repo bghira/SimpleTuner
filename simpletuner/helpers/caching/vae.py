@@ -50,6 +50,7 @@ from simpletuner.helpers.training.multi_process import (
     should_log,
 )
 from simpletuner.helpers.training.state_tracker import StateTracker
+from simpletuner.helpers.utils.pathing import data_path_root
 from simpletuner.helpers.webhooks.events import lifecycle_stage_event
 from simpletuner.helpers.webhooks.mixin import WebhookMixin
 
@@ -99,6 +100,7 @@ def legacy_vae_cache_filename(filepath, instance_data_dir, cache_dir, *, hash_fi
         base_filename = str(sha256(str(base_filename).encode()).hexdigest())
     base_filename = str(base_filename) + ".pt"
     subfolders = ""
+    instance_data_dir = data_path_root(instance_data_dir)
     if instance_data_dir is not None:
         subfolders = os.path.dirname(filepath).replace(instance_data_dir, "")
         subfolders = subfolders.lstrip(os.sep)
@@ -863,8 +865,13 @@ class VAECache(WebhookMixin):
                 json.dump(self._artifact_file_keys, target)
         return self._artifact_file_keys
 
+    def _artifact_prefix(self):
+        if self.cache_data_backend.type == "aws":
+            return self.cache_dir.rstrip("/") + "/"
+        return self.cache_dir
+
     def _refresh_artifact_files(self):
-        return self._publish_artifact_files(self.cache_data_backend.iter_file_keys(["pt"], self.cache_dir))
+        return self._publish_artifact_files(self.cache_data_backend.iter_file_keys(["pt"], self._artifact_prefix()))
 
     def init_vae(self):
         self.vae = self.model.get_vae_for_dataset_type(self.dataset_type)
@@ -925,8 +932,12 @@ class VAECache(WebhookMixin):
                 self.prepare_dataset(dataset, worker=worker, workers=workers)
 
     def clear_cache(self):
-        # can't simply clear directory since it might be mixed with image samples (s3 case)
+        # Older S3 inventories can include siblings such as latents/1280 under latents/128.
+        prefix = self._artifact_prefix() if self.cache_data_backend.type == "aws" else None
+
         def delete(key):
+            if prefix is not None and not key.startswith(prefix):
+                return
             try:
                 self.cache_data_backend.delete(key)
             except Exception as exc:
@@ -2313,7 +2324,7 @@ class VAECache(WebhookMixin):
 
     def scan_cache_contents(self):
         """Yield cache entries from the bound artifact store in batches."""
-        keys = self.cache_data_backend.iter_file_keys(["pt"], self.cache_dir)
+        keys = self.cache_data_backend.iter_file_keys(["pt"], self._artifact_prefix())
         for batch in batched(keys, self.read_batch_size):
             yield from self._read_from_storage_concurrently(batch, hide_errors=True)
 
