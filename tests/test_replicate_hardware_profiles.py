@@ -20,6 +20,16 @@ class ReplicateHardwareProfileTests(unittest.IsolatedAsyncioTestCase):
             "simpletuner/advanced-trainer-l40s-x8",
         )
 
+    def test_listed_profiles_report_memory_per_gpu(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_profiles import list_replicate_hardware_profiles
+
+        profiles = {profile["id"]: profile for profile in list_replicate_hardware_profiles()}
+        for family, memory in (("h100", 80), ("l40s", 48)):
+            for count in (1, 2, 4, 8):
+                profile = profiles[family if count == 1 else f"{family}-x{count}"]
+                self.assertEqual(profile["num_gpus"], count)
+                self.assertEqual(profile["memory_gb"], memory)
+
     def test_invalid_profile_raises(self):
         from simpletuner.simpletuner_sdk.server.services.cloud.replicate_profiles import normalize_replicate_hardware_profile
 

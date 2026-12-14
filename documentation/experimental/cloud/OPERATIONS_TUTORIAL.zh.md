@@ -47,7 +47,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
 
 **Web UI 配置：**
 
-1. 进入 Cloud 选项卡 → Advanced Configuration
+1. 进入 Cloud 选项卡 → Replicate → Account → Advanced Settings
 2. 在 “Webhook Security” 部分添加 IP 范围
 3. 使用 CIDR（如 `10.0.0.0/8`）或单个 IP（`1.2.3.4/32`）
 
@@ -119,9 +119,9 @@ PUT /api/cloud/providers/{provider}/config
 ```
 </details>
 
-### Web UI（Advanced Configuration）
+### Web UI（Advanced Settings）
 
-Cloud 选项卡包含 Advanced Configuration 面板用于网络设置：
+Cloud 选项卡包含 Advanced Settings 面板用于网络设置：
 
 | 设置 | 说明 |
 |---------|-------------|
@@ -144,7 +144,7 @@ Cloud 选项卡包含 Advanced Configuration 面板用于网络设置：
 
 对于使用 HTTP 代理的环境：
 
-1. 进入 Cloud 选项卡 → Advanced Configuration
+1. 进入 Cloud 选项卡 → Replicate → Account → Advanced Settings
 2. 输入代理 URL（例如 `http://proxy.corp.example.com:8080`）
 3. 若代理执行 TLS 检查，可设置自定义 CA 包
 4. 若代理带来延迟，可调整 HTTP 超时
@@ -558,7 +558,7 @@ SimpleTuner 提供 S3 兼容端点，用于将云训练输出（检查点、样�
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) 可在不开放防火墙端口的情况下提供安全隧道。
 
-在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
+在 **Cloud → Replicate → Job updates** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。手动输入地址后，点击 **Save URL** 使其生效。
 
 <details>
 <summary>设置说明</summary>
@@ -605,7 +605,7 @@ sudo cloudflared service install
 
 **配置 SimpleTuner：**
 
-在 **Cloud → Configuration → Webhook** 的 **Public URL** 中填入 HTTPS 源地址。
+在 **Cloud → Replicate → Job updates** 的 **Public URL** 中填入 HTTPS 源地址。手动输入地址后，点击 **Save URL** 使其生效。
 </details>
 
 ### 方案 2：ngrok
@@ -641,7 +641,7 @@ ngrok http 8001
 
 **配置 SimpleTuner：**
 
-在 **Cloud → Configuration → Webhook** 的 **Public URL** 中填入 HTTPS 源地址。
+在 **Cloud → Replicate → Job updates** 的 **Public URL** 中填入 HTTPS 源地址。手动输入地址后，点击 **Save URL** 使其生效。
 
 **注记：** 免费 ngrok URL 每次重启都会变化。生产环境建议使用付费固定域名或 Cloudflared。
 </details>
@@ -693,7 +693,7 @@ curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
 ```
 </details>
 
-或在 Cloud 选项卡 → Advanced Configuration 中设置。
+或在 Cloud 选项卡 → Replicate → Account → Advanced Settings 中设置。
 
 ### 上传认证
 

@@ -14,10 +14,10 @@ Replicate は ML モデルを実行するクラウドプラットフォームで
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. **Cloud → Replicate** でプラグアイコンをクリックして API 接続をテストします。セットアップを完了し、**Configuration → Hardware** でデフォルトの GPU の種類と台数を選択します。
+3. **Cloud → Replicate** でプラグアイコンをクリックして API 接続をテストします。セットアップを完了し、**Training defaults** でデフォルトの GPU の種類と台数を選択します。
 4. **Run → Replicate** を選びます。デフォルトのハードウェアを確認するか、今回のジョブに限り別の構成を選びます。送信前に費用とアップロード内容を確認します。SimpleTuner はデータのアップロード前に選択したトレーニング設定を確認します。エラーがあれば修正して再送信してください。警告のみの場合はジョブが続行されます。
 
-個人のキーを使う場合は、**Cloud → Replicate → Configuration → My API Credentials** でプロバイダーに **Replicate** を選び、キーを保存します。有効なキーが 1 つなら、名前にかかわらず自動的に使われます。複数ある場合は、使うキーに `api_token` という名前を付けます。個人のキーが選ばれていなければ、SimpleTuner は引き続きサーバーの共有トークンを使えます。
+個人のキーを使う場合は、**Cloud → Replicate → Account → My API Credentials** でプロバイダーに **Replicate** を選び、キーを保存します。有効なキーが 1 つなら、名前にかかわらず自動的に使われます。複数ある場合は、使うキーに `api_token` という名前を付けます。個人のキーが選ばれていなければ、SimpleTuner は引き続きサーバーの共有トークンを使えます。
 
 ## データフロー
 
@@ -50,7 +50,7 @@ Replicate は ML モデルを実行するクラウドプラットフォームで
 | H100 | 80GB | Replicate の料金を参照 | 大規模モデル、フル微調整 |
 | L40S | 48GB | Replicate の料金を参照 | 小規模な LoRA 学習 |
 
-**Don’t ask again** をオンにすると、次回からハードウェアの確認を省略し、デフォルトの構成を使います。送信前のジョブの確認は毎回行います。確認を再開するには **Cloud → Replicate → Configuration → Hardware** で **Ask me to confirm hardware on Run** をオンにします。
+**Don’t ask again** をオンにすると、次回からハードウェアの確認を省略し、デフォルトの構成を使います。送信前のジョブの確認は毎回行います。確認を再開するには **Cloud → Replicate → Training defaults** で **Confirm hardware on Run** をオンにします。
 
 CLI からもプロファイルを選択できます。
 
@@ -82,7 +82,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### オプション 2: Webhook によるローカルダウンロード
 
-**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
+**Cloud → Replicate → Job updates** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。 アドレスを手動で入力した場合は **Save URL** で反映します。
 
 モデルは `~/.simpletuner/cloud_outputs/` に保存
 
@@ -119,7 +119,7 @@ SimpleTuner が接続する Replicate のエンドポイント:
 
 ## 本番デプロイ
 
-**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターを接続するか、接続済みのトンネルを選びます。**Use tunnel for Replicate** で公開 URL を保存します。Cloudflare Access を使用する場合は、`/api/webhooks/replicate/prediction` と `/api/webhooks/replicate/probe` へのマシンからのアクセスを許可してください。オーケストレーターは予測の更新時に Replicate の署名を検証します。プローブは疎通確認専用です。
+**Cloud → Replicate → Job updates** で **Cloudflare Tunnel** を開き、オーケストレーターを接続するか、接続済みのトンネルを選びます。**Use tunnel for Replicate** で公開 URL を保存します。Cloudflare Access を使用する場合は、`/api/webhooks/replicate/prediction` と `/api/webhooks/replicate/probe` へのマシンからのアクセスを許可してください。オーケストレーターは予測の更新時に Replicate の署名を検証します。プローブは疎通確認専用です。
 
 Webhook エンドポイント: **`POST /api/webhooks/replicate/prediction`**
 

@@ -16,6 +16,7 @@ class ReplicateHardwareProfile:
     model: str
     label: str
     hardware_type: str
+    memory_gb: int
 
     @property
     def num_gpus(self) -> int:
@@ -28,48 +29,56 @@ REPLICATE_HARDWARE_PROFILES: Dict[str, ReplicateHardwareProfile] = {
         model="simpletuner/advanced-trainer-h100",
         label="H100",
         hardware_type="H100",
+        memory_gb=80,
     ),
     "h100-x2": ReplicateHardwareProfile(
         id="h100-x2",
         model="simpletuner/advanced-trainer-h100-x2",
         label="2x H100",
         hardware_type="2x H100",
+        memory_gb=80,
     ),
     "h100-x4": ReplicateHardwareProfile(
         id="h100-x4",
         model="simpletuner/advanced-trainer-h100-x4",
         label="4x H100",
         hardware_type="4x H100",
+        memory_gb=80,
     ),
     "h100-x8": ReplicateHardwareProfile(
         id="h100-x8",
         model="simpletuner/advanced-trainer-h100-x8",
         label="8x H100",
         hardware_type="8x H100",
+        memory_gb=80,
     ),
     "l40s": ReplicateHardwareProfile(
         id="l40s",
         model="simpletuner/advanced-trainer-l40s",
         label="L40S",
         hardware_type="L40S",
+        memory_gb=48,
     ),
     "l40s-x2": ReplicateHardwareProfile(
         id="l40s-x2",
         model="simpletuner/advanced-trainer-l40s-x2",
         label="2x L40S",
         hardware_type="2x L40S",
+        memory_gb=48,
     ),
     "l40s-x4": ReplicateHardwareProfile(
         id="l40s-x4",
         model="simpletuner/advanced-trainer-l40s-x4",
         label="4x L40S",
         hardware_type="4x L40S",
+        memory_gb=48,
     ),
     "l40s-x8": ReplicateHardwareProfile(
         id="l40s-x8",
         model="simpletuner/advanced-trainer-l40s-x8",
         label="8x L40S",
         hardware_type="8x L40S",
+        memory_gb=48,
     ),
 }
 
@@ -83,6 +92,7 @@ def list_replicate_hardware_profiles() -> List[Dict[str, Any]]:
             "label": profile.label,
             "hardware_type": profile.hardware_type,
             "num_gpus": profile.num_gpus,
+            "memory_gb": profile.memory_gb,
         }
         for profile in REPLICATE_HARDWARE_PROFILES.values()
     ]

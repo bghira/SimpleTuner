@@ -47,7 +47,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
 
 **Configuracao via Web UI:**
 
-1. Navegue para a aba Cloud → Advanced Configuration
+1. Navegue para a aba Cloud → Replicate → Account → Advanced Settings
 2. Na secao "Webhook Security", adicione os ranges de IP
 3. Use notacao CIDR (ex.: `10.0.0.0/8`) ou IPs individuais (`1.2.3.4/32`)
 
@@ -119,9 +119,9 @@ PUT /api/cloud/providers/{provider}/config
 ```
 </details>
 
-### Via Web UI (Advanced Configuration)
+### Via Web UI (Advanced Settings)
 
-A aba Cloud inclui um painel de Advanced Configuration para configuracoes de rede:
+A aba Cloud inclui um painel de Advanced Settings para configuracoes de rede:
 
 | Configuracao | Descricao |
 |---------|-------------|
@@ -144,7 +144,7 @@ A confirmacao e valida por sessao. Alternancias subsequentes na mesma sessao nao
 
 Para ambientes que usam proxies HTTP:
 
-1. Navegue para a aba Cloud → Advanced Configuration
+1. Navegue para a aba Cloud → Replicate → Account → Advanced Settings
 2. Informe a URL do proxy (ex.: `http://proxy.corp.example.com:8080`)
 3. Opcionalmente defina um CA bundle customizado se seu proxy fizer inspecao TLS
 4. Ajuste o timeout HTTP se seu proxy adicionar latencia
@@ -558,7 +558,7 @@ Para jobs em nuvem fazerem upload para seu servidor local, voce precisa:
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) fornece um tunel seguro sem abrir portas no firewall.
 
-Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
+Em **Cloud → Replicate → Job updates**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 
 <details>
 <summary>Instrucoes de setup</summary>
@@ -605,7 +605,7 @@ sudo cloudflared service install
 
 **Configure o SimpleTuner:**
 
-Informe a origem HTTPS em **Public URL**, em **Cloud → Configuration → Webhook**.
+Informe a origem HTTPS em **Public URL**, em **Cloud → Replicate → Job updates**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 </details>
 
 ### Opcao 2: ngrok
@@ -641,7 +641,7 @@ ngrok http 8001
 
 **Configure o SimpleTuner:**
 
-Informe a origem HTTPS em **Public URL**, em **Cloud → Configuration → Webhook**.
+Informe a origem HTTPS em **Public URL**, em **Cloud → Replicate → Job updates**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 
 **Nota:** URLs gratuitas do ngrok mudam a cada reinicio. Para producao, use um plano pago com dominios reservados ou Cloudflared.
 </details>
@@ -693,7 +693,7 @@ curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
 ```
 </details>
 
-Ou via a aba Cloud → Advanced Configuration.
+Ou via a aba Cloud → Replicate → Account → Advanced Settings.
 
 ### Autenticacao de upload
 

@@ -18,7 +18,7 @@ SimpleTuner のクラウド学習システムは、独自のインフラを構�
 
 ## 共有の支出上限 {#spending-limits}
 
-**Cloud** で Replicate または Vast.ai を選び、**Configuration** を開きます。管理者はプロバイダーごとに直近 24 時間、7 日間、30 日間の支出上限を米ドルで設定できます。全ユーザーがこの上限を共有します。個人の費用枠はプロバイダーをまたいで適用されます。ジョブ履歴を消去しても支出記録は残ります。
+**Cloud** で **Replicate → Manage limit** または **Vast.ai → Configuration** を開きます。管理者はプロバイダーごとに直近 24 時間、7 日間、30 日間の支出上限を米ドルで設定できます。全ユーザーがこの上限を共有します。個人の費用枠はプロバイダーをまたいで適用されます。ジョブ履歴を消去しても支出記録は残ります。
 
 **Warn only** は新規ジョブを許可します。**Block new spending** は新規ジョブを受け付ける前に累計費用と予約額を確認します。SimpleTuner は Replicate の予測処理の見込み時間分を予約し、履歴がない場合は 1 分分を予約します。レンタルでは提示料金の 1 分分を予約します。Vast の請求額が届くと、追跡対象の該当期間の見積額を置き換えます。
 
@@ -106,7 +106,7 @@ Vast.ai タブの **Volumes** からボリュームを表示、レンタル、�
 | 宛先 | 設定 | 最適用途 |
 |-------------|-------|----------|
 | **HuggingFace Hub** | `HF_TOKEN` を設定、Publishing タブで有効化 | 共有・簡単アクセス |
-| **ローカルダウンロード** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | プライバシー・ローカル運用 |
+| **ローカルダウンロード** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | プライバシー・ローカル運用 |
 | **S3 ストレージ** | Publishing タブでエンドポイント設定 | チーム共有・アーカイブ |
 
 [Receiving Trained Models](TUTORIAL.md#receiving-trained-models) を参照して段階的に設定してください。
@@ -233,7 +233,7 @@ GET /api/cloud/storage  (list buckets)
 2. SimpleTuner が S3 公開設定を自動構成
 3. 学習済みモデルがローカルにアップロードされる
 
-**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
+**Cloud → Replicate → Job updates** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。 アドレスを手動で入力した場合は **Save URL** で反映します。
 
 ## 新しいプロバイダの追加
 

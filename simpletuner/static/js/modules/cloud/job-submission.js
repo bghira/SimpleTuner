@@ -315,29 +315,22 @@ window.cloudSubmissionMethods = {
     },
 
     getReplicateBaseHardwareCostDisplay() {
-        const selected = this.getSelectedReplicateBaseHardware();
-        const profile = this.getSelectedReplicateHardwareProfile() ||
-                        this.getReplicateBaseHardwareOptions().find((option) => option.id === selected);
-        if (typeof profile?.cost_per_hour === 'number') {
-            return '$' + profile.cost_per_hour.toFixed(2) + '/hr';
-        }
-        if (selected === 'h100') {
-            return '$5.49/hr';
-        }
-        return '$3.50/hr';
+        const cost = this.getSelectedReplicateHardwareProfile()?.cost_per_hour;
+        return typeof cost === 'number' ? '$' + cost.toFixed(2) + '/hr' : 'Price unavailable';
     },
 
     getReplicateBaseHardwareCostDetail() {
-        const selected = this.getSelectedReplicateBaseHardware();
-        const profile = this.getSelectedReplicateHardwareProfile() ||
-                        this.getReplicateBaseHardwareOptions().find((option) => option.id === selected);
-        if (typeof profile?.cost_per_second === 'number') {
-            return '$' + profile.cost_per_second.toFixed(6) + '/sec';
+        const cost = this.getSelectedReplicateHardwareProfile()?.cost_per_second;
+        return typeof cost === 'number' ? '$' + cost.toFixed(6) + '/sec' : '';
+    },
+
+    async copyReplicateEndpoint() {
+        try {
+            await window.UIHelpers.writeToClipboard(this.replicateProfile.model);
+            window.showToast('Training endpoint copied', 'success');
+        } catch {
+            window.showToast('Could not copy the training endpoint', 'error');
         }
-        if (selected === 'h100') {
-            return '$0.001525/sec';
-        }
-        return '$0.000972/sec';
     },
 
     getDefaultReplicateHardwareProfile() {

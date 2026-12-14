@@ -14,6 +14,25 @@ function cloudProviderTabKey(user) {
 }
 
 window.cloudProviderMethods = {
+    dialLevel(value, stops) {
+        const index = stops.findIndex(stop => stop >= value);
+        if (index === -1) return 1;
+        const start = index ? stops[index - 1] : 0;
+        return (index + (Math.max(0, value) - start) / (stops[index] - start)) / stops.length;
+    },
+
+    dialValue(event, stops, discrete) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const x = event.clientX - rect.left - rect.width / 2;
+        const y = event.clientY - rect.top - rect.height / 2;
+        const angle = Math.atan2(x, -y) * 180 / Math.PI;
+        const position = Math.min(1, Math.max(0, (angle + 135) / 270)) * stops.length;
+        if (discrete) return stops[Math.max(1, Math.round(position)) - 1];
+        const index = Math.min(stops.length - 1, Math.floor(position));
+        const start = index ? stops[index - 1] : 0;
+        return Math.max(1, Math.round(start + (stops[index] - start) * (position - index)));
+    },
+
     async testProviderConnection() {
         const { id, name } = this.selectedProviderTab;
         if (this.testingProviderConnections[id]) return;
@@ -24,10 +43,11 @@ window.cloudProviderMethods = {
                 const response = await fetch('/api/cloud/providers/vast/test-access', { method: 'POST' });
                 valid = response.ok && (await response.json()).success === true;
             } else {
-                valid = (await fetchReplicateValidation()).valid === true;
+                await this.validateApiKey();
+                valid = this.apiKeyState.valid;
             }
             window.showToast(
-                valid ? `${name} API connection test passed.` : `${name} API connection test failed. Check the API key in Configuration.`,
+                valid ? `${name} API connection test passed.` : `${name} API connection test failed. Check the API key in ${id === 'replicate' ? 'Account' : 'Configuration'}.`,
                 valid ? 'success' : 'error'
             );
         } catch {
@@ -47,7 +67,12 @@ window.cloudProviderMethods = {
             this.workerMarketplace = null;
             this.activeProvider = id;
         }
-        if (previous !== id) this.loadMetrics();
+        if (previous !== id) {
+            this.settingsSection = null;
+            this.replicateDetail = '';
+            this.detailTrigger = null;
+            this.loadMetrics();
+        }
         if (remember || !this.providersLoading) this.loadCostLimitStatus();
         if (remember) {
             try {
@@ -92,8 +117,9 @@ window.cloudProviderMethods = {
             if (response.ok) {
                 const data = await response.json();
                 this.providerConfig = data.config || data || {};
+                const editing = this.webhookUrl !== this.savedWebhookUrl;
                 this.savedWebhookUrl = this.providerConfig.webhook_url || '';
-                this.webhookUrl = this.savedWebhookUrl;
+                if (!editing) this.webhookUrl = this.savedWebhookUrl;
                 this.loadCostLimitStatus();
             }
         } catch (error) {
@@ -292,17 +318,16 @@ window.cloudProviderMethods = {
     },
 
     async loadPublishingStatus() {
-        this.publishingStatus.loading = true;
+        const request = ++this.publishingRequest;
+        this.publishingStatus = {loading: true};
         try {
             const response = await fetch('/api/cloud/publishing-status');
-            if (response.ok) {
-                const data = await response.json();
-                Object.assign(this.publishingStatus, data);
-            }
+            if (!response.ok) throw new Error('Failed to load publishing status');
+            const data = await response.json();
+            if (request === this.publishingRequest) this.publishingStatus = {...data, loading: false};
         } catch (error) {
+            if (request === this.publishingRequest) this.publishingStatus = {loading: false};
             console.error('Failed to load publishing status:', error);
-        } finally {
-            this.publishingStatus.loading = false;
         }
     },
 
@@ -439,25 +464,6 @@ window.cloudVastMarketplace = function() {
 
         get searchStorageKey() {
             return 'cloud_vast_search.' + (this.currentUser?.id ?? 'local');
-        },
-
-        dialLevel(value, stops) {
-            const index = stops.findIndex(stop => stop >= value);
-            if (index === -1) return 1;
-            const start = index ? stops[index - 1] : 0;
-            return (index + (Math.max(0, value) - start) / (stops[index] - start)) / stops.length;
-        },
-
-        dialValue(event, stops, discrete) {
-            const rect = event.currentTarget.getBoundingClientRect();
-            const x = event.clientX - rect.left - rect.width / 2;
-            const y = event.clientY - rect.top - rect.height / 2;
-            const angle = Math.atan2(x, -y) * 180 / Math.PI;
-            const position = Math.min(1, Math.max(0, (angle + 135) / 270)) * stops.length;
-            if (discrete) return stops[Math.max(1, Math.round(position)) - 1];
-            const index = Math.min(stops.length - 1, Math.floor(position));
-            const start = index ? stops[index - 1] : 0;
-            return Math.max(1, Math.round(start + (stops[index] - start) * (position - index)));
         },
 
         restoreSearch() {

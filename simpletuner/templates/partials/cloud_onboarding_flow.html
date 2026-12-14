@@ -110,10 +110,10 @@
                                 Push directly to your HuggingFace account. Requires <code>HF_TOKEN</code> env var.
                             </p>
                             <div class="option-status">
-                                <template x-if="publishingStatus.push_to_hub">
+                                <template x-if="publishingStatus.push_to_hub && publishingStatus.hub_model_id">
                                     <span class="text-success small"><i class="fas fa-check-circle me-1"></i>Configured</span>
                                 </template>
-                                <template x-if="!publishingStatus.push_to_hub">
+                                <template x-if="!publishingStatus.push_to_hub || !publishingStatus.hub_model_id">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-primary"
                                             @click="document.querySelector('[data-tab=publishing]')?.click()">
@@ -130,7 +130,7 @@
                                 <span class="option-title">Download to This Machine</span>
                             </div>
                             <p class="option-desc">
-                                Replicate uploads the model back here. Set a public URL or connect a Cloudflare Tunnel in the Webhook card.
+                                Replicate uploads the model back here. Set a public URL or connect a Cloudflare Tunnel in Job updates.
                             </p>
                             <div class="option-status">
                                 <template x-if="savedWebhookUrl && savedWebhookUrl.trim().length > 0">
@@ -139,7 +139,7 @@
                                 <template x-if="!savedWebhookUrl || savedWebhookUrl.trim().length === 0">
                                     <button type="button"
                                             class="btn btn-sm btn-outline-secondary"
-                                            @click="showSettingsPanel = true">
+                                            @click="openReplicateDetail('updates', $el)">
                                         Set Webhook URL
                                     </button>
                                 </template>
@@ -273,7 +273,7 @@
                     </div>
 
                     <!-- Inline cost limit setup -->
-                    <div class="cost-limit-quick-setup">
+                    <div class="cost-limit-quick-setup" x-show="hasAdminAccess" @input.stop @change.stop>
                         <label class="form-check">
                             <input type="checkbox"
                                    class="form-check-input"

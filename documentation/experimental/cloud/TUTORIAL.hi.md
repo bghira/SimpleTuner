@@ -24,9 +24,9 @@ Provider setup पूरा करने के बाद यहाँ लौट
 Provider कॉन्फ़िगर होने के बाद:
 
 1. `http://localhost:8001` खोलें और **Cloud** tab पर जाएँ
-2. **Configuration** (gear icon) खोलें और **API Key** कार्ड में कनेक्शन की स्थिति देखें
+2. API कुंजी जाँचने के लिए **Replicate → Account** खोलें।
 3. Model/Training/Dataloader tabs में training कॉन्फ़िगर करें
-4. **Train in Cloud** क्लिक करें
+4. **Run → Replicate** क्लिक करें
 5. Upload summary समीक्षा करें और **Submit** क्लिक करें
 
 **Upload limit (Replicate):** Packaged archive 100 MiB या उससे कम होना चाहिए। इससे बड़े uploads submission से पहले block हो जाते हैं।
@@ -50,7 +50,7 @@ Training पूरी होने के बाद, मॉडल को कि�
 
 मॉडल्स को वापस अपनी मशीन पर upload करवाएँ। इसके लिए server को internet पर expose करना होगा।
 
-ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Replicate → Job updates** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं। हाथ से दर्ज किया गया पता लागू करने के लिए **Save URL** चुनें।
 
 Models `~/.simpletuner/cloud_outputs/` में आएँगे
 
@@ -67,7 +67,7 @@ Models `~/.simpletuner/cloud_outputs/` में आएँगे
 
 1. Model/Training/Dataloader tabs में **अपनी training कॉन्फ़िगर करें**
 2. **Cloud tab** पर जाएँ और provider चुनें
-3. **Train in Cloud** क्लिक करें ताकि pre-submit dialog खुले
+3. **Run → Replicate** क्लिक करें ताकि pre-submit dialog खुले
 4. **Upload summary** समीक्षा करें—local datasets पैक होकर अपलोड होंगे
 5. **Optional run name** सेट करें (tracking के लिए)
 6. **Submit** क्लिक करें
@@ -85,16 +85,13 @@ Models `~/.simpletuner/cloud_outputs/` में आएँगे
 - Real-time logs ( **View Logs** क्लिक करें)
 - Actions: Cancel, Delete (completion के बाद)
 
-### Settings Panel
+### Replicate डैशबोर्ड
 
-Gear icon पर क्लिक करके देखें:
+**Training defaults** में GPU का मॉडल और संख्या चुनें। प्रति घंटे की कीमत में चुने गए सभी GPU शामिल हैं। ब्राउज़र अगले रन के लिए आपका चयन सहेजता है।
 
-- **API Key validation** और account status
-- Local model delivery के लिए **Webhook URL**
-- runaway खर्च से बचने के लिए **Cost limits**
-- **Hardware info** (GPU type, cost per hour)
+सक्रिय कॉन्फ़िगरेशन और ट्रेनिंग डेटासेट जाँचें। आउटपुट का गंतव्य देखने के लिए **Model delivery** खोलें या सार्वजनिक वेबहुक URL सेट करने के लिए **Job updates** खोलें।
 
-Replicate की बिलिंग नए टैब में खोलने के लिए अलग **Billing** ($) बटन का इस्तेमाल करें। **Configuration** साइडबार में किताब का आइकन दस्तावेज़ खोलता है।
+फ़ुटर में चुनी हुई अवधि का खर्च दिखता है। **Manage limit** से अलग साझा बजट तय होता है। **Account** में क्रेडेंशियल और गाइड हैं। **Billing** से Replicate नए टैब में खुलता है।
 
 ## API Workflow
 

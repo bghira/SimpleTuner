@@ -3620,6 +3620,7 @@ function trainerComponent() {
         _captionFiltersPromise: null,
          datasetBlueprints: [],
          datasetsLoading: false,
+         datasetLoadFailed: false,
          _datasetsReloadInFlight: null,
          remoteDatasetConfig: null,
          workerDatasetPrompt: null,
@@ -4259,6 +4260,7 @@ function trainerComponent() {
             const request = { environment, path, resolveEnvironment, controller: new AbortController() };
             this._datasetsReloadInFlight = request;
             this.datasetsLoading = true;
+            this.datasetLoadFailed = false;
             const { signal } = request.controller;
             const isCurrent = () => !signal.aborted && this.activeEnvironment === environment;
             const readJson = async (url) => {
@@ -4330,6 +4332,7 @@ function trainerComponent() {
                     }
                 } catch (error) {
                     if (isCurrent()) {
+                        this.datasetLoadFailed = true;
                         console.error('Error loading dataset configuration:', error);
                         window.showToast('Failed to load dataset configuration', 'error');
                     }

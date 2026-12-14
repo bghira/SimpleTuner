@@ -47,7 +47,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
 
 **Web UI से कॉन्फ़िगरेशन:**
 
-1. Cloud tab → Advanced Configuration पर जाएं
+1. Cloud tab → Replicate → Account → Advanced Settings पर जाएं
 2. "Webhook Security" सेक्शन में IP ranges जोड़ें
 3. CIDR notation (जैसे `10.0.0.0/8`) या single IPs (`1.2.3.4/32`) उपयोग करें
 
@@ -119,9 +119,9 @@ PUT /api/cloud/providers/{provider}/config
 ```
 </details>
 
-### Web UI के जरिए (Advanced Configuration)
+### Web UI के जरिए (Advanced Settings)
 
-Cloud tab में network settings के लिए Advanced Configuration panel है:
+Cloud tab में network settings के लिए Advanced Settings panel है:
 
 | Setting | Description |
 |---------|-------------|
@@ -144,7 +144,7 @@ SSL verification बंद करना सुरक्षा जोखिम �
 
 HTTP proxies वाले environments के लिए:
 
-1. Cloud tab → Advanced Configuration पर जाएं
+1. Cloud tab → Replicate → Account → Advanced Settings पर जाएं
 2. Proxy URL दर्ज करें (जैसे `http://proxy.corp.example.com:8080`)
 3. अगर proxy TLS inspection करता है तो custom CA bundle सेट करें
 4. अगर proxy latency जोड़ता है तो HTTP timeout समायोजित करें
@@ -558,7 +558,7 @@ Cloud jobs को आपके local server पर upload करने के �
 
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/) firewall ports खोले बिना सुरक्षित tunnel देता है।
 
-ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Replicate → Job updates** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं। हाथ से दर्ज किया गया पता लागू करने के लिए **Save URL** चुनें।
 
 <details>
 <summary>Setup instructions</summary>
@@ -605,7 +605,7 @@ sudo cloudflared service install
 
 **Configure SimpleTuner:**
 
-**Cloud → Configuration → Webhook** में **Public URL** को अपने HTTPS मूल पते पर सेट करें।
+**Cloud → Replicate → Job updates** में **Public URL** को अपने HTTPS मूल पते पर सेट करें। हाथ से दर्ज किया गया पता लागू करने के लिए **Save URL** चुनें।
 </details>
 
 ### Option 2: ngrok
@@ -641,7 +641,7 @@ ngrok http 8001
 
 **Configure SimpleTuner:**
 
-**Cloud → Configuration → Webhook** में **Public URL** को अपने HTTPS मूल पते पर सेट करें।
+**Cloud → Replicate → Job updates** में **Public URL** को अपने HTTPS मूल पते पर सेट करें। हाथ से दर्ज किया गया पता लागू करने के लिए **Save URL** चुनें।
 
 **Note:** Free ngrok URLs हर restart पर बदल जाते हैं। Production के लिए paid plan (reserved domains) या Cloudflared इस्तेमाल करें।
 </details>
@@ -693,7 +693,7 @@ curl -X PUT http://localhost:8001/api/cloud/providers/{provider}/config \
 ```
 </details>
 
-या Cloud tab → Advanced Configuration में।
+या Cloud tab → Replicate → Account → Advanced Settings में।
 
 ### Upload Authentication
 

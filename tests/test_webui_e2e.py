@@ -66,7 +66,7 @@ class _TrainerPageMixin:
                 results_understood: true,
                 cost_understood: true,
             };
-            comp.hints = { dataloader_dismissed: false, git_dismissed: true };
+            comp.hints.git_dismissed = true;
             comp.webhookUrl = '';
             comp.savedWebhookUrl = '';
             comp.publishingStatus = {
@@ -11819,7 +11819,8 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element(footer, "$42.00"))
             self.assertNotIn("Job runtime", bar.text)
             self.assertNotIn("Avg Duration", bar.text)
-            self.assertIn("Connected", bar.text)
+            self.assertNotIn("/hr", bar.text)
+            self.assertTrue(bar.find_element(By.ID, "replicate-limit").is_displayed())
             self.assertNotIn("$1.25", bar.text)
             click("[data-provider-tab='vast']")
             wait.until(EC.text_to_be_present_in_element(footer, "$2.75"))
@@ -11857,7 +11858,12 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
 
             def open_settings(provider):
                 page.click_element(By.CSS_SELECTOR, f"[data-provider-tab='{provider}']")
-                page.click_element(By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']")
+                trigger = (
+                    "#replicate-limit"
+                    if provider == "replicate"
+                    else ".cloud-action-bar [aria-controls='cloud-settings-panel']"
+                )
+                page.click_element(By.CSS_SELECTOR, trigger)
                 wait.until(
                     EC.visibility_of_element_located((By.CSS_SELECTOR, f"#cloud-spending-limit[data-provider='{provider}']"))
                 )
@@ -11959,6 +11965,23 @@ class JobQueueNavigationTestCase(_CloudProviderPageMixin, WebUITestCase):
 class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
+    def test_replicate_account_links_to_ui_settings_when_git_mirror_is_disabled(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            self._show_configured_cloud_dashboard(driver)
+            wait = WebDriverWait(driver, 12)
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".tab-btn[data-tab=git_mirror]"))
+            driver.execute_script("Alpine.$data(document.querySelector('#cloud-tab-content')).hints.git_dismissed = false")
+            account = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-settings-panel']")
+            wait.until(EC.element_to_be_clickable(account)).click()
+            link = wait.until(EC.element_to_be_clickable((By.ID, "replicate-git-settings")))
+            self.assertEqual(link.text, "Open UI Settings")
+            link.click()
+            wait.until(EC.visibility_of_element_located((By.ID, "ui-git-mirror-enabled")))
+
+        self.for_each_browser("replicate_git_settings", scenario)
+
     def test_providers_share_the_toolbar_and_configuration_drawer(self) -> None:
 
         def scenario(driver, browser):
@@ -11986,7 +12009,7 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
                     "",
                     "All jobs",
                     "Worker Pools",
-                    "Configuration",
+                    "Account" if provider == "replicate" else "Configuration",
                     "Billing",
                 ]
                 self.assertEqual([el.text for el in controls], labels)
@@ -14759,13 +14782,10 @@ class CloudHardwareProfileSubmitTestCase(_CloudProviderPageMixin, WebUITestCase)
             self.assertFalse(driver.find_element(By.ID, "replicate-hardware-dialog").is_displayed())
             self.assertEqual(driver.execute_script("return window.submissions"), [])
             driver.find_element(By.CSS_SELECTOR, "[aria-label='Close submit dialog']").click()
-            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']"))).click()
-            ask = wait.until(
-                EC.element_to_be_clickable((By.XPATH, "//label[contains(.,'Ask me to confirm hardware')]/input"))
-            )
+            driver.execute_script("Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = true;")
+            ask = wait.until(EC.element_to_be_clickable((By.ID, "replicate-confirm")))
             self.assertFalse(ask.is_selected())
             ask.click()
-            driver.find_element(By.CSS_SELECTOR, "[aria-label='Close configuration']").click()
             self._choose_replicate(driver)
             wait.until(EC.visibility_of_element_located((By.ID, "replicate-hardware-dialog")))
             driver.switch_to.active_element.send_keys(Keys.ESCAPE)
@@ -14773,30 +14793,116 @@ class CloudHardwareProfileSubmitTestCase(_CloudProviderPageMixin, WebUITestCase)
 
         self.for_each_browser("replicate_run_override", scenario)
 
-    def test_replicate_settings_hardware_buttons_update_cost_and_persist(self):
+    def test_replicate_dashboard_reflects_training_datasets_and_missing_hub_repository(self):
         def scenario(driver, _browser):
             self._configure_replicate(driver)
             wait = WebDriverWait(driver, 15)
             driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']").click()
-            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='cloud-settings-panel']"))).click()
-            panel = wait.until(EC.visibility_of_element_located((By.ID, "cloud-settings-panel")))
-            h100, l40s = [
-                panel.find_element(
-                    By.XPATH, f".//button[@data-testid='cloud-settings-hardware-profile'][normalize-space()='{name}']"
-                )
-                for name in ("H100", "L40S")
-            ]
+            summary = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "replicate-summary")))
+            driver.execute_script(
+                """
+                Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = true;
+                const trainer = Alpine.store('trainer');
+                trainer.datasets = ['image_embeds', 'text_embeds', 'conditioning', 'eval']
+                    .map(dataset_type => ({dataset_type}));
+                trainer.datasets.push({dataset_type:'image', disabled:true});
+                const cloud = Alpine.$data(document.querySelector('#cloud-tab-content'));
+                cloud.publishingStatus = {push_to_hub:true, hub_model_id:null, output_destination:'Set a Hub repository'};
+                """
+            )
+            wait.until(lambda _: "Add training data" in summary.text)
+            self.assertIn("Set a Hub repository", summary.text)
+            self.assertNotIn("Ready to Submit", summary.text)
+            driver.execute_script("Alpine.store('trainer').datasets.push({type:'local', dataset_type:'video'})")
+            wait.until(lambda _: "1 local dataset" in summary.text)
+            driver.execute_script("Alpine.store('trainer').hasUnsavedChanges = true")
+            wait.until(lambda _: "Unsaved changes" in summary.text)
+            driver.execute_script("Alpine.store('trainer').loadValidationErrors = [{level:'error'}]")
+            wait.until(lambda _: "Review errors" in summary.text)
+            driver.execute_script(
+                "const trainer = Alpine.store('trainer'); trainer.hasUnsavedChanges = false; trainer.loadValidationErrors = []"
+            )
+            button = summary.find_element(By.CSS_SELECTOR, "button:nth-child(2)")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", button)
+            button.click()
+            wait.until(lambda d: d.execute_script("return Alpine.store('trainer').activeTab === 'datasets'"))
+            self.assertEqual(driver.execute_script("return window.submissions"), [])
+
+        self.for_each_browser("replicate_dataset_summary", scenario)
+
+    def test_replicate_onboarding_links_to_job_updates_and_member_limit_is_read_only(self):
+        def scenario(driver, _browser):
+            self._configure_replicate(driver)
+            wait = WebDriverWait(driver, 15)
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']").click()
+            wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "replicate-summary")))
+            driver.execute_script(
+                """
+                Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = true;
+                const auth = Alpine.store('cloudAuth');
+                auth.authStatus.inUse = true;
+                auth.currentUser = {id: 42, is_admin: false, permissions: []};
+                const cloud = Alpine.$data(document.querySelector('#cloud-tab-content'));
+                cloud.onboarding = {data_understood:true, results_understood:false, cost_understood:false};
+                """
+            )
+            trigger = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Set Webhook URL']")))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", trigger)
+            trigger.click()
+            field = wait.until(EC.visibility_of_element_located((By.ID, "cloud-webhook-url")))
+            self.assertEqual(len(driver.find_elements(By.ID, "cloud-webhook-url")), 1)
+            field.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(field))
+            self.assertEqual(driver.switch_to.active_element, trigger)
+            driver.execute_script(
+                "Alpine.$data(document.querySelector('#cloud-tab-content')).onboarding.results_understood = true"
+            )
+            wait.until(EC.presence_of_element_located((By.CLASS_NAME, "cost-limit-quick-setup")))
+            self.assertFalse(driver.find_element(By.CLASS_NAME, "cost-limit-quick-setup").is_displayed())
+            driver.execute_script(
+                "Alpine.$data(document.querySelector('#cloud-tab-content')).onboarding.cost_understood = true"
+            )
+            limit = wait.until(EC.element_to_be_clickable((By.ID, "replicate-limit")))
+            self.assertEqual(limit.text, "View limit")
+            driver.execute_script("arguments[0].scrollIntoView({block:'center', behavior:'instant'})", limit)
+            limit.click()
+            enabled = wait.until(EC.visibility_of_element_located((By.ID, "cost-limit-enabled")))
+            self.assertFalse(enabled.is_enabled())
+
+        self.for_each_browser("replicate_onboarding_and_member_limit", scenario)
+
+    def test_replicate_dashboard_hardware_updates_cost_and_persists(self):
+        from selenium.webdriver.common.action_chains import ActionChains
+
+        def scenario(driver, _browser):
+            self._configure_replicate(driver)
+            wait = WebDriverWait(driver, 15)
+            driver.find_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']").click()
+            panel = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "replicate-hardware")))
+            h100, l40s = [panel.find_element(By.CSS_SELECTOR, f"[data-gpu={name}]") for name in ("h100", "l40s")]
+            rate = panel.find_element(By.CLASS_NAME, "replicate-rate")
             h100.click()
-            Select(panel.find_element(By.ID, "replicate-default-count")).select_by_value("h100-x8")
-            wait.until(lambda _: "$43.92/hr" in panel.text)
+            wait.until(lambda _: "$21.96" in rate.text)
+            dial = panel.find_element(By.CSS_SELECTOR, ".cloud-dial-face svg")
+            radius = round(dial.rect["width"] * 57 / 144)
+            ActionChains(driver).move_to_element_with_offset(dial, 0, -radius).click().perform()
+            wait.until(lambda _: "$10.98" in rate.text)
+            panel.find_element(By.CSS_SELECTOR, "[aria-label='8 GPUs']").send_keys(Keys.SPACE)
+            wait.until(lambda _: "$43.92" in rate.text)
             self.assertEqual(h100.get_attribute("aria-pressed"), "true")
             l40s.click()
-            wait.until(lambda _: "$28.00/hr" in panel.text)
+            wait.until(lambda _: "$28.00" in rate.text)
+            self.assertIn("advanced-trainer-l40s-x8", rate.text)
+            self.assertIn("8 × 48 GB", panel.text)
+            driver.execute_script("window.UIHelpers.writeToClipboard = async value => { window.copiedEndpoint = value; }")
+            rate.find_element(By.CSS_SELECTOR, "[aria-label='Copy training endpoint']").click()
+            self.assertEqual(driver.execute_script("return window.copiedEndpoint"), "simpletuner/advanced-trainer-l40s-x8")
             self.assertEqual(l40s.get_attribute("aria-pressed"), "true")
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            self.assertEqual(driver.execute_script("return window.submissions"), [])
             self.assertEqual(
                 driver.execute_script("return localStorage.getItem('cloud_replicate_hardware_profile')"), "l40s-x8"
             )
-            panel.find_element(By.CSS_SELECTOR, "[aria-label='Close configuration']").click()
             driver.find_element(By.CSS_SELECTOR, "[data-provider-tab='vast']").click()
             self._choose_replicate(driver)
             profile = wait.until(EC.visibility_of_element_located((By.ID, "replicate-run-profile")))
@@ -14878,7 +14984,7 @@ class CloudUploadStatusTestCase(_TrainerPageMixin, WebUITestCase):
 
 
 class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
-    """Ensure the Cloud checklist webhook input remains editable before save."""
+    """Ensure the Replicate webhook input remains editable before save."""
 
     MAX_BROWSERS = 1
 
@@ -14922,7 +15028,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
             def open_tunnel():
                 click((By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']"))
                 self._show_configured_cloud_dashboard(driver)
-                click((By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']"))
+                click((By.CSS_SELECTOR, "#replicate-updates"))
                 click((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']"))
                 return wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))
 
@@ -14948,7 +15054,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("tunnel_setup_after_first_admin", scenario)
 
-    def test_use_managed_tunnel_from_replicate_sidebar(self):
+    def test_use_managed_tunnel_from_replicate_dashboard(self):
         self.with_sample_environment()
 
         config_api = f"{self.base_url}/api/cloud/providers/replicate/config"
@@ -14989,7 +15095,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
                 driver.execute_script("arguments[0].scrollIntoView({block:'center'})", button)
                 button.click()
 
-            click(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[aria-controls='cloud-settings-panel']"))))
+            click(wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#replicate-updates"))))
             launch = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-controls='replicate-tunnel-dialog']")))
             click(launch)
             dialog = wait.until(EC.visibility_of_element_located((By.ID, "replicate-tunnel-dialog")))
@@ -15016,7 +15122,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
                     By.XPATH, "./ancestor::div[contains(@class,'cloud-card-body')]//button[normalize-space()='Internal']"
                 )
             )
-            wait.until(lambda _: "Internal check passed" in driver.find_element(By.CLASS_NAME, "settings-panel-body").text)
+            wait.until(lambda _: "Internal check passed" in driver.find_element(By.ID, "replicate-detail").text)
             self.assertIn(
                 "https://train.example.net/api/webhooks/replicate/prediction",
                 launch.find_element(By.XPATH, "./ancestor::div[contains(@class,'cloud-card-body')]").text,
@@ -15027,7 +15133,7 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
 
         self.for_each_browser("replicate_managed_tunnel", scenario)
 
-    def test_webhook_hint_input_stays_visible_while_typing_unsaved_draft(self) -> None:
+    def test_webhook_draft_survives_switching_details_until_explicit_save(self) -> None:
         self.with_sample_environment()
         secrets_path = self.home_path / ".simpletuner" / "secrets.json"
         secrets_path.parent.mkdir(parents=True, exist_ok=True)
@@ -15054,33 +15160,53 @@ class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
 
             self._show_configured_cloud_dashboard(driver)
 
-            input_selector = ".cloud-setup-checklist .webhook-setup input[type='url']"
-            webhook_input = WebDriverWait(driver, 10).until(
-                EC.visibility_of_element_located((By.CSS_SELECTOR, input_selector))
+            wait = WebDriverWait(driver, 10)
+            driver.execute_script(
+                """
+                Alpine.$data(document.querySelector('.dashboard-wrapper')).eventDockCollapsed = true;
+                window.webhookSaves = [];
+                const original = window.fetch;
+                window.fetch = async (url, options = {}) => {
+                    if (url === '/api/cloud/providers/replicate/config' && options.method === 'PUT') {
+                        const config = JSON.parse(options.body);
+                        window.webhookSaves.push(config);
+                        return Response.json({config});
+                    }
+                    if (url === '/api/cloud/publishing-status') {
+                        return Response.json({push_to_hub:true, hub_model_id:'test/model', output_destination:'Hub · test/model'});
+                    }
+                    return original(url, options);
+                };
+                """
             )
-            webhook_input.send_keys("h")
 
-            WebDriverWait(driver, 5).until(
-                lambda d: d.find_element(By.CSS_SELECTOR, input_selector).get_attribute("value") == "h"
+            def click(name):
+                button = wait.until(EC.element_to_be_clickable((By.ID, name)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", button)
+                button.click()
+
+            click("replicate-updates")
+            field = wait.until(EC.visibility_of_element_located((By.ID, "cloud-webhook-url")))
+            field.send_keys("https://train.example.com")
+            click("replicate-delivery")
+            wait.until(EC.invisibility_of_element(field))
+            click("replicate-updates")
+            wait.until(EC.visibility_of(field))
+            self.assertEqual(field.get_property("value"), "https://train.example.com")
+            self.assertEqual(driver.execute_script("return window.webhookSaves"), [])
+            self.assertIn("Polling", driver.find_element(By.ID, "replicate-updates").text)
+            click("replicate-save-url")
+            wait.until(EC.text_to_be_present_in_element((By.ID, "replicate-updates"), "Webhook"))
+            wait.until(EC.text_to_be_present_in_element((By.ID, "replicate-delivery"), "Hub · test/model"))
+            self.assertEqual(
+                driver.execute_script("return window.webhookSaves"), [{"webhook_url": "https://train.example.com"}]
             )
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            field.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element(field))
+            self.assertEqual(driver.switch_to.active_element.get_attribute("id"), "replicate-updates")
 
-            input_count = driver.execute_script(
-                "return document.querySelectorAll(arguments[0]).length;",
-                input_selector,
-            )
-            self.assertEqual(input_count, 1)
-
-            has_output_destination = driver.execute_script(
-                "const el = document.querySelector('#cloud-tab-content');"
-                "if (!el) { throw new Error('Cloud tab content not found'); }"
-                "if (!window.Alpine || !window.Alpine.$data) { throw new Error('Alpine is not initialized'); }"
-                "const comp = window.Alpine.$data(el);"
-                "if (!comp) { throw new Error('Cloud Alpine component not found'); }"
-                "return comp.hasOutputDestination;"
-            )
-            self.assertIs(has_output_destination, False)
-
-        self.for_each_browser("test_webhook_hint_input_stays_visible_while_typing_unsaved_draft", scenario)
+        self.for_each_browser("test_webhook_draft_survives_switching_details_until_explicit_save", scenario)
 
 
 class EasyModeFormDirtyTestCase(_TrainerPageMixin, WebUITestCase):

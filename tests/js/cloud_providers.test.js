@@ -57,6 +57,7 @@ describe('cloudProviderMethods', () => {
             tokenSaving: false,
             tokenError: null,
             tokenSuccess: false,
+            publishingRequest: 0,
             publishingStatus: {
                 loading: false,
             },
@@ -68,6 +69,28 @@ describe('cloudProviderMethods', () => {
             loadProviders: jest.fn(),
             validateApiKey: jest.fn(),
         };
+    });
+
+    describe('loadPublishingStatus', () => {
+        test('keeps the latest environment when an earlier response arrives late', async () => {
+            let resolvePrevious;
+            fetch.mockImplementationOnce(() => new Promise(resolve => { resolvePrevious = resolve; }))
+                .mockResolvedValueOnce({ok: true, json: async () => ({output_destination: 'Hub · current'})});
+            const load = window.cloudProviderMethods.loadPublishingStatus.bind(context);
+            const previous = load();
+            expect(context.publishingStatus.loading).toBe(true);
+            await load();
+            resolvePrevious({ok: true, json: async () => ({output_destination: 'Hub · previous'})});
+            await previous;
+            expect(context.publishingStatus).toEqual({loading: false, output_destination: 'Hub · current'});
+        });
+
+        test('clears the old destination after a failed check', async () => {
+            context.publishingStatus = {output_destination: 'Hub · previous'};
+            fetch.mockResolvedValueOnce({ok: false});
+            await window.cloudProviderMethods.loadPublishingStatus.call(context);
+            expect(context.publishingStatus).toEqual({loading: false});
+        });
     });
 
     describe('provider tab preference', () => {
@@ -782,15 +805,15 @@ describe('Vast offer controls', () => {
         [[1, 2, 4, 8], true, [1, 2, 4, 8]],
         [[50, 100, 250, 500], false, [1, 59, 185, 500]],
     ])('dial angles round-trip values on the %j scale', (stops, discrete, values) => {
-        const vast = window.cloudVastMarketplace();
+        const dial = window.cloudProviderMethods;
         const currentTarget = {getBoundingClientRect: () => ({left: 10, top: 20, width: 144, height: 144})};
         for (const value of values) {
-            const angle = (vast.dialLevel(value, stops) * 270 - 135) * Math.PI / 180;
+            const angle = (dial.dialLevel(value, stops) * 270 - 135) * Math.PI / 180;
             const event = {currentTarget, clientX: 82 + 57 * Math.sin(angle), clientY: 92 - 57 * Math.cos(angle)};
-            expect(vast.dialValue(event, stops, discrete)).toBe(value);
+            expect(dial.dialValue(event, stops, discrete)).toBe(value);
         }
-        expect(vast.dialLevel(1024, stops)).toBe(1);
-        expect(vast.dialLevel(null, stops)).toBe(0);
+        expect(dial.dialLevel(1024, stops)).toBe(1);
+        expect(dial.dialLevel(null, stops)).toBe(0);
     });
 
     test('compares rates across pages and omits unavailable transfer estimates', () => {

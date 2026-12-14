@@ -14,10 +14,10 @@ Replicate ML models चलाने के लिए एक cloud प्ले�
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. **Cloud → Replicate** में प्लग आइकन पर क्लिक करके API कनेक्शन जाँचें। सेटअप पूरा करें और **Configuration → Hardware** में डिफ़ॉल्ट GPU मॉडल और संख्या चुनें।
+3. **Cloud → Replicate** में प्लग आइकन पर क्लिक करके API कनेक्शन जाँचें। सेटअप पूरा करें और **Training defaults** में डिफ़ॉल्ट GPU मॉडल और संख्या चुनें।
 4. **Run → Replicate** चुनें। डिफ़ॉल्ट हार्डवेयर की पुष्टि करें या सिर्फ़ इस जॉब के लिए दूसरा हार्डवेयर चुनें। सबमिट करने से पहले लागत और अपलोड होने वाला डेटा जाँचें। SimpleTuner डेटा अपलोड करने से पहले चुनी गई ट्रेनिंग कॉन्फ़िगरेशन की जाँच करता है। अगर कोई त्रुटि हो तो उसे ठीक करके जॉब फिर से सबमिट करें। केवल चेतावनी मिलने पर जॉब जारी रहती है।
 
-निजी कुंजी इस्तेमाल करने के लिए उसे **Cloud → Replicate → Configuration → My API Credentials** में **Replicate** प्रदाता के साथ सहेजें। सिर्फ़ एक सक्रिय कुंजी हो तो उसका नाम चाहे जो हो, वह अपने आप चुनी जाती है। कई Replicate कुंजियाँ हों तो जिस कुंजी का इस्तेमाल करना है, उसका नाम `api_token` रखें। कोई निजी कुंजी न चुनी गई हो, तो SimpleTuner साझा सर्वर टोकन का इस्तेमाल कर सकता है।
+निजी कुंजी इस्तेमाल करने के लिए उसे **Cloud → Replicate → Account → My API Credentials** में **Replicate** प्रदाता के साथ सहेजें। सिर्फ़ एक सक्रिय कुंजी हो तो उसका नाम चाहे जो हो, वह अपने आप चुनी जाती है। कई Replicate कुंजियाँ हों तो जिस कुंजी का इस्तेमाल करना है, उसका नाम `api_token` रखें। कोई निजी कुंजी न चुनी गई हो, तो SimpleTuner साझा सर्वर टोकन का इस्तेमाल कर सकता है।
 
 ## Data Flow
 
@@ -50,7 +50,7 @@ Replicate ML models चलाने के लिए एक cloud प्ले�
 | H100 | 80GB | Replicate pricing देखें | बड़े मॉडल, full fine-tuning |
 | L40S | 48GB | Replicate pricing देखें | छोटे LoRA training |
 
-**Don’t ask again** चुनने पर आगे से हार्डवेयर की पुष्टि किए बिना डिफ़ॉल्ट का इस्तेमाल होगा। सबमिट करने से पहले आप हर जॉब की समीक्षा कर सकेंगे। दोबारा पुष्टि के लिए **Cloud → Replicate → Configuration → Hardware** में **Ask me to confirm hardware on Run** चालू करें।
+**Don’t ask again** चुनने पर आगे से हार्डवेयर की पुष्टि किए बिना डिफ़ॉल्ट का इस्तेमाल होगा। सबमिट करने से पहले आप हर जॉब की समीक्षा कर सकेंगे। दोबारा पुष्टि के लिए **Cloud → Replicate → Training defaults** में **Confirm hardware on Run** चालू करें।
 
 आप CLI से भी प्रोफ़ाइल चुन सकते हैं।
 
@@ -82,7 +82,7 @@ simpletuner cloud jobs submit my-config --hardware-profile h100-x4
 
 ### Option 2: Webhook के जरिए Local Download
 
-ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Replicate → Job updates** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं। हाथ से दर्ज किया गया पता लागू करने के लिए **Save URL** चुनें।
 
 Models `~/.simpletuner/cloud_outputs/` में डाउनलोड होंगे
 
@@ -119,7 +119,7 @@ SimpleTuner इन Replicate endpoints से कनेक्ट करता �
 
 ## Production Deployment
 
-**Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलकर ऑर्केस्ट्रेटर कनेक्ट करें या पहले से जुड़े टनल का उपयोग करें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** चुनें। यदि होस्टनाम Cloudflare Access से सुरक्षित है, तो `/api/webhooks/replicate/prediction` और `/api/webhooks/replicate/probe` पर मशीन अनुरोधों को अनुमति दें। ऑर्केस्ट्रेटर अपडेट पर Replicate का हस्ताक्षर सत्यापित करता है। प्रोब केवल कनेक्टिविटी जाँचता है।
+**Cloud → Replicate → Job updates** में **Cloudflare Tunnel** खोलकर ऑर्केस्ट्रेटर कनेक्ट करें या पहले से जुड़े टनल का उपयोग करें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** चुनें। यदि होस्टनाम Cloudflare Access से सुरक्षित है, तो `/api/webhooks/replicate/prediction` और `/api/webhooks/replicate/probe` पर मशीन अनुरोधों को अनुमति दें। ऑर्केस्ट्रेटर अपडेट पर Replicate का हस्ताक्षर सत्यापित करता है। प्रोब केवल कनेक्टिविटी जाँचता है।
 
 Webhook endpoint: **`POST /api/webhooks/replicate/prediction`**
 

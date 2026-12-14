@@ -24,9 +24,9 @@ Apos concluir o setup do provedor, volte aqui para enviar jobs.
 Com seu provedor configurado:
 
 1. Abra `http://localhost:8001` e va para a aba **Cloud**
-2. Abra **Configuration** (ícone de engrenagem) e verifique a conexão no cartão **API Key**
+2. Abra **Replicate → Account** para verificar a chave de API.
 3. Configure seu treinamento nas abas Model/Training/Dataloader
-4. Clique em **Train in Cloud**
+4. Clique em **Run → Replicate**
 5. Revise o resumo de upload e clique em **Submit**
 
 **Limite de upload (Replicate):** Arquivos empacotados devem ter 100 MiB ou menos. Uploads maiores sao bloqueados antes do envio.
@@ -50,7 +50,7 @@ Enviar direto para sua conta HuggingFace:
 
 Faça os modelos voltarem para sua maquina. Requer expor seu servidor para a internet.
 
-Em **Cloud → Configuration → Webhook**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**.
+Em **Cloud → Replicate → Job updates**, abra **Cloudflare Tunnel** para conectar ou reutilizar o túnel do orquestrador. Clique em **Use tunnel for Replicate** para salvar a URL pública. Também é possível inserir uma origem HTTPS existente em **Public URL**. Clique em **Save URL** para aplicar um endereço digitado manualmente.
 
 Modelos chegam em `~/.simpletuner/cloud_outputs/`
 
@@ -67,7 +67,7 @@ Faça upload para qualquer endpoint compativel com S3 (AWS S3, MinIO, Backblaze 
 
 1. **Configure seu treinamento** nas abas Model/Training/Dataloader
 2. **Navegue para a aba Cloud** e selecione seu provedor
-3. **Clique em Train in Cloud** para abrir o dialogo pre-envio
+3. **Clique em Run → Replicate** para abrir o dialogo pre-envio
 4. **Revise o resumo de upload** — datasets locais serao empacotados e enviados
 5. **Opcionalmente defina um run name** para tracking
 6. **Clique em Submit**
@@ -85,16 +85,13 @@ Clique em um job para ver detalhes:
 - Logs em tempo real (clique em **View Logs**)
 - Acoes: Cancel, Delete (apos conclusao)
 
-### Painel de configuracoes
+### Painel da Replicate
 
-Clique no icone de engrenagem para acessar:
+Escolha o modelo e a quantidade de GPUs em **Training defaults**. O preço por hora inclui todas as GPUs selecionadas. O navegador guarda a seleção para as próximas execuções.
 
-- **Validacao de API key** e status de conta
-- **Webhook URL** para entrega local do modelo
-- **Limites de custo** para evitar gastos descontrolados
-- **Info de hardware** (tipo de GPU, custo por hora)
+Confira a configuração ativa e os conjuntos de dados de treinamento. Abra **Model delivery** para conferir o destino ou **Job updates** para definir a URL pública do webhook.
 
-Use o botão **Billing** ($) para abrir o faturamento da Replicate em uma nova aba. O ícone de livro na barra lateral **Configuration** abre a documentação.
+O rodapé mostra os gastos do período selecionado. **Manage limit** controla um orçamento compartilhado separado. **Account** contém as credenciais e o guia. **Billing** abre a Replicate em outra aba.
 
 ## Fluxo da API
 

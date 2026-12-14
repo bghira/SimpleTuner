@@ -2,27 +2,12 @@
         x-show="workerMarketplace === 'vast' || (isActiveProviderConfigured() && onboardingComplete)"
         :data-provider="workerMarketplace || activeProvider"
         :aria-label="selectedProviderTab?.name + ' usage'" :aria-busy="metricsLoading">
-    <div class="connection-info">
+    <div class="connection-info" x-show="workerMarketplace === 'vast'">
         <template x-if="workerMarketplace === 'vast'">
             <div class="conn-item">
                 <i class="fas fa-microchip text-warning" aria-hidden="true"></i>Vast.ai
                 <span class="conn-user" x-show="settings && !settingsError"
                       x-text="settings?.server_key || settings?.saved_key ? 'API key configured' : 'Public search'"></span>
-            </div>
-        </template>
-        <template x-if="!workerMarketplace && selectedProviderTab">
-            <div class="d-flex align-items-center flex-wrap gap-3">
-                <div class="conn-item">
-                    <i class="fas fa-check-circle text-success" aria-hidden="true"></i>Connected
-                    <span class="conn-user" x-show="apiKeyState.userInfo?.username"
-                          x-text="'(' + apiKeyState.userInfo?.username + ')'"></span>
-                </div>
-                <div class="conn-item">
-                    <i class="fas fa-microchip text-warning" aria-hidden="true"></i>
-                    <span x-text="selectedProviderTab.hardware || 'N/A'"></span>
-                    <span class="conn-cost" x-show="selectedProviderTab.cost_per_hour"
-                          x-text="formatCost(selectedProviderTab.cost_per_hour) + '/hr'"></span>
-                </div>
             </div>
         </template>
     </div>
@@ -49,6 +34,28 @@
             </div>
         {% endfor %}
     </div>
+    <template x-if="!workerMarketplace && activeProvider === 'replicate'">
+        <div class="replicate-budget">
+            <span class="small text-muted" x-show="!costLimit.status"
+                  x-text="costLimit.loading ? 'Checking limit…' : 'Limit unavailable'"></span>
+            <template x-if="costLimit.status">
+                <div class="replicate-meter">
+                    <span x-show="!costLimit.status.enabled">Shared spending limit off</span>
+                    <div x-show="costLimit.status.enabled">
+                        <div class="d-flex flex-wrap justify-content-between gap-1">
+                            <span x-text="({daily: '24-hour', weekly: '7-day', monthly: '30-day'})[costLimit.status.period] + ' shared limit'"></span>
+                            <strong :class="{'text-warning': costLimit.status.percent_used >= 100}"
+                                    x-text="formatCost(costLimit.status.current_spend) + ' of ' + formatCost(costLimit.status.limit_amount)"></strong>
+                        </div>
+                        <progress aria-label="Shared spending limit used" max="100" :value="costLimit.status.percent_used"></progress>
+                    </div>
+                </div>
+            </template>
+            <button type="button" id="replicate-limit" class="btn btn-outline-secondary btn-sm" aria-haspopup="dialog"
+                    aria-controls="cloud-settings-panel" :aria-expanded="settingsSection === 'limit'"
+                    @click="settingsSection = 'limit'" x-text="hasAdminAccess ? 'Manage limit' : 'View limit'"></button>
+        </div>
+    </template>
 </footer>
 
 <style>
@@ -111,8 +118,7 @@
     font-size: 0.7rem;
 }
 
-.cloud-stats-bar .conn-user,
-.cloud-stats-bar .conn-cost {
+.cloud-stats-bar .conn-user {
     font-size: 0.75rem;
     color: var(--text-secondary);
 }

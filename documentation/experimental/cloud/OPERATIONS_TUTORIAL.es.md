@@ -47,7 +47,7 @@ curl -X PUT http://localhost:8080/api/cloud/providers/{provider}/config \
 
 **Configuración vía Web UI:**
 
-1. Navega a la pestaña Cloud → Advanced Configuration
+1. Navega a la pestaña Cloud → Replicate → Account → Advanced Settings
 2. En la sección "Webhook Security", agrega rangos de IP
 3. Usa notación CIDR (p. ej., `10.0.0.0/8`) o IPs individuales (`1.2.3.4/32`)
 
@@ -79,7 +79,7 @@ Los webhooks rechazados se registran en el rastro de auditoría:
 curl "http://localhost:8080/api/audit?event_type=webhook_rejected&limit=100"
 ```
 
-En **Cloud → Configuration → Webhook**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**.
+En **Cloud → Replicate → Job updates**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**. Pulsa **Save URL** para aplicar una dirección introducida manualmente.
 
 ## Configuración de proxy
 
@@ -121,9 +121,9 @@ PUT /api/cloud/providers/{provider}/config
 ```
 </details>
 
-### Vía Web UI (Advanced Configuration)
+### Vía Web UI (Advanced Settings)
 
-La pestaña Cloud incluye un panel de Advanced Configuration para ajustes de red:
+La pestaña Cloud incluye un panel de Advanced Settings para ajustes de red:
 
 | Ajuste | Descripción |
 |--------|-------------|
@@ -146,7 +146,7 @@ El reconocimiento es por sesión. Cambios posteriores dentro de la misma sesión
 
 Para entornos que usan proxies HTTP:
 
-1. Navega a la pestaña Cloud → Advanced Configuration
+1. Navega a la pestaña Cloud → Replicate → Account → Advanced Settings
 2. Ingresa la URL del proxy (p. ej., `http://proxy.corp.example.com:8080`)
 3. Opcionalmente establece un CA bundle personalizado si tu proxy hace inspección TLS
 4. Ajusta el HTTP timeout si tu proxy agrega latencia

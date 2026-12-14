@@ -1,0 +1,53 @@
+<svg aria-hidden="true" width="0" height="0" class="position-absolute">
+    <defs>
+        <linearGradient id="gpu-plate" x2=".9" y2=".85">
+            <stop stop-color="#168fbc"/><stop offset="1" stop-color="#123b61"/>
+        </linearGradient>
+        <linearGradient id="gpu-shine" x2=".9" y2=".7">
+            <stop stop-color="#89deff"/><stop offset=".67" stop-color="#168fbc"/><stop offset="1" stop-color="#123b61"/>
+        </linearGradient>
+        <radialGradient id="gpu-aura">
+            <stop stop-color="#89deff" stop-opacity=".42"/><stop offset="1" stop-color="#168fbc" stop-opacity="0"/>
+        </radialGradient>
+        <g id="gpu-traces" stroke="#168fbc" stroke-width=".8" opacity=".56">
+            {% for i in range(5) %}
+            <path d="M{{ 30+i*6 }} {{ 87-i*4 }}l-17 9h-30 M{{ 54+i*3 }} {{ 92+i*3 }}l-25 13v5l-24 12"/>
+            <circle cx="{{ 11+i*3 }}" cy="{{ 96-i*4 }}" r="1.6" fill="#168fbc"/>
+            {% endfor %}
+        </g>
+        <g id="gpu-pins">
+            {% for i in range(13) %}
+            <path d="M{{ 5+i*4 }} {{ 38-i*2 }}v4.5l3 -1.45v-4.5" fill="#89deff" opacity=".78"/>
+            {% endfor %}
+        </g>
+    </defs>
+    {% macro die(y, w, d, h, fill) %}
+    <g transform="translate(0 {{ y }})" stroke="#89deff" stroke-width=".85">
+        <path d="M-{{ w }} 0L0 {{ d }}L{{ w }} 0v{{ h }}L0 {{ d+h }}L-{{ w }} {{ h }}Z" fill="#123b61"/>
+        <path d="M0 {{ d }}L{{ w }} 0v{{ h }}L0 {{ d+h }}Z" fill="#168fbc" opacity=".83"/>
+        <path d="M-{{ w }} 0L0 -{{ d }}L{{ w }} 0L0 {{ d }}Z" fill="{{ fill }}"/>
+    </g>
+    {% endmacro %}
+    <symbol id="replicate-gpu" viewBox="0 0 232 148" fill="none" stroke-linejoin="round">
+        <use href="#gpu-traces"/><use href="#gpu-traces" transform="translate(232 0) scale(-1 1)"/>
+        <ellipse cx="116" cy="93" rx="109" ry="53" fill="url(#gpu-aura)"/>
+        <g transform="translate(116 0)">
+            <path d="M-89 89L0 46L89 89L0 132Z" stroke="#89deff" opacity=".32" stroke-dasharray="2 4"/>
+            {{ die(82,72,35,7,'url(#gpu-plate)') }}
+            <g transform="translate(0 76)"><use href="#gpu-pins"/><use href="#gpu-pins" transform="scale(-1 1)"/></g>
+            {{ die(71,72,35,6,'#123b61') }}
+            <path d="M-68 71L0 38L68 71L0 104Z" stroke="#168fbc" stroke-width="1.4"/>
+            {{ die(63,57,28,6,'url(#gpu-plate)') }}
+            <g transform="translate(0 34) matrix(.91 .45 -.91 .45 0 0)" fill="#123b61" stroke="#89deff" stroke-width=".85">
+                {% for i in range(16) %}
+                <rect x="{{ (i%4)*14+5 }}" y="{{ (i//4)*14+5 }}" width="12" height="12" rx="1.5"/>
+                {% endfor %}
+            </g>
+            <ellipse cy="56" rx="69" ry="32" fill="url(#gpu-aura)"/>
+            {{ die(52,38,18.5,6,'url(#gpu-shine)') }}
+            <path d="M-23 52L0 41L23 52L0 63Z" fill="#123b61" stroke="#89deff"/>
+            <path d="M-10 52L0 47L10 52L0 57Z M-10 55L0 60L10 55" fill="#89deff" stroke="white" stroke-width="1.4"/>
+            <path d="M-36 52L0 34L36 52" stroke="white" stroke-width="1.3"/>
+        </g>
+    </symbol>
+</svg>

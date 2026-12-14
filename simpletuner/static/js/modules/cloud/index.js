@@ -55,7 +55,6 @@ if (!window.cloudDashboardComponent) {
             _loadOptionalData() {
                 this.loadSystemStatus();
                 this.loadPublishingStatus();
-                this.loadDatasetStatus();
                 this.loadHints();
                 this.loadOnboardingState();
                 this.loadAvailableConfigs();
@@ -70,7 +69,6 @@ if (!window.cloudDashboardComponent) {
                 }
                 this.startPolling();
                 this.startHealthCheckAutoRefresh();
-                this.updateSetupStatus();
             },
 
             /**
@@ -82,6 +80,9 @@ if (!window.cloudDashboardComponent) {
                 this._loadCoreData();
                 this._loadOptionalData();
                 this._startBackgroundTasks();
+                this.initSSEConnectionMonitor();
+                this.$watch('$store.trainer.activeEnvironment', () => this.loadPublishingStatus());
+                this.$watch('activeProvider', () => this.loadProviderConfig());
             },
 
             async init() {
@@ -93,11 +94,6 @@ if (!window.cloudDashboardComponent) {
                 }
 
                 this._runCoreInitialization();
-                this.initSSEConnectionMonitor();
-
-                this.$watch('activeProvider', () => {
-                    this.loadProviderConfig();
-                });
             },
 
             initSSEConnectionMonitor() {
@@ -249,11 +245,6 @@ if (!window.cloudDashboardComponent) {
 
                             // Run full initialization now that we're logged in
                             this._runCoreInitialization();
-                            this.initSSEConnectionMonitor();
-
-                            this.$watch('activeProvider', () => {
-                                this.loadProviderConfig();
-                            });
                         }
                     } else {
                         const data = await response.json().catch(() => ({}));
@@ -298,11 +289,6 @@ if (!window.cloudDashboardComponent) {
                             }
                             // Re-run full initialization
                             this._runCoreInitialization();
-                            this.initSSEConnectionMonitor();
-
-                            this.$watch('activeProvider', () => {
-                                this.loadProviderConfig();
-                            });
                         }
                     } else {
                         const data = await response.json();
@@ -343,6 +329,9 @@ if (!window.cloudDashboardComponent) {
                 this.stopPolling();
                 this.pollingInterval = setInterval(() => {
                     this.loadMetrics();
+                    if (!this.workerMarketplace && !this.settingsSection && !this.costLimit.saving && !this.costLimit.loading) {
+                        this.loadCostLimitStatus();
+                    }
                 }, 30000);
             },
 
@@ -353,37 +342,24 @@ if (!window.cloudDashboardComponent) {
                 }
             },
 
-            updateSetupStatus() {
-                const trainerStore = window.Alpine?.store('trainer');
-                this.setupStatus.datasetsConfigured = trainerStore?.datasets?.length > 0;
-                this.setupStatus.activeConfigExists = this.availableConfigs?.length > 0;
-                this.setupStatus.outputConfigured =
-                    this.publishingStatus.push_to_hub ||
-                    this.publishingStatus.s3_configured ||
-                    (this.savedWebhookUrl && this.savedWebhookUrl.trim().length > 0) ||
-                    this.publishingStatus.local_upload_available;
-            },
-
-            // Note: hasDatasets getter moved to final return object
-
-            async loadDatasetStatus() {
-                this.datasetStatus.loading = true;
-                try {
-                    const response = await fetch('/api/datasets/plan');
-                    if (response.ok) {
-                        const data = await response.json();
-                        const datasets = data.datasets || [];
-                        this.datasetStatus.configured = datasets.length > 0;
-                        this.datasetStatus.count = datasets.length;
-                    }
-                } catch (error) {
-                    console.error('Failed to load dataset status:', error);
-                } finally {
-                    this.datasetStatus.loading = false;
+            openReplicateDetail(section, trigger) {
+                if (this.replicateDetail === section) {
+                    this.closeReplicateDetail();
+                    return;
                 }
+                this.replicateDetail = section;
+                this.detailTrigger = trigger;
+                this.$nextTick(() => {
+                    this.$refs.replicateDetail.focus({preventScroll: true});
+                    this.$refs.replicateDetail.scrollIntoView({block: 'nearest'});
+                });
             },
 
-            // Note: hasActiveConfig, hasOutputDestination, allSetupComplete, onboardingComplete getters moved to final return object
+            closeReplicateDetail() {
+                this.replicateDetail = '';
+                this.detailTrigger?.focus();
+                this.detailTrigger = null;
+            },
 
             // --- Advanced Configuration Methods ---
             async loadAdvancedConfig() {
@@ -546,24 +522,52 @@ if (!window.cloudDashboardComponent) {
                     form.password === form.confirmPassword
                 );
             },
-            get hasDatasets() {
-                if (!this.datasetStatus) return false;
-                if (this.datasetStatus.configured) return true;
-                const trainerStore = window.Alpine?.store('trainer');
-                return trainerStore?.datasets?.length > 0;
+            get replicateProfile() {
+                return this.getSelectedReplicateHardwareProfile();
             },
-            get hasActiveConfig() {
-                return this.availableConfigs?.length > 0;
+            get replicateCounts() {
+                const base = this.getSelectedReplicateBaseHardware();
+                return this.getReplicateHardwareProfiles()
+                    .filter(profile => profile.id.split('-')[0] === base)
+                    .map(profile => profile.num_gpus);
             },
-            get hasOutputDestination() {
-                if (!this.publishingStatus) return false;
-                return this.publishingStatus.push_to_hub ||
-                       this.publishingStatus.s3_configured ||
-                       (this.savedWebhookUrl && this.savedWebhookUrl.trim().length > 0) ||
-                       this.publishingStatus.local_upload_available;
+            get replicateCount() {
+                return this.replicateProfile?.num_gpus;
             },
-            get allSetupComplete() {
-                return this.hasDatasets && this.hasActiveConfig && this.hasOutputDestination;
+            set replicateCount(count) {
+                if (this.replicateCount === count) return;
+                const base = this.getSelectedReplicateBaseHardware();
+                this.saveHardwareProfile(count === 1 ? base : base + '-x' + count);
+            },
+            get replicateRunSummary() {
+                const trainer = this.$store.trainer;
+                const sources = trainer.datasets.filter(dataset =>
+                    !dataset.disabled && ['image', 'video', 'audio', 'caption'].includes(dataset.dataset_type)
+                );
+                let issue;
+                if (trainer.datasetLoadFailed) {
+                    issue = 'Load failed';
+                } else if (trainer.datasetJsonError || Object.keys(trainer.datasetValidationErrors).length ||
+                           trainer.loadValidationErrors.some(error => error.level === 'error')) {
+                    issue = 'Review errors';
+                } else if (trainer.hasUnsavedChanges) {
+                    issue = 'Unsaved changes';
+                } else if (trainer.loadValidationErrors.some(error => error.level === 'warning')) {
+                    issue = 'Review warnings';
+                } else if (!sources.length) {
+                    issue = 'Add training data';
+                }
+                const local = sources.every(dataset => dataset.type === 'local') ? ' local' : '';
+                const count = sources.length + local + (sources.length === 1 ? ' dataset' : ' datasets');
+                const output = this.publishingStatus;
+                return {
+                    configuration: trainer.activeEnvironment || 'Choose configuration',
+                    datasets: trainer.datasetsLoading ? 'Loading…' : issue || count,
+                    needsData: !trainer.datasetsLoading && Boolean(issue),
+                    delivery: output.loading ? 'Checking…' : output.output_destination || 'Status unavailable',
+                    needsDelivery: !output.loading && !(output.push_to_hub ? output.hub_model_id :
+                        output.s3_configured || output.local_upload_available),
+                };
             },
             get onboardingComplete() {
                 if (!this.onboarding) return false;

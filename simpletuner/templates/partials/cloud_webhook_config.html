@@ -1,12 +1,11 @@
 <!-- partials/cloud_webhook_config.html - Webhook URL configuration -->
-<div class="cloud-card mb-3">
+<div class="cloud-card replicate-webhook">
     <div class="cloud-card-header">
         <div class="d-flex justify-content-between align-items-center">
-            <h6 class="mb-0"><i class="fas fa-link me-2"></i>Webhook</h6>
+            <h6 class="mb-0"><i class="fas fa-link me-2"></i>Job updates</h6>
             <a href="{{ docs_url('experimental/cloud/REPLICATE.md#production-deployment') }}"
                target="_blank"
                class="text-muted doc-link"
-               style="font-size: 0.7rem;"
                title="Production deployment guide">
                 <i class="fas fa-question-circle"></i>
             </a>
@@ -14,7 +13,7 @@
     </div>
     <div class="cloud-card-body">
         <!-- Explanation -->
-        <p class="small text-muted mb-2" style="font-size: 0.7rem; line-height: 1.4;">
+        <p class="small text-muted mb-2">
             <strong>Optional.</strong> Enables instant job status updates from Replicate.
             Leave the URL empty to use polling.
         </p>
@@ -28,25 +27,28 @@
                        class="form-control form-control-sm"
                        :placeholder="isLocalhost ? 'https://your-public-server.com' : window.location.origin"
                        x-model="webhookUrl"
-                       @change.stop="saveWebhookConfig()"
+                       :disabled="configSaving" @change.stop
                        @input.stop>
                 <button type="button"
                         class="btn btn-outline-secondary"
                         x-show="!isLocalhost"
-                        @click="webhookUrl = window.location.origin; saveWebhookConfig()"
+                        @click="webhookUrl = window.location.origin"
                         title="Use current host">
                     <i class="fas fa-crosshairs"></i>
                 </button>
+                <button type="button" class="btn btn-primary" id="replicate-save-url"
+                        :disabled="configSaving || webhookUrl === savedWebhookUrl"
+                        @click="saveWebhookConfig()" x-text="configSaving ? 'Saving…' : 'Save URL'"></button>
             </div>
             <template x-if="!isLocalhost">
-                <div class="form-text small" style="font-size: 0.65rem;">
+                <div class="form-text small">
                     <i class="fas fa-lightbulb text-warning me-1"></i>
                     Your current host is
                     <code class="user-select-all" x-text="window.location.origin"></code>
                 </div>
             </template>
             <template x-if="isLocalhost">
-                <div class="form-text small text-muted" style="font-size: 0.65rem;">
+                <div class="form-text small text-muted">
                     <i class="fas fa-info-circle me-1"></i>
                     Replicate needs a public URL to deliver webhooks to this server.
                 </div>
@@ -56,8 +58,8 @@
         <!-- Show full endpoint path when URL is set -->
         <template x-if="savedWebhookUrl">
             <div class="mb-2">
-                <div class="small text-muted mb-1">Replicate will POST to:</div>
-                <code class="d-block small px-2 py-1 rounded user-select-all" style="background: rgba(0,0,0,0.2); word-break: break-all; font-size: 0.7rem;"
+                <div class="small text-muted mb-1">Saved callback URL</div>
+                <code class="d-block small px-2 py-1 rounded user-select-all" style="overflow-wrap: anywhere;"
                       x-text="replicateCallbackUrl(savedWebhookUrl)"></code>
             </div>
         </template>
@@ -93,7 +95,7 @@
                         <span>External</span>
                     </button>
                 </div>
-                <div class="form-text small text-muted mb-1" style="font-size: 0.6rem;">
+                <div class="form-text small text-muted mb-1">
                     <strong>Internal:</strong> Tests from this server.
                     <strong>External:</strong> Tests from Replicate's cloud (requires API key).
                 </div>
@@ -143,14 +145,8 @@
             </dialog>
         </div>
 
-        <div class="alert py-1 px-2 small mb-0"
-             :class="savedWebhookUrl ? 'alert-success' : 'alert-secondary'">
-            <template x-if="savedWebhookUrl">
-                <span><i class="fas fa-bolt me-1"></i>Live updates enabled &mdash; instant status changes</span>
-            </template>
-            <template x-if="!savedWebhookUrl">
-                <span><i class="fas fa-sync me-1"></i>Polling mode &mdash; status checked every 5s (works fine for most users)</span>
-            </template>
-        </div>
+        <p class="small text-muted mb-0" role="status"
+           x-text="webhookUrl !== savedWebhookUrl ? 'Unsaved URL. Tests use the saved address.' :
+               savedWebhookUrl ? 'Webhook updates enabled' : 'Polling enabled'"></p>
     </div>
 </div>

@@ -70,6 +70,7 @@ describe('cloudMetricsMethods webhook configuration', () => {
             webhookUrl: '',
             savedWebhookUrl: '',
             configSaving: false,
+            loadPublishingStatus: jest.fn(),
             publishingStatus: {
                 local_upload_available: false,
                 local_upload_dir: null,
@@ -77,7 +78,7 @@ describe('cloudMetricsMethods webhook configuration', () => {
         };
     });
 
-    test('saves valid webhook and marks local upload configured after success', async () => {
+    test('saves a webhook and rechecks delivery without overriding a publisher', async () => {
         context.webhookUrl = ' https://webhook.example.com ';
         fetch.mockResolvedValueOnce({
             ok: true,
@@ -97,7 +98,8 @@ describe('cloudMetricsMethods webhook configuration', () => {
         });
         expect(context.savedWebhookUrl).toBe('https://webhook.example.com');
         expect(context.webhookUrl).toBe('https://webhook.example.com');
-        expect(context.publishingStatus.local_upload_available).toBe(true);
+        expect(context.loadPublishingStatus).toHaveBeenCalledTimes(1);
+        expect(context.publishingStatus.local_upload_available).toBe(false);
         expect(window.showToast).toHaveBeenCalledWith('Webhook configuration saved', 'success');
     });
 
@@ -121,8 +123,6 @@ describe('cloudMetricsMethods webhook configuration', () => {
     test('sends empty string when clearing webhook configuration', async () => {
         context.webhookUrl = '';
         context.savedWebhookUrl = 'https://old-webhook.example.com';
-        context.publishingStatus.local_upload_available = true;
-        context.publishingStatus.local_upload_dir = '/tmp/outputs';
         fetch.mockResolvedValueOnce({
             ok: true,
             json: () => Promise.resolve({
@@ -142,6 +142,6 @@ describe('cloudMetricsMethods webhook configuration', () => {
         expect(context.savedWebhookUrl).toBe('');
         expect(context.webhookUrl).toBe('');
         expect(context.publishingStatus.local_upload_available).toBe(false);
-        expect(context.publishingStatus.local_upload_dir).toBeNull();
+        expect(context.loadPublishingStatus).toHaveBeenCalledTimes(1);
     });
 });

@@ -18,7 +18,7 @@ Cloud training system प्रदान करता है:
 
 ## साझा खर्च सीमा {#spending-limits}
 
-**Cloud** में Replicate या Vast.ai चुनें और **Configuration** खोलें। व्यवस्थापक हर प्रदाता के लिए पिछले 24 घंटे, 7 दिन या 30 दिन की खर्च सीमा अमेरिकी डॉलर में तय कर सकते हैं। यह सीमा सभी उपयोगकर्ताओं के लिए साझा है। व्यक्तिगत कोटे में सभी प्रदाताओं का खर्च जुड़ता है। जॉब का इतिहास हटाने पर भी खर्च दर्ज रहता है।
+**Cloud** में **Replicate → Manage limit** या **Vast.ai → Configuration** खोलें। व्यवस्थापक हर प्रदाता के लिए पिछले 24 घंटे, 7 दिन या 30 दिन की खर्च सीमा अमेरिकी डॉलर में तय कर सकते हैं। यह सीमा सभी उपयोगकर्ताओं के लिए साझा है। व्यक्तिगत कोटे में सभी प्रदाताओं का खर्च जुड़ता है। जॉब का इतिहास हटाने पर भी खर्च दर्ज रहता है।
 
 **Warn only** नए काम की अनुमति देता है। **Block new spending** नया काम स्वीकार करने से पहले अब तक के खर्च और आरक्षित राशि की जाँच करता है। SimpleTuner, Replicate के अनुमानित समय के लिए राशि आरक्षित करता है। इतिहास न हो तो एक मिनट की राशि रखता है। किराये के लिए बताई गई दर पर एक मिनट की राशि आरक्षित होती है। Vast से बिल मिलने पर ट्रैक किए गए संसाधनों की संबंधित अवधि के अनुमान की जगह बिल की राशि ली जाती है।
 
@@ -106,7 +106,7 @@ Training एक मॉडल बनाता है जिसे कहीं de
 | Destination | Setup | Best For |
 |-------------|-------|----------|
 | **HuggingFace Hub** | `HF_TOKEN` env var सेट करें, Publishing tab में सक्षम करें | मॉडल शेयरिंग, आसान एक्सेस |
-| **Local Download** | **Cloud → Configuration → Webhook → Cloudflare Tunnel** | Privacy, local workflows |
+| **Local Download** | **Cloud → Replicate → Job updates → Cloudflare Tunnel** | Privacy, local workflows |
 | **S3 Storage** | Publishing tab में endpoint कॉन्फ़िगर करें | टीम एक्सेस, archival |
 
 Step‑by‑step सेटअप के लिए [Receiving Trained Models](TUTORIAL.md#receiving-trained-models) देखें।
@@ -233,7 +233,7 @@ Files डिफ़ॉल्ट रूप से `~/.simpletuner/cloud_outputs/` 
 2. SimpleTuner S3 publishing settings को auto‑configure करता है
 3. Trained models वापस आपकी मशीन पर अपलोड हो जाते हैं
 
-ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Configuration → Webhook** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं।
+ऑर्केस्ट्रेटर की टनल कनेक्ट करने या मौजूदा टनल इस्तेमाल करने के लिए **Cloud → Replicate → Job updates** में **Cloudflare Tunnel** खोलें। सार्वजनिक URL सहेजने के लिए **Use tunnel for Replicate** दबाएँ। किसी मौजूदा सर्वर का HTTPS मूल पता भी **Public URL** में डाल सकते हैं। हाथ से दर्ज किया गया पता लागू करने के लिए **Save URL** चुनें।
 
 ## नए Providers जोड़ना
 

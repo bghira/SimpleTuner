@@ -24,9 +24,9 @@
 プロバイダーの設定ができたら、次の手順を実行します。
 
 1. `http://localhost:8001` を開き **Cloud** タブへ
-2. **Configuration**（歯車）を開き、**API Key** カードで接続状態を確認
+2. **Replicate → Account** を開き、API キーを確認します。
 3. Model/Training/Dataloader タブで学習を構成
-4. **Train in Cloud** をクリック
+4. **Run → Replicate** をクリック
 5. アップロード概要を確認して **Submit**
 
 **アップロード制限（Replicate）:** パッケージ済みアーカイブは 100 MiB 以下である必要があります。これを超えるアップロードは送信前にブロックされます。
@@ -50,7 +50,7 @@ HuggingFace アカウントへ直接プッシュします。
 
 モデルを自分のマシンに戻す方法です。サーバーをインターネットに公開する必要があります。
 
-**Cloud → Configuration → Webhook** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。
+**Cloud → Replicate → Job updates** で **Cloudflare Tunnel** を開き、オーケストレーターのトンネルを接続するか、接続済みのものを選びます。**Use tunnel for Replicate** で公開 URL を保存します。すでに公開している場合は **Public URL** に HTTPS オリジンを入力できます。 アドレスを手動で入力した場合は **Save URL** で反映します。
 
 モデルは `~/.simpletuner/cloud_outputs/` に保存されます
 
@@ -67,7 +67,7 @@ HuggingFace アカウントへ直接プッシュします。
 
 1. Model/Training/Dataloader タブで **学習設定**
 2. **Cloud** タブへ移動してプロバイダーを選択
-3. **Train in Cloud** をクリックして送信前ダイアログを開く
+3. **Run → Replicate** をクリックして送信前ダイアログを開く
 4. **アップロード概要を確認** — ローカルデータセットがパッケージされてアップロードされます
 5. 必要に応じて **実行名** を設定
 6. **Submit** をクリック
@@ -85,16 +85,13 @@ HuggingFace アカウントへ直接プッシュします。
 - リアルタイムログ（**View Logs** をクリック）
 - 操作: Cancel、Delete（完了後）
 
-### Settings パネル
+### Replicate ダッシュボード
 
-歯車アイコンから以下にアクセスできます：
+**Training defaults** で GPU の種類と台数を選びます。時間単価は選択したすべての GPU の合計です。ブラウザーが次回の実行用に選択内容を保存します。
 
-- **API キー検証** とアカウント状態
-- **Webhook URL**（ローカル配信用）
-- **コスト制限**（支出の暴走防止）
-- **ハードウェア情報**（GPU 種類、時間単価）
+現在の設定と学習用データセットを確認します。**Model delivery** で出力先を確認し、**Job updates** で Webhook の公開 URL を設定できます。
 
-**Billing**（$）ボタンを押すと、Replicate の請求ページが新しいタブで開きます。**Configuration** サイドバーの本のアイコンからドキュメントを開けます。
+フッターには選択した期間の支出が表示されます。**Manage limit** で別途共有予算を管理できます。認証情報とガイドは **Account** にあります。**Billing** で Replicate を新しいタブに開きます。
 
 ## API ワークフロー
 

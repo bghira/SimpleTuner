@@ -24,9 +24,9 @@
 配置好提供方后：
 
 1. 打开 `http://localhost:8001`，进入 **Cloud** 选项卡
-2. 打开 **Configuration**（齿轮图标），在 **API Key** 卡片中查看连接状态
+2. 打开 **Replicate → Account** 检查 API 密钥。
 3. 在 Model/Training/Dataloader 选项卡配置训练
-4. 点击 **Train in Cloud**
+4. 点击 **Run → Replicate**
 5. 查看上传摘要后点击 **Submit**
 
 **上传限制（Replicate）：** 打包后的归档文件需不超过 100 MiB。超过该上限的上传会在提交前被阻止。
@@ -50,7 +50,7 @@
 
 将模型回传到本机，需要对外暴露服务器。
 
-在 **Cloud → Configuration → Webhook** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。
+在 **Cloud → Replicate → Job updates** 中打开 **Cloudflare Tunnel**，连接或复用编排器的隧道。点击 **Use tunnel for Replicate** 保存公网 URL。已有 HTTPS 服务时，也可直接在 **Public URL** 中输入其源地址。手动输入地址后，点击 **Save URL** 使其生效。
 
 模型会保存到 `~/.simpletuner/cloud_outputs/`
 
@@ -67,7 +67,7 @@
 
 1. 在 Model/Training/Dataloader 选项卡 **配置训练**
 2. 切换到 **Cloud** 选项卡并选择提供方
-3. 点击 **Train in Cloud** 打开预提交对话框
+3. 点击 **Run → Replicate** 打开预提交对话框
 4. **查看上传摘要** — 本地数据集会被打包并上传
 5. 可选：设置运行名称用于追踪
 6. 点击 **Submit**
@@ -85,16 +85,13 @@
 - 实时日志（点击 **View Logs**）
 - 操作：Cancel、Delete（完成后）
 
-### Settings 面板
+### Replicate 控制面板
 
-点击齿轮图标可访问：
+在 **Training defaults** 中选择 GPU 型号和数量。每小时的价格涵盖所有选中的 GPU。浏览器会保存这些设置，供以后运行时使用。
 
-- **API Key 验证**与账户状态
-- **Webhook URL**（本地模型交付）
-- **成本上限**（避免超额支出）
-- **硬件信息**（GPU 类型、小时费用）
+检查当前配置和训练数据集。打开 **Model delivery** 查看输出目标，或打开 **Job updates** 设置公开的 Webhook URL。
 
-点击单独的 **Billing**（$）按钮可在新标签页中打开 Replicate 账单。点击 **Configuration** 侧栏中的书本图标可打开文档。
+页脚显示所选时段的支出。**Manage limit** 用于管理独立的共享预算。**Account** 包含凭据和指南。**Billing** 在新标签页中打开 Replicate。
 
 ## API 流程
 

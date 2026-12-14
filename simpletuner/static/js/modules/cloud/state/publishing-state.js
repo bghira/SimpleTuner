@@ -14,6 +14,7 @@ window.cloudPublishingStateFactory = function(initial) {
         webhookTesting: false,
         webhookTestMode: null,
         webhookTestResult: null,
+        publishingRequest: 0,
         publishingStatus: {
             loading: false,
             hf_configured: false,

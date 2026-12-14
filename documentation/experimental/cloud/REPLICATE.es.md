@@ -14,10 +14,10 @@ Replicate es una plataforma en la nube para ejecutar modelos de ML. SimpleTuner 
    export REPLICATE_API_TOKEN="r8_your_token_here"
    simpletuner server
    ```
-3. En **Cloud → Replicate**, haz clic en el icono del enchufe para probar la conexión con la API. Completa la configuración y elige el modelo y la cantidad de GPU predeterminados en **Configuration → Hardware**.
+3. En **Cloud → Replicate**, haz clic en el icono del enchufe para probar la conexión con la API. Completa la configuración y elige el modelo y la cantidad de GPU predeterminados en **Training defaults**.
 4. Elige **Run → Replicate**. Confirma la selección predeterminada o elige otro hardware para este trabajo. Revisa los costes y las cargas de datos antes de enviarlo. SimpleTuner comprueba la configuración de entrenamiento seleccionada antes de subir los datos. Corrige los errores y vuelve a enviar el trabajo. Las advertencias permiten continuar.
 
-Para usar una clave personal, guárdala con el proveedor **Replicate** en **Cloud → Replicate → Configuration → My API Credentials**. Si solo hay una clave activa, se usa automáticamente con cualquier nombre. Si tienes varias claves de Replicate, llama `api_token` a la que quieras usar. Si no hay una clave personal seleccionada, SimpleTuner puede seguir usando el token compartido del servidor.
+Para usar una clave personal, guárdala con el proveedor **Replicate** en **Cloud → Replicate → Account → My API Credentials**. Si solo hay una clave activa, se usa automáticamente con cualquier nombre. Si tienes varias claves de Replicate, llama `api_token` a la que quieras usar. Si no hay una clave personal seleccionada, SimpleTuner puede seguir usando el token compartido del servidor.
 
 ## Flujo de datos
 
@@ -50,7 +50,7 @@ Consulta la [documentación de seguridad de Replicate](https://replicate.com/doc
 | H100 | 80GB | Consulta los precios de Replicate | Modelos grandes, fine-tuning completo |
 | L40S | 48GB | Consulta los precios de Replicate | Entrenamiento LoRA más pequeño |
 
-**Don’t ask again** omite la confirmación del hardware y usa tu selección predeterminada en las próximas ejecuciones. Podrás seguir revisando cada trabajo antes de enviarlo. Para volver a ver la pregunta, activa **Ask me to confirm hardware on Run** en **Cloud → Replicate → Configuration → Hardware**.
+**Don’t ask again** omite la confirmación del hardware y usa tu selección predeterminada en las próximas ejecuciones. Podrás seguir revisando cada trabajo antes de enviarlo. Para volver a ver la pregunta, activa **Confirm hardware on Run** en **Cloud → Replicate → Training defaults**.
 
 También puedes elegir un perfil desde la CLI.
 
@@ -82,7 +82,7 @@ La estimación usa la cantidad de GPU seleccionada y su tarifa. Al finalizar se 
 
 ### Opción 2: Descarga local vía webhook
 
-En **Cloud → Configuration → Webhook**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**.
+En **Cloud → Replicate → Job updates**, abre **Cloudflare Tunnel** para conectar o reutilizar el túnel del orquestador. Pulsa **Use tunnel for Replicate** para guardar su URL pública. También puedes introducir el origen HTTPS de un servidor existente en **Public URL**. Pulsa **Save URL** para aplicar una dirección introducida manualmente.
 
 Los modelos se descargan en `~/.simpletuner/cloud_outputs/`
 
@@ -119,7 +119,7 @@ El orquestador verifica la firma de cada callback de predicción. Si también re
 
 ## Despliegue en producción
 
-En **Cloud → Configuration → Webhook**, abre **Cloudflare Tunnel** para conectar el orquestador o reutilizar su túnel activo. Selecciona **Use tunnel for Replicate** para guardar la URL pública. Si Cloudflare Access protege el dominio, permite las solicitudes de máquina a `/api/webhooks/replicate/prediction` y `/api/webhooks/replicate/probe`. El orquestador verifica la firma de Replicate en las actualizaciones. La sonda solo comprueba la conectividad.
+En **Cloud → Replicate → Job updates**, abre **Cloudflare Tunnel** para conectar el orquestador o reutilizar su túnel activo. Selecciona **Use tunnel for Replicate** para guardar la URL pública. Si Cloudflare Access protege el dominio, permite las solicitudes de máquina a `/api/webhooks/replicate/prediction` y `/api/webhooks/replicate/probe`. El orquestador verifica la firma de Replicate en las actualizaciones. La sonda solo comprueba la conectividad.
 
 Endpoint de webhook: **`POST /api/webhooks/replicate/prediction`**
 
