@@ -68,18 +68,8 @@
 }
 
 @container cloud-toolbar (34rem <= width <= 50rem) {
-    .cloud-action-links .btn:not(.cloud-approvals-btn) i {
+    .cloud-action-links .btn i {
         display: none;
-    }
-}
-
-@container cloud-toolbar (34rem <= width <= 62rem) {
-    .cloud-action-links:has(.cloud-approvals-btn) .cloud-action-detail {
-        display: none;
-    }
-
-    .cloud-action-links:has(.cloud-approvals-btn) .btn {
-        padding-inline: 0.375rem !important;
     }
 }
 
@@ -239,100 +229,10 @@
     padding: 0.375rem 0.75rem !important;
 }
 
-/* Main content layout */
-.cloud-main-content {
-    margin-bottom: 0;
-}
-
-.cloud-job-list-panel .cloud-card {
-    height: 100%;
-}
-
-.cloud-job-list-panel .job-list {
-    max-height: 450px;
-    overflow-y: auto;
-}
-
-/* Job details panel - visual affordance */
-.cloud-job-details-panel {
-    position: sticky;
-    top: 1rem;
-}
-
-.job-details-empty {
-    border-style: dashed;
-    min-height: 300px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.job-details-empty .cloud-card-body {
-    flex: none;
-}
-
-.job-details-empty .empty-icon {
-    width: 48px;
-    height: 48px;
-    margin: 0 auto;
-    background: var(--card-bg);
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.job-details-empty .empty-icon i {
-    font-size: 1.25rem;
-    color: var(--text-secondary);
-}
-
-.job-queue-status {
-    background: var(--warning-bg);
-    border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
-}
-
-.job-snapshot,
 .quick-submit-summary,
 .wizard-cost-preview {
     background: var(--indigo-bg);
     border: 1px solid var(--indigo-border);
-}
-
-/* Job list items */
-.job-list-item {
-    padding: 0.875rem 1rem;
-    border-bottom: 1px solid var(--border-subtle);
-    cursor: pointer;
-    transition: all 0.15s ease;
-    position: relative;
-}
-
-.job-list-item:hover {
-    background: var(--indigo-bg-hover);
-}
-
-.job-list-item.active {
-    background: var(--indigo-bg-active);
-    border-left: 3px solid var(--indigo-400);
-}
-
-/* Selection indicator arrow */
-.job-list-item.active::after {
-    content: '';
-    position: absolute;
-    right: -1px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 0;
-    height: 0;
-    border-top: 8px solid transparent;
-    border-bottom: 8px solid transparent;
-    border-left: 8px solid var(--indigo-400);
-}
-
-.job-list-item:last-child {
-    border-bottom: none;
 }
 
 /* Metric display */
@@ -365,58 +265,9 @@
     border-radius: 3px;
 }
 
-.approval-summary,
-.approval-modal code,
-.cloud-submit-modal pre,
-.log-viewer {
+.cloud-submit-modal pre {
     background: var(--field-bg);
     color: var(--text-heading);
-}
-
-/* Log viewer */
-.logs-toolbar {
-    background: var(--modal-header-bg);
-    border-bottom: 1px solid var(--modal-border);
-}
-
-.log-viewer {
-    padding: 1rem;
-    border-radius: var(--radius-sm-md);
-    font-family: var(--typography-font-family-mono);
-    margin: 0;
-    font-size: 0.8rem;
-    max-height: 60vh;
-    overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-all;
-}
-
-.log-viewer .log-error {
-    color: var(--error-text);
-    background: var(--error-bg);
-}
-
-.log-viewer .log-warn {
-    color: var(--warning-text);
-    background: var(--warning-bg);
-}
-
-.log-viewer .log-info {
-    color: var(--info-text);
-}
-
-.log-viewer .log-debug {
-    color: var(--text-body);
-}
-
-.log-viewer .log-highlight {
-    background: color-mix(in srgb, var(--warning) 35%, transparent);
-    border-radius: 2px;
-    padding: 0 2px;
-}
-
-.log-viewer .log-timestamp {
-    color: var(--text-secondary);
 }
 
 /* Modal overrides */
@@ -482,56 +333,6 @@
     overscroll-behavior: contain;
 }
 
-/* Mobile job details sheet */
-.cloud-job-details-sheet {
-    display: none;
-}
-
-.cloud-sheet-backdrop {
-    display: none;
-}
-
-/* Desktop: hide bottom sheet, show inline details */
-@media (min-width: 992px) {
-    .cloud-job-details-inline {
-        display: block;
-    }
-
-    .cloud-job-details-sheet {
-        display: none !important;
-    }
-
-    .cloud-sheet-backdrop {
-        display: none !important;
-    }
-}
-
-/* Tablet: 2-column, details below */
-@media (min-width: 768px) and (max-width: 991.98px) {
-    .cloud-main-content .row {
-        flex-direction: column;
-    }
-
-    .cloud-main-content .col-lg-7,
-    .cloud-main-content .col-lg-5 {
-        width: 100%;
-        max-width: 100%;
-    }
-
-    .cloud-job-list-panel .job-list {
-        max-height: 280px;
-    }
-
-    .cloud-job-details-panel {
-        position: static;
-        margin-top: 1rem;
-    }
-
-    .job-details-empty {
-        display: none;
-    }
-}
-
 /* Mobile: Compact layout */
 @media (max-width: 767.98px) {
     /* Card headers: tighter */
@@ -548,81 +349,8 @@
         padding: 0.75rem;
     }
 
-    /* Job list: taller on mobile (main focus) */
-    .cloud-job-list-panel .job-list {
-        max-height: 350px;
-        -webkit-overflow-scrolling: touch;
-    }
-
-    .job-list-item {
-        padding: 0.625rem 0.75rem;
-    }
-
-    /* Hide desktop details panel, use bottom sheet */
-    .cloud-job-details-panel {
-        display: none;
-    }
-
-    /* Let the sheet and dialogs stack above the event dock. */
-    .content-wrapper:has(.cloud-job-details-sheet.open, #cloud-tab-content .modal.show) {
+    .content-wrapper:has(#cloud-tab-content .modal.show) {
         z-index: auto;
-    }
-
-    .cloud-job-details-sheet {
-        display: block;
-        position: fixed;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        z-index: 1055;
-        background: var(--modal-surface);
-        border-top: 1px solid var(--modal-border);
-        border-radius: 1rem 1rem 0 0;
-        max-height: 70vh;
-        overflow-y: auto;
-        transform: translateY(100%);
-        transition: transform 0.25s ease-out;
-        box-shadow: var(--shadow-modal);
-        -webkit-overflow-scrolling: touch;
-    }
-
-    .cloud-job-details-sheet.open {
-        transform: translateY(0);
-    }
-
-    .cloud-job-details-sheet.dragging {
-        transition: none;
-    }
-
-    .cloud-job-details-sheet .sheet-handle {
-        width: 36px;
-        height: 4px;
-        background: var(--border-strong);
-        border-radius: 2px;
-        margin: 0.625rem auto 0.375rem;
-    }
-
-    .cloud-job-details-sheet .cloud-card {
-        border: none;
-        border-radius: 0;
-        background: transparent;
-    }
-
-    .cloud-job-details-sheet .cloud-card-header {
-        background: transparent;
-    }
-
-    .cloud-sheet-backdrop {
-        display: block;
-        position: fixed;
-        inset: 0;
-        background: var(--overlay-backdrop);
-        z-index: 1054;
-    }
-
-    /* Selection indicator: hide on mobile */
-    .job-list-item.active::after {
-        display: none;
     }
 
     /* Touch targets: 44px minimum */
@@ -631,41 +359,6 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-    }
-
-    /* Logs modal: near-fullscreen */
-    .cloud-logs-modal .modal-dialog {
-        margin: 0.5rem;
-        max-width: calc(100% - 1rem);
-        height: calc(100% - 1rem);
-    }
-
-    .cloud-logs-modal .modal-content {
-        height: 100%;
-        border-radius: 0.5rem;
-    }
-
-    .cloud-logs-modal .modal-header {
-        padding: 0.625rem 0.75rem;
-    }
-
-    .cloud-logs-modal .modal-title {
-        font-size: 0.85rem;
-    }
-
-    .cloud-logs-modal .modal-title code {
-        display: block;
-        font-size: 0.65rem;
-        margin-top: 0.125rem;
-        max-width: 180px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .cloud-logs-modal .log-viewer {
-        max-height: calc(100vh - 130px);
-        font-size: 0.65rem;
-        padding: 0.625rem;
     }
 
     .cloud-action-bar {
@@ -694,6 +387,10 @@
     .cloud-action-links .btn {
         white-space: normal;
     }
+
+    .cloud-action-links a[title="Billing"] {
+        grid-column: 1 / -1;
+    }
 }
 
 /* Extra small devices (< 375px) */
@@ -705,10 +402,6 @@
     .cloud-card-header :is(h6, .h6) {
         font-size: 0.7rem;
     }
-
-    .cloud-job-list-panel .job-list {
-        max-height: 280px;
-    }
 }
 
 /* Reduced motion preference */
@@ -717,8 +410,6 @@
         animation: none;
     }
 
-    .cloud-job-details-sheet,
-    .job-list-item,
     .transition {
         transition: none !important;
     }

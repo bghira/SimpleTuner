@@ -38,17 +38,6 @@
     <span class="small text-muted" x-show="!metricsProvider" role="status"
           x-text="metricsLoading ? 'Loading usage…' : 'Usage unavailable'"></span>
     <div class="stats-row" x-show="metricsProvider">
-        <div class="stat-item" x-show="!workerMarketplace">
-            <span class="stat-value" x-text="metrics.job_count"></span>
-            <span class="stat-label">Jobs</span>
-        </div>
-        <div class="job-runtime" title="Runtime includes active runs and cleared jobs. Each job counts once regardless of GPU count.">
-            <div class="stat-item">
-                <span class="stat-value" x-text="UIHelpers.formatRuntimeHours(metrics.total_runtime_hours)"></span>
-                <span class="stat-label">Job runtime</span>
-            </div>
-            <div class="runtime-lifetime">Lifetime <span x-text="UIHelpers.formatRuntimeHours(metrics.lifetime_runtime_hours)"></span></div>
-        </div>
         <div class="stat-item" title="Billed and estimated costs tracked by SimpleTuner, excluding reservations">
             <span class="stat-value" x-text="formatCost(metrics.total_cost)"></span>
             <span class="stat-label">Spent</span>
@@ -59,20 +48,6 @@
                 <span class="stat-label">{{ label }}</span>
             </div>
         {% endfor %}
-        <div class="stat-item" x-show="!workerMarketplace">
-            <span class="stat-value" x-text="formatDuration(metrics.avg_job_duration_seconds)"></span>
-            <span class="stat-label">Avg Duration</span>
-        </div>
-        <div class="stat-item status-breakdown" x-show="!workerMarketplace">
-            {% for status, icon in [('completed', 'check'), ('running', 'play'), ('failed', 'times')] %}
-                <template x-if="metrics.jobs_by_status.{{ status }}">
-                    <span class="status-count status-{{ status }}" :title="metrics.jobs_by_status.{{ status }} + ' {{ status }}'">
-                        <i class="fas fa-{{ icon }}-circle" aria-hidden="true"></i>
-                        <span x-text="metrics.jobs_by_status.{{ status }}"></span>
-                    </span>
-                </template>
-            {% endfor %}
-        </div>
     </div>
 </footer>
 
@@ -124,17 +99,6 @@
     letter-spacing: 0.02em;
 }
 
-.cloud-stats-bar .runtime-lifetime {
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-secondary);
-}
-
-.cloud-stats-bar .status-breakdown {
-    gap: 0.75rem;
-}
-
-.cloud-stats-bar .status-count,
 .cloud-stats-bar .conn-item {
     display: flex;
     align-items: center;
@@ -146,10 +110,6 @@
 .cloud-stats-bar i {
     font-size: 0.7rem;
 }
-
-.cloud-stats-bar .status-completed { color: var(--success-text); }
-.cloud-stats-bar .status-running { color: var(--info-text); }
-.cloud-stats-bar .status-failed { color: var(--error-text); }
 
 .cloud-stats-bar .conn-user,
 .cloud-stats-bar .conn-cost {
@@ -187,23 +147,6 @@
     .cloud-stats-bar .stat-item {
         flex-direction: column;
         gap: 0;
-    }
-
-    .cloud-stats-bar[data-provider="vast"] .job-runtime {
-        grid-column: 1 / -1;
-        display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        flex-wrap: wrap;
-    }
-
-    .cloud-stats-bar[data-provider="vast"] .job-runtime .stat-item {
-        flex-direction: row;
-        gap: 0.375rem;
-    }
-
-    .cloud-stats-bar .status-breakdown {
-        display: none;
     }
 }
 </style>

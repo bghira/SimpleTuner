@@ -279,7 +279,7 @@ El scheduler gestiona el uso justo de recursos. Consulta su [documentación dedi
 
 *   **Prioridad:** Admins > Leads > Researchers > Viewers.
 *   **Concurrencia:** Se aplican límites globales y por usuario.
-    *   Actualiza límites vía UI: **Cloud tab → Job Queue panel** (solo admin)
+    *   Actualiza límites vía UI: **Job Queue → Scheduler → Limits** (solo admin)
     *   Actualiza límites vía API: `POST /api/queue/concurrency` con `{"max_concurrent": 10, "user_max_concurrent": 3}`
 
 ### Sondeo de estado de trabajos (sin webhooks)
@@ -564,7 +564,7 @@ No hay soporte integrado para reanudar ejecuciones interrumpidas, fallidas o can
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | Users | Administration → Users | `/api/users` |
 | Audit Logs | Sidebar → Audit Log | `/api/audit` |
-| Queue | Cloud tab → Job Queue | `/api/queue/concurrency` |
+| Queue | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
 | Approvals | Administration → Approvals | `/api/approvals/requests` |
 
 La sección Administration es visible cuando no hay auth configurado (modo single-user) o el usuario tiene privilegios admin.

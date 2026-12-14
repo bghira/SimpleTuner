@@ -62,7 +62,7 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 ## キューの状態
 
-Cloud タブのアクションバーで **キューアイコン** をクリックするとキューパネルが開きます。表示される内容:
+**Job Queue** の **Queued** で待機中のジョブを確認し、**Approvals** でリクエストを審査します。管理者は **Scheduler → Limits** で同時実行数を設定し、**Scheduler → Operations** でポーリング、ジョブの実行、クリーンアップを管理できます。 **Job Queue** の実行時間グラフには、選択した実行元、ステータス、期間が反映されます。
 
 | 指標 | 説明 |
 |--------|-------------|
@@ -678,7 +678,7 @@ curl -s -X POST http://localhost:8001/api/queue/submit \
 
 キューの同時実行制限は API で設定し、キューデータベースに永続化されます。
 
-**Web UI:** Cloud タブ → Queue Panel → Settings
+**Web UI:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>API 設定例</summary>
@@ -728,7 +728,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 #### フェアシェアの有効化
 
-**UI:** Cloud タブ → Queue Panel → 「Fair-Share Scheduling」をオン
+**UI:** Job Queue → Scheduler → Limits → 「Fair-Share Scheduling」をオン
 
 <details>
 <summary>API 例</summary>
@@ -779,7 +779,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
 
 1. `requires_approval: true` でジョブ送信
 2. ジョブが `blocked` 状態に入る
-3. Admin がキューパネルまたは API で確認
+3. 管理者が **Job Queue → Approvals** または API でリクエストを確認します。
 4. Admin が承認または却下
 5. 承認されると `pending` に移動し、通常通りスケジュール
 

@@ -74,7 +74,7 @@ Upload to any S3-compatible endpoint (AWS S3, MinIO, Backblaze B2, Cloudflare R2
 
 ### Monitoring Jobs
 
-The job list shows all cloud and local jobs with:
+Open **Job Queue** to monitor cloud and local jobs together.
 
 - **Status indicator**: Queued → Running → Completed/Failed
 - **Live progress**: Training step, loss values (when available)

@@ -74,7 +74,7 @@ Faça upload para qualquer endpoint compativel com S3 (AWS S3, MinIO, Backblaze 
 
 ### Monitorando jobs
 
-A lista de jobs mostra todos os jobs em nuvem e locais com:
+Abra **Job Queue** para acompanhar os jobs locais e na nuvem.
 
 - **Indicador de status**: Queued → Running → Completed/Failed
 - **Progresso ao vivo**: Step de treinamento, valores de loss (quando disponiveis)

@@ -19,26 +19,13 @@
     </div>
 
     <nav class="cloud-action-links" aria-label="Training utilities">
+        <a class="btn btn-sm btn-outline-secondary" href="#job_queue">
+            <i class="fas fa-list-check me-1" aria-hidden="true"></i>All jobs
+        </a>
         <button type="button" class="btn btn-sm btn-outline-secondary" id="cloud-open-pools" aria-controls="cloud-worker-pools"
                 aria-haspopup="dialog" @click="$dispatch('open-worker-pools')">
             <i class="fas fa-server me-1" aria-hidden="true"></i>Worker Pools
         </button>
-        <button type="button" class="btn btn-sm"
-                :class="showQueuePanel ? 'btn-primary' : 'btn-outline-secondary'"
-                aria-controls="cloud-job-queue" :aria-expanded="showQueuePanel" @click="toggleQueuePanel()">
-            <i class="fas fa-layer-group me-1" aria-hidden="true"></i>Job Queue
-            <span class="badge rounded-pill bg-info text-dark" x-show="queueStats.queue_depth > 0"
-                  x-text="queueStats.queue_depth"></span>
-        </button>
-        <template x-if="pendingApprovals.count > 0">
-            <button type="button" class="btn btn-sm btn-outline-warning cloud-approvals-btn"
-                    @click="if (!showQueuePanel) toggleQueuePanel(true); else $refs.queueApprovalsHeading.focus()"
-                    aria-controls="cloud-job-queue" :aria-expanded="showQueuePanel"
-                    :aria-label="pendingApprovals.count + ' pending approval requests'" title="Pending approval requests">
-                <i class="fas fa-user-clock me-1" aria-hidden="true"></i><span class="cloud-action-detail">Pending Approvals</span>
-                <span class="badge rounded-pill bg-warning text-dark" x-text="pendingApprovals.count"></span>
-            </button>
-        </template>
         <button type="button" class="btn btn-sm btn-outline-secondary" @click="showSettingsPanel = true"
                 aria-haspopup="dialog" aria-controls="cloud-settings-panel" :aria-expanded="showSettingsPanel">
             <i class="fas fa-cog me-1" aria-hidden="true"></i>Configuration

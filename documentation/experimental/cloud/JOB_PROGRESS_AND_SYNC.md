@@ -149,19 +149,12 @@ curl -X POST http://localhost:8001/api/cloud/jobs/sync
 
 #### Web UI Sync Button
 
-The Cloud dashboard includes a sync button for discovering orphaned jobs:
-
-1. Click the **Sync Jobs** button in the job list toolbar
-2. The button shows a loading spinner during sync
-3. On success, a toast notification shows: *"Discovered N jobs from Replicate"*
-4. The job list and metrics automatically refresh
+Open **Job Queue → More actions → Sync Replicate**. SimpleTuner calls `POST /api/cloud/jobs/sync`, reports how many jobs it discovered, and refreshes the list and runtime totals.
 
 **Use Cases:**
 - Discovering jobs submitted directly via Replicate API or web console
 - Recovering after a database reset
 - Importing jobs from a shared team Replicate account
-
-The sync button calls `POST /api/cloud/jobs/sync` internally and then reloads both the job list and dashboard metrics.
 
 ### 2. Active Job Status Sync (`sync_active`)
 
@@ -333,8 +326,8 @@ await stop_background_tasks()
 |----------|---------------------|
 | Initial page load | `GET /jobs` without sync (fast) |
 | Periodic refresh (30s) | `GET /jobs?sync_active=true` |
-| User clicks "Refresh" | `POST /jobs/sync` for discovery |
-| Running job details | Inline progress API (5s) |
+| User clicks "Sync Replicate" | `POST /jobs/sync` for discovery |
+| Running job details | Inline progress API (10s) |
 | Production deployment | Background poller + webhooks |
 
 ### 2. Avoid Over-Polling

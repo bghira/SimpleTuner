@@ -62,7 +62,7 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 ## Estado de la cola
 
-Accede al panel de cola haciendo clic en el **icono de cola** en la barra de acciones de la pestaña Cloud. El panel muestra:
+En **Job Queue**, selecciona **Queued** para ver los trabajos pendientes o **Approvals** para revisar las solicitudes. Los administradores pueden ajustar la concurrencia en **Scheduler → Limits** y gestionar el sondeo, el envío y la limpieza en **Scheduler → Operations**. El gráfico de tiempo de ejecución de **Job Queue** refleja el origen, el estado y el período seleccionados.
 
 | Métrica | Descripción |
 |--------|-------------|
@@ -678,7 +678,7 @@ Nota: Los trabajos en la nube son gestionados por el scheduler de la cola de nub
 
 Los límites de concurrencia de la cola se configuran vía la API y se persisten en la base de datos de la cola.
 
-**Vía Web UI:** pestaña Cloud → Queue Panel → Settings
+**Vía Web UI:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>Ejemplo de configuración API</summary>
@@ -728,7 +728,7 @@ Los trabajos sin `team_id` no están sujetos a límites por equipo.
 
 #### Habilitar fair-share
 
-**Vía UI:** pestaña Cloud → Queue Panel → Toggle "Fair-Share Scheduling"
+**Vía UI:** Job Queue → Scheduler → Limits → Activar "Fair-Share Scheduling"
 
 <details>
 <summary>Ejemplo de API</summary>
@@ -779,7 +779,7 @@ Los trabajos pueden marcarse como requieren aprobación (p. ej., cuando el costo
 
 1. Trabajo enviado con `requires_approval: true`
 2. Trabajo entra en estado `blocked`
-3. Admin revisa en el panel de cola o vía API
+3. Un administrador revisa la solicitud en **Job Queue → Approvals** o mediante la API.
 4. Admin aprueba o rechaza
 5. Si se aprueba, el trabajo pasa a `pending` y se programa normalmente
 

@@ -279,7 +279,7 @@ curl -X POST http://localhost:8080/api/approvals/rules \
 
 *   **優先度:** Admin > Lead > Researcher > Viewer
 *   **同時実行:** 全体およびユーザー単位で制限
-    *   UI で更新: **Cloud タブ → Job Queue パネル**（管理者のみ）
+    *   UI で更新: **Job Queue → Scheduler → Limits**（管理者のみ）
     *   API で更新: `POST /api/queue/concurrency` に `{"max_concurrent": 10, "user_max_concurrent": 3}`
 
 ### ジョブ状態ポーリング（Webhook 不要）
@@ -564,7 +564,7 @@ SimpleTuner はジョブ依存関係や、あるジョブの出力が次のジ�
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | ユーザー | Administration → Users | `/api/users` |
 | 監査ログ | Sidebar → Audit Log | `/api/audit` |
-| キュー | Cloud タブ → Job Queue | `/api/queue/concurrency` |
+| キュー | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
 | 承認 | Administration → Approvals | `/api/approvals/requests` |
 
 認証未設定（シングルユーザー）または管理者権限の場合に Administration セクションが表示されます。

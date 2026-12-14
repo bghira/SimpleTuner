@@ -62,7 +62,7 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 ## Queue Status
 
-Access the queue panel by clicking the **queue icon** in the Cloud tab action bar. The panel shows:
+Open **Job Queue** and choose **Queued** for pending jobs or **Approvals** to review requests. Administrators can change concurrency under **Scheduler → Limits** and manage polling, dispatch and cleanup under **Scheduler → Operations**. The runtime chart on **Job Queue** follows the selected source, status, and period.
 
 | Metric | Description |
 |--------|-------------|
@@ -678,7 +678,7 @@ Note: Cloud jobs are handled by the separate cloud queue scheduler, which also r
 
 Queue concurrency limits are configured via the API and persisted in the queue database.
 
-**Via Web UI:** Cloud tab → Queue Panel → Settings
+**Via Web UI:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>API configuration example</summary>
@@ -728,7 +728,7 @@ Jobs without a `team_id` are not subject to team limits.
 
 #### Enabling Fair-Share
 
-**Via UI:** Cloud tab → Queue Panel → Toggle "Fair-Share Scheduling"
+**Via UI:** Job Queue → Scheduler → Limits → Toggle "Fair-Share Scheduling"
 
 <details>
 <summary>API example</summary>
@@ -779,7 +779,7 @@ Jobs can be marked as requiring approval (e.g., when estimated cost exceeds a th
 
 1. Job submitted with `requires_approval: true`
 2. Job enters `blocked` status
-3. Admin reviews in queue panel or via API
+3. An administrator reviews the request in **Job Queue → Approvals** or via the API.
 4. Admin approves or rejects
 5. If approved, job moves to `pending` and is scheduled normally
 

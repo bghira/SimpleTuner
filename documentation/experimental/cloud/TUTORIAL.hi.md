@@ -74,7 +74,7 @@ Models `~/.simpletuner/cloud_outputs/` में आएँगे
 
 ### Jobs मॉनिटर करना
 
-Job list में सभी cloud और local jobs दिखते हैं:
+क्लाउड और स्थानीय जॉब की निगरानी के लिए **Job Queue** खोलें।
 
 - **Status indicator**: Queued → Running → Completed/Failed
 - **Live progress**: Training step, loss values (यदि उपलब्ध)

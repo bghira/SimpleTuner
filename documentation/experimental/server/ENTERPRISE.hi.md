@@ -276,7 +276,7 @@ Scheduler resources का fair usage मैनेज करता है। व
 
 *   **Priority:** Admins > Leads > Researchers > Viewers.
 *   **Concurrency:** Limits globally और per-user enforce होते हैं।
-    *   UI से limits अपडेट करें: **Cloud tab → Job Queue panel** (admin only)
+    *   UI से limits अपडेट करें: **Job Queue → Scheduler → Limits** (admin only)
     *   API से limits अपडेट करें: `POST /api/queue/concurrency` with `{"max_concurrent": 10, "user_max_concurrent": 3}`
 
 ### Job Status Polling (No Webhooks Required)
@@ -555,7 +555,7 @@ Interrupted, failed, या cancelled training runs को resume करने �
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | Users | Administration → Users | `/api/users` |
 | Audit Logs | Sidebar → Audit Log | `/api/audit` |
-| Queue | Cloud tab → Job Queue | `/api/queue/concurrency` |
+| Queue | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
 | Approvals | Administration → Approvals | `/api/approvals/requests` |
 
 No auth configured होने पर (single-user mode) या user के पास admin privileges होने पर Administration section दिखता है।

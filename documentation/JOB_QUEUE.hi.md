@@ -62,7 +62,7 @@ GET /api/training/jobs/{job_id}/runtime-config/changes/{request_id}
 
 ## Queue Status
 
-Cloud टैब action bar में **queue icon** पर क्लिक करके queue panel खोलें। पैनल दिखाता है:
+**Job Queue** में लंबित जॉब देखने के लिए **Queued** और अनुरोधों की समीक्षा के लिए **Approvals** चुनें। एडमिन **Scheduler → Limits** में एक साथ चलने वाली जॉब की सीमा तय कर सकते हैं और **Scheduler → Operations** में पोलिंग, डिस्पैच और सफ़ाई का प्रबंधन कर सकते हैं। **Job Queue** में रनटाइम का चार्ट चुने गए स्रोत, स्थिति और अवधि के अनुसार बदलता है।
 
 | Metric | Description |
 |--------|-------------|
@@ -678,7 +678,7 @@ Note: Cloud jobs अलग cloud queue scheduler द्वारा संभा
 
 Queue concurrency limits API के जरिए कॉन्फ़िगर की जाती हैं और queue database में persist होती हैं।
 
-**Web UI से:** Cloud tab → Queue Panel → Settings
+**Web UI से:** Job Queue → Scheduler → Limits
 
 <details>
 <summary>API configuration example</summary>
@@ -728,7 +728,7 @@ Fair‑share concurrency control की तीसरी परत जोड़�
 
 #### Fair‑Share सक्षम करना
 
-**UI से:** Cloud tab → Queue Panel → "Fair‑Share Scheduling" toggle करें
+**UI से:** Job Queue → Scheduler → Limits → "Fair‑Share Scheduling" toggle करें
 
 <details>
 <summary>API example</summary>
@@ -779,7 +779,7 @@ Teams admin panel में users को assign किए जाते हैं
 
 1. Job `requires_approval: true` के साथ submit होती है
 2. Job `blocked` status में जाती है
-3. Admin queue panel या API के जरिए समीक्षा करता है
+3. एडमिन **Job Queue → Approvals** या API के ज़रिए अनुरोध की समीक्षा करता है।
 4. Admin approve या reject करता है
 5. Approve होने पर job `pending` में जाती है और सामान्य रूप से schedule होती है
 

@@ -1,7 +1,7 @@
 # Queue System
 
 > **Status:** Experimental
-> **Available in:** Web UI (Cloud tab)
+> **Available in:** Web UI (Job Queue tab)
 
 Queue system cloud training jobs के लिए job scheduling, concurrency limits, और fair-share allocation को प्रबंधित करता है। यह हमेशा active रहता है, single-user mode में भी, जिससे overnight job scheduling और नियंत्रित resource usage जैसे फीचर्स मिलते हैं।
 
@@ -15,7 +15,7 @@ Queue system cloud training jobs के लिए job scheduling, concurrency li
 
 ## Queue Status
 
-Cloud tab action bar में **queue icon** पर क्लिक करके queue panel खोलें। panel यह दिखाता है:
+**Job Queue** में लंबित जॉब देखने के लिए **Queued** और अनुरोधों की समीक्षा के लिए **Approvals** चुनें। एडमिन **Scheduler → Limits** में एक साथ चलने वाली जॉब की सीमा तय कर सकते हैं और **Scheduler → Operations** में पोलिंग, डिस्पैच और सफ़ाई का प्रबंधन कर सकते हैं। **Job Queue** में रनटाइम का चार्ट चुने गए स्रोत, स्थिति और अवधि के अनुसार बदलता है।
 
 | Metric | Description |
 |--------|-------------|
@@ -487,7 +487,7 @@ curl -X POST http://localhost:8000/api/queue/concurrency \
   }'
 ```
 
-**Web UI के जरिए:** Cloud tab → Queue Panel → Settings
+**Web UI के जरिए:** Job Queue → Scheduler → Limits
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -521,7 +521,7 @@ Fair-share एक तीसरा concurrency नियंत्रण जोड
 
 #### Fair-Share सक्षम करना
 
-**UI के जरिए:** Cloud tab → Queue Panel → "Fair-Share Scheduling" टॉगल करें
+**UI के जरिए:** Job Queue → Scheduler → Limits → "Fair-Share Scheduling" टॉगल करें
 
 **API के जरिए:**
 

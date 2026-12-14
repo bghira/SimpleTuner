@@ -61,11 +61,6 @@ describe('cloudProviderMethods', () => {
                 loading: false,
             },
             availableConfigs: [],
-            pendingApprovals: {
-                loading: false,
-                count: 0,
-                lastLoaded: null,
-            },
             getActiveProvider: jest.fn(() => ({ configured: true })),
             loadProviderConfig: jest.fn(),
             loadCostLimitStatus: jest.fn(),
@@ -637,53 +632,6 @@ describe('cloudProviderMethods', () => {
         });
     });
 
-    describe('loadPendingApprovals', () => {
-        test('prevents concurrent loads', async () => {
-            context.pendingApprovals.loading = true;
-
-            await window.cloudProviderMethods.loadPendingApprovals.call(context);
-
-            expect(fetch).not.toHaveBeenCalled();
-        });
-
-        test('counts blocked queue entries', async () => {
-            const mockEntries = [
-                { id: 1, status: 'blocked', requires_approval: true },
-                { id: 2, status: 'running', requires_approval: true },
-                { id: 3, status: 'completed', requires_approval: false },
-                { id: 4, status: 'blocked', requires_approval: false },
-            ];
-
-            fetch.mockImplementationOnce(() => Promise.resolve({
-                ok: true,
-                json: () => Promise.resolve({ entries: mockEntries }),
-            }));
-
-            context.pendingApprovals = {
-                loading: false,
-                count: 0,
-                lastLoaded: null,
-            };
-
-            await window.cloudProviderMethods.loadPendingApprovals.call(context);
-
-            expect(context.pendingApprovals.count).toBe(1);
-            expect(context.pendingApprovals.lastLoaded).toBeInstanceOf(Date);
-        });
-
-        test('sets loading state', async () => {
-            fetch.mockResolvedValueOnce({
-                ok: true,
-                json: () => Promise.resolve({ entries: [] }),
-            });
-
-            const promise = window.cloudProviderMethods.loadPendingApprovals.call(context);
-            expect(context.pendingApprovals.loading).toBe(true);
-
-            await promise;
-            expect(context.pendingApprovals.loading).toBe(false);
-        });
-    });
 });
 
 describe('Vast offer controls', () => {

@@ -41,7 +41,7 @@ class _TrainerPageMixin:
             f"Cloud toolbar wrapped at {width}px",
         )
 
-    def _show_configured_cloud_dashboard(self, driver, *, load_jobs: bool = False) -> list[str]:
+    def _show_configured_cloud_dashboard(self, driver) -> None:
         WebDriverWait(driver, 10).until(
             lambda d: d.execute_script(
                 "const el = document.querySelector('#cloud-tab-content');"
@@ -89,29 +89,6 @@ class _TrainerPageMixin:
                 "const el = document.querySelector('.cloud-dashboard');" "return el && el.offsetParent !== null;"
             )
         )
-        if not load_jobs:
-            return []
-
-        result = driver.execute_async_script(
-            """
-            const done = arguments[0];
-            const comp = window.Alpine.$data(document.querySelector('#cloud-tab-content'));
-            if (!comp || typeof comp.loadJobs !== 'function') {
-                done({ error: 'Cloud jobs loader is not available' });
-                return;
-            }
-            Promise.resolve(comp.loadJobs())
-                .then(() => done({
-                    names: (comp.jobs || []).map((job) => job.metadata?.tracker_run_name || null),
-                }))
-                .catch((error) => done({ error: String(error) }));
-            """
-        )
-        if not isinstance(result, dict):
-            raise AssertionError(f"Unexpected Cloud jobs loader result: {result!r}")
-        if result.get("error"):
-            raise AssertionError(result["error"])
-        return result.get("names") or []
 
 
 class _TrainingWorkerFixture:
@@ -1411,7 +1388,7 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.assertTrue(row.find_element(By.CSS_SELECTOR, '[aria-label="Stop training run"]').is_enabled())
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", row)
             row.click()
-            button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".job-actions button")))
+            button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".job-details-card .job-actions button")))
             detail_status = driver.find_element(By.CSS_SELECTOR, ".job-details-card .status-badge")
             self.assertEqual(detail_status.text.lower(), "running")
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)
@@ -1422,6 +1399,9 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             self.assertEqual(log.get_property("textContent"), log_text)
             copy = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#jobLogsModal [aria-label='Copy job logs']")))
             self.assertEqual(copy.text, "Copy")
+            search = driver.find_element(By.CSS_SELECTOR, "#jobLogsModal [aria-label='Search logs']")
+            search.send_keys("validation")
+            wait.until(lambda _: log.get_property("textContent") == "Step 42 entered validation")
             driver.execute_script(
                 """
                 Object.defineProperty(navigator, 'clipboard', {
@@ -1471,7 +1451,7 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             )
             row_badge = row.find_element(By.CSS_SELECTOR, ".status-badge.status-pending")
             self.assertEqual(row_badge.text, "Pending")
-            self.assertTrue(row_badge.find_element(By.CSS_SELECTOR, "i.fa-clock").is_displayed())
+            self.assertTrue(row.find_element(By.CSS_SELECTOR, ".job-indicator i.fa-clock").is_displayed())
             self.assertTrue(row.find_element(By.CSS_SELECTOR, '[aria-label="Stop training run"]').is_enabled())
             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", row)
             row.click()
@@ -1479,7 +1459,7 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
                 EC.visibility_of_element_located((By.CSS_SELECTOR, ".job-details-card .status-badge.status-pending"))
             )
             self.assertEqual(detail_badge.text, "Pending")
-            self.assertTrue(detail_badge.find_element(By.CSS_SELECTOR, "i.fa-clock").is_displayed())
+            self.assertFalse(driver.find_elements(By.CLASS_NAME, "queue-dial"))
             self.assertTrue(queue.find_element(By.XPATH, ".//button[normalize-space()='Cancel']").is_enabled())
 
             requests.post(
@@ -1494,7 +1474,7 @@ class RemoteWorkerJobQueueTestCase(_TrainingWorkerFixture, WebUITestCase):
             )
             for badge in row.find_element(By.CSS_SELECTOR, ".status-badge.status-running"), detail_badge:
                 self.assertEqual(badge.text, "Running")
-                self.assertTrue(badge.find_element(By.CSS_SELECTOR, "i.fa-play").is_displayed())
+            self.assertTrue(driver.find_element(By.CLASS_NAME, "queue-dial").is_displayed())
 
         self.for_each_browser("starting_worker_job_badge", scenario)
 
@@ -2375,6 +2355,8 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
             panel = driver.find_element(By.CSS_SELECTOR, "#job-queue-tab-content > .card")
             self.assertTrue(panel.find_element(By.CLASS_NAME, "job-queue-filters").is_displayed())
             queue = panel.find_element(By.CLASS_NAME, "job-queue-list")
+            driver.execute_script("Alpine.$data(arguments[0]).jobSearchQuery = 'circle-'", panel)
+            wait.until(lambda _: len(queue.find_elements(By.CLASS_NAME, "job-circle")) == 5)
             circles = queue.find_elements(By.CLASS_NAME, "job-circle")
             self.assertEqual(len(circles), 5)
             self.assertEqual(len(queue.find_elements(By.CLASS_NAME, "job-interrupted")), 2)
@@ -2393,7 +2375,7 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
             driver.execute_script("arguments[0].scrollIntoView({block:'center'});", stop)
             stop.click()
             wait.until(EC.alert_is_present()).dismiss()
-            self.assertFalse(queue.find_elements(By.CSS_SELECTOR, ".job-queue-item.selected"))
+            self.assertFalse(driver.execute_script("return Alpine.$data(arguments[0]).mobileDetails", panel))
 
             driver.set_window_size(1280, 950)
             provider = (
@@ -7633,7 +7615,9 @@ class RemoteWorkerDatasetsTestCase(_TrainingWorkerFixture, _TrainerPageMixin, We
                 driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", button)
                 button.click()
 
-            click((By.CSS_SELECTOR, ".filter-completed"))
+            click((By.CSS_SELECTOR, ".job-queue-filters .queue-icon"))
+            Select(driver.find_element(By.ID, "queue-status")).select_by_value("completed")
+            click((By.CSS_SELECTOR, ".job-queue-filters .queue-icon"))
             click(
                 (
                     By.XPATH,
@@ -8752,6 +8736,7 @@ class JobQueueHeroTestCase(WebUITestCase):
             completed_at="2026-01-01T00:14:59Z",
         )
         asyncio.run(repo.add(job))
+        self.addCleanup(lambda: asyncio.run(repo.delete(job.job_id)))
 
         def scenario(driver, _):
             wait = WebDriverWait(driver, 15)
@@ -8803,6 +8788,7 @@ class JobQueueHeroTestCase(WebUITestCase):
             driver.refresh()
             wait_for_queue()
             self.assertFalse(driver.find_element(*hero).is_displayed())
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".queue-heading [x-ref='more']"))).click()
             wait.until(EC.element_to_be_clickable(restore)).click()
             wait.until(lambda _: not is_dismissed(), "The Job Queue restore did not reach the server")
 
@@ -8849,6 +8835,7 @@ class LocalJobQueueTestCase(WebUITestCase):
             total = (By.CSS_SELECTOR, ".queue-runtime-total strong")
             wait.until(EC.visibility_of_element_located(total))
             self.dismiss_onboarding(driver)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".job-queue-filters .queue-icon"))).click()
             user_filter = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, 'input[placeholder="User ID"]')))
             user_filter.send_keys("5102")
             wait.until(EC.text_to_be_present_in_element(total, "6.50 h"))
@@ -8860,15 +8847,17 @@ class LocalJobQueueTestCase(WebUITestCase):
                 driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", el)
                 el.click()
 
-            click(".queue-runtime button:first-child")
+            click(".job-queue-filters .queue-icon")
+            Select(driver.find_element(By.CSS_SELECTOR, ".queue-runtime select")).select_by_value("7")
             wait.until(EC.text_to_be_present_in_element(total, "5.50 h"))
-            click(".job-queue-filters .filter-group:first-child button:nth-child(2)")
+            click(".job-queue-filters .queue-icon")
+            Select(driver.find_element(By.ID, "queue-source")).select_by_value("local")
             execution = Select(wait.until(EC.visibility_of_element_located((By.ID, "queue-execution-filter"))))
             execution.select_by_value("local")
             wait.until(EC.text_to_be_present_in_element(total, "2.00 h"))
             execution.select_by_value("worker")
             wait.until(EC.text_to_be_present_in_element(total, "3.50 h"))
-            click(".job-queue-filters .filter-failed")
+            Select(driver.find_element(By.ID, "queue-status")).select_by_value("failed")
             wait.until(EC.text_to_be_present_in_element(total, "0.00 h"))
 
         self.for_each_browser("queue_runtime", scenario)
@@ -8917,7 +8906,9 @@ class LocalJobQueueTestCase(WebUITestCase):
             wait.until(EC.alert_is_present()).accept()
             wait.until(lambda _: active.find_elements(By.CSS_SELECTOR, ".status-cancelled"))
             self.assertFalse(active.find_elements(*stop))
-            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, ".job-queue-item.selected"))
+            self.assertFalse(
+                driver.execute_script("return Alpine.$data(document.getElementById('job-queue-tab-content')).mobileDetails")
+            )
             self.assertEqual(asyncio.run(repo.get("local-run")).status, "cancelled")
             self.assertEqual(asyncio.run(repo.get("local-start")).status, "starting")
 
@@ -8974,11 +8965,10 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             driver.get(f"{self.base_url}/web/trainer#job_queue")
             queue = wait.until(EC.visibility_of_element_located((By.ID, "job-queue-tab-content")))
             self.dismiss_onboarding(driver)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".job-queue-filters .queue-icon"))).click()
             user_filter = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, 'input[placeholder="User ID"]')))
             user_filter.send_keys("5101")
-            managed = wait.until(lambda _: queue.find_element(By.XPATH, ".//button[normalize-space()='Self-hosted']"))
-            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", managed)
-            managed.click()
+            Select(driver.find_element(By.ID, "queue-source")).select_by_value("local")
             execution = Select(wait.until(EC.visibility_of_element_located((By.ID, "queue-execution-filter"))))
             rows = (By.CSS_SELECTOR, ".job-queue-item")
             execution.select_by_value("local")
@@ -9000,6 +8990,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             )
             filtered.raise_for_status()
             self.assertEqual([job["job_id"] for job in filtered.json()["jobs"]], ["hidden-cloud"])
+            queue.find_element(By.CSS_SELECTOR, ".queue-heading [x-ref='more']").click()
             clear = queue.find_element(By.XPATH, ".//button[normalize-space()='Clear visible jobs']")
             clear.click()
             dialog = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog[open]")))
@@ -9010,6 +9001,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             self.assertTrue(owned.exists())
             self.assertEqual(asyncio.run(repo.get_worker_log_tail("failed-worker")), "worker output")
 
+            queue.find_element(By.CSS_SELECTOR, ".queue-heading [x-ref='more']").click()
             clear.click()
             wait.until(EC.visibility_of(dialog))
             add("new-arrival", "cancelled")
@@ -9029,7 +9021,7 @@ class ClearVisibleJobsTestCase(WebUITestCase):
             self.assertFalse(owned.exists())
             self.assertTrue(other.is_file())
             self.assertTrue(shared.is_file())
-            queue.find_element(By.XPATH, ".//button[normalize-space()='Running']").click()
+            queue.find_element(By.CSS_SELECTOR, ".filter-running").click()
             wait.until(lambda _: len(queue.find_elements(*rows)) == 1)
             wait.until(EC.text_to_be_present_in_element(runtime, "0.00 h"))
             self.assertFalse(clear.is_enabled())
@@ -11337,13 +11329,13 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 return wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
 
             def open_pools():
-                driver.get(f"{self.base_url}/web/trainer#cloud")
                 self.dismiss_onboarding(driver)
                 field("[data-provider-tab='vast']").click()
                 field("#cloud-open-pools").click()
                 Select(field("#pool-name")).select_by_visible_text("Training")
                 return Select(field("#pool-pricing-policy"))
 
+            driver.get(f"{self.base_url}/web/trainer#cloud")
             priority = open_pools()
             self.assertEqual(priority.first_selected_option.text, "Lowest estimated total")
             priority.select_by_value("lowest_base")
@@ -11493,19 +11485,18 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
             click("[data-provider-tab='vast']")
             wait.until(EC.text_to_be_present_in_element(footer, "$14.75"))
             self.assertEqual(bar.get_attribute("data-provider"), "vast")
-            for value in ("$14.00", "$0.75", "$1.25", "12.75 h", "Lifetime 905.25 h"):
+            for value in ("$14.00", "$0.75", "$1.25"):
                 self.assertIn(value, bar.text)
             self.assertNotIn("Connected", bar.text)
             click(".cloud-stats-bar .period-selector button:first-child")
             wait.until(EC.text_to_be_present_in_element(footer, "$2.75"))
-            self.assertIn("<0.01 h", bar.text)
-            self.assertIn("Lifetime 905.25 h", bar.text)
+            self.assertNotIn("Job runtime", bar.text)
+            self.assertNotIn("Lifetime", bar.text)
             self.assertEqual(bar.find_element(By.CSS_SELECTOR, "[aria-pressed=true]").text, "7d")
             click("[data-provider-tab='replicate']")
             wait.until(EC.text_to_be_present_in_element(footer, "$42.00"))
-            self.assertIn("3.50 h", bar.text)
-            self.assertIn("Lifetime 42.50 h", bar.text)
-            self.assertNotIn("905.25 h", bar.text)
+            self.assertNotIn("Job runtime", bar.text)
+            self.assertNotIn("Avg Duration", bar.text)
             self.assertIn("Connected", bar.text)
             self.assertNotIn("$1.25", bar.text)
             click("[data-provider-tab='vast']")
@@ -11523,7 +11514,7 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
                     "return Alpine.$data(document.querySelector('#cloud-tab-content')).metricsProvider === 'vast'"
                 )
             )
-            self.assertIn("0.00 h", driver.find_element(*footer).text)
+            self.assertIn("Spent", driver.find_element(*footer).text.title())
 
         self.for_each_browser("cloud_footer", scenario)
 
@@ -11602,61 +11593,45 @@ class CloudSpendingLimitTestCase(_CloudProviderPageMixin, WebUITestCase):
         self.for_each_browser("cloud_spending_limits", scenario)
 
 
-class CloudDashboardThemeTestCase(_CloudProviderPageMixin, WebUITestCase):
+class JobQueueNavigationTestCase(_CloudProviderPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
-    def test_job_panels_and_selection_follow_the_theme(self):
+    def test_cloud_has_no_queue_or_job_polling_after_navigation(self):
         def scenario(driver, _browser):
-            driver.get(f"{self.base_url}/web/trainer#cloud")
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
             self.dismiss_onboarding(driver)
-            self._show_configured_cloud_dashboard(driver)
-            cloud = driver.find_element(By.ID, "cloud-tab-content")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[x-ref='queueToggle']"))).click()
+            panel = wait.until(EC.visibility_of_element_located((By.ID, "queue-controls")))
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".queue-stepper")))
+            self.assert_theme_styles(driver, panel, {".scheduler-sections": {"backgroundColor": "var(--field-bg)"}})
             driver.execute_script(
                 """
-                const dashboard = Alpine.$data(arguments[0]);
-                dashboard.jobs = [{job_id: 'theme-test', status: 'queued', job_type: 'cloud'}];
-                dashboard.selectedJob = dashboard.jobs[0];
-                """,
-                cloud,
+                window.queuePage = Alpine.$data(document.getElementById('job-queue-tab-content'));
+                const fetch = window.fetch;
+                window.queueRequests = [];
+                window.fetch = (url, options) => {
+                    if (String(url).startsWith('/api/queue') || String(url).startsWith('/api/cloud/jobs?')) {
+                        window.queueRequests.push(String(url));
+                    }
+                    return fetch(url, options);
+                };
+                """
             )
-            WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.CSS_SELECTOR, ".job-list-item.active")))
-            panel = {"backgroundColor": "var(--panel-bg)", "borderTopColor": "var(--panel-border)"}
-            self.assert_theme_styles(
-                driver,
-                cloud,
-                {
-                    ".cloud-job-list-panel .cloud-card": panel,
-                    ".cloud-job-details-inline .cloud-card": panel,
-                    ".cloud-job-list-panel .btn": {"borderRadius": "var(--border-radius-sm-md)"},
-                    ".cloud-logs-modal .modal-content": {"backgroundColor": "var(--modal-surface)"},
-                },
-                # Light draws its own beveled cards and square buttons.
-                themes=("dark", "tron"),
+            self._trainer_page(driver).click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
+            self._show_configured_cloud_dashboard(driver)
+            wait.until(lambda d: d.execute_script("return window.queuePage.pollingInterval === null"))
+            cloud = driver.find_element(By.ID, "cloud-tab-content")
+            self.assertFalse(
+                cloud.find_elements(By.CSS_SELECTOR, "#queue-controls, #cloud-job-queue, .job-list, .job-runtime")
             )
-            self.assert_theme_styles(
-                driver,
-                cloud,
-                {
-                    ".job-list-item.active": {
-                        "backgroundColor": "var(--indigo-bg-active)",
-                        "borderLeftColor": "var(--indigo-400)",
-                    },
-                    ".job-list-item.active .status-queued": {"backgroundColor": "var(--warning-bg)"},
-                    ".cloud-job-details-inline .status-queued": {"backgroundColor": "var(--warning-bg)"},
-                },
-            )
-            driver.set_window_size(390, 844)
-            sheet = driver.find_element(By.CSS_SELECTOR, ".cloud-job-details-sheet.open")
-            WebDriverWait(driver, 5).until(
-                lambda d: d.execute_script(
-                    "return arguments[0].contains(document.elementFromPoint(innerWidth / 2, innerHeight - 24));", sheet
-                )
-            )
-            self.assert_theme_styles(
-                driver, cloud, {".cloud-job-details-sheet": {"backgroundColor": "var(--modal-surface)"}}
-            )
+            self.assertNotIn("Job Queue", cloud.text)
+            self.assertEqual(driver.execute_script("return window.queueRequests"), [])
+            self.assertTrue(cloud.find_element(By.ID, "cloud-open-pools").is_displayed())
+            cloud.find_element(By.CSS_SELECTOR, ".cloud-action-links a[href='#job_queue']").click()
+            wait.until(EC.visibility_of_element_located((By.ID, "job-queue-tab-content")))
 
-        self.for_each_browser("cloud_dashboard_theme", scenario)
+        self.for_each_browser("queue_navigation", scenario)
 
 
 class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
@@ -11687,8 +11662,8 @@ class CloudToolbarActionsTestCase(_CloudProviderPageMixin, WebUITestCase):
                 controls = [el for el in toolbar.find_elements(By.CSS_SELECTOR, "button, a") if el.is_displayed()]
                 labels = [
                     "",
+                    "All jobs",
                     "Worker Pools",
-                    "Job Queue",
                     "Configuration",
                     "Billing",
                 ]
@@ -12129,7 +12104,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             assert_provider(vast)
             driver.find_element(*replicate).click()
             assert_provider(replicate)
-            self.assertFalse(driver.find_element(By.ID, "cloud-job-queue").is_displayed())
+            self.assertFalse(driver.find_elements(By.ID, "cloud-job-queue"))
             driver.refresh()
             assert_provider(replicate)
 
@@ -13420,10 +13395,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                     {"kind": "return", "name": "checkpoint-100", "job_id": "first"},
                 )
                 self.assertNotIn("test-secret", job.text)
-                queue = (By.CSS_SELECTOR, ".cloud-action-bar [aria-controls='cloud-job-queue']")
-                wait.until(EC.element_to_be_clickable(queue)).click()
-                history = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "#cloud-job-queue a[href='#job_queue']")))
-                history.click()
+                self._trainer_page(driver).click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='job_queue']")
                 queue_panel = (By.ID, "job-queue-tab-content")
                 wait.until(EC.visibility_of_element_located(queue_panel))
                 self.assertEqual(driver.execute_script("return location.hash"), "#job_queue")
@@ -13848,16 +13820,10 @@ class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
         self.for_each_browser("enterprise_spending", scenario)
 
 
-class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
+class JobQueueApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
-    def test_pending_approvals_badge_opens_the_blocked_jobs_in_place(self):
-        self._verify_approvals_shortcut(older_queue_script=False)
-
-    def test_pending_approvals_badge_works_with_an_older_queue_script(self):
-        self._verify_approvals_shortcut(older_queue_script=True)
-
-    def _verify_approvals_shortcut(self, *, older_queue_script):
+    def test_pending_approvals_open_the_queue_and_require_a_rejection_reason(self):
         self.with_sample_environment()
 
         def scenario(driver, _browser):
@@ -13868,7 +13834,7 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             driver.execute_script(
                 """
                 const original = window.fetch.bind(window);
-                const entries = Array.from({length: 12}, (_, index) => ({
+                const entries = Array.from({length: 23}, (_, index) => ({
                     job_id: 'blocked-' + index,
                     config_name: 'Review training ' + (index + 1),
                     estimated_cost: 0,
@@ -13881,9 +13847,13 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
                 const completed = {job_id: 'done', config_name: 'Completed training', user_id: 1, status: 'completed',
                                    requires_approval: false, estimated_cost: 0};
                 let includeBlocked = true;
-                window.clearFixtureApprovals = () => { includeBlocked = false; };
                 window.fetch = (url, options) => {
-                    if (url.startsWith('/api/queue?status=blocked')) {
+                    if (String(url).startsWith('/api/queue/blocked-0/reject?')) {
+                        window.reviewReason = new URL(url, location.origin).searchParams.get('reason');
+                        includeBlocked = false;
+                        return Promise.resolve(Response.json({success: true}));
+                    }
+                    if (String(url).startsWith('/api/queue?status=blocked')) {
                         const result = includeBlocked ? [...entries, active, completed] : [active, completed];
                         return Promise.resolve(Response.json({entries: result}));
                     }
@@ -13891,74 +13861,144 @@ class CloudPendingApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
                 };
                 """
             )
-            if older_queue_script:
-                driver.execute_script(
-                    """
-                    const methods = window.cloudQueueMethods;
-                    delete methods.openPendingApprovals;
-                    delete methods.openQueuePanel;
-                    methods.toggleQueuePanel = function() {
-                        this.showQueuePanel = !this.showQueuePanel;
-                        if (this.showQueuePanel) {
-                            this.refreshQueueStats();
-                            this.loadQueuePendingJobs();
-                            this.loadQueueBlockedJobs();
-                        }
-                    };
-                    """
-                )
-            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']")
-            self._show_configured_cloud_dashboard(driver)
-            action = (By.CSS_SELECTOR, '.cloud-action-bar [title="Pending approval requests"]')
-            button = wait.until(EC.element_to_be_clickable(action))
-            self.assertEqual(button.find_element(By.CLASS_NAME, "badge").text, "12")
-
-            toolbar = driver.find_element(By.CLASS_NAME, "cloud-action-bar")
-            for width in (1280, 1025, 710):
-                driver.set_window_size(width, 900)
-                if width >= 1025:
-                    self._wait_for_cloud_toolbar_row(driver, toolbar, width)
-                self.assertTrue(
-                    driver.execute_script(
-                        """
-                        const button = arguments[0].getBoundingClientRect();
-                        const badge = arguments[0].querySelector('.badge').getBoundingClientRect();
-                        return badge.width > 0 && badge.height > 0
-                            && badge.top >= button.top && badge.bottom <= button.bottom
-                            && badge.left >= button.left && badge.right <= button.right;
-                        """,
-                        button,
-                    ),
-                    f"The badge extends outside its button at {width}px",
-                )
-
-            driver.set_window_size(1280, 900)
-            blocked = (By.CSS_SELECTOR, ".cloud-queue-panel .queue-blocked-section")
-            self.assertFalse(driver.find_element(*blocked).is_displayed())
-            cloud_url = driver.current_url
+            page.click_element(By.CSS_SELECTOR, ".tab-btn[data-tab='job_queue']")
+            action = (By.CSS_SELECTOR, ".filter-approval")
+            badge = (By.CSS_SELECTOR, ".filter-approval .queue-count")
+            wait.until(EC.text_to_be_present_in_element(badge, "23"))
             page.click_element(*action)
-            section = wait.until(EC.visibility_of_element_located(blocked))
+            section = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "job-queue-list")))
             self.assertIn("Review training 1", section.text)
+            self.assertEqual(len(section.find_elements(By.CLASS_NAME, "job-queue-item")), 23)
             self.assertNotIn("Active training", section.text)
             self.assertNotIn("Completed training", section.text)
-            self.assertTrue(section.find_element(By.CSS_SELECTOR, "[title='Approve this job']").is_displayed())
-            if not older_queue_script:
-                wait.until(lambda d: d.switch_to.active_element == section.find_element(By.TAG_NAME, "h6"))
-            self.assertEqual(driver.current_url, cloud_url)
-            self.assertEqual(len(driver.window_handles), 1)
-            page.click_element(*action)
-            self.assertTrue(section.is_displayed())
-            driver.execute_async_script(
+            self.assertTrue(driver.find_element(By.CSS_SELECTOR, "[title='Approve this job']").is_displayed())
+            page.click_element(By.CSS_SELECTOR, "[title='Reject this job']")
+            dialog = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog[open]")))
+            reject = dialog.find_element(By.CSS_SELECTOR, ".btn-danger")
+            self.assertFalse(reject.is_enabled())
+            dialog.find_element(By.ID, "queue-reason").send_keys("Over budget")
+            wait.until(lambda _: reject.is_enabled())
+            reject.click()
+            wait.until(EC.invisibility_of_element(dialog))
+            wait.until(EC.invisibility_of_element_located(badge))
+            wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "queue-empty"), "No approvals waiting"))
+            self.assertEqual(driver.execute_script("return window.reviewReason"), "Over budget")
+            self.assertEqual(driver.execute_script("return location.hash"), "#job_queue")
+
+        self.for_each_browser("queue_pending_approvals", scenario)
+
+    def test_scheduler_refresh_preserves_edits_and_cleanup_reports_deleted_count(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            wait = WebDriverWait(driver, 15)
+            wait.until(EC.visibility_of_element_located((By.ID, "job-queue-tab-content")))
+            self.dismiss_onboarding(driver)
+
+            def find(selector):
+                return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, selector)))
+
+            def click(selector):
+                element = find(selector)
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            wait.until(
+                lambda d: d.execute_script(
+                    "const root = document.querySelector('#job-queue-tab-content'); return root && Alpine.$data(root).loaded"
+                )
+            )
+            driver.execute_script(
                 """
-                window.clearFixtureApprovals();
-                const comp = Alpine.$data(document.getElementById('cloud-tab-content'));
-                Promise.all([comp.loadPendingApprovals(), comp.loadQueueBlockedJobs()]).then(arguments[0]);
+                const queue = Alpine.$data(document.querySelector('#job-queue-tab-content'));
+                queue.stopPolling();
+                const original = window.fetch;
+                window.fetch = async (url, options) => {
+                    if (url === '/api/queue/concurrency') {
+                        window.savedLimits = JSON.parse(options.body);
+                        return Response.json(window.savedLimits);
+                    }
+                    if (url === '/api/queue/cleanup?days=30') {
+                        window.cleanupMethod = options.method;
+                        return Response.json({deleted: 7, days: 30});
+                    }
+                    return original(url, options);
+                };
                 """
             )
-            wait.until(EC.invisibility_of_element_located(action))
-            wait.until(EC.invisibility_of_element_located(blocked))
+            click("[x-ref='queueToggle']")
+            limit = find("#limit-max_concurrent")
+            before = int(limit.get_attribute("value"))
+            click("[aria-label='Increase concurrent jobs']")
+            click("[aria-label='Refresh jobs']")
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[aria-label='Refresh jobs']")))
+            self.assertEqual(int(limit.get_attribute("value")), before + 1)
+            click("#queue-controls .job-actions .btn-primary")
+            wait.until(lambda d: d.execute_script("return window.savedLimits?.max_concurrent") == before + 1)
+            click("[x-ref='operations']")
+            click("#queue-controls .btn-outline-danger")
+            click("#queue-controls dialog .btn-secondary")
+            self.assertIsNone(driver.execute_script("return window.cleanupMethod"))
+            click("#queue-controls .btn-outline-danger")
+            click("#queue-controls dialog .btn-danger")
+            wait.until(
+                EC.text_to_be_present_in_element(
+                    (By.CSS_SELECTOR, "#queue-controls small[role=status]"), "7 entries removed"
+                )
+            )
+            self.assertEqual(driver.execute_script("return window.cleanupMethod"), "POST")
+            driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element_located((By.ID, "queue-controls")))
+            self.assertEqual(driver.switch_to.active_element.get_attribute("x-ref"), "queueToggle")
 
-        self.for_each_browser("cloud_pending_approvals", scenario)
+        self.for_each_browser("queue_scheduler_edits", scenario)
+
+    def test_member_reviews_own_waiting_job_without_admin_actions_on_mobile(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            wait.until(
+                lambda d: d.execute_script(
+                    "const root = document.querySelector('#job-queue-tab-content'); return root && Alpine.$data(root).loaded"
+                )
+            )
+            driver.execute_script(
+                """
+                const auth = Alpine.store('cloudAuth');
+                auth.authStatus.inUse = true;
+                auth.currentUser = {id: 42, is_admin: false, permissions: ['queue.view']};
+                const queue = Alpine.$data(document.getElementById('job-queue-tab-content'));
+                queue.stopPolling();
+                queue.queueBlockedJobs = [42, 43].map(user_id => ({
+                    job_id: 'approval-' + user_id, config_name: 'Job ' + user_id, user_id,
+                    provider: 'replicate', status: 'blocked', requires_approval: true, estimated_cost: 12.5,
+                }));
+                """
+            )
+            original = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, original["width"], original["height"])
+            driver.set_window_size(390, 844)
+            page = self._trainer_page(driver)
+            page.click_element(By.CSS_SELECTOR, ".filter-approval")
+            rows = driver.find_elements(By.CLASS_NAME, "job-queue-item")
+            self.assertEqual(len(rows), 1)
+            self.assertIn("Job 42", rows[0].text)
+            rows[0].send_keys(Keys.ENTER)
+            wait.until(
+                EC.text_to_be_present_in_element((By.CLASS_NAME, "job-details-body"), "Waiting for administrator approval")
+            )
+            self.assertFalse(driver.find_elements(By.CSS_SELECTOR, "[title='Approve this job'], [title='Reject this job']"))
+            page.click_element(By.CSS_SELECTOR, ".queue-back")
+            wait.until(EC.visibility_of(rows[0]))
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, "[x-ref='queueToggle']").is_displayed())
+            page.click_element(By.CSS_SELECTOR, "[x-ref='filters']")
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, "[x-model='adminUserFilter']").is_displayed())
+
+        self.for_each_browser("queue_member_review", scenario)
 
 
 class ReplicateSavedCredentialsTestCase(_TrainerPageMixin, WebUITestCase):
@@ -14448,90 +14488,71 @@ class CloudHardwareProfileSubmitTestCase(_CloudProviderPageMixin, WebUITestCase)
 
 
 class CloudUploadStatusTestCase(_TrainerPageMixin, WebUITestCase):
-    """Ensure uploading jobs appear in the cloud job list."""
+    """Ensure the unified queue includes uploading cloud jobs."""
 
     MAX_BROWSERS = 1
 
     def _seed_cloud_job(self, job_id: str, status: str, run_name: str, error_message: str | None = None) -> None:
-        from datetime import datetime, timezone
+        import asyncio
+        from unittest.mock import patch
 
-        from simpletuner.simpletuner_sdk.server.services.cloud.async_job_store import AsyncJobStore
         from simpletuner.simpletuner_sdk.server.services.cloud.base import JobType, UnifiedJob
-        from simpletuner.simpletuner_sdk.server.services.cloud.storage.base import get_default_config_dir
         from simpletuner.simpletuner_sdk.server.services.cloud.storage.job_repository import JobRepository
 
-        async def _seed() -> None:
-            for config_dir in {self.home_path / ".simpletuner", self.config_dir, get_default_config_dir()}:
-                config_dir.mkdir(parents=True, exist_ok=True)
-                await AsyncJobStore.reset_instance()
-                JobRepository.reset_instance()
-                store = await AsyncJobStore.get_instance(config_dir=config_dir)
-                job = UnifiedJob(
-                    job_id=job_id,
-                    job_type=JobType.CLOUD,
-                    provider="replicate",
-                    status=status,
-                    config_name="test-config",
-                    created_at=datetime.now(timezone.utc).isoformat(),
-                    error_message=error_message,
-                    metadata={"tracker_run_name": run_name},
-                )
-                await store.add_job(job)
+        with patch.dict(JobRepository._instances, clear=True):
+            repo = JobRepository(self.home_path / ".simpletuner" / "cloud" / "jobs.db")
+        job = UnifiedJob(
+            job_id=job_id,
+            job_type=JobType.CLOUD,
+            provider="replicate",
+            status=status,
+            config_name="test-config",
+            created_at=datetime.now(timezone.utc).isoformat(),
+            error_message=error_message,
+            metadata={"tracker_run_name": run_name},
+        )
+        asyncio.run(repo.add(job))
+        self.addCleanup(lambda: asyncio.run(repo.delete(job_id)))
 
-        import asyncio
-
-        asyncio.run(_seed())
-
-    def test_uploading_job_visible_in_cloud_list(self) -> None:
-        self.with_sample_environment()
-        secrets_path = self.home_path / ".simpletuner" / "secrets.json"
-        secrets_path.parent.mkdir(parents=True, exist_ok=True)
-        secrets_path.write_text(json.dumps({"REPLICATE_API_TOKEN": "r8_test_dummy"}), encoding="utf-8")
-
+    def test_uploading_job_visible_in_job_queue(self) -> None:
         self._seed_cloud_job("upload-test-1", "uploading", "Upload Smoke")
         self._seed_cloud_job("upload-failed-1", "failed", "Upload Failed", "Upload failed")
 
         def scenario(driver, _browser):
-            trainer_page = self._trainer_page(driver)
-            trainer_page.navigate_to_trainer()
+            driver.get(f"{self.base_url}/web/trainer#job_queue")
             self.dismiss_onboarding(driver)
-
+            wait = WebDriverWait(driver, 15)
             driver.execute_script(
-                "localStorage.setItem('cloud_onboarding', JSON.stringify({"
-                "data_understood: true, results_understood: true, cost_understood: true}));"
+                """
+                const original = window.fetch.bind(window);
+                window.fetch = (url, options) => {
+                    if (url === '/api/cloud/jobs/sync') {
+                        window.syncMethod = options.method;
+                        return Promise.resolve(Response.json({synced: 0, message: 'No new jobs'}));
+                    }
+                    return original(url, options);
+                };
+                """
             )
+            page = self._trainer_page(driver)
+            page.click_element(By.CSS_SELECTOR, ".queue-heading [x-ref='more']")
+            page.click_element(By.XPATH, "//button[normalize-space()='Sync Replicate']")
+            wait.until(lambda d: d.execute_script("return window.syncMethod === 'POST'"))
+            page.click_element(By.CSS_SELECTOR, ".job-queue-filters .queue-icon")
+            Select(driver.find_element(By.ID, "queue-source")).select_by_value("cloud")
+            search = wait.until(EC.element_to_be_clickable((By.ID, "queue-search")))
+            search.send_keys("Upload")
+            rows = (By.CLASS_NAME, "job-queue-list")
+            wait.until(EC.text_to_be_present_in_element(rows, "Upload Failed"))
+            wait.until(EC.text_to_be_present_in_element(rows, "Upload Smoke"))
+            self.assertIn("uploading", driver.find_element(*rows).text.lower())
+            search.send_keys(" Failed", Keys.ESCAPE)
+            wait.until_not(EC.text_to_be_present_in_element(rows, "Upload Smoke"))
+            row = wait.until(EC.element_to_be_clickable((By.CLASS_NAME, "job-queue-item")))
+            row.send_keys(Keys.ENTER)
+            wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "error-message"), "Upload failed"))
 
-            cloud_tab = WebDriverWait(driver, 10).until(
-                EC.element_to_be_clickable((By.CSS_SELECTOR, ".tab-btn[data-tab='cloud']"))
-            )
-            cloud_tab.click()
-
-            WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, "cloud-tab-content")))
-            trainer_page.wait_for_htmx()
-
-            loaded_job_names = self._show_configured_cloud_dashboard(driver, load_jobs=True)
-            self.assertIn("Upload Smoke", loaded_job_names)
-            self.assertIn("Upload Failed", loaded_job_names)
-
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    "const el = document.querySelector('#cloud-tab-content');"
-                    "const comp = window.Alpine && window.Alpine.$data ? window.Alpine.$data(el) : null;"
-                    "if (!comp || !Array.isArray(comp.jobs)) { return false; }"
-                    "const names = comp.jobs.map(job => job.metadata?.tracker_run_name);"
-                    "return names.includes('Upload Smoke') && names.includes('Upload Failed');"
-                )
-            )
-
-            upload_status = driver.execute_script(
-                "const el = document.querySelector('#cloud-tab-content');"
-                "const comp = window.Alpine && window.Alpine.$data ? window.Alpine.$data(el) : null;"
-                "const job = comp.jobs.find(j => j.metadata?.tracker_run_name === 'Upload Smoke');"
-                "return job ? job.status : null;"
-            )
-            self.assertEqual(upload_status, "uploading")
-
-        self.for_each_browser("test_uploading_job_visible_in_cloud_list", scenario)
+        self.for_each_browser("cloud_upload_in_job_queue", scenario)
 
 
 class CloudWebhookDraftInputTestCase(_TrainerPageMixin, WebUITestCase):
@@ -15201,9 +15222,13 @@ class FailedLocalJobContinueTestCase(_TrainerPageMixin, WebUITestCase):
     MAX_BROWSERS = 1
 
     def _continue_scenario(self, driver, *, missing_config=False, config_load_failure=False):
-        driver.get(f"{self.base_url}/web/trainer#cloud")
+        driver.get(f"{self.base_url}/web/trainer#job_queue")
         self.dismiss_onboarding(driver)
-        self._show_configured_cloud_dashboard(driver)
+        WebDriverWait(driver, 15).until(
+            lambda d: d.execute_script(
+                "const el = document.getElementById('job-queue-tab-content'); return el && Alpine.$data(el).loaded"
+            )
+        )
         driver.execute_script(
             """
             window.__continueRequests = [];
@@ -15227,14 +15252,14 @@ class FailedLocalJobContinueTestCase(_TrainerPageMixin, WebUITestCase):
                     event.preventDefault();
                 }
             });
-            const comp = Alpine.$data(document.querySelector('#cloud-tab-content'));
+            const comp = Alpine.$data(document.querySelector('#job-queue-tab-content'));
             comp.stopPolling();
             comp.jobs = [{job_id: 'failed-job', job_type: 'local', provider: 'local',
                 status: 'failed', config_name: arguments[0], created_at: new Date().toISOString(),
                 metadata: {env_name: arguments[0], runtime_config: {
                     '--tracker_project_name': 'portraits', '--tracker_run_name': 'shared-run'
                 }}}];
-            comp.selectedJob = null;
+            comp.selectedId = null;
             window.__selectedJobs = 0;
             comp.selectJob = () => { window.__selectedJobs++; };
             """,
@@ -15245,7 +15270,7 @@ class FailedLocalJobContinueTestCase(_TrainerPageMixin, WebUITestCase):
         name = driver.find_element(By.CSS_SELECTOR, ".job-name")
         self.assertEqual(name.text, "portraits / shared-run")
         self.assertEqual(name.get_attribute("title"), "portraits / shared-run")
-        driver.execute_script("Alpine.$data(document.querySelector('#cloud-tab-content')).jobSearchQuery = 'PORTRAITS';")
+        driver.execute_script("Alpine.$data(document.querySelector('#job-queue-tab-content')).jobSearchQuery = 'PORTRAITS';")
         self.assertEqual(len(driver.find_elements(By.CSS_SELECTOR, ".job-continue-btn")), 1)
         self.dismiss_onboarding(driver)
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", button)

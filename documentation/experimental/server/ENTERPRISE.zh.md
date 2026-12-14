@@ -279,7 +279,7 @@ curl -X POST http://localhost:8080/api/approvals/rules \
 
 *   **优先级:** Admin > Lead > Researcher > Viewer
 *   **并发限制:** 全局与用户级别
-    *   UI 更新：**Cloud 选项卡 → Job Queue 面板**（仅管理员）
+    *   UI 更新：**Job Queue → Scheduler → Limits**（仅管理员）
     *   API 更新：`POST /api/queue/concurrency`，例如 `{"max_concurrent": 10, "user_max_concurrent": 3}`
 
 ### 任务状态轮询（无需 Webhook）
@@ -564,7 +564,7 @@ SimpleTuner 不支持任务依赖或多步骤工作流（一个任务输出作�
 | OIDC/LDAP | Administration → Auth | `/api/auth/external/providers` |
 | 用户 | Administration → Users | `/api/users` |
 | 审计日志 | Sidebar → Audit Log | `/api/audit` |
-| 队列 | Cloud 选项卡 → Job Queue | `/api/queue/concurrency` |
+| 队列 | Job Queue → Scheduler → Limits | `/api/queue/concurrency` |
 | 审批 | Administration → Approvals | `/api/approvals/requests` |
 
 当未配置认证（单用户模式）或用户具备管理员权限时才会显示 Administration 区域。
