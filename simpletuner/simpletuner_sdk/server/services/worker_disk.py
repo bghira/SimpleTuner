@@ -293,6 +293,7 @@ async def estimate_disk(config, store, inputs, user, *, environment=None):
 
 async def estimate_launch_disk(config, store, workers, user, *, environment=None):
     from .cloud.vast_client import VAST_WORKER_IMAGE
+    from .cloud.vast_volume import data_volume_id
     from .cloud.worker_costs import worker_costs
 
     rentals = [worker for worker in workers if worker.provider == "vast"]
@@ -311,7 +312,9 @@ async def estimate_launch_disk(config, store, workers, user, *, environment=None
             filters = (worker.vast_rental or {}).get("filters") or {}
             requested = str(filters.get("disk_gb") or worker.labels.get("vast_disk_gb", ""))
             gb = int(requested) if requested.isascii() and requested.isdecimal() else None
-        disk["allocations"].append({"name": worker.name, "gb": gb, "reported": reported})
+        disk["allocations"].append(
+            {"name": worker.name, "gb": gb, "reported": reported, "volume_id": data_volume_id(worker, user.id)}
+        )
 
     qualifier = "at least " if disk["partial"] or disk["cache_partial"] else ""
     for space in (disk, disk.get("copy")):

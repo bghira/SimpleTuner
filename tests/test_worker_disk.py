@@ -316,6 +316,8 @@ class WorkerDiskTest(unittest.TestCase):
             worker("unknown"),
             worker("other", provider="worker"),
         ]
+        hosts[0].user_id = 7
+        hosts[0].vast_rental.update(volume_id=12, volume_data=True)
         estimate = dict(
             disk_gb=30, resume_disk_gb=40, copy=dict(disk_gb=50, resume_disk_gb=60), partial=False, cache_partial=True
         )
@@ -332,6 +334,7 @@ class WorkerDiskTest(unittest.TestCase):
         self.assertEqual(len(disk["copy"]["resume_warnings"]), 3)
         self.assertIn("pool has 50 GB requested", disk["copy"]["resume_warnings"][-1])
         self.assertIsNone(disk["allocations"][-1]["gb"])
+        self.assertEqual([a["volume_id"] for a in disk["allocations"]], [12, None, None, None])
 
     def test_marketplace_includes_container_before_rounding_cosmos_estimate(self):
         from simpletuner.simpletuner_sdk.server.routes import datasets, training

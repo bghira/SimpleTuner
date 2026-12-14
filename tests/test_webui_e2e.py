@@ -12505,7 +12505,8 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertTrue(driver.find_element(By.CSS_SELECTOR, cleanup).is_selected())
             self.assertIn("15 minutes", driver.find_element(By.ID, "vast-delete-help").text)
             click(cleanup)
-            click(".vast-worker-dialog input[type=checkbox]")
+            self.assertFalse(driver.find_element(By.ID, "vast-volume-data").is_displayed())
+            click("#vast-storage-only")
             click(".vast-worker-dialog fieldset button")
             wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "Vast instance #99"))
             body = driver.execute_script("return window.vastWorker")
@@ -13025,7 +13026,14 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             with patch.dict(WorkerRepository._instances, clear=True):
                 workers = WorkerRepository(self.home_path / ".simpletuner" / "cloud" / "workers.db")
                 asyncio.run(
-                    workers.update_worker(worker["worker_id"], {"provider": "vast", "labels": {"vast_disk_gb": "1"}})
+                    workers.update_worker(
+                        worker["worker_id"],
+                        {
+                            "provider": "vast",
+                            "labels": {"vast_disk_gb": "1"},
+                            "vast_rental": {"volume_id": 12, "volume_data": True},
+                        },
+                    )
                 )
             auth = {"X-Worker-Token": worker["token"]}
             requests.post(
@@ -13069,6 +13077,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 )
                 self.assertEqual(copy.first_selected_option.text, "Use existing worker paths")
                 self.assertIn("Dataset transfer · 0 B", output.text)
+                self.assertIn("Vast volume #12", output.text)
                 self.assertIn("12 B per worker", output.text)
                 warning = output.find_element(By.CSS_SELECTOR, ".alert-warning[role=alert]")
                 self.assertIn(f"{name} has 1 GB requested", warning.text)
@@ -13188,6 +13197,62 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             wait.until(EC.text_to_be_present_in_element((By.ID, "storage-panel-targets"), "Launch R2"))
 
         self.for_each_browser("vast_cloud_training_and_queue", scenario)
+
+    def test_vast_volume_data_requires_an_explicit_choice_for_each_deployment(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 15)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                const root = '/api/cloud/providers/vast/';
+                window.fetch = async (url, options = {}) => {
+                    if (url === root + 'settings') {
+                        const data = await (await original(url, options)).json();
+                        return Response.json({...data, server_key:true, orchestrator_url:'https://example.test'});
+                    }
+                    if (url === root + 'volumes') return Response.json({volumes:[
+                        {id: 12, machine_id: 123, size_gb: 60, usd_per_hour: 0.01, attached: false}
+                    ]});
+                    if (url === root + 'workers') {
+                        window.rental = JSON.parse(options.body);
+                        return Response.json({worker_id:'test', instance_id:99, deployment:'running'});
+                    }
+                    if (typeof url === 'string' && url.startsWith(root + 'offers?')) {
+                        return Response.json({offers:[{id: 12, host_id: 31, machine_id: 123, storage_usd_per_gb_month: 0.12,
+                            gpu_name:'RTX 4090', num_gpus:1, vram_mib:24474, geolocation:'Oregon, US', usd_per_hour:0.3,
+                            duration_seconds:86400, download_mbps:3000, upload_mbps:1500}]});
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+
+            def click(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", element)
+                element.click()
+
+            click("[data-provider-tab='vast']")
+            click("#vast-tab-volumes")
+            click("#cloud-vast-volumes tbody .btn-outline-info")
+            click(".vast-offer button")
+            for attempt in range(2):
+                click(".vast-selected .vast-detail-content .btn-primary")
+                option = wait.until(EC.element_to_be_clickable((By.ID, "vast-volume-data")))
+                self.assertFalse(option.is_selected())
+                click("#vast-volume-data")
+                wait.until(EC.text_to_be_present_in_element((By.CLASS_NAME, "vast-worker-dialog"), "5.2.0-cu132-vast.1"))
+                if not attempt:
+                    click(".vast-worker-dialog button")
+                    wait.until(EC.invisibility_of_element_located((By.ID, "vast-volume-data")))
+            self.assertIsNone(driver.execute_script("return window.rental"))
+            click(".vast-worker-dialog fieldset button")
+            body = wait.until(lambda d: d.execute_script("return window.rental"))
+            self.assertEqual((body["deployment"], body["volume_id"], body["volume_data"]), ("running", 12, True))
+
+        self.for_each_browser("vast_volume_data", scenario)
 
     def test_volume_lifecycle_requires_confirmation_and_filters_gpu_by_volume(self):
 

@@ -89,6 +89,8 @@ docker run --rm --gpus all --shm-size=16g \
 
 On Vast.ai, use Entrypoint launch mode with `simpletuner worker` as the container command. The SSH and Jupyter launch modes replace the image's entrypoint. On Runpod, use the same command in the Pod template.
 
+In the WebUI, open **Vast.ai → Volumes**, find GPUs on the volume’s machine, then enable **Store dataset copies and training caches on this volume** when deploying a worker. This uses the 5.2.0 image. At launch, choose **Copy from this server** to transfer local files. The worker uses the `simpletuner-data` folder under `/workspace` for approved copies and for default and relative local cache paths in managed datasets. Absolute paths, remote stores and output settings stay unchanged. Copies expire when the worker runs cleanup. Caches survive instance deletion. Check space on both disks. Vast bills the volume separately until you delete it.
+
 Use an NVIDIA host with a driver that supports CUDA 13.2. Test the image on the target GPU before reusing it as a provider default.
 
 ## Additional Configuration

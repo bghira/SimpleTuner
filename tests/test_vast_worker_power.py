@@ -1324,7 +1324,10 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_replacement_requires_the_original_volume_and_mounts_it(self):
         await self.deleted_rental()
-        self.terms["volume_id"] = 52
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_VOLUME_IMAGE
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import volume_worker_args
+
+        self.terms.update(volume_id=52, volume_data=True, image=VAST_VOLUME_IMAGE)
         await self.repo.update_worker(self.worker.worker_id, {"vast_rental": self.terms})
         volume = SimpleNamespace(id=52, machine_id=55, attached=True)
         with patch.object(VastClient, "list", return_value=SimpleNamespace(volumes=[volume])):
@@ -1335,6 +1338,8 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.contracts[0]["volume_info"], {"mount_path": "/workspace", "create_new": False, "volume_id": 52}
         )
+        self.assertEqual(self.contracts[0]["args"], volume_worker_args())
+        self.assertEqual(self.contracts[0]["image"], VAST_VOLUME_IMAGE)
 
     async def test_lost_create_response_reconciles_by_identity_and_stops_without_duplicate(self):
         await self.deleted_rental()

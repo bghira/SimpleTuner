@@ -431,6 +431,7 @@ window.cloudVastMarketplace = function() {
         workerError: '',
         workerBusy: false,
         storageOnly: false,
+        volumeData: false,
         deleteStopped: true,
         workerRequestId: null,
         offers: [],
@@ -685,6 +686,7 @@ window.cloudVastMarketplace = function() {
             this.workerRequestId = newWorkerRequestId();
             this.workerError = '';
             this.storageOnly = false;
+            this.volumeData = false;
             this.deleteStopped = true;
             this.$refs.workerDialog.showModal();
         },
@@ -707,6 +709,7 @@ window.cloudVastMarketplace = function() {
                     request_id: this.workerRequestId, deployment,
                     add_to_pool: this.workerPoolName || undefined,
                     delete_stopped: deployment === 'manual' ? undefined : this.deleteStopped,
+                    volume_data: deployment !== 'manual' && this.searchFilters?.volume_id ? this.volumeData : undefined,
                 });
                 if (this.workerPoolName) {
                     this.preferences = this.workerResult.preferences;

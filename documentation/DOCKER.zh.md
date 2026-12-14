@@ -89,6 +89,8 @@ docker run --rm --gpus all --shm-size=16g \
 
 在 Vast.ai 上选择 Entrypoint 启动模式，并将容器命令设为 `simpletuner worker`。SSH 和 Jupyter 模式会替换镜像的入口点。在 Runpod 中使用相同的 Pod 模板命令。
 
+在 WebUI 中打开 **Vast.ai → Volumes**，搜索卷所在机器上的 GPU，部署工作节点时勾选 **Store dataset copies and training caches on this volume**。该选项使用 5.2.0 镜像。启动训练时选择 **Copy from this server** 即可传输本地文件。工作节点将获准复制的数据以及托管数据集中采用默认路径或相对路径的本地缓存存放在 `/workspace` 下的 `simpletuner-data` 目录。绝对路径、远程存储和输出设置保持不变。工作节点执行清理时会删除过期的副本。删除实例后缓存仍然保留。请检查两块磁盘的可用空间。Vast 对卷单独计费，直到你删除该卷。
+
 请选用驱动支持 CUDA 13.2 的 NVIDIA 主机。将镜像设为提供商的默认项之前，请在目标 GPU 上测试。
 
 ## 额外配置

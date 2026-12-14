@@ -264,6 +264,7 @@ async def _replacement_terms(client, worker, job):
         "image": image,
         "gpu_name": offer.gpu_name,
         "volume_id": volume_id,
+        "volume_data": terms.get("volume_data", False),
         "filters": filters,
         "hourly": offer.usd_per_hour,
         "storage": offer.storage_usd_per_gb_month,
@@ -277,6 +278,8 @@ async def _replacement_terms(client, worker, job):
         "Volume": f"Volume #{volume_id}" if volume_id else "No attached volume",
         "Docker image": image,
     }
+    if quote["volume_data"]:
+        details["Volume"] += " · Dataset copies and training caches"
     return offer, quote, details
 
 
@@ -421,6 +424,7 @@ async def start_for_job(manager, worker, job, instance_id):
                     url=remote.advertised_url,
                     storage_only=False,
                     volume_id=terms.get("volume_id"),
+                    volume_data=terms.get("volume_data", False),
                     disk_gb=terms["filters"].get("disk_gb", VAST_WORKER_DISK_GB),
                     image=terms["image"],
                 )

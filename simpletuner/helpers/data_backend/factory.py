@@ -61,7 +61,11 @@ from simpletuner.helpers.configuration.template_vars import resolve_dataset_conf
 from simpletuner.helpers.data_backend.aws import S3DataBackend
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.bucket_report import BucketReport
-from simpletuner.helpers.data_backend.cache_paths import cache_only_directory, default_vae_cache_dir
+from simpletuner.helpers.data_backend.cache_paths import (
+    cache_only_directory,
+    default_text_embed_backend,
+    default_vae_cache_dir,
+)
 from simpletuner.helpers.data_backend.caption_dataset import CaptionDataset
 from simpletuner.helpers.data_backend.caption_sampler import CaptionSampler
 from simpletuner.helpers.data_backend.csv_url_list import CSVDataBackend
@@ -1087,29 +1091,16 @@ def ensure_text_embed_backends_present(args, data_backend_config: List[Dict[str,
         backend for backend in text_backends if not backend.get("disabled", False) and not backend.get("disable", False)
     ]
     if not enabled_text_backends:
-        existing_ids = {backend.get("id") for backend in data_backend_config if backend.get("id")}
-        base_id = "text-embeds"
-        candidate_id = base_id
-        suffix = 1
-        while candidate_id in existing_ids:
-            candidate_id = f"{base_id}-{suffix}"
-            suffix += 1
-
         model_family = str(getattr(args, "model_family", "base") or "base")
         output_dir = _get_arg_value(args, "output_dir", None)
         if not output_dir:
             output_dir = os.path.join(os.getcwd(), ".simpletuner_output")
         cache_dir = os.path.join(str(output_dir), "cache", "text", model_family)
 
-        auto_backend: Dict[str, Any] = {
-            "id": candidate_id,
-            "type": "local",
-            "dataset_type": "text_embeds",
-            "cache_dir": cache_dir,
-            "default": True,
-            "write_batch_size": getattr(args, "write_batch_size", None) or 128,
-        }
-        info_log(f"No text_embeds dataset provided; generating default text embed backend '{candidate_id}' at {cache_dir}.")
+        auto_backend = default_text_embed_backend(data_backend_config, cache_dir, getattr(args, "write_batch_size", None))
+        info_log(
+            f"No text_embeds dataset provided; generating default text embed backend '{auto_backend['id']}' at {cache_dir}."
+        )
         data_backend_config.append(auto_backend)
         text_backends = [auto_backend]
         enabled_text_backends = text_backends

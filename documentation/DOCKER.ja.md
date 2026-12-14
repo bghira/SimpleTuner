@@ -89,6 +89,8 @@ docker run --rm --gpus all --shm-size=16g \
 
 Vast.ai では Entrypoint モードを選び、コンテナコマンドに `simpletuner worker` を指定します。SSH と Jupyter モードではイメージのエントリーポイントが置き換わります。Runpod では Pod テンプレートに同じコマンドを指定します。
 
+WebUI の **Vast.ai → Volumes** でボリュームのあるマシンの GPU を検索し、ワーカーのデプロイ時に **Store dataset copies and training caches on this volume** を有効にします。イメージは 5.2.0 です。ローカルファイルを転送するには、学習開始時に **Copy from this server** を選びます。ワーカーは承認済みのコピーと、管理対象データセットの既定または相対パスのローカルキャッシュを `/workspace` 配下の `simpletuner-data` に保存します。絶対パス、リモートストレージ、出力設定は変わりません。期限切れのコピーはワーカーのクリーンアップ時に削除されます。インスタンスを削除してもキャッシュは残ります。両方のディスクの空き容量を確認してください。Vast のボリューム料金はボリュームを削除するまで別途発生します。
+
 CUDA 13.2 に対応するドライバーを搭載した NVIDIA ホストを使ってください。プロバイダーのデフォルトにする前に、対象の GPU でイメージをテストしてください。
 
 ## 追加設定
