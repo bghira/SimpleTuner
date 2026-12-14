@@ -418,6 +418,8 @@ Data augmentation के लिए tag-based captions के deterministic shuff
 
 इससे क्रम से `photos-768` और `photos-1024` बनते हैं। बाकी सेटिंग्स समान रहती हैं और VAE कैश अलग-अलग `cache/vae/photos/768` और `cache/vae/photos/1024` में रहते हैं। दोहराए गए मान केवल एक बार गिने जाते हैं। एक मान वाली सूची में भी ID के अंत में आकार जुड़ता है। पथ में आकार की जगह चुनने के लिए `cache/vae/{resolution}/photos` जैसा पथ दें। `text_embeds` और `image_embeds` साझा रहते हैं। कंडीशनिंग डेटा के लिए दोनों प्रविष्टियों में एक ही सूची दें और कंडीशनिंग डेटासेट की मूल ID का संदर्भ दें।
 
+इस उदाहरण में `cache_file_suffix` को `buckets` पर सेट करने से `buckets-768` और `buckets-1024` बनते हैं। सफ़िक्स में आकार की जगह चुनने के लिए `{resolution}` का उपयोग करें। S3 के लिए `cache_dir_vae` में बकेट के सापेक्ष प्रीफ़िक्स दें। अगर `aws_data_prefix` में कई स्रोत प्रीफ़िक्स हैं, तो बकेट के इंडेक्स और मेटाडेटा पहले प्रीफ़िक्स में सहेजे जाते हैं। एक ही नाम वाली फ़ाइलों को अलग रखने के लिए VAE कैश की हर कुंजी में उसका स्रोत प्रीफ़िक्स बना रहता है।
+
 - **resolution_type=area:** final image size megapixel count पर निर्भर है — यहाँ 1.05 का मान 1024^2 (1024x1024) कुल pixel area के आसपास aspect buckets देगा, ~1_050_000 pixels।
 - **resolution_type=pixel_area:** `area` जैसा, लेकिन megapixels की जगह pixels में मापा जाता है। यहाँ 1024 का मान 1024^2 (1024x1024) कुल pixel area के आसपास aspect buckets देगा, ~1_050_000 pixels।
 - **resolution_type=pixel:** final image size का छोटा edge इस मान पर निर्धारित होगा।

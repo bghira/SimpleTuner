@@ -14,7 +14,7 @@ import torch
 from diffusers.models.autoencoders.vae import DiagonalGaussianDistribution
 from PIL import Image
 
-from simpletuner.helpers.caching.vae import VAECache, prepare_sample
+from simpletuner.helpers.caching.vae import VAECache, legacy_vae_cache_filename, prepare_sample
 from simpletuner.helpers.data_backend.base import BaseDataBackend
 from simpletuner.helpers.data_backend.dataset_runtime import DatasetRuntime
 from simpletuner.helpers.data_backend.local import LocalDataBackend
@@ -236,6 +236,39 @@ class TestVaeCacheTraversal(unittest.TestCase):
                 ["latents/old.pt", "latents/new.pt"],
             )
             self.assertEqual(json.loads(cache._artifact_inventory.read_text()), {})
+
+    def test_multiple_s3_sources_keep_same_named_latents_separate(self):
+        def key(path, prefixes):
+            return legacy_vae_cache_filename(path, prefixes, "latents/128", hash_filenames=False)[0]
+
+        roots = ["train/", "other/"]
+        self.assertEqual(key("train/day/photo.png", roots), "latents/128/train/day/photo.pt")
+        self.assertEqual(key("other/day/photo.png", roots), "latents/128/other/day/photo.pt")
+        self.assertEqual(key("train/day/photo.png", ["train/"]), key("train/day/photo.png", "train/"))
+
+    def test_s3_scan_and_clear_exclude_sibling_resolutions_even_with_old_inventory(self):
+        from simpletuner.helpers.data_backend.aws import S3DataBackend
+
+        with TemporaryDirectory() as directory, patch("simpletuner.helpers.data_backend.aws.boto3.client"):
+            cache = VAECache.__new__(VAECache)
+            cache.id = "photos-128"
+            cache.cache_dir = "latents/128"
+            cache.cache_data_backend = S3DataBackend(cache.id, "artifacts", None)
+            cache.max_workers = cache.read_batch_size = cache.write_batch_size = 1
+            cache._artifact_inventory = Path(directory) / "inventory.json"
+            small, large = "latents/128/photo.pt", "latents/1280/photo.pt"
+            paginate = cache.cache_data_backend.client.get_paginator.return_value.paginate
+            paginate.side_effect = lambda **kw: [
+                {"Contents": [{"Key": key} for key in (small, large) if key.startswith(kw["Prefix"])]}
+            ]
+            cache._read_from_storage_concurrently = Mock(side_effect=lambda keys, hide_errors: zip(keys, keys))
+            self.assertEqual(list(cache._refresh_artifact_files()), [small])
+            self.assertEqual(list(cache.scan_cache_contents()), [(small, small)])
+
+            cache._artifact_inventory.write_text(json.dumps({small: False, large: False}))
+            cache._artifact_file_keys = None
+            cache.clear_cache()
+            cache.cache_data_backend.client.delete_object.assert_called_once_with(Bucket="artifacts", Key=small)
 
     def test_cache_scan_streams_keys_from_the_bound_artifact_store(self):
         cache = VAECache.__new__(VAECache)

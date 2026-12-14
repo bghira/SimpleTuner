@@ -204,6 +204,20 @@ class TestTrainingSample(unittest.TestCase):
         }
         self.enterContext(patch.object(StateTracker, "datasets", datasets))
 
+    def test_multiple_s3_prefixes_preserve_pairing_keys(self):
+        from simpletuner.helpers.data_backend.base import conditioning_file_path
+        from simpletuner.helpers.utils.pathing import normalize_data_path
+
+        roots = ["train/", "other/"]
+        source = MagicMock()
+        source.get_abs_path.side_effect = lambda key: key
+        self._bind_pair(source, roots, roots)
+        path = "other/day/photo.png"
+        pairing_key = normalize_data_path(path, roots)
+        self.assertEqual(conditioning_file_path(pairing_key, roots, {}), path)
+        sample = TrainingSample(self.image, "conditioning", self.image_metadata, image_path=path)
+        self.assertEqual(sample.training_sample_path("source"), path)
+
     def test_training_sample_path_preserves_relative_source_key_for_empty_source_root(self):
         class SourceBackend:
             def get_abs_path(self, sample_path):

@@ -73,6 +73,11 @@ def expand_dataset_resolutions(datasets: list[dict]) -> list[dict]:
             entry = deepcopy(dataset)
             entry["id"] = f"{dataset_id}-{value}"
             entry["resolution"] = value
+            if suffix := entry.pop("cache_file_suffix", None):
+                suffix = str(suffix)
+                entry["cache_file_suffix"] = (
+                    suffix.replace("{resolution}", str(value)) if "{resolution}" in suffix else f"{suffix}-{value}"
+                )
             if path := entry.get("cache_dir_vae"):
                 entry["cache_dir_vae"] = (
                     path.replace("{resolution}", str(value)) if "{resolution}" in path else os.path.join(path, str(value))

@@ -152,7 +152,13 @@ class ImageBackendConfig(BaseBackendConfig):
 
         config.metadata_backend = backend_dict.get("metadata_backend")
         config.caption_strategy = backend_dict.get("caption_strategy")
-        for key in ("only_instance_prompt", "instance_prompt", "prepend_instance_prompt", "disable_multiline_split"):
+        for key in (
+            "cache_file_suffix",
+            "only_instance_prompt",
+            "instance_prompt",
+            "prepend_instance_prompt",
+            "disable_multiline_split",
+        ):
             if key in backend_dict:
                 config.config[key] = backend_dict[key]
 
