@@ -9,14 +9,13 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Iterable
 
 import numpy as np
 import torch
 from PIL import Image
 
-from simpletuner.cog_config import COG_NSFW_CLASSIFIER_MODELS, cog_nsfw_model_dir
+from simpletuner.cog_config import needs_default_vit_processor
 
 logger = logging.getLogger(__name__)
 
@@ -194,13 +193,7 @@ def extract_classifier_frames(sample: Any, frame_count: int = 3, selection: str 
 def _load_image_processor(model_id: str):
     from transformers import AutoImageProcessor, ViTImageProcessor
 
-    # This 224px ViT ships weights and model config without a processor.
-    baked_dir = cog_nsfw_model_dir("hf_hoangtrung")
-    if model_id == COG_NSFW_CLASSIFIER_MODELS["hf_hoangtrung"] or (
-        Path(model_id) == baked_dir
-        and not (baked_dir / "preprocessor_config.json").exists()
-        and not (baked_dir / "processor_config.json").exists()
-    ):
+    if needs_default_vit_processor(model_id):
         return ViTImageProcessor()
     return AutoImageProcessor.from_pretrained(model_id, trust_remote_code=False)
 
