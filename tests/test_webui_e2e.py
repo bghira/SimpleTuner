@@ -689,6 +689,83 @@ class ConfigureWorkerTestCase(WebUITestCase):
 
         self.for_each_browser("configure_vast_cleanup", scenario)
 
+    def test_worker_volume_confirmation_and_next_rental(self):
+        def scenario(driver, _):
+            driver.get(f"{self.base_url}/web/trainer#workers")
+            wait = WebDriverWait(driver, 15)
+            table = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "#workers-tab-content table")))
+            self.dismiss_onboarding(driver)
+            driver.execute_script(
+                """
+                const fetch = window.fetch;
+                const base = '/api/cloud/providers/vast/workers/pinned/';
+                const worker = {worker_id: 'pinned', name: 'Volume fixture', worker_type: 'persistent', status: 'offline',
+                                provider: 'vast', labels: {vast_machine:'99', vast_host:'13'}, can_manage_vast_image:true};
+                window.writes = [];
+                let selection = null;
+                window.fetch = async (url, options = {}) => {
+                    if (url === '/api/admin/workers') return Response.json({workers:[worker]});
+                    if (url === base + 'image') return Response.json({current:'5.1.1-cu132-vast.1', tags:[]});
+                    if (url === base + 'volume-offers?size_gb=60') return Response.json({offers:[
+                        {id:33, machine_id:99, available_gb:80, usd_per_hour:0.01}
+                    ]});
+                    if (url === base + 'volumes') {
+                        if (options.method === 'POST') {
+                            const body = JSON.parse(options.body);
+                            window.writes.push(body);
+                            selection = {volume_id:12, volume_data:body.volume_data};
+                            return Response.json({success:true, volume_id:12, scheduled:true}, {status:201});
+                        }
+                        if (options.method === 'PUT') {
+                            const body = JSON.parse(options.body);
+                            window.writes.push(body);
+                            selection = body.volume_id ? body : null;
+                        }
+                        return Response.json({volumes:[], next_volume:selection});
+                    }
+                    return fetch(url, options);
+                };
+                """
+            )
+
+            def click(selector):
+                button = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'});", button)
+                button.click()
+
+            click('#workers-tab-content button[title="Refresh workers"]')
+            wait.until(lambda _: "Volume fixture" in table.text)
+            click('#workers-tab-content button[title="Configure Worker"]')
+            driver.find_element(By.CSS_SELECTOR, 'dialog[open] [role="tab"][aria-selected="true"]').send_keys(Keys.END)
+            panel = 'dialog[open] fieldset:has([x-model="disk.name"]) '
+            click(panel + "summary")
+            name = driver.find_element(By.CSS_SELECTOR, panel + '[x-model="disk.name"]')
+            name.send_keys("training", Keys.ENTER)
+            click(panel + "details .btn-outline-primary")
+            click(panel + "details .btn-primary")
+            alert = wait.until(EC.alert_is_present())
+            self.assertIn("machine #99", alert.text)
+            self.assertIn("$7.20 for 30 days", alert.text)
+            alert.dismiss()
+            self.assertFalse(driver.execute_script("return window.writes"))
+            click(panel + '[x-model="disk.persist"]')
+            click(panel + "details .btn-primary")
+            wait.until(EC.alert_is_present()).accept()
+            selection = (By.CSS_SELECTOR, panel + ".worker-address")
+            wait.until(EC.text_to_be_present_in_element(selection, "Next rental · #12"))
+            self.assertIn("Datasets and caches", driver.find_element(*selection).text)
+            self.assertEqual(
+                driver.execute_script("return window.writes"),
+                [
+                    {"offer_id": 33, "size_gb": 60, "name": "training", "max_usd_per_hour": 0.01, "volume_data": True},
+                ],
+            )
+            click(panel + ".worker-address button")
+            wait.until(EC.invisibility_of_element_located(selection))
+            self.assertIsNone(driver.execute_script("return window.writes[1].volume_id"))
+
+        self.for_each_browser("configure_vast_volume", scenario)
+
     def test_change_vast_worker_image(self):
         def scenario(driver, _):
             driver.get(f"{self.base_url}/web/trainer#workers")
@@ -13265,7 +13342,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 """
                 const original = window.fetch.bind(window);
                 const root = '/api/cloud/providers/vast/';
-                let owned = false, keySaved = false;
+                let owned = true, keySaved = false;
                 window.volumeWrites = [];
                 window.vastVolumeFilter = null;
                 window.fetch = async (url, options = {}) => {
@@ -13287,17 +13364,9 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                             usd_per_hour: 0.01, attached: false
                         }] : []});
                     }
-                    if (path === 'volume-offers') return Response.json({offers: [
-                        {id: 33, machine_id: 99, available_gb: 80, usd_per_hour: 0.01}
-                    ]});
                     if (path === 'offers') {
                         window.vastVolumeFilter = Object.fromEntries(request.searchParams);
                         return Response.json({offers: []});
-                    }
-                    if (path === 'volumes' && options.method === 'POST') {
-                        owned = true;
-                        window.volumeWrites.push(JSON.parse(options.body));
-                        return Response.json({success: true, volume_id: 12}, {status: 201});
                     }
                     if (path === 'volumes/12' && options.method === 'DELETE') {
                         owned = false;
@@ -13328,13 +13397,10 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             drawer.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
             wait.until(EC.text_to_be_present_in_element((By.ID, "cloud-settings-panel"), "Vast.ai API key saved."))
             drawer.find_element(By.CSS_SELECTOR, "button[aria-label='Close configuration']").click()
-            click("New Volume")
-            wait.until(EC.element_to_be_clickable((By.ID, "vast-volume-name"))).send_keys("training")
-            click("Find volume offers")
-            click("Rent volume")
-            self.assertIn("$7.20 for 30 days", driver.find_element(By.ID, "cloud-vast-volumes").text)
-            self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 0)
-            click("Confirm")
+            inventory = driver.find_element(By.ID, "cloud-vast-volumes")
+            self.assertNotIn("New Volume", inventory.text)
+            self.assertIn("Configure Worker", inventory.text)
+            self.assertIn("$7.20 for 30 days", inventory.text)
             click("Find GPUs on this host")
             wait.until(lambda d: d.execute_script("return typeof window.finishVolumeEstimate === 'function'"))
             self.assertIsNone(driver.execute_script("return window.vastVolumeFilter"))
@@ -13345,15 +13411,11 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
             self.assertFalse(driver.find_element(By.ID, "cloud-vast-volumes").is_displayed())
             click("Volumes")
             click("Delete volume")
-            self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 1)
+            self.assertEqual(driver.execute_script("return window.volumeWrites.length"), 0)
             click("Cancel")
             click("Delete volume")
             click("Confirm")
-            wait.until(lambda d: d.execute_script("return window.volumeWrites[1] === 'deleted'"))
-            self.assertEqual(
-                driver.execute_script("return window.volumeWrites[0]"),
-                {"offer_id": 33, "size_gb": 60, "name": "training", "max_usd_per_hour": 0.01},
-            )
+            wait.until(lambda d: d.execute_script("return window.volumeWrites[0] === 'deleted'"))
 
             click("Set up storage targets")
             wait.until(EC.visibility_of_element_located((By.ID, "storage-panel-targets")))

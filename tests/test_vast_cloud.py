@@ -861,8 +861,70 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.get(self.path, params={"volume_id": 12})).status_code, 200)
             self.assertEqual((await self.client.get(self.path, params={"volume_id": 13})).status_code, 404)
 
-    async def test_volume_create_revalidates_quote_before_renting(self):
+    async def volume_worker(self):
         self.use_volume_key()
+        self.enterContext(patch.object(vast, "get_worker_repository", return_value=self.repo))
+        await self.repo.create_worker(
+            Worker(
+                "pinned",
+                "Vast",
+                WorkerType.PERSISTENT,
+                WorkerStatus.IDLE,
+                hash_token("token"),
+                self.user.id,
+                provider="vast",
+                labels={"vast_instance": "42", "vast_machine": "99", "vast_host": "31"},
+                vast_rental={"account": 9, "volume_id": 5},
+            )
+        )
+        return self.base + "/workers/pinned"
+
+    async def test_volume_changes_require_a_stable_standalone_worker(self):
+        worker = await self.volume_worker()
+        path = worker + "/volumes"
+        body = {"offer_id": 33, "size_gb": 60, "name": "training", "max_usd_per_hour": 0.03, "volume_data": True}
+        await self.repo.update_worker("pinned", {"power_session": {"creating": 11}})
+        self.assertEqual((await self.client.post(path, json=body)).status_code, 409)
+        self.assertEqual((await self.client.put(path, json={"volume_id": None})).status_code, 409)
+        await self.repo.update_worker("pinned", {"power_session": None, "labels": {"vast_machine": "99"}})
+        self.assertEqual((await self.client.post(path, json=body)).status_code, 422)
+        self.assertEqual((await self.client.put(path, json={"volume_id": 12})).status_code, 409)
+        for labels in ({"vast_host": "31"}, {"vast_machine": "99", "worker_pool": "pool"}):
+            await self.repo.update_worker("pinned", {"labels": labels})
+            self.assertEqual((await self.client.get(worker + "/volume-offers?size_gb=60")).status_code, 409)
+
+    async def test_volume_selection_is_owned_reversible_and_does_not_change_the_current_mount(self):
+        worker = await self.volume_worker()
+        path = worker + "/volumes"
+        volumes = [self.volume(), dict(self.volume(), id=14, machine_id=100), dict(self.volume(attached=True), id=5)]
+
+        def handler(request):
+            self.assertEqual(request.method, "GET")
+            if request.url.path.endswith("users/current/"):
+                return httpx.Response(200, json={"id": 9})
+            return httpx.Response(200, json={"volumes": volumes})
+
+        with self.mock_vast(handler):
+            self.user.id = 8
+            self.assertEqual((await self.client.get(path)).status_code, 404)
+            self.user.id = 7
+            self.assertEqual([v["id"] for v in (await self.client.get(path)).json()["volumes"]], [12, 5])
+            for invalid in [14, 5, 200]:
+                self.assertEqual((await self.client.put(path, json={"volume_id": invalid})).status_code, 409)
+            selected = {"volume_id": 12, "volume_data": True}
+            self.assertEqual((await self.client.put(path, json=selected)).status_code, 200)
+            settings = (await self.client.get(path)).json()
+            self.assertEqual(settings["next_volume"], selected)
+            self.assertEqual(settings["volume_id"], 5)
+            self.assertEqual((await self.client.put(path, json={"volume_id": None})).status_code, 200)
+            self.assertEqual((await self.repo.get_worker("pinned")).vast_rental, {"account": 9, "volume_id": 5})
+            await self.repo.update_worker("pinned", {"vast_rental": {"account": 10}})
+            self.assertEqual((await self.client.get(path)).status_code, 409)
+
+    async def test_volume_create_revalidates_quote_before_renting(self):
+        worker = await self.volume_worker()
+        path = worker + "/volumes"
+        machine = 99
         methods = []
 
         def handler(request):
@@ -872,10 +934,12 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.headers["authorization"], "Bearer personal-key")
             payload = json.loads(request.content)
             if request.method == "POST":
-                self.assertEqual(payload["ask_contract_id"], {"eq": 33})
+                self.assertEqual(payload["machine_id"], {"eq": 99})
+                if "ask_contract_id" in payload:
+                    self.assertEqual(payload["ask_contract_id"], {"eq": 33})
                 self.assertEqual(payload["allocated_storage"], 60)
                 return httpx.Response(
-                    200, json={"offers": [{"id": 33, "machine_id": 99, "disk_space": 100, "storage_total_cost": 0.03}]}
+                    200, json={"offers": [{"id": 33, "machine_id": machine, "disk_space": 100, "storage_total_cost": 0.03}]}
                 )
             self.assertEqual(payload, {"id": 33, "size": 60, "name": "training"})
             return httpx.Response(200, json={"success": True, "volume_id": 12})
@@ -885,15 +949,25 @@ class VastCloudTests(unittest.IsolatedAsyncioTestCase):
             await self.jobs.save_provider_config(
                 "vast", dict(cost_limit_amount=0.000001, cost_limit_enabled=True, cost_limit_action="block")
             )
-            denied = await self.client.post("/api/cloud/providers/vast/volumes", json=request)
+            denied = await self.client.post(path, json=request)
             self.assertEqual(denied.status_code, 409)
             self.assertIn("budget", denied.text)
             self.assertFalse(methods)
             await self.jobs.save_provider_config("vast", {"cost_limit_enabled": False})
-            self.assertEqual((await self.client.post("/api/cloud/providers/vast/volumes", json=request)).status_code, 201)
+            machine = 100
+            offers = await self.client.get(worker + "/volume-offers", params={"size_gb": 60})
+            self.assertEqual(offers.json(), {"offers": []})
+            self.assertEqual((await self.client.post(path, json=request)).status_code, 409)
+            machine = 99
+            created = await self.client.post(path, json=dict(request, volume_data=True))
+            self.assertEqual(created.status_code, 201)
+            self.assertTrue(created.json()["scheduled"])
+            rental = (await self.repo.get_worker("pinned")).vast_rental
+            self.assertEqual(rental["volume_id"], 5)
+            self.assertEqual(rental["next_volume"], {"volume_id": 12, "volume_data": True})
             request["max_usd_per_hour"] = 0.02
-            self.assertEqual((await self.client.post("/api/cloud/providers/vast/volumes", json=request)).status_code, 409)
-        self.assertEqual(methods, ["POST", "PUT", "POST"])
+            self.assertEqual((await self.client.post(path, json=request)).status_code, 409)
+        self.assertEqual(methods, ["POST", "POST", "POST", "PUT", "POST"])
 
     async def test_only_unattached_owned_volume_is_sent_to_delete(self):
         self.use_volume_key()

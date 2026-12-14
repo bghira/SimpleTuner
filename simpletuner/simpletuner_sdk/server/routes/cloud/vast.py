@@ -20,7 +20,6 @@ from ...services.cloud.storage.worker_pools import PoolSettings, WorkerPoolStore
 from ...services.cloud.vast_client import (
     VAST_COUNTRY_CODES,
     VAST_IMAGE_PREFIX,
-    VAST_IMAGE_TAG,
     VAST_VOLUME_IMAGE,
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
@@ -35,6 +34,7 @@ from ...services.cloud.vast_client import (
     VastVolumes,
     published_vast_tags,
     search_vast_offers,
+    supports_volume_data,
     vast_api_token,
     worker_connection_error,
     worker_environment,
@@ -423,10 +423,15 @@ async def _worker_tags() -> list[str]:
         raise HTTPException(502, "Could not load Docker image versions from GHCR.") from exc
 
 
-async def _vast_worker(worker_id: str, user: User) -> tuple[Worker, int]:
+async def _owned_worker(worker_id: str, user: User) -> Worker:
     worker = await get_worker_repository().get_worker(worker_id)
     if not worker or worker.user_id != user.id:
         raise HTTPException(404, "Worker not found.")
+    return worker
+
+
+async def _vast_worker(worker_id: str, user: User) -> tuple[Worker, int]:
+    worker = await _owned_worker(worker_id, user)
     instance = worker.managed_vast_instance(user)
     if not instance or not instance.isdecimal():
         raise HTTPException(409, "This worker has no standalone Vast.ai instance.")
@@ -511,10 +516,8 @@ class VastImageSelection(BaseModel):
     tag: str
 
     def check_volume_support(self, worker: Worker):
-        if (worker.vast_rental or {}).get("volume_data"):
-            version = VAST_IMAGE_TAG.fullmatch(self.tag)
-            if not version or tuple(map(int, version.groups()[:3])) < (5, 2, 0):
-                raise HTTPException(422, "Volume-backed dataset copies require a 5.2.0 or newer worker image.")
+        if (worker.vast_rental or {}).get("volume_data") and not supports_volume_data(self.tag):
+            raise HTTPException(422, "Volume-backed dataset copies require a 5.2.0 or newer worker image.")
 
 
 class VastReplacementImage(VastImageSelection):
@@ -635,6 +638,7 @@ async def update_worker_image(worker_id: str, body: VastImageUpdate, request: Re
 
 
 class CreateVastVolume(BaseModel):
+    volume_data: bool = False
     offer_id: int = Field(gt=0)
     size_gb: int = Field(gt=0)
     name: str = Field(pattern=r"^[a-zA-Z0-9_]{1,64}$")
@@ -647,27 +651,133 @@ async def list_vast_volumes(client: VastClient = Depends(get_vast_client)) -> Va
         return await client.list()
 
 
-@router.get("/volume-offers", response_model=VastVolumeOffers)
-async def list_vast_volume_offers(size_gb: int = Query(ge=1), client: VastClient = Depends(get_vast_client)):
+async def _volume_worker(worker_id: str, user: User = Depends(manage_workers)) -> Worker:
+    worker = await _owned_worker(worker_id, user)
+    machine = worker.labels.get("vast_machine", "")
+    if (
+        worker.provider != "vast"
+        or not worker.persistent
+        or "worker_pool" in worker.labels
+        or not machine.isdecimal()
+        or int(machine) <= 0
+    ):
+        raise HTTPException(409, "Choose a standalone Vast.ai worker with a known machine.")
+    return worker
+
+
+@asynccontextmanager
+async def _changing_volume(worker_id: str, user: User):
+    from ..workers import worker_scheduling_lock
+
+    async with worker_scheduling_lock(worker_id):
+        worker = await _volume_worker(worker_id, user)
+        if "creating" in (worker.power_session or {}):
+            raise HTTPException(409, "Wait for the replacement rental to finish starting.")
+        yield worker
+
+
+async def _volume_account(client: VastClient, worker: Worker) -> int:
+    account = await client.account_id()
+    if (worker.vast_rental or {}).get("account", account) != account:
+        raise VastOfferConflict("Restore this worker’s Vast.ai account before managing volumes.")
+    return account
+
+
+@router.get("/workers/{worker_id}/volumes")
+async def worker_volumes(worker: Worker = Depends(_volume_worker), client: VastClient = Depends(get_vast_client)):
     with vast_api_errors():
-        return await client.search(size_gb=size_gb)
+        await _volume_account(client, worker)
+        machine = int(worker.labels["vast_machine"])
+        rental = worker.vast_rental or {}
+        return {
+            "volumes": [v for v in (await client.list()).volumes if v.machine_id == machine],
+            "volume_id": rental.get("volume_id"),
+            "next_volume": rental.get("next_volume"),
+        }
 
 
-@router.post("/volumes", response_model=VastVolumeCreated, status_code=201)
+class NextVolume(BaseModel):
+    volume_id: PositiveInt | None
+    volume_data: bool = False
+
+
+async def _save_next_volume(worker: Worker, selection: NextVolume, account: int | None = None) -> bool:
+    rental = dict(worker.vast_rental or {})
+    if selection.volume_id is None:
+        rental.pop("next_volume", None)
+    else:
+        rental.update(account=account, next_volume=selection.model_dump())
+    return bool(
+        await get_worker_repository().update_worker(
+            worker.worker_id,
+            {"vast_rental": rental},
+            expected_vast_rental=worker.vast_rental,
+            expected_power_session=worker.power_session,
+        )
+    )
+
+
+@router.put("/workers/{worker_id}/volumes")
+async def select_worker_volume(
+    worker_id: str,
+    selection: NextVolume,
+    user: User = Depends(manage_workers),
+    client: VastClient = Depends(get_vast_client),
+):
+    async with _changing_volume(worker_id, user) as worker:
+        if not worker.managed_vast_instance(user):
+            raise HTTPException(409, "Attach the volume when you rent this manually registered worker.")
+        account = None
+        if selection.volume_id is not None:
+            with vast_api_errors():
+                account = await _volume_account(client, worker)
+                volumes = (await client.list()).volumes
+            if not any(
+                v.id == selection.volume_id and v.machine_id == int(worker.labels["vast_machine"]) and not v.attached
+                for v in volumes
+            ):
+                raise HTTPException(409, "Choose an unattached volume on this machine.")
+        if not await _save_next_volume(worker, selection, account):
+            raise HTTPException(409, "Worker settings changed. Refresh volumes and try again.")
+        return {"next_volume": selection if selection.volume_id else None}
+
+
+@router.get("/workers/{worker_id}/volume-offers", response_model=VastVolumeOffers)
+async def list_vast_volume_offers(
+    size_gb: int = Query(ge=1), worker: Worker = Depends(_volume_worker), client: VastClient = Depends(get_vast_client)
+):
+    with vast_api_errors():
+        await _volume_account(client, worker)
+        return await client.search(machine_id=int(worker.labels["vast_machine"]), size_gb=size_gb)
+
+
+@router.post("/workers/{worker_id}/volumes", response_model=VastVolumeCreated, status_code=201)
 async def create_vast_volume(
-    volume: CreateVastVolume, client: VastClient = Depends(get_vast_client), user: User = Depends(check_vast_access)
+    worker_id: str,
+    volume: CreateVastVolume,
+    client: VastClient = Depends(get_vast_client),
+    user: User = Depends(manage_workers),
 ) -> VastVolumeCreated:
-    with vast_api_errors():
-        spending = (await AsyncJobStore.get_instance()).spending
-        account = await client.account_id()
-        async with spending.authorize("vast", user.id, volume.max_usd_per_hour / 60) as hold:
-            result = await client.create(**volume.model_dump())
-            if not result.success:
-                raise HTTPException(status_code=502, detail="Vast.ai did not create the volume.")
-            await spending.track(
-                "vast", f"volume-{result.volume_id}", user.id, result.hourly, account=account, committed=hold.amount
-            )
-            result.cost_limit_warning = hold.warning
+    async with _changing_volume(worker_id, user) as worker:
+        managed = worker.managed_vast_instance(user)
+        if volume.volume_data and not managed:
+            raise HTTPException(422, "Managed volume storage requires a standalone Vast.ai instance.")
+        with vast_api_errors():
+            spending = (await AsyncJobStore.get_instance()).spending
+            account = await _volume_account(client, worker)
+            async with spending.authorize("vast", user.id, volume.max_usd_per_hour / 60) as hold:
+                result = await client.create(
+                    machine_id=int(worker.labels["vast_machine"]), **volume.model_dump(exclude={"volume_data"})
+                )
+                if not result.success:
+                    raise HTTPException(status_code=502, detail="Vast.ai did not create the volume.")
+                await spending.track(
+                    "vast", f"volume-{result.volume_id}", user.id, result.hourly, account=account, committed=hold.amount
+                )
+                result.cost_limit_warning = hold.warning
+            if managed:
+                selection = NextVolume(volume_id=result.volume_id, volume_data=volume.volume_data)
+                result.scheduled = await _save_next_volume(worker, selection, account)
             return result
 
 

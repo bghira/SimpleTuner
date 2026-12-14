@@ -50,6 +50,95 @@ async function confirmVastImageUpdate(name, image) {
     throw new Error(window.UIHelpers.extractErrorMessage(failure, 'Could not update the Docker image.'));
 }
 
+window.vastWorkerVolumes = function(form) {
+    const worker = form.worker;
+    const path = '/api/cloud/providers/vast/workers/' + encodeURIComponent(worker.worker_id);
+    const managed = worker.can_manage_vast_image;
+
+    async function request(endpoint, method = 'GET', body) {
+        const response = await fetch(path + endpoint, {
+            method, cache: 'no-store', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(window.UIHelpers.extractErrorMessage(data, 'Could not manage Vast.ai storage.'));
+        return data;
+    }
+
+    return {
+        name: '', size: '60', persist: false, busy: false, message: '', error: '',
+        inventory: null, offers: [],
+
+        get valid() {
+            return /^[a-zA-Z0-9_]{1,64}$/.test(this.name) && /^[1-9]\d*$/.test(this.size) && Number.isSafeInteger(Number(this.size));
+        },
+
+        rate(volume) {
+            const hourly = volume.usd_per_hour;
+            return '$' + hourly.toFixed(6) + '/hr · ~$' + (hourly * 720).toFixed(2) + ' for 30 days';
+        },
+
+        async run(action, writing = false) {
+            if (this.busy || form.saving) return;
+            this.busy = true;
+            if (writing) form.saving = true;
+            this.message = this.error = '';
+            this.offers = [];
+            try {
+                await action();
+            } catch (error) {
+                this.error = error.message;
+            } finally {
+                if (writing) form.saving = false;
+                this.busy = false;
+            }
+        },
+
+        refresh() {
+            return this.run(async () => {
+                this.inventory = await request('/volumes');
+            });
+        },
+
+        search() {
+            if (!this.valid) return;
+            return this.run(async () => {
+                const result = await request('/volume-offers?size_gb=' + this.size);
+                this.offers = result.offers;
+                if (!this.offers.length) this.message = 'No offers for this size on this machine.';
+            });
+        },
+
+        schedule(id) {
+            return this.run(async () => {
+                const result = await request('/volumes', 'PUT', {volume_id: id, volume_data: !!id && this.persist});
+                this.inventory.next_volume = result.next_volume;
+                this.persist = false;
+            }, true);
+        },
+
+        rent(offer) {
+            if (!this.valid || !this.offers.includes(offer)) return;
+            const next = managed ? ' This replaces any pending volume choice for the next rental.' : '';
+            if (!confirm(`Rent ${this.size} GB on machine #${worker.labels.vast_machine} for ${this.rate(offer)}? Vast.ai starts billing now and continues until you delete the volume.${next}`)) return;
+            return this.run(async () => {
+                this.message = 'Check Vast.ai volumes before retrying if the rental cannot be confirmed.';
+                const created = await request('/volumes', 'POST', {
+                    name: this.name, size_gb: Number(this.size), offer_id: offer.id,
+                    max_usd_per_hour: offer.usd_per_hour, volume_data: this.persist,
+                });
+                this.name = '';
+                this.persist = false;
+                this.message = `Rented volume #${created.volume_id}. ` + (created.cost_limit_warning || '');
+                if (managed && !created.scheduled) {
+                    this.message += ' Worker settings changed. Select the volume again to use it on the next rental.';
+                }
+                this.inventory = await request('/volumes');
+            }, true);
+        },
+    };
+};
+
 window.vastRetryDialog = function() {
     return {
         button: null,
@@ -399,7 +488,7 @@ window.adminWorkerMethods = {
 
     showConfigureWorkerModal(worker) {
         this.workerConfig = {
-            tabs: ['Network', 'GPUs', 'Monitoring', 'Storage'], tab: 'Network', storage: null,
+            tabs: ['Network', 'GPUs', 'Monitoring', 'Storage'], tab: 'Network', storage: null, volumes: null,
             worker, address: worker.distributed_address_override || '',
             ids: [...(worker.gpu_ids || [])],
             breakerEnabled: worker.gpu_circuit_breaker_enabled ?? true,
@@ -416,6 +505,12 @@ window.adminWorkerMethods = {
         if (tab !== 'Storage') return;
         if (form.worker.can_manage_vast_image && !form.image) {
             this.loadVastWorkerImage();
+        }
+        const worker = form.worker;
+        if (!form.volumes && worker.provider === 'vast' && worker.worker_type === 'persistent' &&
+            worker.labels?.vast_machine && !worker.labels.worker_pool) {
+            form.volumes = window.vastWorkerVolumes(form);
+            form.volumes.refresh();
         }
         if (!form.storage) {
             form.storage = window.workerStoragePicker(form.worker.provider, form.worker.worker_id);
