@@ -6,7 +6,8 @@
 <div class="tab-fragment"
      id="workers-tab-content"
      data-tab-name="workers"
-     x-data="workersPageComponent()">
+     x-data="workersPageComponent()"
+     @worker-registered.window="loadWorkers()">
 
     <!-- Page Header -->
     <div class="admin-header">

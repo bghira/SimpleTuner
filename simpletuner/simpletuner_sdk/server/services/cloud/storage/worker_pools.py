@@ -1,6 +1,7 @@
 """Per-user pool membership and durable, versioned worker startup requests."""
 
 import json
+from contextlib import asynccontextmanager
 from typing import Callable
 
 from pydantic import BaseModel, Field
@@ -67,15 +68,20 @@ class WorkerPoolStore(AsyncSQLiteStore):
         return PoolSettings.model_validate_json(row["data"]) if row else PoolSettings()
 
     async def update(self, user_id: int, change: Callable[[PoolSettings], object]) -> PoolSettings:
+        async with self.edit(user_id) as prefs:
+            change(prefs)
+        return prefs
+
+    @asynccontextmanager
+    async def edit(self, user_id: int):
         async with self.transaction() as conn:
             await conn.execute("BEGIN IMMEDIATE")
             prefs = await self.settings(user_id)
-            change(prefs)
+            yield prefs
             await conn.execute(
                 "INSERT INTO worker_pools VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data",
                 (user_id, prefs.model_dump_json()),
             )
-            return prefs
 
     async def submit(self, state: Placement):
         async with self.transaction() as conn:

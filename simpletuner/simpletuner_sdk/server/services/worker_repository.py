@@ -329,6 +329,24 @@ class WorkerRepository(BaseSQLiteStore):
 
         return await loop.run_in_executor(None, _get)
 
+    async def vast_worker_for_machine(self, user_id: int, host_id: int, machine_id: int) -> str | None:
+        """Find the owner's standalone registration without touching its credentials."""
+
+        def lookup():
+            with self.transaction() as conn:
+                row = conn.execute(
+                    """SELECT worker_id FROM workers
+                       WHERE user_id = ? AND provider = 'vast' AND worker_type = 'persistent'
+                         AND json_extract(labels, '$.vast_host') = ?
+                         AND json_extract(labels, '$.vast_machine') = ?
+                         AND json_extract(labels, '$.worker_pool') IS NULL
+                       ORDER BY created_at DESC LIMIT 1""",
+                    (user_id, str(host_id), str(machine_id)),
+                ).fetchone()
+                return row[0] if row else None
+
+        return await asyncio.to_thread(lookup)
+
     async def get_worker_by_token_hash(self, token_hash: str) -> Optional[Worker]:
         """Get a worker by its token hash (for authentication).
 
