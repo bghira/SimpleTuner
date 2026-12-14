@@ -40,7 +40,7 @@ window.agentWaitLabel = wait => {
 
 const agentStreamStatuses = new Set(['working', 'thinking', 'tool', 'responding']);
 const agentStreamType = 'application/x-ndjson';
-const agentWizardSources = new Set(['training-wizard', 'onboarding-environment']);
+const agentWizardSources = new Set(['training-wizard', 'dataset-wizard', 'onboarding-environment']);
 const maxAgentMessageLength = 4000;
 function validWizardHandoff(handoff) {
     return agentWizardSources.has(handoff?.source) && typeof handoff.message === 'string' &&

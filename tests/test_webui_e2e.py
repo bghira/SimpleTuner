@@ -10879,6 +10879,57 @@ class DatasetLayoutTestCase(WebUITestCase):
 
         self.for_each_browser("dataset-webshart-search", scenario)
 
+    def test_memory_storage_in_grid_and_agent_draft_resume(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+
+            def click(selector):
+                element = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", element)
+                element.click()
+
+            click('[title="Grid view"]')
+            click('.dataset-grid-card[data-dataset-id="cached-text"] .btn-primary')
+            backend = (By.CSS_SELECTOR, 'dialog[open] select[x-model="editingDataset.type"]')
+            Select(wait.until(EC.visibility_of_element_located(backend))).select_by_value("memory")
+            size = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "dialog .memory-filesystem-size")))
+            size.send_keys("64G")
+            click("dialog .editor-footer .btn-primary")
+            click('[aria-label="Save dataset configuration"]')
+            wait.until(lambda d: d.execute_script("return !Alpine.store('trainer').hasUnsavedChanges"))
+            cache = next(row for row in json.loads(self.plan.read_text()) if row["id"] == "cached-text")
+            self.assertEqual((cache["type"], cache["memory_filesystem_size"]), ("memory", "64G"))
+
+            driver.execute_script(
+                """
+                Alpine.store('agentChat').handoffFromWizard = request => {
+                    window.datasetHandoff = request;
+                    return true;
+                };
+            """
+            )
+            click("#open-dataset-wizard")
+            click("#dataset-guided-setup")
+            name = (By.CSS_SELECTOR, '[x-model="currentDataset.id"]')
+            wait.until(EC.visibility_of_element_located(name)).send_keys("birds")
+            driver.execute_script(
+                """
+                const draft = Alpine.$data(document.querySelector('.dataset-wizard-modal')).currentDataset;
+                draft.aws_session_token = 'private-fixture';
+                draft.source = 'https://example.org/?token=private-fixture';
+            """
+            )
+            click(".dataset-wizard-modal .modal-footer .btn-link")
+            wait.until(EC.invisibility_of_element_located(name))
+            request = driver.execute_script("return window.datasetHandoff")
+            self.assertEqual(request["source"], "dataset-wizard")
+            self.assertIn("birds", request["message"])
+            self.assertNotIn("private-fixture", request["message"])
+            click("#open-dataset-wizard")
+            self.assertEqual(wait.until(EC.visibility_of_element_located(name)).get_attribute("value"), "birds")
+
+        self.for_each_browser("dataset-memory-and-wizard", scenario)
+
     def test_edit_while_saving_keeps_draft_dirty_and_backup_uses_active_editor(self):
         def scenario(driver, _browser):
             wait = self.open_builder(driver)
@@ -10966,6 +11017,41 @@ class DatasetLayoutTestCase(WebUITestCase):
             )
 
         self.for_each_browser("dataset-list-controls", scenario)
+
+    def test_keyboard_wizard_shows_source_and_format_before_caches(self):
+        def scenario(driver, _browser):
+            wait = self.open_builder(driver)
+
+            def button(selector):
+                return wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+
+            button("#open-dataset-wizard").click()
+            button("#dataset-guided-setup").click()
+            button('[x-model="currentDataset.id"]').send_keys("birds", Keys.ENTER)
+            size = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, size["width"], size["height"])
+            driver.set_window_size(320, 640)
+            button('.wizard-choice[data-backend="webshart"]').send_keys(Keys.SPACE)
+            button('.dataset-wizard-modal [aria-label="Continue to next step"]').click()
+            source = button("#dataset-wizard-source")
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                const body = arguments[0].closest('.modal-body');
+                return body.scrollTop === 0 && body.scrollWidth <= body.clientWidth;
+            """,
+                    source,
+                )
+            )
+            source.send_keys("org/birds")
+            Select(button('.dataset-wizard-modal [x-model="currentDataset.webshart.format"]')).select_by_value("parquet")
+            self.assertEqual(
+                driver.execute_script("return Alpine.$data(arguments[0]).currentDataset.webshart.format", source), "parquet"
+            )
+            button('.dataset-wizard-modal [aria-label="Cancel and close wizard"]').click()
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').hasUnsavedChanges"))
+
+        self.for_each_browser("dataset-wizard-source", scenario)
 
     def test_wizard_distinguishes_append_from_preset_replacement(self):
         saved = self.plan.read_text()

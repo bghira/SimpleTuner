@@ -19,7 +19,7 @@
             <section>
                 <h6>Guided setup</h6>
                 <p>Choose a source, configure captions and review your datasets before saving.</p>
-                <p class="text-warning" x-show="hasUnsavedChanges">Guided setup uses the saved configuration. Save your edits first to keep them.</p>
+                <p class="text-warning" x-show="hasUnsavedChanges">Guided setup will add datasets to your unsaved draft.</p>
                 <button type="button" class="btn btn-primary" id="dataset-guided-setup" @click="startGuidedSetup()"
                         x-effect="if (wizardOpen && choosingSetup) $nextTick(() => $el.focus())">
                     Start guided setup <i class="fas fa-arrow-right ms-1" aria-hidden="true"></i>
@@ -34,7 +34,7 @@
                 <div class="dataset-type-choices">
                     {% for type, icon, name in [
                         ('image', 'image', 'Image'), ('video', 'film', 'Video'), ('audio', 'music', 'Audio'),
-                        ('text_embeds', 'font', 'Text embeds'), ('image_embeds', 'images', 'Image embeds'),
+                        ('caption', 'comment', 'Caption'), ('text_embeds', 'font', 'Text embeds'), ('image_embeds', 'images', 'Image embeds'),
                         ('conditioning', 'sliders-h', 'Conditioning')
                     ] %}
                     <button type="button" class="btn btn-outline-secondary add-dataset-btn" data-dataset-type="{{ type }}"
@@ -84,7 +84,7 @@
         </div>
 
         <form x-show.important="!choosingSetup" @submit.prevent="handleStepSubmit()" novalidate>
-            <div class="modal-body">
+            <div class="modal-body" x-effect="if (wizardStep) $el.scrollTop = 0">
                 <!-- Step 1: Dataset Name -->
                 <div x-show="isStepActive('name')" class="wizard-step-content">
                     <h6 class="mb-3">Enter a unique name for your dataset</h6>
@@ -142,45 +142,25 @@
                     <h6 class="mb-4">Dataset Type</h6>
                     <div class="mb-4">
                         <div class="row g-3">
-                            <div class="col-md-4" x-show="!isAudioModel">
-                                <div class="backend-card"
-                                     :class="{ 'selected': currentDataset.dataset_type === 'image' }"
-                                     @click="selectDatasetType('image')">
-                                    <div class="backend-icon">
-                                        <i class="fas fa-image"></i>
-                                    </div>
-                                    <h6>Image Dataset</h6>
-                                    <p class="text-muted small mb-0">For training with still images</p>
-                                </div>
+                            {% for kind, icon, description in [
+                                ('image', 'image', 'Train on still images'),
+                                ('video', 'video', 'Train on video sequences'),
+                                ('caption', 'comment', 'Use captions or generate images from them'),
+                                ('audio', 'music', 'Train on audio or speech'),
+                            ] %}
+                            <div class="col-md-4" x-show="{{ 'isAudioModel' if kind == 'audio' else '!isAudioModel' }}">
+                                <button type="button" class="wizard-choice"
+                                        :aria-pressed="currentDataset.dataset_type === '{{ kind }}'"
+                                        @click="selectDatasetType('{{ kind }}')">
+                                    <i class="fas fa-{{ icon }}" aria-hidden="true"></i>
+                                    <strong>{{ kind|capitalize }} Dataset</strong>
+                                    <small {% if kind == 'video' %}x-show="isVideoModel"{% endif %}>{{ description }}</small>
+                                    {% if kind == 'video' %}
+                                    <small x-show="!isVideoModel">Check that this model supports video.</small>
+                                    {% endif %}
+                                </button>
                             </div>
-                            <div class="col-md-4" x-show="!isAudioModel">
-                                <div class="backend-card"
-                                     :class="{
-                                         'selected': currentDataset.dataset_type === 'video',
-                                         'opacity-50': !isVideoModel
-                                     }"
-                                     @click="selectDatasetType('video')">
-                                    <div class="backend-icon">
-                                        <i class="fas fa-video"></i>
-                                    </div>
-                                    <h6>Video Dataset</h6>
-                                    <p class="text-muted small mb-0">
-                                        <span x-show="isVideoModel">For training with video sequences</span>
-                                        <span x-show="!isVideoModel" class="text-warning">Model not marked video-capable; continue with caution.</span>
-                                    </p>
-                                </div>
-                            </div>
-                            <div class="col-md-4" x-show="isAudioModel">
-                                <div class="backend-card"
-                                     :class="{ 'selected': currentDataset.dataset_type === 'audio' }"
-                                     @click="selectDatasetType('audio')">
-                                    <div class="backend-icon">
-                                        <i class="fas fa-music"></i>
-                                    </div>
-                                    <h6>Audio Dataset</h6>
-                                    <p class="text-muted small mb-0">For training with audio/speech</p>
-                                </div>
-                            </div>
+                            {% endfor %}
                         </div>
                     </div>
 
@@ -188,22 +168,15 @@
                     <div class="row g-3">
                         <template x-for="blueprint in blueprints" :key="blueprint.id">
                             <div class="col-md-6" x-show="blueprint.datasetTypes.includes(currentDataset.dataset_type)">
-                                <div class="backend-card"
-                                     :class="{ 'selected': selectedBackend === blueprint.backendType }"
-                                     @click="selectBackend(blueprint.backendType)">
-                                    <div class="backend-icon">
-                                        <i class="fas"
-                                           :class="{
-                                               'fa-folder': blueprint.backendType === 'local',
-                                               'fa-cloud': blueprint.backendType === 'aws',
-                                               'fa-robot': blueprint.backendType === 'huggingface',
-                                               'fa-box-archive': blueprint.backendType === 'webshart',
-                                               'fa-file-csv': blueprint.backendType === 'csv'
-                                           }"></i>
-                                    </div>
-                                    <h6 x-text="blueprint.label"></h6>
-                                    <p class="text-muted small mb-0" x-text="blueprint.description"></p>
-                                </div>
+                                <button type="button" class="wizard-choice"
+                                        :aria-pressed="selectedBackend === blueprint.backendType"
+                                        :data-backend="blueprint.backendType" @click="selectBackend(blueprint.backendType)">
+                                    <i class="fas" aria-hidden="true"
+                                       :class="{'local': 'fa-folder', 'aws': 'fa-cloud', 'huggingface': 'fa-robot',
+                                                'webshart': 'fa-archive', 'csv': 'fa-file-csv'}[blueprint.backendType]"></i>
+                                    <strong x-text="blueprint.label"></strong>
+                                    <small x-text="blueprint.description"></small>
+                                </button>
                             </div>
                         </template>
                     </div>
@@ -213,54 +186,18 @@
                 <div x-show="isStepActive('config')" class="wizard-step-content">
                     <h6 class="mb-3">Configure required settings</h6>
 
-                    <!-- Cache Dataset Options -->
-                    <div class="mb-4 p-3 rounded" style="background: rgba(56, 189, 248, 0.05); border: 1px solid rgba(56, 189, 248, 0.2);">
-                        <h6 class="mb-3">
-                            <i class="fas fa-database me-2"></i>
-                            Cache Dataset Options
-                        </h6>
-                        <div class="form-text mb-3">
-                            Create separate dedicated datasets for caching embeddings. This allows you to reuse cached data across multiple training datasets.
-                        </div>
-
-                        <div class="form-check mb-2">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="separateTextEmbeds"
-                                   x-model="separateTextEmbeds">
-                            <label class="form-check-label" for="separateTextEmbeds">
-                                <strong>Create separate text embeddings cache dataset</strong>
-                            </label>
-                            <div class="form-text ms-4">
-                                Creates a dedicated <code>text_embeds</code> dataset that can be shared across multiple image datasets.
-                            </div>
-                        </div>
-
-                        <div class="form-check">
-                            <input class="form-check-input"
-                                   type="checkbox"
-                                   id="separateVaeCache"
-                                   x-model="separateVaeCache">
-                            <label class="form-check-label" for="separateVaeCache">
-                                <strong>Create separate VAE latent cache dataset</strong>
-                            </label>
-                            <div class="form-text ms-4">
-                                Creates a dedicated <code>image_embeds</code> dataset for VAE latent caching. Useful when training multiple models with the same images.
-                            </div>
-                        </div>
-                    </div>
-
                     <template x-if="selectedBlueprint">
                         <div>
-                            <template x-for="field in selectedBlueprint.fields.filter(f => f.required)" :key="field.id">
+                            <template x-for="field in selectedBlueprint.fields.filter(f => f.required && f.id !== 'id')" :key="field.id">
                                 <div class="mb-3">
-                                    <label class="form-label" x-text="field.label + ' *'"></label>
+                                    <label class="form-label" :for="'dataset-wizard-' + field.id" x-text="field.label + ' *'"></label>
                                     <!-- Text input -->
                                     <template x-if="field.type === 'text'">
                                         <div class="input-group">
                                             <input type="text"
                                                    class="form-control"
                                                    :placeholder="field.placeholder"
+                                                   :id="'dataset-wizard-' + field.id"
                                                    x-model="currentDataset[field.id]">
                                             <button type="button"
                                                     class="btn btn-outline-secondary"
@@ -279,11 +216,13 @@
                                                :min="field.min"
                                                :max="field.max"
                                                :step="field.step"
+                                               :id="'dataset-wizard-' + field.id"
                                                x-model.number="currentDataset[field.id]">
                                     </template>
                                     <!-- Select dropdown -->
                                     <template x-if="field.type === 'select'">
                                         <select class="form-select"
+                                                :id="'dataset-wizard-' + field.id"
                                                 x-model="currentDataset[field.id]">
                                             <template x-for="option in field.options" :key="option.value">
                                                 <option :value="option.value" x-text="option.label"></option>
@@ -293,6 +232,53 @@
                                     <div class="form-text" x-show="field.description" x-text="field.description"></div>
                                 </div>
                             </template>
+
+                            <template x-if="selectedBackend === 'webshart'">
+                                <label class="form-label mb-3">Shard format
+                                    <select class="form-select" x-model="currentDataset.webshart.format">
+                                        {% for option in dataset_editor_fields.format[0].options %}
+                                        <option value="{{ option.value }}">{{ option.label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </label>
+                            </template>
+
+                            <!-- Shared caches -->
+                            <div class="mb-4 p-3 rounded border">
+                                <h6 class="mb-3">
+                                    <i class="fas fa-database me-2"></i>
+                                    Shared caches
+                                </h6>
+                                <div class="form-text mb-3">
+                                    Create a cache dataset to reuse embeddings across training datasets.
+                                </div>
+
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input"
+                                           type="checkbox"
+                                           id="separateTextEmbeds"
+                                           x-model="separateTextEmbeds">
+                                    <label class="form-check-label" for="separateTextEmbeds">
+                                        <strong>Separate text embedding cache</strong>
+                                    </label>
+                                    <div class="form-text ms-4">
+                                        Reuse text embeddings for shared captions.
+                                    </div>
+                                </div>
+
+                                <div class="form-check">
+                                    <input class="form-check-input"
+                                           type="checkbox"
+                                           id="separateVaeCache"
+                                           x-model="separateVaeCache">
+                                    <label class="form-check-label" for="separateVaeCache">
+                                        <strong>Separate VAE cache</strong>
+                                    </label>
+                                    <div class="form-text ms-4">
+                                        Reuse latents for the same images and VAE.
+                                    </div>
+                                </div>
+                            </div>
 
                             <!-- VAE Cache Directory (conditionally disabled) -->
                             <div class="mb-3" x-init="if (currentDataset.id && currentDataset.cache_dir_vae === 'cache/vae') { currentDataset.cache_dir_vae = `cache/vae/${currentDataset.id}` }">
@@ -488,28 +474,16 @@
 
                     <h6 class="mb-3">Select Storage Backend</h6>
                     <div class="row g-3 mb-4">
+                        {% for kind, icon, label in [('local', 'folder', 'Local filesystem'), ('aws', 'cloud', 'S3-compatible storage')] %}
                         <div class="col-md-6">
-                            <div class="backend-card"
-                                 :class="{ 'selected': vaeCacheDataset.type === 'local' }"
-                                 @click="vaeCacheDataset.type = 'local'">
-                                <div class="backend-icon">
-                                    <i class="fas fa-folder"></i>
-                                </div>
-                                <h6>Local Storage</h6>
-                                <p class="text-muted small mb-0">Store VAE cache on local filesystem</p>
-                            </div>
+                            <button type="button" class="wizard-choice"
+                                    :aria-pressed="vaeCacheDataset.type === '{{ kind }}'"
+                                    @click="vaeCacheDataset.type = '{{ kind }}'">
+                                <i class="fas fa-{{ icon }}" aria-hidden="true"></i>
+                                <strong>{{ label }}</strong>
+                            </button>
                         </div>
-                        <div class="col-md-6">
-                            <div class="backend-card"
-                                 :class="{ 'selected': vaeCacheDataset.type === 'aws' }"
-                                 @click="vaeCacheDataset.type = 'aws'">
-                                <div class="backend-icon">
-                                    <i class="fas fa-cloud"></i>
-                                </div>
-                                <h6>S3-Compatible</h6>
-                                <p class="text-muted small mb-0">Store VAE cache in S3-compatible storage</p>
-                            </div>
-                        </div>
+                        {% endfor %}
                     </div>
 
                     <!-- AWS-specific fields -->
@@ -842,33 +816,14 @@
                      x-effect="if (currentDataset.caption_strategy === 'parquet') { currentDataset.metadata_backend = 'parquet'; } else if (selectedBackend === 'local' || selectedBackend === 'aws') { if (currentDataset.metadata_backend === 'parquet') { currentDataset.metadata_backend = 'discovery'; } }">
                     <h6 class="mb-3">Configure caption settings</h6>
 
-                    <!-- Fixed caption strategy notice for HuggingFace/CSV/Webshart -->
-                    <template x-if="selectedBackend === 'huggingface'">
-                        <div class="p-3 mb-4 rounded" style="background: rgba(56, 189, 248, 0.1); border-left: 3px solid rgba(56, 189, 248, 0.5);">
-                            <i class="fas fa-info-circle me-2" style="color: rgba(56, 189, 248, 0.8);"></i>
-                            <span style="color: rgba(255, 255, 255, 0.9);">
-                                Hugging Face datasets use the <strong>huggingface</strong> caption strategy (fixed)
-                            </span>
-                        </div>
+                    <template x-if="currentDataset.dataset_type === 'caption'">
+                        {% with generator_dataset='currentDataset' %}
+                        {% include 'components/dataloader/caption_data_generator.html' %}
+                        {% endwith %}
                     </template>
-
-                    <template x-if="selectedBackend === 'webshart'">
-                        <div class="p-3 mb-4 rounded" style="background: rgba(56, 189, 248, 0.1); border-left: 3px solid rgba(56, 189, 248, 0.5);">
-                            <i class="fas fa-info-circle me-2" style="color: rgba(56, 189, 248, 0.8);"></i>
-                            <span style="color: rgba(255, 255, 255, 0.9);">
-                                Webshart datasets use the <strong>webshart</strong> caption strategy (fixed)
-                            </span>
-                        </div>
-                    </template>
-
-                    <template x-if="selectedBackend === 'csv'">
-                        <div class="p-3 mb-4 rounded" style="background: rgba(56, 189, 248, 0.1); border-left: 3px solid rgba(56, 189, 248, 0.5);">
-                            <i class="fas fa-info-circle me-2" style="color: rgba(56, 189, 248, 0.8);"></i>
-                            <span style="color: rgba(255, 255, 255, 0.9);">
-                                CSV datasets use the <strong>csv</strong> caption strategy (fixed)
-                            </span>
-                        </div>
-                    </template>
+                    <div class="alert alert-info" x-show="['huggingface', 'webshart', 'csv'].includes(selectedBackend)">
+                        Captions come from the <strong x-text="selectedBlueprint?.label"></strong> metadata.
+                    </div>
 
                     <!-- Caption Strategy (only for local/aws backends) -->
                     <div class="mb-4" x-show="selectedBackend === 'local' || selectedBackend === 'aws'">
@@ -877,10 +832,16 @@
                             How captions should be loaded for each image
                         </div>
                         <select class="form-select" x-model="currentDataset.caption_strategy">
+                            <option value="webshart" x-show="selectedBackend === 'webshart'">WebShart metadata</option>
+                            <option value="huggingface" x-show="selectedBackend === 'huggingface'">Hugging Face dataset</option>
+                            <option value="csv" x-show="selectedBackend === 'csv'">CSV caption column</option>
+                            <optgroup label="File sources" :disabled="['webshart','huggingface'].includes(selectedBackend)"
+                                      x-show="!['webshart','huggingface'].includes(selectedBackend)">
                             <option value="textfile">Text File - Load from .txt files next to images</option>
                             <option value="filename">Filename - Use cleaned filename as caption</option>
-                            <option value="instanceprompt">Instance Prompt - Use same caption for all images</option>
                             <option value="parquet">Parquet - Load from parquet table</option>
+                            </optgroup>
+                            <option value="instanceprompt">Instance Prompt - Use same caption for all images</option>
                         </select>
                     </div>
 
@@ -1278,6 +1239,10 @@
             </div>
 
             <div class="modal-footer">
+                <button type="button" class="btn btn-link me-auto" x-show="!deferCommit && $store.agentChat.storageKey"
+                        @click="sendDatasetToAgent()" title="Share setup choices without credentials or paths. Reopen Dataset Wizard to resume.">
+                    <i class="fas fa-robot me-1"></i> Send to agent
+                </button>
                 <button type="button"
                         class="btn btn-outline-secondary"
                         @click="wizardPrevStep()"
@@ -1313,7 +1278,7 @@
                         aria-label="Confirm and save all datasets">
                     <i class="fas fa-check me-1" x-show="!saving"></i>
                     <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>
-                    <span x-text="saving ? 'Saving...' : 'Confirm & Save All'"></span>
+                    <span x-text="saving ? 'Saving...' : (!deferCommit && !createNewConfig && $store.trainer.hasUnsavedChanges ? 'Add to draft' : 'Confirm & Save All')"></span>
                 </button>
             </div>
         </form>
