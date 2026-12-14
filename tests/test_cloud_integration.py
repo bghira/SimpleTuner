@@ -271,6 +271,50 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job.output_url, "https://huggingface.co/studio/checkpoint")
         self.assertNotIn("imported", job.metadata)
 
+    async def test_replicate_model_downloads_without_hub_publishing(self):
+        from simpletuner.simpletuner_sdk.server.services import output_storage
+        from simpletuner.simpletuner_sdk.server.services.cloud import circuit_breaker, job_submission
+        from simpletuner.simpletuner_sdk.server.services.cloud.credential_resolver import ReplicateCredential
+        from simpletuner.simpletuner_sdk.server.services.cloud.replicate_client import ReplicateCogClient
+
+        resolver = AsyncMock()
+        resolver.resolve_replicate_credential.return_value = ReplicateCredential("fixture-provider")
+        client = ReplicateCogClient()
+        client.get_effective_version = AsyncMock(return_value="version")
+        client.get_token_for_user = AsyncMock(return_value="fixture-provider")
+        http = AsyncMock()
+        http.post.return_value = MagicMock()
+        client._get_http_client = AsyncMock(return_value=http)
+        service = job_submission.JobSubmissionService(self.store)
+        service._build_snapshot_metadata = AsyncMock(return_value={})
+        service._enqueue_job = AsyncMock()
+        with (
+            patch.object(job_submission.ProviderFactory, "get_provider", return_value=client),
+            patch.object(job_submission, "get_credential_resolver", return_value=resolver),
+            patch.object(circuit_breaker, "get_circuit_breaker", AsyncMock(return_value=AsyncMock())),
+            patch.object(output_storage, "apply_output_default", return_value=None),
+            patch.object(service, "_get_hf_token") as publishing_token,
+        ):
+            for owner, token in ((17, "fixture-download"), (18, None), (None, None)):
+                with self.subTest(owner=owner):
+                    resolver.get_worker_hf_token.reset_mock()
+                    resolver.get_worker_hf_token.return_value = token
+                    http.post.return_value.json.return_value = {"id": f"prediction-{owner}", "status": "starting"}
+                    config = {"--model_family": "cosmos2image", "--model_flavour": "2b", "--push_to_hub": "false"}
+                    result = await service.submit(job_submission.SubmissionContext(config, [], user_id=owner))
+                    self.assertTrue(result.success, result.error)
+                    inputs = http.post.await_args.kwargs["json"]["input"]
+                    self.assertEqual(inputs.pop("hf_token", None), token)
+                    self.assertNotIn("hub_model_id", inputs)
+                    self.assertIs(json.loads(inputs["config_json"])["--push_to_hub"], False)
+                    self.assertNotIn("fixture-download", repr(inputs))
+                    self.assertNotIn("fixture-download", repr((await self.store.get_job(result.job_id)).metadata))
+                    if owner is None:
+                        resolver.get_worker_hf_token.assert_not_awaited()
+                    else:
+                        resolver.get_worker_hf_token.assert_awaited_once_with(owner)
+            publishing_token.assert_not_called()
+
     async def test_named_credential_is_used_for_upload_submission_and_followups(self) -> None:
         import httpx
 
@@ -338,6 +382,7 @@ class TestJobSubmissionIntegration(unittest.IsolatedAsyncioTestCase):
             ):
                 api.return_value.whoami.return_value = {"name": "publisher"}
                 result = await service.submit(ctx)
+                resolver.get_worker_hf_token.assert_not_awaited()
                 api.return_value.whoami.assert_called_once_with(token=hf_token)
                 self.assertTrue(result.success, result.error)
                 job = await self.store.get_job(result.job_id)

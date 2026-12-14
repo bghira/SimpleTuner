@@ -175,6 +175,8 @@ class JobSubmissionService:
                     raise ValueError("Returning Replicate outputs requires a public webhook URL.")
                 ctx.tracker_metadata["output_destination"] = destination
             hub_destination, hf_token = await self._prepare_hub_publishing(config)
+            if hf_token is None and ctx.provider == "replicate" and ctx.user_id is not None:
+                hf_token = await get_credential_resolver().get_worker_hf_token(ctx.user_id)
         except ValueError as exc:
             return SubmissionResult(success=False, error=str(exc))
         local_output_url, upload_token = self._setup_publishing_config(config, ctx.webhook_url)
