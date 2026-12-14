@@ -13,12 +13,16 @@
                         x-model="editingDataset.caption_strategy"
                         @change="markAsUnsaved()"
                         :class="{'border-danger': !editingDataset.caption_strategy}">
+                    <option value="webshart" x-show="editingDataset.type === 'webshart'">WebShart metadata</option>
+                    <option value="huggingface" x-show="editingDataset.type === 'huggingface'">Hugging Face dataset</option>
+                    <optgroup label="Caption sources" x-show="!fixedMetadata(editingDataset)" :disabled="fixedMetadata(editingDataset)">
                     <option value="">Select caption source...</option>
                     <option value="filename">Filename</option>
                     <option value="textfile">Text files (.txt)</option>
                     <option value="csv">CSV</option>
                     <option value="parquet">Parquet</option>
                     <option value="jsonl">JSON Lines</option>
+                    </optgroup>
                     <option value="instanceprompt">Instance prompt only</option>
                 </select>
                 <div class="form-text small" x-show="!editingDataset.caption_strategy" x-cloak>
@@ -28,14 +32,15 @@
             <div class="col-md-6">
                 <label class="form-label small">Metadata Backend</label>
                 <select class="form-select form-select-sm"
-                        x-model="editingDataset.metadata_backend"
+                        x-model="editingDataset.metadata_backend" :disabled="fixedMetadata(editingDataset)"
                         @change="markAsUnsaved()">
                     <option value="">Auto discover</option>
                     <option value="discovery">Discovery scan</option>
                     <option value="json">JSON manifest</option>
                     <option value="parquet">Parquet index</option>
                     <option value="csv">CSV index</option>
-                    <option value="huggingface">Hugging Face dataset</option>
+                    <option value="huggingface" x-show="editingDataset.type === 'huggingface'">Hugging Face dataset</option>
+                    <option value="webshart" x-show="editingDataset.type === 'webshart'">WebShart metadata</option>
                 </select>
             </div>
         </div>

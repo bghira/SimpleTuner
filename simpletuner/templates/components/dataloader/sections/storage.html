@@ -23,7 +23,7 @@
                             <label class="form-label">Storage Backend</label>
                             <select class="form-select form-select-sm"
                                     x-model="dataset.type"
-                                    @change="onStorageBackendChange(dataset)">
+                                    @change="reconcileDatasetChoices(dataset)">
                                 <option value="local">Local filesystem</option>
                                 <option value="aws">AWS S3 / compatible</option>
                                 <option value="csv">CSV URL list</option>

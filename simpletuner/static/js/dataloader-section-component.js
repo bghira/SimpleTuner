@@ -211,7 +211,9 @@ function dataloaderSectionComponent() {
             return { icon: 'fa-folder-open', label: source, title: source };
         }
         const embeds = ['text_embeds', 'image_embeds'].includes(dataset.dataset_type);
-        const path = (embeds ? dataset.cache_dir : dataset.instance_data_dir || dataset.aws_bucket_name || dataset.dataset_name) || '';
+        const path = (embeds ? dataset.cache_dir : dataset.type === 'aws' ? dataset.aws_bucket_name
+            : dataset.type === 'huggingface' ? dataset.dataset_name : dataset.type === 'csv' ? dataset.csv_file
+            : dataset.instance_data_dir) || '';
         return { icon: embeds ? 'fa-database' : 'fa-folder-open', label: path.split('/').slice(-2).join('/'), title: path };
     },
     get datasetConfigReadOnly() {
@@ -433,18 +435,72 @@ function dataloaderSectionComponent() {
             : '';
         return TRAIN_BATCH_SIZE_DATASET_TYPES.has(datasetType);
     },
+    isEmbed(dataset) {
+        return ['text_embeds', 'image_embeds'].includes(dataset.dataset_type);
+    },
+    fixedMetadata(dataset) {
+        return ['huggingface', 'webshart'].includes(dataset.type);
+    },
+    shardSampling(dataset) {
+        return ['shard_local', 'rank_shard_local'].includes(dataset.webshart?.sampling_policy);
+    },
+    isS3Source(dataset) {
+        return [dataset.source, dataset.metadata].some(path => path?.startsWith('s3://'));
+    },
+    canRepack(dataset) {
+        const source = dataset.source || '';
+        return /^[^/:]+\/[^/]+$/.test(source) && dataset.webshart?.shard_cache_gb !== 0;
+    },
     duplicateId(dataset) {
         const id = dataset.id?.trim();
         return id && this.datasets.some(other => other._uiKey !== dataset._uiKey && other.id?.trim() === id);
     },
     onDatasetTypeChange(dataset) {
-        if (dataset && !this.supportsTrainBatchSize(dataset)) {
-            delete dataset.train_batch_size;
+        dataset._editedSections ||= {};
+        if (!this.supportsTrainBatchSize(dataset)) delete dataset.train_batch_size;
+        if (dataset.dataset_type !== 'audio') delete dataset.data_transforms;
+        if ((dataset.type === 'webshart' && dataset.dataset_type !== 'image') ||
+            (dataset.type === 'memory' && !this.isEmbed(dataset)) ||
+            (dataset.type === 'huggingface' && this.isEmbed(dataset)) ||
+            (dataset.type === 'csv' && !['image', 'video'].includes(dataset.dataset_type))) {
+            dataset.type = 'local';
         }
-        if (dataset && dataset.dataset_type !== 'audio') {
-            delete dataset.data_transforms;
+        this.reconcileDatasetChoices(dataset);
+    },
+    reconcileDatasetChoices(dataset) {
+        const previous = dataset._backend;
+        if (previous !== dataset.type) {
+            const drafts = dataset._backendDrafts ||= {};
+            const keys = ['caption_strategy', 'metadata_backend', 'aws_region_name', 'aws_endpoint_url',
+                'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token', 'aws_max_pool_connections',
+                'aws_bucket_name', 'aws_data_prefix', 'auth_token', 'huggingface', 'webshart', 'source', 'metadata'];
+            drafts[previous] = Object.fromEntries(keys.filter(key => key in dataset).map(key => [key, dataset[key]]));
+            const restore = drafts[dataset.type];
+            const strategy = dataset.caption_strategy;
+            const metadata = dataset.metadata_backend;
+            for (const key of keys) delete dataset[key];
+            if (restore) Object.assign(dataset, restore);
+            else if (!this.isEmbed(dataset)) {
+                const fixed = this.fixedMetadata(dataset);
+                const common = ['filename', 'textfile', 'jsonl', 'parquet', 'instanceprompt'];
+                const useDefault = !common.includes(strategy) || (dataset.type === 'csv' && strategy === 'textfile');
+                dataset.caption_strategy = useDefault ? 'textfile' : strategy;
+                dataset.metadata_backend = ['json', 'discovery', 'parquet'].includes(metadata) ? metadata : 'discovery';
+                if (fixed || dataset.type === 'csv') {
+                    if (strategy !== 'instanceprompt') dataset.caption_strategy = dataset.type;
+                    dataset.metadata_backend = fixed ? dataset.type : 'discovery';
+                }
+            }
+            dataset._backend = dataset.type;
+            dataset._listTab = 'storage';
         }
-        this.markAsUnsaved();
+        if (dataset.type === 'webshart') this.initWebshart(dataset);
+        this.touchConnectionField(dataset);
+    },
+    initWebshart(dataset) {
+        dataset.webshart ||= {};
+        dataset.webshart.columns ||= {};
+        dataset.webshart.format ||= 'tar';
     },
 
     // Modal methods
@@ -486,6 +542,8 @@ function dataloaderSectionComponent() {
             // This prevents key changes when the user edits the dataset ID field
             dataset._uiKey = `ds-${Date.now()}-${_datasetKeyCounter++}`;
         }
+        dataset._backend ||= dataset.type;
+        if (dataset.type === 'webshart') this.initWebshart(dataset);
         if (dataset._connectionStatus === undefined) {
             dataset._connectionStatus = null;
         }
@@ -668,7 +726,7 @@ function dataloaderSectionComponent() {
         if (!dataset) {
             return;
         }
-        this.ensureDatasetRuntimeState(dataset);
+        dataset._connectionRevision = (dataset._connectionRevision || 0) + 1;
         dataset._connectionStatus = null;
         dataset._connectionMessage = '';
         dataset._connectionDetails = null;
@@ -764,10 +822,12 @@ function dataloaderSectionComponent() {
 
         this.ensureDatasetRuntimeState(dataset);
         dataset._connectionTesting = true;
+        dataset._connectionRevision = (dataset._connectionRevision || 0) + 1;
         dataset._connectionStatus = null;
         dataset._connectionMessage = '';
         dataset._connectionDetails = null;
 
+        const revision = dataset._connectionRevision;
         try {
             const sanitized = trainer.prepareDatasetsForSave([dataset]);
             if (!Array.isArray(sanitized) || !sanitized[0]) {
@@ -790,11 +850,13 @@ function dataloaderSectionComponent() {
                 throw new Error(message);
             }
             const result = await response.json();
+            if (dataset._connectionRevision !== revision) return;
             dataset._connectionStatus = 'success';
             dataset._connectionMessage = result.message || 'Connection successful.';
             dataset._connectionDetails = result.details || null;
             window.showToast(dataset._connectionMessage, 'success');
         } catch (error) {
+            if (dataset._connectionRevision !== revision) return;
             console.error('Dataset connection test failed:', error);
             dataset._connectionStatus = 'error';
             dataset._connectionMessage = error?.message || 'Connection test failed.';
@@ -1322,38 +1384,6 @@ function dataloaderSectionComponent() {
         } else if (dataset.webshart) {
             delete dataset.webshart.caption_key;
         }
-        this.markAsUnsaved();
-    },
-    onStorageBackendChange(dataset) {
-        if (!dataset) {
-            return;
-        }
-        if (dataset.type !== 'aws') {
-            delete dataset.text_cache_use_listing;
-        }
-        const previousStrategy = dataset.caption_strategy;
-        const previousBackend = dataset.metadata_backend;
-
-        if (dataset.type === 'csv') {
-            if (!previousStrategy || previousStrategy === 'textfile') {
-                dataset.caption_strategy = 'csv';
-            }
-        } else if (dataset.type === 'huggingface') {
-            if (!previousStrategy || previousStrategy === 'textfile') {
-                dataset.caption_strategy = 'huggingface';
-            }
-            if (!previousBackend || previousBackend === '' || previousBackend === 'discovery') {
-                dataset.metadata_backend = 'huggingface';
-            }
-        } else if (dataset.type === 'webshart') {
-            if (previousStrategy !== 'webshart') {
-                dataset.caption_strategy = 'webshart';
-            }
-            if (previousBackend !== 'webshart') {
-                dataset.metadata_backend = 'webshart';
-            }
-        }
-
         this.markAsUnsaved();
     },
     openDatasetPathBrowser(dataset, fieldId) {

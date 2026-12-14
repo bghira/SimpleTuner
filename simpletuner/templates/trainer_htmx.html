@@ -1865,7 +1865,7 @@ function trainerComponent() {
                 }
 
                 // Check cache_dir_vae for local datasets (except text_embeds/image_embeds)
-                if (type === 'local' && !['text_embeds', 'image_embeds'].includes(datasetType)) {
+                if (type === 'local' && ['image', 'video', 'conditioning'].includes(datasetType)) {
                     if (!dataset.cache_dir_vae || !dataset.cache_dir_vae.trim()) {
                         validations.push({
                             field: `${id}.cache_dir_vae`,
@@ -2040,12 +2040,18 @@ function trainerComponent() {
             }
             if (dataset.type === 'webshart') {
                 dataset.webshart ||= {};
-                for (const key of ['cache_dir', 'shard_cache_gb', 'parallel_downloads']) {
-                    if (!(key in dataset.webshart) && dataset[key] !== undefined) {
+                for (const key of ['cache_dir', 'shard_cache_gb', 'parallel_downloads', 'buffer_size', 'max_file_size', 'subfolder', 'hf_token']) {
+                    if (dataset[key] !== undefined && (['hf_token', 'subfolder'].includes(key) || !(key in dataset.webshart))) {
                         dataset.webshart[key] = dataset[key];
                     }
                     delete dataset[key];
                 }
+                const optimize = dataset.webshart_optimize_captions ?? dataset.webshart_optimise_captions
+                    ?? dataset.webshart.optimize_captions ?? dataset.webshart.optimise_captions;
+                if (optimize != null) dataset.webshart.optimize_captions = optimize;
+                delete dataset.webshart_optimize_captions;
+                delete dataset.webshart_optimise_captions;
+                delete dataset.webshart.optimise_captions;
                 for (const key of ['source', 'metadata']) {
                     if (dataset[key] === undefined && dataset.webshart[key] !== undefined) {
                         dataset[key] = dataset.webshart[key];
@@ -2780,6 +2786,9 @@ function trainerComponent() {
                 }
 
                 const normalizedDatasetType = (cleaned.dataset_type || '').toLowerCase();
+                if (cleaned.maximum_image_size && !cleaned.target_downsample_size && !cleaned.disabled) {
+                    validationErrors[datasetId + '.target_downsample_size'] = 'Set a downsample target when using a maximum size.';
+                }
 
                 if (normalizedDatasetType === 'conditioning') {
                     cleaned.default = this.normalizeBoolean(cleaned.default);
@@ -2824,6 +2833,12 @@ function trainerComponent() {
                     delete cleaned.default;
                 }
 
+                if (cleaned.dataset_type !== 'video') delete cleaned.video;
+                if (!['audio', 'video'].includes(cleaned.dataset_type)) delete cleaned.audio;
+                if (cleaned.dataset_type !== 'audio') {
+                    delete cleaned.audio_caption_fields;
+                    delete cleaned.lyrics_column;
+                }
                 if (cleaned.dataset_type === 'video') {
                     const videoOptions = sanitizeVideoOptions(dataset.video);
                     if (videoOptions) {
@@ -3272,6 +3287,25 @@ function trainerComponent() {
                     delete cleaned.auth_token;
                 }
 
+                if (cleaned.type !== 'memory') {
+                    delete cleaned.memory_filesystem_path;
+                    delete cleaned.memory_filesystem_size;
+                    delete cleaned.memory_filesystem_sudo;
+                }
+                if (cleaned.type !== 'huggingface') {
+                    delete cleaned.huggingface;
+                    delete cleaned.video_column;
+                    delete cleaned.audio_column;
+                }
+                if (cleaned.dataset_type !== 'caption') {
+                    delete cleaned.data_generator;
+                    delete cleaned.caption_file_extensions;
+                }
+                if (cleaned.type !== 'aws') {
+                    delete cleaned.aws_session_token;
+                    delete cleaned.aws_max_pool_connections;
+                    delete cleaned.text_cache_use_listing;
+                }
                 if (cleaned.type === 'webshart') {
                     const assignWebshart = (key) => {
                         const value = this._coerceString(dataset[key]);
@@ -3308,7 +3342,7 @@ function trainerComponent() {
                         webshart.materialize_index = true;
                     } else delete webshart.materialize_index;
                     const repackedBudget = this._coerceFloat(options.repacked_cache_gb);
-                    if (format === 'parquet' && repackedBudget > 0) webshart.repacked_cache_gb = repackedBudget;
+                    if (format === 'parquet' && repackedBudget > 0 && shardCacheGb !== 0 && !cleaned.source?.startsWith('s3://')) webshart.repacked_cache_gb = repackedBudget;
                     else delete webshart.repacked_cache_gb;
                     if (format) webshart.format = format;
                     else delete webshart.format;
@@ -3350,10 +3384,11 @@ function trainerComponent() {
                         delete cleaned.filter_func.caption_exclude_substrings;
                         if (!Object.keys(cleaned.filter_func).length) delete cleaned.filter_func;
                     }
-                    ['aws_region_name', 'aws_endpoint_url', 'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'].forEach(assignWebshart);
-                    const connections = this._coerceInt(dataset.aws_max_pool_connections);
-                    if (Number.isFinite(connections)) cleaned.aws_max_pool_connections = connections;
-                    else delete cleaned.aws_max_pool_connections;
+                    if (format === 'parquet' && [cleaned.source, cleaned.metadata].some(path => path?.startsWith('s3://'))) {
+                        ['aws_region_name', 'aws_endpoint_url', 'aws_access_key_id', 'aws_secret_access_key', 'aws_session_token'].forEach(assignWebshart);
+                        const connections = this._coerceInt(dataset.aws_max_pool_connections);
+                        if (Number.isFinite(connections)) cleaned.aws_max_pool_connections = connections;
+                    }
 
                     if (dataset.webshart?.caption_key !== undefined) {
                         webshart.caption_key = this.sanitizeValueForSave(dataset.webshart.caption_key);
@@ -3370,6 +3405,13 @@ function trainerComponent() {
                     delete cleaned.source;
                     delete cleaned.metadata;
                     delete cleaned.webshart;
+                    delete cleaned.webshart_optimize_captions;
+                    if (dataset._backendDrafts?.webshart && cleaned.filter_func) {
+                        for (const key of ['max_p_watermark', 'max_white_fraction', 'max_black_fraction', 'caption_exclude_substrings']) {
+                            delete cleaned.filter_func[key];
+                        }
+                        if (!Object.keys(cleaned.filter_func).length) delete cleaned.filter_func;
+                    }
                     delete cleaned.shard_cache_gb;
                     delete cleaned.parallel_downloads;
                 }
@@ -4404,6 +4446,7 @@ function trainerComponent() {
 
                 const clone = JSON.parse(JSON.stringify(this.datasets[index]));
                 delete clone._uiKey;
+                delete clone._backendDrafts;
                 clone._new = true;
                 clone._collapsed = false;
                 clone._showAdvanced = false;
@@ -4491,6 +4534,11 @@ function trainerComponent() {
                         for (const dataset of this.datasets) {
                             delete dataset._new;
                             delete dataset._editedSections;
+                            if (dataset._backendDrafts?.webshart && dataset.type !== 'webshart') {
+                                const saved = payloadDatasets.find(row => row.id === dataset.id);
+                                dataset.filter_func = saved.filter_func;
+                            }
+                            delete dataset._backendDrafts;
                         }
                     }
                     if (showToast) this.showDatasetSaveResult(result);

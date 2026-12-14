@@ -274,6 +274,22 @@ class DatasetSchedulingValidationTest(unittest.TestCase):
     def _collect_by_field(self, validations, field):
         return [message for message in validations if message.field == field]
 
+    def test_plan_reports_incompatible_caption_and_metadata_on_their_fields(self):
+        for backend, stale in (("local", "webshart"), ("huggingface", "webshart"), ("webshart", "discovery")):
+            with self.subTest(backend=backend):
+                row = dict(id="photos", type=backend, dataset_type="image", caption_strategy=stale, metadata_backend=stale)
+                errors = {v.field for v in compute_validations([row]) if v.level == "error"}
+                self.assertTrue({"photos.caption_strategy", "photos.metadata_backend"} <= errors)
+                row.update(caption_strategy="instanceprompt", metadata_backend=None)
+                errors = {v.field for v in compute_validations([row]) if v.level == "error"}
+                self.assertFalse({"photos.caption_strategy", "photos.metadata_backend"} & errors)
+
+    def test_maximum_image_size_links_to_the_missing_target(self):
+        row = dict(id="photo.v1", type="local", dataset_type="image", maximum_image_size=2048)
+        self.assertIn("photo.v1.target_downsample_size", [issue.field for issue in compute_validations([row])])
+        row["target_downsample_size"] = 1024
+        self.assertNotIn("photo.v1.target_downsample_size", [issue.field for issue in compute_validations([row])])
+
     def test_webshart_plan_and_training_validate_the_same_sampling_policy(self):
         from simpletuner.helpers.data_backend.config.image import ImageBackendConfig
 

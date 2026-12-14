@@ -6,7 +6,7 @@
         <label class="form-label small">Backend Type <a x-show="showDocLinks" href="{{ docs_url('DATALOADER.md#type') }}" target="_blank" class="text-muted" title="Documentation"><sup><i class="fas fa-external-link-alt fa-xs"></i></sup></a></label>
         <select class="form-select form-select-sm"
                 x-model="editingDataset.type"
-                @change="onStorageBackendChange(editingDataset)">
+                @change="reconcileDatasetChoices(editingDataset)">
             <option value="local">Local filesystem</option>
             <option value="aws">AWS S3 / compatible</option>
             <option value="csv">CSV URL list</option>
