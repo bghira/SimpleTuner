@@ -2253,7 +2253,14 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
 
     def test_job_queue_aligns_progress_and_keeps_stop_inside_the_running_circle(self):
         for status in ("completed", "cancelled", "failed", "running", "pending"):
-            self.register_job("circle-" + status, "Queue worker", "L40S", status=status, config_name=status + "-run")
+            self.register_job(
+                "circle-" + status,
+                "Queue worker",
+                "L40S",
+                status=status,
+                config_name=status + "-run",
+                group={"worker_providers": ["vast"]} if status == "completed" else None,
+            )
 
         def report(step):
             requests.post(
@@ -2296,6 +2303,21 @@ class TrainingProgressRestoreTestCase(_TrainingWorkerFixture, WebUITestCase):
             stop.click()
             wait.until(EC.alert_is_present()).dismiss()
             self.assertFalse(queue.find_elements(By.CSS_SELECTOR, ".job-queue-item.selected"))
+
+            driver.set_window_size(1280, 950)
+            provider = (
+                By.XPATH,
+                "//div[contains(@class,'job-queue-item')][.//div[text()='completed-run']]//span[@class='job-provider']",
+            )
+            vast = wait.until(EC.presence_of_element_located(provider))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'});", vast)
+            wait.until(EC.text_to_be_present_in_element(provider, "Vast.ai"))
+            vast.click()
+            details = (By.CSS_SELECTOR, ".job-details-body")
+            wait.until(EC.text_to_be_present_in_element(details, "Vast.ai"))
+            self.assertIn("GPU worker", driver.find_element(*details).text)
+            driver.refresh()
+            wait.until(EC.text_to_be_present_in_element(provider, "Vast.ai"))
 
         self.for_each_browser("job_queue_circles", scenario)
 
@@ -13159,6 +13181,7 @@ class VastCloudMarketplaceTestCase(_CloudProviderPageMixin, WebUITestCase):
                 job.raise_for_status()
                 self.assertEqual(job.json()["job"]["metadata"]["worker_id"], worker["worker_id"])
                 self.assertEqual(job.json()["job"]["metadata"]["dataset_copy"]["hours"], 48)
+                self.assertEqual(job.json()["job"]["worker_providers"], ["vast"])
                 metadata = job.json()["job"]["metadata"]
                 with patch("simpletuner.worker_dataset_copy.cache_root", return_value=self.home_path / "worker-cache"):
                     worker_config = WorkerConfig(orchestrator_url=self.base_url, worker_token=worker["token"], name=name)

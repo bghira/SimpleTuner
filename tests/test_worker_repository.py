@@ -206,6 +206,29 @@ class TestWorkerRepository(unittest.TestCase):
         self.assertEqual(result.gpu_info, self.test_worker.gpu_info)
         self.assertEqual(result.labels, self.test_worker.labels)
 
+    def test_worker_job_history_prefers_the_assignment_over_current_inventory(self):
+        from unittest.mock import patch
+
+        from simpletuner.simpletuner_sdk.server.routes.cloud.helpers import enrich_jobs_with_queue_info
+        from simpletuner.simpletuner_sdk.server.services import worker_repository
+
+        asyncio.run(self.repo.create_worker(replace(self.test_worker, provider="vast")))
+        worker_id = self.test_worker.worker_id
+        history = [
+            {"worker_id": worker_id, "worker_providers": ["replicate"]},
+            {"worker_ids": [worker_id, "unknown"]},
+            {"target_worker_id": worker_id},
+            {"on_demand_instance": "123", "worker_id": "removed"},
+            {"worker_id": "removed", "worker_providers": ["vast"]},
+        ]
+        jobs = [dict(provider="worker", status="completed", metadata=meta) for meta in history]
+        with patch.object(worker_repository, "get_worker_repository", return_value=self.repo):
+            rows = asyncio.run(enrich_jobs_with_queue_info(jobs))
+        self.assertEqual(
+            [row["worker_providers"] for row in rows], [["replicate"], ["vast", "worker"], ["vast"], ["vast"], ["vast"]]
+        )
+        self.assertTrue(all(row["provider"] == "worker" for row in rows))
+
     def test_get_worker_not_found(self) -> None:
         """Test retrieving a non-existent worker returns None."""
         result = asyncio.run(self.repo.get_worker("nonexistent-worker"))

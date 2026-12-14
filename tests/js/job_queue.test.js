@@ -9,6 +9,17 @@ beforeEach(() => {
     window.showToast = jest.fn();
 });
 
+test('provider labels survive completion without changing worker controls', () => {
+    for (const status of ['pending', 'running', 'completed', 'failed']) {
+        const job = {provider: 'worker', status, worker_providers: ['vast', 'vast']};
+        expect(queue.providerLabel(job)).toBe('Vast.ai');
+        expect(queue.executionTarget(job).label).toBe('GPU worker');
+        expect(queue.providerLabel({...job, worker_providers: ['vast', 'worker']})).toBe('Vast.ai + worker');
+    }
+    expect(queue.providerLabel({provider: 'worker'})).toBe('worker');
+    expect(queue.providerLabel({provider: 'replicate'})).toBe('replicate');
+});
+
 test('copy skips loading, empty and failed log responses', async () => {
     queue.logs = 'previous job';
     fetch.mockResolvedValueOnce({ok: true, json: async () => ({logs: ''})});

@@ -704,6 +704,7 @@ async def submit_worker_job(
         workers = [await manager.worker_repository.get_worker(wid) for wid in (target_worker_ids or [target_worker_id])]
         if not all(workers):
             return LocalJobSubmitResponse(success=False, error="The selected worker is unavailable.")
+        metadata["worker_providers"] = [worker.provider or "worker" for worker in workers]
         if launch and launch.dataset_copy:
             import asyncio
 

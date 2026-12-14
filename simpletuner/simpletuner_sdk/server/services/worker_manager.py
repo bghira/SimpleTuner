@@ -638,6 +638,7 @@ class WorkerManager:
                         "worker_id": ids[0],
                         "worker_ids": ids,
                         "worker_names": [w.name for w in workers],
+                        "worker_providers": [w.provider or "worker" for w in workers],
                         "worker_launch": launch,
                         "launch_inputs": None,
                     },
@@ -826,7 +827,13 @@ class WorkerManager:
 
         # Update job with worker assignment in metadata for status check validation
         updated_metadata = dict(job.metadata or {})
-        updated_metadata.update(worker_id=worker.worker_id, worker_launch=launch, launch_inputs=None, **lifetime_metadata)
+        updated_metadata.update(
+            worker_id=worker.worker_id,
+            worker_providers=[worker.provider or "worker"],
+            worker_launch=launch,
+            launch_inputs=None,
+            **lifetime_metadata,
+        )
         if not preserve_binding and not await self.worker_repository.reserve_group(
             [worker.worker_id], job.job_id, **({"expected_session_id": worker.session_id} if lifetime else {})
         ):
