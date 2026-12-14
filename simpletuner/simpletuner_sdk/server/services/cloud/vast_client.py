@@ -55,6 +55,11 @@ def needs_embedded_files(config: dict) -> bool:
     return any(isinstance(config.get(key), dict) for key in ("lycoris_config", "user_prompt_library"))
 
 
+def supports_volume_data(tag: str) -> bool:
+    version = VAST_IMAGE_TAG.fullmatch(tag)
+    return bool(version and tuple(map(int, version.groups()[:3])) >= (5, 2, 0))
+
+
 def check_vast_worker_version(worker) -> None:
     if worker.package_version == "5.1.0" and not worker.code_revision and not worker.revision:
         raise VastOfferConflict(VAST_IMAGE_UPDATE_MESSAGE)
@@ -289,6 +294,7 @@ class VastVolumeOffers(BaseModel):
 
 
 class VastVolumeCreated(BaseModel):
+    scheduled: bool = False
     hourly: Rate = Field(default=0, exclude=True)
     cost_limit_warning: str | None = None
     success: bool
@@ -585,10 +591,11 @@ class VastClient:
         response = await self._request("GET", "/volumes/", params={"owner": "me", "type": "local_volume"})
         return VastVolumes.model_validate_json(response)
 
-    async def search(self, *, size_gb: int, offer_id: int | None = None) -> VastVolumeOffers:
+    async def search(self, *, machine_id: int, size_gb: int, offer_id: int | None = None) -> VastVolumeOffers:
         query = {
             "verified": {"eq": True},
             "external": {"eq": False},
+            "machine_id": {"eq": machine_id},
             "disk_space": {"gte": size_gb},
             "allocated_storage": size_gb,
             "order": [["storage_total_cost", "asc"]],
@@ -597,10 +604,16 @@ class VastClient:
         if offer_id is not None:
             query["ask_contract_id"] = {"eq": offer_id}
         response = await self._request("POST", "/volumes/search/", json=query)
-        return VastVolumeOffers.model_validate_json(response)
+        results = VastVolumeOffers.model_validate_json(response)
+        results.offers = [
+            offer for offer in results.offers if offer.machine_id == machine_id and offer.available_gb >= size_gb
+        ]
+        return results
 
-    async def create(self, *, offer_id: int, size_gb: int, name: str, max_usd_per_hour: float) -> VastVolumeCreated:
-        refreshed = await self.search(size_gb=size_gb, offer_id=offer_id)
+    async def create(
+        self, *, machine_id: int, offer_id: int, size_gb: int, name: str, max_usd_per_hour: float
+    ) -> VastVolumeCreated:
+        refreshed = await self.search(machine_id=machine_id, size_gb=size_gb, offer_id=offer_id)
         matching = next((offer for offer in refreshed.offers if offer.id == offer_id), None)
         if matching is None or matching.usd_per_hour > max_usd_per_hour:
             raise VastOfferConflict("The volume offer is no longer available at that price. Search again.")

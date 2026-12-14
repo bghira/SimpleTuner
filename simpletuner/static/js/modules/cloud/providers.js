@@ -451,13 +451,8 @@ window.cloudVastMarketplace = function() {
         volumeNeedsKey: false,
         volumeError: '',
         volumeMessage: '',
-        volumeOffers: [],
-        volumeSize: 60,
-        volumeName: '',
         volumeLoaded: false,
-        volumeQuoteSize: null,
         volumeConfirmation: null,
-        showNewVolume: false,
 
         get searchStorageKey() {
             return 'cloud_vast_search.' + (this.currentUser?.id ?? 'local');
@@ -1042,51 +1037,20 @@ window.cloudVastMarketplace = function() {
                 });
                 await this.loadVastSettings();
                 this.volumes = [];
-                this.volumeOffers = [];
                 if (this.volumeId) this.clearVolumeFilter();
                 this.volumeConfirmation = null;
-                this.showNewVolume = false;
                 await this.refreshVolumeList();
                 this.volumeMessage = 'Vast.ai API key saved.';
             });
         },
 
-        async searchVolumeOffers() {
-            const size = this.volumeSize;
-            this.volumeConfirmation = null;
-            this.volumeOffers = [];
-            await this.runVolumeAction(async () => {
-                const data = await this.vastRequest(`/api/cloud/providers/vast/volume-offers?size_gb=${size}`);
-                this.volumeOffers = data.offers;
-                this.volumeQuoteSize = size;
-                if (!this.volumeOffers.length) this.volumeMessage = 'No local-volume offers match this size.';
-            });
-        },
-
         async confirmVolumeChange() {
-            const change = this.volumeConfirmation;
-            if (!change) return;
+            const volume = this.volumeConfirmation;
+            if (!volume) return;
             this.volumeConfirmation = null;
             await this.runVolumeAction(async () => {
-                if (change.kind === 'create') {
-                    const result = await this.vastRequest('/api/cloud/providers/vast/volumes', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            offer_id: change.offer.id,
-                            size_gb: change.size,
-                            name: change.name,
-                            max_usd_per_hour: change.offer.usd_per_hour,
-                        }),
-                    });
-                    this.volumeName = '';
-                    this.volumeOffers = [];
-                    this.showNewVolume = false;
-                    this.volumeMessage = `Volume #${result.volume_id} requested. Refresh if it hasn't appeared yet.`;
-                } else {
-                    await this.vastRequest(`/api/cloud/providers/vast/volumes/${change.volume.id}`, { method: 'DELETE' });
-                    this.volumeMessage = `Volume #${change.volume.id} deleted.`;
-                }
+                await this.vastRequest(`/api/cloud/providers/vast/volumes/${volume.id}`, {method: 'DELETE'});
+                this.volumeMessage = `Volume #${volume.id} deleted.`;
                 await this.refreshVolumeList();
             });
         },

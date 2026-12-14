@@ -26,6 +26,48 @@ global.navigator.clipboard = {
 require('../../simpletuner/static/js/modules/admin/storage.js');
 require('../../simpletuner/static/js/modules/admin/workers.js');
 
+describe('worker volumes', () => {
+    const worker = {worker_id: 'vast:7', can_manage_vast_image: true, labels: {vast_machine: '99'}};
+    const original = global.fetch;
+    afterEach(() => { global.fetch = original; });
+
+    test('selection keeps dataset copies opt-in and can be cleared', async () => {
+        const disk = window.vastWorkerVolumes({worker});
+        disk.inventory = {next_volume: null};
+        global.fetch = jest.fn(async (_, request) => {
+            const choice = JSON.parse(request.body);
+            return {ok: true, json: async () => ({next_volume: choice.volume_id ? choice : null})};
+        });
+        await disk.schedule(12);
+        expect(fetch.mock.calls[0][0]).toBe('/api/cloud/providers/vast/workers/vast%3A7/volumes');
+        expect(disk.inventory.next_volume).toEqual({volume_id: 12, volume_data: false});
+        disk.persist = true;
+        await disk.schedule(13);
+        expect(disk.inventory.next_volume).toEqual({volume_id: 13, volume_data: true});
+        expect(disk.persist).toBe(false);
+        await disk.schedule(null);
+        expect(disk.inventory.next_volume).toBeNull();
+    });
+
+    test('reports a paid volume even if saving the selection and refreshing failed', async () => {
+        const form = {worker};
+        const disk = window.vastWorkerVolumes(form);
+        const offer = {id: 33, usd_per_hour: 0.01};
+        disk.name = 'dataset';
+        disk.offers = [offer];
+        global.fetch = jest.fn()
+            .mockResolvedValueOnce({ok: true, json: async () => ({volume_id: 14, scheduled: false})})
+            .mockRejectedValueOnce(new Error('offline'));
+        await disk.rent(offer);
+        expect(disk.message).toContain('Rented volume #14');
+        expect(disk.message).toContain('Select the volume again');
+        expect(disk.error).toBe('offline');
+        expect(form.saving).toBe(false);
+        await disk.rent(offer);
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+});
+
 describe('workerDiskPreview', () => {
     test('charts the selected copy, resume and buffer costs without double counting checkpoints', () => {
         const preview = window.workerDiskPreview();

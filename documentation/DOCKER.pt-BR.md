@@ -89,6 +89,8 @@ docker run --rm --gpus all --shm-size=16g \
 
 No Vast.ai, selecione o modo Entrypoint e use `simpletuner worker` como comando do contêiner. Os modos SSH e Jupyter substituem o entrypoint da imagem. No Runpod, use o mesmo comando no template do Pod.
 
+Para alugar armazenamento em uma máquina específica, abra **GPU Workers → Configure Worker → Storage**. A Vast.ai começa a cobrar quando você confirma. Para um worker gerenciado, o SimpleTuner salva o novo volume para a próxima instância de substituição nessa máquina. Também é possível selecionar um volume existente desconectado. Reiniciar a instância ou recriar o contêiner mantém as montagens atuais. Limpar a seleção mantém a cobrança. Exclua volumes sem uso em **Vast.ai → Volumes**.
+
 Na interface web, abra **Vast.ai → Volumes**, procure GPUs na máquina do volume e ative **Store dataset copies and training caches on this volume** ao implantar o worker. Essa opção usa a imagem 5.2.0. Ao iniciar o treino, escolha **Copy from this server** para transferir arquivos locais. O worker usa a pasta `simpletuner-data` em `/workspace` para cópias autorizadas e caminhos de cache local padrão e relativos dos conjuntos de dados gerenciados. Os caminhos absolutos, o armazenamento remoto e as configurações de saída permanecem iguais. O worker remove as cópias expiradas durante a limpeza. Os caches persistem após a exclusão da instância. Confira o espaço nos dois discos. A Vast cobra pelo volume separadamente até que você o exclua.
 
 Use um host NVIDIA com driver compatível com CUDA 13.2. Teste a imagem na GPU desejada antes de adotá-la como padrão do provedor.

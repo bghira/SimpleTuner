@@ -13,8 +13,10 @@ from .pool_providers import VastPoolProvider, pool_providers
 from .spending import BudgetDenied
 from .storage.worker_pools import WorkerPoolStore
 from .vast_client import (
+    VAST_IMAGE_PREFIX,
     VAST_IMAGE_UPDATE_MESSAGE,
     VAST_LEGACY_IMAGE,
+    VAST_VOLUME_IMAGE,
     VAST_WORKER_DISK_GB,
     VAST_WORKER_IMAGE,
     VastCapacityUnavailable,
@@ -23,6 +25,7 @@ from .vast_client import (
     VastOfferConflict,
     needs_embedded_files,
     search_vast_offers,
+    supports_volume_data,
     worker_connection_error,
 )
 from .worker_costs import RentalConflict
@@ -212,9 +215,13 @@ async def _replacement_terms(client, worker, job):
     labels = worker.labels
     host, machine = int(labels["vast_host"]), int(labels["vast_machine"])
     saved = worker.vast_rental or {}
-    terms = job.metadata.get("approved_vast_rental") or saved
+    approved = job.metadata.get("approved_vast_rental")
+    terms = approved or saved
+    volume = saved.get("next_volume") or saved
+    volume_id = volume.get("volume_id")
+    volume_data = volume.get("volume_data", False)
     account = await client.account_id()
-    if terms.get("account", account) != account:
+    if saved.get("account", account) != account or terms.get("account", account) != account:
         raise VastOfferConflict("The Vast.ai account changed. Restore the original API key before retrying.")
     if await client.replacement_candidate(int(labels["vast_instance"]), worker.worker_id):
         raise VastOfferConflict("An existing Vast rental has this worker’s name. Check it before renting another GPU.")
@@ -222,11 +229,10 @@ async def _replacement_terms(client, worker, job):
     prefs = await store.settings(worker.user_id)
     if host in prefs.bans or ("vast_pool" in labels and host not in prefs.vast()["pools"].get(labels["vast_pool"], [])):
         raise VastOfferConflict("This host no longer matches your host preferences.")
-    volume_id = terms.get("volume_id")
     if volume_id:
         volumes = (await client.list()).volumes
         if not any(v.id == volume_id and v.machine_id == machine and not v.attached for v in volumes):
-            raise VastOfferConflict("The original Vast volume is unavailable. Check its attachment before retrying.")
+            raise VastOfferConflict("The selected Vast volume is unavailable. Check its attachment before retrying.")
     filters = terms.get("filters") or {"num_gpus": worker.gpu_info.get("count") or 1, "min_hours": 1, "min_vram_gb": 1}
     offers = await search_vast_offers(
         machine_id=machine, host_ids=[host], excluded_countries=prefs.excluded_countries, **filters
@@ -250,21 +256,31 @@ async def _replacement_terms(client, worker, job):
     if offer is None:
         raise VastCapacityUnavailable(f"The old rental was deleted. Machine #{machine} has no matching offer right now.")
     image = saved.get("image", VAST_WORKER_IMAGE)
-    if image == VAST_LEGACY_IMAGE and needs_embedded_files(job.metadata["config"]):
+    if volume_data and not supports_volume_data(image.removeprefix(VAST_IMAGE_PREFIX)):
+        image = VAST_VOLUME_IMAGE
+    elif image == VAST_LEGACY_IMAGE and needs_embedded_files(job.metadata["config"]):
         image = VAST_WORKER_IMAGE
     if (
         "hourly" in terms
         and offer.usd_per_hour <= terms["hourly"]
         and offer.storage_usd_per_gb_month <= terms["storage"]
         and terms["image"] == image
+        and (not approved or (approved.get("volume_id") == volume_id and approved.get("volume_data", False) == volume_data))
     ):
-        return offer, {**terms, "delete_stopped": saved.get("delete_stopped", False)}, None
+        replacement = {
+            **terms,
+            "volume_id": volume_id,
+            "volume_data": volume_data,
+            "delete_stopped": saved.get("delete_stopped", False),
+        }
+        replacement.pop("next_volume", None)
+        return offer, replacement, None
     quote = {
         "account": account,
         "image": image,
         "gpu_name": offer.gpu_name,
         "volume_id": volume_id,
-        "volume_data": terms.get("volume_data", False),
+        "volume_data": volume_data,
         "filters": filters,
         "hourly": offer.usd_per_hour,
         "storage": offer.storage_usd_per_gb_month,
@@ -287,9 +303,10 @@ async def _bind_replacement(manager, worker, instance_id):
     session = worker.power_session
     active = {**session, "previous": session["instance"], "instance": str(instance_id)}
     labels = {**worker.labels, "vast_instance": str(instance_id), "vast_offer": str(active.pop("creating"))}
-    return await manager.worker_repository.update_worker(
-        worker.worker_id, {"labels": labels, "power_session": active}, expected_power_session=session
-    )
+    changes = {"labels": labels, "power_session": active}
+    if "replacement_rental" in active:
+        changes["vast_rental"] = active.pop("replacement_rental")
+    return await manager.worker_repository.update_worker(worker.worker_id, changes, expected_power_session=session)
 
 
 async def _release_session(manager, worker, *, stopped=False):
@@ -372,7 +389,7 @@ async def start_for_job(manager, worker, job, instance_id):
                 )
                 return
             token = generate_worker_token()
-            changes.update(token_hash=hash_token(token), vast_rental=terms)
+            changes["token_hash"] = hash_token(token)
         else:
             if instance.get("image_uuid") == VAST_LEGACY_IMAGE and needs_embedded_files(job.metadata["config"]):
                 raise VastOfferConflict(VAST_IMAGE_UPDATE_MESSAGE)
@@ -405,6 +422,7 @@ async def start_for_job(manager, worker, job, instance_id):
             changes["power_session"]["loading_deadline"] = time.time() + VAST_LOADING_SECONDS
             if offer:
                 changes["power_session"]["creating"] = offer.id
+                changes["power_session"]["replacement_rental"] = terms
             claimed = await manager.worker_repository.update_worker(
                 worker.worker_id,
                 changes,
@@ -542,7 +560,7 @@ async def reconcile_power(manager, worker, pending):
         client = await VastPoolProvider(worker.user_id).client()
         instance_id = int(session["instance"])
         if "creating" in session:
-            if await client.account_id() != worker.vast_rental["account"]:
+            if await client.account_id() != session.get("replacement_rental", worker.vast_rental)["account"]:
                 raise VastOfferConflict("The Vast account changed.")
             candidate = await client.replacement_candidate(instance_id, worker.worker_id)
             if not candidate:

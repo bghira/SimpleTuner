@@ -1322,6 +1322,33 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone((await self.submit()).vast_quote_id)
         self.assertEqual(self.contracts, [])
 
+    async def test_pending_volume_waits_for_replacement_and_compatible_image_approval(self):
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_VOLUME_IMAGE
+        from simpletuner.simpletuner_sdk.server.services.cloud.vast_volume import volume_worker_args
+
+        await self.deleted_rental()
+        ident = self.worker.worker_id
+        self.terms.update(volume_id=41, next_volume={"volume_id": 52, "volume_data": True})
+        await self.repo.update_worker(ident, {"vast_rental": self.terms})
+        volume = SimpleNamespace(id=52, machine_id=55, attached=False)
+        with patch.object(VastClient, "list", return_value=SimpleNamespace(volumes=[volume])):
+            result = await self.submit()
+            self.assertIn("#52", result.vast_quote_details["Volume"])
+            self.assertEqual(result.vast_quote_details["Docker image"], VAST_VOLUME_IMAGE)
+            self.assertFalse(self.contracts)
+            self.assertEqual((await self.repo.get_worker(ident)).vast_rental, self.terms)
+            job = await self.jobs.get_job(result.job_id)
+            await self.jobs.update_job(
+                job.job_id, {"status": "pending", "metadata": {"approved_vast_rental": job.metadata["vast_quote"]}}
+            )
+            await self.manager.dispatch_pending_jobs()
+        self.assertEqual(self.contracts[0]["volume_info"]["volume_id"], 52)
+        self.assertEqual(self.contracts[0]["args"], volume_worker_args())
+        saved = (await self.repo.get_worker(ident)).vast_rental
+        self.assertNotIn("next_volume", saved)
+        self.assertEqual(saved["volume_id"], 52)
+        self.assertTrue(saved["volume_data"])
+
     async def test_replacement_requires_the_original_volume_and_mounts_it(self):
         await self.deleted_rental()
         from simpletuner.simpletuner_sdk.server.services.cloud.vast_client import VAST_VOLUME_IMAGE
@@ -1344,10 +1371,20 @@ class VastWorkerPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_lost_create_response_reconciles_by_identity_and_stops_without_duplicate(self):
         await self.deleted_rental()
         self.lost_response = True
-        result = await self.submit()
+        self.terms["next_volume"] = {"volume_id": 52, "volume_data": False}
+        ident = self.worker.worker_id
+        await self.repo.update_worker(ident, {"vast_rental": self.terms})
+        volume = SimpleNamespace(id=52, machine_id=55, attached=False)
+        with patch.object(VastClient, "list", return_value=SimpleNamespace(volumes=[volume])):
+            result = await self.submit()
         self.assertFalse(result.success)
+        self.assertEqual((await self.repo.get_worker(ident)).vast_rental, self.terms)
         await self.new_manager()._check_all_workers()
         self.assertEqual(self.actions, ["stopped"])
+        rental = (await self.repo.get_worker(ident)).vast_rental
+        self.assertEqual(rental["volume_id"], 52)
+        self.assertNotIn("next_volume", rental)
+        self.assertEqual(self.contracts[0]["args"], ["simpletuner", "worker"])
         self.inventory.clear()
         await self.new_manager()._check_all_workers()
         self.assertIsNone((await self.repo.get_worker(self.worker.worker_id)).power_session)
