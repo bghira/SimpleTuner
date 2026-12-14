@@ -11,9 +11,8 @@ from contextlib import contextmanager, suppress
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
-_PINNED_SIMPLETUNER_ROOT = pathlib.Path(__file__).resolve().parent / "SimpleTuner"
-if _PINNED_SIMPLETUNER_ROOT.is_dir():
-    sys.path.insert(0, str(_PINNED_SIMPLETUNER_ROOT))
+_SOURCE_ROOT = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(_SOURCE_ROOT))
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("FAISS_OPT_LEVEL", "generic")
@@ -129,8 +128,7 @@ class Predictor(BasePredictor):
             env["SIMPLETUNER_WORKER_NAME"] = name
         if address:
             env["SIMPLETUNER_WORKER_ADDRESS"] = address
-        source = _PINNED_SIMPLETUNER_ROOT if _PINNED_SIMPLETUNER_ROOT.is_dir() else pathlib.Path(__file__).resolve().parent
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(source), env.get("PYTHONPATH"))))
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_SOURCE_ROOT), env.get("PYTHONPATH"))))
         with tempfile.TemporaryDirectory(prefix="simpletuner-cog-worker-") as directory:
             process = subprocess.Popen(
                 [sys.executable, "-m", "simpletuner.worker_agent"],

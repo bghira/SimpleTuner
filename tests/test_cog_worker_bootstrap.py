@@ -6,11 +6,17 @@ import importlib.util
 import inspect
 import json
 import os
+import runpy
+import shutil
 import signal
 import subprocess
+import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.machinery import PathFinder
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, Mock, patch
 
 
@@ -24,6 +30,28 @@ def predict(predictor, **inputs):
 
 @unittest.skipUnless(importlib.util.find_spec("cog"), "Cog SDK is optional outside Cog builds")
 class CogWorkerBootstrapTests(unittest.TestCase):
+    def test_predictor_and_worker_use_the_packaged_source(self):
+        with TemporaryDirectory() as directory, patch.object(sys, "path", sys.path.copy()), patch.dict(os.environ):
+            root = Path(directory).resolve()
+            entrypoint = root / "predict.py"
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "predict.py", entrypoint)
+            for source in (root, root / "SimpleTuner"):
+                package = source / "simpletuner"
+                package.mkdir(parents=True, exist_ok=True)
+                (package / "__init__.py").touch()
+
+            sys.path.insert(0, str(root))
+            predictor = runpy.run_path(str(entrypoint))["Predictor"]
+            with patch("subprocess.Popen") as spawn:
+                spawn.return_value.wait.return_value = 0
+                predictor._run_worker("https://orchestrator.example", "test-token", None, None)
+
+            worker_path = spawn.call_args.kwargs["env"]["PYTHONPATH"].split(os.pathsep)
+            for name, path in (("predictor", sys.path), ("worker", worker_path)):
+                with self.subTest(name=name):
+                    spec = PathFinder.find_spec("simpletuner", path)
+                    self.assertEqual(Path(spec.origin), root / "simpletuner" / "__init__.py")
+
     def test_worker_mode_and_validation(self):
         from cog import Secret
 

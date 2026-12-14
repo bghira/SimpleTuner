@@ -8,7 +8,6 @@ build:
     - git
     - libsndfile1
   run:
-    - rm -rf SimpleTuner && git clone --depth 1 --branch main https://github.com/bghira/SimpleTuner.git SimpleTuner
     - uv pip install --system --break-system-packages --no-cache "setuptools>=77" "packaging>=24.2" wheel
     # Keep the large pinned CUDA and PyTorch wheels in separate registry layers.
     - uv pip install --system --break-system-packages --no-cache --no-deps "nvidia-cudnn-cu13==9.26.0.51"
@@ -16,7 +15,12 @@ build:
     - uv pip install --system --break-system-packages --no-cache --no-deps "nvidia-nccl-cu13==2.30.7" "nvidia-cusparselt-cu13==0.8.1" "nvidia-nvshmem-cu13==3.7.2" "nvidia-cusparse==12.7.10.12" "nvidia-cuda-nvrtc==13.2.86" "nvidia-nvjitlink==13.5.79"
     - uv pip install --system --break-system-packages --no-cache --no-deps --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cu132 "triton==3.9.0"
     - uv pip install --system --break-system-packages --no-cache --no-deps --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cu132 "torch==2.15.0+cu132" "torchvision==0.29.2+cu132" "torchaudio==2.11.1+cu132" "torchcodec==0.17.0+cu132"
-    - uv pip install --system --break-system-packages --no-cache --no-build-isolation-package simpletuner --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cu132 "torchcodec==0.17.0+cu132" -e "./SimpleTuner[cuda,jxl]"
+    # Install from the same checkout Cog copies to /src after the build steps.
+    - >-
+      --mount=type=bind,target=/src,rw
+      uv pip install --system --break-system-packages --no-cache --no-build-isolation-package simpletuner
+      --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cu132
+      "torchcodec==0.17.0+cu132" -e "/src[cuda,jxl]"
     - uv pip install --system --break-system-packages --no-cache "huggingface-hub-rvc>=0.1.4" "demucs>=4.0.1" "faiss-cpu>=1.13.0,<2" "praat-parselmouth>=0.4.5,<1"
     - uv pip install --system --break-system-packages --no-cache 'mup>=1.0.0'
     # Use the same Ubuntu Python interpreter as the system package installs.
