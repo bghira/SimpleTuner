@@ -3,7 +3,8 @@
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-storage">
 <link rel="stylesheet" href="/static/css/admin.css" id="css-admin-storage">
 <link rel="stylesheet" href="/static/css/dataset-wizard.css" id="css-storage-directory-browser">
-<div class="tab-fragment" id="storage-tab-content" data-tab-name="storage" x-data="storagePage()" x-cloak>
+<div class="tab-fragment" id="storage-tab-content" data-tab-name="storage" x-data="storagePage()" x-cloak
+     {% if request.query_params.get('section') == 'targets' %}x-init="showHeroCTA = false; switchTab('targets')"{% endif %}>
     {{ hero_cta(
         theme='indigo',
         icon_class='fa-hard-drive',

@@ -687,6 +687,20 @@ describe('cloudProviderMethods', () => {
 });
 
 describe('Vast offer controls', () => {
+    test('country totals count distinct known hosts with a reported country', () => {
+        const vast = window.cloudVastMarketplace();
+        vast.preferences.bans = {3: 'Unreliable'};
+        vast.preferences.pools = {training: [4]};
+        vast.instances = [{host_id: 1, geolocation: 'Oregon, US'}, {host_id: 2}, {host_id: 3, geolocation: 'CN'}];
+        vast.offers = [{host_id: 1, geolocation: 'US'}, {host_id: 5, geolocation: 'US'}, {host_id: 6, geolocation: 'DE'}];
+        expect(vast.knownHosts).toHaveLength(5);
+        expect(vast.hostCountries.map(c => [c.code, c.count])).toEqual([['US', 2], ['DE', 1]]);
+        expect(vast.countryFlag('US')).toBe('🇺🇸');
+        expect(vast.rentalRate(0)).toBe('$0.0000/hr');
+        expect(vast.rentalRate(null)).toBe('—');
+        expect(vast.volumeRate(0.01)).toBe('$0.010000/hr · ~$7.20 for 30 days');
+    });
+
     function poolSelection(can_register) {
         const vast = window.cloudVastMarketplace();
         vast.settings = {can_register};

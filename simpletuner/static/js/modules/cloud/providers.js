@@ -571,6 +571,18 @@ window.cloudVastMarketplace = function() {
             return Array.from(hosts, ([id, sources]) => ({id, label: 'Host #' + id + ' · ' + [...sources].join(', ')}));
         },
 
+        get hostCountries() {
+            const hosts = new Map();
+            for (const {host_id, geolocation} of [...this.instances, ...this.offers]) {
+                const code = geolocation?.split(',').pop().trim();
+                if (host_id && !this.preferences.bans[host_id] && /^[A-Z]{2}$/.test(code)) hosts.set(host_id, code);
+            }
+            const counts = new Map();
+            for (const code of hosts.values()) counts.set(code, (counts.get(code) || 0) + 1);
+            return Array.from(counts, ([code, count]) => ({code, count, name: regionNames.of(code)}))
+                .sort((a, b) => b.count - a.count || collator.compare(a.name, b.name));
+        },
+
         prepareBan(id) {
             this.banId = id;
             this.manualBan = false;
@@ -854,6 +866,14 @@ window.cloudVastMarketplace = function() {
             return `Showing ${first}–${last} of ${count} offer${count === 1 ? '' : 's'}${filtered}`;
         },
 
+        instanceState(instance) {
+            return instance.cost?.state || instance.actual_status || instance.cur_state || 'unknown';
+        },
+
+        rentalRate(value, unit = 'hr') {
+            return value == null ? '—' : '$' + value.toFixed(4) + '/' + unit;
+        },
+
         async loadInstances() {
             if (this.instancesBusy) return;
             this.instancesBusy = true;
@@ -868,13 +888,13 @@ window.cloudVastMarketplace = function() {
             }
         },
 
-        openVastPanel(panel) {
+        openVastPanel(panel, focusHeading = true) {
             this.vastPanel = panel;
             if (panel === 'instances' || (panel === 'hosts' && !this.banId && this.settings?.can_register &&
                 (this.settings.server_key || this.settings.saved_key))) this.loadInstances();
             this.volumeConfirmation = null;
             if (panel === 'volumes' && !this.volumeLoaded) this.loadVolumes();
-            this.$nextTick(() => this.$root.querySelector(`#cloud-vast-${panel}-heading`)?.focus());
+            if (focusHeading) this.$nextTick(() => this.$root.querySelector(`#cloud-vast-${panel}-heading`)?.focus());
         },
 
         async findGpusForVolume(volume) {
@@ -965,6 +985,11 @@ window.cloudVastMarketplace = function() {
             } finally {
                 this.volumeBusy = false;
             }
+        },
+
+        volumeRate(hourly) {
+            if (hourly == null) return '—';
+            return '$' + hourly.toFixed(6) + '/hr · ~$' + (hourly * 24 * 30).toFixed(2) + ' for 30 days';
         },
 
         async refreshVolumeList() {

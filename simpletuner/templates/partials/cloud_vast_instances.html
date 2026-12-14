@@ -1,40 +1,56 @@
-<section id="cloud-vast-instances" class="cloud-card" x-show="vastPanel === 'instances' && settings?.can_register">
-    <div class="cloud-card-header d-flex justify-content-between align-items-center">
-        <h3 class="h6 mb-0" tabindex="-1" id="cloud-vast-instances-heading">Vast.ai instances</h3>
-        <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="instancesBusy" @click="loadInstances()">
-            <i class="fas fa-sync me-1" aria-hidden="true"></i>Refresh
-        </button>
-    </div>
-    <div class="cloud-card-body">
-        <p class="small text-muted">All rentals on the connected Vast.ai account, including stopped instances. Running rates include disk. Stopped instances still incur disk charges. Transfers and separate volumes are billed separately.</p>
+<section id="cloud-vast-instances" class="cloud-card" role="tabpanel" aria-labelledby="vast-tab-instances"
+         x-show="vastPanel === 'instances' && settings?.can_register">
+    <div class="cloud-card-body p-3">
+        <header class="vast-search-header">
+            <i class="fas fa-server" aria-hidden="true"></i>
+            <h3 class="h5 mb-0" tabindex="-1" id="cloud-vast-instances-heading">GPU rentals</h3>
+            <p class="small text-muted mb-0">All instances on your Vast.ai account. Open a rental to see rates and host actions.</p>
+            <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="instancesBusy" @click="loadInstances()">
+                <i class="fas fa-sync me-1" aria-hidden="true"></i>Refresh
+            </button>
+        </header>
         <p role="alert" class="alert alert-warning" x-show="instancesError" x-text="instancesError"></p>
         <p role="status" x-show="instancesBusy">Loading instances…</p>
-        <p x-show="!instancesBusy && !instancesError && !instances.length">This account has no instances.</p>
-        <div class="table-responsive" x-show="instances.length">
-            <table class="table align-middle mb-0">
-                <thead><tr><th>Instance</th><th>GPU</th><th>Vast.ai status</th><th>Current $/hr</th><th>Running $/hr</th><th>Disk $/hr</th><th>Host</th><th>Host actions</th></tr></thead>
-                <tbody>
-                    <template x-for="instance in instances" :key="instance.id">
-                        <tr>
-                            <td x-text="'#' + instance.id"></td>
-                            <td x-text="(instance.num_gpus > 1 ? instance.num_gpus + ' × ' : '') + (instance.gpu_name || '—')"></td>
-                            <td x-text="instance.cost?.state || instance.actual_status || instance.cur_state || 'Unknown'"></td>
-                            <td class="fw-semibold" x-text="instance.cost?.current?.toFixed(4) ?? '—'"></td>
-                            <td x-text="instance.cost?.running?.toFixed(4) ?? '—'"></td>
-                            <td x-text="instance.cost?.storage?.toFixed(4) ?? '—'"></td>
-                            <td x-text="instance.host_id ? '#' + instance.host_id : '—'"></td>
-                            <td>
-                                <span class="text-warning" x-show="preferences.bans[instance.host_id]" :title="preferences.bans[instance.host_id]">Banned</span>
-                                <div x-show.important="instance.host_id && !preferences.bans[instance.host_id]" class="d-flex flex-wrap gap-2">
-                                    <button class="btn btn-sm btn-outline-secondary" type="button"
-                                            @click="$dispatch('open-worker-pools', {host: instance.host_id})">Add to pool</button>
-                                    <button class="btn btn-sm btn-outline-danger" type="button" @click="prepareBan(instance.host_id)">Ban host…</button>
-                                </div>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
+        <div class="vast-callout" x-show="!instancesBusy && !instancesError && !instances.length">
+            <i class="fas fa-microchip" aria-hidden="true"></i>
+            <div>This account has no instances.
+                <button type="button" class="pool-inline-link" @click="openVastPanel('offers')">Find training GPUs</button>
+            </div>
         </div>
+        <template x-for="instance in instances" :key="instance.id">
+            <details class="vast-rental">
+                <summary>
+                    <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                    <strong x-text="(instance.num_gpus > 1 ? instance.num_gpus + ' × ' : '') + (instance.gpu_name || 'Unknown GPU')"></strong>
+                    <span class="text-muted" x-text="'#' + instance.id"></span>
+                    <span class="vast-state" :data-state="instanceState(instance)" x-text="instanceState(instance)"></span>
+                    <strong class="vast-rate" x-text="rentalRate(instance.cost?.current)" title="Current hourly rate"></strong>
+                </summary>
+                <div class="vast-rental-body">
+                    <dl class="vast-metrics">
+                        {% for field, title, icon in [('running', 'Running', 'microchip'), ('storage', 'Disk', 'hard-drive'),
+                                                     ('download_per_tib', 'Download', 'arrow-down'), ('upload_per_tib', 'Upload', 'arrow-up')] %}
+                        <div>
+                            <dt><i class="fas fa-{{ icon }}" aria-hidden="true"></i>{{ title }}
+                                {% if field == 'storage' %}<span x-show="instance.cost?.disk_gb" x-text="instance.cost?.disk_gb + ' GB'"></span>{% endif %}
+                            </dt>
+                            <dd x-text="rentalRate(instance.cost?.{{ field }}, '{{ 'TiB' if field.endswith('tib') else 'hr' }}')"></dd>
+                        </div>
+                        {% endfor %}
+                    </dl>
+                    <p class="small text-muted">Running rates include disk. Stopped instances still incur disk charges. Transfers and volumes are billed separately.</p>
+                    <div class="vast-detail-actions" x-show="instance.host_id">
+                        <strong x-text="'Host #' + instance.host_id"></strong>
+                        <span x-show="instance.geolocation" x-text="countryFlag(instance.geolocation) + ' ' + countryName(instance.geolocation)"></span>
+                        <span class="text-warning" x-show="preferences.bans[instance.host_id]" x-text="preferences.bans[instance.host_id]"></span>
+                        <div class="ms-auto" x-show="!preferences.bans[instance.host_id]">
+                            <button class="btn btn-sm btn-outline-secondary" type="button"
+                                    @click="$dispatch('open-worker-pools', {host: instance.host_id})">Add to pool</button>
+                            <button class="btn btn-sm btn-outline-danger" type="button" @click="prepareBan(instance.host_id)">Ban host…</button>
+                        </div>
+                    </div>
+                </div>
+            </details>
+        </template>
     </div>
 </section>

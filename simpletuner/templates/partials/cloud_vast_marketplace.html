@@ -1,21 +1,23 @@
 {% from 'partials/hero_cta.html' import hero_cta %}
+{% from 'macros/page_tabs.html' import page_tabs %}
 
 <section id="cloud-vast-marketplace" x-show="workerMarketplace === 'vast'"
          x-effect="if (workerMarketplace === 'vast') loadVastSettings()"
          @open-vast-panel.window="selectProviderTab('vast'); openVastPanel($event.detail)"
          x-cloak aria-label="Vast.ai marketplace">
-    <nav class="vast-resources" aria-label="Vast.ai resources">
+    <p role="alert" class="alert alert-warning" x-show="settingsError || hostError" x-text="settingsError || hostError"></p>
+    {% call page_tabs('Vast.ai resources') %}
         {% for panel, label, icon in [('offers', 'GPU offers', 'microchip'), ('instances', 'Instances', 'server'), ('volumes', 'Volumes', 'database'), ('hosts', 'Host bans', 'ban')] %}
-            <button type="button"
-                    {% if panel == 'instances' %}x-show="settings?.can_register"{% endif %}
-                    :aria-expanded="vastPanel === '{{ panel }}'" aria-controls="cloud-vast-{{ panel }}"
-                    @click="openVastPanel('{{ panel }}')">
+            <button type="button" role="tab" class="nav-link" id="vast-tab-{{ panel }}" aria-controls="cloud-vast-{{ panel }}"
+                    {% if panel == 'instances' %}x-show="settings?.can_register" :disabled="!settings?.can_register"{% endif %}
+                    :aria-selected="vastPanel === '{{ panel }}'" :class="{active: vastPanel === '{{ panel }}'}"
+                    :tabindex="(vastPanel || 'offers') === '{{ panel }}' ? 0 : -1"
+                    @click="openVastPanel('{{ panel }}', false)">
                 <i class="fas fa-{{ icon }}" aria-hidden="true"></i>{{ label }}
             </button>
         {% endfor %}
-    </nav>
+    {% endcall %}
 
-    <p role="alert" class="alert alert-warning" x-show="settingsError || hostError" x-text="settingsError || hostError"></p>
     {{ hero_cta(
         theme='indigo',
         icon_class='fa-server',
@@ -28,7 +30,7 @@
     ) }}
 
     <section class="cloud-card" id="cloud-vast-offers" x-show="vastPanel === 'offers'"
-             aria-labelledby="cloud-vast-offers-heading">
+             role="tabpanel" aria-labelledby="vast-tab-offers">
         <div class="cloud-card-body p-3">
             <header class="vast-search-header">
                 <i class="fas fa-microchip" aria-hidden="true"></i>
