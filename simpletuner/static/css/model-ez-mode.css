@@ -539,8 +539,7 @@
 /* Persistent form navigation */
 .form-mode-header,
 .form-mode-header h2,
-.form-mode-actions,
-.form-mode-selector {
+.form-mode-actions {
     display: flex;
     align-items: center;
 }
@@ -578,47 +577,6 @@
     flex-wrap: wrap;
 }
 
-.form-mode-selector {
-    padding: .2rem;
-    background: var(--field-bg);
-    border: 1px solid var(--field-border);
-    border-radius: .6rem;
-}
-
-.form-mode-selector button {
-    padding: .35rem .625rem;
-    color: var(--text-secondary);
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: .4rem;
-    font-size: .875rem;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
-.form-mode-selector button:hover {
-    background: var(--indigo-bg-hover);
-}
-
-.form-mode-selector button[aria-pressed="true"] {
-    color: var(--text-heading);
-    background: var(--indigo-bg-active);
-    border-color: var(--indigo-400);
-}
-
-.form-mode-selector button:focus-visible {
-    outline: 2px solid var(--focus-ring-color);
-    outline-offset: 2px;
-}
-
-.form-mode-selector i {
-    margin-right: .4rem;
-}
-
-.form-mode-selector button:not([aria-pressed="true"]) i {
-    display: none;
-}
-
 @media (max-width: 640px) {
     .form-mode-header {
         gap: .625rem;
@@ -633,10 +591,6 @@
     .form-mode-header h2 i {
         width: 2rem;
         height: 2rem;
-    }
-
-    .form-mode-selector button {
-        padding-inline: .45rem;
     }
 
     .ez-step-content,

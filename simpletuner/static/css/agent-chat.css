@@ -1,6 +1,32 @@
-#agents-tab-content .agents-chat {
-    max-width: 62rem;
+#agents-tab-content fieldset,
+#agents-tab-content .list-group-item > div {
+    min-width: 0;
 }
+
+#agents-tab-content pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow: auto;
+}
+
+#agents-tab-content .agents-easy-form {
+    max-width: 44rem;
+    overflow-wrap: anywhere;
+}
+
+.agents-settings {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-lg);
+}
+
+@media (min-width: 992px) {
+    .agents-settings {
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    }
+}
+
 .agents-chat-heading {
     flex: 1 1 8rem;
     min-width: 0;
@@ -115,7 +141,7 @@
 
 .agents-chat-compact-host,
 .agents-chat-compact,
-.agents-chat-compact .notifications-card-body {
+.agents-chat-compact .card-body {
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -125,16 +151,16 @@
     min-height: 100%;
     height: 100%;
 }
-.agents-chat-compact .notifications-card-header,
-.agents-chat-compact .notifications-card-body {
+.agents-chat-compact .card-header,
+.agents-chat-compact .card-body {
     padding: 0;
 }
-.agents-chat-compact .notifications-card-header {
+.agents-chat-compact .card-header {
     flex: none;
     margin-bottom: .5rem;
     border: 0;
 }
-.agents-chat-compact .notifications-card-header h5 {
+.agents-chat-compact .card-header h5 {
     font-size: .9rem;
 }
 .agents-chat-options {

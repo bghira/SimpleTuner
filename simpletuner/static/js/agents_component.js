@@ -172,13 +172,16 @@ window.agentsComponent = function() {
         switchAgentSection(section) {
             if (!this.loaded || !this.canOpen(section) || section === this.agentSection) return;
             window.history.pushState(window.history.state, '', this.agentHref(section));
+            this.notice = '';
             this.agentSection = section;
             this.rememberSection(section);
         },
         readAgentLocation(preferred = null) {
             if (!this.loaded || window.location.hash !== '#agents') return;
             const requested = readSection() || preferred || 'configuration';
-            this.agentSection = this.canOpen(requested) ? requested : 'configuration';
+            const section = this.canOpen(requested) ? requested : 'configuration';
+            if (section !== this.agentSection) this.notice = '';
+            this.agentSection = section;
             if (readSection() !== this.agentSection) {
                 window.history.replaceState(window.history.state, '', this.agentHref(this.agentSection));
             }
@@ -423,18 +426,22 @@ window.agentsComponent = function() {
             this.$nextTick(() => this.$refs.automaticSwitch.focus());
         },
 
-        async saveFailureRule() {
+        closeFailureRule() {
             const manageRuns = this.$refs.manageRuns;
+            this.failureRule = null;
+            this.$nextTick(() => requestAnimationFrame(() => manageRuns.focus()));
+        },
+
+        async saveFailureRule() {
             await this.work('Saving automatic repairs…', async () => {
                 const id = encodeURIComponent(this.repairTemplate.id);
                 const rule = { ...this.failureRule };
                 if (!rule.enabled) rule.threshold = this.repairTemplate.threshold;
                 const updated = await this.request('/templates/' + id + '/failure-trigger', 'PATCH', rule);
                 this.templates = this.templates.map(template => template.id === updated.id ? updated : template);
-                this.failureRule = null;
+                this.closeFailureRule();
                 this.notice = 'Automatic repair settings saved.';
             });
-            if (!this.failureRule) this.$nextTick(() => requestAnimationFrame(() => manageRuns.focus()));
         },
 
         get automaticTemplates() {
@@ -474,12 +481,13 @@ window.agentsComponent = function() {
             });
             if (!this.error && (!wizardSetup || this.backendReady)) {
                 this.setupStep = 0;
-                if (!wizardSetup) this.$nextTick(() => this.$refs.setupStart.focus());
+                if (!wizardSetup) this.$nextTick(() => requestAnimationFrame(() => this.$refs.setupStart.focus()));
             }
         },
 
-        switchSetupMode(advanced) {
-            if (advanced && this.setupStep > 0) {
+        setMode(easy) {
+            if (easy === this.showEasySetup) return;
+            if (!easy && this.setupStep > 0) {
                 this.config.backend = this.setupBackend;
                 this.config.model = this.setupModel;
                 this.config.max_context_tokens = this.setupContextTokens;
@@ -487,14 +495,9 @@ window.agentsComponent = function() {
             this.setupStep = 0;
             this.failureRule = null;
             this.error = this.notice = '';
-            if (this.wizardSetup) this.wizardSetupAdvanced = advanced;
-            if (advanced) {
-                if (!this.wizardSetup) this.dismissHeroCTA();
-                this.$nextTick(() => this.$refs.easySwitch.focus());
-            } else {
-                if (!this.wizardSetup) this.restoreHeroCTA();
-                this.$nextTick(() => this.$refs.setupStart.focus());
-            }
+            if (this.wizardSetup) this.wizardSetupAdvanced = !easy;
+            else if (easy) this.restoreHeroCTA();
+            else this.dismissHeroCTA();
         },
 
         async loadAgents() {
