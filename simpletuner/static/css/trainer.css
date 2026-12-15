@@ -507,7 +507,8 @@ body[data-theme="dark"] .tab-fragment .btn-primary:is(:hover, :focus-visible) {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: var(--white-10);
+    background: currentColor;
+    opacity: 0.1;
     clip-path: circle(0);
     transition: clip-path 0.3s ease;
 }
