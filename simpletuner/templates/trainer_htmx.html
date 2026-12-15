@@ -5489,6 +5489,9 @@ function trainerComponent() {
                 this.changedFieldNames.add(canonicalName);
                 if (!this._suppressDirtyTracking) {
                     this.removedConfigFields.delete(canonicalName);
+                    // A later full-form edit supersedes the Easy Mode value at save time.
+                    this._easyModeModifiedFields?.delete(canonicalName);
+                    this._easyModeModifiedFields?.delete(this.toBareConfigKey(canonicalName));
                 }
             }
             this.checkFormDirty();

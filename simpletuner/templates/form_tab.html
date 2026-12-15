@@ -690,7 +690,9 @@ if (!window.hardwareHeroCTA) {
                     const config = trainerStore.activeEnvironmentConfig;
                     for (const fieldName of fields) {
                         const prefixedKey = `--${fieldName}`;
-                        const value = config[prefixedKey] ?? config[fieldName];
+                        const value = fieldName === 'train_batch_size'
+                            ? window.SimpleTunerOptimizerPresets.readConfigValue(fieldName)
+                            : config[prefixedKey] ?? config[fieldName];
                         if (value !== undefined && value !== null) {
                             setFromConfig.add(fieldName);
                             if (typeof value === 'boolean') {
@@ -869,6 +871,10 @@ if (!window.hardwareHeroCTA) {
     'use strict';
 
     const OptimizerPresets = window.SimpleTunerOptimizerPresets;
+
+    const optimizerPresetFields = new Set([
+        'model_type', 'learning_rate', 'optimizer', 'train_batch_size', 'gradient_accumulation_steps'
+    ]);
 
     function trainingEzModeComponent() {
         return {
@@ -1085,10 +1091,10 @@ if (!window.hardwareHeroCTA) {
                     'train_batch_size', 'gradient_accumulation_steps', 'max_grad_norm', 'flow_schedule_shift'
                 ]);
 
-                // Read all values from activeEnvironmentConfig (single source of truth)
                 for (const fieldName of fields) {
-                    const prefixedKey = `--${fieldName}`;
-                    let value = config[prefixedKey] ?? config[fieldName];
+                    let value = optimizerPresetFields.has(fieldName)
+                        ? OptimizerPresets.readConfigValue(fieldName)
+                        : config[`--${fieldName}`] ?? config[fieldName];
 
                     if (value === undefined || value === null) {
                         value = this.readFormFieldValue(fieldName, numericFields);
@@ -1129,9 +1135,6 @@ if (!window.hardwareHeroCTA) {
                     'model_type', 'optimizer', 'train_batch_size', 'gradient_accumulation_steps', 'max_grad_norm',
                     'flow_schedule_auto_shift', 'flow_schedule_shift'
                 ];
-                const optimizerPresetFields = new Set([
-                    'model_type', 'learning_rate', 'optimizer', 'train_batch_size', 'gradient_accumulation_steps'
-                ]);
 
                 for (const fieldName of fields) {
                     const el = document.getElementById(fieldName) || document.querySelector(`[name="${fieldName}"]`);
@@ -1217,30 +1220,12 @@ if (!window.hardwareHeroCTA) {
                 this.selectedOptimizerPreset = null;
             },
 
-            resolveOptimizerSelection(preferredValue) {
-                return OptimizerPresets.resolveOptimizerSelection(preferredValue, this.optimizerChoices);
-            },
-
             selectOptimizerPreset(presetKey) {
-                const values = OptimizerPresets.getPresetValues(presetKey, this.getOptimizerModelType());
-                if (!values) {
-                    console.warn('[TRAINING EZ MODE] Unknown optimizer preset selected:', presetKey);
-                    return;
+                const values = OptimizerPresets.applyPreset(presetKey, this.getOptimizerModelType(), this.optimizerChoices);
+                if (values) {
+                    Object.assign(this, values);
+                    this.syncSelectedOptimizerPreset();
                 }
-
-                this.selectedOptimizerPreset = presetKey;
-                this.learning_rate = values.learning_rate;
-                this.optimizer = this.resolveOptimizerSelection(values.optimizer);
-                this.train_batch_size = values.train_batch_size;
-                this.gradient_accumulation_steps = values.gradient_accumulation_steps;
-
-                this.updateFormField('learning_rate', values.learning_rate);
-                this.updateFormField('optimizer', this.optimizer);
-                this.updateFormField('train_batch_size', values.train_batch_size);
-                this.updateFormField('gradient_accumulation_steps', values.gradient_accumulation_steps);
-
-                const preset = OptimizerPresets.getPresetDefinition(presetKey);
-                window.showToast?.(`${preset.label} optimizer preset applied`, 'success');
             },
 
             // Field change handlers with mutual exclusivity enforcement
