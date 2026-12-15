@@ -4,6 +4,7 @@ from simpletuner.simpletuner_sdk.server.services.field_registry.types import (
     FieldDependency,
     FieldType,
     ImportanceLevel,
+    ParserType,
     ValidationRule,
     ValidationRuleType,
 )
@@ -106,6 +107,7 @@ def register_fields(registry) -> None:
             name="lyrics_embedder_lr",
             arg_name="--lyrics_embedder_lr",
             ui_label="Lyrics Embedder Learning Rate",
+            parser_type=ParserType.FLOAT,
             field_type=FieldType.NUMBER,
             tab="training",
             section="lyrics_embedder",

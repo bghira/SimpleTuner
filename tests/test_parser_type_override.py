@@ -23,6 +23,19 @@ class TestParserTypeOverride(unittest.TestCase):
                 )
                 self.assertEqual(args.model_family, "z_image")
 
+    def test_ace_step_lyrics_embedder_learning_rate_accepts_fractional_values(self):
+        parser = cmd_args.get_argument_parser()
+        base = [
+            "--model_family=ace_step",
+            "--model_type=lora",
+            "--optimizer=adamw_bf16",
+            "--output_dir=output",
+            "--data_backend_config=config/multidatabackend.json",
+            "--lyrics_embedder_train",
+        ]
+        self.assertIsNone(parser.parse_args(base).lyrics_embedder_lr)
+        self.assertEqual(parser.parse_args([*base, "--lyrics_embedder_lr=5e-5"]).lyrics_embedder_lr, 5e-5)
+
     def test_optimizer_beta1_uses_float_type(self):
         parser = cmd_args.get_argument_parser()
         action = next(action for action in parser._actions if "--optimizer_beta1" in action.option_strings)
