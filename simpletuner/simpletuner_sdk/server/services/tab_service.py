@@ -170,10 +170,10 @@ class TabService:
             ),
             TabType.UI_SETTINGS: TabConfig(
                 id="ui-settings",
-                title="UI Settings",
+                title="Settings",
                 icon="fas fa-sliders",
                 template="ui_settings_tab.html",
-                description="Adjust WebUI preferences and behaviour",
+                description="Configuration, appearance, backups, GPU workers and cloud training",
                 extra_context_handler=self._ui_settings_tab_context,
             ),
             TabType.CLOUD: TabConfig(
@@ -444,8 +444,6 @@ class TabService:
 
         context["ui_settings"] = {
             "defaults": bundle["resolved"],
-            "raw_defaults": bundle["raw"],
-            "fallbacks": bundle["fallbacks"],
             "themes": theme_service.list_for_ui(),
             "event_interval_options": [3, 5, 10, 15, 30, 60],
         }

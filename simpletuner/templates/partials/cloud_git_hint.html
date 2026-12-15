@@ -6,10 +6,10 @@
         </div>
         <div class="cloud-card-body small">
             <p>Git Mirror can track which settings produced each model and restore earlier configurations. It’s optional for cloud training.</p>
-            <p x-show="!mirrorEnabled">Turn on <strong>Enable Git Mirror tab</strong> in UI Settings to get started.</p>
+            <p x-show="!mirrorEnabled">Turn on <strong>Enable Git Mirror tab</strong> in Settings → Backups to get started.</p>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="replicate-git-settings"
-                    @click="settingsSection = null; $store.trainer.activateTab(mirrorEnabled ? 'git_mirror' : 'ui_settings')"
-                    x-text="mirrorEnabled ? 'Open Git Mirror' : 'Open UI Settings'"></button>
+                    @click="settingsSection = null; mirrorEnabled ? $store.trainer.activateTab('git_mirror') : $store.trainer.openSettings('backups')"
+                    x-text="mirrorEnabled ? 'Open Git Mirror' : 'Open Settings'"></button>
         </div>
     </section>
 </template>

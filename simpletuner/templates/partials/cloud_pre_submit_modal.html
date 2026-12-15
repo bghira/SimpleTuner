@@ -137,7 +137,7 @@
                                     <div class="alert alert-danger mb-4">
                                         <i class="fas fa-ban me-2"></i>
                                         Uploads disabled in settings.
-                                        <a href="#" @click.prevent="window.UIHelpers?.navigateToTabAndClose('ui-settings', () => closePreSubmitModal())" class="alert-link">Change</a>
+                                        <a href="?settings=workers#ui_settings" @click.prevent="closePreSubmitModal(); $store.trainer.openSettings('workers')" class="alert-link">Change</a>
                                     </div>
                                 </template>
 
@@ -263,7 +263,7 @@
                                                 <div class="alert alert-danger text-center">
                                                     <i class="fas fa-ban me-2"></i>
                                                     Uploads are disabled in settings.
-                                                    <a href="#" @click.prevent="window.UIHelpers?.navigateToTabAndClose('ui-settings', () => closePreSubmitModal())" class="alert-link">Change settings</a>
+                                                    <a href="?settings=workers#ui_settings" @click.prevent="closePreSubmitModal(); $store.trainer.openSettings('workers')" class="alert-link">Change settings</a>
                                                 </div>
                                             </template>
                                         </div>

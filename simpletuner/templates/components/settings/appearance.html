@@ -1,0 +1,54 @@
+<div class="settings-grid">
+    <section class="preference-card">
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+            <h3 class="mb-0">Theme</h3>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @click="refreshThemes()" title="Refresh theme list">
+                <i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Refresh
+            </button>
+        </div>
+        <p class="text-muted small">Preview a theme, then save preferences to keep it.</p>
+        <div class="theme-options">
+            <template x-for="option in themeOptions" :key="option.value">
+                <button type="button" class="theme-tile" :aria-pressed="settings.theme === option.value"
+                        @click="selectTheme(option.value)">
+                    <span class="theme-title">
+                        <i class="fas me-1" aria-hidden="true"
+                           :class="settings.theme === option.value ? 'fa-check-circle' : 'fa-circle text-muted'"></i>
+                        <span x-text="option.label"></span>
+                    </span>
+                    <span class="small text-muted" x-text="option.description"></span>
+                    <small x-show="option.source !== 'builtin'" x-text="option.source === 'pip' ? 'Package' : 'Local'"></small>
+                </button>
+            </template>
+        </div>
+        <hr>
+        {{ toggle('show_documentation_links', 'Show documentation links beside dataset fields') }}
+    </section>
+    <section class="preference-card">
+        <h3>Sounds</h3>
+        <div @change="syncSoundManager()">
+            {{ toggle('sounds_enabled', 'Play notification sounds') }}
+            <div x-show="settings.sounds_enabled">
+                <div class="d-flex gap-2 align-items-center mt-3">
+                    <label for="ui-sounds-volume">Volume</label>
+                    <input type="range" id="ui-sounds-volume" class="form-range" min="0" max="100" step="5"
+                           x-model.number="settings.sounds_volume" @input="markDirty(); syncSoundManager()"
+                           @change="window.SoundManager?.testSound('info')">
+                    <output for="ui-sounds-volume" x-text="settings.sounds_volume + '%'"></output>
+                </div>
+                <fieldset x-show="!hints.ez_mode" class="mt-3">
+                    <legend class="h6">Notification types</legend>
+                    <div class="sound-categories">
+                        {% for category in ['success', 'error', 'warning', 'info'] %}
+                            {{ toggle('sounds_' ~ category ~ '_enabled', category | capitalize) }}
+                        {% endfor %}
+                    </div>
+                    {{ toggle('sounds_retro_hover_enabled', 'Play retro sounds on menu hover') }}
+                </fieldset>
+                <button type="button" class="btn btn-outline-secondary btn-sm mt-3" @click="window.SoundManager?.testSound('success')">
+                    <i class="fas fa-play me-1" aria-hidden="true"></i> Test Sound
+                </button>
+            </div>
+        </div>
+    </section>
+</div>

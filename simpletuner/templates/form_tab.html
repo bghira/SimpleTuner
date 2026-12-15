@@ -26,24 +26,6 @@ window.__promptLibraries = {{ (prompt_libraries or []) | tojson | safe }};
 </script>
 {% endif %}
 
-<script>
-window.formMode = function(tab) {
-    const key = 'st_' + tab + '_hints';
-    let saved = {};
-    try {
-        saved = JSON.parse(localStorage.getItem(key) || '{}');
-    } catch (error) {
-        console.warn('Cannot read form mode', error);
-    }
-    return {
-        hints: { ...saved, ez_mode: saved.ez_mode ?? !saved.hero_dismissed },
-        setMode(easy) {
-            this.hints.ez_mode = easy;
-            localStorage.setItem(key, JSON.stringify(this.hints));
-        },
-    };
-};
-</script>
 {% if shared_fields %}
 <script>
 window.sharedFormMode = function(tab) {

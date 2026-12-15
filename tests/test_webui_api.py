@@ -170,6 +170,33 @@ class WebUIStateAPITestCase(_WebUIBaseTestCase):
         self.assertEqual(overrides.get("device_ids"), [0, 1])
         self.assertEqual(overrides.get("manual_count"), 4)
 
+    def test_only_admins_can_change_admin_tab_visibility(self) -> None:
+        user = Mock(is_admin=False)
+        self.client.app.dependency_overrides[webui_state.get_current_user] = lambda: user
+        for is_admin in (False, True):
+            with self.subTest(is_admin=is_admin):
+                user.is_admin = is_admin
+                response = self.client.post("/api/webui/defaults/update", json={"admin_tab_enabled": False})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.state_store.load_defaults().admin_tab_enabled, not is_admin)
+
+    def test_settings_validate_upload_consent_and_keep_it_on_unrelated_updates(self) -> None:
+        endpoint = "/api/webui/defaults/update"
+        for consent in ("deny", "allow", "ask"):
+            response = self.client.post(endpoint, json={"cloud_data_consent": consent})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["resolved_defaults"]["cloud_data_consent"], consent)
+            self.client.post(endpoint, json={"event_stream_enabled": False})
+            self.assertEqual(self.state_store.load_defaults().cloud_data_consent, consent)
+        self.assertEqual(self.client.post(endpoint, json={"cloud_data_consent": "invalid"}).status_code, 422)
+        self.assertEqual(self.state_store.load_defaults().cloud_data_consent, "ask")
+
+    def test_clearing_output_directory_restores_the_default(self) -> None:
+        response = self.client.post("/api/webui/defaults/update", json={"output_dir": ""})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.state_store.load_defaults().output_dir)
+        self.assertEqual(response.json()["resolved_defaults"]["output_dir__source"], "fallback")
+
     def test_update_defaults_partial(self) -> None:
         # Use temp directories
         old_configs_dir = str(self.temp_dir / "old_configs")

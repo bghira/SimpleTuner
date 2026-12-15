@@ -33,10 +33,10 @@
                    :checked="selection.use_global" @change="edit({use_global: $event.target.checked})">
             Use global defaults
         </label>
-        <div class="form-text mb-2" x-show="!$store.trainer.hasRemoteWorkers">Local runs inherit the GPU selection from <a href="#ui_settings">UI Settings</a>.</div>
+        <div class="form-text mb-2" x-show="!$store.trainer.hasRemoteWorkers">Local runs inherit the GPU selection from <a href="?settings=workers#ui_settings" @click.prevent="$store.trainer.openSettings('workers')">Settings → GPU Workers</a>.</div>
         <input type="number" class="form-control w-auto mw-100" id="{{ field_id }}" min="1" step="1"
                x-show="!hints.ez_mode || !selection.use_global"
-               data-search-target="use-global-gpu-defaults" :value="count" placeholder="From UI Settings"
+               data-search-target="use-global-gpu-defaults" :value="count" placeholder="From Settings"
                :disabled="selection.use_global || selection.device_ids.length > 0"
                @input="edit({count: $event.target.value === '' ? null : $event.target.valueAsNumber})">
         <fieldset class="mt-2" :disabled="selection.use_global" x-show="(!hints.ez_mode || !selection.use_global) &amp;&amp; devices.length || visibleIds.length">
