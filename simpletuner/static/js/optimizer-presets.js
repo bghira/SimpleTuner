@@ -152,6 +152,8 @@
         getDisplayPresets,
         applyPreset,
         readConfigValue,
+        getModelType,
+        getCurrentPresetKey,
         resolveOptimizerSelection,
         findMatchingPresetKey,
         formatLearningRate
@@ -230,7 +232,7 @@
         }
     }
 
-    function applyPreset(presetKey, modelType, optimizerChoices) {
+    function applyPreset(presetKey, modelType, optimizerChoices = getOptimizerChoicesFromDom()) {
         const values = getPresetValues(presetKey, modelType);
         if (!values) {
             window.showToast?.('Unknown optimizer preset selected.', 'error');
@@ -262,6 +264,19 @@
                 value: option.value,
                 label: option.textContent.trim() || option.value
             }));
+    }
+
+    function getModelType() {
+        return readFieldValue('model_type') === 'full' ? 'full' : 'lora';
+    }
+
+    function getCurrentPresetKey(modelType) {
+        return findMatchingPresetKey({
+            learning_rate: readFieldValue('learning_rate'),
+            optimizer: readFieldValue('optimizer'),
+            train_batch_size: readFieldValue('train_batch_size'),
+            gradient_accumulation_steps: readFieldValue('gradient_accumulation_steps')
+        }, modelType);
     }
 
     function optimizerPresetsComponent() {
@@ -298,18 +313,10 @@
                 this.isOpen = false;
             },
 
-            getModelType() {
-                const modelType = readFieldValue('model_type');
-                return modelType === 'full' ? 'full' : 'lora';
-            },
+            getModelType,
 
             getCurrentPresetKey() {
-                return findMatchingPresetKey({
-                    learning_rate: readFieldValue('learning_rate'),
-                    optimizer: readFieldValue('optimizer'),
-                    train_batch_size: readFieldValue('train_batch_size'),
-                    gradient_accumulation_steps: readFieldValue('gradient_accumulation_steps')
-                }, this.modelType);
+                return getCurrentPresetKey(this.modelType);
             },
 
             getOptimizerPresetCards() {

@@ -6979,7 +6979,6 @@ class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
         def scenario(driver, _browser):
             trainer_page = self._trainer_page(driver)
-            basic_tab = BasicConfigTab(driver, base_url=self.base_url)
             training_tab = TrainingConfigTab(driver, base_url=self.base_url)
 
             trainer_page.navigate_to_trainer()
@@ -7023,8 +7022,14 @@ class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
             wait_for_save_state(False)
 
-            # Easy Mode change enables Save
-            basic_tab.set_output_dir(str(self.home_path.parent / "dirty-easy-mode"))
+            def edit_run_name(text):
+                field = WebDriverWait(driver, 10).until(
+                    EC.element_to_be_clickable((By.CSS_SELECTOR, '.ez-mode-form input[x-model="tracker_run_name"]'))
+                )
+                field.clear()
+                field.send_keys(text, Keys.TAB)
+
+            edit_run_name("first edit")
             wait_for_save_state(True)
 
             save_via_ui()
@@ -7032,7 +7037,11 @@ class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
             # Full form change enables Save
             trainer_page.switch_to_training_tab()
-            training_tab.set_num_epochs(5)  # num_train_epochs is on training tab
+            driver.find_element(By.CSS_SELECTOR, ".ez-mode-footer button:last-child").send_keys(Keys.ENTER)
+            WebDriverWait(driver, 10).until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-search-full-form] #num_train_epochs"))
+            )
+            training_tab.set_num_epochs(5)
             wait_for_save_state(True)
 
             save_via_ui()
@@ -7041,6 +7050,7 @@ class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
             # Tab switch + edit still enables Save
             trainer_page.switch_to_model_tab()
             trainer_page.switch_to_training_tab()
+            trainer_page.wait_for_htmx()
             training_tab.set_learning_rate(0.0005)
             wait_for_save_state(True)
 
@@ -7049,7 +7059,7 @@ class FormDirtyStateFlowTestCase(_TrainerPageMixin, WebUITestCase):
 
             # Save clears, new edits re-enable
             trainer_page.switch_to_basic_tab()
-            basic_tab.set_output_dir(str(self.home_path.parent / "dirty-easy-mode-2"))
+            edit_run_name("second edit")
             wait_for_save_state(True)
 
         self.for_each_browser("test_save_button_dirty_state", scenario)
@@ -7073,6 +7083,10 @@ class TrainingEpochsStepsValidationTestCase(_TrainerPageMixin, WebUITestCase):
             trainer_page.wait_for_tab("training")
             trainer_page.wait_for_htmx()
 
+            driver.find_element(By.CSS_SELECTOR, ".ez-mode-footer button:last-child").send_keys(Keys.ENTER)
+            WebDriverWait(driver, 10).until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-search-full-form] #max_train_steps"))
+            )
             training_tab.set_max_train_steps(2000)
             training_tab.set_num_epochs(1)
 
@@ -15520,97 +15534,130 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
 
     MAX_BROWSERS = 1
 
-    def test_easy_mode_optimizer_syncs_from_full_form(self) -> None:
+    def _open_training(self, driver):
+        # The fixture replaces the file outside the API. Refresh the server's active config cache.
+        requests.post(f"{self.base_url}/api/configs/test-config/activate", timeout=5).raise_for_status()
+        page = self._trainer_page(driver)
+        driver.get(f"{self.base_url}/web/trainer#training")
+        page.wait_for_tab("training")
+        WebDriverWait(driver, 10).until(
+            lambda d: d.execute_script(
+                "const s = Alpine.store('trainer');"
+                "return s.activeEnvironmentConfig?.['--model_family'] === 'flux' && !s._suppressDirtyTracking"
+            )
+        )
+        self.dismiss_onboarding(driver)
+        return page
+
+    def _edit(self, driver, selector, value):
+        field = WebDriverWait(driver, 10).until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+        field.clear()
+        field.send_keys(value, Keys.TAB)
+        return field
+
+    def _apply_unrelated_json_edit(self, driver, page, expected):
+        page.open_config_json_modal()
+        draft = json.loads(page.get_config_json_text())
+        for key, value in expected.items():
+            self.assertEqual(draft[key], value)
+        draft["tracker_run_name"] = "edited in JSON"
+        driver.execute_script(
+            "arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new Event('input', {bubbles: true}));",
+            driver.find_element(*page.CONFIG_JSON_TEXTAREA),
+            json.dumps(draft),
+        )
+        driver.find_element(By.CSS_SELECTOR, ".config-json-modal button.btn-primary").click()
+        WebDriverWait(driver, 10).until(EC.invisibility_of_element_located(page.CONFIG_JSON_MODAL))
+
+    def _save(self, driver):
+        wait = WebDriverWait(driver, 10)
+        save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
+        wait.until(EC.element_to_be_clickable(save)).click()
+        wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
+        wait.until(lambda d: not d.find_element(*save).is_enabled())
+        return json.loads((self.config_dir / "test-config" / "config.json").read_text())
+
+    def test_training_reuses_named_controls_between_modes(self):
         self.with_sample_environment()
 
         def scenario(driver, _browser):
-            trainer_page = self._trainer_page(driver)
+            self._open_training(driver)
+            wait = WebDriverWait(driver, 10)
+            optimizer = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, ".ez-mode-form #optimizer")))
+            norm = driver.find_element(By.CSS_SELECTOR, ".ez-mode-form #max_grad_norm")
+            self.assertEqual(float(norm.get_property("value")), 2.0)
+            driver.find_element(By.CSS_SELECTOR, ".ez-mode-footer button:last-child").send_keys(Keys.ENTER)
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-search-full-form] #optimizer")))
+            choice = next(o for o in Select(optimizer).options if o.get_property("value") and not o.is_selected())
+            value = choice.get_property("value")
+            Select(optimizer).select_by_value(value)
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Show Easy Mode"]').send_keys(Keys.ENTER)
+            restored = wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, ".ez-mode-form #optimizer")))
+            self.assertEqual(restored, optimizer)
+            self.assertEqual(optimizer.get_property("value"), value)
+            self.assertEqual(driver.find_elements(By.NAME, "optimizer"), [optimizer])
+            self.assertEqual(driver.find_elements(By.NAME, "max_grad_norm"), [norm])
 
-            trainer_page.navigate_to_trainer()
-            self.dismiss_onboarding(driver)
-            trainer_page.switch_to_training_tab()
-            trainer_page.wait_for_tab("training")
-            trainer_page.wait_for_htmx()
+        self.for_each_browser("test_training_reuses_named_controls_between_modes", scenario)
 
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    "return document.querySelector('.ez-mode-form select[x-model=\"optimizer\"]') !== null;"
-                )
-            )
-
-            def get_optimizer_values(active_driver):
-                return active_driver.execute_script(
-                    "const ez = document.querySelector('.ez-mode-form select[x-model=\"optimizer\"]');"
-                    "const full = document.getElementById('optimizer');"
-                    "return { ez: ez ? ez.value : null, full: full ? full.value : null };"
-                )
-
-            WebDriverWait(driver, 10).until(lambda d: get_optimizer_values(d)["full"])
-
-            WebDriverWait(driver, 10).until(lambda d: get_optimizer_values(d)["ez"] == get_optimizer_values(d)["full"])
-
-            new_value = driver.execute_script(
-                """
-                const fullSelect = document.getElementById('optimizer');
-                if (!fullSelect || !fullSelect.options || fullSelect.options.length === 0) {
-                    return null;
-                }
-                const options = Array.from(fullSelect.options);
-                const current = fullSelect.value;
-                const next = options.find(opt => opt.value && opt.value !== current) || options[0];
-                fullSelect.value = next.value;
-                fullSelect.dispatchEvent(new Event('change', { bubbles: true }));
-                fullSelect.dispatchEvent(new Event('input', { bubbles: true }));
-                return next.value;
-                """
-            )
-            self.assertTrue(new_value, "Expected to find optimizer options in full form.")
-
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    "const ez = document.querySelector('.ez-mode-form select[x-model=\"optimizer\"]');"
-                    "return ez ? ez.value : null;"
-                )
-                == new_value
-            )
-
-        self.for_each_browser("test_easy_mode_optimizer_syncs_from_full_form", scenario)
-
-    def test_easy_mode_max_grad_norm_uses_full_form_default(self) -> None:
+    def test_training_duration_and_reset_use_registered_fields(self):
         self.with_sample_environment()
 
         def scenario(driver, _browser):
-            trainer_page = self._trainer_page(driver)
+            page = self._open_training(driver)
+            self._edit(driver, ".ez-mode-form #max_train_steps", "125")
+            self.assertEqual(driver.find_element(By.ID, "num_train_epochs").get_property("value"), "0")
+            self._edit(driver, ".ez-mode-form #checkpoints_total_limit", "8")
+            driver.find_element(By.CSS_SELECTOR, ".ez-mode-footer button:first-child").send_keys(Keys.ENTER)
+            self.assertEqual(driver.find_element(By.ID, "max_train_steps").get_property("value"), "")
+            self.assertEqual(driver.find_element(By.ID, "num_train_epochs").get_property("value"), "1")
+            page.open_config_json_modal()
+            draft = json.loads(page.get_config_json_text())
+            self.assertEqual(draft["checkpoints_total_limit"], 5)
+            self.assertIs(draft["flow_schedule_auto_shift"], False)
+            page.close_config_json_modal()
 
-            trainer_page.navigate_to_trainer()
-            self.dismiss_onboarding(driver)
-            trainer_page.switch_to_training_tab()
-            trainer_page.wait_for_tab("training")
-            trainer_page.wait_for_htmx()
+        self.for_each_browser("test_training_duration_and_reset_use_registered_fields", scenario)
 
-            WebDriverWait(driver, 10).until(
-                lambda d: d.execute_script(
-                    "return document.querySelector('.ez-mode-form input[x-model\\\\.number=\"max_grad_norm\"]') !== null;"
-                )
+    def test_latest_training_edit_survives_tab_switch_and_json_apply(self):
+        self.with_sample_environment()
+
+        def scenario(driver, _browser):
+            page = self._open_training(driver)
+            wait = WebDriverWait(driver, 10)
+            self._edit(driver, ".ez-mode-form #checkpoints_total_limit", "8")
+            save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
+            wait.until(EC.element_to_be_clickable(save))
+            driver.find_element(By.CSS_SELECTOR, ".ez-mode-footer button:last-child").send_keys(Keys.ENTER)
+            wait.until(EC.element_to_be_clickable((By.ID, "expand-all-training"))).send_keys(Keys.ENTER)
+            self._edit(driver, "[data-search-full-form] #checkpoints_total_limit", "6")
+            driver.find_element(By.CSS_SELECTOR, '[aria-label="Show Easy Mode"]').send_keys(Keys.ENTER)
+            page.switch_to_model_tab()
+            page.switch_to_training_tab()
+            retention = wait.until(
+                EC.visibility_of_element_located((By.CSS_SELECTOR, ".ez-mode-form #checkpoints_total_limit"))
             )
+            wait.until(lambda _: retention.get_property("value") == "6")
+            self._apply_unrelated_json_edit(driver, page, {"checkpoints_total_limit": 6})
+            saved = self._save(driver)
+            self.assertEqual(saved["tracker_run_name"], "edited in JSON")
+            self.assertEqual(saved["checkpoints_total_limit"], 6)
+            driver.refresh()
+            wait.until(lambda d: d.find_element(By.ID, "checkpoints_total_limit").get_property("value") == "6")
+            wait.until(lambda d: not d.execute_script("return Alpine.store('trainer')._suppressDirtyTracking"))
+            self.dismiss_onboarding(driver)
+            self._edit(driver, ".ez-mode-form #checkpoints_total_limit", "0")
+            self._edit(driver, ".ez-mode-form #max_grad_norm", "0")
+            wait.until(EC.element_to_be_clickable(save))
+            saved = self._save(driver)
+            self.assertEqual(saved["checkpoints_total_limit"], 0)
+            self.assertEqual(saved["max_grad_norm"], 0)
+            driver.refresh()
+            page.wait_for_tab("training")
+            for name in ("checkpoints_total_limit", "max_grad_norm"):
+                self.assertEqual(float(driver.find_element(By.ID, name).get_property("value")), 0)
 
-            def get_grad_norm_values(active_driver):
-                return active_driver.execute_script(
-                    """
-                    const ez = document.querySelector('.ez-mode-form input[x-model\\\\.number="max_grad_norm"]');
-                    const full = document.getElementById('max_grad_norm');
-                    return { ez: ez ? ez.value : null, full: full ? full.value : null };
-                    """
-                )
-
-            WebDriverWait(driver, 10).until(lambda d: get_grad_norm_values(d)["full"])
-            WebDriverWait(driver, 10).until(lambda d: get_grad_norm_values(d)["ez"])
-
-            values = get_grad_norm_values(driver)
-            self.assertEqual(float(values["full"]), 2.0)
-            self.assertEqual(float(values["ez"]), 2.0)
-
-        self.for_each_browser("test_easy_mode_max_grad_norm_uses_full_form_default", scenario)
+        self.for_each_browser("test_latest_training_edit_survives_tab_switch_and_json_apply", scenario)
 
     def test_easy_mode_optimizer_preset_selection_updates_from_full_form_batch_size(self) -> None:
         self.with_sample_environment()
@@ -15649,18 +15696,14 @@ class EasyModeOptimizerSyncTestCase(_TrainerPageMixin, WebUITestCase):
                     """
                     const component = window.Alpine?.$data(document.getElementById('training-tab-content'));
                     const selectedCards = document.querySelectorAll('.ez-mode-form .optimizer-preset-card.selected');
-                    return component?.train_batch_size === 3
-                        && component?.selectedOptimizerPreset === null
+                    return component?.selectedOptimizerPreset === null
                         && selectedCards.length === 0;
                     """
                 )
             )
 
-            save = (By.CSS_SELECTOR, 'button[aria-label="Save configuration"]')
-            wait.until(EC.element_to_be_clickable(save)).click()
-            wait.until(EC.element_to_be_clickable((By.ID, "confirmSaveConfigButton"))).click()
-            wait.until(lambda d: not d.find_element(*save).is_enabled())
-            saved = json.loads((self.config_dir / "test-config" / "config.json").read_text())
+            self._apply_unrelated_json_edit(driver, trainer_page, {"train_batch_size": 3})
+            saved = self._save(driver)
             self.assertEqual(int(saved["train_batch_size"]), 3)
             self.assertEqual(saved["optimizer"], "adamw_bf16")
 
@@ -15743,6 +15786,7 @@ class SaveAsNewConfigurationTestCase(_TrainerPageMixin, WebUITestCase):
         (env_dir / "config.json").write_text(json.dumps(config_payload), encoding="utf-8")
         (env_dir / "multidatabackend.json").write_text("[]", encoding="utf-8")
         self.seed_defaults(active_config="rank32-src", output_dir="output/rank32-src")
+        requests.post(f"{self.base_url}/api/configs/rank32-src/activate", timeout=5).raise_for_status()
 
     def test_save_as_preserves_config_and_repoints_identity(self) -> None:
         self._seed_source_config()

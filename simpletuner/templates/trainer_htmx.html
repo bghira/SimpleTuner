@@ -1239,6 +1239,17 @@ function trainerComponent() {
         resetConfigJsonDraft() {
             try {
                 const normalized = this.normalizeConfigForJson(this.activeEnvironmentConfig);
+                for (const key of this.changedFieldNames) {
+                    const field = this.formValueStore[key];
+                    if (field?.kind !== 'json' || !field.value.trim() || this.removedConfigFields.has(key)) continue;
+                    const name = this.toBareConfigKey(key);
+                    try {
+                        normalized[name] = JSON.parse(field.value);
+                    } catch (error) {
+                        window.showToast('Correct the JSON in ' + name + ' before opening View JSON.', 'error');
+                        return false;
+                    }
+                }
                 this.configJsonDraft = JSON.stringify(normalized, null, 2);
                 this.configJsonError = '';
                 return true;
@@ -5214,8 +5225,8 @@ function trainerComponent() {
         // Form change tracking methods
         _suppressDirtyTracking: false,  // Set during tab initialization to prevent false dirty marking
 
-        markFormDirty() {
-            if (this._suppressDirtyTracking) {
+        markFormDirty(userEdit = false) {
+            if (this._suppressDirtyTracking && !userEdit) {
                 return;
             }
             this.formDirty = true;
@@ -5357,23 +5368,45 @@ function trainerComponent() {
                 return { kind: 'multiple', value: selected };
             }
 
-            return { kind: 'single', value: first.value };
+            return { kind: first.dataset.fieldType === 'text_json' ? 'json' : 'single', value: first.value };
         },
 
         updateStoredValue(field) {
-            if (!field || !field.name) {
-                return;
+            const key = this.canonicalizeKey(field.name);
+            const descriptor = this.getFieldDescriptor(field.form, field.name);
+            this.formValueStore[key] = descriptor;
+            return descriptor;
+        },
+
+        resetEasyModeFields(tab) {
+            for (const marker of tab.querySelectorAll('[data-easy-field]')) {
+                const field = document.getElementById(marker.dataset.easyField);
+                const value = JSON.parse(marker.dataset.easyDefault);
+                if (field.type === 'checkbox') field.checked = value;
+                else field.value = value ?? '';
+                field.dispatchEvent(new Event('input', { bubbles: true }));
             }
-            const form = document.getElementById('trainer-form');
-            if (!form) return;
+        },
 
-            // Canonicalize key for storage consistency
-            const key = this.canonicalizeKey(field.name) || field.name;
+        recordConfigEdit(key, value) {
+            // The wizard can supply both spellings. Keep the canonical key authoritative.
+            const bare = this.toBareConfigKey(key);
+            delete this.activeEnvironmentConfig[bare];
+            delete this.configValues[bare];
+            this.activeEnvironmentConfig[key] = value;
+            this.configValues[key] = value;
+            this.removedConfigFields.delete(key);
+            this.changedFieldNames.add(key);
+        },
 
-            this.formValueStore = {
-                ...this.formValueStore,
-                [key]: this.getFieldDescriptor(form, field.name),
-            };
+        fieldConfigValue(field, descriptor) {
+            if (descriptor.kind === 'checkbox' && !descriptor.multi) {
+                return descriptor.value.length > 0;
+            }
+            if (field.type === 'number' || field.type === 'range') {
+                return field.value === '' ? '' : field.valueAsNumber;
+            }
+            return descriptor.value;
         },
 
         canonicalizeKey(name) {
@@ -5482,17 +5515,20 @@ function trainerComponent() {
         },
 
         handleFieldInput(event) {
-            if (event && event.target && event.target.name) {
-                this.updateStoredValue(event.target);
-                // Track this field as changed for visual highlighting
-                const canonicalName = this.canonicalizeKey(event.target.name) || event.target.name;
-                this.changedFieldNames.add(canonicalName);
-                if (!this._suppressDirtyTracking) {
-                    this.removedConfigFields.delete(canonicalName);
-                    // A later full-form edit supersedes the Easy Mode value at save time.
-                    this._easyModeModifiedFields?.delete(canonicalName);
-                    this._easyModeModifiedFields?.delete(this.toBareConfigKey(canonicalName));
+            const field = event.target;
+            const key = this.canonicalizeKey(field.name);
+            if (key && (event.isTrusted || !this._suppressDirtyTracking)) {
+                const descriptor = this.updateStoredValue(field);
+                const registeredName = field.closest('[data-field-name]')?.dataset.fieldName;
+                if (this.activeEnvironmentConfig && registeredName === this.toBareConfigKey(key)) {
+                    this.recordConfigEdit(key, this.fieldConfigValue(field, descriptor));
                 }
+                if (event.isTrusted && this._suppressDirtyTracking) {
+                    // The tab can accept keyboard input before HTMX finishes restoring it.
+                    this.markFormDirty(true);
+                }
+                this._easyModeModifiedFields?.delete(key);
+                this._easyModeModifiedFields?.delete(this.toBareConfigKey(key));
             }
             this.checkFormDirty();
         },

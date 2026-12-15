@@ -1267,6 +1267,7 @@ class FieldService:
             "label": field.ui_label,
             "type": field.field_type.value.lower(),
             "value": initial_value,
+            "default_value": field.default_value,
             "description": field.help_text,
             "order": getattr(field, "order", 0),
             "documentation": getattr(field, "documentation", None),
