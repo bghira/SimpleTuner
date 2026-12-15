@@ -1,6 +1,11 @@
 window.cloudWorkerPools = function() {
     const base = '/api/cloud/worker-pools';
     let timer;
+    let historyRequest = 0;
+    function stopHistory() {
+        clearTimeout(timer);
+        historyRequest++;
+    }
     async function request(path, method = 'GET', body) {
         const response = await fetch(base + path, {
             method, cache: 'no-store', headers: {'Content-Type': 'application/json'},
@@ -75,6 +80,7 @@ window.cloudWorkerPools = function() {
             this.versions = null;
             this.version = '';
             this.$refs.poolDialog.showModal();
+            this.$refs.poolBody.scrollTop = 0;
             await this.action(async () => {
                 const data = await request('');
                 this.pools = data.pools;
@@ -144,6 +150,11 @@ window.cloudWorkerPools = function() {
                     byte => byte.toString(16).padStart(2, '0')).join('')};
                 this.limit = data.offers.length ? Math.min(...data.offers.map(o => o.usd_per_hour)) : null;
             });
+            if (this.preview && this.$refs.poolDialog.open) {
+                await this.$nextTick();
+                this.$refs.poolResults.focus({preventScroll: true});
+                this.$refs.poolResults.scrollIntoView({block: 'start'});
+            }
         },
 
         get approved() {
@@ -165,22 +176,27 @@ window.cloudWorkerPools = function() {
         },
 
         changePage(page) {
-            clearTimeout(timer);
+            stopHistory();
             this.error = '';
             this.page = page;
+            this.$refs.poolBody.scrollTop = 0;
             if (page === 'members' && !this.versions) this.loadVersions();
             if (page === 'history') this.refresh();
         },
 
         async refresh() {
             clearTimeout(timer);
+            const id = ++historyRequest;
             try {
-                this.deployments = await request('/deployments');
+                const deployments = await request('/deployments');
+                if (id !== historyRequest) return;
+                this.deployments = deployments;
                 this.error = '';
             } catch (error) {
+                if (id !== historyRequest) return;
                 this.error = error.message;
             }
-            if (this.page === 'history' && this.$refs.poolDialog?.open) timer = setTimeout(() => this.refresh(), 5000);
+            if (this.$refs.poolDialog.open) timer = setTimeout(() => this.refresh(), 5000);
         },
 
         async cancel(id) {
@@ -190,6 +206,6 @@ window.cloudWorkerPools = function() {
             });
         },
 
-        destroy() { clearTimeout(timer); },
+        destroy: stopHistory,
     };
 };

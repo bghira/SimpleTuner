@@ -11688,6 +11688,43 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
 
         self.for_each_browser("pool_pricing", scenario)
 
+    def test_pool_history_error_does_not_follow_member_navigation(self):
+        def scenario(driver, _browser):
+            driver.get(f"{self.base_url}/web/trainer#cloud")
+            self.dismiss_onboarding(driver)
+            wait = WebDriverWait(driver, 10)
+            driver.execute_script(
+                """
+                const original = window.fetch.bind(window);
+                window.fetch = (url, options) => {
+                    if (url === '/api/cloud/worker-pools/deployments') {
+                        return new Promise(resolve => {
+                            window.failHistory = () => resolve(Response.json({detail: 'Old history error'}, {status: 500}));
+                        });
+                    }
+                    return original(url, options);
+                };
+                """
+            )
+            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "[data-provider-tab='vast']"))).click()
+            wait.until(EC.element_to_be_clickable((By.ID, "cloud-open-pools"))).click()
+            members = wait.until(EC.element_to_be_clickable((By.ID, "pool-members")))
+            members.send_keys(Keys.END)
+            wait.until(lambda d: d.execute_script("return typeof window.failHistory === 'function'"))
+            history = driver.find_element(By.ID, "pool-history")
+            self.assertEqual(driver.switch_to.active_element, history)
+            history.send_keys(Keys.HOME)
+            wait.until(EC.visibility_of_element_located((By.ID, "pool-panel-members")))
+            driver.execute_async_script("window.failHistory(); requestAnimationFrame(arguments[0])")
+            self.assertEqual(members.get_attribute("aria-selected"), "true")
+            self.assertEqual(driver.switch_to.active_element, members)
+            self.assertFalse(driver.find_element(By.CSS_SELECTOR, "#cloud-worker-pools [role=alert]").is_displayed())
+            members.send_keys(Keys.ESCAPE)
+            wait.until(EC.invisibility_of_element_located((By.ID, "cloud-worker-pools")))
+            self.assertEqual(driver.switch_to.active_element.get_attribute("id"), "cloud-open-pools")
+
+        self.for_each_browser("pool_history_navigation", scenario)
+
     def test_mixed_pool_approval_and_cancel_from_either_provider(self):
         def scenario(driver, _browser):
             driver.get(f"{self.base_url}/web/trainer#cloud")
@@ -11757,10 +11794,33 @@ class CloudWorkerPoolsTestCase(_CloudProviderPageMixin, WebUITestCase):
             click("[aria-label='Close worker pools']")
             click("[data-provider-tab='replicate']")
             click("#cloud-open-pools")
+            original = driver.get_window_size()
+            self.addCleanup(driver.set_window_size, original["width"], original["height"])
+            driver.set_window_size(320, 640)
             click("#pool-compare")
             wait.until(EC.text_to_be_present_in_element(dialog, "Over limit"))
+            results = driver.find_element(By.CLASS_NAME, "pool-results")
+            wait.until(lambda d: d.switch_to.active_element == results)
+            self.assertTrue(
+                driver.execute_script(
+                    """
+                    const dialog = document.querySelector('#cloud-worker-pools');
+                    const body = dialog.querySelector('.pool-content');
+                    const table = dialog.querySelector('.pool-offers');
+                    const visible = element => {
+                        const rect = element.getBoundingClientRect();
+                        return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+                    };
+                    return visible(dialog.querySelector('[aria-label="Close worker pools"]')) &&
+                        visible(table.querySelector('.pool-total')) && visible(table.querySelector('.pool-rank')) &&
+                        [dialog, body, table].every(el => el.scrollWidth <= el.clientWidth + 1);
+                    """
+                )
+            )
+            self.assertFalse(driver.execute_script("return Alpine.store('trainer').formDirty"))
+            driver.set_window_size(original["width"], original["height"])
             first = (By.CSS_SELECTOR, "#cloud-worker-pools tbody tr:first-of-type")
-            self.assertIn("Vast.ai", driver.find_element(*first).text)
+            wait.until(EC.text_to_be_present_in_element(first, "Vast.ai"))
             Select(driver.find_element(By.ID, "pool-pricing-policy")).select_by_value("best_vram_value")
             wait.until(EC.invisibility_of_element_located((By.ID, "pool-start")))
             click("#pool-compare")
