@@ -142,14 +142,7 @@ async def update_provider(
     """Update an authentication provider."""
     manager = AuthProviderManager()
 
-    updates = {
-        "enabled": request.enabled,
-        "auto_create_users": request.auto_create_users,
-        "default_levels": request.default_levels,
-        "level_mapping": request.level_mapping,
-        "config": request.config,
-    }
-
+    updates = request.model_dump(exclude={"name", "provider_type"}, exclude_unset=True)
     success = manager.update_provider(name, updates)
     if not success:
         raise HTTPException(
