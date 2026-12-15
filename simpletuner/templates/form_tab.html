@@ -2,6 +2,18 @@
 <!-- Used by Basic, Model, Training, and Advanced tabs -->
 {% from 'partials/hero_cta.html' import hero_cta %}
 {% from 'partials/optimizer_preset_selector.html' import optimizer_preset_selector %}
+
+{% macro easy_mode_footer() %}
+    <div class="ez-mode-footer">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @click="resetToDefaults()">
+            <i class="fas fa-undo me-1"></i>Reset to Defaults
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-light" @click="dismissEzMode()">
+            <i class="fas fa-sliders-h me-1"></i>Switch to Full Form
+        </button>
+    </div>
+{% endmacro %}
+
 <!-- CSS auto cache-busted by autoCacheBustCSS() on HTMX load -->
 <link rel="stylesheet" href="/static/css/form-sections.css" id="css-form-sections-form">
 {% if tab_name == 'publishing' %}
@@ -2125,16 +2137,7 @@ if (!window.hardwareHeroCTA) {
                     </div>
                 </div>
 
-                <!-- Action buttons -->
-                <div class="ez-step-actions mt-4 d-flex justify-content-between align-items-center">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="resetToDefaults()">
-                        <i class="fas fa-undo me-1"></i> Reset to Defaults
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-light" @click="dismissEzMode()">
-                        <i class="fas fa-sliders-h me-1"></i> Switch to Full Form
-                    </button>
-                </div>
-
+                {{ easy_mode_footer() }}
             </div>
             </div>
         </div>
@@ -2396,16 +2399,7 @@ if (!window.hardwareHeroCTA) {
                     </div>
                 </div>
 
-                <!-- Action buttons -->
-                <div class="ez-step-actions mt-4 d-flex justify-content-between align-items-center">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="resetToDefaults()">
-                        <i class="fas fa-undo me-1"></i> Reset to Defaults
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-light" @click="dismissEzMode()">
-                        <i class="fas fa-sliders-h me-1"></i> Switch to Full Form
-                    </button>
-                </div>
-
+                {{ easy_mode_footer() }}
             </div>
             </div>
         </div>
@@ -2663,16 +2657,7 @@ if (!window.hardwareHeroCTA) {
                     </div>
                 </div>
 
-                <!-- Action buttons -->
-                <div class="ez-step-actions mt-4 d-flex justify-content-between align-items-center">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="resetToDefaults()">
-                        <i class="fas fa-undo me-1"></i> Reset to Defaults
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-light" @click="dismissEzMode()">
-                        <i class="fas fa-sliders-h me-1"></i> Switch to Full Form
-                    </button>
-                </div>
-
+                {{ easy_mode_footer() }}
             </div>
             </div>
         </div>
@@ -3041,15 +3026,7 @@ if (!window.hardwareHeroCTA) {
 
             </div>
 
-            <!-- Footer -->
-            <div class="ez-mode-footer">
-                <button type="button" class="btn btn-sm btn-outline-secondary" @click="resetToDefaults()">
-                    <i class="fas fa-undo me-1"></i>Reset to Defaults
-                </button>
-                <button type="button" class="btn btn-sm btn-outline-light" @click="dismissEzMode()">
-                    <i class="fas fa-sliders-h me-1"></i>Switch to Full Form
-                </button>
-            </div>
+            {{ easy_mode_footer() }}
             </div>
         </div>
     </div>

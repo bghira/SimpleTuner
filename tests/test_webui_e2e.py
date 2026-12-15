@@ -9354,6 +9354,42 @@ class ToastNotificationsTestCase(_TrainerPageMixin, WebUITestCase):
 class ResponsiveDesignTestCase(_TrainerPageMixin, WebUITestCase):
     """Test responsive design functionality."""
 
+    def test_narrow_easy_mode_and_prompt_library_actions(self):
+        self.with_sample_environment()
+
+        def scenario(driver, browser):
+            if browser == "chrome":
+                driver.execute_cdp_cmd(
+                    "Emulation.setDeviceMetricsOverride",
+                    {"width": 320, "height": 640, "deviceScaleFactor": 1, "mobile": False},
+                )
+                self.addCleanup(driver.execute_cdp_cmd, "Emulation.clearDeviceMetricsOverride", {})
+            else:
+                driver.set_window_size(320, 640)
+            wait = WebDriverWait(driver, 15)
+            for tab in ("basic", "model", "training", "validation"):
+                driver.get(f"{self.base_url}/web/trainer#{tab}")
+                selector = f"#{tab}-tab-content .ez-mode-footer button"
+                reset, switch = wait.until(EC.visibility_of_all_elements_located((By.CSS_SELECTOR, selector)))
+                self.dismiss_onboarding(driver)
+                for button in (reset, switch):
+                    self.assertLessEqual(
+                        button.get_property("scrollWidth"), button.get_property("clientWidth"), (tab, button.text)
+                    )
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", switch)
+                switch.click()
+                wait.until(
+                    EC.visibility_of_element_located((By.CSS_SELECTOR, f"#{tab}-tab-content [data-search-full-form]"))
+                )
+
+            toggle = wait.until(EC.visibility_of_element_located((By.CLASS_NAME, "prompt-library-custom-toggle")))
+            self.assertLessEqual(toggle.get_property("scrollWidth"), toggle.get_property("clientWidth"))
+            driver.execute_script("arguments[0].scrollIntoView({block: 'start'})", toggle)
+            toggle.click()
+            wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, "[data-custom-input='user_prompt_library']")))
+
+        self.for_each_browser("narrow_easy_mode_and_prompt_library_actions", scenario)
+
     def test_mobile_viewport(self) -> None:
         self.seed_defaults()
 
