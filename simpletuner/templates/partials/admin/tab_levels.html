@@ -1,7 +1,7 @@
 <!-- Admin - Levels Tab -->
 <div x-show="activeTab === 'levels'" x-transition>
     <!-- Levels Hint -->
-    <div class="admin-hint admin-hint-inline" x-show="hints.levels" x-transition>
+    <div class="admin-hint admin-hint-inline" x-show="showAdminHelp && hints.levels" x-transition>
         <div class="d-flex justify-content-between align-items-start">
             <div class="small">
                 <i class="fas fa-lightbulb text-warning me-2"></i>
@@ -10,7 +10,7 @@
                 <code>lead</code> (approve requests), <code>admin</code> (full access). Higher <strong>priority</strong> levels take precedence.
                 Assign <strong>resource rules</strong> to levels to control which configs, hardware, or providers users can access.
             </div>
-            <button class="btn btn-sm btn-link text-muted p-0 ms-2" @click="dismissHint('levels')"><i class="fas fa-times"></i></button>
+            <button type="button" class="btn btn-sm btn-link text-muted p-0 ms-2" @click="dismissHint('levels')"><i class="fas fa-times"></i></button>
         </div>
     </div>
 
@@ -20,7 +20,7 @@
                 <i class="fas fa-info-circle me-1"></i>
                 Click <i class="fas fa-shield-alt"></i> to assign resource rules, <i class="fas fa-key"></i> for permissions
             </div>
-            <button class="btn btn-sm btn-primary" @click="showCreateLevelForm()">
+            <button type="button" class="btn btn-sm btn-primary" @click="showCreateLevelForm()">
                 <i class="fas fa-plus me-1"></i>Add Level
             </button>
         </div>
@@ -41,6 +41,9 @@
                 <template x-if="levelsLoading">
                     <tr><td colspan="5" class="text-center py-4"><i class="fas fa-spinner fa-spin me-2"></i>Loading...</td></tr>
                 </template>
+                <template x-if="!levelsLoading && !levels.length">
+                    <tr><td colspan="5" class="text-center text-muted py-4">No access levels available.</td></tr>
+                </template>
                 <template x-for="level in levels" :key="level.id">
                     <tr>
                         <td>
@@ -49,23 +52,24 @@
                         </td>
                         <td><span class="badge bg-secondary" x-text="level.priority"></span></td>
                         <td class="d-none d-md-table-cell">
-                            <span class="text-muted small"><span x-text="(level.rule_ids || []).length"></span> rule(s)</span>
+                            <span x-text="levelRuleIds(level).length"></span>
                         </td>
                         <td class="d-none d-md-table-cell">
-                            <span class="text-muted small"><span x-text="(level.permission_names || []).length"></span> permission(s)</span>
+                            <span x-text="level.permissions.includes('*') ? 'All' : level.permissions.length"></span>
                         </td>
                         <td>
                             <div class="btn-group btn-group-sm">
-                                <button class="btn btn-outline-info" @click="openLevelRules(level)" title="Manage Resource Rules">
+                                <button type="button" class="btn btn-outline-info" @click="openLevelRules(level)" :disabled="rulesLoading" title="Manage Resource Rules">
                                     <i class="fas fa-shield-alt"></i>
                                 </button>
-                                <button class="btn btn-outline-secondary" @click="openLevelPermissions(level)" title="Manage Permissions">
+                                <button type="button" class="btn btn-outline-secondary" @click="openLevelPermissions(level)" title="Manage Permissions"
+                                        :disabled="!allPermissions.length || level.permissions.includes('*')">
                                     <i class="fas fa-key"></i>
                                 </button>
-                                <button class="btn btn-outline-primary" @click="showEditLevelForm(level)" title="Edit">
+                                <button type="button" class="btn btn-outline-primary" @click="showEditLevelForm(level)" :disabled="level.is_system" title="Edit">
                                     <i class="fas fa-edit"></i>
                                 </button>
-                                <button class="btn btn-outline-danger" @click="deleteLevel(level)" title="Delete">
+                                <button type="button" class="btn btn-outline-danger" @click="deleteLevel(level)" :disabled="level.is_system" title="Delete">
                                     <i class="fas fa-trash"></i>
                                 </button>
                             </div>

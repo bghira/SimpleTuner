@@ -232,11 +232,11 @@
     </template>
 
     <template x-teleport="body">
-    <div class="modal fade" id="channelModal" tabindex="-1" x-ref="channelModal">
+    <div class="modal fade" id="channelModal" tabindex="-1" x-ref="channelModal" aria-labelledby="channel-modal-title">
         <div class="modal-dialog modal-lg">
             <div class="modal-content bg-dark text-light">
                 <div class="modal-header">
-                    <h5 class="modal-title">
+                    <h5 class="modal-title" id="channel-modal-title">
                         <i class="fas me-2" :class="editingChannel ? 'fa-edit' : 'fa-plus'"></i>
                         <span x-text="editingChannel ? 'Edit Channel' : 'Add Notification Channel'"></span>
                     </h5>

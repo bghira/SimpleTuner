@@ -14320,10 +14320,11 @@ class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
                 const original = window.fetch.bind(window);
                 window.fetch = async (url, options={}) => {
                     if (url === '/api/auth/setup/status') return Response.json({needs_setup:false,has_admin:true});
-                    if (url === '/api/users/') return Response.json([{id:7,username:'riley'}]);
-                    if (url === '/api/users/meta/levels') return Response.json({levels:[{id:2,name:'lead'}]});
+                    if (url === '/api/users/') return Response.json([{id:7,username:'riley',levels:[]}]);
+                    if (url === '/api/users/meta/levels') return Response.json([{id:2,name:'lead',permissions:[]}]);
                     if (url === '/api/approvals/conditions') return Response.json({conditions:[
-                        {value:'cost_exceeds',description:'Cost exceeds'}]});
+                        {value:'cost_exceeds',description:'Cost exceeds'},
+                        {value:'first_job',description:'First job'}]});
                     if (url === '/api/quotas/types') return Response.json({
                         quota_types:['concurrent_jobs','local_gpus'].map(value => ({value,description:value})),
                         actions:['warn','block'].map(value => ({value,description:value}))
@@ -14348,6 +14349,7 @@ class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
                     if (url === '/api/approvals/rules' || url === '/api/approvals/rules/5') {
                         if (!options.body) return Response.json({rules});
                         const body=JSON.parse(options.body);
+                        if (body.name === 'Duplicate') return Response.json({detail:'Name taken'},{status:409});
                         saves.push([url,options.method,body]);
                         window.rules = [{id:5,...body}];
                         return Response.json(rules[0]);
@@ -14416,19 +14418,39 @@ class EnterpriseSpendingFormsTestCase(_TrainerPageMixin, WebUITestCase):
                 )
             )
             driver.execute_script("Alpine.$data(document.querySelector('#admin-tab-content')).skipEnterpriseOnboarding()")
-            click("#admin-tab-content .admin-tabs button:has(.fa-check-double)")
-            click("#admin-tab-content [x-show*='approvals'] button.btn-primary")
-            fill("input[x-model='approvalRuleForm.name']", "Large runs")
-            fill("input[x-model='approvalRuleForm.threshold']", "10")
-            click("#admin-tab-content .modal.show .btn-primary")
+            wait.until(
+                EC.element_to_be_clickable(
+                    (By.XPATH, "//*[contains(@class,'admin-tabs')]//button[contains(normalize-space(.),'Approvals')]")
+                )
+            ).click()
+            create = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Add Approval Rule']")))
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'})", create)
+            create.click()
+            editor = "#approval-rule-dialog[open]"
+            name = field("#approval-rule-name")
+            self.assertEqual(driver.switch_to.active_element, name)
+            Select(field("#approval-rule-condition")).select_by_value("first_job")
+            wait.until(EC.invisibility_of_element_located((By.ID, "approval-rule-threshold")))
+            name.send_keys(Keys.ESCAPE)
+            wait.until(lambda d: d.switch_to.active_element == create)
+            create.click()
+            fill("#approval-rule-name", "Duplicate")
+            fill("#approval-rule-threshold", "10")
+            click(editor + " .btn-primary")
+            self.assertEqual(field(editor + " [role=alert]").text, "Name taken")
+            fill("#approval-rule-name", "Large runs")
+            click(editor + " .btn-primary")
             self.assertEqual(saved(5)[2]["condition"], "cost_exceeds")
             self.assertEqual(saved(5)[2]["threshold"], "10")
             click("#admin-tab-content [x-show*='approvals'] button[title=Edit]")
-            fill("input[x-model='approvalRuleForm.threshold']", "12")
-            click("#admin-tab-content .modal.show .btn-primary")
+            self.assertEqual(field("#approval-rule-name"), driver.switch_to.active_element)
+            driver.switch_to.active_element.send_keys(Keys.TAB)
+            self.assertEqual(field("#approval-rule-condition"), driver.switch_to.active_element)
+            fill("#approval-rule-threshold", "12")
+            click(editor + " .btn-primary")
             self.assertEqual(saved(6)[:2], ["/api/approvals/rules/5", "PATCH"])
             self.assertEqual(saved(6)[2]["threshold"], "12")
-            wait.until(lambda d: not d.execute_script("return !!document.querySelector('#admin-tab-content .modal.show')"))
+            wait.until(EC.invisibility_of_element_located((By.CSS_SELECTOR, editor)))
             driver.execute_script(
                 "Alpine.$data(document.querySelector('#admin-tab-content')).openOrgQuotas({id:9,name:'Test'})"
             )
@@ -14496,7 +14518,7 @@ class JobQueueApprovalsTestCase(_TrainerPageMixin, WebUITestCase):
             wait.until(EC.invisibility_of_element_located(badge))
             page.click_element(By.XPATH, "//div[@id='queue-filters']//button[normalize-space()='Reset']")
             Select(driver.find_element(By.ID, "queue-status")).select_by_value("completed")
-            self.assertFalse(any(el.is_displayed() for el in driver.find_elements(By.CLASS_NAME, "queue-count")))
+            wait.until_not(lambda d: any(el.is_displayed() for el in d.find_elements(By.CLASS_NAME, "queue-count")))
             page.click_element(By.CSS_SELECTOR, "#queue-filters .btn-primary")
             page.click_element(*action)
             wait.until(EC.text_to_be_present_in_element(badge, "23"))

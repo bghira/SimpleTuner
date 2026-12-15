@@ -1,54 +1,59 @@
-<!-- Approval Rule Form Modal -->
-<div class="modal fade" :class="{ 'show d-block': approvalRuleFormOpen }" tabindex="-1"
-     x-show="approvalRuleFormOpen" @keydown.escape="approvalRuleFormOpen = false">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content bg-dark">
-            <div class="modal-header border-secondary py-2">
-                <h6 class="modal-title" x-text="editingApprovalRule ? 'Edit Approval Rule' : 'Create Approval Rule'"></h6>
-                <button type="button" class="btn-close btn-close-white" @click="approvalRuleFormOpen = false"></button>
+<dialog id="approval-rule-dialog" class="admin-editor" aria-labelledby="approval-rule-title"
+        x-effect="approvalRuleFormOpen ? $el.showModal() : $el.close()"
+        @cancel="if (saving) $event.preventDefault()" @close="approvalRuleFormOpen = false; approvalRuleError = ''">
+    <header class="hstack justify-content-between gap-2 pt-3 px-3">
+        <h2 class="h5 mb-0" id="approval-rule-title" x-text="editingApprovalRule ? 'Edit Approval Rule' : 'Create Approval Rule'"></h2>
+        <button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Close"
+                :disabled="saving" @click="approvalRuleFormOpen = false">
+            <i class="fas fa-times" aria-hidden="true"></i>
+        </button>
+    </header>
+    <form id="approval-rule-fields" class="modal-body p-3" @submit.prevent="saveApprovalRule()" @input.stop @change.stop>
+        <div class="mb-3">
+            <label class="form-label small" for="approval-rule-name">Rule name</label>
+            <input id="approval-rule-name" type="text" class="form-control form-control-sm" autofocus required
+                   x-model="approvalRuleForm.name" placeholder="High cost training">
+        </div>
+        <div class="mb-3">
+            <label class="form-label small" for="approval-rule-condition">Require approval when</label>
+            <select id="approval-rule-condition" class="form-select form-select-sm" style="appearance: auto"
+                    x-model="approvalRuleForm.condition"
+                    @change="approvalRuleForm.threshold = ''" required>
+                <template x-for="cond in approvalConditions" :key="cond.value">
+                    <option :value="cond.value" x-text="getTriggerTypeName(cond.value)" :title="cond.description"></option>
+                </template>
+            </select>
+        </div>
+        <div class="row g-3">
+            <div class="col-12 col-sm" x-show="approvalRuleForm.condition !== 'first_job'">
+                <label class="form-label small" for="approval-rule-threshold"
+                       x-text="approvalTriggers[approvalRuleForm.condition]?.threshold || 'Threshold'"></label>
+                <input id="approval-rule-threshold" class="form-control form-control-sm" required
+                       :type="['cost_exceeds', 'daily_jobs_exceed'].includes(approvalRuleForm.condition) ? 'number' : 'text'"
+                       min="0" :step="approvalRuleForm.condition === 'daily_jobs_exceed' ? 1 : 'any'"
+                       :disabled="approvalRuleForm.condition === 'first_job'" x-model="approvalRuleForm.threshold">
             </div>
-            <div class="modal-body">
-                <div class="mb-3">
-                    <label class="form-label small">Name</label>
-                    <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                           x-model="approvalRuleForm.name" required placeholder="e.g., High Cost Jobs">
-                </div>
-                <div class="row mb-3">
-                    <div class="col-6">
-                        <label class="form-label small">Trigger Type</label>
-                        <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="approvalRuleForm.condition">
-                            <template x-for="cond in approvalConditions" :key="cond.value">
-                                <option :value="cond.value" x-text="cond.description"></option>
-                            </template>
-                        </select>
-                    </div>
-                    <div class="col-6">
-                        <label class="form-label small">Threshold Value</label>
-                        <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                               x-model="approvalRuleForm.threshold" placeholder="e.g., 50 or h100*">
-                    </div>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label small">Required Approver Level</label>
-                    <select class="form-select form-select-sm bg-dark text-light border-secondary" x-model="approvalRuleForm.required_approver_level">
-                        <template x-for="level in levels" :key="level.id">
-                            <option :value="level.name" x-text="level.name"></option>
-                        </template>
-                    </select>
-                </div>
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" id="approval-rule-enabled" x-model="approvalRuleForm.is_active">
-                    <label class="form-check-label small" for="approval-rule-enabled">Enabled</label>
-                </div>
-            </div>
-            <div class="modal-footer border-secondary py-2">
-                <button type="button" class="btn btn-secondary btn-sm" @click="approvalRuleFormOpen = false">Cancel</button>
-                <button type="button" class="btn btn-primary btn-sm" @click="saveApprovalRule()" :disabled="saving">
-                    <i class="fas fa-spinner fa-spin me-1" x-show="saving"></i>
-                    <span x-text="editingApprovalRule ? 'Update' : 'Create'"></span>
-                </button>
+            <div class="col-12 col-sm">
+                <label class="form-label small" for="approval-rule-approver">Approver level</label>
+                <select id="approval-rule-approver" class="form-select form-select-sm" style="appearance: auto"
+                        x-model="approvalRuleForm.required_approver_level">
+                    <template x-for="level in levels" :key="level.id">
+                        <option :value="level.name" x-text="level.name"></option>
+                    </template>
+                </select>
             </div>
         </div>
-    </div>
-</div>
-<div class="modal-backdrop fade show" x-show="approvalRuleFormOpen" @click="approvalRuleFormOpen = false"></div>
+        <label class="hstack mt-3 mb-0 gap-1 small" for="approval-rule-enabled">
+            <input type="checkbox" id="approval-rule-enabled" x-model="approvalRuleForm.is_active">
+            Enabled
+        </label>
+    </form>
+    <footer class="modal-footer border-secondary px-3 pb-3 pt-2 gap-2">
+        <p class="w-100 text-break small text-danger mb-0" role="alert" x-show="approvalRuleError" x-text="approvalRuleError"></p>
+        <button type="button" class="btn btn-secondary btn-sm" :disabled="saving" @click="approvalRuleFormOpen = false">Cancel</button>
+        <button type="submit" form="approval-rule-fields" class="btn btn-primary btn-sm" :disabled="saving">
+            <i class="fas fa-spinner fa-spin me-1" x-show="saving" aria-hidden="true"></i>
+            <span x-text="editingApprovalRule ? 'Update' : 'Create'"></span>
+        </button>
+    </footer>
+</dialog>
