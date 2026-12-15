@@ -90,7 +90,7 @@ O SimpleTuner inclui um detector que inspeciona o modelo base selecionado e exib
 5. Pressione **Apply Selection** para preencher `--fsdp_transformer_layer_cls_to_wrap`.
 6. Aberturas subsequentes reutilizam o resultado em cache, a menos que voce clique em **Refresh Detection**.
 
-Os resultados da deteccao ficam em `~/.simpletuner/fsdp_block_cache.json`, chaveados por family de modelo, caminho do checkpoint e flavour. Use **Settings -> WebUI Preferences -> Cache Maintenance -> Clear FSDP Detection Cache** ao alternar entre checkpoints divergentes ou apos atualizar pesos do modelo.
+Os resultados da deteccao ficam em `~/.simpletuner/fsdp_block_cache.json`, chaveados por family de modelo, caminho do checkpoint e flavour. Use **Administration → Settings → Configuration → Full Form → Cache maintenance → Clear FSDP Detection Cache** ao alternar entre checkpoints divergentes ou apos atualizar pesos do modelo.
 
 ## Manipulacao de checkpoints
 
@@ -103,7 +103,7 @@ Escolha a combinacao que se alinha a sua cadencia de retomada e ferramentas down
 
 ## Ferramentas de manutencao
 
-A WebUI expoe auxiliares de manutencao em **WebUI Preferences -> Cache Maintenance**:
+A WebUI expoe auxiliares de manutencao em **Administration → Settings → Configuration → Full Form → Cache maintenance**:
 
 - **Clear FSDP Detection Cache** remove todos os escaneamentos de blocos em cache (wrapper sobre `FSDP_SERVICE.clear_cache()`).
 - **Clear DeepSpeed Offload Cache** permanece disponivel para usuarios ZeRO; opera de forma independente do FSDP.
@@ -117,7 +117,7 @@ Ambas as acoes mostram toasts e atualizam a area de status de manutencao para qu
 | `"FSDP and DeepSpeed cannot be enabled simultaneously."` | Ambos os plugins especificados (ex.: JSON do DeepSpeed junto com `--fsdp_enable`). | Remova o config do DeepSpeed ou desative o FSDP. |
 | `"Context parallelism requires FSDP2."` | `context_parallel_size > 1` enquanto o FSDP esta desligado ou ainda no v1. | Habilite FSDP, mantenha `--fsdp_version=2`, ou reduza o tamanho para `1`. |
 | Falha na deteccao de blocos com `Unknown model_family` | O formulario nao tem uma family ou flavour suportada. | Escolha um modelo no dropdown; families customizadas devem ser registradas em `model_families`. |
-| A deteccao mostra classes desatualizadas | Resultado em cache reutilizado. | Clique em **Refresh Detection** ou limpe o cache em WebUI Preferences. |
+| A deteccao mostra classes desatualizadas | Resultado em cache reutilizado. | Clique em **Refresh Detection** ou limpe o cache em **Settings → Configuration → Full Form → Cache maintenance**. |
 | Retomada esgota RAM do host | Agregacao de full state dict durante o carregamento. | Troque para `SHARDED_STATE_DICT` e/ou habilite CPU RAM efficient loading. |
 | Execucoes FSDP2 compiladas continuam registrando recompilacoes do Dynamo | Shapes dinamicos ou mudancas de shape entre validacao/treino invalidam guards. | Rode uma vez sem compile, ou use `TORCH_LOGS=recompiles` para encontrar as entradas variaveis antes de aumentar limites de cache. |
 

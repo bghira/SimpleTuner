@@ -83,7 +83,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 > simpletuner server --ssl --port 8080 --env my-training-config
 > ```
 >
-> 这相当于启动服务器然后在 Web 界面中手动点击"开始训练"，但允许无人值守启动。
+> 使用 `--env` 时，服务器就绪后会自动开始训练。要手动启动，请在 WebUI 中选择环境并点击 **Run**。
 
 ## 首次设置：创建管理员账户
 
@@ -291,7 +291,7 @@ configs/
 
 ##### 编辑工作节点的数据集配置
 
-在 **Datasets** 中，只读配置旁会显示工作节点名称。选择 **Pull locally** 将配置复制到服务器。
+在 **Dataset** 中，只读配置旁会显示工作节点名称。选择 **Pull locally** 将配置复制到服务器。
 
 [![studio-gpu 的只读配置和 Pull locally 按钮](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
 
@@ -323,7 +323,7 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 #### 内存优化预设
 
-打开 **Model**。如果显示简易模式，请将其关闭以查看完整表单。在 **Memory Optimisation** 下选择 **Load Presets**。
+打开 **Model** 并选择 **Full Form**。在 **Memory Optimisation** 下选择 **Load Presets**。
 
 [![Model 标签页内存优化设置中的 Load Presets 按钮](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
@@ -337,13 +337,13 @@ effective_batch_size = train_batch_size × num_gpus × gradient_accumulation_ste
 
 [![带 Edit 和 Finish 按钮的向导摘要](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-打开 **Environments** 管理已保存的配置。关闭介绍面板即可查看环境列表。
+打开 **Environment → Configurations** 管理已保存的配置。选择 **Model**、**Dataloader**、**Webhook** 或 **LyCORIS** 筛选列表。**Active** 标记表示当前正在编辑的环境。
 
-[![训练环境介绍和配置类别](screenshots/training-environments.png)](screenshots/training-environments.png)
+[![已保存的配置列表，monet-512 带有 Active 标记](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-首次打开 **Basic** 标签页时会显示 **Quick Start — Easy Mode**。关闭面板即可查看完整表单，在其中启用 **Use environment defaults** 可以继承 Default 环境的设置。
+在 **Basic → Easy Mode** 中检查 **Dataset and checkpoints**。如需使用 Default 环境的值填充未设置的选项，请切换到 **Full Form**，展开 **Project Settings** 下的 **Advanced**，然后启用 **Use environment defaults**。
 
-[![Basic 标签页中的快速入门面板](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
+[![Easy Mode 下的数据集和检查点设置，顶部显示 Full Form 按钮](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 ### 监控训练运行
 

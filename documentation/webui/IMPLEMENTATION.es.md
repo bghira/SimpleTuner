@@ -4,8 +4,7 @@
 
 La API de SimpleTuner está construida con flexibilidad en mente.
 
-En modo `trainer`, se abre un único puerto para integración de FastAPI con otros servicios.
-Con el modo `unified`, se abre un puerto adicional para que el WebUI reciba eventos de callback desde un proceso `trainer` remoto.
+En modo `unified`, la API de entrenamiento, la WebUI y el receptor de callbacks comparten un puerto (8001 por defecto). Si se ejecutan por separado, `trainer` usa el puerto 8001 y `callback` el 8002 por defecto.
 
 ## Framework web
 
@@ -24,7 +23,7 @@ He elegido Starlette y SSE-Starlette porque quería mantener al mínimo la dupli
 
 ### Flujo de datos
 
-Históricamente, la app FastAPI también actuaba como un “service worker” dentro de clústeres de trabajos: el trainer arrancaba, exponía una superficie de callback estrecha y los orquestadores remotos transmitían actualizaciones de estado por HTTP. El WebUI simplemente reutiliza ese mismo bus de callbacks. En modo unified ejecutamos tanto el trainer como la interfaz en el mismo proceso, mientras que los despliegues solo con trainer pueden seguir enviando eventos a `/callbacks` y dejar que una instancia separada de WebUI los consuma por SSE. No se necesita una cola ni un broker nuevo: aprovechamos la infraestructura que ya se envía con los despliegues headless.
+El entrenador envía eventos a `POST /callback`. La WebUI se suscribe a `GET /api/events` mediante eventos enviados por el servidor (SSE). Para consultar los registros en directo, conéctate al WebSocket de `/api/training/events/stream`.
 
 ## Arquitectura de backend
 
@@ -76,13 +75,13 @@ Esos valores se inyectan en la página durante el render inicial de `/web/traine
 
 Cada panel de ajustes es solo un fragmento de HTML con `x-data` para el comportamiento de Alpine. Los botones de pestaña disparan GETs de HTMX contra `/web/trainer/tabs/{tab}`; el servidor responde con el formulario renderizado y Alpine mantiene el estado del componente existente. Un pequeño helper (`trainer-form.js`) re-reproduce cambios de valores guardados para que el usuario no pierda ediciones en curso al cambiar de pestaña.
 
-Las actualizaciones del servidor (estado de entrenamiento, telemetría de GPU) fluyen por endpoints SSE (`sse_manager.js`) y depositan datos en stores de Alpine que alimentan toasts, barras de progreso y banners del sistema.
+Las actualizaciones del servidor (estado de entrenamiento, telemetría de GPU) fluyen por endpoints SSE (`static/js/sse-manager.js`) y depositan datos en stores de Alpine que alimentan toasts, barras de progreso y banners del sistema.
 
 ### Hoja de referencia de layout de archivos
 
 - `templates/` – plantillas Jinja; `partials/form_field.html` renderiza controles individuales. `partials/form_field_htmx.html` es la variante compatible con HTMX usada cuando un wizard necesita binding bidireccional.
 - `static/js/modules/` – scripts de componentes Alpine (formulario del trainer, inventario de hardware, navegador de datasets).
-- `static/js/services/` – helpers compartidos (evaluación de dependencias, SSE manager, event bus).
+- `static/js/services/` – Utilidades compartidas para dependencias y Markdown.
 - `simpletuner/simpletuner_sdk/server/services/` – capa de servicios backend (fields, tabs, configs, datasets, maintenance, events).
 
 En conjunto esto mantiene el WebUI sin estado en el servidor, con partes con estado (datos de formulario, toasts) viviendo en el navegador. El backend se mantiene en transformaciones de datos puras, lo que facilita las pruebas y evita problemas de hilos cuando el trainer y el servidor web corren en el mismo proceso.

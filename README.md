@@ -21,7 +21,6 @@ If you have any questions, please feel free to reach out to us there.
   - [Model-Specific Features](#model-specific-features)
   - [Quickstart Guides](#quickstart-guides)
 - [Hardware Requirements](#hardware-requirements)
-- [Toolkit](#toolkit)
 - [Setup](#setup)
 - [Troubleshooting](#troubleshooting)
 

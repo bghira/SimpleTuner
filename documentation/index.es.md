@@ -18,7 +18,7 @@
 
     Configura y ejecuta entrenamiento mediante una interfaz web elegante
 
-    [:octicons-arrow-right-24: Tutorial de Web UI](webui/TUTORIAL.md)
+    [:octicons-arrow-right-24: Tutorial de Web UI](webui/TUTORIAL.es.md) · [:octicons-arrow-right-24: Temas de la interfaz](webui/UI_THEMES.es.md)
 
     [:octicons-arrow-right-24: Supervisar trabajos en la terminal](JOB_QUEUE.es.md)
 

@@ -83,7 +83,7 @@ ssh -L 8080:localhost:8080 user@remote-server
 > simpletuner server --ssl --port 8080 --env my-training-config
 > ```
 >
-> Esto equivale a iniciar el servidor y luego hacer clic manualmente en "Start Training" en el WebUI, pero permite un arranque sin supervisión.
+> Con `--env`, el entrenamiento comienza cuando el servidor está listo. Para iniciarlo de forma interactiva, selecciona el entorno en la WebUI y haz clic en **Run**.
 
 ## Configuración inicial: crear una cuenta admin
 
@@ -289,7 +289,7 @@ Si tus imágenes y captions aún no están en la máquina, el asistente de datas
 
 ##### Editar la configuración de datos de un worker
 
-En **Datasets**, el nombre del worker identifica la configuración de solo lectura. Pulsa **Pull locally** para copiarla al servidor.
+En **Dataset**, el nombre del worker identifica la configuración de solo lectura. Pulsa **Pull locally** para copiarla al servidor.
 
 [![Configuración de solo lectura de studio-gpu con el botón Pull locally](screenshots/worker-dataset-pull.png)](screenshots/worker-dataset-pull.png)
 
@@ -321,7 +321,7 @@ Consulta [DATALOADER.md](../DATALOADER.md#multi-gpu-training-and-dataset-sizing)
 
 #### Presets de optimización de memoria
 
-Abre **Model**. Si ves el modo fácil, ciérralo para ver el formulario completo. En **Memory Optimisation**, pulsa **Load Presets**.
+Abre **Model** y selecciona **Full Form**. En **Memory Optimisation**, elige **Load Presets**.
 
 [![Botón Load Presets en la sección de memoria de Model](screenshots/model-memory-section.png)](screenshots/model-memory-section.png)
 
@@ -335,13 +335,13 @@ Revisa el resumen. Usa **Edit** para cambiar una opción y **Finish** para aplic
 
 [![Resumen del asistente con los controles Edit y Finish](screenshots/wizard-review.png)](screenshots/wizard-review.png)
 
-Abre **Environments** para gestionar las configuraciones guardadas. Cierra la introducción para ver la lista de entornos.
+Abre **Environment → Configurations** para gestionar los ajustes guardados. Filtra la lista por **Model**, **Dataloader**, **Webhook** o **LyCORIS**. La etiqueta **Active** identifica el entorno que estás editando.
 
-[![Introducción a los entornos y categorías de configuración](screenshots/training-environments.png)](screenshots/training-environments.png)
+[![Configuraciones guardadas con monet-512 marcado como Active](screenshots/training-environments.png)](screenshots/training-environments.png)
 
-La pestaña **Basic** se abre en **Quick Start — Easy Mode**. Cierra ese panel para ver el formulario completo. Allí puedes activar **Use environment defaults** para heredar los ajustes del entorno Default.
+En **Basic → Easy Mode**, revisa **Dataset and checkpoints**. Para completar los ajustes que faltan con los del entorno Default, cambia a **Full Form**, despliega **Advanced** en **Project Settings** y activa **Use environment defaults**.
 
-[![Panel de inicio rápido en la pestaña Basic](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
+[![Ajustes de datos y checkpoints en Easy Mode con el botón Full Form arriba](screenshots/basic-easy-mode.png)](screenshots/basic-easy-mode.png)
 
 ### Supervisar un entrenamiento
 

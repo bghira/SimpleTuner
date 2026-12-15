@@ -4,8 +4,7 @@
 
 SimpleTuner 的 API 以灵活性为核心设计。
 
-在 `trainer` 模式下，仅开放一个端口用于将 FastAPI 集成到其他服务中。
-在 `unified` 模式下，会额外开放一个端口供 WebUI 接收远程 `trainer` 进程的回调事件。
+在 `unified` 模式下，训练 API、WebUI 和回调接收器共用一个端口，默认为 8001。分开运行时，`trainer` 的默认端口为 8001，`callback` 的默认端口为 8002。
 
 ## Web 框架
 
@@ -24,7 +23,7 @@ HTMX 语法简洁，和 Alpine 配合自然，可在不引入完整前端框架�
 
 ### 数据流
 
-历史上，FastAPI 应用同时承担集群中的“服务工作者”角色：trainer 启动后暴露有限的回调入口，远程编排器通过 HTTP 回传状态更新。WebUI 复用同一套回调总线。在 unified 模式中 trainer 与界面同进程运行；在仅 trainer 的部署中，事件仍会推送到 `/callbacks`，而单独的 WebUI 实例通过 SSE 消费这些事件。无需新增队列或 broker，继续利用无头部署中已有的基础设施。
+训练器通过 `POST /callback` 发送事件。WebUI 通过 `GET /api/events` 订阅服务器发送事件（SSE）。如需实时查看训练日志，请连接 `/api/training/events/stream` 上的 WebSocket。
 
 ## 后端架构
 
@@ -76,13 +75,13 @@ WebUI 通过 `WebUIStateStore` 保存轻量偏好设置。它从 `$SIMPLETUNER_W
 
 每个设置面板都是带 `x-data` 的 HTML 片段。标签按钮会向 `/web/trainer/tabs/{tab}` 发起 HTMX GET；服务器返回渲染后的表单，而 Alpine 保持已有组件状态。一个小型辅助脚本（`trainer-form.js`）会重放已保存的值变化，避免切换标签时丢失编辑内容。
 
-服务器更新（训练状态、GPU 遥测）通过 SSE 端点（`sse_manager.js`）进入 Alpine store，驱动提示、进度条与系统横幅。
+服务器更新（训练状态、GPU 遥测）通过 SSE 端点（`static/js/sse-manager.js`）进入 Alpine store，驱动提示、进度条与系统横幅。
 
 ### 文件布局速查
 
 - `templates/` – Jinja 模板；`partials/form_field.html` 渲染单个控件。`partials/form_field_htmx.html` 是向导使用的 HTMX 版本。
 - `static/js/modules/` – Alpine 组件脚本（训练表单、硬件库存、数据集浏览）。
-- `static/js/services/` – 共享工具（依赖评估、SSE 管理、事件总线）。
+- `static/js/services/` – 处理依赖关系和 Markdown 的共享工具。
 - `simpletuner/simpletuner_sdk/server/services/` – 后端服务层（fields、tabs、configs、datasets、maintenance、events）。
 
 整体上，WebUI 在服务端保持无状态，状态性内容（表单数据、提示）保存在浏览器。后端专注于纯数据转换，利于测试，也避免在 trainer 与 Web 服务器共进程时的线程问题。

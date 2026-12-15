@@ -90,7 +90,7 @@ SimpleTuner bundles a detector that inspects the selected base model and surface
 5. Press **Apply Selection** to populate `--fsdp_transformer_layer_cls_to_wrap`.
 6. Subsequent openings reuse the cached result unless you hit **Refresh Detection**.
 
-Detection results live in `~/.simpletuner/fsdp_block_cache.json` keyed by model family, checkpoint path, and flavour. Use **Settings → WebUI Preferences → Cache Maintenance → Clear FSDP Detection Cache** when switching between divergent checkpoints or after updating model weights.
+Detection results live in `~/.simpletuner/fsdp_block_cache.json` keyed by model family, checkpoint path, and flavour. Use **Administration → Settings → Configuration → Full Form → Cache maintenance → Clear FSDP Detection Cache** when switching between divergent checkpoints or after updating model weights.
 
 ## Checkpoint handling
 
@@ -103,7 +103,7 @@ Pick the combination that aligns with your resume cadence and downstream tooling
 
 ## Maintenance tooling
 
-The WebUI exposes maintenance helpers under **WebUI Preferences → Cache Maintenance**:
+The WebUI exposes maintenance helpers under **Administration → Settings → Configuration → Full Form → Cache maintenance**:
 
 - **Clear FSDP Detection Cache** removes all cached block scans (wrapper over `FSDP_SERVICE.clear_cache()`).
 - **Clear DeepSpeed Offload Cache** remains available for ZeRO users; it operates independently of FSDP.
@@ -117,7 +117,7 @@ Both actions show toast notifications and update the maintenance status area so 
 | `"FSDP and DeepSpeed cannot be enabled simultaneously."` | Both plugins specified (e.g., DeepSpeed JSON plus `--fsdp_enable`). | Remove the DeepSpeed config or disable FSDP. |
 | `"Context parallelism requires FSDP2."` | `context_parallel_size > 1` while FSDP is off or still on v1. | Enable FSDP, keep `--fsdp_version=2`, or drop the size back to `1`. |
 | Block detection fails with `Unknown model_family` | The form lacks a supported family or flavour. | Pick a model from the dropdown; custom families must register in `model_families`. |
-| Detection shows stale classes | Cached result reused. | Click **Refresh Detection** or clear the cache from WebUI Preferences. |
+| Detection shows stale classes | Cached result reused. | Click **Refresh Detection** or clear the cache from **Settings → Configuration → Full Form → Cache maintenance**. |
 | Resume exhausts host RAM | Full state dict gathering during load. | Switch to `SHARDED_STATE_DICT` and/or enable CPU RAM efficient loading. |
 | Compiled FSDP2 runs keep logging Dynamo recompiles | Dynamic shapes or changing validation/training shapes are invalidating guards. | Run once without compile, or use `TORCH_LOGS=recompiles` to find the changing inputs before raising cache limits. |
 

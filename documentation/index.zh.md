@@ -18,7 +18,7 @@
 
     通过简洁的 Web 界面配置和运行训练
 
-    [:octicons-arrow-right-24: Web 界面教程](webui/TUTORIAL.md)
+    [:octicons-arrow-right-24: Web 界面教程](webui/TUTORIAL.zh.md) · [:octicons-arrow-right-24: 界面主题](webui/UI_THEMES.zh.md)
 
     [:octicons-arrow-right-24: 在终端监控作业](JOB_QUEUE.zh.md)
 

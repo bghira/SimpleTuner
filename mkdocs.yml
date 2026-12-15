@@ -250,6 +250,7 @@ nav:
     - Tutorials:
       - Web UI Tutorial: webui/TUTORIAL.md
       - Agents: webui/AGENTS_GUIDE.md
+      - UI Themes: webui/UI_THEMES.md
       - Local Training Metrics: webui/LOCAL_METRICS.md
       - CLI Tutorial: TUTORIAL.md
       - API Tutorial: api/TUTORIAL.md
@@ -277,6 +278,7 @@ nav:
       - OmniGen: quickstart/OMNIGEN.md
       - Z-Image: quickstart/ZIMAGE.md
       - Krea2: quickstart/KREA2.md
+      - Mage-Flow: quickstart/MAGEFLOW.md
       - Boogu-Image: quickstart/BOOGU_IMAGE.md
       - zlab i1: quickstart/ZLAB_i1.md
       - Ideogram 4.6 Dev: quickstart/IDEOGRAM4.md
@@ -290,6 +292,7 @@ nav:
       - Stable Cascade: quickstart/STABLE_CASCADE_C.md
     - Video Models:
       - Wan Video: quickstart/WAN.md
+      - Wan 2.2 S2V: quickstart/WAN_S2V.md
       - InfiniteTalk: quickstart/INFINITETALK.md
       - LTX Video: quickstart/LTXVIDEO.md
       - LTX Video 2: quickstart/LTXVIDEO2.md
@@ -303,6 +306,7 @@ nav:
       - LongCat Video Edit: quickstart/LONGCAT_VIDEO_EDIT.md
     - Audio Models:
       - ACE-Step: quickstart/ACE_STEP.md
+      - HeartMuLa: quickstart/HEARTMULA.md
     - Legacy Models:
       - DeepFloyd IF: DEEPFLOYD.md
 
@@ -379,6 +383,7 @@ nav:
       - Explorative Modeling (XM): experimental/EXPLORATION_MODELING.md
       - Flow-DPO: experimental/FLOW_DPO.md
       - Internal Guidance: experimental/INTERNAL_GUIDANCE.md
+      - Image REPA and U-REPA: experimental/IMAGE_REPA.md
       - iREPA: experimental/IREPA.md
       - LayerSync: experimental/LAYERSYNC.md
       - Metal Flash Attention: experimental/METAL_FLASH_ATTENTION.md
@@ -396,6 +401,7 @@ nav:
     - Development:
       - Factory Architecture: development/FACTORY_ARCHITECTURE.md
       - Web UI Implementation: webui/IMPLEMENTATION.md
+      - Translating SimpleTuner: TRANSLATING.md
 
   - Reference:
     - All Options: OPTIONS.md
